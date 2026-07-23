@@ -1,10 +1,32 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { parseArgs, runIntegration } from "./migration-authority-integration.mjs";
+import { assertImplementationArtifact, buildChildEnvironment, parseArgs, runIntegration, writeJSONOnce } from "./migration-authority-integration.mjs";
+
+function implementationArtifact(overrides = {}) {
+  return {
+    schema_version: "v2-004.migration-run.v1",
+    candidate_sha: "d".repeat(40),
+    release_id: "test-release",
+    command_kind: "migration_up",
+    started_at: "2026-07-23T00:00:00.000000001Z",
+    ended_at: "2026-07-23T00:00:00.001000001Z",
+    duration_ms: 1,
+    prior_goose_version: 202607190050,
+    final_goose_version: 202607190050,
+    endpoint_sha256: "e".repeat(64),
+    role_contract: "passed",
+    connection_boundary_contract: "passed",
+    owner_acl_contract: "passed",
+    security_definer_contract: "passed",
+    exit_code: 0,
+    error_class: null,
+    ...overrides,
+  };
+}
 
 test("argument parser accepts only exact suites and bounded report paths", () => {
   const root = resolve("repo-root");
@@ -73,4 +95,68 @@ test("orderroot and all remain blocked until the consumer owns them", async () =
       candidateSHA: "c".repeat(40), gitSHA: async () => "", startPostgres: async () => { throw new Error("must not start"); },
     }), /consumer suite is unavailable/);
   }
+});
+
+test("child commands receive only toolchain state and the dedicated authority inputs", () => {
+  const environment = buildChildEnvironment({
+    PATH: "/toolchain", HOME: "/home/test", ZAPNA_TEST_DATABASE_URL: "postgres://shared",
+    ZAPNA_TEST_MIGRATOR_DATABASE_URL: "postgres://privileged", CLOUD_TOKEN: "credential",
+  }, { ZAPNA_AUTHORITY_TEST_CLUSTER_URL: "postgres://dedicated" });
+  assert.deepEqual(environment, {
+    PATH: "/toolchain", HOME: "/home/test", GOENV: "off", ZAPNA_AUTHORITY_TEST_CLUSTER_URL: "postgres://dedicated",
+  });
+});
+
+test("report publication failure still tears down PostgreSQL", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-runner-teardown-"));
+  const reportPath = join(directory, "integration.json");
+  await writeFile(reportPath, "{}\n");
+  let stopped = 0;
+  await assert.rejects(runIntegration({ suite: "foundation", reportPath }, {
+    candidateSHA: "f".repeat(40),
+    gitSHA: async () => "f".repeat(40),
+    startPostgres: async () => ({ clusterURL: "postgres://dedicated", secrets: [], stop: async () => { stopped += 1; } }),
+    runCommand: async () => ({ exitCode: 9, stdout: "", stderr: "" }),
+    writeDiagnostic: () => {},
+  }), /report already exists/);
+  assert.equal(stopped, 1);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("implementation artifacts require the exact schema and coherent success fields", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-artifact-schema-"));
+  const artifactPath = join(directory, "migration.json");
+  const invalid = [
+    { unexpected: true },
+    { candidate_sha: "not-a-sha" },
+    { endpoint_sha256: "not-a-hash" },
+    { started_at: "yesterday" },
+    { started_at: "2026-02-30T00:00:00Z" },
+    { ended_at: "2026-07-22T23:59:59Z" },
+    { duration_ms: 2 },
+    { final_goose_version: 1 },
+    { role_contract: "unknown" },
+    { exit_code: 1 },
+  ];
+  for (const overrides of invalid) {
+    await writeFile(artifactPath, JSON.stringify(implementationArtifact(overrides)));
+    await assert.rejects(assertImplementationArtifact(artifactPath, "d".repeat(40), true));
+  }
+  await writeFile(artifactPath, JSON.stringify(implementationArtifact()));
+  await assert.doesNotReject(assertImplementationArtifact(artifactPath, "d".repeat(40), true));
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("write-once evidence publication cannot replace a concurrent winner", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-write-once-"));
+  const reportPath = join(directory, "report.json");
+  const results = await Promise.allSettled([
+    writeJSONOnce(reportPath, { writer: "first" }),
+    writeJSONOnce(reportPath, { writer: "second" }),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+  assert.match(JSON.parse(await readFile(reportPath, "utf8")).writer, /^(first|second)$/);
+  assert.deepEqual((await readdir(directory)).sort(), ["report.json"]);
+  await rm(directory, { recursive: true, force: true });
 });

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { chmod, link, mkdir, open, readFile, rm, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,12 +57,11 @@ export async function runIntegration(options, dependencies = defaultDependencies
     postgres = await dependencies.startPostgres();
     const artifactDirectory = dirname(options.reportPath);
     await mkdir(artifactDirectory, { recursive: true, mode: 0o700 });
-    const baseEnvironment = {
-      ...process.env,
+    const baseEnvironment = buildChildEnvironment(process.env, {
       ZAPNA_AUTHORITY_TEST_CLUSTER_URL: postgres.clusterURL,
       ZAPNA_AUTHORITY_IMPLEMENTATION_EVIDENCE_DIR: artifactDirectory,
       ZAPNA_CANDIDATE_SHA: candidateSHA,
-    };
+    });
     const commands = foundationCommands();
     for (const command of commands) {
       const commandStarted = performance.now();
@@ -102,8 +101,11 @@ export async function runIntegration(options, dependencies = defaultDependencies
     const ended = new Date();
     report.ended_at = ended.toISOString();
     report.duration_ms = Math.max(0, ended.getTime() - started.getTime());
-    await writeJSONOnce(options.reportPath, report);
-    if (postgres) await postgres.stop();
+    try {
+      await writeJSONOnce(options.reportPath, report);
+    } finally {
+      if (postgres) await postgres.stop();
+    }
   }
 }
 
@@ -131,7 +133,6 @@ function foundationCommands() {
     "TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose",
     "TestV2029UploadCreateConcurrentResourceRefreshPostgres",
     "TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation",
-    "TestV2071MigrationFixtureIsBounded",
   ];
   return [
     {
@@ -168,15 +169,53 @@ function foundationCommands() {
 function normalizeRG(stdout) {
   const records = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^(.+?):(\d+):.*goose\.(Up|UpContext|UpTo|UpToContext|Run|RunContext)/);
+    const match = line.match(/^(.+?):(\d+):.*goose\.(UpToContext|UpContext|UpTo|Up|RunContext|Run)/);
     if (!match) continue;
     records.push({ path: match[1].replaceAll("\\", "/"), line: Number(match[2]), selector: match[3] });
   }
   return records.sort((left, right) => left.path.localeCompare(right.path) || left.line - right.line);
 }
 
-async function assertImplementationArtifact(path, candidateSHA, boundaryMustPass) {
+export function buildChildEnvironment(source, overrides) {
+  const allowed = new Set([
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TMP", "TEMP", "SHELL", "LANG", "LC_ALL", "TZ", "CI",
+    "SystemRoot", "ComSpec", "PATHEXT", "GOCACHE", "GOMODCACHE", "GOPATH", "GOENV", "GOROOT", "GOTOOLCHAIN",
+    "GOPROXY", "GOSUMDB", "GOPRIVATE", "GONOSUMDB", "GONOPROXY", "CGO_ENABLED", "CC", "CXX", "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+  ]);
+  const environment = {};
+  for (const key of allowed) {
+    if (typeof source[key] === "string") environment[key] = source[key];
+  }
+  return { ...environment, GOENV: "off", ...overrides };
+}
+
+export async function assertImplementationArtifact(path, candidateSHA, boundaryMustPass) {
   const payload = JSON.parse(await readFile(path, "utf8"));
+  const expectedKeys = [
+    "schema_version", "candidate_sha", "release_id", "command_kind", "started_at", "ended_at", "duration_ms",
+    "prior_goose_version", "final_goose_version", "endpoint_sha256", "role_contract", "connection_boundary_contract",
+    "owner_acl_contract", "security_definer_contract", "exit_code", "error_class",
+  ];
+  assertExactKeys(payload, expectedKeys, "implementation artifact");
+  const expectedSchema = boundaryMustPass ? "v2-004.migration-run.v1" : "v2-004.migration-authority.v1";
+  const expectedCommand = boundaryMustPass ? "migration_up" : "authority_cutover";
+  if (payload.schema_version !== expectedSchema || payload.command_kind !== expectedCommand) {
+    throw new Error("implementation artifact identity is invalid");
+  }
+  const startedNS = parseRFC3339Nano(payload.started_at);
+  const endedNS = parseRFC3339Nano(payload.ended_at);
+  if (!/^[a-f0-9]{40}$/.test(payload.candidate_sha) || !/^[a-f0-9]{64}$/.test(payload.endpoint_sha256) ||
+      typeof payload.release_id !== "string" || payload.release_id.trim() === "" ||
+      startedNS === null || endedNS === null || endedNS < startedNS ||
+      !Number.isSafeInteger(payload.duration_ms) || payload.duration_ms < 0 ||
+      !Number.isSafeInteger(payload.prior_goose_version) || payload.prior_goose_version < 0 ||
+      !Number.isSafeInteger(payload.final_goose_version) || payload.final_goose_version < payload.prior_goose_version) {
+    throw new Error("implementation artifact fields are invalid");
+  }
+  if (BigInt(payload.duration_ms) !== (endedNS - startedNS) / 1_000_000n) {
+    throw new Error("implementation artifact duration is invalid");
+  }
   if (payload.candidate_sha !== candidateSHA || payload.exit_code !== 0 || payload.error_class !== null) {
     throw new Error("implementation artifact status is invalid");
   }
@@ -188,7 +227,31 @@ async function assertImplementationArtifact(path, candidateSHA, boundaryMustPass
   if (/postgres(?:ql)?:\/\//i.test(raw)) throw new Error("implementation artifact contains a URL");
 }
 
-async function writeJSONOnce(path, value) {
+function assertExactKeys(value, expected, label) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label} must be an object`);
+  const actual = Object.keys(value).sort();
+  const wanted = [...expected].sort();
+  if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) {
+    throw new Error(`${label} schema is invalid`);
+  }
+}
+
+function parseRFC3339Nano(value) {
+  if (typeof value !== "string") return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, fraction = ""] = match;
+  const [year, month, day, hour, minute, second] = [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  const instant = new Date(0);
+  instant.setUTCFullYear(year, month - 1, day);
+  instant.setUTCHours(hour, minute, second, 0);
+  if (instant.getUTCFullYear() !== year || instant.getUTCMonth() !== month - 1 || instant.getUTCDate() !== day ||
+      instant.getUTCHours() !== hour || instant.getUTCMinutes() !== minute || instant.getUTCSeconds() !== second) return null;
+  return BigInt(instant.getTime()) * 1_000_000n + BigInt(fraction.padEnd(9, "0"));
+}
+
+export async function writeJSONOnce(path, value) {
   try {
     await stat(path);
     throw new Error("report already exists");
@@ -206,11 +269,12 @@ async function writeJSONOnce(path, value) {
   }
   await chmod(temporary, 0o600);
   try {
-    await rename(temporary, path);
+    await link(temporary, path);
   } catch (error) {
     await rm(temporary, { force: true });
     throw error;
   }
+  await unlink(temporary);
 }
 
 class CommandFailure extends Error {

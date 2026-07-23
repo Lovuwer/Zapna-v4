@@ -27,7 +27,7 @@ var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 // OpenMigrated creates one cryptographically unique database, applies the
 // accepted baseline as the legacy application owner, cuts over authority, and
 // returns only the NOBYPASS application/runtime pool.
-func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (*pgxpool.Pool, func(context.Context) error, error) {
+func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
 	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
 	if clusterURL == "" || strings.TrimSpace(migrationDir) == "" {
 		return nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory are required")
@@ -60,36 +60,41 @@ func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPref
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := provisionBaselineRoles(ctx, admin, applicationRole, applicationPassword); err != nil {
-		return nil, nil, err
-	}
 	created := false
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(applicationRole)); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: create database: %w", err)
-	}
-	created = true
 	cleanupDatabase := func(cleanupContext context.Context) error {
 		cleanupAdmin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
 		if connectErr != nil {
 			return connectErr
 		}
 		defer cleanupAdmin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
-		_, _ = cleanupAdmin.Exec(cleanupContext, `SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND pid <> pg_catalog.pg_backend_pid()`, databaseName)
+		var cleanupErrors []error
 		if created {
-			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName)); dropErr != nil {
-				return dropErr
+			if _, dropErr := cleanupAdmin.Exec(cleanupContext, "DROP DATABASE IF EXISTS "+quoteIdentifier(databaseName)+" WITH (FORCE)"); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop database: %w", dropErr))
 			}
 		}
-		_, _ = cleanupAdmin.Exec(cleanupContext, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(applicationRole))
+		if _, revokeErr := cleanupAdmin.Exec(cleanupContext, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(applicationRole)); revokeErr != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("revoke runtime role: %w", revokeErr))
+		}
 		_, dropRoleErr := cleanupAdmin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(applicationRole))
-		return dropRoleErr
+		if dropRoleErr != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("drop application role: %w", dropRoleErr))
+		}
+		return errors.Join(cleanupErrors...)
 	}
 	setupFailed := true
 	defer func() {
 		if setupFailed {
-			_ = cleanupDatabase(context.Background())
+			resultErr = errors.Join(resultErr, cleanupDatabase(context.Background()))
 		}
 	}()
+	if err := provisionBaselineRoles(ctx, admin, applicationRole, applicationPassword); err != nil {
+		return nil, nil, err
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(applicationRole)); err != nil {
+		return nil, nil, fmt.Errorf("integrationdb: create database: %w", err)
+	}
+	created = true
 	applicationURL := connectionString(clusterConfig, databaseName, applicationRole, applicationPassword)
 	legacyConnection, err := pgx.Connect(ctx, applicationURL)
 	if err != nil {

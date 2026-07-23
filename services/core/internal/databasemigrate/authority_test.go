@@ -209,6 +209,11 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 	if err := writeEvidence(path, evidence); err != nil {
 		t.Fatal(err)
 	}
+	replacement := evidence
+	replacement.CandidateSHA = strings.Repeat("c", 40)
+	if err := writeEvidence(path, replacement); err == nil {
+		t.Fatal("write-once evidence was replaced")
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +235,7 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 
 func validMigrationSnapshot() migrationSnapshot {
 	return migrationSnapshot{
-		SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public", RowSecurity: "on", TransactionIsolation: "read committed",
+		BackendPID: 1234, SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public", RowSecurity: "on", TransactionIsolation: "read committed",
 		ApplicationRole: "application",
 		Roles: map[string]roleState{
 			migratorRole: {Name: migratorRole, CanLogin: true, BypassRLS: true},

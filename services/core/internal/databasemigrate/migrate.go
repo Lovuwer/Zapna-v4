@@ -64,7 +64,7 @@ func Up(ctx context.Context, databaseURL string, migrationDirectory string) erro
 // UpToForFixture is restricted to version-bounded integration fixtures. The
 // production CLI never accepts a maximum version.
 func UpToForFixture(ctx context.Context, databaseURL string, migrationDirectory string, maximumVersion int64) error {
-	if maximumVersion <= 0 {
+	if maximumVersion <= 0 || maximumVersion > cutoverVersion {
 		return ErrConfiguration
 	}
 	_, _, _, _, err := migrate(ctx, MigrationConfig{DatabaseURL: databaseURL, MigrationDirectory: migrationDirectory}, &maximumVersion)
@@ -252,6 +252,7 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err != nil {
 		return nil, nil, false, true, err
 	}
+	authenticatedBackendPID := snapshot.BackendPID
 	if _, err := database.ExecContext(ctx, "SELECT pg_catalog.pg_advisory_lock($1)", advisoryLockID); err != nil {
 		return nil, nil, false, true, fmt.Errorf("%w: acquire migration lock: %w", errDatabaseOperation, err)
 	}
@@ -269,6 +270,9 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	}
 	if err := validateMigrationSnapshot(ownerSnapshot, migrationPhaseOwner); err != nil {
 		return prior, nil, false, true, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if ownerSnapshot.BackendPID != authenticatedBackendPID {
+		return prior, nil, false, true, fmt.Errorf("%w: migration physical connection changed before Goose", errDatabaseOperation)
 	}
 	prior, err = gooseVersion(ctx, database)
 	if err != nil {
@@ -304,6 +308,9 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	}
 	if err := validateMigrationSnapshot(postflight, migrationPhaseAuthenticated); err != nil {
 		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if postflight.BackendPID != authenticatedBackendPID {
+		return prior, nil, true, true, fmt.Errorf("%w: migration physical connection changed during Goose", errPostflightContract)
 	}
 	return prior, final, true, true, nil
 }

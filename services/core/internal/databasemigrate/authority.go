@@ -117,6 +117,13 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if _, err := transaction.ExecContext(ctx, "SET LOCAL row_security = on"); err != nil {
 		return nil, nil, false, err
 	}
+	if _, err := transaction.ExecContext(ctx, "SET LOCAL standard_conforming_strings = on"); err != nil {
+		return nil, nil, false, err
+	}
+	var standardConformingStrings string
+	if err := transaction.QueryRowContext(ctx, "SELECT pg_catalog.current_setting('standard_conforming_strings')").Scan(&standardConformingStrings); err != nil || standardConformingStrings != "on" {
+		return nil, nil, false, errors.New("authority cutover requires standard-conforming strings")
+	}
 	if _, err := transaction.ExecContext(ctx, "SELECT pg_catalog.pg_advisory_xact_lock($1)", advisoryLockID); err != nil {
 		return nil, nil, false, err
 	}
@@ -319,8 +326,12 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			), '')
 		FROM pg_catalog.pg_class AS class
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
-		WHERE namespace.nspname = 'public' AND class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-			AND class.relname NOT IN ('goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot')
+		WHERE class.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
+			AND namespace.nspname <> 'pg_catalog'
+			AND namespace.nspname <> 'information_schema'
+			AND namespace.nspname !~ '^pg_toast'
+			AND namespace.nspname !~ '^pg_temp_'
+			AND NOT (namespace.nspname = 'public' AND class.relname IN ('goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot'))
 		ORDER BY 1
 	`)
 	if err != nil {
@@ -549,6 +560,7 @@ type functionInventoryState struct {
 }
 
 type migrationSnapshot struct {
+	BackendPID              int
 	SessionUser             string
 	CurrentUser             string
 	SearchPath              string
@@ -601,6 +613,9 @@ func (s migrationSnapshot) clone() migrationSnapshot {
 }
 
 func validateMigrationSnapshot(snapshot migrationSnapshot, phase migrationPhase) error {
+	if snapshot.BackendPID <= 0 {
+		return errors.New("migration physical connection contract failed")
+	}
 	wantCurrent := migratorRole
 	if phase == migrationPhaseOwner {
 		wantCurrent = ownerRole
@@ -674,7 +689,7 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 		}
 	}
 	if snapshot.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
-		return errors.New("function inventory contract failed")
+		return fmt.Errorf("function inventory contract failed: got %s want %s", snapshot.FunctionInventorySHA256, acceptedFunctionInventorySHA256)
 	}
 	return nil
 }
@@ -699,7 +714,7 @@ WITH application_roles AS (
 	FROM pg_catalog.pg_class AS class
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
 	WHERE namespace.nspname = 'public'
-), public_functions AS (
+), user_functions AS (
 	SELECT pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
 		owner.rolname AS owner, owner.rolbypassrls AS owner_bypass_rls, procedure.prosecdef AS security_definer,
 		procedure.prokind AS kind, pg_catalog.pg_get_functiondef(procedure.oid) AS definition,
@@ -707,22 +722,19 @@ WITH application_roles AS (
 	FROM pg_catalog.pg_proc AS procedure
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
 	JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
-	WHERE namespace.nspname = 'public' AND procedure.prokind IN ('f', 'p')
-	ORDER BY identity
-), user_security_definers AS (
-	SELECT pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
-		owner.rolname AS owner, owner.rolbypassrls AS owner_bypass_rls
-	FROM pg_catalog.pg_proc AS procedure
-	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
-	JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
-	WHERE procedure.prosecdef
+	WHERE procedure.prokind IN ('f', 'p')
 		AND namespace.nspname <> 'pg_catalog'
 		AND namespace.nspname <> 'information_schema'
 		AND namespace.nspname !~ '^pg_toast'
 		AND namespace.nspname !~ '^pg_temp_'
 	ORDER BY identity
+), user_security_definers AS (
+	SELECT identity, owner, owner_bypass_rls
+	FROM user_functions
+	WHERE security_definer
+	ORDER BY identity
 )
-SELECT session_user, current_user,
+SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 	pg_catalog.current_setting('search_path'),
 	pg_catalog.current_setting('row_security'),
 	pg_catalog.current_setting('transaction_isolation'),
@@ -826,7 +838,7 @@ SELECT session_user, current_user,
 			'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls,
 			'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
 			'Configuration', configuration, 'ACL', acl
-		) ORDER BY identity) FROM public_functions
+		) ORDER BY identity) FROM user_functions
 	), '[]'::jsonb)::text,
 	COALESCE((
 		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
@@ -842,7 +854,7 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	var storeACLJSON, outletACLJSON, listingACLJSON, functionsJSON, securityDefinersJSON string
 	var databaseOwner, schemaOwner, gooseOwner, gooseSequenceOwner, stockOwner string
 	err := database.QueryRowContext(ctx, migrationSnapshotQuery).Scan(
-		&snapshot.SessionUser, &snapshot.CurrentUser, &snapshot.SearchPath, &snapshot.RowSecurity, &snapshot.TransactionIsolation,
+		&snapshot.BackendPID, &snapshot.SessionUser, &snapshot.CurrentUser, &snapshot.SearchPath, &snapshot.RowSecurity, &snapshot.TransactionIsolation,
 		&applicationJSON, &rolesJSON, &settingsJSON, &membershipsJSON,
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
 		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON,
@@ -1010,15 +1022,11 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 		FROM pg_catalog.pg_proc AS procedure
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
 		JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
-		WHERE procedure.prokind IN ('f', 'p') AND (
-			namespace.nspname = 'public' OR (
-				procedure.prosecdef
-				AND namespace.nspname <> 'pg_catalog'
-				AND namespace.nspname <> 'information_schema'
-				AND namespace.nspname !~ '^pg_toast'
-				AND namespace.nspname !~ '^pg_temp_'
-			)
-		)
+		WHERE procedure.prokind IN ('f', 'p')
+			AND namespace.nspname <> 'pg_catalog'
+			AND namespace.nspname <> 'information_schema'
+			AND namespace.nspname !~ '^pg_toast'
+			AND namespace.nspname !~ '^pg_temp_'
 		ORDER BY 2
 	`)
 	if err != nil {
@@ -1035,9 +1043,6 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 		}
 		if securityDefiner {
 			securityDefiners = append(securityDefiners, functionState{Identity: identity, Owner: owner, OwnerBypassRLS: ownerBypass})
-		}
-		if namespace != "public" {
-			continue
 		}
 		normalizedOwner := owner
 		if owner == applicationRole {
@@ -1166,5 +1171,5 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryPath, path)
+	return os.Link(temporaryPath, path)
 }

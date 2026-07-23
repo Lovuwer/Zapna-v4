@@ -1,6 +1,7 @@
 package databasemigrate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -8,6 +9,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -38,6 +40,13 @@ func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
 		if err := config.validate(); err == nil {
 			t.Fatalf("invalid config accepted: %#v", config)
 		}
+	}
+}
+
+func TestFixtureMigrationCannotReachConsumerVersions(t *testing.T) {
+	err := UpToForFixture(context.Background(), "postgres://zapna_core_migrator:opaque@db.example/zapna", t.TempDir(), cutoverVersion+1)
+	if !errors.Is(err, ErrConfiguration) {
+		t.Fatalf("consumer version fixture error = %v, want ErrConfiguration", err)
 	}
 }
 
@@ -176,6 +185,7 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 			}
 			aliases[alias] = true
 		}
+		directCalls := make(map[*ast.SelectorExpr][]ast.Expr)
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
@@ -185,14 +195,27 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 			if !ok {
 				return true
 			}
+			directCalls[selector] = call.Args
+			return true
+		})
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
 			identifier, ok := selector.X.(*ast.Ident)
 			if !ok || !aliases[identifier.Name] || !isGooseUpSelector(selector.Sel.Name) {
 				return true
 			}
-			if gooseEntrypointAllowed(relative, selector.Sel.Name, call.Args) {
+			args, direct := directCalls[selector]
+			if direct && gooseEntrypointAllowed(relative, selector.Sel.Name, args) {
 				return true
 			}
-			violations = append(violations, fmt.Sprintf("%s: unauthorized goose.%s", relative, selector.Sel.Name))
+			detail := "unauthorized"
+			if !direct {
+				detail = "indirect or aliased"
+			}
+			violations = append(violations, fmt.Sprintf("%s: %s goose.%s", relative, detail, selector.Sel.Name))
 			return true
 		})
 		return nil
@@ -207,7 +230,7 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 
 func isGooseUpSelector(selector string) bool {
 	switch selector {
-	case "Up", "UpContext", "UpTo", "UpToContext", "Run", "RunContext":
+	case "Up", "UpContext", "UpTo", "UpToContext", "UpByOne", "UpByOneContext", "Run", "RunContext", "RunWithOptions", "RunWithOptionsContext", "Down", "DownContext", "DownTo", "DownToContext", "Redo", "RedoContext", "Reset", "ResetContext":
 		return true
 	default:
 		return false
@@ -215,21 +238,34 @@ func isGooseUpSelector(selector string) bool {
 }
 
 func gooseEntrypointAllowed(path, selector string, args []ast.Expr) bool {
-	switch path {
-	case "internal/databasemigrate/migrate.go":
-		return selector == "UpContext" || selector == "UpToContext"
-	case "internal/databasemigrate/authority_integration_test.go":
-		return selector == "UpToContext" && boundedGooseVersion(args, "cutoverVersion")
-	case "internal/testsupport/integrationdb/postgres.go":
-		return selector == "UpToContext" && boundedGooseVersion(args, "baselineVersion")
-	case "internal/authstepup/security_event_integration_test.go":
-		return selector == "UpTo" && boundedGooseVersion(args, "")
-	case "internal/fulfilmentwindows/store_integration_test.go":
-		// The explicit baseline-plus-V2-071 fixture uses only local versions 1..39.
-		return selector == "UpTo" && exactGooseVersion(args, 39)
-	default:
-		return false
+	type allowance struct {
+		path           string
+		selector       string
+		maximumVersion int64
+		reason         string
 	}
+	allowlist := []allowance{
+		{"internal/databasemigrate/migrate.go", "UpContext", cutoverVersion, "production migration authority"},
+		{"internal/databasemigrate/migrate.go", "UpToContext", cutoverVersion, "accepted-boundary fixture authority"},
+		{"internal/authstepup/security_event_integration_test.go", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
+		{"internal/fulfilmentwindows/store_integration_test.go", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
+		{"internal/fulfilmentwindows/store_integration_test.go", "Down", 39, "single-step V2-071 consumer rollback fixture"},
+		{"internal/storepayments/store_postgres_test.go", "Down", cutoverVersion, "destructive-down refusal probe"},
+	}
+	for _, allowed := range allowlist {
+		if allowed.path != path || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
+			continue
+		}
+		switch {
+		case path == "internal/databasemigrate/migrate.go" && selector == "UpToContext":
+			return boundedGooseVersion(args, "cutoverVersion", "maximumVersion")
+		case selector == "UpTo" || selector == "UpToContext":
+			return exactGooseVersion(args, allowed.maximumVersion)
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 func exactGooseVersion(args []ast.Expr, accepted int64) bool {
@@ -244,13 +280,17 @@ func exactGooseVersion(args []ast.Expr, accepted int64) bool {
 	return err == nil && value == accepted
 }
 
-func boundedGooseVersion(args []ast.Expr, acceptedIdentifier string) bool {
+func boundedGooseVersion(args []ast.Expr, acceptedIdentifiers ...string) bool {
 	if len(args) == 0 {
 		return false
 	}
 	version := args[len(args)-1]
 	if identifier, ok := version.(*ast.Ident); ok {
-		return acceptedIdentifier != "" && identifier.Name == acceptedIdentifier
+		return slices.Contains(acceptedIdentifiers, identifier.Name)
+	}
+	if pointer, ok := version.(*ast.StarExpr); ok {
+		identifier, ok := pointer.X.(*ast.Ident)
+		return ok && slices.Contains(acceptedIdentifiers, identifier.Name)
 	}
 	literal, ok := version.(*ast.BasicLit)
 	if !ok || literal.Kind != token.INT {

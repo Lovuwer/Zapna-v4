@@ -37,6 +37,7 @@ type authorityIntegrationHarness struct {
 
 func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 	harness := newAuthorityIntegrationHarness(t, true)
+	harness.migratorPassword = strings.Repeat("p", 32) + `\'quoted`
 	ctx := context.Background()
 	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err == nil {
 		t.Fatal("pre-cutover database satisfied the migration authority contract")
@@ -45,7 +46,9 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 	if err := Cutover(ctx, config); err != nil {
 		t.Fatalf("cut over hostile baseline: %v", err)
 	}
-	if err := Cutover(ctx, config); err != nil {
+	idempotentConfig := config
+	idempotentConfig.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-idempotent.json")
+	if err := Cutover(ctx, idempotentConfig); err != nil {
 		t.Fatalf("idempotent cutover: %v", err)
 	}
 	if err := UpToForFixture(ctx, harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err != nil {
@@ -107,6 +110,7 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			assertLoginPassword(t, harness, oldPassword, true)
 			assertLoginPassword(t, harness, rotatedPassword, false)
 			config.afterMutation = nil
+			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-retry.json")
 			if err := Cutover(context.Background(), config); err != nil {
 				t.Fatalf("retry %s cutover: %v", mutationClass, err)
 			}
@@ -151,6 +155,18 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		}},
 		{"function_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) OWNER TO postgres`)
+			return func() {}
+		}},
+		{"function_configuration", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) SET search_path = public`)
+			return func() {}
+		}},
+		{"function_security", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.api_add_business_days(timestamp with time zone, integer) SECURITY DEFINER`)
+			return func() {}
+		}},
+		{"function_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE EXECUTE ON FUNCTION public.api_add_business_days(timestamp with time zone, integer) FROM PUBLIC`)
 			return func() {}
 		}},
 		{"non_public_bypass_security_definer", func(t *testing.T, harness *authorityIntegrationHarness) func() {
@@ -736,6 +752,7 @@ func (h *authorityIntegrationHarness) makeRoleAndSettingStateHostile(t *testing.
 		`ALTER ROLE zapna_core_migrator SET default_transaction_isolation = 'serializable'`,
 		"ALTER ROLE " + quoteIdentifier(h.applicationRole) + " IN DATABASE " + quoteIdentifier(h.databaseName) + " SET search_path = public",
 		"ALTER DATABASE " + quoteIdentifier(h.databaseName) + " SET default_transaction_isolation = 'repeatable read'",
+		"ALTER DATABASE " + quoteIdentifier(h.databaseName) + " SET standard_conforming_strings = off",
 	} {
 		if _, err := admin.Exec(ctx, statement); err != nil {
 			t.Fatalf("prepare hostile role state: %v", err)
