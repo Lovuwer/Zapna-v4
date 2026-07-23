@@ -4,7 +4,9 @@ package fulfilmentwindows
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -668,90 +670,464 @@ func openV2071IntegrationDatabase(
 ) (*sql.DB, *pgxpool.Pool, string, func()) {
 	t.Helper()
 
-	migratorDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_MIGRATION_URL"))
-	runtimeDSN := strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL"))
-	if migratorDSN == "" || runtimeDSN == "" {
+	if strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")) == "" {
 		if os.Getenv("ZAPNA_REQUIRE_INTEGRATION_DB") == "1" {
-			t.Fatal("ZAPNA_TEST_DATABASE_MIGRATION_URL and ZAPNA_TEST_DATABASE_URL are required")
+			t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
 		}
-		t.Skip("V2-071 integration database URLs are not set")
+		t.Skip("V2-071 authority test cluster URL is not set")
 	}
-
-	migratorConfig, err := pgx.ParseConfig(migratorDSN)
-	if err != nil {
-		t.Fatalf("parse migrator database URL: %v", err)
-	}
-	migratorConnection, err := pgx.ConnectConfig(ctx, migratorConfig)
-	if err != nil {
-		t.Fatalf("connect migrator: %v", err)
-	}
-	schema := "v2_071_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if _, err := migratorConnection.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
-		migratorConnection.Close(ctx)
-		t.Fatalf("create integration schema: %v", err)
-	}
-	migratorConnection.Close(ctx)
-
-	schemaConfig := migratorConfig.Copy()
-	schemaConfig.RuntimeParams["search_path"] = schema + ",public"
-	migratorDB := stdlib.OpenDB(*schemaConfig)
-	migratorDB.SetMaxOpenConns(1)
-	migratorDB.SetMaxIdleConns(1)
 
 	if err := goose.SetDialect("postgres"); err != nil {
 		t.Fatalf("set goose dialect: %v", err)
 	}
-	gooseTable := "goose_db_version_" + strings.TrimPrefix(schema, "v2_071_")
-	goose.SetTableName(gooseTable)
 	migrationDir := stageV2071MigrationFixture(t)
-	if err := goose.UpTo(migratorDB, migrationDir, 39); err != nil {
-		t.Fatalf("goose up V2-071: %v", err)
+	fixture, err := newV2071IntegrationDatabase(ctx, false, func(ownerDB *sql.DB) error {
+		return goose.UpTo(ownerDB, migrationDir, 39)
+	})
+	if err != nil {
+		t.Fatalf("open V2-071 integration database: %v", err)
+	}
+	cleanup := func() {
+		if err := fixture.cleanup(context.Background()); err != nil {
+			t.Errorf("clean up V2-071 integration database: %v", err)
+		}
+	}
+	return fixture.ownerDB, fixture.runtimePool, "public", cleanup
+}
+
+type v2071IntegrationDatabase struct {
+	ownerDB     *sql.DB
+	runtimePool *pgxpool.Pool
+	cleanup     func(context.Context) error
+}
+
+func newV2071IntegrationDatabase(
+	ctx context.Context,
+	injectRuntimeSetRole bool,
+	migrate func(*sql.DB) error,
+) (result *v2071IntegrationDatabase, resultErr error) {
+	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if clusterURL == "" {
+		return nil, errors.New("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	clusterConfig, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		return nil, fmt.Errorf("parse authority test cluster URL: %w", err)
+	}
+	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return nil, fmt.Errorf("connect authority test cluster: %w", err)
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- setup result is authoritative
+	if err := attestV2071PrerequisiteGroups(ctx, admin); err != nil {
+		return nil, err
 	}
 
-	runtimeConfig, err := pgxpool.ParseConfig(runtimeDSN)
+	suffix, err := v2071RandomHex(16)
 	if err != nil {
-		t.Fatalf("parse runtime database URL: %v", err)
+		return nil, err
 	}
-	runtimeRole := runtimeConfig.ConnConfig.User
-	if runtimeRole == "" {
-		t.Fatal("runtime database URL must name a role")
+	ownerPassword, err := v2071RandomHex(24)
+	if err != nil {
+		return nil, err
 	}
-	roleIdentifier := pgx.Identifier{runtimeRole}.Sanitize()
-	schemaIdentifier := pgx.Identifier{schema}.Sanitize()
+	runtimePassword, err := v2071RandomHex(24)
+	if err != nil {
+		return nil, err
+	}
+	databaseName := "zapna_v2071_" + suffix
+	ownerRole := "zapna_v2071_owner_" + suffix
+	runtimeRole := "zapna_v2071_runtime_" + suffix
+	databaseIdentifier := pgx.Identifier{databaseName}.Sanitize()
+	ownerIdentifier := pgx.Identifier{ownerRole}.Sanitize()
+	runtimeIdentifier := pgx.Identifier{runtimeRole}.Sanitize()
+
+	var ownerDB *sql.DB
+	var runtimePool *pgxpool.Pool
+	var databaseCreated, ownerCreated, runtimeCreated bool
+	cleanup := func(cleanupCtx context.Context) error {
+		var cleanupErrors []error
+		if runtimePool != nil {
+			runtimePool.Close()
+		}
+		if ownerDB != nil {
+			if closeErr := ownerDB.Close(); closeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("close fixture owner database: %w", closeErr))
+			}
+		}
+		cleanupAdmin, connectErr := pgx.ConnectConfig(cleanupCtx, clusterConfig)
+		if connectErr != nil {
+			return errors.Join(append(cleanupErrors, fmt.Errorf("connect fixture cleanup: %w", connectErr))...)
+		}
+		defer cleanupAdmin.Close(cleanupCtx) //nolint:errcheck -- cleanup result is authoritative
+		if databaseCreated {
+			if _, dropErr := cleanupAdmin.Exec(cleanupCtx, "DROP DATABASE "+databaseIdentifier+" WITH (FORCE)"); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop fixture database: %w", dropErr))
+			}
+		}
+		if runtimeCreated {
+			if _, dropErr := cleanupAdmin.Exec(cleanupCtx, "DROP ROLE "+runtimeIdentifier); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop fixture runtime role: %w", dropErr))
+			}
+		}
+		if ownerCreated {
+			if _, dropErr := cleanupAdmin.Exec(cleanupCtx, "DROP ROLE "+ownerIdentifier); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("drop fixture owner role: %w", dropErr))
+			}
+		}
+		return errors.Join(cleanupErrors...)
+	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = errors.Join(resultErr, cleanup(context.Background()))
+		}
+	}()
+
+	roleOptions := " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT PASSWORD "
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+ownerIdentifier+roleOptions+"'"+ownerPassword+"'"); err != nil {
+		return nil, fmt.Errorf("create fixture owner role: %w", err)
+	}
+	ownerCreated = true
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+runtimeIdentifier+roleOptions+"'"+runtimePassword+"'"); err != nil {
+		return nil, fmt.Errorf("create fixture runtime role: %w", err)
+	}
+	runtimeCreated = true
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+databaseIdentifier+" OWNER "+ownerIdentifier); err != nil {
+		return nil, fmt.Errorf("create fixture database: %w", err)
+	}
+	databaseCreated = true
+	if injectRuntimeSetRole {
+		if _, err := admin.Exec(ctx, "GRANT "+ownerIdentifier+" TO "+runtimeIdentifier+" WITH INHERIT FALSE, SET TRUE"); err != nil {
+			return nil, fmt.Errorf("inject fixture runtime SET ROLE path: %w", err)
+		}
+	}
+	if err := attestV2071FixtureRoles(ctx, admin, ownerRole, runtimeRole); err != nil {
+		return nil, err
+	}
+
+	ownerConfig := clusterConfig.Copy()
+	ownerConfig.Database = databaseName
+	ownerConfig.User = ownerRole
+	ownerConfig.Password = ownerPassword
+	ownerConfig.RuntimeParams = map[string]string{"search_path": "public"}
+	ownerDB = stdlib.OpenDB(*ownerConfig)
+	ownerDB.SetMaxOpenConns(1)
+	ownerDB.SetMaxIdleConns(1)
+	if err := ownerDB.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("connect fixture owner: %w", err)
+	}
+	if _, err := ownerDB.ExecContext(ctx, "ALTER SCHEMA public OWNER TO "+ownerIdentifier); err != nil {
+		return nil, fmt.Errorf("own fixture public schema: %w", err)
+	}
+	if migrate == nil {
+		return nil, errors.New("V2-071 migration callback is required")
+	}
+	if err := migrate(ownerDB); err != nil {
+		return nil, fmt.Errorf("goose up V2-071: %w", err)
+	}
+
 	grants := []string{
-		"GRANT USAGE ON SCHEMA " + schemaIdentifier + " TO " + roleIdentifier,
-		"GRANT SELECT, UPDATE ON outlet TO " + roleIdentifier,
-		"GRANT SELECT, INSERT ON fulfilment_window_template TO " + roleIdentifier,
-		"GRANT SELECT, INSERT, UPDATE ON fulfilment_window_slot TO " + roleIdentifier,
-		"GRANT SELECT ON fulfilment_window_booking TO " + roleIdentifier,
-		"GRANT SELECT, INSERT ON fulfilment_window_event TO " + roleIdentifier,
+		"GRANT USAGE ON SCHEMA public TO " + runtimeIdentifier,
+		"GRANT SELECT, UPDATE ON public.outlet TO " + runtimeIdentifier,
+		"GRANT SELECT, INSERT ON public.fulfilment_window_template TO " + runtimeIdentifier,
+		"GRANT SELECT, INSERT, UPDATE ON public.fulfilment_window_slot TO " + runtimeIdentifier,
+		"GRANT SELECT ON public.fulfilment_window_booking TO " + runtimeIdentifier,
+		"GRANT SELECT, INSERT ON public.fulfilment_window_event TO " + runtimeIdentifier,
 	}
 	for _, statement := range grants {
-		if _, err := migratorDB.ExecContext(ctx, statement); err != nil {
-			t.Fatalf("grant V2-071 runtime privileges: %v", err)
+		if _, err := ownerDB.ExecContext(ctx, statement); err != nil {
+			return nil, fmt.Errorf("grant V2-071 runtime privileges: %w", err)
 		}
 	}
+	if err := attestV2071PrerequisiteGroups(ctx, admin); err != nil {
+		return nil, err
+	}
 
-	runtimeConfig.ConnConfig.RuntimeParams["search_path"] = schema + ",public"
-	runtimePool, err := pgxpool.NewWithConfig(ctx, runtimeConfig)
+	runtimeConfig, err := pgxpool.ParseConfig(clusterURL)
 	if err != nil {
-		t.Fatalf("open runtime pool: %v", err)
+		return nil, fmt.Errorf("parse fixture runtime pool config: %w", err)
+	}
+	runtimeConfig.ConnConfig.Database = databaseName
+	runtimeConfig.ConnConfig.User = runtimeRole
+	runtimeConfig.ConnConfig.Password = runtimePassword
+	runtimeConfig.ConnConfig.RuntimeParams = map[string]string{"search_path": "public"}
+	runtimePool, err = pgxpool.NewWithConfig(ctx, runtimeConfig)
+	if err != nil {
+		return nil, fmt.Errorf("open fixture runtime pool: %w", err)
+	}
+	if err := runtimePool.Ping(ctx); err != nil {
+		return nil, fmt.Errorf("connect fixture runtime: %w", err)
+	}
+	if err := attestV2071RuntimeAuthority(ctx, ownerDB, runtimePool, ownerRole, runtimeRole); err != nil {
+		return nil, err
 	}
 
-	cleanup := func() {
-		runtimePool.Close()
-		_ = migratorDB.Close()
-		connection, connectErr := pgx.ConnectConfig(context.Background(), migratorConfig)
-		if connectErr == nil {
-			_, _ = connection.Exec(
-				context.Background(),
-				"DROP SCHEMA IF EXISTS "+schemaIdentifier+" CASCADE",
-			)
-			connection.Close(context.Background())
-		}
-		goose.SetTableName("goose_db_version")
+	return &v2071IntegrationDatabase{
+		ownerDB:     ownerDB,
+		runtimePool: runtimePool,
+		cleanup:     cleanup,
+	}, nil
+}
+
+func v2071RandomHex(bytes int) (string, error) {
+	value := make([]byte, bytes)
+	if _, err := rand.Read(value); err != nil {
+		return "", fmt.Errorf("generate V2-071 fixture identity: %w", err)
 	}
-	return migratorDB, runtimePool, schema, cleanup
+	return hex.EncodeToString(value), nil
+}
+
+func attestV2071PrerequisiteGroups(ctx context.Context, admin *pgx.Conn) error {
+	groups := []string{
+		"zapna_core_runtime",
+		"zapna_import_parser_raw_executor",
+		"zapna_import_parser_maintenance",
+	}
+	var exact bool
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*) = 3
+		   AND COALESCE(bool_and(
+		       NOT rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+		       AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+		       AND NOT rolinherit
+		   ), false)
+		  FROM pg_catalog.pg_roles
+		 WHERE rolname = ANY($1::text[])
+	`, groups).Scan(&exact); err != nil {
+		return fmt.Errorf("attest V2-071 prerequisite groups: %w", err)
+	}
+	if !exact {
+		return errors.New("V2-071 prerequisite groups are missing or privileged")
+	}
+	var memberships int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM pg_catalog.pg_auth_members AS membership
+		  JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+		  JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+		 WHERE granted.rolname = ANY($1::text[])
+		    OR member.rolname = ANY($1::text[])
+	`, groups).Scan(&memberships); err != nil {
+		return fmt.Errorf("attest V2-071 prerequisite memberships: %w", err)
+	}
+	if memberships != 0 {
+		return fmt.Errorf("V2-071 prerequisite groups have %d memberships", memberships)
+	}
+	return nil
+}
+
+func attestV2071FixtureRoles(ctx context.Context, admin *pgx.Conn, ownerRole, runtimeRole string) error {
+	if ownerRole == runtimeRole {
+		return errors.New("V2-071 fixture owner and runtime roles must be distinct")
+	}
+	roles := []string{ownerRole, runtimeRole}
+	var exact bool
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*) = 2
+		   AND COALESCE(bool_and(
+		       rolcanlogin AND NOT rolsuper AND NOT rolbypassrls
+		       AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolreplication
+		       AND NOT rolinherit
+		   ), false)
+		  FROM pg_catalog.pg_roles
+		 WHERE rolname = ANY($1::text[])
+	`, roles).Scan(&exact); err != nil {
+		return fmt.Errorf("attest V2-071 fixture roles: %w", err)
+	}
+	if !exact {
+		return errors.New("V2-071 fixture owner or runtime role is privileged")
+	}
+	var memberships int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM pg_catalog.pg_auth_members AS membership
+		  JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+		  JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+		 WHERE granted.rolname = ANY($1::text[])
+		    OR member.rolname = ANY($1::text[])
+	`, roles).Scan(&memberships); err != nil {
+		return fmt.Errorf("attest V2-071 fixture role memberships: %w", err)
+	}
+	if memberships != 0 {
+		return fmt.Errorf("V2-071 fixture runtime has a membership or SET ROLE path")
+	}
+	var riskyReachability int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*)
+		  FROM pg_catalog.pg_roles AS risky
+		 WHERE risky.rolname <> $1
+		   AND (
+		       risky.rolname = $2
+		       OR risky.rolname LIKE '%migrator%'
+		       OR risky.rolsuper
+		       OR risky.rolbypassrls
+		   )
+		   AND (
+		       pg_catalog.pg_has_role($1, risky.rolname, 'MEMBER')
+		       OR pg_catalog.pg_has_role($1, risky.rolname, 'SET')
+		   )
+	`, runtimeRole, ownerRole).Scan(&riskyReachability); err != nil {
+		return fmt.Errorf("attest V2-071 fixture SET ROLE reachability: %w", err)
+	}
+	if riskyReachability != 0 {
+		return errors.New("V2-071 fixture runtime can reach an owner, migrator, superuser, or BYPASSRLS role")
+	}
+	return nil
+}
+
+type v2071RelationPrivileges struct {
+	selectPrivilege     bool
+	insertPrivilege     bool
+	updatePrivilege     bool
+	deletePrivilege     bool
+	truncatePrivilege   bool
+	referencesPrivilege bool
+	triggerPrivilege    bool
+}
+
+func attestV2071RuntimeAuthority(
+	ctx context.Context,
+	ownerDB *sql.DB,
+	runtimePool *pgxpool.Pool,
+	ownerRole, runtimeRole string,
+) error {
+	var ownerSession, ownerCurrent, runtimeSession, runtimeCurrent string
+	if err := ownerDB.QueryRowContext(ctx, `SELECT session_user, current_user`).Scan(&ownerSession, &ownerCurrent); err != nil {
+		return fmt.Errorf("inspect V2-071 owner session: %w", err)
+	}
+	if err := runtimePool.QueryRow(ctx, `SELECT session_user, current_user`).Scan(&runtimeSession, &runtimeCurrent); err != nil {
+		return fmt.Errorf("inspect V2-071 runtime session: %w", err)
+	}
+	if ownerSession != ownerRole || ownerCurrent != ownerRole ||
+		runtimeSession != runtimeRole || runtimeCurrent != runtimeRole ||
+		ownerSession == runtimeSession {
+		return fmt.Errorf(
+			"V2-071 fixture sessions are not distinct owner/runtime identities: owner=%s/%s runtime=%s/%s",
+			ownerSession,
+			ownerCurrent,
+			runtimeSession,
+			runtimeCurrent,
+		)
+	}
+
+	var superuser, bypassRLS, createDB, createRole, databaseOwner, schemaOwner, relationOwner bool
+	var schemaUsage, schemaCreate bool
+	if err := runtimePool.QueryRow(ctx, `
+		SELECT role.rolsuper,
+		       role.rolbypassrls,
+		       role.rolcreatedb,
+		       role.rolcreaterole,
+		       database.datdba = role.oid,
+		       namespace.nspowner = role.oid,
+		       EXISTS (
+		           SELECT 1
+		             FROM pg_catalog.pg_class AS relation
+		            WHERE relation.relowner = role.oid
+		       ),
+		       pg_catalog.has_schema_privilege(role.rolname, 'public', 'USAGE'),
+		       pg_catalog.has_schema_privilege(role.rolname, 'public', 'CREATE')
+		  FROM pg_catalog.pg_roles AS role
+		  JOIN pg_catalog.pg_database AS database ON database.datname = current_database()
+		  JOIN pg_catalog.pg_namespace AS namespace ON namespace.nspname = 'public'
+		 WHERE role.rolname = current_user
+	`).Scan(
+		&superuser,
+		&bypassRLS,
+		&createDB,
+		&createRole,
+		&databaseOwner,
+		&schemaOwner,
+		&relationOwner,
+		&schemaUsage,
+		&schemaCreate,
+	); err != nil {
+		return fmt.Errorf("attest V2-071 runtime authority: %w", err)
+	}
+	if superuser || bypassRLS || createDB || createRole || databaseOwner || schemaOwner || relationOwner ||
+		!schemaUsage || schemaCreate {
+		return fmt.Errorf(
+			"V2-071 runtime authority is unsafe: superuser=%t bypass=%t createdb=%t createrole=%t database_owner=%t schema_owner=%t relation_owner=%t schema_usage=%t schema_create=%t",
+			superuser,
+			bypassRLS,
+			createDB,
+			createRole,
+			databaseOwner,
+			schemaOwner,
+			relationOwner,
+			schemaUsage,
+			schemaCreate,
+		)
+	}
+
+	connection, err := runtimePool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire V2-071 runtime connection: %w", err)
+	}
+	defer connection.Release()
+	if _, setRoleErr := connection.Exec(ctx, "SET ROLE "+pgx.Identifier{ownerRole}.Sanitize()); setRoleErr == nil {
+		_, _ = connection.Exec(ctx, "RESET ROLE")
+		return errors.New("V2-071 runtime can SET ROLE to fixture owner")
+	} else if postgresErrorCode(setRoleErr) != "42501" {
+		return fmt.Errorf("V2-071 runtime SET ROLE denial: %w", setRoleErr)
+	}
+
+	expected := map[string]v2071RelationPrivileges{
+		"outlet":                     {selectPrivilege: true, updatePrivilege: true},
+		"fulfilment_window_template": {selectPrivilege: true, insertPrivilege: true},
+		"fulfilment_window_slot":     {selectPrivilege: true, insertPrivilege: true, updatePrivilege: true},
+		"fulfilment_window_booking":  {selectPrivilege: true},
+		"fulfilment_window_event":    {selectPrivilege: true, insertPrivilege: true},
+	}
+	seen := make(map[string]bool, len(expected))
+	rows, err := runtimePool.Query(ctx, `
+		SELECT relation.relname,
+		       pg_catalog.has_table_privilege($1, relation.oid, 'SELECT'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'INSERT'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'UPDATE'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'DELETE'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'TRUNCATE'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'REFERENCES'),
+		       pg_catalog.has_table_privilege($1, relation.oid, 'TRIGGER')
+		  FROM pg_catalog.pg_class AS relation
+		  JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+		 WHERE namespace.nspname = 'public'
+		   AND relation.relkind IN ('r','p')
+		 ORDER BY relation.relname
+	`, runtimeRole)
+	if err != nil {
+		return fmt.Errorf("inspect V2-071 runtime relation privileges: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var relation string
+		var actual v2071RelationPrivileges
+		if err := rows.Scan(
+			&relation,
+			&actual.selectPrivilege,
+			&actual.insertPrivilege,
+			&actual.updatePrivilege,
+			&actual.deletePrivilege,
+			&actual.truncatePrivilege,
+			&actual.referencesPrivilege,
+			&actual.triggerPrivilege,
+		); err != nil {
+			return fmt.Errorf("scan V2-071 runtime relation privileges: %w", err)
+		}
+		want := expected[relation]
+		if actual != want {
+			return fmt.Errorf("V2-071 runtime privileges on %s = %+v, want %+v", relation, actual, want)
+		}
+		if _, required := expected[relation]; required {
+			seen[relation] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate V2-071 runtime relation privileges: %w", err)
+	}
+	if len(seen) != len(expected) {
+		return fmt.Errorf("V2-071 runtime privilege inventory found %d required relations, want %d", len(seen), len(expected))
+	}
+	return nil
 }
 
 const v2071FixtureVersion = int64(39)
@@ -837,6 +1213,29 @@ func TestV2071MigrationFixtureIsBounded(t *testing.T) {
 	}
 	if got := entries[len(entries)-1].Name(); got != "00039_v2_071_fulfilment_windows.sql" {
 		t.Fatalf("final fixture migration = %s", got)
+	}
+}
+
+func TestV2071FixtureRejectsRuntimeSetRoleReachability(t *testing.T) {
+	if strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")) == "" {
+		if os.Getenv("ZAPNA_REQUIRE_INTEGRATION_DB") == "1" {
+			t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+		}
+		t.Skip("V2-071 authority test cluster URL is not set")
+	}
+	fixture, err := newV2071IntegrationDatabase(
+		context.Background(),
+		true,
+		func(*sql.DB) error {
+			return errors.New("migration callback reached before runtime authority rejection")
+		},
+	)
+	if fixture != nil {
+		_ = fixture.cleanup(context.Background())
+		t.Fatal("hostile V2-071 fixture returned a runtime pool")
+	}
+	if err == nil || err.Error() != "V2-071 fixture runtime has a membership or SET ROLE path" {
+		t.Fatalf("hostile V2-071 fixture error = %v, want SET ROLE reachability rejection", err)
 	}
 }
 
