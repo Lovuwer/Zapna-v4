@@ -25,6 +25,17 @@
 
 Do not edit shared/generated files listed in Plan 00.
 
+## Exact-Head PostgreSQL Fixture Ownership
+
+`services/core/internal/storepayments/store_postgres_test.go` is V2-012-owned.
+Its private fixture stages only the accepted baseline plus the exact V2-012
+migration head. The fixture is test-only and confers no production migration
+or ACL authority. V2-004 Plan 11 owns its exact AST admission. V2-068, V2-071,
+and future migrations are forbidden dependencies.
+
+The earlier blanket skip language is superseded by the V2-012 exact-head
+fixture repair commit and must never be interpreted as approval.
+
 ## Task 1: Freeze States, Problems, And Guards
 
 - [ ] Write failing table tests for the exact canonical payment states: `provider_order_submitted`, `provider_order_created`, `checkout_pending`, `provider_order_unknown`, `verified_paid`, `verified_failed`, `expired`, and `manual_review`.
