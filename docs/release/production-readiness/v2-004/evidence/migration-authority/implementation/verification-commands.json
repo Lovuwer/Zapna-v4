@@ -1,0 +1,94 @@
+{
+  "schema_version": "v2-004.migration-authority-verification.v1",
+  "candidate_sha": "74d9f107a7598d3aa5c578f135b58373caf8e642",
+  "generated_at": "2026-07-23T05:49:38.2743471Z",
+  "result": "passed",
+  "engine_versions": {
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "pnpm": "10.12.1",
+    "postgres": "16.8"
+  },
+  "source_sha256": {
+    "package.json": "1b4e14cbb68c6e6fab311078a0c3ffc9ede735bfb8e0171035381dbb3fdd3ad4",
+    "pnpm-lock.yaml": "1226179ed63680f5f9a7babf1ed054425bfc640d1a4bd923cea56bc68ba8c0f4"
+  },
+  "commands": [
+    {
+      "id": "pnpm_install",
+      "cwd": ".",
+      "command": "corepack pnpm@10.12.1 install --frozen-lockfile --ignore-scripts",
+      "exit_code": 0,
+      "duration_ms": 4533
+    },
+    {
+      "id": "package_lock_diff",
+      "cwd": ".",
+      "command": "git diff --exit-code -- package.json pnpm-lock.yaml",
+      "exit_code": 0,
+      "duration_ms": 9
+    },
+    {
+      "id": "go_authority_unit",
+      "cwd": "services/core",
+      "command": "go test ./internal/databasemigrate ./cmd/core-migrate ./cmd/core-db-authority -count=1",
+      "exit_code": 0,
+      "duration_ms": 4617
+    },
+    {
+      "id": "node_contracts",
+      "cwd": ".",
+      "command": "node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 23749
+    },
+    {
+      "id": "node_synthetic_fixture",
+      "cwd": ".",
+      "command": "node --experimental-strip-types --test scripts/v2-029/upload-rc-synthetic.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 119893
+    },
+    {
+      "id": "foundation_integration",
+      "cwd": ".",
+      "command": "node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/integration.json",
+      "exit_code": 0,
+      "duration_ms": 301517
+    },
+    {
+      "id": "repo_typecheck",
+      "cwd": ".",
+      "command": "corepack pnpm repo:typecheck --report json",
+      "exit_code": 0,
+      "duration_ms": 2812
+    },
+    {
+      "id": "repo_spec",
+      "cwd": ".",
+      "command": "corepack pnpm repo:spec",
+      "exit_code": 0,
+      "duration_ms": 597
+    },
+    {
+      "id": "repo_docs",
+      "cwd": ".",
+      "command": "corepack pnpm repo:docs",
+      "exit_code": 0,
+      "duration_ms": 607
+    },
+    {
+      "id": "diff_check",
+      "cwd": ".",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "duration_ms": 19
+    }
+  ],
+  "artifact_sha256": {
+    "authority.json": "467c827a7ce9f303eac6f7647bc7278df2b3b179473a152b033b809c2b848ef8",
+    "migration.json": "22653b5eeac7a8bb6795abd0c5ee2839e95b681699e9d618a4ee520ff75157c1",
+    "integration.json": "9753316a05ccb05af580626949ee23b8e321bcfa791be2c230ee4c8b4a638d94"
+  }
+}
