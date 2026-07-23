@@ -50,6 +50,7 @@
 - Modify `infra/v2-029-upload-evidence/core.Dockerfile`, `compose.yaml`, `compose.test.yaml`, `postgres/init/01-create-test-role.sh`, `run-core-migrate.sh`, and `lib/core-runtime-environment.lib`
 - Modify `scripts/v2-029/upload-rc-contract.ts` and `upload-rc-stack.test.mjs`
 - Modify `scripts/v2-029/upload-rc-synthetic-contract.ts`, `upload-rc-synthetic.ts`, and `upload-rc-synthetic.test.mjs` as approved transitive Plan 08 fixture dependencies, limited to independently generating, exactly validating, and testing the migrator password, candidate SHA, release ID, and migration evidence hash salt.
+- Modify `scripts/v2-029/upload-rc-preflight.ts` and `upload-rc-preflight.test.mjs` as an approved review-repair dependency, limited to rejecting path or value reuse across the administrative, runtime, and migrator database credentials before Compose render.
 - Modify `ops/runbooks/storefront-api-base.md`
 - Create `docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/authority.json`, `migration.json`, `integration.json`, and `verification-commands.json`; these secret-safe artifacts bind the immutable source-only candidate and are committed in a second, evidence-only Plan 08 commit before Plan 09 starts.
 
@@ -188,7 +189,7 @@ go test ./internal/databasemigrate ./cmd/core-migrate ./cmd/core-db-authority -c
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
-node --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs
+node --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/integration.json
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

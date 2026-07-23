@@ -3,87 +3,51 @@ package db
 import (
 	"context"
 	"fmt"
-	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
-type v2033Plan01CDSNs struct {
-	authorityMigrator string
-	baseline          string
-	runtime           string
-	raw               string
-	maintenance       string
-}
-
 type v2033Plan01CPools struct {
-	migrator    *pgxpool.Pool
+	fixture     *pgxpool.Pool
 	runtime     *pgxpool.Pool
 	raw         *pgxpool.Pool
 	maintenance *pgxpool.Pool
 }
 
-func requireV2033Plan01CDSNs(t *testing.T) v2033Plan01CDSNs {
-	t.Helper()
-	dsns := v2033Plan01CDSNs{
-		authorityMigrator: os.Getenv("ZAPNA_TEST_MIGRATOR_DATABASE_URL"),
-		baseline:          os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL"),
-		runtime:           os.Getenv("ZAPNA_TEST_DATABASE_URL"),
-		raw:               os.Getenv("ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL"),
-		maintenance:       os.Getenv("ZAPNA_TEST_MAINTENANCE_DATABASE_URL"),
-	}
-	seen := map[string]string{}
-	for name, dsn := range map[string]string{
-		"ZAPNA_TEST_MIGRATOR_DATABASE_URL":          dsns.authorityMigrator,
-		"ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL": dsns.baseline,
-		"ZAPNA_TEST_DATABASE_URL":                   dsns.runtime,
-		"ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL":      dsns.raw,
-		"ZAPNA_TEST_MAINTENANCE_DATABASE_URL":       dsns.maintenance,
-	} {
-		if dsn == "" {
-			t.Fatalf("%s is required for %s", name, t.Name())
-		}
-		if previous := seen[dsn]; previous != "" {
-			t.Fatalf("%s and %s must use distinct login DSNs", previous, name)
-		}
-		seen[dsn] = name
-	}
-	return dsns
-}
-
 func openV2033Plan01CPools(t *testing.T, ctx context.Context) v2033Plan01CPools {
 	t.Helper()
-	dsns := requireV2033Plan01CDSNs(t)
-	open := func(name, dsn string) *pgxpool.Pool {
-		pool, err := pgxpool.New(ctx, dsn)
-		if err != nil {
-			t.Fatalf("connect %s database identity: %v", name, err)
-		}
-		t.Cleanup(pool.Close)
-		return pool
-	}
-	pools := v2033Plan01CPools{
-		migrator:    open("NOBYPASS baseline fixture owner", dsns.baseline),
-		runtime:     open("runtime", dsns.runtime),
-		raw:         open("raw executor", dsns.raw),
-		maintenance: open("maintenance", dsns.maintenance),
-	}
-	assertV2033Plan01CIdentity(t, ctx, pools.migrator, connectionUser(t, dsns.baseline), "zapna_core_runtime")
-	assertV2033Plan01CIdentity(t, ctx, pools.runtime, connectionUser(t, dsns.runtime), "zapna_core_runtime")
-	assertV2033Plan01CIdentity(t, ctx, pools.raw, connectionUser(t, dsns.raw), "zapna_import_parser_raw_executor")
-	assertV2033Plan01CIdentity(t, ctx, pools.maintenance, connectionUser(t, dsns.maintenance), "zapna_import_parser_maintenance")
-	return pools
-}
-
-func connectionUser(t *testing.T, dsn string) string {
-	t.Helper()
-	config, err := pgx.ParseConfig(dsn)
+	allocated, cleanup, err := integrationdb.OpenV2033PrivilegeFixture(ctx, filepath.Join("..", "..", "migrations"))
 	if err != nil {
-		t.Fatalf("parse integration identity: %v", err)
+		t.Fatalf("allocate V2-033 privilege fixture: %v", err)
 	}
-	return config.User
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean V2-033 privilege fixture: %v", err)
+		}
+	})
+	pools := v2033Plan01CPools{
+		fixture: allocated.Fixture, runtime: allocated.Runtime, raw: allocated.Raw, maintenance: allocated.Maintenance,
+	}
+	seen := map[string]bool{}
+	for _, identity := range []struct {
+		pool  *pgxpool.Pool
+		group string
+	}{
+		{pools.fixture, "zapna_core_runtime"}, {pools.runtime, "zapna_core_runtime"},
+		{pools.raw, "zapna_import_parser_raw_executor"}, {pools.maintenance, "zapna_import_parser_maintenance"},
+	} {
+		login := identity.pool.Config().ConnConfig.User
+		if seen[login] {
+			t.Fatalf("V2-033 privilege fixture reused login %s", login)
+		}
+		seen[login] = true
+		assertV2033Plan01CIdentity(t, ctx, identity.pool, login, identity.group)
+	}
+	return pools
 }
 
 func assertV2033Plan01CIdentity(t *testing.T, ctx context.Context, pool *pgxpool.Pool, login, soleGroup string) {
@@ -112,6 +76,20 @@ func assertV2033Plan01CIdentity(t *testing.T, ctx context.Context, pool *pgxpool
 		rawMember != wantMembership["zapna_import_parser_raw_executor"] ||
 		maintenanceMember != wantMembership["zapna_import_parser_maintenance"] {
 		t.Fatalf("identity %s attributes or one-group membership drifted", login)
+	}
+	var roleName string
+	var admin, inherit, set bool
+	if err := pool.QueryRow(ctx, `
+		SELECT role.rolname, membership.admin_option, membership.inherit_option, membership.set_option
+		FROM pg_catalog.pg_auth_members AS membership
+		JOIN pg_catalog.pg_roles AS role ON role.oid=membership.roleid
+		JOIN pg_catalog.pg_roles AS member ON member.oid=membership.member
+		WHERE member.rolname=session_user
+	`).Scan(&roleName, &admin, &inherit, &set); err != nil {
+		t.Fatalf("inspect %s exact membership: %v", login, err)
+	}
+	if roleName != soleGroup || admin || !inherit || set {
+		t.Fatalf("identity %s membership options drifted", login)
 	}
 }
 

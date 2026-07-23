@@ -2,6 +2,8 @@ package databasemigrate
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -16,6 +18,37 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+type migrationTestConnector struct{ connects int }
+
+func (connector *migrationTestConnector) Connect(context.Context) (driver.Conn, error) {
+	connector.connects++
+	return migrationTestDriverConn{}, nil
+}
+
+func (*migrationTestConnector) Driver() driver.Driver { return nil }
+
+type migrationTestDriverConn struct{}
+
+func (migrationTestDriverConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errors.New("not implemented")
+}
+func (migrationTestDriverConn) Close() error              { return nil }
+func (migrationTestDriverConn) Begin() (driver.Tx, error) { return nil, errors.New("not implemented") }
+func (migrationTestDriverConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return nil, driver.ErrBadConn
+}
+
+func TestSingleConnectionConnectorFailsClosedOnReplacement(t *testing.T) {
+	underlying := &migrationTestConnector{}
+	database := sql.OpenDB(newSingleConnectionConnector(underlying))
+	database.SetMaxOpenConns(1)
+	defer database.Close()
+	_, err := database.ExecContext(context.Background(), "SELECT 1")
+	if !errors.Is(err, errMigrationPhysicalConnectionReplacement) || underlying.connects != 1 {
+		t.Fatalf("database/sql replacement was not rejected before the driver: attempts=%d err=%v", underlying.connects, err)
+	}
+}
 
 func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
 	valid := MigrationConfig{
@@ -230,10 +263,18 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 
 func isGooseUpSelector(selector string) bool {
 	switch selector {
-	case "Up", "UpContext", "UpTo", "UpToContext", "UpByOne", "UpByOneContext", "Run", "RunContext", "RunWithOptions", "RunWithOptionsContext", "Down", "DownContext", "DownTo", "DownToContext", "Redo", "RedoContext", "Reset", "ResetContext":
+	case "Up", "UpContext", "UpTo", "UpToContext", "UpByOne", "UpByOneContext", "Run", "RunContext", "RunWithOptions", "RunWithOptionsContext", "Down", "DownContext", "DownTo", "DownToContext", "Redo", "RedoContext", "Reset", "ResetContext", "NewProvider", "Provider":
 		return true
 	default:
 		return false
+	}
+}
+
+func TestGooseSelectorGateRejectsProviderConstruction(t *testing.T) {
+	for _, selector := range []string{"NewProvider", "Provider"} {
+		if !isGooseUpSelector(selector) {
+			t.Fatalf("goose.%s can bypass the migration-authority AST gate", selector)
+		}
 	}
 }
 

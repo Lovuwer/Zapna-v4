@@ -117,6 +117,7 @@ function foundationCommands() {
     "TestAuthorityCutoverPreservesLiveV2033FunctionInvocation",
     "TestMigrationAuthoritySerializesConcurrentJobs",
     "TestMigrationAuthorityEvidenceArtifacts",
+    "TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries",
     "TestBoundedGlobalMigrationAuthorityCompatibility",
   ];
   const callerSelectors = [
@@ -133,11 +134,15 @@ function foundationCommands() {
     "TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose",
     "TestV2029UploadCreateConcurrentResourceRefreshPostgres",
     "TestUploadProcessConcurrentPostgresUsesDurableClaimAndWorkerFoundation",
+    "TestV2033ImportParserPrivileges",
+    "TestV2033ImportParserPrivilegesFunctionACLInventory",
+    "TestV2033ImportParserRawExecutor",
+    "TestV2033ImportParserMaintenance",
   ];
   return [
     {
       id: "goose-entrypoint-discovery", cwd: "repo", selectors: [],
-      argv: ["rg", "-n", "goose\\.(Up|UpTo|Run)", "services/core", "--glob", "*.go"],
+      argv: ["rg", "-n", "goose\\.(Up|UpTo|Run|NewProvider|Provider)", "services/core", "--glob", "*.go"],
     },
     {
       id: "goose-entrypoint-gate", cwd: "core", selectors: ["TestGooseEntrypointsUseMigrationAuthority"],
@@ -169,7 +174,7 @@ function foundationCommands() {
 function normalizeRG(stdout) {
   const records = [];
   for (const line of stdout.split(/\r?\n/)) {
-    const match = line.match(/^(.+?):(\d+):.*goose\.(UpToContext|UpContext|UpTo|Up|RunContext|Run)/);
+    const match = line.match(/^(.+?):(\d+):.*goose\.(UpToContext|UpContext|UpTo|Up|RunContext|Run|NewProvider|Provider)/);
     if (!match) continue;
     records.push({ path: match[1].replaceAll("\\", "/"), line: Number(match[2]), selector: match[3] });
   }

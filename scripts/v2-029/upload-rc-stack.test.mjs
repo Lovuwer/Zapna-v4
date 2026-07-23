@@ -334,8 +334,10 @@ test("migration authority credentials, HBA, and dependency custody are exact", a
   assert.match(launcherSource, /ZAPNA_MIGRATOR_DATABASE_URL/);
   assert.match(dockerfile, /core-db-authority/);
   assert.match(dockerfile, /install -d -m 0700 -o 1000 -g 1000 \/run\/zapna-migration-evidence\/implementation/);
-  assert.match(launcherSource, /ZAPNA_AUTHORITY_EVIDENCE_OUT=\/run\/zapna-migration-evidence\/implementation\/authority\.json/);
-  assert.match(launcherSource, /ZAPNA_MIGRATION_EVIDENCE_OUT=\/run\/zapna-migration-evidence\/implementation\/migration\.json/);
+  assert.match(launcherSource, /attempt_directory=\/run\/zapna-migration-evidence\/implementation\/\$release_id/);
+  assert.match(launcherSource, /""\|\[!A-Za-z0-9\]\*\|\*\[!A-Za-z0-9\._-\]\*/);
+  assert.match(launcherSource, /ZAPNA_AUTHORITY_EVIDENCE_OUT=\$attempt_directory\/authority\.json/);
+  assert.match(launcherSource, /ZAPNA_MIGRATION_EVIDENCE_OUT=\$attempt_directory\/migration\.json/);
   for (const service of [authority, migration]) {
     assert.equal(service.user, "1000:1000");
     assert.equal(service.read_only, true);

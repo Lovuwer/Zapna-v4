@@ -19,7 +19,7 @@ function virtualPreflight(command, overrides = {}) {
   for (const secret of inventory) {
     const path = `/secure/${secret}`;
     environment[uploadRCDeploymentSecretEnvironment[secret]] = path;
-    entries.set(path, { kind: "file", mode: 0o600 });
+    entries.set(path, { kind: "file", mode: 0o600, contents: `${secret}-${"x".repeat(64)}\n` });
   }
   const calls = [];
   const dependencies = {
@@ -40,11 +40,28 @@ function virtualPreflight(command, overrides = {}) {
         isSymbolicLink: () => entry.kind === "symlink",
       };
     },
+    readFile(path) {
+      const entry = entries.get(path);
+      if (!entry || entry.kind !== "file") throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      return entry.contents;
+    },
     run(command) { calls.push(command); return { exitCode: 0, stdout: "{}" }; },
     ...overrides.dependencies,
   };
   return { environment, entries, calls, dependencies, options: { command, composePath, repoRoot, ...overrides.options } };
 }
+
+test("production preflight rejects reused database credential paths or values", () => {
+  const samePath = virtualPreflight("start-stack");
+  samePath.environment.ZAPNA_V2_029_POSTGRES_MIGRATOR_PASSWORD_FILE = "/secure/postgres_app_password";
+  assert.throws(() => runProductionPreflight(samePath.options, samePath.dependencies), /operator preflight failed/);
+  assert.deepEqual(samePath.calls, []);
+
+  const sameValue = virtualPreflight("start-stack");
+  sameValue.entries.get("/secure/postgres_migrator_password").contents = sameValue.entries.get("/secure/postgres_app_password").contents;
+  assert.throws(() => runProductionPreflight(sameValue.options, sameValue.dependencies), /operator preflight failed/);
+  assert.deepEqual(sameValue.calls, []);
+});
 
 test("production preflight keeps an exact phase-specific secret inventory", () => {
   assert.deepEqual(uploadRCPreflightSecretInventory, {

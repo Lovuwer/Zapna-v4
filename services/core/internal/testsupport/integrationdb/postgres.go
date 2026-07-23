@@ -24,6 +24,16 @@ const baselineVersion int64 = 202607190050
 
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
+// V2033PrivilegeFixture exposes only the four NOBYPASS pools required by the
+// V2-033 privilege regression. Credentials and privileged URLs remain private
+// to the allocator.
+type V2033PrivilegeFixture struct {
+	Fixture     *pgxpool.Pool
+	Runtime     *pgxpool.Pool
+	Raw         *pgxpool.Pool
+	Maintenance *pgxpool.Pool
+}
+
 // OpenMigrated creates one cryptographically unique database, applies the
 // accepted baseline as the legacy application owner, cuts over authority, and
 // returns only the NOBYPASS application/runtime pool.
@@ -146,6 +156,122 @@ func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPref
 		return cleanupDatabase(cleanupContext)
 	}
 	return pool, cleanup, nil
+}
+
+// OpenV2033PrivilegeFixture builds the exact V2-033 login surface on one
+// cryptographically unique database allocated through OpenMigrated.
+func OpenV2033PrivilegeFixture(ctx context.Context, migrationDir string) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
+	fixture, baseCleanup, err := OpenMigrated(ctx, "", migrationDir, "v2033-privileges")
+	if err != nil {
+		return result, nil, err
+	}
+	result.Fixture = fixture
+	clusterConfig, err := pgx.ParseConfig(strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")))
+	if err != nil {
+		return result, nil, errors.Join(err, baseCleanup(context.Background()))
+	}
+	databaseName := fixture.Config().ConnConfig.Database
+	suffix, err := randomHex(12)
+	if err != nil {
+		return result, nil, errors.Join(err, baseCleanup(context.Background()))
+	}
+	type loginSpec struct {
+		name, password, group string
+		pool                  **pgxpool.Pool
+	}
+	logins := []loginSpec{
+		{"zapna_it_runtime_" + suffix, "", "zapna_core_runtime", &result.Runtime},
+		{"zapna_it_raw_" + suffix, "", "zapna_import_parser_raw_executor", &result.Raw},
+		{"zapna_it_maintenance_" + suffix, "", "zapna_import_parser_maintenance", &result.Maintenance},
+	}
+	for index := range logins {
+		logins[index].password, err = randomHex(24)
+		if err != nil {
+			return result, nil, errors.Join(err, baseCleanup(context.Background()))
+		}
+	}
+
+	cleanup := func(cleanupContext context.Context) error {
+		for _, pool := range []*pgxpool.Pool{result.Runtime, result.Raw, result.Maintenance} {
+			if pool != nil {
+				pool.Close()
+			}
+		}
+		var cleanupErrors []error
+		if err := baseCleanup(cleanupContext); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
+		}
+		admin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
+		if connectErr != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 cleanup: %w", connectErr))
+			return errors.Join(cleanupErrors...)
+		}
+		defer admin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
+		for _, login := range logins {
+			if _, revokeErr := admin.Exec(cleanupContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
+			}
+			if _, dropErr := admin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
+			}
+		}
+		return errors.Join(cleanupErrors...)
+	}
+	setupFailed := true
+	defer func() {
+		if setupFailed {
+			resultErr = errors.Join(resultErr, cleanup(context.Background()))
+		}
+	}()
+
+	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return result, nil, fmt.Errorf("integrationdb: connect V2-033 role allocator: %w", err)
+	}
+	for _, login := range logins {
+		for _, statement := range []string{
+			"CREATE ROLE " + quoteIdentifier(login.name) + " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT PASSWORD " + quoteLiteral(login.password),
+			"GRANT " + quoteIdentifier(login.group) + " TO " + quoteIdentifier(login.name) + " WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+			"GRANT CONNECT ON DATABASE " + quoteIdentifier(databaseName) + " TO " + quoteIdentifier(login.name),
+		} {
+			if _, err := admin.Exec(ctx, statement); err != nil {
+				_ = admin.Close(ctx)
+				return result, nil, fmt.Errorf("integrationdb: provision V2-033 login: %w", err)
+			}
+		}
+	}
+	if err := admin.Close(ctx); err != nil {
+		return result, nil, err
+	}
+	targetConfig := clusterConfig.Copy()
+	targetConfig.Database = databaseName
+	targetAdmin, err := pgx.ConnectConfig(ctx, targetConfig)
+	if err != nil {
+		return result, nil, fmt.Errorf("integrationdb: connect V2-033 target: %w", err)
+	}
+	for _, login := range logins {
+		if _, err := targetAdmin.Exec(ctx, "GRANT USAGE ON SCHEMA public TO "+quoteIdentifier(login.name)); err != nil {
+			_ = targetAdmin.Close(ctx)
+			return result, nil, fmt.Errorf("integrationdb: grant V2-033 schema usage: %w", err)
+		}
+	}
+	if err := targetAdmin.Close(ctx); err != nil {
+		return result, nil, err
+	}
+	for index := range logins {
+		poolConfig, err := pgxpool.ParseConfig(connectionString(clusterConfig, databaseName, logins[index].name, logins[index].password))
+		if err != nil {
+			return result, nil, err
+		}
+		poolConfig.MaxConns = 4
+		pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+		if err != nil {
+			return result, nil, err
+		}
+		*logins[index].pool = pool
+	}
+	setupFailed = false
+	return result, cleanup, nil
 }
 
 func provisionBaselineRoles(ctx context.Context, admin *pgx.Conn, applicationRole, applicationPassword string) error {

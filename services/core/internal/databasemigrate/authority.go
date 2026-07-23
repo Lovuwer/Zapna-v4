@@ -542,6 +542,12 @@ type aclState struct {
 	Privilege string
 }
 
+type functionACLState struct {
+	Grantee   string
+	Privilege string
+	Grantable bool
+}
+
 type functionState struct {
 	Identity       string
 	Owner          string
@@ -549,14 +555,17 @@ type functionState struct {
 }
 
 type functionInventoryState struct {
-	Identity        string
-	Owner           string
-	OwnerBypassRLS  bool
-	SecurityDefiner bool
-	Kind            string
-	Definition      string
-	Configuration   string
-	ACL             string
+	Namespace             string
+	Identity              string
+	Owner                 string
+	OwnerBypassRLS        bool
+	SecurityDefiner       bool
+	Kind                  string
+	Definition            string
+	Configuration         string
+	ConfigurationSettings []string
+	ACL                   string
+	NonOwnerACL           []functionACLState
 }
 
 type migrationSnapshot struct {
@@ -579,6 +588,7 @@ type migrationSnapshot struct {
 	StockRLSEnabled         bool
 	StockRLSForced          bool
 	SecurityDefiners        []functionState
+	Functions               []functionInventoryState
 	FunctionInventorySHA256 string
 }
 
@@ -609,6 +619,7 @@ func (s migrationSnapshot) clone() migrationSnapshot {
 		clone.ReferenceACL[key] = slices.Clone(value)
 	}
 	clone.SecurityDefiners = slices.Clone(s.SecurityDefiners)
+	clone.Functions = slices.Clone(s.Functions)
 	return clone
 }
 
@@ -688,6 +699,22 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 			return fmt.Errorf("security definer %s has bypass owner", function.Identity)
 		}
 	}
+	for _, function := range snapshot.Functions {
+		if function.Namespace != "public" || function.Owner != ownerRole || function.OwnerBypassRLS {
+			return fmt.Errorf("additive function contract failed for %s", function.Identity)
+		}
+		if function.ACL == "" {
+			return fmt.Errorf("additive function %s retains default privileges", function.Identity)
+		}
+		for _, acl := range function.NonOwnerACL {
+			if acl.Privilege != "EXECUTE" || acl.Grantable || (acl.Grantee != runtimeRole && acl.Grantee != rawRole && acl.Grantee != maintenanceRole) {
+				return fmt.Errorf("additive function %s has unsafe ACL", function.Identity)
+			}
+		}
+		if function.SecurityDefiner && !slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, public"}) {
+			return fmt.Errorf("security definer %s has unpinned search path", function.Identity)
+		}
+	}
 	if snapshot.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
 		return fmt.Errorf("function inventory contract failed: got %s want %s", snapshot.FunctionInventorySHA256, acceptedFunctionInventorySHA256)
 	}
@@ -715,10 +742,21 @@ WITH application_roles AS (
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
 	WHERE namespace.nspname = 'public'
 ), user_functions AS (
-	SELECT pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
+	SELECT namespace.nspname AS namespace,
+		pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
 		owner.rolname AS owner, owner.rolbypassrls AS owner_bypass_rls, procedure.prosecdef AS security_definer,
 		procedure.prokind AS kind, pg_catalog.pg_get_functiondef(procedure.oid) AS definition,
-		COALESCE(procedure.proconfig::text, '') AS configuration, COALESCE(procedure.proacl::text, '') AS acl
+		COALESCE(procedure.proconfig::text, '') AS configuration,
+		COALESCE(pg_catalog.to_jsonb(procedure.proconfig), '[]'::jsonb) AS configuration_settings,
+		COALESCE(procedure.proacl::text, '') AS acl,
+		COALESCE((
+			SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+				'Grantee', CASE WHEN function_acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(function_acl.grantee) END,
+				'Privilege', function_acl.privilege_type, 'Grantable', function_acl.is_grantable
+			) ORDER BY 1)
+			FROM pg_catalog.aclexplode(COALESCE(procedure.proacl, pg_catalog.acldefault('f', procedure.proowner))) AS function_acl
+			WHERE function_acl.grantee <> procedure.proowner
+		), '[]'::jsonb) AS non_owner_acl
 	FROM pg_catalog.pg_proc AS procedure
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
 	JOIN pg_catalog.pg_roles AS owner ON owner.oid = procedure.proowner
@@ -835,9 +873,10 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 	(SELECT relforcerowsecurity FROM public_relations WHERE relname = 'stock_snapshot' AND relkind IN ('r', 'p')),
 	COALESCE((
 		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
-			'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls,
+			'Namespace', namespace, 'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls,
 			'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
-			'Configuration', configuration, 'ACL', acl
+			'Configuration', configuration, 'ConfigurationSettings', configuration_settings,
+			'ACL', acl, 'NonOwnerACL', non_owner_acl
 		) ORDER BY identity) FROM user_functions
 	), '[]'::jsonb)::text,
 	COALESCE((
@@ -906,6 +945,11 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	if err := decodeCatalogJSON(functionsJSON, &functions); err != nil {
 		return snapshot, err
 	}
+	for _, function := range functions {
+		if function.Owner == ownerRole {
+			snapshot.Functions = append(snapshot.Functions, function)
+		}
+	}
 	var securityDefiners []functionState
 	if err := decodeCatalogJSON(securityDefinersJSON, &securityDefiners); err != nil {
 		return snapshot, err
@@ -925,6 +969,9 @@ func decodeCatalogJSON(raw string, destination any) error {
 func hashFunctionInventory(functions []functionInventoryState, applicationRole string) string {
 	hash := sha256.New()
 	for _, function := range functions {
+		if function.Owner == ownerRole {
+			continue
+		}
 		owner, acl := function.Owner, function.ACL
 		if owner == applicationRole {
 			owner = "$application"

@@ -275,6 +275,49 @@ func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
 	}
 }
 
+func TestMigrationAuthorityAllowsOwnerOwnedAdditiveFunctionAndRetries(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over additive-function fixture: %v", err)
+	}
+	migrationDirectory := t.TempDir()
+	migration := `-- +goose Up
+CREATE FUNCTION public.v2_004_additive_function() RETURNS integer
+LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$;
+REVOKE ALL ON FUNCTION public.v2_004_additive_function() FROM PUBLIC;
+
+-- +goose Down
+DROP FUNCTION public.v2_004_additive_function();
+`
+	if err := os.WriteFile(filepath.Join(migrationDirectory, "202607190051_v2_004_additive_function.sql"), []byte(migration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Up(ctx, harness.migratorURL(), migrationDirectory); err != nil {
+		t.Fatalf("apply owner-owned additive function: %v", err)
+	}
+	if err := Up(ctx, harness.migratorURL(), migrationDirectory); err != nil {
+		t.Fatalf("retry owner-owned additive function migration: %v", err)
+	}
+	database, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var owner string
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(procedure.proowner)
+		FROM pg_catalog.pg_proc AS procedure
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid=procedure.pronamespace
+		WHERE namespace.nspname='public' AND procedure.proname='v2_004_additive_function'
+	`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner != ownerRole {
+		t.Fatalf("additive function owner=%s want %s", owner, ownerRole)
+	}
+}
+
 func TestBoundedGlobalMigrationAuthorityCompatibility(t *testing.T) {
 	t.Run("non_read_committed_fails_before_grants", func(t *testing.T) {
 		harness, _ := newBoundedGlobalHarness(t)

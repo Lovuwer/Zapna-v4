@@ -31,8 +31,8 @@ func newV2033Plan01CFixture(t *testing.T, ctx context.Context, pools v2033Plan01
 		rowID:   fmt.Sprintf("%08x-21c0-421c-821c-%s", len(label)+3, suffix),
 		actorID: fmt.Sprintf("%08x-31c0-431c-831c-%s", len(label)+4, suffix),
 	}
-	insertV2033ScopeFixture(t, ctx, pools.migrator, fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID)
-	if _, err := pools.migrator.Exec(ctx, `
+	insertV2033ScopeFixture(t, ctx, pools.fixture, fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID)
+	if _, err := pools.fixture.Exec(ctx, `
 		INSERT INTO public.auth_actor_identity (
 			actor_id, kratos_identity_id_hash, actor_type, status, created_at, updated_at
 		) VALUES ($1::uuid, decode(md5($1::text) || md5('v2-033-01c:' || $1::text), 'hex'),
@@ -42,7 +42,7 @@ func newV2033Plan01CFixture(t *testing.T, ctx context.Context, pools v2033Plan01
 		t.Fatalf("insert Plan01C actor fixture: %v", err)
 	}
 	if grantCapability {
-		insertV2033Plan01CCapability(t, ctx, pools.migrator, fixture, "active")
+		insertV2033Plan01CCapability(t, ctx, pools.fixture, fixture, "active")
 	}
 	err := WithTenant(ctx, pools.runtime, TenantContext{TenantID: fixture.scope.tenantID, ActorID: fixture.actorID, RequestID: testRequest}, func(ctx context.Context, tx Tx) error {
 		if err := fixture.scope.createRun(ctx, tx, fixture.runID, "parsing"); err != nil {
@@ -181,7 +181,7 @@ func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
 		"reject_stock_import_staged_row_mutation()":                                                 {},
 		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)":                            {false, false, true},
 	}
-	rows, err := pools.migrator.Query(ctx, `
+	rows, err := pools.fixture.Query(ctx, `
 		SELECT p.oid::regprocedure::text,
 			has_function_privilege('public', p.oid, 'EXECUTE'),
 			has_function_privilege('zapna_core_runtime', p.oid, 'EXECUTE'),
@@ -260,10 +260,10 @@ func TestV2033ImportParserRawExecutor(t *testing.T) {
 	nonStaged := newV2033Plan01CFixture(t, ctx, pools, "raw-non-staged", false, true, true)
 	assertV2033Plan01CRawEmpty(t, ctx, pools.raw, nonStaged)
 	expired := newV2033Plan01CFixture(t, ctx, pools, "raw-expired", true, false, true)
-	insertV2033Plan01CCapability(t, ctx, pools.migrator, expired, "expired")
+	insertV2033Plan01CCapability(t, ctx, pools.fixture, expired, "expired")
 	assertV2033Plan01CRawEmpty(t, ctx, pools.raw, expired)
 	caseBound := newV2033Plan01CFixture(t, ctx, pools, "raw-case-bound", true, false, true)
-	insertV2033Plan01CCapability(t, ctx, pools.migrator, caseBound, "case_bound")
+	insertV2033Plan01CCapability(t, ctx, pools.fixture, caseBound, "case_bound")
 	assertV2033Plan01CRawEmpty(t, ctx, pools.raw, caseBound)
 	assertV2033Plan01CTwoPageOrder(t, ctx, pools)
 
@@ -435,7 +435,7 @@ func TestV2033ImportParserMaintenance(t *testing.T) {
 		return err
 	})
 	assertV2033SQLState(t, err, "22023", "NULL cleanup action")
-	assertV2033Plan01CRowCount(t, ctx, pools.migrator, fixture, 1)
+	assertV2033Plan01CRowCount(t, ctx, pools.fixture, fixture, 1)
 	err = withV2033Plan01CContext(ctx, pools.maintenance, fixture.scope.tenantID, fixture.actorID, testRequest, func(tx pgx.Tx) error {
 		var runID pgtype.UUID
 		var deleted int32

@@ -106,6 +106,58 @@ func TestValidateMigrationSnapshotAcceptsOwnerPhase(t *testing.T) {
 	}
 }
 
+func TestValidateMigrationSnapshotAllowsOnlyPublicOwnerOwnedAdditiveFunctions(t *testing.T) {
+	base := validMigrationSnapshot()
+	base.Functions = []functionInventoryState{{
+		Namespace: "public", Identity: "public.v2_004_additive()", Owner: ownerRole,
+		ACL: "{zapna_core_owner=X/zapna_core_owner}",
+	}}
+	if err := validateMigrationSnapshot(base, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("public owner-owned additive function rejected: %v", err)
+	}
+	pinnedDefiner := base.clone()
+	pinnedDefiner.Functions[0].SecurityDefiner = true
+	pinnedDefiner.Functions[0].ConfigurationSettings = []string{"search_path=pg_catalog, public"}
+	if err := validateMigrationSnapshot(pinnedDefiner, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("pinned owner-owned security definer rejected: %v", err)
+	}
+
+	for _, test := range []struct {
+		name   string
+		mutate func(*functionInventoryState)
+	}{
+		{"non-owner", func(function *functionInventoryState) { function.Owner = base.ApplicationRole }},
+		{"outside public", func(function *functionInventoryState) { function.Namespace = "hostile" }},
+		{"bypass owner", func(function *functionInventoryState) { function.OwnerBypassRLS = true }},
+		{"default privileges", func(function *functionInventoryState) { function.ACL = "" }},
+		{"public execute", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{Grantee: "PUBLIC", Privilege: "EXECUTE"}}
+		}},
+		{"migrator execute", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{Grantee: migratorRole, Privilege: "EXECUTE"}}
+		}},
+		{"unexpected privilege", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{Grantee: runtimeRole, Privilege: "ALTER"}}
+		}},
+		{"grant option", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{Grantee: runtimeRole, Privilege: "EXECUTE", Grantable: true}}
+		}},
+		{"unpinned security definer", func(function *functionInventoryState) { function.SecurityDefiner = true }},
+		{"hostile security definer suffix", func(function *functionInventoryState) {
+			function.SecurityDefiner = true
+			function.ConfigurationSettings = []string{"search_path=pg_catalog, public, hostile"}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := base.clone()
+			test.mutate(&snapshot.Functions[0])
+			if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err == nil {
+				t.Fatal("unsafe additive function was accepted")
+			}
+		})
+	}
+}
+
 func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t *testing.T) {
 	base := validMigrationSnapshot()
 	for role := range base.Roles {

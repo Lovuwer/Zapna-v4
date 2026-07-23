@@ -59,6 +59,12 @@ test("foundation runner is serial, secret-safe, and always tears down", async ()
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.equal(stopped, 1);
   assert.ok(calls.length > 1);
+	for (const selector of [
+		"TestV2033ImportParserPrivileges",
+		"TestV2033ImportParserPrivilegesFunctionACLInventory",
+		"TestV2033ImportParserRawExecutor",
+		"TestV2033ImportParserMaintenance",
+	]) assert.match(calls.join("\n"), new RegExp(selector));
   assert.equal(report.result, "failed");
   assert.doesNotMatch(JSON.stringify(report), /fixture-secret|postgres:\/\//);
   await rm(directory, { recursive: true, force: true });

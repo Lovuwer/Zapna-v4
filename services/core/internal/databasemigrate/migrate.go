@@ -4,17 +4,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
@@ -23,9 +26,43 @@ import (
 const advisoryLockID = 202607140029
 
 var (
-	ErrConfiguration                     = errors.New("database migration configuration is invalid")
-	ErrMigrationCommittedEvidencePending = errors.New("migration committed but evidence is pending")
+	ErrConfiguration                          = errors.New("database migration configuration is invalid")
+	ErrMigrationCommittedEvidencePending      = errors.New("migration committed but evidence is pending")
+	errMigrationPhysicalConnectionReplacement = errors.New("migration physical connection replacement rejected")
 )
+
+type singleConnectionConnector struct {
+	connector driver.Connector
+	mu        sync.Mutex
+	claimed   bool
+}
+
+func newSingleConnectionConnector(connector driver.Connector) driver.Connector {
+	return &singleConnectionConnector{connector: connector}
+}
+
+func (connector *singleConnectionConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	connector.mu.Lock()
+	if connector.claimed {
+		connector.mu.Unlock()
+		return nil, errMigrationPhysicalConnectionReplacement
+	}
+	connector.claimed = true
+	connector.mu.Unlock()
+	return connector.connector.Connect(ctx)
+}
+
+func (connector *singleConnectionConnector) Driver() driver.Driver {
+	return connector.connector.Driver()
+}
+
+func openSingleConnectionDatabase(databaseURL string) (*sql.DB, error) {
+	config, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(newSingleConnectionConnector(stdlib.GetConnector(*config))), nil
+}
 
 type MigrationConfig struct {
 	DatabaseURL        string
@@ -222,7 +259,7 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	if err := config.validateCore(); err != nil {
 		return nil, nil, false, false, err
 	}
-	database, err := sql.Open("pgx", strings.TrimSpace(config.DatabaseURL))
+	database, err := openSingleConnectionDatabase(strings.TrimSpace(config.DatabaseURL))
 	if err != nil {
 		return nil, nil, false, false, err
 	}

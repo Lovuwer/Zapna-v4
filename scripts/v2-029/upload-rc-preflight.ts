@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import process from "node:process";
 
@@ -29,6 +29,7 @@ type PreflightDependencies = {
   platform: NodeJS.Platform;
   realpath(path: string): string;
   lstat(path: string): StatLike;
+  readFile(path: string): string;
   run: FixedCommandRunner;
 };
 
@@ -44,6 +45,7 @@ const defaultDependencies: PreflightDependencies = {
   platform: process.platform,
   realpath: (path) => realpathSync(path),
   lstat: (path) => lstatSync(path),
+  readFile: (path) => readFileSync(path, "utf8"),
   run: runFixedCommand,
 };
 
@@ -56,12 +58,16 @@ export function runProductionPreflight(options: PreflightOptions, dependencies: 
     validateComposeFile(options.composePath, canonicalRoot, dependencies);
 
     const exactOverrides: NodeJS.ProcessEnv = {};
+    const canonicalSecrets = new Map<DeploymentSecretName, string>();
     for (const name of uploadRCPreflightSecretInventory[options.command]) {
       const variable = uploadRCDeploymentSecretEnvironment[name];
       const path = dependencies.environment[variable];
       if (typeof path !== "string") throw new Error("required secret path is missing");
-      exactOverrides[variable] = validateExistingSecret(path, canonicalRoot, dependencies);
+      const canonical = validateExistingSecret(path, canonicalRoot, dependencies);
+      exactOverrides[variable] = canonical;
+      canonicalSecrets.set(name, canonical);
     }
+    if (options.command === "start-stack") validateDistinctDatabaseCredentials(canonicalSecrets, dependencies);
 
     const outputName = outputSecretFor(options.command);
     let outputAuthorityPath: string | undefined;
@@ -91,6 +97,22 @@ export function runProductionPreflight(options: PreflightOptions, dependencies: 
   } catch {
     throw new Error("operator preflight failed");
   }
+}
+
+function validateDistinctDatabaseCredentials(paths: ReadonlyMap<DeploymentSecretName, string>, dependencies: PreflightDependencies): void {
+  const names = ["postgres_password", "postgres_app_password", "postgres_migrator_password"] as const;
+  const canonical = names.map((name) => paths.get(name));
+  if (canonical.some((path) => path === undefined) || new Set(canonical).size !== names.length) {
+    throw new Error("database credential paths are not distinct");
+  }
+  const values = canonical.map((path) => readDatabaseCredential(dependencies.readFile(path!)));
+  if (new Set(values).size !== names.length) throw new Error("database credential values are not distinct");
+}
+
+function readDatabaseCredential(raw: string): string {
+  const match = /^([A-Za-z0-9._-]{32,128})(?:\r?\n)?$/.exec(raw);
+  if (!match) throw new Error("database credential is invalid");
+  return match[1];
 }
 
 function validateComposeFile(path: string, canonicalRoot: string, dependencies: PreflightDependencies): void {
