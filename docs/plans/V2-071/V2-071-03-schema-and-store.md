@@ -26,6 +26,29 @@
 - Create: `services/core/internal/fulfilmentwindows/store_test.go`
 - Create: `services/core/internal/fulfilmentwindows/store_integration_test.go`
 
+### Bounded migration fixture ownership decision
+
+V2-071 owns the private baseline-plus-V2-071 fixture already present in
+`services/core/internal/fulfilmentwindows/store_integration_test.go`. The
+owner repair is immutable at source commit
+`1c5df2f2e2c15e985be4b636f7f5d5365fe67fb0`. This fixture is test-only V2-071
+schema/store support; it is not V2-004 production migration authority and does
+not widen the shared `integrationdb` allocator.
+
+The owned fixture keeps its explicit 39-entry manifest, literal head `39`,
+wrong-boundary `38` denial, and exact one-step rollback. It allocates one
+cryptographically unique disposable database with distinct NOBYPASS owner and
+runtime logins through `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`, attests without
+mutating or dropping the three coordinator-owned prerequisite groups, grants
+the runtime only the exact privileges exercised by the existing tests, rejects
+role reachability, and cleans up only its database and two roles.
+
+Restoring full-head `goose.Up`, including or discovering V2-012, V2-068, or a
+future migration, using a variable head, accepting a caller-supplied/shared
+database, returning to schema-only isolation, or widening the shared allocator
+is forbidden. The independent evidence and scoped verdict are recorded in
+Plan 04.
+
 Do not edit `services/core/sqlc.yaml`, `internal/db/queries/**`, generated `*sql.go`, central wiring, or another migration. Immediately before coding and merge run:
 
 ```powershell
