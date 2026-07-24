@@ -30,6 +30,18 @@
           "decision_reference": "coordinator_instruction_sha256:8d04fca1d3186c79a64a0a3015c553b6f5190310dc782c38bff9458e6dfcf433"
         }
       ]
+    },
+    {
+      "amendment_sha256": "76813de345a787e6637aa928b41aecd1d5efb933ed5e09c38b2dbf564dacee70",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-24T10:33:40Z",
+          "decision_reference": "coordinator_instruction_sha256:b16447f85762065ee7557fc40773a0235751e25d5084a674cf055f3910040d7e"
+        }
+      ]
     }
   ]
 }

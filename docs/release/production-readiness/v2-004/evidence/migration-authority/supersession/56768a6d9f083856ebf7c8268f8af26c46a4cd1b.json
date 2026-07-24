@@ -1,0 +1,46 @@
+{
+  "schema_version": "v2-004.migration-authority-supersession.v1",
+  "invalidated_source_sha": "8aebbd8b7bd7442df681bb9c16c27739d35ddf9e",
+  "invalidated_implementation_evidence_sha": "9f9162ce43b1c75d9a43e68adfcd5f757adc0d7b",
+  "invalidated_review_head_sha": "56768a6d9f083856ebf7c8268f8af26c46a4cd1b",
+  "status": "invalidated_by_forward_remediation",
+  "reason_codes": [
+    "non_public_namespace_boundary",
+    "temporary_schema_shadowing",
+    "v2_012_postgres_coverage_disabled",
+    "missing_owner_acceptance",
+    "retroactive_scope_authorization"
+  ],
+  "findings": [
+    {
+      "id": "V2-004-FWD-001",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "reason_code": "non_public_namespace_boundary"
+    },
+    {
+      "id": "V2-004-FWD-002",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "reason_code": "temporary_schema_shadowing"
+    },
+    {
+      "id": "V2-004-FWD-003",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "reason_code": "v2_012_postgres_coverage_disabled"
+    },
+    {
+      "id": "V2-004-FWD-004",
+      "severity": "P1",
+      "classification": "external_evidence",
+      "reason_code": "missing_owner_acceptance"
+    },
+    {
+      "id": "V2-004-FWD-005",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "reason_code": "retroactive_scope_authorization"
+    }
+  ]
+}
