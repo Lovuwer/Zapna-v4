@@ -1,0 +1,35 @@
+{
+  "schema_version": "v2-004.migration-authority-amendment-acceptance.v2",
+  "amendment_path": "docs/specs/V2-004-dedicated-migration-authority-amendment.md",
+  "plan_deviation": {
+    "status": "coordinator_authorized",
+    "authorized_by": "project_owner",
+    "project_owner_identity": "Joel",
+    "reason": "This side project has one project owner; separate Commerce Platform, Security, and SRE owner identities do not exist.",
+    "replaces": "The Plan 10 and Plan 15 requirement for three organizational owner acceptances is replaced by one hash-specific project_owner acceptance.",
+    "instruction_sha256": "8d04fca1d3186c79a64a0a3015c553b6f5190310dc782c38bff9458e6dfcf433",
+    "preserved_safeguards": [
+      "historical_hash_validation",
+      "supersession_record",
+      "plan_11_hostile_postgresql_tests",
+      "independent_luna_review",
+      "terra_adjudication",
+      "focused_verification",
+      "worker_cleanup"
+    ]
+  },
+  "acceptances": [
+    {
+      "amendment_sha256": "5b8e281e8b5e30d1c14392cb3ad3897c2d411d95adbc46bcafd37aa74c52e3be",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-24T09:59:46Z",
+          "decision_reference": "coordinator_instruction_sha256:8d04fca1d3186c79a64a0a3015c553b6f5190310dc782c38bff9458e6dfcf433"
+        }
+      ]
+    }
+  ]
+}
