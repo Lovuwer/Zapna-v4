@@ -277,7 +277,7 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	if _, err := database.ExecContext(ctx, "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
 		return nil, nil, false, true, err
 	}
-	if _, err := database.ExecContext(ctx, "SET search_path TO pg_catalog, public"); err != nil {
+	if _, err := database.ExecContext(ctx, "SET search_path TO pg_catalog, public, pg_temp"); err != nil {
 		return nil, nil, false, true, err
 	}
 	if _, err := database.ExecContext(ctx, "SET row_security = on"); err != nil {
@@ -348,6 +348,12 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	if err := validateRelationOwnershipTransition(ownerSnapshot.RelationOwners, postflight.RelationOwners); err != nil {
+		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateSchemaTransition(ownerSnapshot.Schemas, postflight.Schemas); err != nil {
+		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateDefaultACLTransition(ownerSnapshot.DefaultACL, postflight.DefaultACL, false); err != nil {
 		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	if postflight.BackendPID != authenticatedBackendPID {

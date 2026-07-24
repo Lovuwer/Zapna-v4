@@ -24,20 +24,191 @@ func TestNewSCRAMVerifierDoesNotExposePlaintext(t *testing.T) {
 }
 
 func TestValidateRelationOwnershipTransition(t *testing.T) {
-	before := map[string]string{"public.legacy": "application"}
-	if err := validateRelationOwnershipTransition(before, map[string]string{
-		"public.legacy": "application", "public.added": ownerRole,
+	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
+	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
+		{Namespace: "public", Identity: "public.legacy", Owner: "application"},
+		{Namespace: "public", Identity: "public.added", Owner: ownerRole},
 	}); err != nil {
 		t.Fatalf("safe additive owner rejected: %v", err)
 	}
-	for name, after := range map[string]map[string]string{
-		"legacy changed": {"public.legacy": ownerRole},
+	for name, after := range map[string][]relationOwnershipState{
+		"legacy changed": {{Namespace: "public", Identity: "public.legacy", Owner: ownerRole}},
 		"legacy dropped": {},
-		"migrator added": {"public.legacy": "application", "public.added": migratorRole},
+		"migrator added": {
+			{Namespace: "public", Identity: "public.legacy", Owner: "application"},
+			{Namespace: "public", Identity: "public.added", Owner: migratorRole},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := validateRelationOwnershipTransition(before, after); err == nil {
 				t.Fatal("unsafe relation ownership transition accepted")
+			}
+		})
+	}
+}
+
+func TestValidateNamespaceTransitionRejectsNonPublicAdditions(t *testing.T) {
+	before := validSchemaAuthority()
+	if err := validateSchemaTransition(before, slicesCloneSchemaAuthority(before)); err != nil {
+		t.Fatalf("unchanged namespace inventory rejected: %v", err)
+	}
+	added := slicesCloneSchemaAuthority(before)
+	added = append(added, schemaAuthorityState{Name: "hostile", Owner: "application"})
+	if err := validateSchemaTransition(before, added); err == nil {
+		t.Fatal("non-public additive namespace was accepted")
+	}
+	changed := slicesCloneSchemaAuthority(before)
+	changed[1].Owner = ownerRole
+	if err := validateSchemaTransition(before, changed); err == nil {
+		t.Fatal("pre-existing non-public namespace owner drift was accepted")
+	}
+}
+
+func TestValidateDefaultACLInventoryRejectsNonOwnerAuthority(t *testing.T) {
+	defaults, effective := validDefaultACLInventory()
+	if err := validateDefaultACLInventory(defaults, effective); err != nil {
+		t.Fatalf("safe default ACL inventory rejected: %v", err)
+	}
+	unrelatedOwnerGrantOption := cloneDefaultACL(defaults)
+	unrelatedOwnerGrantOption = append(unrelatedOwnerGrantOption, defaultACLState{
+		Owner: "legacy_owner", Namespace: "<global>", ObjectType: "tables",
+		Entries: []defaultACLEntryState{{
+			Grantor: "legacy_owner", Grantee: "legacy_owner", Privilege: "SELECT", Grantable: true,
+		}},
+	})
+	if err := validateDefaultACLInventory(unrelatedOwnerGrantOption, effective); err != nil {
+		t.Fatalf("safe unrelated owner-only grant option rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func([]defaultACLState) []defaultACLState
+	}{
+		{"runtime owner", func(values []defaultACLState) []defaultACLState {
+			values[0].Owner = runtimeRole
+			values[0].Entries[0].Grantor = runtimeRole
+			values[0].Entries[0].Grantee = runtimeRole
+			return values
+		}},
+		{"non-owner grantee", func(values []defaultACLState) []defaultACLState {
+			values[0].Entries = append(values[0].Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: runtimeRole, Privilege: "EXECUTE",
+			})
+			return values
+		}},
+		{"grantor drift", func(values []defaultACLState) []defaultACLState {
+			values[0].Entries[0].Grantor = "application"
+			return values
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hostile := test.mutate(cloneDefaultACL(defaults))
+			if err := validateDefaultACLInventory(hostile, effective); err == nil {
+				t.Fatal("unsafe default ACL inventory was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateMigrationSnapshotRequiresExplicitPgTempLast(t *testing.T) {
+	base := validMigrationSnapshot()
+	if err := validateMigrationSnapshot(base, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("explicit pg_temp-last search path rejected: %v", err)
+	}
+	for _, searchPath := range []string{
+		"pg_catalog, public",
+		"pg_temp, pg_catalog, public",
+		"pg_catalog, pg_temp, public",
+		"pg_catalog, public, pg_temp, hostile",
+	} {
+		t.Run(searchPath, func(t *testing.T) {
+			snapshot := base.clone()
+			snapshot.SearchPath = searchPath
+			if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err == nil {
+				t.Fatal("unsafe migration search path was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateNamespaceAuthorityRejectsMigrationOwnerNonPublicAccess(t *testing.T) {
+	base := validMigrationSnapshot()
+	if err := validateSchemaAuthority(base.Schemas); err != nil {
+		t.Fatalf("safe schema authority rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*schemaAuthorityState)
+	}{
+		{"owner owns namespace", func(value *schemaAuthorityState) { value.Owner = ownerRole }},
+		{"owner usage", func(value *schemaAuthorityState) { value.MigrationOwnerUsage = true }},
+		{"owner create", func(value *schemaAuthorityState) { value.MigrationOwnerCreate = true }},
+		{"migrator usage", func(value *schemaAuthorityState) { value.MigratorUsage = true }},
+		{"runtime usage", func(value *schemaAuthorityState) { value.RuntimeUsage = true }},
+		{"application usage", func(value *schemaAuthorityState) { value.ApplicationUsage = true }},
+		{"public usage", func(value *schemaAuthorityState) {
+			value.NonOwnerACL = append(value.NonOwnerACL, aclState{Grantee: "PUBLIC", Privilege: "USAGE"})
+		}},
+		{"bypass owner", func(value *schemaAuthorityState) { value.SchemaOwnerBypassRLS = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			schemas := slicesCloneSchemaAuthority(base.Schemas)
+			test.mutate(&schemas[1])
+			if err := validateSchemaAuthority(schemas); err == nil {
+				t.Fatal("non-public namespace authority was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateDefaultACLInventoryPreservesEmptyRowsAndGrantor(t *testing.T) {
+	before := []defaultACLState{{
+		Owner: "application", Namespace: "<global>", ObjectType: "tables",
+	}}
+	if err := validateDefaultACLTransition(before, cloneDefaultACL(before), false); err != nil {
+		t.Fatalf("unchanged empty default ACL row rejected: %v", err)
+	}
+	if err := validateDefaultACLTransition(before, nil, false); err == nil {
+		t.Fatal("empty default ACL catalog row disappearance was accepted")
+	}
+	withEntry := []defaultACLState{{
+		Owner: "application", Namespace: "public", ObjectType: "tables",
+		Entries: []defaultACLEntryState{{
+			Grantor: "application", Grantee: "application", Privilege: "SELECT",
+		}},
+	}}
+	grantorDrift := cloneDefaultACL(withEntry)
+	grantorDrift[0].Entries[0].Grantor = ownerRole
+	if err := validateDefaultACLTransition(withEntry, grantorDrift, false); err == nil {
+		t.Fatal("default ACL grantor drift was accepted")
+	}
+}
+
+func TestValidateDefaultACLEffectiveOwnerDefaults(t *testing.T) {
+	defaults, effective := validDefaultACLInventory()
+	if err := validateDefaultACLInventory(defaults, effective); err != nil {
+		t.Fatalf("safe effective owner defaults rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*defaultACLState)
+	}{
+		{"public function execute", func(value *defaultACLState) {
+			value.Entries = append(value.Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: "PUBLIC", Privilege: "EXECUTE",
+			})
+		}},
+		{"runtime table select", func(value *defaultACLState) {
+			value.Entries = append(value.Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: runtimeRole, Privilege: "SELECT",
+			})
+		}},
+		{"grant option", func(value *defaultACLState) { value.Entries[0].Grantable = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hostile := cloneDefaultACL(effective)
+			test.mutate(&hostile[0])
+			if err := validateDefaultACLInventory(defaults, hostile); err == nil {
+				t.Fatal("unsafe effective owner defaults were accepted")
 			}
 		})
 	}
@@ -333,8 +504,9 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 }
 
 func validMigrationSnapshot() migrationSnapshot {
+	defaults, effectiveDefaults := validDefaultACLInventory()
 	return migrationSnapshot{
-		BackendPID: 1234, SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public", RowSecurity: "on", TransactionIsolation: "read committed",
+		BackendPID: 1234, SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public, pg_temp", RowSecurity: "on", TransactionIsolation: "read committed",
 		ApplicationRole: "application",
 		Roles: map[string]roleState{
 			migratorRole: {Name: migratorRole, CanLogin: true, BypassRLS: true},
@@ -357,8 +529,103 @@ func validMigrationSnapshot() migrationSnapshot {
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
+		Schemas:                 validSchemaAuthority(),
+		DefaultACL:              defaults,
+		EffectiveOwnerDefaults:  effectiveDefaults,
 		FunctionInventorySHA256: acceptedFunctionInventorySHA256,
 	}
+}
+
+func validSchemaAuthority() []schemaAuthorityState {
+	return []schemaAuthorityState{
+		{
+			Name: "public", Owner: ownerRole,
+			NonOwnerACL: []aclState{
+				{Grantee: migratorRole, Privilege: "USAGE"},
+				{Grantee: runtimeRole, Privilege: "USAGE"},
+			},
+			ApplicationUsage: true, RuntimeUsage: true, MigratorUsage: true,
+			MigrationOwnerUsage: true, MigrationOwnerCreate: true,
+		},
+		{Name: "legacy_private", Owner: "legacy_schema_owner"},
+	}
+}
+
+func validDefaultACLInventory() ([]defaultACLState, []defaultACLState) {
+	defaults := []defaultACLState{
+		{
+			Owner: ownerRole, Namespace: "<global>", ObjectType: "functions",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "EXECUTE",
+			}},
+		},
+		{
+			Owner: ownerRole, Namespace: "<global>", ObjectType: "types",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE",
+			}},
+		},
+	}
+	effective := []defaultACLState{
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "functions",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "EXECUTE",
+			}},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "schemas",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "CREATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "sequences",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "SELECT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "UPDATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "tables",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "DELETE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "REFERENCES"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "SELECT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "TRIGGER"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "TRUNCATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "UPDATE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "types",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE",
+			}},
+		},
+	}
+	return defaults, effective
+}
+
+func slicesCloneSchemaAuthority(source []schemaAuthorityState) []schemaAuthorityState {
+	clone := make([]schemaAuthorityState, len(source))
+	copy(clone, source)
+	for index := range clone {
+		clone[index].NonOwnerACL = append([]aclState(nil), source[index].NonOwnerACL...)
+	}
+	return clone
+}
+
+func cloneDefaultACL(source []defaultACLState) []defaultACLState {
+	clone := make([]defaultACLState, len(source))
+	copy(clone, source)
+	for index := range clone {
+		clone[index].Entries = append([]defaultACLEntryState(nil), source[index].Entries...)
+	}
+	return clone
 }
 
 func int64ptr(value int64) *int64 { return &value }

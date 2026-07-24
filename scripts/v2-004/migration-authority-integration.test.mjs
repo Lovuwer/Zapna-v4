@@ -62,6 +62,21 @@ test("foundation runner is serial, secret-safe, and always tears down", async ()
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.equal(stopped, 1);
   assert.ok(calls.length > 1);
+  const authorityCommand = calls.find((call) =>
+    call.includes("go test -tags=integration") && call.includes("./internal/databasemigrate"));
+  assert.ok(authorityCommand);
+  for (const selector of [
+    "TestMigrationAuthorityRejectsNonPublicAdditiveRelation",
+    "TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema",
+    "TestCutoverRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsRuntimeDefaultACL",
+    "TestMigrationAuthorityRejectsTemporarySchemaShadowing",
+    "TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults",
+    "TestCutoverAcceptsLegacyMissingOwnerDefaults",
+    "TestCutoverAcceptsSafeOwnerDefaultsIdempotently",
+    "TestCutoverRejectsHostileDefaultACLBeforeMutation",
+  ]) assert.match(authorityCommand, new RegExp(selector));
   for (const selector of [
     "TestV2033ImportParserPrivileges",
     "TestV2033ImportParserPrivilegesFunctionACLInventory",

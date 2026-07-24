@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -118,7 +119,7 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return nil, nil, false, err
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog, public"); err != nil {
+	if _, err := transaction.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog, public, pg_temp"); err != nil {
 		return nil, nil, false, err
 	}
 	if _, err := transaction.ExecContext(ctx, "SET LOCAL row_security = on"); err != nil {
@@ -158,6 +159,16 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, false, fmt.Errorf("accepted function inventory drifted: got %s", legacy.FunctionInventorySHA256)
 	}
 	if err := validateCutoverOwners(legacy.Owners, config.ApplicationRole); err != nil {
+		return prior, nil, false, err
+	}
+	for _, schema := range legacy.Schemas {
+		if schema.Name != "public" {
+			if err := validateNonPublicSchemaAuthority(schema); err != nil {
+				return prior, nil, false, err
+			}
+		}
+	}
+	if err := validateCutoverDefaultACLPhase(legacy.DefaultACL, legacy.EffectiveOwnerDefaults); err != nil {
 		return prior, nil, false, err
 	}
 	stockPolicy, err := loadStockPolicy(ctx, transaction)
@@ -211,6 +222,12 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err := validateCatalogSnapshot(postflight); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
+	if err := validateSchemaTransition(legacy.Schemas, postflight.Schemas); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateDefaultACLTransition(legacy.DefaultACL, postflight.DefaultACL, true); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
 	if err := transaction.Commit(); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
@@ -243,6 +260,9 @@ type cutoverPreflight struct {
 	UnrelatedRelations      map[string]string
 	SecurityDefiners        []functionState
 	Owners                  map[string]string
+	Schemas                 []schemaAuthorityState
+	DefaultACL              []defaultACLState
+	EffectiveOwnerDefaults  []defaultACLState
 }
 
 func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationRole string) (cutoverPreflight, error) {
@@ -284,7 +304,17 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		return result, err
 	}
 	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction)
-	return result, err
+	if err != nil {
+		return result, err
+	}
+	snapshot, err := loadMigrationSnapshot(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
+	result.Schemas = snapshot.Schemas
+	result.DefaultACL = snapshot.DefaultACL
+	result.EffectiveOwnerDefaults = snapshot.EffectiveOwnerDefaults
+	return result, nil
 }
 
 func validateCutoverOwners(owners map[string]string, applicationRole string) error {
@@ -688,6 +718,10 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"REVOKE ALL ON SCHEMA public FROM PUBLIC, " + runtimeRole + ", " + migratorRole + ", " + app,
 			"GRANT USAGE ON SCHEMA public TO " + runtimeRole + ", " + migratorRole,
 		}},
+		{"default_acl", []string{
+			"ALTER DEFAULT PRIVILEGES FOR ROLE " + ownerRole + " REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC",
+			"ALTER DEFAULT PRIVILEGES FOR ROLE " + ownerRole + " REVOKE USAGE ON TYPES FROM PUBLIC",
+		}},
 		{"relation_acl", []string{
 			"REVOKE ALL ON TABLE public.stock_snapshot FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
 			"GRANT SELECT, INSERT, UPDATE ON TABLE public.stock_snapshot TO " + runtimeRole,
@@ -806,6 +840,30 @@ type functionInventoryState struct {
 	NonOwnerACL           []functionACLState
 }
 
+type schemaAuthorityState struct {
+	Name, Owner                               string
+	NonOwnerACL                               []aclState
+	ApplicationUsage, ApplicationCreate       bool
+	RuntimeUsage, RuntimeCreate               bool
+	MigratorUsage, MigratorCreate             bool
+	MigrationOwnerUsage, MigrationOwnerCreate bool
+	SchemaOwnerBypassRLS                      bool
+}
+
+type defaultACLState struct {
+	Owner, Namespace, ObjectType string
+	Entries                      []defaultACLEntryState
+}
+
+type defaultACLEntryState struct {
+	Grantor, Grantee, Privilege string
+	Grantable                   bool
+}
+
+type relationOwnershipState struct {
+	Namespace, Identity, Owner string
+}
+
 type migrationSnapshot struct {
 	BackendPID                int
 	SessionUser               string
@@ -828,7 +886,10 @@ type migrationSnapshot struct {
 	StockPolicy               policyState
 	SecurityDefiners          []functionState
 	Functions                 []functionInventoryState
-	RelationOwners            map[string]string
+	Schemas                   []schemaAuthorityState
+	DefaultACL                []defaultACLState
+	EffectiveOwnerDefaults    []defaultACLState
+	RelationOwners            []relationOwnershipState
 	MigratorOwnedObjectCount  int64
 	MigratorPermanentACLCount int64
 	FunctionInventorySHA256   string
@@ -862,20 +923,246 @@ func (s migrationSnapshot) clone() migrationSnapshot {
 	}
 	clone.SecurityDefiners = slices.Clone(s.SecurityDefiners)
 	clone.Functions = slices.Clone(s.Functions)
-	clone.RelationOwners = maps.Clone(s.RelationOwners)
+	for index := range clone.Functions {
+		clone.Functions[index].ConfigurationSettings = slices.Clone(s.Functions[index].ConfigurationSettings)
+		clone.Functions[index].NonOwnerACL = slices.Clone(s.Functions[index].NonOwnerACL)
+	}
+	clone.Schemas = slices.Clone(s.Schemas)
+	for index := range clone.Schemas {
+		clone.Schemas[index].NonOwnerACL = slices.Clone(s.Schemas[index].NonOwnerACL)
+	}
+	clone.DefaultACL = cloneDefaultACLInventory(s.DefaultACL)
+	clone.EffectiveOwnerDefaults = cloneDefaultACLInventory(s.EffectiveOwnerDefaults)
+	clone.RelationOwners = slices.Clone(s.RelationOwners)
 	return clone
 }
 
-func validateRelationOwnershipTransition(before, after map[string]string) error {
-	for identity, owner := range before {
-		if afterOwner, ok := after[identity]; !ok || afterOwner != owner {
+func cloneDefaultACLInventory(source []defaultACLState) []defaultACLState {
+	clone := slices.Clone(source)
+	for index := range clone {
+		clone[index].Entries = slices.Clone(source[index].Entries)
+	}
+	return clone
+}
+
+func validateRelationOwnershipTransition(before, after []relationOwnershipState) error {
+	beforeByIdentity := make(map[string]relationOwnershipState, len(before))
+	for _, relation := range before {
+		if _, duplicate := beforeByIdentity[relation.Identity]; duplicate {
+			return fmt.Errorf("duplicate legacy relation identity %s", relation.Identity)
+		}
+		beforeByIdentity[relation.Identity] = relation
+	}
+	afterByIdentity := make(map[string]relationOwnershipState, len(after))
+	for _, relation := range after {
+		if _, duplicate := afterByIdentity[relation.Identity]; duplicate {
+			return fmt.Errorf("duplicate relation identity %s", relation.Identity)
+		}
+		afterByIdentity[relation.Identity] = relation
+	}
+	for identity, relation := range beforeByIdentity {
+		if afterRelation, ok := afterByIdentity[identity]; !ok || afterRelation != relation {
 			return fmt.Errorf("legacy relation ownership changed for %s", identity)
 		}
 	}
-	for identity, owner := range after {
-		if _, existed := before[identity]; !existed && owner != ownerRole {
-			return fmt.Errorf("additive relation %s is owned by %s", identity, owner)
+	for identity, relation := range afterByIdentity {
+		if _, existed := beforeByIdentity[identity]; !existed && (relation.Namespace != "public" || relation.Owner != ownerRole) {
+			return fmt.Errorf("additive relation %s is outside the public owner boundary", identity)
 		}
+	}
+	return nil
+}
+
+func validateSchemaAuthority(schemas []schemaAuthorityState) error {
+	var publicCount int
+	for _, schema := range schemas {
+		if schema.Name == "public" {
+			publicCount++
+			wantACL := []aclState{
+				{Grantee: migratorRole, Privilege: "USAGE"},
+				{Grantee: runtimeRole, Privilege: "USAGE"},
+			}
+			if schema.Owner != ownerRole || schema.SchemaOwnerBypassRLS || !sameACL(schema.NonOwnerACL, wantACL) ||
+				!schema.ApplicationUsage || schema.ApplicationCreate ||
+				!schema.RuntimeUsage || schema.RuntimeCreate ||
+				!schema.MigratorUsage || schema.MigratorCreate ||
+				!schema.MigrationOwnerUsage || !schema.MigrationOwnerCreate {
+				return errors.New("public schema authority contract failed")
+			}
+			continue
+		}
+		if err := validateNonPublicSchemaAuthority(schema); err != nil {
+			return err
+		}
+	}
+	if publicCount != 1 {
+		return errors.New("public schema inventory contract failed")
+	}
+	return nil
+}
+
+func validateNonPublicSchemaAuthority(schema schemaAuthorityState) error {
+	if schema.Owner == ownerRole || schema.SchemaOwnerBypassRLS ||
+		schema.ApplicationUsage || schema.ApplicationCreate ||
+		schema.RuntimeUsage || schema.RuntimeCreate ||
+		schema.MigratorUsage || schema.MigratorCreate ||
+		schema.MigrationOwnerUsage || schema.MigrationOwnerCreate {
+		return fmt.Errorf("non-public schema %s exposes managed authority", schema.Name)
+	}
+	for _, acl := range schema.NonOwnerACL {
+		if acl.Grantee == "PUBLIC" || acl.Grantee == runtimeRole || acl.Grantee == migratorRole || acl.Grantee == ownerRole {
+			return fmt.Errorf("non-public schema %s exposes direct managed authority", schema.Name)
+		}
+	}
+	return nil
+}
+
+func validateSchemaTransition(before, after []schemaAuthorityState) error {
+	beforePrivate := make(map[string]schemaAuthorityState)
+	afterPrivate := make(map[string]schemaAuthorityState)
+	for _, schema := range before {
+		if schema.Name != "public" {
+			beforePrivate[schema.Name] = schema
+		}
+	}
+	for _, schema := range after {
+		if schema.Name != "public" {
+			afterPrivate[schema.Name] = schema
+		}
+	}
+	if len(beforePrivate) != len(afterPrivate) {
+		return errors.New("non-public schema inventory changed")
+	}
+	for name, beforeSchema := range beforePrivate {
+		afterSchema, ok := afterPrivate[name]
+		if !ok || !reflect.DeepEqual(beforeSchema, afterSchema) {
+			return fmt.Errorf("non-public schema %s changed", name)
+		}
+	}
+	return nil
+}
+
+func validateDefaultACLInventory(defaults, effectiveOwnerDefaults []defaultACLState) error {
+	if err := validateRawDefaultACLInventory(defaults); err != nil {
+		return err
+	}
+	if !hasExactOwnerDefaultRows(defaults) {
+		return errors.New("owner default ACL rows are incomplete or unsafe")
+	}
+	expectedPrivileges := map[string][]string{
+		"tables":    {"DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"},
+		"sequences": {"SELECT", "UPDATE", "USAGE"},
+		"functions": {"EXECUTE"},
+		"types":     {"USAGE"},
+		"schemas":   {"CREATE", "USAGE"},
+	}
+	seen := make(map[string]bool, len(expectedPrivileges))
+	for _, state := range effectiveOwnerDefaults {
+		want, ok := expectedPrivileges[state.ObjectType]
+		if !ok || state.Owner != ownerRole || len(state.Entries) != len(want) {
+			return errors.New("effective owner default ACL contract failed")
+		}
+		got := make([]string, 0, len(state.Entries))
+		for _, entry := range state.Entries {
+			if entry.Grantor != ownerRole || entry.Grantee != ownerRole || entry.Grantable {
+				return errors.New("effective owner default ACL grants non-owner authority")
+			}
+			got = append(got, entry.Privilege)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			return errors.New("effective owner default ACL privileges drifted")
+		}
+		seen[state.ObjectType] = true
+	}
+	for objectType := range expectedPrivileges {
+		if !seen[objectType] {
+			return fmt.Errorf("effective owner default ACL missing %s", objectType)
+		}
+	}
+	return nil
+}
+
+func validateRawDefaultACLInventory(defaults []defaultACLState) error {
+	for _, state := range defaults {
+		if state.Owner == runtimeRole || state.Owner == migratorRole {
+			return fmt.Errorf("managed execution role %s owns default ACLs", state.Owner)
+		}
+		for _, entry := range state.Entries {
+			if entry.Grantor != state.Owner || entry.Grantee != state.Owner {
+				return fmt.Errorf("default ACL %s/%s/%s grants non-owner authority", state.Owner, state.Namespace, state.ObjectType)
+			}
+		}
+	}
+	return nil
+}
+
+func hasExactOwnerDefaultRows(defaults []defaultACLState) bool {
+	var ownerDefaults []defaultACLState
+	for _, state := range defaults {
+		if state.Owner == ownerRole {
+			ownerDefaults = append(ownerDefaults, state)
+		}
+	}
+	if len(ownerDefaults) != 2 {
+		return false
+	}
+	want := map[string]string{"functions": "EXECUTE", "types": "USAGE"}
+	for _, state := range ownerDefaults {
+		privilege, ok := want[state.ObjectType]
+		if !ok || state.Namespace != "<global>" || len(state.Entries) != 1 {
+			return false
+		}
+		entry := state.Entries[0]
+		if entry.Grantor != ownerRole || entry.Grantee != ownerRole || entry.Privilege != privilege || entry.Grantable {
+			return false
+		}
+		delete(want, state.ObjectType)
+	}
+	return len(want) == 0
+}
+
+func validateCutoverDefaultACLPhase(defaults, effectiveOwnerDefaults []defaultACLState) error {
+	if err := validateRawDefaultACLInventory(defaults); err != nil {
+		return err
+	}
+	ownerRows := 0
+	for _, state := range defaults {
+		if state.Owner == ownerRole {
+			ownerRows++
+		}
+	}
+	switch {
+	case ownerRows == 0:
+		return nil
+	case hasExactOwnerDefaultRows(defaults):
+		return validateDefaultACLInventory(defaults, effectiveOwnerDefaults)
+	default:
+		return errors.New("owner default ACL cutover phase is partial or unsafe")
+	}
+}
+
+func validateDefaultACLTransition(before, after []defaultACLState, cutover bool) error {
+	if !cutover {
+		if !reflect.DeepEqual(before, after) {
+			return errors.New("default ACL inventory changed during migration")
+		}
+		return nil
+	}
+	beforeUnrelated := make([]defaultACLState, 0, len(before))
+	afterUnrelated := make([]defaultACLState, 0, len(after))
+	for _, state := range before {
+		if state.Owner != ownerRole {
+			beforeUnrelated = append(beforeUnrelated, state)
+		}
+	}
+	for _, state := range after {
+		if state.Owner != ownerRole {
+			afterUnrelated = append(afterUnrelated, state)
+		}
+	}
+	if !reflect.DeepEqual(beforeUnrelated, afterUnrelated) || !hasExactOwnerDefaultRows(after) {
+		return errors.New("cutover default ACL transition exceeded the reviewed owner defaults")
 	}
 	return nil
 }
@@ -884,9 +1171,9 @@ func validateMigratorOwnsNoObjects(snapshot migrationSnapshot) error {
 	if snapshot.MigratorOwnedObjectCount != 0 {
 		return errors.New("migrator owns PostgreSQL objects")
 	}
-	for identity, owner := range snapshot.RelationOwners {
-		if owner == migratorRole {
-			return fmt.Errorf("migrator owns relation %s", identity)
+	for _, relation := range snapshot.RelationOwners {
+		if relation.Owner == migratorRole {
+			return fmt.Errorf("migrator owns relation %s", relation.Identity)
 		}
 	}
 	for _, function := range snapshot.Functions {
@@ -914,7 +1201,7 @@ func validateMigrationSnapshot(snapshot migrationSnapshot, phase migrationPhase)
 	if snapshot.SessionUser != migratorRole || snapshot.CurrentUser != wantCurrent {
 		return errors.New("migration identity contract failed")
 	}
-	if snapshot.SearchPath != "pg_catalog, public" || snapshot.RowSecurity != "on" || snapshot.TransactionIsolation != "read committed" {
+	if snapshot.SearchPath != "pg_catalog, public, pg_temp" || snapshot.RowSecurity != "on" || snapshot.TransactionIsolation != "read committed" {
 		return errors.New("migration session contract failed")
 	}
 	return validateCatalogSnapshot(snapshot)
@@ -922,6 +1209,12 @@ func validateMigrationSnapshot(snapshot migrationSnapshot, phase migrationPhase)
 
 func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 	if err := validateMigratorOwnsNoObjects(snapshot); err != nil {
+		return err
+	}
+	if err := validateSchemaAuthority(snapshot.Schemas); err != nil {
+		return err
+	}
+	if err := validateDefaultACLInventory(snapshot.DefaultACL, snapshot.EffectiveOwnerDefaults); err != nil {
 		return err
 	}
 	if len(snapshot.DatabaseSettings) != 0 {
@@ -1022,13 +1315,119 @@ WITH application_roles AS (
 		'zapna_core_owner', 'zapna_core_migrator', 'zapna_core_runtime',
 		'zapna_import_parser_raw_executor', 'zapna_import_parser_maintenance'
 	) OR role.rolname IN (SELECT rolname FROM application_roles)
+), user_namespaces AS (
+	SELECT namespace.oid, namespace.nspname AS name, owner.rolname AS owner,
+		owner.rolbypassrls AS owner_bypass_rls,
+		COALESCE((
+			SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+				'Grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+				'Privilege', acl.privilege_type, 'Grantable', acl.is_grantable
+			) ORDER BY
+				CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+				acl.privilege_type, acl.is_grantable)
+			FROM pg_catalog.aclexplode(COALESCE(namespace.nspacl, pg_catalog.acldefault('n', namespace.nspowner))) AS acl
+			WHERE acl.grantee <> namespace.nspowner
+		), '[]'::jsonb) AS non_owner_acl,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname IN (SELECT rolname FROM application_roles) LIMIT 1),
+			namespace.oid, 'USAGE'
+		), false) AS application_usage,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname IN (SELECT rolname FROM application_roles) LIMIT 1),
+			namespace.oid, 'CREATE'
+		), false) AS application_create,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_runtime'),
+			namespace.oid, 'USAGE'
+		), false) AS runtime_usage,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_runtime'),
+			namespace.oid, 'CREATE'
+		), false) AS runtime_create,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_migrator'),
+			namespace.oid, 'USAGE'
+		), false) AS migrator_usage,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_migrator'),
+			namespace.oid, 'CREATE'
+		), false) AS migrator_create,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_owner'),
+			namespace.oid, 'USAGE'
+		), false) AS migration_owner_usage,
+		COALESCE(pg_catalog.has_schema_privilege(
+			(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_owner'),
+			namespace.oid, 'CREATE'
+		), false) AS migration_owner_create
+	FROM pg_catalog.pg_namespace AS namespace
+	JOIN pg_catalog.pg_roles AS owner ON owner.oid = namespace.nspowner
+	WHERE namespace.nspname <> 'pg_catalog'
+		AND namespace.nspname <> 'information_schema'
+		AND namespace.nspname !~ '^pg_toast'
+		AND namespace.nspname !~ '^pg_temp_'
+	ORDER BY namespace.nspname
+), default_object_kinds AS (
+	SELECT *
+	FROM (VALUES
+		('r'::"char", 'r'::"char", 'tables'::text),
+		('S'::"char", 's'::"char", 'sequences'::text),
+		('f'::"char", 'f'::"char", 'functions'::text),
+		('T'::"char", 'T'::"char", 'types'::text),
+		('n'::"char", 'n'::"char", 'schemas'::text)
+	) AS kind(catalog_code, default_code, object_type)
+), owner_default_targets AS (
+	SELECT owner.oid AS owner_oid, owner.rolname AS owner,
+		namespace.oid AS namespace_oid, namespace.name AS namespace,
+		kind.catalog_code, kind.default_code, kind.object_type
+	FROM pg_catalog.pg_roles AS owner
+	CROSS JOIN user_namespaces AS namespace
+	CROSS JOIN default_object_kinds AS kind
+	WHERE owner.rolname = 'zapna_core_owner'
+), effective_owner_defaults AS (
+	SELECT target.owner, target.namespace, target.object_type,
+		COALESCE((
+			SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+				'Grantor', pg_catalog.pg_get_userbyid(entry.grantor),
+				'Grantee', CASE WHEN entry.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(entry.grantee) END,
+				'Privilege', entry.privilege_type,
+				'Grantable', entry.is_grantable
+			) ORDER BY
+				pg_catalog.pg_get_userbyid(entry.grantor),
+				CASE WHEN entry.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(entry.grantee) END,
+				entry.privilege_type, entry.is_grantable)
+			FROM (
+				SELECT DISTINCT grantor, grantee, privilege_type, is_grantable
+				FROM (
+					SELECT acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable
+					FROM pg_catalog.aclexplode(COALESCE((
+						SELECT defaults.defaclacl
+						FROM pg_catalog.pg_default_acl AS defaults
+						WHERE defaults.defaclrole = target.owner_oid
+							AND defaults.defaclnamespace = 0
+							AND defaults.defaclobjtype = target.catalog_code
+					), pg_catalog.acldefault(target.default_code, target.owner_oid))) AS acl
+					UNION ALL
+					SELECT acl.grantor, acl.grantee, acl.privilege_type, acl.is_grantable
+					FROM pg_catalog.pg_default_acl AS defaults
+					CROSS JOIN LATERAL pg_catalog.aclexplode(defaults.defaclacl) AS acl
+					WHERE target.object_type <> 'schemas'
+						AND defaults.defaclrole = target.owner_oid
+						AND defaults.defaclnamespace = target.namespace_oid
+						AND defaults.defaclobjtype = target.catalog_code
+				) AS combined
+			) AS entry
+		), '[]'::jsonb) AS entries
+	FROM owner_default_targets AS target
+	ORDER BY target.namespace, target.object_type
 ), public_relations AS (
 	SELECT class.*, namespace.nspname
 	FROM pg_catalog.pg_class AS class
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
 	WHERE namespace.nspname = 'public'
 ), user_relations AS (
-	SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname) AS identity,
+	SELECT namespace.nspname AS namespace,
+		pg_catalog.format('%I.%I', namespace.nspname, class.relname) AS identity,
 		pg_catalog.pg_get_userbyid(class.relowner) AS owner
 	FROM pg_catalog.pg_class AS class
 	JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
@@ -1213,9 +1612,68 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 		) ORDER BY identity) FROM user_security_definers
 	), '[]'::jsonb)::text,
 	COALESCE((
-		SELECT pg_catalog.jsonb_object_agg(identity, owner ORDER BY identity)
-		FROM user_relations
-	), '{}'::jsonb)::text,
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Namespace', relation.namespace, 'Identity', relation.identity, 'Owner', relation.owner
+		) ORDER BY relation.identity)
+		FROM user_relations AS relation
+	), '[]'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Name', namespace.name,
+			'Owner', namespace.owner,
+			'NonOwnerACL', namespace.non_owner_acl,
+			'ApplicationUsage', namespace.application_usage,
+			'ApplicationCreate', namespace.application_create,
+			'RuntimeUsage', namespace.runtime_usage,
+			'RuntimeCreate', namespace.runtime_create,
+			'MigratorUsage', namespace.migrator_usage,
+			'MigratorCreate', namespace.migrator_create,
+			'MigrationOwnerUsage', namespace.migration_owner_usage,
+			'MigrationOwnerCreate', namespace.migration_owner_create,
+			'SchemaOwnerBypassRLS', namespace.owner_bypass_rls
+		) ORDER BY namespace.name)
+		FROM user_namespaces AS namespace
+	), '[]'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Owner', owner.rolname,
+			'Namespace', CASE WHEN defaults.defaclnamespace = 0 THEN '<global>' ELSE namespace.nspname END,
+			'ObjectType', CASE defaults.defaclobjtype
+				WHEN 'r' THEN 'tables'
+				WHEN 'S' THEN 'sequences'
+				WHEN 'f' THEN 'functions'
+				WHEN 'T' THEN 'types'
+				WHEN 'n' THEN 'schemas'
+				ELSE defaults.defaclobjtype::text
+			END,
+			'Entries', COALESCE((
+				SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+					'Grantor', pg_catalog.pg_get_userbyid(acl.grantor),
+					'Grantee', CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+					'Privilege', acl.privilege_type,
+					'Grantable', acl.is_grantable
+				) ORDER BY
+					pg_catalog.pg_get_userbyid(acl.grantor),
+					CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+					acl.privilege_type, acl.is_grantable)
+				FROM pg_catalog.aclexplode(defaults.defaclacl) AS acl
+			), '[]'::jsonb)
+		) ORDER BY owner.rolname,
+			CASE WHEN defaults.defaclnamespace = 0 THEN '<global>' ELSE namespace.nspname END,
+			defaults.defaclobjtype)
+		FROM pg_catalog.pg_default_acl AS defaults
+		JOIN pg_catalog.pg_roles AS owner ON owner.oid = defaults.defaclrole
+		LEFT JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = defaults.defaclnamespace
+	), '[]'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Owner', defaults.owner,
+			'Namespace', defaults.namespace,
+			'ObjectType', defaults.object_type,
+			'Entries', defaults.entries
+		) ORDER BY defaults.namespace, defaults.object_type)
+		FROM effective_owner_defaults AS defaults
+	), '[]'::jsonb)::text,
 	COALESCE((
 		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
 			'Name', policy.polname, 'Command', policy.polcmd,
@@ -1240,7 +1698,7 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	var applicationJSON, rolesJSON, settingsJSON, membershipsJSON string
 	var databaseACLJSON, schemaACLJSON, stockACLJSON, gooseACLJSON string
 	var storeACLJSON, outletACLJSON, listingACLJSON, functionsJSON, securityDefinersJSON string
-	var relationOwnersJSON, stockPoliciesJSON string
+	var relationOwnersJSON, schemasJSON, defaultACLJSON, effectiveOwnerDefaultsJSON, stockPoliciesJSON string
 	var databaseOwner, schemaOwner, gooseOwner, gooseSequenceOwner, stockOwner string
 	err := database.QueryRowContext(ctx, migrationSnapshotQuery).Scan(
 		&snapshot.BackendPID, &snapshot.SessionUser, &snapshot.CurrentUser, &snapshot.SearchPath, &snapshot.RowSecurity, &snapshot.TransactionIsolation,
@@ -1248,7 +1706,8 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
 		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON,
 		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON,
-		&relationOwnersJSON, &stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount, &snapshot.MigratorPermanentACLCount,
+		&relationOwnersJSON, &schemasJSON, &defaultACLJSON, &effectiveOwnerDefaultsJSON,
+		&stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount, &snapshot.MigratorPermanentACLCount,
 	)
 	if err != nil {
 		return snapshot, fmt.Errorf("inspect migration catalog: %w", err)
@@ -1308,6 +1767,15 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	snapshot.SecurityDefiners = securityDefiners
 	snapshot.FunctionInventorySHA256 = hashFunctionInventory(functions, snapshot.ApplicationRole)
 	if err := decodeCatalogJSON(relationOwnersJSON, &snapshot.RelationOwners); err != nil {
+		return snapshot, err
+	}
+	if err := decodeCatalogJSON(schemasJSON, &snapshot.Schemas); err != nil {
+		return snapshot, err
+	}
+	if err := decodeCatalogJSON(defaultACLJSON, &snapshot.DefaultACL); err != nil {
+		return snapshot, err
+	}
+	if err := decodeCatalogJSON(effectiveOwnerDefaultsJSON, &snapshot.EffectiveOwnerDefaults); err != nil {
 		return snapshot, err
 	}
 	var stockPolicies []policyState

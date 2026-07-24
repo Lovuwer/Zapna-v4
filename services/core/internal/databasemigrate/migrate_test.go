@@ -437,6 +437,7 @@ func gooseEntrypointAllowed(path, function, selector string, args []ast.Expr) bo
 		{"internal/authstepup/security_event_integration_test.go", "TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "openV2071IntegrationDatabase", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture setup"},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", 39, "private V2-012 exact-head fixture setup"},
 	}
 	for _, allowed := range allowlist {
 		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
@@ -464,6 +465,7 @@ func boundedFixtureRollbackAllowed(path, function string, args []ast.Expr) bool 
 	for _, allowed := range []allowance{
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 38, "negative exact-head mismatch probe that must not roll back"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 39, "single-step V2-071 consumer rollback fixture"},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", 39, "private V2-012 exact-head rollback fixture"},
 	} {
 		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 && allowed.maximumVersion <= cutoverVersion {
 			if exactGooseVersion(args, allowed.maximumVersion) {
@@ -488,6 +490,12 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 	if !boundedFixtureRollbackAllowed("internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")) {
 		t.Fatal("reviewed bounded rollback literal was rejected")
 	}
+	if !gooseEntrypointAllowed("internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("39")) {
+		t.Fatal("private V2-012 exact-head setup was rejected")
+	}
+	if !boundedFixtureRollbackAllowed("internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("39")) {
+		t.Fatal("private V2-012 exact-head rollback was rejected")
+	}
 	for _, test := range []struct {
 		path     string
 		function string
@@ -497,9 +505,34 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", []ast.Expr{ast.NewIdent("head")}},
 		{"internal/fulfilmentwindows/store_integration_test.go", "anotherTest", literal("39")},
 		{"internal/unlisted/store_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("38")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("40")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", []ast.Expr{ast.NewIdent("head")}},
+		{"internal/storepayments/store_postgres_test.go", "anotherTest", literal("39")},
+		{"internal/orderroot/schema_integration_test.go", "prepareOrderRootIntegrationDatabase", literal("39")},
 	} {
 		if boundedFixtureRollbackAllowed(test.path, test.function, test.args) {
 			t.Fatalf("unauthorized bounded rollback accepted for %s", test.path)
+		}
+	}
+	for _, test := range []struct {
+		path, function, selector string
+		args                     []ast.Expr
+	}{
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("38")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("40")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", []ast.Expr{ast.NewIdent("head")}},
+		{"internal/storepayments/store_postgres_test.go", "anotherHelper", "UpTo", literal("39")},
+		{"internal/unlisted/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("39")},
+		{"internal/orderroot/schema_integration_test.go", "prepareOrderRootIntegrationDatabase", "UpTo", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "Up", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "Down", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownContext", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownTo", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownToContext", literal("39")},
+	} {
+		if gooseEntrypointAllowed(test.path, test.function, test.selector, test.args) {
+			t.Fatalf("unauthorized goose.%s accepted for %s", test.selector, test.path)
 		}
 	}
 }
