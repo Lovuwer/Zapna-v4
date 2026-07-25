@@ -328,8 +328,8 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 		observed, versionErr := gooseVersion(ctx, database)
 		if versionErr == nil {
 			final = observed
-			committed = !equalOptionalVersion(prior, final)
 		}
+		committed = migrationFailureMayHaveCommitted(observed, versionErr, prior)
 		return prior, final, committed, true, fmt.Errorf("%w: apply migrations: %w", errDatabaseOperation, err)
 	}
 	committed = true
@@ -360,6 +360,10 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 		return prior, nil, true, true, fmt.Errorf("%w: migration physical connection changed during Goose", errPostflightContract)
 	}
 	return prior, final, true, true, nil
+}
+
+func migrationFailureMayHaveCommitted(observed *int64, recoveryErr error, prior *int64) bool {
+	return recoveryErr != nil || !equalOptionalVersion(prior, observed)
 }
 
 func equalOptionalVersion(left, right *int64) bool {

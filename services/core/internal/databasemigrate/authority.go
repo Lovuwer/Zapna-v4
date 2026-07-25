@@ -228,12 +228,19 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err := validateDefaultACLTransition(legacy.DefaultACL, postflight.DefaultACL, true); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
-	if err := transaction.Commit(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if err := transaction.Commit(); err != nil {
+		return prior, nil, authorityCommitMayHaveSucceeded(err), fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
 	committed = true
 	finalValue := cutoverVersion
 	return prior, &finalValue, true, nil
+}
+
+func authorityCommitMayHaveSucceeded(err error) bool {
+	return err != nil && !errors.Is(err, sql.ErrTxDone)
 }
 
 func classifyFailure(err error, committed bool, migration bool) string {
@@ -2058,9 +2065,21 @@ type evidenceRecord struct {
 }
 
 func writeEvidence(path string, evidence evidenceRecord) error {
-	if !filepath.IsAbs(path) || !hex40Pattern.MatchString(evidence.CandidateSHA) || !hex64Pattern.MatchString(evidence.EndpointSHA256) ||
-		!releaseIDPattern.MatchString(evidence.ReleaseID) || evidence.DurationMS < 0 {
+	if !filepath.IsAbs(path) {
 		return ErrConfiguration
+	}
+	if err := validateEvidenceRecord(evidence); err != nil {
+		return ErrConfiguration
+	}
+	if existingData, err := os.ReadFile(path); err == nil {
+		var existing evidenceRecord
+		var exact map[string]json.RawMessage
+		if json.Unmarshal(existingData, &existing) != nil || json.Unmarshal(existingData, &exact) != nil || !isExactEvidenceSchema(exact) ||
+			validateEvidenceRecord(existing) != nil || !sameEvidenceIdentity(existing, evidence) {
+			return errors.New("refuse to replace unrelated evidence")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	data, err := json.MarshalIndent(evidence, "", "  ")
 	if err != nil {
@@ -2092,15 +2111,6 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	if existingData, err := os.ReadFile(path); err == nil {
-		var existing evidenceRecord
-		var exact map[string]json.RawMessage
-		if json.Unmarshal(existingData, &existing) != nil || json.Unmarshal(existingData, &exact) != nil || !isExactEvidenceSchema(exact) || !sameEvidenceIdentity(existing, evidence) {
-			return errors.New("refuse to replace unrelated evidence")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
 	if err := os.Rename(temporaryPath, path); err != nil {
 		return err
 	}
@@ -2110,6 +2120,62 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 	}
 	defer directoryHandle.Close()
 	return directoryHandle.Sync()
+}
+
+func validateEvidenceRecord(evidence evidenceRecord) error {
+	wantCommand, knownSchema := map[string]string{
+		"v2-004.migration-authority.v1": "authority_cutover",
+		"v2-004.migration-run.v1":       "migration_up",
+	}[evidence.SchemaVersion]
+	if !knownSchema || wantCommand != evidence.CommandKind || !hex40Pattern.MatchString(evidence.CandidateSHA) ||
+		!hex64Pattern.MatchString(evidence.EndpointSHA256) || !releaseIDPattern.MatchString(evidence.ReleaseID) {
+		return ErrConfiguration
+	}
+	started, err := time.Parse(time.RFC3339Nano, evidence.StartedAt)
+	if err != nil || !strings.HasSuffix(evidence.StartedAt, "Z") {
+		return ErrConfiguration
+	}
+	ended, err := time.Parse(time.RFC3339Nano, evidence.EndedAt)
+	if err != nil || !strings.HasSuffix(evidence.EndedAt, "Z") || ended.Before(started) || evidence.DurationMS < 0 {
+		return ErrConfiguration
+	}
+	_, startedOffset := started.Zone()
+	_, endedOffset := ended.Zone()
+	if startedOffset != 0 || endedOffset != 0 {
+		return ErrConfiguration
+	}
+	if evidence.PriorGooseVersion != nil && *evidence.PriorGooseVersion < 0 || evidence.FinalGooseVersion != nil && *evidence.FinalGooseVersion < 0 {
+		return ErrConfiguration
+	}
+	for _, contract := range []string{evidence.RoleContract, evidence.ConnectionBoundaryContract, evidence.OwnerACLContract, evidence.SecurityDefinerContract} {
+		if contract != "passed" && contract != "failed" {
+			return ErrConfiguration
+		}
+	}
+	if evidence.SchemaVersion == "v2-004.migration-authority.v1" && evidence.ConnectionBoundaryContract != "failed" {
+		return ErrConfiguration
+	}
+	if evidence.ExitCode != 0 && evidence.ExitCode != 1 {
+		return ErrConfiguration
+	}
+	if evidence.ExitCode == 0 {
+		if evidence.ErrorClass != nil || evidence.RoleContract != "passed" || evidence.OwnerACLContract != "passed" || evidence.SecurityDefinerContract != "passed" ||
+			(evidence.SchemaVersion != "v2-004.migration-authority.v1" && evidence.ConnectionBoundaryContract != "passed") {
+			return ErrConfiguration
+		}
+	} else if evidence.ErrorClass == nil || !allowedEvidenceErrorClass(*evidence.ErrorClass) {
+		return ErrConfiguration
+	}
+	return nil
+}
+
+func allowedEvidenceErrorClass(value string) bool {
+	switch value {
+	case "preflight_failed", "connection_boundary_failed", "database_failed", "postflight_failed", "committed_evidence_pending", "migration_committed_evidence_pending":
+		return true
+	default:
+		return false
+	}
 }
 
 func sameEvidenceIdentity(left, right evidenceRecord) bool {

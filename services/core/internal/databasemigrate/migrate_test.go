@@ -284,6 +284,30 @@ func TestEvidenceFailureClassificationIsExact(t *testing.T) {
 	}
 }
 
+func TestAuthorityCommitErrorIsCommittedEvidencePending(t *testing.T) {
+	for _, err := range []error{errors.New("commit transport failure"), context.Canceled, context.DeadlineExceeded} {
+		if got := classifyFailure(errDatabaseOperation, authorityCommitMayHaveSucceeded(err), false); got != "committed_evidence_pending" {
+			t.Fatalf("authority commit error %v classification = %q, want committed_evidence_pending", err, got)
+		}
+	}
+	if got := classifyFailure(errDatabaseOperation, authorityCommitMayHaveSucceeded(sql.ErrTxDone), false); got != "database_failed" {
+		t.Fatalf("proven pre-commit transaction completion classification = %q, want database_failed", got)
+	}
+}
+
+func TestMigrationGooseErrorWithUnknownVersionIsCommittedEvidencePending(t *testing.T) {
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(nil, errors.New("version recovery unavailable"), nil), true); got != "migration_committed_evidence_pending" {
+		t.Fatalf("unknown post-error migration version classification = %q, want migration_committed_evidence_pending", got)
+	}
+	prior := int64ptr(cutoverVersion)
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(int64ptr(cutoverVersion), nil, prior), true); got != "database_failed" {
+		t.Fatalf("recovered unchanged migration version classification = %q, want database_failed", got)
+	}
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(int64ptr(cutoverVersion+1), nil, prior), true); got != "migration_committed_evidence_pending" {
+		t.Fatalf("recovered changed migration version classification = %q, want migration_committed_evidence_pending", got)
+	}
+}
+
 func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 	coreRoot := filepath.Clean(filepath.Join("..", ".."))
 	var violations []string

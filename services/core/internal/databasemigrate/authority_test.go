@@ -503,6 +503,106 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 	}
 }
 
+func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T) {
+	base := evidenceRecord{
+		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(202607190050), FinalGooseVersion: int64ptr(202607190050),
+		EndpointSHA256: strings.Repeat("b", 64), RoleContract: "passed", ConnectionBoundaryContract: "passed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+	authorityBase := base
+	authorityBase.SchemaVersion = "v2-004.migration-authority.v1"
+	authorityBase.CommandKind = "authority_cutover"
+	authorityBase.ConnectionBoundaryContract = "failed"
+	failureClass := "postflight_failed"
+	for _, test := range []struct {
+		name   string
+		base   evidenceRecord
+		mutate func(*evidenceRecord)
+	}{
+		{name: "malformed enum", mutate: func(value *evidenceRecord) { value.RoleContract = "unknown" }},
+		{name: "malformed exit", mutate: func(value *evidenceRecord) { value.ExitCode = 1 }},
+		{name: "malformed timestamp", mutate: func(value *evidenceRecord) { value.StartedAt = "not-a-timestamp" }},
+		{name: "reverse timestamp", mutate: func(value *evidenceRecord) { value.EndedAt = "2026-07-21T23:59:59Z" }},
+		{name: "malformed error class", mutate: func(value *evidenceRecord) { value.ErrorClass = &failureClass }},
+		{name: "unknown schema with empty command", mutate: func(value *evidenceRecord) {
+			value.SchemaVersion = "v2-004.unknown.v1"
+			value.CommandKind = ""
+		}},
+		{name: "non-UTC start timestamp", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-22T00:00:00+01:00"
+			value.EndedAt = "2026-07-22T00:00:01+01:00"
+		}},
+		{name: "non-UTC end timestamp", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-21T23:00:00Z"
+			value.EndedAt = "2026-07-22T00:00:01+01:00"
+		}},
+		{name: "noncanonical UTC offset", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-22T00:00:00+00:00"
+			value.EndedAt = "2026-07-22T00:00:01+00:00"
+		}},
+		{name: "authority boundary attested", base: authorityBase, mutate: func(value *evidenceRecord) { value.ConnectionBoundaryContract = "passed" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caseBase := test.base
+			if caseBase.SchemaVersion == "" {
+				caseBase = base
+			}
+			path := filepath.Join(t.TempDir(), "evidence.json")
+			if err := writeEvidence(path, caseBase); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			malformed := caseBase
+			test.mutate(&malformed)
+			data, err := json.MarshalIndent(malformed, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = append(data, '\n')
+			if test.name == "unknown schema with empty command" {
+				freshPath := filepath.Join(t.TempDir(), "new-evidence.json")
+				if err := writeEvidence(freshPath, malformed); err == nil {
+					t.Fatal("unknown schema with empty command was accepted for a new artifact")
+				}
+				if _, err := os.Stat(freshPath); !os.IsNotExist(err) {
+					t.Fatalf("rejected new artifact left bytes at %s", freshPath)
+				}
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retry := caseBase
+			retry.StartedAt = "2026-07-22T00:00:02Z"
+			retry.EndedAt = "2026-07-22T00:00:03Z"
+			if err := writeEvidence(path, retry); err == nil {
+				t.Fatal("malformed same-identity evidence was replaced")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("malformed evidence bytes changed after rejected replacement")
+			}
+			if err := os.WriteFile(path, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeEvidence(path, retry); err != nil {
+				t.Fatalf("valid retry was rejected: %v", err)
+			}
+		})
+	}
+}
+
 func validMigrationSnapshot() migrationSnapshot {
 	defaults, effectiveDefaults := validDefaultACLInventory()
 	return migrationSnapshot{
