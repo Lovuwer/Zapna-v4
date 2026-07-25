@@ -1,10 +1,17 @@
 # Zapna Phase 1 Execution Program
 
-- **Status:** Coordinator program; reviewed implementation routing, not an implementation or production-readiness claim
-- **Audited baseline:** local `main` at `a507270071695e55d5a95200d35f02c1e519c106`
+- **Status:** Accepted coordinator routing; refreshed after reviewed V2-004
+  remediation, not a production-readiness claim
+- **Original audited baseline:** local `main` at
+  `a507270071695e55d5a95200d35f02c1e519c106`
+- **Current consolidation checkpoint:** V2-004 review head
+  `dc08ad27b8e0082734c80a9a25bf02dd788af540`, merged unsquashed by
+  `09cd8fb0b5edb095210bbb298fc48009676556cb`
 - **Audit date:** 2026-07-23
-- **Program branch:** `codex/phase1-execution-program`
-- **Program worktree:** `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\phase1-execution-program`
+- **Refresh date:** 2026-07-25
+- **Current integration branch:** `codex/phase1-completed-integration`
+- **Current integration worktree:**
+  `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\phase1-completed-integration`
 
 ## 1. Purpose
 
@@ -151,7 +158,7 @@ Ownership rules:
 | Spec | Audited state | Current decision and exact next action |
 |---|---|---|
 | V2-001 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Repo, app, CI, and release foundations exist. Live CI trust, immutable release, observability, smoke, rollback, and ownership evidence remain blocked. The dirty, divergent `codex/v2-001-repair` worktree is not consumable wholesale. Reuse main's conventions; reopen only for a named defect or final release-evidence tranche. |
-| V2-004 | `MERGED_PARTIAL`, `EXTERNAL_BLOCK`, `BLOCK_NOT_PRODUCTION_READY` | Runtime, RLS, tenant context, envelopes, idempotency, workers, webhooks, audit, and migration-authority code exist. The old migration-authority approval is inactive. Execute the focused repairs in Section 6 and create a reviewed idempotency retry/restart plan. Trusted-staging and rollback evidence remain separate production gates. |
+| V2-004 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 10–15 completed the accepted migration-authority remediation, owner-slice integration, immutable candidate evidence, and independent review. Do not reopen or rerun that repair. Create the separate reviewed idempotency retry/restart plan. Trusted-staging, rollback, preserved legacy-owner debt, and the future V2-068 consumer gate remain. |
 | V2-026 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Substantial identity adapter, capability, step-up, protected-action, and audit implementation exists. Consume it; do not create parallel auth. Production enablement needs trusted-staging auth, capacity, outage, and rollback evidence. |
 | V2-048 | `DEFERRED` | Not a Phase 1 foundation. Do not add feature-flag SDKs, experiments, rollout APIs, or a flag-platform dependency. |
 | V2-050 | `MERGED_SLICE`, `BLOCK_NOT_PRODUCTION_READY` | Route, OpenAPI, generated-client, compatibility, and mobile long-tail foundations exist. Historical approval is conditional/stale under current policy. Consume the foundation, but serialize every contract change through a later integration worktree. |
@@ -164,7 +171,7 @@ Ownership rules:
 |---|---|---|
 | V2-024 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Catalog schema, domain, routes, OpenAPI, and client exist. Current spec additionally requires `catalog_kind=packaged\|fresh_produce` and `primary_image_state=pending\|ready\|blocked`; these are absent. Create a focused additive compatibility plan and later implement it without creating another catalog or stock authority. |
 | V2-025 | `PLAN_REQUIRED` | Import approval/apply authority is absent. The spec already owns `source_observed_at` and provenance; do not amend the spec merely to add them. First plan the provenance, whole-pack `N.000` conversion, stable listing lock order, and typed V2-068 rebase contract. Plan the full apply pipeline after V2-035. |
-| V2-029 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Upload, recovery, migrations, contracts, and generated client are merged. Current spec adds `fresh_produce_sheet`, its route, guard, and idempotency scope; code supports only stock sheets and product images. Create a compatibility plan split into product-owned and serialized contract-integration slices. Complete V2-004 Plan 13 ownership adjudication. |
+| V2-029 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Upload, recovery, migrations, contracts, and generated client are merged, and V2-004 Plan 13 completed the preflight ownership decision. Current spec adds `fresh_produce_sheet`, its route, guard, and idempotency scope; code supports only stock sheets and product images. Create a compatibility plan split into product-owned and serialized contract-integration slices. |
 | V2-032 | `REFERENCE_ONLY`, `MERGED_SLICE` | Source-truth guardrail/diagnostic implementation exists. It is not a second mutation authority or a required product workflow service. Remove stale V2-048 assumptions from plans when touched. Its old GPT-5.4/dirty-checkout production verdict is not current evidence. No implementation lane is needed unless readiness is explicitly recertified. |
 | V2-033 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Parser, staging, jobs, migrations, routes, contracts, and client are merged. Current spec requires immutable `import_kind=stock_sheet\|fresh_produce_sheet` and kind-specific validation; these are absent. Create a focused compatibility plan, preserving existing parser/staging authority. |
 | V2-034 | `DEFERRED` | Do not build a local POS/ERP agent. |
@@ -193,7 +200,7 @@ workflow. The required compatibility sequence is:
 | Spec | Audited state | Current decision and exact next action |
 |---|---|---|
 | V2-003 | `MERGED_SLICE`, product partial | The pure lifecycle decision module is implemented and independently slice-approved. Do not add another V2-003 persistence lane. Consume it inside V2-068's order transaction. |
-| V2-012 Razorpay | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–02 delivered forced-RLS payment persistence and Razorpay adapter primitives. Exact-head Postgres tests contain unconditional repair-target skips, and intermediate evidence incorrectly claims production approval. Execute V2-004 Plan 12, correct evidence, and amend/review the event-driven V2-068 bridge before later routes, webhooks, authorization, and refunds. |
+| V2-012 Razorpay | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–02 delivered forced-RLS payment persistence and Razorpay adapter primitives. V2-004 Plan 12 restored the exact-head PostgreSQL coverage and removed the repair-target skips. Amend and review the event-driven V2-068 bridge before later routes, webhooks, authorization, and refunds. |
 | V2-012 PhonePe | `DEFERRED` tombstone | PhonePe is retired. Preserve absence; Razorpay is the active provider. |
 | V2-038 | `PLAN_ONLY_BLOCKED` | Plan-only branch `9a1be2586c0014903eefe54edd8f442c8d2d6135` is stale and unreviewed. First merge the workflow-map correction that reconciles its stale count with the detailed V2-038/V2-012 specs. Then rebaseline and review it. Plan 01 is a pure policy slice. Plan 02 must follow reconciled V2-016 facts and join V2-068's atomic integration history. The resulting set has four refund reasons, including `late_capture_after_closed_order`. |
 | V2-039 | `PLAN_ONLY_BLOCKED` | Plan branch `23bcde6e3ce76e1c5745bf7043887fd696750e26` was Terra-reviewed but not independently review-clean. Review and merge the repaired plan set. It alone owns the three outlet commercial facts and migration `202607230039_v2_039_commercial_configuration.sql`. Remove the duplicate table/lock ownership from V2-068. |
@@ -201,7 +208,7 @@ workflow. The required compatibility sequence is:
 | V2-045 | `DEFERRED` | No recurring orders. Explicit reorder only. |
 | V2-059 | `DEFERRED` | No substitution model, routes, or UI. Picker outcomes remain Picked or Unavailable. |
 | V2-068 | `BRANCH_ONLY`, `PLAN_ONLY_BLOCKED`, `BLOCK_NOT_PRODUCTION_READY` | Main has no `orderroot`. Reviewed Plans 01–04 exist only on stale branch history at `5acb6bd7460441831fc7976d849dd430417d4ae3`; sibling tips `e6484422150c83d2240ed4121a4f2aafa3f508c1` and `c4f21a0c076ad27b2cadfc3b3eb1304d5769e99b` diverge. The current spec changed, applied migration state is unknown, and Plan 03 duplicates V2-039 persistence. Create a clean reconciliation/extraction plan, audit applied state, resolve quote TTL and payment bridge contracts, remove duplicate authority, and freshly review Plans 01–04. Do not resume at Plan 05. |
-| V2-071 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–06 delivered window/capacity policy, schema/store, and advisory configuration. Execute V2-004 Plan 14 and independently review the later `7d71c186` behavior. Order-bound booking, contract, runtime, and final evidence wait for V2-068. |
+| V2-071 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–06 delivered window/capacity policy, schema/store, and advisory configuration. V2-004 Plan 14 bounded and independently reviewed the migration fixture. Order-bound booking, contract, runtime, and final evidence wait for V2-068. |
 
 V2-068's final transaction must atomically commit the order root, all stock
 commitments, exactly one capacity booking, the successful idempotency result
@@ -242,56 +249,20 @@ version before it writes.
 
 ### 6.1 V2-004 migration-authority remediation
 
-Plans 10–15 are merged as planning documents at the audited baseline, but their
-implementation is open.
+Plans 10–15 are complete and review-clean for their bounded scope. The accepted
+single-project-owner contract is committed at
+`4ba7ab7c65322eaa1195d7ff984de044145df5ef`; it supersedes the original
+three-owner planning assumption. The reviewed chain is:
 
-The user accepted amendment commit `9989debf` for coordination, and it is
-reachable from local main. That acceptance does not by itself create the
-durable Commerce, Security, and SRE acceptance artifact required by Plans
-10/15. The specification still says
-`proposal_pending_explicit_owner_acceptance`, and
-`docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is absent.
-Agents must not fabricate those owners or signatures.
+- source candidate `4849ad2d54fb1094d0088172fddad3ee500e560f`;
+- implementation evidence `017f3a6e46d657f5afd215981352ab11b18abbd0`;
+- final review head `dc08ad27b8e0082734c80a9a25bf02dd788af540`.
 
-Safe parallel work from exact base
-`56768a6d9f083856ebf7c8268f8af26c46a4cd1b`:
-
-| Lane | Worktree | Branch | Scope |
-|---|---|---|---|
-| Plan 12 | `V2-012-exact-head-fixture` | `codex/v2-012-exact-head-fixture-remediation` | Repair only the V2-012 private exact-head fixture and its owned evidence. |
-| Plan 13 | `V2-029-preflight-owner` | `codex/v2-029-preflight-owner-review` | Make the bounded V2-029 ownership decision; no product-code expansion without a proven defect. |
-| Plan 14 | `V2-071-bounded-fixture-owner` | `codex/v2-071-bounded-fixture-owner-review` | Repair only the V2-071 private bounded fixture and its owned evidence. |
-
-In parallel, create the fixed final-integration lane from the same exact base:
-
-- worktree `V2-004-forward-integration`;
-- branch `codex/v2-004-forward-integration`.
-
-Run only Plan 15 Tasks 1–2 there: record real three-owner acceptance for the
-old hash, make the minimal amendment, record real three-owner acceptance for
-the new hash, invalidate the old chain, and commit that authority contract.
-That commit is `AUTHORITY_CONTRACT_SHA`.
-
-Plan 11 starts only from `AUTHORITY_CONTRACT_SHA` in:
-
-- worktree `V2-004-authority-boundary`;
-- branch `codex/v2-004-authority-boundary-remediation`.
-
-It may then repair namespace, temporary-schema ordering/shadowing, role
-reachability, and ownership enforcement while Plans 12–14 continue.
-
-Do not merge the evidence branches wholesale into main. Preserve reviewed
-source/evidence commits and feed them to the final integration lane in this
-order:
-
-1. Plan 13;
-2. Plan 14;
-3. Plan 12;
-4. Plan 11 after its external gate;
-5. resume Plan 15 Tasks 3–9 in `codex/v2-004-forward-integration` for final
-   integration, replacement evidence, and independent review.
-
-Until Plan 15 closes, new product migrations remain blocked.
+The final review found no valid P0–P2 and returned
+`slice_scope_verdict: APPROVE_SLICE_SCOPE`. Production readiness remains
+blocked. Do not rerun, squash, or rewrite this evidence-bound remediation.
+New product migrations may proceed only through this verified authority and
+their own current reviewed plans.
 
 ### 6.2 V2-004 idempotency follow-up
 
@@ -680,19 +651,16 @@ Do not begin a broad specification implementation yet.
 
 The immediate safe wave is:
 
-1. review and accept this program;
-2. establish and publish/reconcile one integration baseline;
-3. start V2-004 Plans 12, 13, and 14 in parallel from their exact base, and
-   start the fixed Plan 15 integration lane for Tasks 1–2 and real owner
-   acceptance;
-4. create/review the V2-004 idempotency follow-up plan;
-5. independently repair/review the V2-014, V2-039, V2-067, and V2-038 plan
-   sets;
-6. create commit-level reconciliation plans for V2-016 and V2-068;
-7. create the V2-012 bridge and V2-024/V2-029/V2-033/V2-025 compatibility
+1. finish the clean local consolidation without overwriting the unrelated
+   dirty files on `main`;
+2. independently review and repair the committed but blocked V2-014, V2-039,
+   and V2-067 plan sets, and rebaseline/review V2-038;
+3. create and review the bounded V2-004 idempotency follow-up plan;
+4. create commit-level reconciliation plans for V2-016 and V2-068;
+5. create the V2-012 bridge and V2-024/V2-029/V2-033/V2-025 compatibility
    plans; and
-8. keep V2-004 Plan 11 and all new product migrations blocked until Plan 15
-   Tasks 1–2 produce the named, durable `AUTHORITY_CONTRACT_SHA`.
+6. merge only those reviewed planning outputs before issuing Wave 2
+   implementation prompts.
 
 After those outputs are independently reviewed and merged, the coordinator
 will issue bounded execution prompts for Wave 2 and identify the exact
