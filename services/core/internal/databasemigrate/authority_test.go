@@ -3,6 +3,7 @@ package databasemigrate
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,6 +330,60 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 		if strings.Contains(serialized, forbidden) {
 			t.Fatalf("evidence contains forbidden %q", forbidden)
 		}
+	}
+}
+
+func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evidence.json")
+	evidence := evidenceRecord{
+		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(cutoverVersion), FinalGooseVersion: int64ptr(cutoverVersion),
+		EndpointSHA256: strings.Repeat("b", 64), RoleContract: "passed", ConnectionBoundaryContract: "passed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+	if err := writeEvidence(path, evidence); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed := bytes.Replace(original, []byte(`"role_contract": "passed"`), []byte(`"role_contract": "unknown"`), 1)
+	if bytes.Equal(malformed, original) {
+		t.Fatal("test fixture did not become malformed")
+	}
+	if err := os.WriteFile(path, malformed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retry := evidence
+	retry.StartedAt = "2026-07-22T00:00:02Z"
+	retry.EndedAt = "2026-07-22T00:00:03Z"
+	if err := writeEvidence(path, retry); err == nil {
+		t.Fatal("malformed same-identity evidence was replaced")
+	}
+	retained, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(retained, malformed) {
+		t.Fatal("malformed evidence bytes changed after rejected replacement")
+	}
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEvidence(path, retry); err != nil {
+		t.Fatalf("valid same-identity retry was not accepted: %v", err)
+	}
+}
+
+func TestAuthorityCommitLostResponseIsPending(t *testing.T) {
+	committed, err := commitAuthorityTransaction(func() error { return errors.New("connection lost after commit") })
+	if !committed {
+		t.Fatal("lost commit response was treated as definitely rolled back")
+	}
+	if got := classifyFailure(err, committed, false); got != "committed_evidence_pending" {
+		t.Fatalf("classifyFailure = %q, want committed_evidence_pending", got)
 	}
 }
 

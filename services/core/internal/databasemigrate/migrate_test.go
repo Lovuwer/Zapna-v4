@@ -284,6 +284,22 @@ func TestEvidenceFailureClassificationIsExact(t *testing.T) {
 	}
 }
 
+func TestMigrationGooseFailureWithIndeterminateVersionIsPending(t *testing.T) {
+	prior := int64ptr(cutoverVersion)
+	if !migrationFailureCommitted(prior, nil, errors.New("version query lost")) {
+		t.Fatal("failed post-error version recovery was treated as definitely rolled back")
+	}
+	if got := classifyFailure(errDatabaseOperation, true, true); got != "migration_committed_evidence_pending" {
+		t.Fatalf("classifyFailure = %q, want migration_committed_evidence_pending", got)
+	}
+	if migrationFailureCommitted(prior, prior, nil) {
+		t.Fatal("known pre-commit Goose failure was treated as committed")
+	}
+	if got := classifyFailure(errDatabaseOperation, false, true); got != "database_failed" {
+		t.Fatalf("known pre-commit failure classification = %q, want database_failed", got)
+	}
+}
+
 func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 	coreRoot := filepath.Clean(filepath.Join("..", ".."))
 	var violations []string
