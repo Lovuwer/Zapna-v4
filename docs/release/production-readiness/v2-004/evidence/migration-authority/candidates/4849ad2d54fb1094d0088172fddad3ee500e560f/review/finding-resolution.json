@@ -1,0 +1,142 @@
+{
+  "schema_version": "v2-004.migration-authority-finding-resolution.v1",
+  "reviewed_source_sha": "4849ad2d54fb1094d0088172fddad3ee500e560f",
+  "reviewed_evidence_sha": "017f3a6e46d657f5afd215981352ab11b18abbd0",
+  "reviewer_edits": false,
+  "findings": [
+    {
+      "id": "V2-004-15-EVIDENCE-CUSTODY",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Evidence custody, 0700 handling, symlink rejection, lock discipline, and atomic writes were tightened and verified against the candidate-bound artifact path."
+    },
+    {
+      "id": "V2-004-15-LEDGER-PARITY",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Go and Node duration, version, and null-field parity now matches the candidate verification ledger."
+    },
+    {
+      "id": "V2-004-15-FIXTURE-LAYOUT",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "The bounded fixture layout and exact owner-call boundaries were restored and validated."
+    },
+    {
+      "id": "V2-004-15-CRASH-STALE-LOCK",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Crash and stale-lock cleanup behavior was verified as fail-closed and recoverable."
+    },
+    {
+      "id": "V2-004-15-TOP-LEVEL-PROMOTION",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Promotion is bound to the exact source candidate and implementation-evidence commit."
+    },
+    {
+      "id": "V2-004-15-MIGRATION-PREREQUISITE",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Migration promotion requires the database-authority prerequisite before execution."
+    },
+    {
+      "id": "V2-004-15-CONCURRENT-PROMOTION",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Concurrent promotion is serialized and collision failure is fail-closed."
+    },
+    {
+      "id": "V2-004-15-WINDOWS-MODE",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Windows mode handling and exact special-bit checks were recorded without weakening Unix custody requirements."
+    },
+    {
+      "id": "V2-004-15-RUNNER-RELEASE-BINDING",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Runner symlink protection and release binding were verified."
+    },
+    {
+      "id": "V2-004-15-RELATION-ACL-SCOPE",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "withdrawn_after_adjudication",
+      "resolution": "Terra adjudication withdrew generic relation-ACL inventory scope expansion as outside the bounded Plan 09 invariant."
+    },
+    {
+      "id": "V2-004-15-ADVISORY-LOCK-ORDER",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "withdrawn_after_adjudication",
+      "resolution": "Terra adjudication withdrew the admin cutover advisory-lock ordering concern as non-material to the accepted authority contract."
+    },
+    {
+      "id": "V2-004-15-NONVERBOSE-SKIP-COUNTS",
+      "severity": "P3",
+      "classification": "evidence_gap",
+      "status": "accepted_nonblocking",
+      "resolution": "Non-verbose and foundation child skip counts remain not_reported; a future runner should persist structured counts. No second foundation run is authorized for confidence."
+    }
+  ],
+  "final_reviewers": [
+    {
+      "surface": "source_evidence_authority (GPT-5.6 Terra)",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "roles_rls_acls_credentials_cutover (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "runner_allocator_ast_isolation (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "evidence_operations_plan_compliance (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "p0_p2_finding_count": 0,
+  "residual_gates": [
+    "Trusted staging and rollback proof remains outside Plans 08-09.",
+    "Preserved unrelated legacy-owner debt remains explicit production-readiness debt.",
+    "V2-068 remains a future consumer gate pending accepted-trunk integration and its own review."
+  ],
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
