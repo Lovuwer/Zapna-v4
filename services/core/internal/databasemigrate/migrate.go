@@ -219,6 +219,9 @@ func runWithMaximumVersion(ctx context.Context, config MigrationConfig, maximumV
 	if err := config.validate(); err != nil {
 		return err
 	}
+	if err := validateMigrationEvidencePrerequisite(config.EvidenceOut, config.CandidateSHA, config.ReleaseID); err != nil {
+		return err
+	}
 	started := time.Now().UTC()
 	prior, final, committed, connectionBoundaryPassed, err := migrate(ctx, config, maximumVersion)
 	ended := time.Now().UTC()

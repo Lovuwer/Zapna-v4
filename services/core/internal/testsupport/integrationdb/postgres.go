@@ -242,11 +242,18 @@ func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPref
 	if err != nil {
 		return nil, nil, err
 	}
+	implementationDir := filepath.Join(evidenceDir, "implementation")
+	if err := os.Mkdir(implementationDir, 0o700); err != nil {
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, err
+	}
+	releaseID := "integration-" + prefix
+	attemptDir := filepath.Join(implementationDir, releaseID)
 	adminTargetURL := connectionString(clusterConfig, databaseName, clusterConfig.User, clusterConfig.Password)
 	if err := databasemigrate.Cutover(ctx, databasemigrate.AuthorityConfig{
 		AdminDatabaseURL: adminTargetURL, MigratorPassword: migratorPassword, ApplicationRole: applicationRole,
-		CandidateSHA: strings.Repeat("0", 40), ReleaseID: "integration-" + prefix,
-		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(evidenceDir, "authority.json"),
+		CandidateSHA: strings.Repeat("0", 40), ReleaseID: releaseID,
+		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(attemptDir, "authority.json"),
 	}); err != nil {
 		_ = os.RemoveAll(evidenceDir)
 		return nil, nil, fmt.Errorf("integrationdb: cut over authority: %w", err)

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -442,6 +444,27 @@ func mapsClone(source map[string]string) map[string]string {
 	return clone
 }
 
+func testEvidencePath(t *testing.T, name string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	implementation := filepath.Join(root, "implementation")
+	if err := os.Mkdir(implementation, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	attempt := filepath.Join(implementation, "release-1")
+	return filepath.Join(attempt, name), attempt
+}
+
+func testAuthorityEvidence(candidate, release string) evidenceRecord {
+	return evidenceRecord{
+		SchemaVersion: "v2-004.migration-authority.v1", CandidateSHA: candidate, ReleaseID: release,
+		CommandKind: "authority_cutover", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(cutoverVersion), FinalGooseVersion: int64ptr(cutoverVersion),
+		EndpointSHA256: strings.Repeat("b", 64), RoleContract: "passed", ConnectionBoundaryContract: "failed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+}
+
 func TestValidateDatabaseURLRejectsStartupAuthorityAndUnknownParameters(t *testing.T) {
 	for _, raw := range []string{
 		"postgres://user:secret@db.example/zapna?sslmode=require&role=zapna_core_owner",
@@ -459,7 +482,11 @@ func TestValidateDatabaseURLRejectsStartupAuthorityAndUnknownParameters(t *testi
 }
 
 func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "evidence.json")
+	path, attempt := testEvidencePath(t, "migration.json")
+	authorityPath := filepath.Join(attempt, "authority.json")
+	if err := writeEvidence(authorityPath, testAuthorityEvidence(strings.Repeat("a", 40), "release-1")); err != nil {
+		t.Fatal(err)
+	}
 	evidence := evidenceRecord{
 		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
 		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
@@ -549,7 +576,16 @@ func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T)
 			if caseBase.SchemaVersion == "" {
 				caseBase = base
 			}
-			path := filepath.Join(t.TempDir(), "evidence.json")
+			artifactName := "migration.json"
+			if caseBase.CommandKind == "authority_cutover" {
+				artifactName = "authority.json"
+			}
+			path, attempt := testEvidencePath(t, artifactName)
+			if caseBase.CommandKind == "migration_up" {
+				if err := writeEvidence(filepath.Join(attempt, "authority.json"), testAuthorityEvidence(caseBase.CandidateSHA, caseBase.ReleaseID)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := writeEvidence(path, caseBase); err != nil {
 				t.Fatal(err)
 			}
@@ -565,7 +601,7 @@ func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T)
 			}
 			data = append(data, '\n')
 			if test.name == "unknown schema with empty command" {
-				freshPath := filepath.Join(t.TempDir(), "new-evidence.json")
+				freshPath, _ := testEvidencePath(t, "migration.json")
 				if err := writeEvidence(freshPath, malformed); err == nil {
 					t.Fatal("unknown schema with empty command was accepted for a new artifact")
 				}
@@ -600,6 +636,136 @@ func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T)
 				t.Fatalf("valid retry was rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestEvidenceTargetRejectsPathProvenanceAndAttemptModes(t *testing.T) {
+	path, attempt := testEvidencePath(t, "authority.json")
+	if _, err := prepareEvidenceTarget(filepath.Join(filepath.Dir(filepath.Dir(attempt)), "authority.json"), "release-1", "authority_cutover", true); err == nil {
+		t.Fatal("artifact outside implementation/release attempt was accepted")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Mkdir(attempt, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+			t.Fatal("wrong attempt mode was accepted")
+		}
+	} else if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err != nil {
+		t.Fatalf("Windows attempt directory was rejected by Unix mode semantics: %v", err)
+	}
+}
+
+func TestEvidenceTargetRejectsUnixSpecialAttemptModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows mode bits do not represent the ACL contract")
+	}
+	path, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, special := range []os.FileMode{os.ModeSetuid, os.ModeSetgid, os.ModeSticky} {
+		if err := os.Chmod(attempt, 0o700|special); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+			t.Fatalf("special mode %v was accepted", special)
+		}
+	}
+}
+
+func TestEvidenceTargetRejectsSymlinkAttempt(t *testing.T) {
+	path, attempt := testEvidencePath(t, "authority.json")
+	target := filepath.Join(filepath.Dir(attempt), "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, attempt); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+		t.Fatal("symlink attempt directory was accepted")
+	}
+}
+
+func TestMigrationEvidenceRequiresSuccessfulAuthority(t *testing.T) {
+	path, _ := testEvidencePath(t, "migration.json")
+	evidence := evidenceRecord{
+		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(cutoverVersion), FinalGooseVersion: int64ptr(cutoverVersion),
+		EndpointSHA256: strings.Repeat("c", 64), RoleContract: "passed", ConnectionBoundaryContract: "passed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+	if err := writeEvidence(path, evidence); err == nil {
+		t.Fatal("migration evidence was written before authority")
+	}
+}
+
+func TestEvidenceAttemptLockFailsClosedOnContention(t *testing.T) {
+	if os.Getenv("ZAPNA_EVIDENCE_LOCK_CHILD") == "1" {
+		if _, err := acquireEvidenceAttemptLock(os.Getenv("ZAPNA_EVIDENCE_LOCK_ATTEMPT")); err != nil {
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	_, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireEvidenceAttemptLock(attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := acquireEvidenceAttemptLock(attempt); err == nil {
+		t.Fatal("concurrent evidence writer acquired an attempt lock")
+	}
+}
+
+func TestEvidenceAttemptLockReleasedAfterProcessExit(t *testing.T) {
+	if os.Getenv("ZAPNA_EVIDENCE_LOCK_CHILD") == "1" {
+		release, err := acquireEvidenceAttemptLock(os.Getenv("ZAPNA_EVIDENCE_LOCK_ATTEMPT"))
+		if err != nil {
+			os.Exit(2)
+		}
+		_ = release
+		os.Exit(0)
+	}
+	_, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestEvidenceAttemptLockReleasedAfterProcessExit$", "-test.v")
+	command.Env = append(os.Environ(), "ZAPNA_EVIDENCE_LOCK_CHILD=1", "ZAPNA_EVIDENCE_LOCK_ATTEMPT="+attempt)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("lock holder subprocess failed: %v\n%s", err, output)
+	}
+	release, err := acquireEvidenceAttemptLock(attempt)
+	if err != nil {
+		t.Fatalf("lock was not released after holder exit: %v", err)
+	}
+	release()
+}
+
+func TestValidateEvidenceRecordRejectsDurationAndVersionReversal(t *testing.T) {
+	evidence := testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	evidence.DurationMS++
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("duration mismatch was accepted")
+	}
+	evidence = testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	prior := cutoverVersion
+	final := cutoverVersion - 1
+	evidence.PriorGooseVersion = &prior
+	evidence.FinalGooseVersion = &final
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("goose version reversal was accepted")
+	}
+	evidence = testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	evidence.PriorGooseVersion = nil
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("successful evidence with null prior version was accepted")
 	}
 }
 

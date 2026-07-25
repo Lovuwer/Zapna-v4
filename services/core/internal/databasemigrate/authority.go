@@ -2065,11 +2065,23 @@ type evidenceRecord struct {
 }
 
 func writeEvidence(path string, evidence evidenceRecord) error {
-	if !filepath.IsAbs(path) {
-		return ErrConfiguration
+	createAttempt := evidence.CommandKind == "authority_cutover"
+	attemptDirectory, err := prepareEvidenceTarget(path, evidence.ReleaseID, evidence.CommandKind, createAttempt)
+	if err != nil {
+		return err
 	}
 	if err := validateEvidenceRecord(evidence); err != nil {
 		return ErrConfiguration
+	}
+	releaseLock, err := acquireEvidenceAttemptLock(attemptDirectory)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+	if evidence.CommandKind == "migration_up" {
+		if err := validateAuthorityEvidence(filepath.Join(attemptDirectory, "authority.json"), evidence); err != nil {
+			return err
+		}
 	}
 	if existingData, err := os.ReadFile(path); err == nil {
 		var existing evidenceRecord
@@ -2086,10 +2098,7 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 		return err
 	}
 	data = append(data, '\n')
-	directory := filepath.Dir(path)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
+	directory := attemptDirectory
 	temporary, err := os.CreateTemp(directory, ".migration-evidence-*.tmp")
 	if err != nil {
 		return err
@@ -2114,12 +2123,69 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 	if err := os.Rename(temporaryPath, path); err != nil {
 		return err
 	}
-	directoryHandle, err := os.Open(directory)
+	return syncEvidenceDirectory(directory)
+}
+
+func prepareEvidenceTarget(path, releaseID, commandKind string, createAttempt bool) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || !releaseIDPattern.MatchString(releaseID) {
+		return "", ErrConfiguration
+	}
+	wantArtifact := map[string]string{"authority_cutover": "authority.json", "migration_up": "migration.json"}[commandKind]
+	if wantArtifact == "" || filepath.Base(path) != wantArtifact {
+		return "", ErrConfiguration
+	}
+	attemptDirectory := filepath.Dir(path)
+	if filepath.Base(attemptDirectory) != releaseID || filepath.Base(filepath.Dir(attemptDirectory)) != "implementation" {
+		return "", ErrConfiguration
+	}
+	implementationDirectory := filepath.Dir(attemptDirectory)
+	implementationInfo, err := os.Lstat(implementationDirectory)
+	if err != nil || implementationInfo.Mode()&os.ModeSymlink != 0 || !implementationInfo.IsDir() {
+		return "", ErrConfiguration
+	}
+	attemptInfo, err := os.Lstat(attemptDirectory)
+	if errors.Is(err, os.ErrNotExist) && createAttempt {
+		if err := os.Mkdir(attemptDirectory, 0o700); err != nil {
+			return "", err
+		}
+		attemptInfo, err = os.Lstat(attemptDirectory)
+	}
+	if err != nil || attemptInfo.Mode()&os.ModeSymlink != 0 || !attemptInfo.IsDir() || !validateEvidenceAttemptPermissions(attemptInfo.Mode()) {
+		return "", ErrConfiguration
+	}
+	return attemptDirectory, nil
+}
+
+func validateAuthorityEvidence(path string, migration evidenceRecord) error {
+	return validateAuthorityArtifact(path, migration.CandidateSHA, migration.ReleaseID)
+}
+
+func validateMigrationEvidencePrerequisite(path, candidateSHA, releaseID string) error {
+	attemptDirectory, err := prepareEvidenceTarget(path, releaseID, "migration_up", false)
 	if err != nil {
 		return err
 	}
-	defer directoryHandle.Close()
-	return directoryHandle.Sync()
+	return validateAuthorityArtifact(filepath.Join(attemptDirectory, "authority.json"), candidateSHA, releaseID)
+}
+
+func validateAuthorityArtifact(path, candidateSHA, releaseID string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var authority evidenceRecord
+	var exact map[string]json.RawMessage
+	if json.Unmarshal(data, &authority) != nil || json.Unmarshal(data, &exact) != nil || !isExactEvidenceSchema(exact) || validateEvidenceRecord(authority) != nil {
+		return ErrConfiguration
+	}
+	identity := evidenceRecord{
+		SchemaVersion: "v2-004.migration-authority.v1", CandidateSHA: candidateSHA, ReleaseID: releaseID,
+		CommandKind: "authority_cutover", EndpointSHA256: authority.EndpointSHA256,
+	}
+	if authority.ExitCode != 0 || authority.ErrorClass != nil || len(authority.EndpointSHA256) != 64 || !sameEvidenceIdentity(authority, identity) {
+		return ErrConfiguration
+	}
+	return nil
 }
 
 func validateEvidenceRecord(evidence evidenceRecord) error {
@@ -2139,12 +2205,18 @@ func validateEvidenceRecord(evidence evidenceRecord) error {
 	if err != nil || !strings.HasSuffix(evidence.EndedAt, "Z") || ended.Before(started) || evidence.DurationMS < 0 {
 		return ErrConfiguration
 	}
+	if evidence.DurationMS != ended.Sub(started).Milliseconds() {
+		return ErrConfiguration
+	}
 	_, startedOffset := started.Zone()
 	_, endedOffset := ended.Zone()
 	if startedOffset != 0 || endedOffset != 0 {
 		return ErrConfiguration
 	}
 	if evidence.PriorGooseVersion != nil && *evidence.PriorGooseVersion < 0 || evidence.FinalGooseVersion != nil && *evidence.FinalGooseVersion < 0 {
+		return ErrConfiguration
+	}
+	if evidence.PriorGooseVersion != nil && evidence.FinalGooseVersion != nil && *evidence.FinalGooseVersion < *evidence.PriorGooseVersion {
 		return ErrConfiguration
 	}
 	for _, contract := range []string{evidence.RoleContract, evidence.ConnectionBoundaryContract, evidence.OwnerACLContract, evidence.SecurityDefinerContract} {
@@ -2159,7 +2231,7 @@ func validateEvidenceRecord(evidence evidenceRecord) error {
 		return ErrConfiguration
 	}
 	if evidence.ExitCode == 0 {
-		if evidence.ErrorClass != nil || evidence.RoleContract != "passed" || evidence.OwnerACLContract != "passed" || evidence.SecurityDefinerContract != "passed" ||
+		if evidence.ErrorClass != nil || evidence.PriorGooseVersion == nil || evidence.FinalGooseVersion == nil || evidence.RoleContract != "passed" || evidence.OwnerACLContract != "passed" || evidence.SecurityDefinerContract != "passed" ||
 			(evidence.SchemaVersion != "v2-004.migration-authority.v1" && evidence.ConnectionBoundaryContract != "passed") {
 			return ErrConfiguration
 		}

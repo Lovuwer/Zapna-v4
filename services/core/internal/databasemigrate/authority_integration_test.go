@@ -51,7 +51,7 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 		t.Fatalf("cut over hostile baseline: %v", err)
 	}
 	idempotentConfig := config
-	idempotentConfig.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-idempotent.json")
+	idempotentConfig.EvidenceOut = harness.evidencePath(idempotentConfig.ReleaseID, "authority.json")
 	if err := Cutover(ctx, idempotentConfig); err != nil {
 		t.Fatalf("idempotent cutover: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			rotatedPassword := randomIntegrationHex(t, 24)
 			config := harness.authorityConfig()
 			config.MigratorPassword = rotatedPassword
-			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-injected-"+mutationClass+".json")
+			config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 			config.afterMutation = func(observed string) error {
 				if observed == mutationClass {
 					return errInjectedAuthorityMutation
@@ -118,7 +118,7 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			assertLoginPassword(t, harness, oldPassword, true)
 			assertLoginPassword(t, harness, rotatedPassword, false)
 			config.afterMutation = nil
-			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-retry.json")
+			config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 			if err := Cutover(context.Background(), config); err != nil {
 				t.Fatalf("retry %s cutover: %v", mutationClass, err)
 			}
@@ -474,7 +474,7 @@ func TestCutoverAcceptsSafeOwnerDefaultsIdempotently(t *testing.T) {
 		t.Fatalf("safe owner defaults rejected: %v", err)
 	}
 	config := harness.authorityConfig()
-	config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-defaults-idempotent.json")
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 	if err := Cutover(context.Background(), config); err != nil {
 		t.Fatalf("safe owner defaults idempotent retry rejected: %v", err)
 	}
@@ -601,7 +601,8 @@ func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
 	config.CandidateSHA = candidateSHA
 	config.ReleaseID = "v2-004-foundation-evidence"
 	config.EvidenceHashSalt = randomIntegrationHex(t, 32)
-	config.EvidenceOut = filepath.Join(outputDirectory, "authority.json")
+	attemptDirectory := filepath.Join(outputDirectory, config.ReleaseID)
+	config.EvidenceOut = filepath.Join(attemptDirectory, "authority.json")
 	ctx := context.Background()
 	if err := Cutover(ctx, config); err != nil {
 		t.Fatalf("write authority evidence: %v", err)
@@ -609,13 +610,13 @@ func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
 	migrationConfig := MigrationConfig{
 		DatabaseURL: harness.migratorURL(), MigrationDirectory: harness.migrationDirectory,
 		CandidateSHA: candidateSHA, ReleaseID: config.ReleaseID, EvidenceHashSalt: config.EvidenceHashSalt,
-		EvidenceOut: filepath.Join(outputDirectory, "migration.json"),
+		EvidenceOut: filepath.Join(attemptDirectory, "migration.json"),
 	}
 	if err := RunToForFixture(ctx, migrationConfig, cutoverVersion); err != nil {
 		t.Fatalf("write migration evidence: %v", err)
 	}
 	for _, name := range []string{"authority.json", "migration.json"} {
-		path := filepath.Join(outputDirectory, name)
+		path := filepath.Join(attemptDirectory, name)
 		payload, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -1269,7 +1270,10 @@ func newAuthorityIntegrationHarness(t *testing.T, hostile bool) *authorityIntegr
 		applicationPassword: randomIntegrationHex(t, 24),
 		migratorPassword:    randomIntegrationHex(t, 24),
 		migrationDirectory:  migrationDirectory,
-		evidenceDirectory:   t.TempDir(),
+		evidenceDirectory:   filepath.Join(t.TempDir(), "implementation"),
+	}
+	if err := os.Mkdir(harness.evidenceDirectory, 0o700); err != nil {
+		t.Fatalf("create evidence implementation directory: %v", err)
 	}
 	ctx := context.Background()
 	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
@@ -1354,8 +1358,12 @@ func (h *authorityIntegrationHarness) authorityConfig() AuthorityConfig {
 	return AuthorityConfig{
 		AdminDatabaseURL: h.adminTargetURL(), MigratorPassword: h.migratorPassword, ApplicationRole: h.applicationRole,
 		CandidateSHA: integrationCandidateSHA, ReleaseID: "integration-authority",
-		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(h.evidenceDirectory, "authority.json"),
+		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: h.evidencePath("integration-authority", "authority.json"),
 	}
+}
+
+func (h *authorityIntegrationHarness) evidencePath(releaseID, name string) string {
+	return filepath.Join(h.evidenceDirectory, releaseID, name)
 }
 
 func (h *authorityIntegrationHarness) applicationURL() string {

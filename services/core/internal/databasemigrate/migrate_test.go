@@ -51,10 +51,11 @@ func TestSingleConnectionConnectorFailsClosedOnReplacement(t *testing.T) {
 }
 
 func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
+	evidencePath, _ := testEvidencePath(t, "migration.json")
 	valid := MigrationConfig{
 		DatabaseURL:        "postgres://zapna_core_migrator:secret@db.example/zapna?sslmode=require",
 		MigrationDirectory: t.TempDir(), CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
-		EvidenceHashSalt: "0123456789abcdef0123456789abcdef", EvidenceOut: filepath.Join(t.TempDir(), "migration.json"),
+		EvidenceHashSalt: "0123456789abcdef0123456789abcdef", EvidenceOut: evidencePath,
 	}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -73,6 +74,40 @@ func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
 		if err := config.validate(); err == nil {
 			t.Fatalf("invalid config accepted: %#v", config)
 		}
+	}
+}
+
+func TestMigrationRunRejectsAuthorityPrerequisiteBeforeDatabase(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{name: "missing", setup: func(*testing.T, string) {}},
+		{name: "manual directory", setup: func(t *testing.T, path string) {
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "malformed authority", setup: func(t *testing.T, path string) {
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "authority.json"), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path, _ := testEvidencePath(t, "migration.json")
+			test.setup(t, path)
+			config := MigrationConfig{
+				DatabaseURL: "postgres://zapna_core_migrator:secret@127.0.0.1:1/zapna?sslmode=disable", MigrationDirectory: t.TempDir(),
+				CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1", EvidenceHashSalt: strings.Repeat("s", 32), EvidenceOut: path,
+			}
+			if err := Run(context.Background(), config); err == nil {
+				t.Fatal("migration ran without a successful authority artifact")
+			}
+		})
 	}
 }
 
