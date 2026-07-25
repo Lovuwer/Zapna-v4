@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,20 +26,191 @@ func TestNewSCRAMVerifierDoesNotExposePlaintext(t *testing.T) {
 }
 
 func TestValidateRelationOwnershipTransition(t *testing.T) {
-	before := map[string]string{"public.legacy": "application"}
-	if err := validateRelationOwnershipTransition(before, map[string]string{
-		"public.legacy": "application", "public.added": ownerRole,
+	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
+	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
+		{Namespace: "public", Identity: "public.legacy", Owner: "application"},
+		{Namespace: "public", Identity: "public.added", Owner: ownerRole},
 	}); err != nil {
 		t.Fatalf("safe additive owner rejected: %v", err)
 	}
-	for name, after := range map[string]map[string]string{
-		"legacy changed": {"public.legacy": ownerRole},
+	for name, after := range map[string][]relationOwnershipState{
+		"legacy changed": {{Namespace: "public", Identity: "public.legacy", Owner: ownerRole}},
 		"legacy dropped": {},
-		"migrator added": {"public.legacy": "application", "public.added": migratorRole},
+		"migrator added": {
+			{Namespace: "public", Identity: "public.legacy", Owner: "application"},
+			{Namespace: "public", Identity: "public.added", Owner: migratorRole},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := validateRelationOwnershipTransition(before, after); err == nil {
 				t.Fatal("unsafe relation ownership transition accepted")
+			}
+		})
+	}
+}
+
+func TestValidateNamespaceTransitionRejectsNonPublicAdditions(t *testing.T) {
+	before := validSchemaAuthority()
+	if err := validateSchemaTransition(before, slicesCloneSchemaAuthority(before)); err != nil {
+		t.Fatalf("unchanged namespace inventory rejected: %v", err)
+	}
+	added := slicesCloneSchemaAuthority(before)
+	added = append(added, schemaAuthorityState{Name: "hostile", Owner: "application"})
+	if err := validateSchemaTransition(before, added); err == nil {
+		t.Fatal("non-public additive namespace was accepted")
+	}
+	changed := slicesCloneSchemaAuthority(before)
+	changed[1].Owner = ownerRole
+	if err := validateSchemaTransition(before, changed); err == nil {
+		t.Fatal("pre-existing non-public namespace owner drift was accepted")
+	}
+}
+
+func TestValidateDefaultACLInventoryRejectsNonOwnerAuthority(t *testing.T) {
+	defaults, effective := validDefaultACLInventory()
+	if err := validateDefaultACLInventory(defaults, effective); err != nil {
+		t.Fatalf("safe default ACL inventory rejected: %v", err)
+	}
+	unrelatedOwnerGrantOption := cloneDefaultACL(defaults)
+	unrelatedOwnerGrantOption = append(unrelatedOwnerGrantOption, defaultACLState{
+		Owner: "legacy_owner", Namespace: "<global>", ObjectType: "tables",
+		Entries: []defaultACLEntryState{{
+			Grantor: "legacy_owner", Grantee: "legacy_owner", Privilege: "SELECT", Grantable: true,
+		}},
+	})
+	if err := validateDefaultACLInventory(unrelatedOwnerGrantOption, effective); err != nil {
+		t.Fatalf("safe unrelated owner-only grant option rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func([]defaultACLState) []defaultACLState
+	}{
+		{"runtime owner", func(values []defaultACLState) []defaultACLState {
+			values[0].Owner = runtimeRole
+			values[0].Entries[0].Grantor = runtimeRole
+			values[0].Entries[0].Grantee = runtimeRole
+			return values
+		}},
+		{"non-owner grantee", func(values []defaultACLState) []defaultACLState {
+			values[0].Entries = append(values[0].Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: runtimeRole, Privilege: "EXECUTE",
+			})
+			return values
+		}},
+		{"grantor drift", func(values []defaultACLState) []defaultACLState {
+			values[0].Entries[0].Grantor = "application"
+			return values
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hostile := test.mutate(cloneDefaultACL(defaults))
+			if err := validateDefaultACLInventory(hostile, effective); err == nil {
+				t.Fatal("unsafe default ACL inventory was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateMigrationSnapshotRequiresExplicitPgTempLast(t *testing.T) {
+	base := validMigrationSnapshot()
+	if err := validateMigrationSnapshot(base, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("explicit pg_temp-last search path rejected: %v", err)
+	}
+	for _, searchPath := range []string{
+		"pg_catalog, public",
+		"pg_temp, pg_catalog, public",
+		"pg_catalog, pg_temp, public",
+		"pg_catalog, public, pg_temp, hostile",
+	} {
+		t.Run(searchPath, func(t *testing.T) {
+			snapshot := base.clone()
+			snapshot.SearchPath = searchPath
+			if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err == nil {
+				t.Fatal("unsafe migration search path was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateNamespaceAuthorityRejectsMigrationOwnerNonPublicAccess(t *testing.T) {
+	base := validMigrationSnapshot()
+	if err := validateSchemaAuthority(base.Schemas); err != nil {
+		t.Fatalf("safe schema authority rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*schemaAuthorityState)
+	}{
+		{"owner owns namespace", func(value *schemaAuthorityState) { value.Owner = ownerRole }},
+		{"owner usage", func(value *schemaAuthorityState) { value.MigrationOwnerUsage = true }},
+		{"owner create", func(value *schemaAuthorityState) { value.MigrationOwnerCreate = true }},
+		{"migrator usage", func(value *schemaAuthorityState) { value.MigratorUsage = true }},
+		{"runtime usage", func(value *schemaAuthorityState) { value.RuntimeUsage = true }},
+		{"application usage", func(value *schemaAuthorityState) { value.ApplicationUsage = true }},
+		{"public usage", func(value *schemaAuthorityState) {
+			value.NonOwnerACL = append(value.NonOwnerACL, aclState{Grantee: "PUBLIC", Privilege: "USAGE"})
+		}},
+		{"bypass owner", func(value *schemaAuthorityState) { value.SchemaOwnerBypassRLS = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			schemas := slicesCloneSchemaAuthority(base.Schemas)
+			test.mutate(&schemas[1])
+			if err := validateSchemaAuthority(schemas); err == nil {
+				t.Fatal("non-public namespace authority was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateDefaultACLInventoryPreservesEmptyRowsAndGrantor(t *testing.T) {
+	before := []defaultACLState{{
+		Owner: "application", Namespace: "<global>", ObjectType: "tables",
+	}}
+	if err := validateDefaultACLTransition(before, cloneDefaultACL(before), false); err != nil {
+		t.Fatalf("unchanged empty default ACL row rejected: %v", err)
+	}
+	if err := validateDefaultACLTransition(before, nil, false); err == nil {
+		t.Fatal("empty default ACL catalog row disappearance was accepted")
+	}
+	withEntry := []defaultACLState{{
+		Owner: "application", Namespace: "public", ObjectType: "tables",
+		Entries: []defaultACLEntryState{{
+			Grantor: "application", Grantee: "application", Privilege: "SELECT",
+		}},
+	}}
+	grantorDrift := cloneDefaultACL(withEntry)
+	grantorDrift[0].Entries[0].Grantor = ownerRole
+	if err := validateDefaultACLTransition(withEntry, grantorDrift, false); err == nil {
+		t.Fatal("default ACL grantor drift was accepted")
+	}
+}
+
+func TestValidateDefaultACLEffectiveOwnerDefaults(t *testing.T) {
+	defaults, effective := validDefaultACLInventory()
+	if err := validateDefaultACLInventory(defaults, effective); err != nil {
+		t.Fatalf("safe effective owner defaults rejected: %v", err)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*defaultACLState)
+	}{
+		{"public function execute", func(value *defaultACLState) {
+			value.Entries = append(value.Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: "PUBLIC", Privilege: "EXECUTE",
+			})
+		}},
+		{"runtime table select", func(value *defaultACLState) {
+			value.Entries = append(value.Entries, defaultACLEntryState{
+				Grantor: ownerRole, Grantee: runtimeRole, Privilege: "SELECT",
+			})
+		}},
+		{"grant option", func(value *defaultACLState) { value.Entries[0].Grantable = true }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hostile := cloneDefaultACL(effective)
+			test.mutate(&hostile[0])
+			if err := validateDefaultACLInventory(defaults, hostile); err == nil {
+				t.Fatal("unsafe effective owner defaults were accepted")
 			}
 		})
 	}
@@ -271,6 +444,27 @@ func mapsClone(source map[string]string) map[string]string {
 	return clone
 }
 
+func testEvidencePath(t *testing.T, name string) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	implementation := filepath.Join(root, "implementation")
+	if err := os.Mkdir(implementation, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	attempt := filepath.Join(implementation, "release-1")
+	return filepath.Join(attempt, name), attempt
+}
+
+func testAuthorityEvidence(candidate, release string) evidenceRecord {
+	return evidenceRecord{
+		SchemaVersion: "v2-004.migration-authority.v1", CandidateSHA: candidate, ReleaseID: release,
+		CommandKind: "authority_cutover", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(cutoverVersion), FinalGooseVersion: int64ptr(cutoverVersion),
+		EndpointSHA256: strings.Repeat("b", 64), RoleContract: "passed", ConnectionBoundaryContract: "failed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+}
+
 func TestValidateDatabaseURLRejectsStartupAuthorityAndUnknownParameters(t *testing.T) {
 	for _, raw := range []string{
 		"postgres://user:secret@db.example/zapna?sslmode=require&role=zapna_core_owner",
@@ -288,7 +482,11 @@ func TestValidateDatabaseURLRejectsStartupAuthorityAndUnknownParameters(t *testi
 }
 
 func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "evidence.json")
+	path, attempt := testEvidencePath(t, "migration.json")
+	authorityPath := filepath.Join(attempt, "authority.json")
+	if err := writeEvidence(authorityPath, testAuthorityEvidence(strings.Repeat("a", 40), "release-1")); err != nil {
+		t.Fatal(err)
+	}
 	evidence := evidenceRecord{
 		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
 		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
@@ -332,9 +530,249 @@ func TestWriteEvidenceAtomicallyEmitsOnlyTheExactSchema(t *testing.T) {
 	}
 }
 
+func TestWriteEvidenceRejectsSameIdentityMalformedExistingArtifact(t *testing.T) {
+	base := evidenceRecord{
+		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(202607190050), FinalGooseVersion: int64ptr(202607190050),
+		EndpointSHA256: strings.Repeat("b", 64), RoleContract: "passed", ConnectionBoundaryContract: "passed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+	authorityBase := base
+	authorityBase.SchemaVersion = "v2-004.migration-authority.v1"
+	authorityBase.CommandKind = "authority_cutover"
+	authorityBase.ConnectionBoundaryContract = "failed"
+	failureClass := "postflight_failed"
+	for _, test := range []struct {
+		name   string
+		base   evidenceRecord
+		mutate func(*evidenceRecord)
+	}{
+		{name: "malformed enum", mutate: func(value *evidenceRecord) { value.RoleContract = "unknown" }},
+		{name: "malformed exit", mutate: func(value *evidenceRecord) { value.ExitCode = 1 }},
+		{name: "malformed timestamp", mutate: func(value *evidenceRecord) { value.StartedAt = "not-a-timestamp" }},
+		{name: "reverse timestamp", mutate: func(value *evidenceRecord) { value.EndedAt = "2026-07-21T23:59:59Z" }},
+		{name: "malformed error class", mutate: func(value *evidenceRecord) { value.ErrorClass = &failureClass }},
+		{name: "unknown schema with empty command", mutate: func(value *evidenceRecord) {
+			value.SchemaVersion = "v2-004.unknown.v1"
+			value.CommandKind = ""
+		}},
+		{name: "non-UTC start timestamp", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-22T00:00:00+01:00"
+			value.EndedAt = "2026-07-22T00:00:01+01:00"
+		}},
+		{name: "non-UTC end timestamp", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-21T23:00:00Z"
+			value.EndedAt = "2026-07-22T00:00:01+01:00"
+		}},
+		{name: "noncanonical UTC offset", mutate: func(value *evidenceRecord) {
+			value.StartedAt = "2026-07-22T00:00:00+00:00"
+			value.EndedAt = "2026-07-22T00:00:01+00:00"
+		}},
+		{name: "authority boundary attested", base: authorityBase, mutate: func(value *evidenceRecord) { value.ConnectionBoundaryContract = "passed" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			caseBase := test.base
+			if caseBase.SchemaVersion == "" {
+				caseBase = base
+			}
+			artifactName := "migration.json"
+			if caseBase.CommandKind == "authority_cutover" {
+				artifactName = "authority.json"
+			}
+			path, attempt := testEvidencePath(t, artifactName)
+			if caseBase.CommandKind == "migration_up" {
+				if err := writeEvidence(filepath.Join(attempt, "authority.json"), testAuthorityEvidence(caseBase.CandidateSHA, caseBase.ReleaseID)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writeEvidence(path, caseBase); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			malformed := caseBase
+			test.mutate(&malformed)
+			data, err := json.MarshalIndent(malformed, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			data = append(data, '\n')
+			if test.name == "unknown schema with empty command" {
+				freshPath, _ := testEvidencePath(t, "migration.json")
+				if err := writeEvidence(freshPath, malformed); err == nil {
+					t.Fatal("unknown schema with empty command was accepted for a new artifact")
+				}
+				if _, err := os.Stat(freshPath); !os.IsNotExist(err) {
+					t.Fatalf("rejected new artifact left bytes at %s", freshPath)
+				}
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			retry := caseBase
+			retry.StartedAt = "2026-07-22T00:00:02Z"
+			retry.EndedAt = "2026-07-22T00:00:03Z"
+			if err := writeEvidence(path, retry); err == nil {
+				t.Fatal("malformed same-identity evidence was replaced")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("malformed evidence bytes changed after rejected replacement")
+			}
+			if err := os.WriteFile(path, original, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeEvidence(path, retry); err != nil {
+				t.Fatalf("valid retry was rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestEvidenceTargetRejectsPathProvenanceAndAttemptModes(t *testing.T) {
+	path, attempt := testEvidencePath(t, "authority.json")
+	if _, err := prepareEvidenceTarget(filepath.Join(filepath.Dir(filepath.Dir(attempt)), "authority.json"), "release-1", "authority_cutover", true); err == nil {
+		t.Fatal("artifact outside implementation/release attempt was accepted")
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Mkdir(attempt, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+			t.Fatal("wrong attempt mode was accepted")
+		}
+	} else if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err != nil {
+		t.Fatalf("Windows attempt directory was rejected by Unix mode semantics: %v", err)
+	}
+}
+
+func TestEvidenceTargetRejectsUnixSpecialAttemptModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows mode bits do not represent the ACL contract")
+	}
+	path, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, special := range []os.FileMode{os.ModeSetuid, os.ModeSetgid, os.ModeSticky} {
+		if err := os.Chmod(attempt, 0o700|special); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+			t.Fatalf("special mode %v was accepted", special)
+		}
+	}
+}
+
+func TestEvidenceTargetRejectsSymlinkAttempt(t *testing.T) {
+	path, attempt := testEvidencePath(t, "authority.json")
+	target := filepath.Join(filepath.Dir(attempt), "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, attempt); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := prepareEvidenceTarget(path, "release-1", "authority_cutover", true); err == nil {
+		t.Fatal("symlink attempt directory was accepted")
+	}
+}
+
+func TestMigrationEvidenceRequiresSuccessfulAuthority(t *testing.T) {
+	path, _ := testEvidencePath(t, "migration.json")
+	evidence := evidenceRecord{
+		SchemaVersion: "v2-004.migration-run.v1", CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
+		CommandKind: "migration_up", StartedAt: "2026-07-22T00:00:00Z", EndedAt: "2026-07-22T00:00:01Z",
+		DurationMS: 1000, PriorGooseVersion: int64ptr(cutoverVersion), FinalGooseVersion: int64ptr(cutoverVersion),
+		EndpointSHA256: strings.Repeat("c", 64), RoleContract: "passed", ConnectionBoundaryContract: "passed",
+		OwnerACLContract: "passed", SecurityDefinerContract: "passed", ExitCode: 0,
+	}
+	if err := writeEvidence(path, evidence); err == nil {
+		t.Fatal("migration evidence was written before authority")
+	}
+}
+
+func TestEvidenceAttemptLockFailsClosedOnContention(t *testing.T) {
+	if os.Getenv("ZAPNA_EVIDENCE_LOCK_CHILD") == "1" {
+		if _, err := acquireEvidenceAttemptLock(os.Getenv("ZAPNA_EVIDENCE_LOCK_ATTEMPT")); err != nil {
+			os.Exit(2)
+		}
+		os.Exit(0)
+	}
+	_, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireEvidenceAttemptLock(attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err := acquireEvidenceAttemptLock(attempt); err == nil {
+		t.Fatal("concurrent evidence writer acquired an attempt lock")
+	}
+}
+
+func TestEvidenceAttemptLockReleasedAfterProcessExit(t *testing.T) {
+	if os.Getenv("ZAPNA_EVIDENCE_LOCK_CHILD") == "1" {
+		release, err := acquireEvidenceAttemptLock(os.Getenv("ZAPNA_EVIDENCE_LOCK_ATTEMPT"))
+		if err != nil {
+			os.Exit(2)
+		}
+		_ = release
+		os.Exit(0)
+	}
+	_, attempt := testEvidencePath(t, "authority.json")
+	if err := os.Mkdir(attempt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(os.Args[0], "-test.run=^TestEvidenceAttemptLockReleasedAfterProcessExit$", "-test.v")
+	command.Env = append(os.Environ(), "ZAPNA_EVIDENCE_LOCK_CHILD=1", "ZAPNA_EVIDENCE_LOCK_ATTEMPT="+attempt)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("lock holder subprocess failed: %v\n%s", err, output)
+	}
+	release, err := acquireEvidenceAttemptLock(attempt)
+	if err != nil {
+		t.Fatalf("lock was not released after holder exit: %v", err)
+	}
+	release()
+}
+
+func TestValidateEvidenceRecordRejectsDurationAndVersionReversal(t *testing.T) {
+	evidence := testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	evidence.DurationMS++
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("duration mismatch was accepted")
+	}
+	evidence = testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	prior := cutoverVersion
+	final := cutoverVersion - 1
+	evidence.PriorGooseVersion = &prior
+	evidence.FinalGooseVersion = &final
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("goose version reversal was accepted")
+	}
+	evidence = testAuthorityEvidence(strings.Repeat("a", 40), "release-1")
+	evidence.PriorGooseVersion = nil
+	if err := validateEvidenceRecord(evidence); err == nil {
+		t.Fatal("successful evidence with null prior version was accepted")
+	}
+}
+
 func validMigrationSnapshot() migrationSnapshot {
+	defaults, effectiveDefaults := validDefaultACLInventory()
 	return migrationSnapshot{
-		BackendPID: 1234, SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public", RowSecurity: "on", TransactionIsolation: "read committed",
+		BackendPID: 1234, SessionUser: migratorRole, CurrentUser: migratorRole, SearchPath: "pg_catalog, public, pg_temp", RowSecurity: "on", TransactionIsolation: "read committed",
 		ApplicationRole: "application",
 		Roles: map[string]roleState{
 			migratorRole: {Name: migratorRole, CanLogin: true, BypassRLS: true},
@@ -357,8 +795,103 @@ func validMigrationSnapshot() migrationSnapshot {
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
+		Schemas:                 validSchemaAuthority(),
+		DefaultACL:              defaults,
+		EffectiveOwnerDefaults:  effectiveDefaults,
 		FunctionInventorySHA256: acceptedFunctionInventorySHA256,
 	}
+}
+
+func validSchemaAuthority() []schemaAuthorityState {
+	return []schemaAuthorityState{
+		{
+			Name: "public", Owner: ownerRole,
+			NonOwnerACL: []aclState{
+				{Grantee: migratorRole, Privilege: "USAGE"},
+				{Grantee: runtimeRole, Privilege: "USAGE"},
+			},
+			ApplicationUsage: true, RuntimeUsage: true, MigratorUsage: true,
+			MigrationOwnerUsage: true, MigrationOwnerCreate: true,
+		},
+		{Name: "legacy_private", Owner: "legacy_schema_owner"},
+	}
+}
+
+func validDefaultACLInventory() ([]defaultACLState, []defaultACLState) {
+	defaults := []defaultACLState{
+		{
+			Owner: ownerRole, Namespace: "<global>", ObjectType: "functions",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "EXECUTE",
+			}},
+		},
+		{
+			Owner: ownerRole, Namespace: "<global>", ObjectType: "types",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE",
+			}},
+		},
+	}
+	effective := []defaultACLState{
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "functions",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "EXECUTE",
+			}},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "schemas",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "CREATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "sequences",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "SELECT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "UPDATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "tables",
+			Entries: []defaultACLEntryState{
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "DELETE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "REFERENCES"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "SELECT"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "TRIGGER"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "TRUNCATE"},
+				{Grantor: ownerRole, Grantee: ownerRole, Privilege: "UPDATE"},
+			},
+		},
+		{
+			Owner: ownerRole, Namespace: "public", ObjectType: "types",
+			Entries: []defaultACLEntryState{{
+				Grantor: ownerRole, Grantee: ownerRole, Privilege: "USAGE",
+			}},
+		},
+	}
+	return defaults, effective
+}
+
+func slicesCloneSchemaAuthority(source []schemaAuthorityState) []schemaAuthorityState {
+	clone := make([]schemaAuthorityState, len(source))
+	copy(clone, source)
+	for index := range clone {
+		clone[index].NonOwnerACL = append([]aclState(nil), source[index].NonOwnerACL...)
+	}
+	return clone
+}
+
+func cloneDefaultACL(source []defaultACLState) []defaultACLState {
+	clone := make([]defaultACLState, len(source))
+	copy(clone, source)
+	for index := range clone {
+		clone[index].Entries = append([]defaultACLEntryState(nil), source[index].Entries...)
+	}
+	return clone
 }
 
 func int64ptr(value int64) *int64 { return &value }

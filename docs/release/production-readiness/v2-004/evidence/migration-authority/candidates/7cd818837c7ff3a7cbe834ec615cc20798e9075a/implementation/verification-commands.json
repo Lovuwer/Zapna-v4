@@ -1,0 +1,170 @@
+{
+  "schema_version": "v2-004.migration-authority-remediation-verification.v1",
+  "candidate_sha": "7cd818837c7ff3a7cbe834ec615cc20798e9075a",
+  "generated_at": "2026-07-25T01:42:23.056Z",
+  "result": "passed",
+  "engine_versions": {
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "pnpm": "10.12.1",
+    "postgres": "16.8",
+    "postgres_image": "postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1"
+  },
+  "source_sha256": {
+    "package.json": "1b4e14cbb68c6e6fab311078a0c3ffc9ede735bfb8e0171035381dbb3fdd3ad4",
+    "pnpm-lock.yaml": "1226179ed63680f5f9a7babf1ed054425bfc640d1a4bd923cea56bc68ba8c0f4"
+  },
+  "commands": [
+    {
+      "id": "prior_plan10_391_hba_missing",
+      "cwd": "services/core",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && set -a && . '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/ephemeral/postgres.env' && set +a && cd services/core && ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/databasemigrate -run '^(TestMigrationAuthorityRejectsNonPublicAdditiveRelation|TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema|TestCutoverRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsRuntimeDefaultACL|TestMigrationAuthorityRejectsTemporarySchemaShadowing|TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults|TestCutoverAcceptsLegacyMissingOwnerDefaults|TestCutoverAcceptsSafeOwnerDefaultsIdempotently|TestCutoverRejectsHostileDefaultACLBeforeMutation)$' -count=1",
+      "exit_code": 1,
+      "duration_ms": 32533,
+      "result": "environment_invalid",
+      "failure_class": "environment_setup",
+      "summary": "missing custom migration-authority pg_hba rules caused connection-boundary contract failure"
+    },
+    {
+      "id": "prior_runner_missing_testcontainers",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs",
+      "exit_code": 1,
+      "duration_ms": 164,
+      "result": "environment_invalid",
+      "failure_class": "environment_setup",
+      "summary": "ERR_MODULE_NOT_FOUND: testcontainers before dependency installation"
+    },
+    {
+      "id": "plan10_391_databasemigrate_authority",
+      "cwd": "services/core",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && set -a && . '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/ephemeral/postgres.env' && set +a && cd services/core && ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/databasemigrate -run '^(TestMigrationAuthorityRejectsNonPublicAdditiveRelation|TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema|TestCutoverRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsRuntimeDefaultACL|TestMigrationAuthorityRejectsTemporarySchemaShadowing|TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults|TestCutoverAcceptsLegacyMissingOwnerDefaults|TestCutoverAcceptsSafeOwnerDefaultsIdempotently|TestCutoverRejectsHostileDefaultACLBeforeMutation)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 32894,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "10 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "plan10_392_databasemigrate_contract",
+      "cwd": "services/core",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo/services/core' && go test -p=1 ./internal/databasemigrate -run '^(TestGooseEntrypointsUseMigrationAuthority|TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 3514,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "2 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "plan10_393_storepayments",
+      "cwd": "services/core",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && set -a && . '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/ephemeral/postgres.env' && set +a && cd services/core && ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/storepayments -run '^(TestPostgresRLSAndConcurrentLogicalAttempt|TestPostgresConfigRotationStoreScopeAndAttemptCAS|TestPostgresReconciliationLeaseRecovery|TestPostgresFactOutcomeIdentityAndLeaseFencing|TestPostgresDownRefusesDurableEvidence|TestV2012ExactHeadFixtureRejectsRuntimeSetRoleReachability)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 16517,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "6 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "plan10_394_upload_preflight",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && node --experimental-strip-types --test scripts/v2-029/upload-rc-preflight.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 1080,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "11 tests passed, 0 skipped"
+    },
+    {
+      "id": "plan10_395_fulfilment",
+      "cwd": "services/core",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && set -a && . '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/ephemeral/postgres.env' && set +a && cd services/core && ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/fulfilmentwindows -run '^(TestV2071MigrationUpDownUpAndTenantIsolation|TestV2071MigrationFixtureIsBounded|TestV2071FixtureRejectsRuntimeSetRoleReachability)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 12538,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "3 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "pnpm_install",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && corepack pnpm@10.12.1 install --frozen-lockfile --ignore-scripts",
+      "exit_code": 0,
+      "duration_ms": 6995,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "lockfile up to date; 596 packages linked; 0 scripts"
+    },
+    {
+      "id": "package_lock_diff",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && git diff --exit-code -- package.json pnpm-lock.yaml",
+      "exit_code": 0,
+      "duration_ms": 53,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "tracked candidate unchanged; node_modules ignored"
+    },
+    {
+      "id": "migration_authority_runner_test",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 1420,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "13 tests passed, 0 skipped"
+    },
+    {
+      "id": "repo_spec",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && corepack pnpm repo:spec",
+      "exit_code": 0,
+      "duration_ms": 592,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "repo:spec blocking gate passed"
+    },
+    {
+      "id": "repo_docs",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && corepack pnpm repo:docs",
+      "exit_code": 0,
+      "duration_ms": 599,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "repo:docs blocking gate passed"
+    },
+    {
+      "id": "foundation_integration",
+      "cwd": ".",
+      "command": "cd '/var/tmp/zapna-v2-004-remediation/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/repo' && node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report 'docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/7cd818837c7ff3a7cbe834ec615cc20798e9075a/implementation/integration.json'",
+      "exit_code": 0,
+      "duration_ms": 306458,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "7 foundation commands passed; 0 failed"
+    }
+  ],
+  "old_ledger_binding": {
+    "path": "docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/verification-commands.json",
+    "sha256": "bce28ce0093d147e89331ab816681c62348aebc6c46c7ace9a677d6a571e82f1",
+    "reused": true,
+    "unchanged_input_sha256": {
+      "scripts/v2-029/upload-rc-synthetic.test.mjs": "3e3b7d6b9aafd8b13e028d427c99ddecef3ba07ef146c4155b8041b61a6f9467",
+      "scripts/v2-029/upload-rc-synthetic.ts": "439488edb28e0c523f8ab5e5c5e44b9d1fea4e01e5b99e724e85dc84df6de7bc",
+      "scripts/v2-029/upload-rc-synthetic-compose.ts": "6231c82f5d5e368127aeb68ed663865fc99f8c9a3391a3795b3339aaf3f5f82d",
+      "scripts/v2-029/upload-rc-synthetic-authority.ts": "ff65dd37b8b8d5bcafc333988fd5da211fca3567b7a445a3ad2fdec1daceb790",
+      "infra/v2-029-upload-evidence/compose.yaml": "403b8bf58e5287c7ce43853059cb1076d6dc38a6e937cd6a1e8d78217b32461d",
+      "infra/v2-029-upload-evidence/compose.test.yaml": "a4f371bc05c60ab5260aceaf8c54b4f6844546f8b0eacf023b209baa5ac284f0",
+      "scripts/v2-029/upload-rc-stack.ts": "f24b515ea7f2d6f490bb3c51bfb512f9d6494b5d92260e455ffae8909029a692"
+    }
+  },
+  "foundation_invocation_count": 1,
+  "artifact_sha256": {
+    "authority.json": "1e6d27e2f05e2a03fef772752f7d093acadaa6f540751e63cfb44de09abe06e0",
+    "migration.json": "d1de05aea2cce36bcccb37343163599c616dca17b28cca7a7acf0618d0640ff7",
+    "integration.json": "5ad36b3307cbcfa1ec9debb6896a0a7143ec6cefefaff367089a0131402d4d43"
+  }
+}

@@ -219,6 +219,9 @@ func runWithMaximumVersion(ctx context.Context, config MigrationConfig, maximumV
 	if err := config.validate(); err != nil {
 		return err
 	}
+	if err := validateMigrationEvidencePrerequisite(config.EvidenceOut, config.CandidateSHA, config.ReleaseID); err != nil {
+		return err
+	}
 	started := time.Now().UTC()
 	prior, final, committed, connectionBoundaryPassed, err := migrate(ctx, config, maximumVersion)
 	ended := time.Now().UTC()
@@ -277,7 +280,7 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	if _, err := database.ExecContext(ctx, "SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
 		return nil, nil, false, true, err
 	}
-	if _, err := database.ExecContext(ctx, "SET search_path TO pg_catalog, public"); err != nil {
+	if _, err := database.ExecContext(ctx, "SET search_path TO pg_catalog, public, pg_temp"); err != nil {
 		return nil, nil, false, true, err
 	}
 	if _, err := database.ExecContext(ctx, "SET row_security = on"); err != nil {
@@ -328,8 +331,8 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 		observed, versionErr := gooseVersion(ctx, database)
 		if versionErr == nil {
 			final = observed
-			committed = !equalOptionalVersion(prior, final)
 		}
+		committed = migrationFailureMayHaveCommitted(observed, versionErr, prior)
 		return prior, final, committed, true, fmt.Errorf("%w: apply migrations: %w", errDatabaseOperation, err)
 	}
 	committed = true
@@ -350,10 +353,20 @@ func migrate(ctx context.Context, config MigrationConfig, maximumVersion *int64)
 	if err := validateRelationOwnershipTransition(ownerSnapshot.RelationOwners, postflight.RelationOwners); err != nil {
 		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
+	if err := validateSchemaTransition(ownerSnapshot.Schemas, postflight.Schemas); err != nil {
+		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateDefaultACLTransition(ownerSnapshot.DefaultACL, postflight.DefaultACL, false); err != nil {
+		return prior, nil, true, true, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
 	if postflight.BackendPID != authenticatedBackendPID {
 		return prior, nil, true, true, fmt.Errorf("%w: migration physical connection changed during Goose", errPostflightContract)
 	}
 	return prior, final, true, true, nil
+}
+
+func migrationFailureMayHaveCommitted(observed *int64, recoveryErr error, prior *int64) bool {
+	return recoveryErr != nil || !equalOptionalVersion(prior, observed)
 }
 
 func equalOptionalVersion(left, right *int64) bool {

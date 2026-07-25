@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 
-import { assertImplementationArtifact, buildChildEnvironment, normalizeRG, parseArgs, runIntegration, writeJSONOnce } from "./migration-authority-integration.mjs";
+import { assertImplementationArtifact, buildChildEnvironment, normalizeRG, parseArgs, promoteImplementationArtifact, runIntegration, writeJSONOnce } from "./migration-authority-integration.mjs";
 
 const cleanCandidateStatus = async () => "";
 
@@ -62,6 +62,21 @@ test("foundation runner is serial, secret-safe, and always tears down", async ()
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.equal(stopped, 1);
   assert.ok(calls.length > 1);
+  const authorityCommand = calls.find((call) =>
+    call.includes("go test -tags=integration") && call.includes("./internal/databasemigrate"));
+  assert.ok(authorityCommand);
+  for (const selector of [
+    "TestMigrationAuthorityRejectsNonPublicAdditiveRelation",
+    "TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema",
+    "TestCutoverRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsRuntimeDefaultACL",
+    "TestMigrationAuthorityRejectsTemporarySchemaShadowing",
+    "TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults",
+    "TestCutoverAcceptsLegacyMissingOwnerDefaults",
+    "TestCutoverAcceptsSafeOwnerDefaultsIdempotently",
+    "TestCutoverRejectsHostileDefaultACLBeforeMutation",
+  ]) assert.match(authorityCommand, new RegExp(selector));
   for (const selector of [
     "TestV2033ImportParserPrivileges",
     "TestV2033ImportParserPrivilegesFunctionACLInventory",
@@ -215,7 +230,7 @@ test("Goose discovery retains every migration selector and bounded rollback maxi
   ]);
 });
 
-test("report publication failure still tears down PostgreSQL", async () => {
+test("pre-existing report blocks before PostgreSQL or promotion", async () => {
   const directory = await mkdtemp(join(tmpdir(), "v2-004-runner-teardown-"));
   const reportPath = join(directory, "integration.json");
   await writeFile(reportPath, "{}\n");
@@ -228,7 +243,7 @@ test("report publication failure still tears down PostgreSQL", async () => {
     runCommand: async () => ({ exitCode: 9, stdout: "", stderr: "" }),
     writeDiagnostic: () => {},
   }), /report already exists/);
-  assert.equal(stopped, 1);
+  assert.equal(stopped, 0);
   await rm(directory, { recursive: true, force: true });
 });
 
@@ -253,8 +268,70 @@ test("implementation artifacts require the exact schema and coherent success fie
   }
   await writeFile(artifactPath, JSON.stringify(implementationArtifact()));
   await assert.doesNotReject(assertImplementationArtifact(artifactPath, "d".repeat(40), true));
+  await assert.rejects(assertImplementationArtifact(artifactPath, "d".repeat(40), true, "v2-004-foundation-evidence"), /release identity/);
   await rm(directory, { recursive: true, force: true });
 });
+
+test("nested implementation artifacts promote byte-identically to the candidate root", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-artifact-promotion-"));
+  const attempt = join(directory, "v2-004-foundation-evidence");
+  await mkdir(attempt, { recursive: true, mode: 0o700 });
+  const sourcePath = join(attempt, "migration.json");
+  const targetPath = join(directory, "migration.json");
+  const raw = JSON.stringify(implementationArtifact());
+  await writeFile(sourcePath, raw);
+  const results = await Promise.allSettled([
+    promoteImplementationArtifact(sourcePath, targetPath),
+    promoteImplementationArtifact(sourcePath, targetPath),
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 1);
+  assert.equal(await readFile(targetPath, "utf8"), raw);
+  await assert.doesNotReject(promoteImplementationArtifact(sourcePath, targetPath));
+  await writeFile(targetPath, `${raw}mismatch`);
+  await assert.rejects(promoteImplementationArtifact(sourcePath, targetPath), /differs/);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test("promotion rejects symlink sources, targets, and parents", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "v2-004-artifact-symlink-"));
+  const attempt = join(directory, "v2-004-foundation-evidence");
+  await mkdir(attempt, { recursive: true, mode: 0o700 });
+  const sourcePath = join(attempt, "migration.json");
+  const raw = JSON.stringify(implementationArtifact());
+  await writeFile(sourcePath, raw);
+  try {
+    const sourceLink = join(directory, "source-link.json");
+    await symlink(sourcePath, sourceLink);
+    await assert.rejects(promoteImplementationArtifact(sourceLink, join(directory, "source-link-target.json")), /regular file/);
+
+    const targetLink = join(directory, "target-link.json");
+    await symlink(sourcePath, targetLink);
+    await assert.rejects(promoteImplementationArtifact(sourcePath, targetLink), /regular file/);
+
+    const sourceParent = join(directory, "source-parent");
+    const sourceParentLink = join(directory, "source-parent-link");
+    await mkdir(sourceParent);
+    await writeFile(join(sourceParent, "artifact.json"), raw);
+    await symlink(sourceParent, sourceParentLink);
+    await assert.rejects(promoteImplementationArtifact(join(sourceParentLink, "artifact.json"), join(directory, "parent-source-target.json")), /real directory/);
+
+    const targetParent = join(directory, "target-parent");
+    const targetParentLink = join(directory, "target-parent-link");
+    await mkdir(targetParent);
+    await symlink(targetParent, targetParentLink);
+    await assert.rejects(promoteImplementationArtifact(sourcePath, join(targetParentLink, "artifact.json")), /real directory/);
+  } catch (error) {
+    if (!isUnsupportedSymlinkError(error)) throw error;
+    t.skip(`symlinks unavailable: ${error.code}`);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+function isUnsupportedSymlinkError(error) {
+  return ["EPERM", "EACCES", "ENOTSUP", "EINVAL"].includes(error?.code);
+}
 
 test("write-once evidence publication cannot replace a concurrent winner", async () => {
   const directory = await mkdtemp(join(tmpdir(), "v2-004-write-once-"));

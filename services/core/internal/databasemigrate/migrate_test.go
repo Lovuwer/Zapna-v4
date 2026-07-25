@@ -51,10 +51,11 @@ func TestSingleConnectionConnectorFailsClosedOnReplacement(t *testing.T) {
 }
 
 func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
+	evidencePath, _ := testEvidencePath(t, "migration.json")
 	valid := MigrationConfig{
 		DatabaseURL:        "postgres://zapna_core_migrator:secret@db.example/zapna?sslmode=require",
 		MigrationDirectory: t.TempDir(), CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1",
-		EvidenceHashSalt: "0123456789abcdef0123456789abcdef", EvidenceOut: filepath.Join(t.TempDir(), "migration.json"),
+		EvidenceHashSalt: "0123456789abcdef0123456789abcdef", EvidenceOut: evidencePath,
 	}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -73,6 +74,40 @@ func TestMigrationConfigRequiresDedicatedValidatedInputs(t *testing.T) {
 		if err := config.validate(); err == nil {
 			t.Fatalf("invalid config accepted: %#v", config)
 		}
+	}
+}
+
+func TestMigrationRunRejectsAuthorityPrerequisiteBeforeDatabase(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{name: "missing", setup: func(*testing.T, string) {}},
+		{name: "manual directory", setup: func(t *testing.T, path string) {
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "malformed authority", setup: func(t *testing.T, path string) {
+			if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "authority.json"), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path, _ := testEvidencePath(t, "migration.json")
+			test.setup(t, path)
+			config := MigrationConfig{
+				DatabaseURL: "postgres://zapna_core_migrator:secret@127.0.0.1:1/zapna?sslmode=disable", MigrationDirectory: t.TempDir(),
+				CandidateSHA: strings.Repeat("a", 40), ReleaseID: "release-1", EvidenceHashSalt: strings.Repeat("s", 32), EvidenceOut: path,
+			}
+			if err := Run(context.Background(), config); err == nil {
+				t.Fatal("migration ran without a successful authority artifact")
+			}
+		})
 	}
 }
 
@@ -284,6 +319,30 @@ func TestEvidenceFailureClassificationIsExact(t *testing.T) {
 	}
 }
 
+func TestAuthorityCommitErrorIsCommittedEvidencePending(t *testing.T) {
+	for _, err := range []error{errors.New("commit transport failure"), context.Canceled, context.DeadlineExceeded} {
+		if got := classifyFailure(errDatabaseOperation, authorityCommitMayHaveSucceeded(err), false); got != "committed_evidence_pending" {
+			t.Fatalf("authority commit error %v classification = %q, want committed_evidence_pending", err, got)
+		}
+	}
+	if got := classifyFailure(errDatabaseOperation, authorityCommitMayHaveSucceeded(sql.ErrTxDone), false); got != "database_failed" {
+		t.Fatalf("proven pre-commit transaction completion classification = %q, want database_failed", got)
+	}
+}
+
+func TestMigrationGooseErrorWithUnknownVersionIsCommittedEvidencePending(t *testing.T) {
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(nil, errors.New("version recovery unavailable"), nil), true); got != "migration_committed_evidence_pending" {
+		t.Fatalf("unknown post-error migration version classification = %q, want migration_committed_evidence_pending", got)
+	}
+	prior := int64ptr(cutoverVersion)
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(int64ptr(cutoverVersion), nil, prior), true); got != "database_failed" {
+		t.Fatalf("recovered unchanged migration version classification = %q, want database_failed", got)
+	}
+	if got := classifyFailure(errDatabaseOperation, migrationFailureMayHaveCommitted(int64ptr(cutoverVersion+1), nil, prior), true); got != "migration_committed_evidence_pending" {
+		t.Fatalf("recovered changed migration version classification = %q, want migration_committed_evidence_pending", got)
+	}
+}
+
 func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 	coreRoot := filepath.Clean(filepath.Join("..", ".."))
 	var violations []string
@@ -437,6 +496,7 @@ func gooseEntrypointAllowed(path, function, selector string, args []ast.Expr) bo
 		{"internal/authstepup/security_event_integration_test.go", "TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "openV2071IntegrationDatabase", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture setup"},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", 39, "private V2-012 exact-head fixture setup"},
 	}
 	for _, allowed := range allowlist {
 		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
@@ -464,6 +524,7 @@ func boundedFixtureRollbackAllowed(path, function string, args []ast.Expr) bool 
 	for _, allowed := range []allowance{
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 38, "negative exact-head mismatch probe that must not roll back"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 39, "single-step V2-071 consumer rollback fixture"},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", 39, "private V2-012 exact-head rollback fixture"},
 	} {
 		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 && allowed.maximumVersion <= cutoverVersion {
 			if exactGooseVersion(args, allowed.maximumVersion) {
@@ -488,6 +549,12 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 	if !boundedFixtureRollbackAllowed("internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")) {
 		t.Fatal("reviewed bounded rollback literal was rejected")
 	}
+	if !gooseEntrypointAllowed("internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("39")) {
+		t.Fatal("private V2-012 exact-head setup was rejected")
+	}
+	if !boundedFixtureRollbackAllowed("internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("39")) {
+		t.Fatal("private V2-012 exact-head rollback was rejected")
+	}
 	for _, test := range []struct {
 		path     string
 		function string
@@ -497,9 +564,34 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", []ast.Expr{ast.NewIdent("head")}},
 		{"internal/fulfilmentwindows/store_integration_test.go", "anotherTest", literal("39")},
 		{"internal/unlisted/store_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("38")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("40")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", []ast.Expr{ast.NewIdent("head")}},
+		{"internal/storepayments/store_postgres_test.go", "anotherTest", literal("39")},
+		{"internal/orderroot/schema_integration_test.go", "prepareOrderRootIntegrationDatabase", literal("39")},
 	} {
 		if boundedFixtureRollbackAllowed(test.path, test.function, test.args) {
 			t.Fatalf("unauthorized bounded rollback accepted for %s", test.path)
+		}
+	}
+	for _, test := range []struct {
+		path, function, selector string
+		args                     []ast.Expr
+	}{
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("38")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("40")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", []ast.Expr{ast.NewIdent("head")}},
+		{"internal/storepayments/store_postgres_test.go", "anotherHelper", "UpTo", literal("39")},
+		{"internal/unlisted/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", literal("39")},
+		{"internal/orderroot/schema_integration_test.go", "prepareOrderRootIntegrationDatabase", "UpTo", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "Up", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "Down", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownContext", nil},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownTo", literal("39")},
+		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", "DownToContext", literal("39")},
+	} {
+		if gooseEntrypointAllowed(test.path, test.function, test.selector, test.args) {
+			t.Fatalf("unauthorized goose.%s accepted for %s", test.selector, test.path)
 		}
 	}
 }

@@ -1,0 +1,78 @@
+{
+  "schema_version": "v2-004.migration-authority-review-verification.v1",
+  "reviewed_source_sha": "4849ad2d54fb1094d0088172fddad3ee500e560f",
+  "reviewed_evidence_sha": "017f3a6e46d657f5afd215981352ab11b18abbd0",
+  "generated_at": "2026-07-25T07:00:00.000Z",
+  "result": "passed",
+  "engine_versions": {
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "pnpm": "10.12.1",
+    "postgres": "16.8"
+  },
+  "source_sha256": {
+    "package.json": "1b4e14cbb68c6e6fab311078a0c3ffc9ede735bfb8e0171035381dbb3fdd3ad4",
+    "pnpm-lock.yaml": "1226179ed63680f5f9a7babf1ed054425bfc640d1a4bd923cea56bc68ba8c0f4"
+  },
+  "commands": [
+    {
+      "id": "plan15_review_artifact_validator",
+      "cwd": ".",
+      "command": "node /var/tmp/validate-v2-004-review.mjs",
+      "exit_code": 0,
+      "duration_ms": 12000
+    }
+  ],
+  "reviewer_runs": [
+    {
+      "surface": "source_evidence_authority (GPT-5.6 Terra)",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "roles_rls_acls_credentials_cutover (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "runner_allocator_ast_isolation (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    },
+    {
+      "surface": "evidence_operations_plan_compliance (GPT-5.6 Luna)",
+      "reasoning_effort": "xhigh",
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "implementation_artifact_sha256": {
+    "authority.json": "0a05a3938ed292d70bf1b133acc740010c76a6c3693223991c30f44b1fc16cc5",
+    "migration.json": "59b00855d37da6b88327d023ebd729c6a17c63e57935f59be99d1f41a943f82c",
+    "integration.json": "ec3e862049d8b7c9d93145393a62bad771c5e86737a7e5308acd2e7895b9132d",
+    "verification-commands.json": "b57310f3bfb34b485131ba58461019b9ee2a69dce82ba18c4c26f059d9c1a18b"
+  },
+  "review_artifact_sha256": {
+    "review.md": "56fc24e1f56d3fdf509eef02431c297abf40ffa845ef7712a3df476580bbcd15",
+    "finding-resolution.json": "7c239aa57f6fb2dc0ddf5669d4de5044b50b37a18487adb78916ced9251f5db2",
+    "integration.json": "ec3e862049d8b7c9d93145393a62bad771c5e86737a7e5308acd2e7895b9132d"
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

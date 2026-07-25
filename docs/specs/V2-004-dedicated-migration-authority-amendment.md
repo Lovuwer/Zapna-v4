@@ -71,6 +71,48 @@ The target database and `public` schema privileges are exact:
 - nobody except the schema owner has `CREATE`; and
 - the migrator receives no permanent table privilege for an all-tenant scan.
 
+The creation namespace is `public` only. Catalog preflight, cutover, and
+postflight inventory every non-system schema: `pg_catalog`,
+`information_schema`, `pg_toast*`, and `pg_temp_*` are excluded, and every
+other namespace is included. Each schema record contains its exact name, owner,
+normalized non-owner ACL, effective `USAGE` and `CREATE` for the application,
+runtime, migrator, and `zapna_core_owner` roles, and the schema owner's
+`BYPASSRLS` state.
+
+`public` must be owned by `zapna_core_owner`. Its only direct non-owner ACLs are
+migrator and runtime `USAGE`; neither receives `CREATE`, and `PUBLIC` receives
+neither privilege. Every pre-existing non-public schema retains its exact owner
+and ACL inventory and confers no direct or effective authority on `PUBLIC`, the
+application role, runtime, migrator, or `zapna_core_owner`. In particular, the
+role assumed by Goose can neither use nor create in a non-public schema.
+Cutover rejects any such pre-existing authority before mutation. Postflight
+rejects an additive non-system schema, any additive relation outside `public`,
+or any additive relation not owned by `zapna_core_owner`; existing relation
+identity and owner pairs remain unchanged.
+
+Catalog inventory also records every row in `pg_catalog.pg_default_acl`,
+including database-global rows with `defaclnamespace = 0`, represented with the
+namespace sentinel `<global>`. Each default-ACL row remains distinct and
+records its owner, namespace, object type, and a possibly empty ordered entry
+list; each entry records grantor, grantee, privilege, and grantability.
+Migrator- or runtime-owned rows fail, and every exploded grant whose grantee is
+not the default owner fails, including grants to `PUBLIC`, application,
+runtime, migrator, raw executor, maintenance, or an unknown non-owner role.
+
+Cutover accepts only two owner-default phases: the exact legacy state with both
+reviewed `zapna_core_owner` rows absent, whether or not the exact owner role
+already exists, or the exact already-safe state with both rows present. A
+partial pair, owner per-schema row, altered entry, or unrelated unsafe row
+fails before mutation. Cutover establishes the exact owner-global safe
+defaults that remove implicit `PUBLIC EXECUTE` from future owner functions and
+`PUBLIC USAGE` from future owner types and domains. Effective global plus
+per-schema defaults for owner-created tables, sequences, functions,
+types/domains, and schemas grant authority only to the owner. Explicit
+per-object grants remain mandatory; default privileges do not replace them.
+Every unrelated pre-cutover row is preserved byte-semantically, the reviewed
+owner transition is exact, and a migration may not add, remove, or change any
+default-ACL row or entry, including empty rows or grantor identity.
+
 Because PostgreSQL role attributes are cluster-wide, target database ACLs are
 not sufficient isolation. The deployment authentication policy must admit
 `zapna_core_migrator` only to the intended database and deny authentication to
@@ -130,10 +172,14 @@ runner uses one connection and `pg_catalog`-qualified checks to prove:
 
 Before Goose begins, the same connection executes
 `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED`.
-It pins `search_path` to exactly `pg_catalog, public`, keeps
-`row_security = on`, rejects any role/database default that could restore a
-different isolation level, takes advisory lock `202607140029`, and executes
-`SET ROLE zapna_core_owner`. Ordinary Goose DDL runs as that non-bypass owner,
+It pins `search_path` to exactly `pg_catalog, public, pg_temp`, with `pg_temp`
+explicit and last so PostgreSQL cannot implicitly place the active temporary
+namespace before `public` for relation or type resolution. It keeps
+`row_security = on`, rejects any role/database default or startup attempt that
+could restore a different path or isolation level, attests the exact path
+before Goose on the same physical connection, takes advisory lock
+`202607140029`, and executes `SET ROLE zapna_core_owner`. All catalog queries
+remain `pg_catalog`-qualified. Ordinary Goose DDL runs as that non-bypass owner,
 so newly created relations and functions are never migrator-owned.
 
 An owning consumer migration may return to the authenticated migrator only for
@@ -171,6 +217,10 @@ this sequence.
 
 ## Failure, Retry, Rollback, And Evidence
 
+- Namespace, relation, default-ACL, or search-path drift found during preflight
+  fails before mutation. The same drift found after Goose blocks runtime and
+  follows the existing `migration_committed_evidence_pending` forward-repair
+  behavior; it never widens authority or treats committed drift as success.
 - A pre-commit cutover failure preserves legacy state. A post-commit evidence
   failure is `committed_evidence_pending`; runtime stays blocked and an
   idempotent retry revalidates the committed catalog before re-emitting

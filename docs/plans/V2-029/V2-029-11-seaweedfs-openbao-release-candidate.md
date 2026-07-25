@@ -753,6 +753,52 @@ recheck.
 - [x] Repair confirmed material findings test-first and rerun fresh verification/reviews.
 - [x] Update Plan 00's ledger and check only verified boxes. The scoped status/evidence commit and push are the orchestration owner's immediate mechanical handoff; PR #3 remains draft until the full V2-029 gate.
 
+## V2-004 Migration Credential Preflight Ownership Decision
+
+V2-029 owns the production deployment preflight in:
+
+- `scripts/v2-029/upload-rc-preflight.ts`
+- `scripts/v2-029/upload-rc-preflight.test.mjs`
+
+The reviewed base is
+`56768a6d9f083856ebf7c8268f8af26c46a4cd1b`. The immutable source SHA is
+`8aebbd8b7bd7442df681bb9c16c27739d35ddf9e`; both owned files are
+byte-identical from that source through the reviewed base. The complete
+credential-distinctness change is
+`4cda549faa06292a94c3d62330bed0fb39bc1809`.
+
+Only `start-stack` compares exactly `postgres_password`,
+`postgres_app_password`, and `postgres_migrator_password`. It first validates
+and canonicalizes each required secret path, rejects duplicate canonical paths,
+then reads only those three validated canonical paths using the bounded
+32-to-128-character credential syntax and rejects duplicate values before the
+Compose runner. Secret values are not printed, returned from the preflight
+interface, hashed, cached, persisted, placed in reports or environments, or
+resolved through a fallback. All other phase inventories remain exact.
+
+The focused cloud command was:
+
+```powershell
+& $worker run -RemoteCommand "cd '$remoteRepo' && node --experimental-strip-types --test scripts/v2-029/upload-rc-preflight.test.mjs"
+```
+
+It exited `0`: 11 tests passed, 0 failed, and 0 were skipped. Independent
+same-path and same-value fixtures each rejected before Compose and each proved
+that the Compose runner was not called.
+
+An independent GPT-5.6 Sol reviewer performed the Luna-role forensic review at
+`xhigh`, read-only, against the reviewed base and immutable source. It reported
+no P0-P3 findings and required no resolution:
+
+```text
+slice_scope_verdict: APPROVE_SLICE_SCOPE
+production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY
+```
+
+This decision prohibits credential fallback or reuse and does not authorize a
+preflight refactor, router change, Compose-policy change, or production
+readiness claim.
+
 ## Acceptance Criteria
 
 - [x] No active V2-029 Compose or test dependency uses MinIO OSS or Community KES.

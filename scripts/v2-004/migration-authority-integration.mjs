@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
-import { chmod, link, mkdir, open, readFile, rm, stat, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { chmod, link, lstat, mkdir, open, readFile, rm, stat, unlink } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { GenericContainer, Wait } from "testcontainers";
@@ -26,6 +26,7 @@ const statementLogProbeVerifier = `SCRAM-SHA-256$4096:${statementLogProbeSalt.to
   + `$${createHash("sha256").update(statementLogProbeClientKey).digest("base64")}`
   + `:${createHmac("sha256", statementLogProbeSaltedPassword).update("Server Key").digest("base64")}`;
 const statementLogProbeValues = [statementLogProbePassword, statementLogProbeVerifier];
+const foundationReleaseID = "v2-004-foundation-evidence";
 
 export function parseArgs(argv, root = repoRoot) {
   let suite;
@@ -60,6 +61,7 @@ export async function runIntegration(options, dependencies = defaultDependencies
   }
   const candidateStatus = await dependencies.gitCandidateStatus();
   if (candidateStatus.trim() !== "") throw new Error("candidate checkout has source changes");
+  await requireMissingReport(options.reportPath);
   const candidateSHA = checkoutSHA;
   const started = new Date();
   const report = {
@@ -108,8 +110,12 @@ export async function runIntegration(options, dependencies = defaultDependencies
         throw new CommandFailure(command.id, result);
       }
     }
+    const attemptDirectory = resolve(artifactDirectory, foundationReleaseID);
     for (const name of ["authority.json", "migration.json"]) {
-      await assertImplementationArtifact(resolve(artifactDirectory, name), candidateSHA, name === "migration.json");
+      const attemptPath = resolve(attemptDirectory, name);
+      await assertImplementationArtifact(attemptPath, candidateSHA, name === "migration.json", basename(attemptDirectory));
+      await promoteImplementationArtifact(attemptPath, resolve(artifactDirectory, name));
+      await assertImplementationArtifact(resolve(artifactDirectory, name), candidateSHA, name === "migration.json", foundationReleaseID);
     }
     if (postgres.assertCredentialNotLogged) await postgres.assertCredentialNotLogged();
     report.result = "passed";
@@ -133,6 +139,56 @@ export async function runIntegration(options, dependencies = defaultDependencies
   }
 }
 
+export async function promoteImplementationArtifact(sourcePath, targetPath) {
+  await requireRealDirectory(dirname(sourcePath), "source parent");
+  await requireRealDirectory(dirname(targetPath), "target parent");
+  await requireRegularFile(sourcePath, "source artifact");
+  const payload = await readFile(sourcePath);
+  try {
+    await requireRegularFile(targetPath, "target artifact");
+    const existing = await readFile(targetPath);
+    if (existing.equals(payload)) return;
+    throw new Error(`implementation artifact differs: ${targetPath}`);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  const temporaryPath = `${targetPath}.tmp-${process.pid}-${randomBytes(8).toString("hex")}`;
+  const handle = await open(temporaryPath, "wx", 0o600);
+  try {
+    await handle.writeFile(payload);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await chmod(temporaryPath, 0o600);
+  try {
+    await link(temporaryPath, targetPath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true });
+    throw error;
+  }
+  await unlink(temporaryPath);
+}
+
+async function requireRealDirectory(path, label) {
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`${label} must be a real directory`);
+}
+
+async function requireRegularFile(path, label) {
+  const info = await lstat(path);
+  if (!info.isFile() || info.isSymbolicLink()) throw new Error(`${label} must be a regular file`);
+}
+
+async function requireMissingReport(path) {
+  try {
+    await stat(path);
+    throw new Error("report already exists");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+}
+
 function foundationCommands() {
   const authoritySelectors = [
     "TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent",
@@ -146,6 +202,16 @@ function foundationCommands() {
     "TestMigrationAuthorityRejectsMigratorOwnedAdditiveRelation",
     "TestMigrationAuthorityRejectsMigratorOwnedNonRelationObject",
     "TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority",
+    "TestMigrationAuthorityRejectsNonPublicAdditiveRelation",
+    "TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema",
+    "TestCutoverRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsRuntimeDefaultACL",
+    "TestMigrationAuthorityRejectsTemporarySchemaShadowing",
+    "TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema",
+    "TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults",
+    "TestCutoverAcceptsLegacyMissingOwnerDefaults",
+    "TestCutoverAcceptsSafeOwnerDefaultsIdempotently",
+    "TestCutoverRejectsHostileDefaultACLBeforeMutation",
     "TestExistingBaselineVerificationDoesNotRepairMissingRiverState",
     "TestExistingBaselineVerificationIsInventoryIdentical",
     "TestBoundedGlobalMigrationAuthorityCompatibility",
@@ -233,7 +299,7 @@ export function buildChildEnvironment(source, overrides) {
   return { ...environment, GOENV: "off", ...overrides };
 }
 
-export async function assertImplementationArtifact(path, candidateSHA, boundaryMustPass) {
+export async function assertImplementationArtifact(path, candidateSHA, boundaryMustPass, expectedReleaseID) {
   const payload = JSON.parse(await readFile(path, "utf8"));
   const expectedKeys = [
     "schema_version", "candidate_sha", "release_id", "command_kind", "started_at", "ended_at", "duration_ms",
@@ -255,6 +321,9 @@ export async function assertImplementationArtifact(path, candidateSHA, boundaryM
       !Number.isSafeInteger(payload.prior_goose_version) || payload.prior_goose_version < 0 ||
       !Number.isSafeInteger(payload.final_goose_version) || payload.final_goose_version < payload.prior_goose_version) {
     throw new Error("implementation artifact fields are invalid");
+  }
+  if (expectedReleaseID !== undefined && payload.release_id !== expectedReleaseID) {
+    throw new Error("implementation artifact release identity is invalid");
   }
   if (BigInt(payload.duration_ms) !== (endedNS - startedNS) / 1_000_000n) {
     throw new Error("implementation artifact duration is invalid");

@@ -51,7 +51,7 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 		t.Fatalf("cut over hostile baseline: %v", err)
 	}
 	idempotentConfig := config
-	idempotentConfig.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-idempotent.json")
+	idempotentConfig.EvidenceOut = harness.evidencePath(idempotentConfig.ReleaseID, "authority.json")
 	if err := Cutover(ctx, idempotentConfig); err != nil {
 		t.Fatalf("idempotent cutover: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 
 func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 	for _, mutationClass := range []string{
-		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "relation_acl",
+		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "default_acl", "relation_acl",
 	} {
 		t.Run(mutationClass, func(t *testing.T) {
 			harness := newAuthorityIntegrationHarness(t, false)
@@ -101,7 +101,7 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			rotatedPassword := randomIntegrationHex(t, 24)
 			config := harness.authorityConfig()
 			config.MigratorPassword = rotatedPassword
-			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-injected-"+mutationClass+".json")
+			config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 			config.afterMutation = func(observed string) error {
 				if observed == mutationClass {
 					return errInjectedAuthorityMutation
@@ -118,7 +118,7 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			assertLoginPassword(t, harness, oldPassword, true)
 			assertLoginPassword(t, harness, rotatedPassword, false)
 			config.afterMutation = nil
-			config.EvidenceOut = filepath.Join(harness.evidenceDirectory, "authority-retry.json")
+			config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 			if err := Cutover(context.Background(), config); err != nil {
 				t.Fatalf("retry %s cutover: %v", mutationClass, err)
 			}
@@ -287,6 +287,207 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestMigrationAuthorityRejectsNonPublicAdditiveRelation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	migrationDirectory := t.TempDir()
+	migration := `-- +goose Up
+CREATE SCHEMA v2_004_non_public;
+CREATE TABLE v2_004_non_public.added_relation (id integer PRIMARY KEY);
+
+-- +goose Down
+DROP SCHEMA v2_004_non_public CASCADE;
+`
+	if err := os.WriteFile(filepath.Join(migrationDirectory, "202607190051_v2_004_non_public_relation.sql"), []byte(migration), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Up(ctx, harness.migratorURL(), migrationDirectory)
+	if err == nil || !strings.Contains(err.Error(), "non-public schema") {
+		t.Fatalf("non-public additive relation error=%v", err)
+	}
+	var relationExists bool
+	database, openErr := sql.Open("pgx", harness.adminTargetURL())
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer database.Close()
+	if queryErr := database.QueryRowContext(ctx, `SELECT pg_catalog.to_regclass('v2_004_non_public.added_relation') IS NOT NULL`).Scan(&relationExists); queryErr != nil {
+		t.Fatal(queryErr)
+	}
+	if !relationExists {
+		t.Fatal("postflight rejection did not prove the hostile Goose DDL committed")
+	}
+}
+
+func TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	execAuthorityAdmin(t, harness, `
+		CREATE SCHEMA v2_004_private AUTHORIZATION zapna_import_parser_raw_executor;
+		REVOKE ALL ON SCHEMA v2_004_private FROM PUBLIC;
+		GRANT USAGE ON SCHEMA v2_004_private TO zapna_core_migrator;
+	`)
+	assertCutoverPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestCutoverRejectsOwnerAuthorityOnNonPublicSchema(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	execAuthorityAdmin(t, harness, `
+		CREATE SCHEMA v2_004_private AUTHORIZATION zapna_core_owner;
+		REVOKE ALL ON SCHEMA v2_004_private FROM PUBLIC;
+	`)
+	assertCutoverPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestMigrationAuthorityRejectsRuntimeDefaultACL(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_runtime
+		REVOKE DELETE ON TABLES FROM zapna_core_runtime
+	`)
+	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestMigrationAuthorityRejectsTemporarySchemaShadowing(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	hostileURL, err := url.Parse(harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := hostileURL.Query()
+	query.Set("search_path", "pg_temp, public")
+	hostileURL.RawQuery = query.Encode()
+	database, err := openSingleConnectionDatabase(hostileURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	database.SetMaxOpenConns(1)
+	database.SetMaxIdleConns(1)
+	ctx := context.Background()
+	if err := database.PingContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var startupPath string
+	if err := database.QueryRowContext(ctx, `SELECT pg_catalog.current_setting('search_path')`).Scan(&startupPath); err != nil {
+		t.Fatal(err)
+	}
+	if startupPath != "pg_temp, public" {
+		t.Fatalf("hostile startup search path=%q", startupPath)
+	}
+	for _, statement := range []string{
+		"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED",
+		"SET search_path TO pg_catalog, public, pg_temp",
+		"SET row_security = on",
+	} {
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := loadMigrationSnapshot(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("overwritten startup path failed attestation: %v", err)
+	}
+	if _, err := database.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`CREATE TABLE public.v2_004_shadow_probe (marker text NOT NULL)`,
+		`INSERT INTO public.v2_004_shadow_probe (marker) VALUES ('public')`,
+		`CREATE TEMP TABLE v2_004_shadow_probe (marker text NOT NULL)`,
+		`INSERT INTO pg_temp.v2_004_shadow_probe (marker) VALUES ('temporary')`,
+	} {
+		if _, err := database.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var resolvesPublic bool
+	var marker string
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.to_regclass('v2_004_shadow_probe') = 'public.v2_004_shadow_probe'::pg_catalog.regclass,
+			(SELECT marker FROM v2_004_shadow_probe)
+	`).Scan(&resolvesPublic, &marker); err != nil {
+		t.Fatal(err)
+	}
+	if !resolvesPublic || marker != "public" {
+		t.Fatalf("unqualified resolution selected marker=%q public=%t", marker, resolvesPublic)
+	}
+}
+
+func TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		CREATE SCHEMA v2_004_private AUTHORIZATION zapna_core_owner;
+		CREATE TYPE v2_004_private.hostile_type AS ENUM ('unsafe');
+		CREATE DOMAIN v2_004_private.hostile_domain AS text;
+		REVOKE ALL ON SCHEMA v2_004_private FROM PUBLIC;
+	`)
+	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_owner GRANT EXECUTE ON FUNCTIONS TO PUBLIC;
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_owner IN SCHEMA public GRANT USAGE ON TYPES TO PUBLIC;
+	`)
+	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestCutoverAcceptsLegacyMissingOwnerDefaults(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if got := ownerDefaultACLCount(t, harness); got != 0 {
+		t.Fatalf("legacy owner default ACL rows=%d want 0", got)
+	}
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("legacy missing owner defaults rejected: %v", err)
+	}
+	if got := ownerDefaultACLCount(t, harness); got != 2 {
+		t.Fatalf("cut-over owner default ACL rows=%d want 2", got)
+	}
+}
+
+func TestCutoverAcceptsSafeOwnerDefaultsIdempotently(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	execAuthorityAdmin(t, harness, `
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_owner REVOKE USAGE ON TYPES FROM PUBLIC;
+	`)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("safe owner defaults rejected: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(context.Background(), config); err != nil {
+		t.Fatalf("safe owner defaults idempotent retry rejected: %v", err)
+	}
+}
+
+func TestCutoverRejectsHostileDefaultACLBeforeMutation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	execAuthorityAdmin(t, harness, `
+		ALTER DEFAULT PRIVILEGES FOR ROLE zapna_core_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC
+	`)
+	assertCutoverPreflightRejectsWithoutMutation(t, harness)
+}
+
 func TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -400,7 +601,8 @@ func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
 	config.CandidateSHA = candidateSHA
 	config.ReleaseID = "v2-004-foundation-evidence"
 	config.EvidenceHashSalt = randomIntegrationHex(t, 32)
-	config.EvidenceOut = filepath.Join(outputDirectory, "authority.json")
+	attemptDirectory := filepath.Join(outputDirectory, config.ReleaseID)
+	config.EvidenceOut = filepath.Join(attemptDirectory, "authority.json")
 	ctx := context.Background()
 	if err := Cutover(ctx, config); err != nil {
 		t.Fatalf("write authority evidence: %v", err)
@@ -408,13 +610,13 @@ func TestMigrationAuthorityEvidenceArtifacts(t *testing.T) {
 	migrationConfig := MigrationConfig{
 		DatabaseURL: harness.migratorURL(), MigrationDirectory: harness.migrationDirectory,
 		CandidateSHA: candidateSHA, ReleaseID: config.ReleaseID, EvidenceHashSalt: config.EvidenceHashSalt,
-		EvidenceOut: filepath.Join(outputDirectory, "migration.json"),
+		EvidenceOut: filepath.Join(attemptDirectory, "migration.json"),
 	}
 	if err := RunToForFixture(ctx, migrationConfig, cutoverVersion); err != nil {
 		t.Fatalf("write migration evidence: %v", err)
 	}
 	for _, name := range []string{"authority.json", "migration.json"} {
-		path := filepath.Join(outputDirectory, name)
+		path := filepath.Join(attemptDirectory, name)
 		payload, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -1068,7 +1270,10 @@ func newAuthorityIntegrationHarness(t *testing.T, hostile bool) *authorityIntegr
 		applicationPassword: randomIntegrationHex(t, 24),
 		migratorPassword:    randomIntegrationHex(t, 24),
 		migrationDirectory:  migrationDirectory,
-		evidenceDirectory:   t.TempDir(),
+		evidenceDirectory:   filepath.Join(t.TempDir(), "implementation"),
+	}
+	if err := os.Mkdir(harness.evidenceDirectory, 0o700); err != nil {
+		t.Fatalf("create evidence implementation directory: %v", err)
 	}
 	ctx := context.Background()
 	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
@@ -1153,8 +1358,12 @@ func (h *authorityIntegrationHarness) authorityConfig() AuthorityConfig {
 	return AuthorityConfig{
 		AdminDatabaseURL: h.adminTargetURL(), MigratorPassword: h.migratorPassword, ApplicationRole: h.applicationRole,
 		CandidateSHA: integrationCandidateSHA, ReleaseID: "integration-authority",
-		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(h.evidenceDirectory, "authority.json"),
+		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: h.evidencePath("integration-authority", "authority.json"),
 	}
+}
+
+func (h *authorityIntegrationHarness) evidencePath(releaseID, name string) string {
+	return filepath.Join(h.evidenceDirectory, releaseID, name)
 }
 
 func (h *authorityIntegrationHarness) applicationURL() string {
@@ -1206,7 +1415,7 @@ func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationH
 	ctx := context.Background()
 	for _, statement := range []string{
 		"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED",
-		"SET search_path TO pg_catalog, public",
+		"SET search_path TO pg_catalog, public, pg_temp",
 		"SET row_security = on",
 	} {
 		if _, err := database.ExecContext(ctx, statement); err != nil {
@@ -1261,8 +1470,14 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 				FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()
 			),
 			'schema', (
-				SELECT pg_catalog.jsonb_build_array(pg_catalog.pg_get_userbyid(nspowner), COALESCE(nspacl::text, ''))
-				FROM pg_catalog.pg_namespace WHERE nspname = 'public'
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					namespace.nspname, pg_catalog.pg_get_userbyid(namespace.nspowner), COALESCE(namespace.nspacl::text, '')
+				) ORDER BY namespace.nspname), '[]'::jsonb)
+				FROM pg_catalog.pg_namespace AS namespace
+				WHERE namespace.nspname <> 'pg_catalog'
+					AND namespace.nspname <> 'information_schema'
+					AND namespace.nspname !~ '^pg_toast'
+					AND namespace.nspname !~ '^pg_temp_'
 			),
 			'roles', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
@@ -1306,11 +1521,14 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 			),
 			'relations', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
-					class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner), COALESCE(class.relacl::text, '')
-				) ORDER BY class.relname, class.relkind), '[]'::jsonb)
+					namespace.nspname, class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner), COALESCE(class.relacl::text, '')
+				) ORDER BY namespace.nspname, class.relname, class.relkind), '[]'::jsonb)
 				FROM pg_catalog.pg_class AS class
 				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
-				WHERE namespace.nspname = 'public'
+				WHERE namespace.nspname <> 'pg_catalog'
+					AND namespace.nspname <> 'information_schema'
+					AND namespace.nspname !~ '^pg_toast'
+					AND namespace.nspname !~ '^pg_temp_'
 			),
 			'functions', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
@@ -1361,6 +1579,47 @@ func execAuthorityAdmin(t *testing.T, harness *authorityIntegrationHarness, stat
 	if _, err := database.Exec(context.Background(), statement); err != nil {
 		t.Fatalf("mutate authority preflight fixture: %v", err)
 	}
+}
+
+func assertCutoverPreflightRejectsWithoutMutation(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	before := authorityStateFingerprint(t, harness)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err == nil {
+		t.Fatal("hostile cutover preflight state was accepted")
+	}
+	if after := authorityStateFingerprint(t, harness); after != before {
+		t.Fatal("cutover preflight rejection mutated catalog state")
+	}
+}
+
+func assertMigrationPreflightRejectsWithoutMutation(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	before := authorityStateFingerprint(t, harness)
+	if err := UpToForFixture(context.Background(), harness.migratorURL(), harness.migrationDirectory, cutoverVersion); err == nil {
+		t.Fatal("hostile migration preflight state was accepted")
+	}
+	if after := authorityStateFingerprint(t, harness); after != before {
+		t.Fatal("migration preflight rejection mutated catalog state")
+	}
+}
+
+func ownerDefaultACLCount(t *testing.T, harness *authorityIntegrationHarness) int {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var count int
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT pg_catalog.count(*)
+		FROM pg_catalog.pg_default_acl AS defaults
+		JOIN pg_catalog.pg_roles AS owner ON owner.oid = defaults.defaclrole
+		WHERE owner.rolname = 'zapna_core_owner'
+	`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 func assertRuntimeStockContinuityAndAuthorityIsolation(t *testing.T, harness *authorityIntegrationHarness) {
