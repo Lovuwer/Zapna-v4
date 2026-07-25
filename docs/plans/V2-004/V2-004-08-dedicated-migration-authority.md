@@ -13,8 +13,9 @@
 ## Source Authority And Blocking Prerequisite
 
 - V2-004 owns Postgres, RLS, migrations, and the migration runner. Existing FR-005 forbids `BYPASSRLS` in request/admin pools but does not explicitly authorize a deployment principal.
-- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and the proposal `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`.
-- Before implementation, the named V2-004 owners must explicitly accept that exact amendment and it must be merged into the accepted reconciled trunk. A changed source hash requires plan synchronization and fresh owner review. This plan does not create foundation authority by itself.
+- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`.
+- `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is the authority record. Its coordinator-authorized sole-owner deviation replaces the obsolete three-organizational-owner gate with one hash-specific `project_owner` decision by Joel. It preserves accepted history for both the original SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE` and the current amended hash above. The accepted authority-contract commit is `4ba7ab7c65322eaa1195d7ff984de044145df5ef`; no agent may restore or fabricate separate Commerce Platform, Security, or SRE identities.
+- A changed amendment hash requires plan synchronization and a fresh hash-specific project-owner decision. This plan does not create foundation authority by itself.
 - Current code has no migrator role, tenant registry, signed complete tenant manifest, or maintenance function. `core-migrate` uses the runtime URL and performs no role preflight.
 - The concrete V2-029 adapter creates the application login as database/object owner and `NOBYPASSRLS`. V2-024 `stock_snapshot` is FORCE RLS and has no explicit runtime ACL because ownership currently supplies access.
 - V2-068 proves the consumer gap: tenant-scoped fixture seed can commit, but a later Goose transaction without tenant context sees zero source rows.
@@ -30,7 +31,7 @@
 - Modify `services/core/internal/testsupport/integrationdb/postgres.go` and create `postgres_test.go`
 - Modify `services/core/cmd/core-migrate/main.go` and `main_test.go`
 - Create `services/core/cmd/core-db-authority/main.go` and `main_test.go`
-- Modify `services/core/internal/db/v2_033_privilege_test_helpers_test.go`, `rls_integration_test.go`, and `v2_033_privileges_integration_test.go`; the latter is an approved fixture-only dependency limited to replacing BYPASS migrator-pool fixture access with the NOBYPASS baseline fixture pool without changing production behavior or privilege assertions.
+- Modify `services/core/internal/db/v2_033_privilege_test_helpers_test.go`, `rls_integration_test.go`, and `v2_033_privileges_integration_test.go`
 - Modify `services/core/internal/importparser/enqueue_postgres_integration_test.go`
 - Modify `services/core/cmd/core/parse_run_runtime_integration_test.go`
 - Modify `services/core/cmd/core/upload_public_postgres_integration_test.go`
@@ -45,15 +46,30 @@
 - Modify `services/core/internal/authstepup/security_event_integration_test.go`
 - Modify `services/core/internal/sourcetruth/store_integration_test.go`
 - Modify `services/core/internal/jobs/jobs_test.go`
-- Modify `services/core/internal/fulfilmentwindows/store_integration_test.go` as an approved transitive Plan 08 fixture dependency, limited to replacing direct full-head Goose calls with a private version-bounded baseline-plus-V2-071 fixture that cannot discover V2-068 or any other later product migration.
-- Modify `services/core/internal/storepayments/store_postgres_test.go` as an approved transitive AST-gate fixture dependency, limited to removing its unsafe direct Goose rollback and explicitly isolating its PostgreSQL tests from the V2-004 foundation allocator until V2-012 owns a private exact-head fixture. The V2-004 foundation allocator intentionally stops before V2-012; no V2-012 migration or product behavior changes are authorized.
+- Modify `services/core/internal/fulfilmentwindows/store_integration_test.go`
+- Modify `services/core/internal/storepayments/store_postgres_test.go`
 - Create `scripts/v2-004/migration-authority-integration.mjs` and `migration-authority-integration.test.mjs`
 - Modify `infra/v2-029-upload-evidence/core.Dockerfile`, `compose.yaml`, `compose.test.yaml`, `postgres/init/01-create-test-role.sh`, `run-core-migrate.sh`, and `lib/core-runtime-environment.lib`
 - Modify `scripts/v2-029/upload-rc-contract.ts` and `upload-rc-stack.test.mjs`
-- Modify `scripts/v2-029/upload-rc-synthetic-contract.ts`, `upload-rc-synthetic.ts`, and `upload-rc-synthetic.test.mjs` as approved transitive Plan 08 fixture dependencies, limited to independently generating, exactly validating, and testing the migrator password, candidate SHA, release ID, and migration evidence hash salt.
-- Modify `scripts/v2-029/upload-rc-preflight.ts` and `upload-rc-preflight.test.mjs` as an approved review-repair dependency, limited to rejecting path or value reuse across the administrative, runtime, and migrator database credentials before Compose render.
+- Modify `scripts/v2-029/upload-rc-synthetic-contract.ts`, `upload-rc-synthetic.ts`, and `upload-rc-synthetic.test.mjs`
+- Modify `scripts/v2-029/upload-rc-preflight.ts` and `upload-rc-preflight.test.mjs`
 - Modify `ops/runbooks/storefront-api-base.md`
-- Create `docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/authority.json`, `migration.json`, `integration.json`, and `verification-commands.json`; these secret-safe artifacts bind the immutable source-only candidate and are committed in a second, evidence-only Plan 08 commit before Plan 09 starts.
+- Create candidate-addressed replacement implementation evidence at `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/{authority.json,migration.json,integration.json,verification-commands.json}`. The fixed `migration-authority/implementation` directory is byte-immutable, invalidated historical evidence only.
+
+The following table is the complete authorization for paths that cross the
+V2-004 implementation boundary. No unlisted path gains transitive
+authorization.
+
+| Path | Decision | Owning spec/plan | Decision commit/reference | Authorized invariant | Forbidden widening |
+| --- | --- | --- | --- | --- | --- |
+| `scripts/v2-029/upload-rc-synthetic-contract.ts` | Retain prior narrow coordinator authorization | V2-004 transitive fixture input | source `03f50e5f92a50f7474e97625bec91c6963b665c2`; retention decision `a507270071695e55d5a95200d35f02c1e519c106` | Generate and validate only migration-authority synthetic fields | No V2-029 runtime, provider, Compose, or production behavior |
+| `scripts/v2-029/upload-rc-synthetic.ts` | Retain prior narrow coordinator authorization | V2-004 transitive fixture input | source `03f50e5f92a50f7474e97625bec91c6963b665c2`; retention decision `a507270071695e55d5a95200d35f02c1e519c106` | Generate only the distinct migrator password, candidate SHA, release ID, and evidence-hash salt fixture values | No credential fallback, persistence, logging, or V2-029 behavior |
+| `scripts/v2-029/upload-rc-synthetic.test.mjs` | Narrow fixture-validation authorization | V2-029 test ownership under the forward-remediation decision | source `03f50e5f92a50f7474e97625bec91c6963b665c2`; decision `a507270071695e55d5a95200d35f02c1e519c106` | Test only the exact synthetic migration-authority fields and separation rules | No production acceptance, provider behavior, or broader synthetic-stack ownership |
+| `services/core/internal/db/v2_033_privileges_integration_test.go` | Narrow fixture-pool substitution authorization | V2-033 test ownership under the forward-remediation decision | source `4cda549faa06292a94c3d62330bed0fb39bc1809`; decision `a507270071695e55d5a95200d35f02c1e519c106` | Replace only BYPASS fixture-pool access with the NOBYPASS baseline fixture pool while preserving assertions | No production privilege, V2-033 behavior, schema, or migration change |
+| `scripts/v2-029/upload-rc-preflight.ts` | Adopted and reviewed | V2-029 Plan 11 | owner decision `839ed91f099ffa81237d63fbb729a995b6b0d2cc`; source `4cda549faa06292a94c3d62330bed0fb39bc1809` | Reject canonical-path or credential-value reuse across admin, runtime, and migrator inputs before Compose | No fallback, preflight refactor, router, Compose-policy, or production-readiness widening |
+| `scripts/v2-029/upload-rc-preflight.test.mjs` | Adopted and reviewed with source | V2-029 Plan 11 | owner decision `839ed91f099ffa81237d63fbb729a995b6b0d2cc`; source `4cda549faa06292a94c3d62330bed0fb39bc1809` | Prove same-path and same-value rejection before the Compose runner | No unrelated V2-029 gate or provider coverage |
+| `services/core/internal/fulfilmentwindows/store_integration_test.go` | Repaired, adopted, and reviewed | V2-071 Plans 03–04 | source `1c5df2f2e2c15e985be4b636f7f5d5365fe67fb0`; owner/review decision `9bc9d99733186b78646ba84d9faad1e5d49f2523` | Private 39-entry baseline-plus-V2-071 disposable-database fixture with exact-head rollback and role-isolation proof | No full-head discovery, V2-012/V2-068 inclusion, shared database, schema-only isolation, or allocator widening |
+| `services/core/internal/storepayments/store_postgres_test.go` | Former blanket skip rejected and superseded by exact-head repair | V2-012 Plan 01 | repair and ownership `5027a1722e384c5857fabd835956e14a250b617d` | Private 39-entry baseline-plus-V2-012 disposable-database fixture restoring five PostgreSQL tests plus hostile runtime-role reachability proof | No full-head discovery, V2-068/V2-071 inclusion, product behavior change, production migration authority, or shared allocator widening |
 
 No product table/migration, tenant registry/manifest, generic maintenance function, route, worker, stock algorithm, or runtime pool is created. V2-068 alone owns the final source bytes of its still-unmerged reserved migration after this follow-up is accepted, implemented, reviewed, and merged.
 
@@ -69,6 +85,27 @@ No product table/migration, tenant registry/manifest, generic maintenance functi
 | unprivileged verification login | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | none | Negative tests only. |
 
 No role may be a member of `zapna_core_migrator`; no principal other than the migrator may have membership in `zapna_core_owner`. Before mutation, the admin cutover rejects every unexpected membership edge and every role/database `SET` option. It may add a missing exact owner-to-migrator edge for an older accepted baseline, but never silently repairs privilege drift.
+
+The creation namespace is `public` only. Preflight, cutover, and postflight
+inventory every non-system schema, its exact owner and normalized non-owner ACL,
+effective `USAGE`/`CREATE` for application, runtime, migrator, and
+`zapna_core_owner`, and the schema owner's BYPASSRLS state. Every pre-existing
+non-public schema must retain its exact inventory and confer no direct or
+effective authority on those principals or `PUBLIC`. Additive schemas,
+additive relations outside `public`, additive relations not owned by
+`zapna_core_owner`, or preflight non-public authority fail closed before
+mutation.
+
+The same snapshots inventory every `pg_catalog.pg_default_acl` row, including
+`defaclnamespace = 0` as `<global>`, and preserve distinct rows, possibly empty
+entry lists, grantor, grantee, privilege, and grantability. Migrator- or
+runtime-owned rows and every non-owner grant fail. Cutover accepts only the
+exact legacy-absent owner pair or the exact already-safe owner pair, then
+establishes owner-global function/type defaults without implicit `PUBLIC`
+authority. Effective owner defaults for tables, sequences, functions,
+types/domains, and schemas grant only the owner. Explicit per-object ACLs remain
+mandatory; every unrelated row is preserved byte-semantically, and Goose may
+not add, remove, or change a default-ACL row or entry.
 
 The bounded existing-database cutover, in one admin transaction behind advisory lock `202607140029` and with zero other application/migration sessions, is exact:
 
@@ -125,7 +162,7 @@ Before locking or Goose, `core-migrate` uses one catalog query to require:
 - database/schema/Goose/source owners, exact source/runtime ACLs, exact `public` schema ACLs (`USAGE` only for runtime and migrator, no `PUBLIC USAGE`, no non-owner `CREATE`), and the unchanged accepted function-owner inventory from the cutover contract;
 - the full accepted function-signature/owner inventory is unchanged, and every `pg_proc.prosecdef=true` owner is `NOBYPASSRLS`.
 
-All preflight catalog names are `pg_catalog`-qualified. The runner rejects startup role/options and role/database settings, executes `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED`, and proves exact `pg_catalog, public`, `row_security=on`, and `transaction_isolation='read committed'` on the same single connection. It takes advisory lock `202607140029`, executes `SET ROLE zapna_core_owner`, reproves the isolation level, `session_user='zapna_core_migrator'`, `current_user='zapna_core_owner'`, `rolbypassrls=false`, exact search path, and `row_security=on`, then calls Goose on that connection. A bounded consumer block must reprove `READ COMMITTED` before grants/source access; a hostile non-default-isolation attempt fails closed. After Goose, the runner `RESET ROLE`s, reruns all owner/ACL/security-definer checks, writes evidence, and unlocks.
+All preflight catalog names are `pg_catalog`-qualified. The runner rejects startup role/options and role/database settings, executes `SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED`, and proves exact `pg_catalog, public, pg_temp`, `row_security=on`, and `transaction_isolation='read committed'` on the same single connection. `pg_temp` is explicit and last so PostgreSQL cannot implicitly place the active temporary namespace before `public` for relation or type resolution. It takes advisory lock `202607140029`, executes `SET ROLE zapna_core_owner`, reproves the isolation level, `session_user='zapna_core_migrator'`, `current_user='zapna_core_owner'`, `rolbypassrls=false`, exact search path, and `row_security=on`, then calls Goose on that connection. A same-physical-connection hostile temporary-schema fixture must prove an unqualified collision resolves to `public`. A bounded consumer block must reprove `READ COMMITTED` before grants/source access; a hostile non-default-isolation attempt fails closed. After Goose, the runner `RESET ROLE`s, reruns all owner/ACL/security-definer/schema/default-ACL checks, writes evidence, and unlocks.
 
 A cross-tenant consumer migration must, in its one Goose transaction: preflight owner/session identities; lock its forced-RLS source while owner; grant the migrator only the temporary source/target privileges required; `SET LOCAL ROLE NONE`; require `session_user=current_user='zapna_core_migrator'` and direct `rolbypassrls=true`; run the bounded global statement and coverage check; `SET LOCAL ROLE zapna_core_owner`; revoke the temporary grants; install the continuous-coverage trigger; and commit. Any step failure rolls back role/ACL changes, DDL, data, trigger, coverage, and Goose version.
 
@@ -136,7 +173,7 @@ A cross-tenant consumer migration must, in its one Goose transaction: preflight 
 - If Goose commits but RESET ROLE/postflight/evidence fails, classify `migration_committed_evidence_pending`, close the connection, keep runtime blocked, and retry. The retry observes the committed version, reruns postflight, and emits evidence without reapplying SQL.
 - Two authority/migration jobs serialize on the same advisory lock. A two-second lock timeout in tests turns collision into a deterministic failure; production waits under the deployment timeout.
 - Evidence schemas are exact JSON objects: `{schema_version:string,candidate_sha:string,release_id:string,command_kind:"authority_cutover"|"migration_up",started_at:string,ended_at:string,duration_ms:integer,prior_goose_version:integer|null,final_goose_version:integer|null,endpoint_sha256:string,role_contract:"passed"|"failed",connection_boundary_contract:"passed"|"failed",owner_acl_contract:"passed"|"failed",security_definer_contract:"passed"|"failed",exit_code:integer,error_class:null|"preflight_failed"|"connection_boundary_failed"|"database_failed"|"committed_evidence_pending"|"migration_committed_evidence_pending"|"postflight_failed"}` with `schema_version` respectively `v2-004.migration-authority.v1` or `v2-004.migration-run.v1`. The connection-boundary field is `passed` only after the target login and sibling-denial probes both behave as required. Timestamps are UTC RFC3339Nano, hashes lowercase 64-hex, and unknown fields are rejected. They exclude URLs, passwords, salts, database names, tenant IDs, row payloads, SQL/provider text, and per-tenant counts.
-- `core-db-authority` and `core-migrate` write JSON atomically to their required `*_EVIDENCE_OUT` paths. The canonical committed implementation paths are `docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/{authority.json,migration.json,integration.json,verification-commands.json}`; the embedded `candidate_sha` supplies checkout identity. Production mounts an external artifact directory and does not mutate a checkout.
+- `core-db-authority` and `core-migrate` write JSON atomically to their required `*_EVIDENCE_OUT` paths. The canonical committed replacement paths are `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/{authority.json,migration.json,integration.json,verification-commands.json}`; every artifact binds the immutable candidate and the verification ledger hashes the other three artifacts. The fixed `migration-authority/implementation` and `migration-authority/review` directories remain byte-identical, historical, and superseded by `migration-authority/supersession/56768a6d9f083856ebf7c8268f8af26c46a4cd1b.json`. Production mounts an external artifact directory and does not mutate a checkout.
 - Suspected secret exposure stops runtime, rotates/revokes the affected login, proves runtime still cannot assume owner/migrator, and preserves catalog/version evidence before retry or forward repair.
 
 ## RED/GREEN Tasks
@@ -176,34 +213,42 @@ A cross-tenant consumer migration must, in its one Goose transaction: preflight 
 ### Task 5: Operations and verification
 
 - [ ] Amend the runbook with pre-cutover quiescence, accepted version, owner/ACL diff, secrets/rotation, failure classes, evidence schema/path, retry, forward-repair decision, and an explicit prohibition on privileged URLs in long-running services.
-- [ ] Commit the source/config/test/runbook changes only with `feat(v2-004): separate migration authority`; that immutable commit is `candidate_sha`. From a fresh detached worktree at exactly that SHA, run every command below, copy only the four generated secret-safe implementation artifacts back, verify each embeds that SHA, and create a second `docs(v2-004): record migration authority evidence` commit containing only those four files. No source/config/test/runbook path may change between the candidate and evidence commits. Then request independent Plan 09 Luna xhigh review.
+- [ ] Plan 15 integrates the four reviewed owner slices and commits the shared Plan 08/09/runbook synchronization as `docs(v2-004): synchronize migration authority remediation`; that immutable combined head is `NEW_SOURCE_CANDIDATE`. From a fresh detached worktree at exactly that SHA, run only the forward-remediation focused gates and one foundation evidence run, copy only the four generated secret-safe candidate-addressed implementation artifacts back, verify every binding/hash, and create `docs(v2-004): record replacement migration authority evidence` containing only those four files. No source/config/test/spec/plan/runbook path may change after candidate creation. Then request the independent Plan 09 Terra/Luna xhigh review surfaces.
 
 ## Verification
 
-```powershell
-corepack pnpm@10.12.1 install --frozen-lockfile --ignore-scripts
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-git diff --exit-code -- package.json pnpm-lock.yaml
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Push-Location services/core
-go test ./internal/databasemigrate ./cmd/core-migrate ./cmd/core-db-authority -count=1
-$code=$LASTEXITCODE
-Pop-Location
-if ($code -ne 0) { exit $code }
-node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs scripts/v2-029/upload-rc-stack.test.mjs scripts/v2-029/upload-rc-preflight.test.mjs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/integration.json
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm repo:typecheck --report json
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm repo:spec
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm repo:docs
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-git diff --check
-```
+Plan 15 runs the following affected scopes only, through the cloud worker, from
+the immutable candidate. Database lanes are serial and every verbose selector
+must run with zero skips:
 
-Every command must exit `0`. The install runs only in the fresh detached candidate worktree, may create only ignored dependency/cache state, and must not mutate tracked source. `verification-commands.json` records SHA-256 for root `package.json` and `pnpm-lock.yaml`, the exact pnpm version, and every command/exit/duration. Plan 09 must prove the implementation matches the explicitly owner-accepted amendment hash above, return no valid P0-P2, and return `APPROVE_SLICE_SCOPE`. This foundation follow-up and its evidence do not make V2-004 or V2-068 production-ready.
+1. the ten-test `internal/databasemigrate` PostgreSQL authority/default-ACL/temp
+   selector;
+2. `TestGooseEntrypointsUseMigrationAuthority` and
+   `TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead`;
+3. the five restored V2-012 PostgreSQL tests plus
+   `TestV2012ExactHeadFixtureRejectsRuntimeSetRoleReachability`;
+4. `scripts/v2-029/upload-rc-preflight.test.mjs`;
+5. the three V2-071 bounded-fixture selectors;
+6. `scripts/v2-004/migration-authority-integration.test.mjs`;
+7. `corepack pnpm repo:spec`;
+8. `corepack pnpm repo:docs`; and
+9. exactly one
+   `migration-authority-integration.mjs --suite foundation --report
+   docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/integration.json`
+   run.
+
+Do not run `repo:test:unit`, repository-wide typecheck/test, all-package Go,
+race, V2-068, `--suite orderroot`, `--suite all`, or unrelated product tests.
+Do not rerun `upload-rc-synthetic.test.mjs` when its three input hashes remain
+bound to the historical verification ledger SHA-256
+`bce28ce0093d147e89331ab816681c62348aebc6c46c7ace9a677d6a571e82f1`;
+record that ledger and the unchanged inputs instead. Every required command
+must exit `0`. `verification-commands.json` records the exact versions,
+lockfile/package hashes, commands, exits, durations, summaries, reused-ledger
+binding, and artifact SHA-256 values. Plan 09 must prove the implementation
+matches the current accepted amendment and project-owner record, return no
+valid P0-P2, and return `APPROVE_SLICE_SCOPE`. This foundation follow-up and
+its evidence do not make V2-004 or V2-068 production-ready.
 
 ## Consumer Handoff And Collision Rules
 

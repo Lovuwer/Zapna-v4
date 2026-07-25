@@ -9,6 +9,16 @@ Preserve `api_audit_log`, `idempotency_record`, `api_webhook_receipt`, and `api_
 
 ## Dedicated Migration Authority
 
+The active authority contract is
+`docs/specs/V2-004-dedicated-migration-authority-amendment.md` at SHA-256
+`76813de345a787e6637aa928b41aecd1d5efb933ed5e09c38b2dbf564dacee70`,
+accepted through the two-entry sole-`project_owner` record in
+`docs/specs/V2-004-dedicated-migration-authority-acceptance.json`. The
+coordinator-authorized sole-owner deviation is binding; do not demand or
+fabricate separate Commerce Platform, Security, or SRE identities. The prior
+evidence chain is invalidated, not deleted, by
+`docs/release/production-readiness/v2-004/evidence/migration-authority/supersession/56768a6d9f083856ebf7c8268f8af26c46a4cd1b.json`.
+
 The accepted migration boundary is Goose version `202607190050`. Before cutover, stop every target-database runtime and worker, reject new target sessions, and confirm that no client except the attended administrative session remains. Do not start the authority command if the database is empty, ahead of the accepted boundary, on an intermediate version, or if any sibling-database authentication rule would admit the migrator.
 
 The deployment order is `database-baseline`, `database-authority`, `database-migrate`, then long-running runtime services. The baseline job is prepare-or-verify: it constructs the accepted boundary only for an empty fixture database; an existing database at the exact boundary is verified without catalog mutation, and missing River state or any intermediate/later version fails closed. The authority command receives only the target administrative credential, a distinct migrator password for provisioning or rotation, immutable release metadata, and the evidence hash salt. The migrator receives only its target-scoped credential, release metadata, and evidence hash salt. Runtime receives only the NOBYPASSRLS application credential. Administrative URLs, migrator URLs, owner credentials, migrator passwords, and baseline-fixture URLs are prohibited in every long-running service.
@@ -17,11 +27,55 @@ Before executing cutover, record a secret-free catalog diff covering database, `
 
 Cutover and migration both run at explicit `READ COMMITTED` under the shared advisory lock. The cutover is transactional across role reconciliation, membership and setting cleanup, ownership, database ACL, schema ACL, and relation ACL changes. A failure in any mutation class requires rollback of the whole transaction; correct the cause and rerun the idempotent cutover. Never compensate by granting BYPASSRLS, disabling RLS, broadening the HBA rule, adding a second migration authority, or handing the runtime a privileged URL.
 
-Commands write `authority.json` and `migration.json` atomically with mode `0600` under the externally managed migration-evidence directory's exact `implementation/<release_id>/` attempt directory. The authority job creates a missing mode-`0700` directory or reuses that same non-symlink directory for a retry; the migration job accepts only that authority-created directory. A retry may replace only an existing artifact with the exact schema and the same candidate, release, command kind, and salted endpoint identity after revalidation; an unrelated or malformed artifact fails closed. Each record has exactly: `schema_version`, `candidate_sha`, `release_id`, `command_kind`, `started_at`, `ended_at`, `duration_ms`, `prior_goose_version`, `final_goose_version`, `endpoint_sha256`, `role_contract`, `connection_boundary_contract`, `owner_acl_contract`, `security_definer_contract`, `exit_code`, and `error_class`. Because the authority command is prohibited from receiving or constructing the migrator URL, its successful record honestly leaves `connection_boundary_contract` as `failed`; only the following migration command may record `passed`, after both live login probes succeed, and runtime remains blocked until that migration record exists. The endpoint is a salted hash only. Evidence must never contain a credential, URL, tenant identifier, row payload, or SQL contents. Preserve the implementation artifacts under `docs/release/production-readiness/v2-004/evidence/migration-authority/implementation/` only after verifying that all four artifacts bind the same immutable source commit.
+Commands write `authority.json` and `migration.json` atomically with mode `0600` under the externally managed migration-evidence directory's exact `implementation/<release_id>/` attempt directory. The authority job creates a missing mode-`0700` directory or reuses that same non-symlink directory for a retry; the migration job accepts only that authority-created directory. A retry may replace only an existing artifact with the exact schema and the same candidate, release, command kind, and salted endpoint identity after revalidation; an unrelated or malformed artifact fails closed. Each record has exactly: `schema_version`, `candidate_sha`, `release_id`, `command_kind`, `started_at`, `ended_at`, `duration_ms`, `prior_goose_version`, `final_goose_version`, `endpoint_sha256`, `role_contract`, `connection_boundary_contract`, `owner_acl_contract`, `security_definer_contract`, `exit_code`, and `error_class`. Because the authority command is prohibited from receiving or constructing the migrator URL, its successful record honestly leaves `connection_boundary_contract` as `failed`; only the following migration command may record `passed`, after both live login probes succeed, and runtime remains blocked until that migration record exists. The endpoint is a salted hash only. Evidence must never contain a credential, URL, tenant identifier, row payload, or SQL contents. Preserve replacement implementation artifacts only under `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/` after verifying all four bind the immutable source candidate; the fixed implementation directory is historical and must not be written.
 
 Failure classes distinguish configuration, connection-boundary, database transaction, postflight, and committed-but-evidence-pending outcomes. Configuration, boundary, database, or postflight failure is safe to retry only after the catalog/version diff proves the database remains at the expected state and quiescence is restored. If migration committed but evidence publication failed, do not rerun migration blindly: preserve the version/catalog proof, repair the external evidence destination, and use the documented evidence recovery decision. If catalog state is partially changed outside the transaction, or the deployed migration cannot be safely replayed, stop and assign an explicit forward-repair owner; do not downgrade or mutate Goose metadata by hand.
 
 Suspected credential exposure requires stopping the affected command or runtime, rotating or revoking that login, re-proving that runtime cannot assume owner or migrator, and preserving only secret-free catalog/version evidence. Rollback means returning to the last verified runtime only after the database contract is known compatible; the authority cutover itself is forward-only and idempotent, not reversed by restoring privileged ownership to a login role.
+
+### Forward Remediation Authority Checks
+
+This subsection is authoritative for the replacement candidate and supersedes
+the earlier fixed implementation/review evidence locations without changing
+their historical bytes.
+
+- The creation namespace is `public` only. Before mutation, inventory every
+  non-system schema, exact owner and normalized non-owner ACL, effective
+  `USAGE`/`CREATE` for application, runtime, migrator, and
+  `zapna_core_owner`, and the schema owner's BYPASSRLS state. Every
+  pre-existing non-public schema must preserve that exact inventory and confer
+  no direct or effective authority on those principals or `PUBLIC`. Reject
+  preflight authority drift, an additive schema, an additive relation outside
+  `public`, or an additive relation not owned by `zapna_core_owner`.
+- Inventory every distinct `pg_catalog.pg_default_acl` row, including
+  database-global `<global>` rows and possibly empty entry lists, with exact
+  grantor, grantee, privilege, and grantability. Reject migrator/runtime-owned
+  rows and every non-owner grant. Cutover accepts only the exact legacy-absent
+  or exact already-safe owner function/type pair, then establishes the safe
+  owner-global defaults with no implicit `PUBLIC EXECUTE` or type/domain
+  `USAGE`. Effective defaults for owner-created tables, sequences, functions,
+  types/domains, and schemas grant only the owner. Preserve unrelated rows
+  byte-semantically; explicit per-object ACLs remain mandatory.
+- Cutover and migration pin the same physical connection to exactly
+  `pg_catalog, public, pg_temp`, with `pg_temp` explicit and last. Startup
+  attempts to replace the path are overwritten, the path is attested before
+  Goose, and hostile temporary/public name collisions must resolve to
+  `public`.
+- Namespace, relation, default-ACL, or search-path preflight drift fails before
+  mutation. The same drift found after Goose blocks runtime as
+  `migration_committed_evidence_pending`; preserve the committed version and
+  catalog proof and use forward repair. Never widen authority or rerun the
+  committed migration blindly.
+- Replacement evidence lives only below
+  `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/`
+  and `/review/`. Verify the embedded candidate, implementation-evidence
+  commit binding, exact schemas, and every artifact SHA-256. The old fixed
+  `migration-authority/implementation` and `/review` directories are
+  byte-immutable invalidated history; never edit or delete them to make a gate
+  pass.
+- Administrative URLs, migrator URLs, owner credentials, migrator passwords,
+  baseline-fixture URLs, and any other privileged database authority remain
+  prohibited in every long-running service.
 
 ## Support Search Rules
 
