@@ -1,0 +1,79 @@
+[
+  {
+    "name": "delivery_below_free_threshold",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 15000,
+    "fulfilment_mode": "delivery",
+    "expected_applied_delivery_fee_paise": 500,
+    "valid": true
+  },
+  {
+    "name": "delivery_exactly_at_threshold",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 25000,
+    "fulfilment_mode": "delivery",
+    "expected_applied_delivery_fee_paise": 0,
+    "valid": true
+  },
+  {
+    "name": "pickup_below_threshold",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 15000,
+    "fulfilment_mode": "pickup",
+    "expected_applied_delivery_fee_paise": 0,
+    "valid": true
+  },
+  {
+    "name": "subtotal_exactly_at_minimum",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 10000,
+    "fulfilment_mode": "delivery",
+    "expected_applied_delivery_fee_paise": 500,
+    "valid": true
+  },
+  {
+    "name": "threshold_equals_minimum",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 10000,
+    "subtotal_paise": 10000,
+    "fulfilment_mode": "delivery",
+    "expected_applied_delivery_fee_paise": 0,
+    "valid": true
+  },
+  {
+    "name": "minimum_zero",
+    "minimum_order_subtotal_paise": 0,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 0,
+    "fulfilment_mode": "delivery",
+    "valid": false
+  },
+  {
+    "name": "negative_delivery_fee",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": -1,
+    "free_delivery_subtotal_threshold_paise": 25000,
+    "subtotal_paise": 15000,
+    "fulfilment_mode": "delivery",
+    "valid": false
+  },
+  {
+    "name": "threshold_below_minimum",
+    "minimum_order_subtotal_paise": 10000,
+    "delivery_fee_paise": 500,
+    "free_delivery_subtotal_threshold_paise": 9999,
+    "subtotal_paise": 10000,
+    "fulfilment_mode": "delivery",
+    "valid": false
+  }
+]
