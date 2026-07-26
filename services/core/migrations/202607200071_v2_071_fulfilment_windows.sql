@@ -1,6 +1,6 @@
 -- +goose Up
 -- Migration: 202607200071_v2_071_fulfilment_windows
-CREATE TABLE fulfilment_window_template (
+CREATE TABLE public.fulfilment_window_template (
   template_id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
   store_id uuid NOT NULL,
@@ -29,14 +29,14 @@ CREATE TABLE fulfilment_window_template (
   CONSTRAINT fulfilment_window_template_state_valid CHECK (state IN ('enabled', 'disabled')),
   CONSTRAINT fulfilment_window_template_outlet_fk
     FOREIGN KEY (tenant_id, store_id, outlet_id)
-    REFERENCES outlet (tenant_id, store_id, outlet_id),
+    REFERENCES public.outlet (tenant_id, store_id, outlet_id),
   CONSTRAINT fulfilment_window_template_scope_version_unique
     UNIQUE (tenant_id, store_id, outlet_id, template_id, version),
   CONSTRAINT fulfilment_window_template_stream_version_unique
     UNIQUE (tenant_id, store_id, outlet_id, mode, effective_from, version)
 );
 
-CREATE TABLE fulfilment_window_slot (
+CREATE TABLE public.fulfilment_window_slot (
   slot_id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
   store_id uuid NOT NULL,
@@ -70,10 +70,10 @@ CREATE TABLE fulfilment_window_slot (
     UNIQUE (tenant_id, store_id, outlet_id, slot_id),
   CONSTRAINT fulfilment_window_slot_template_fk
     FOREIGN KEY (tenant_id, store_id, outlet_id, template_id, template_version)
-    REFERENCES fulfilment_window_template (tenant_id, store_id, outlet_id, template_id, version)
+    REFERENCES public.fulfilment_window_template (tenant_id, store_id, outlet_id, template_id, version)
 );
 
-CREATE TABLE fulfilment_window_booking (
+CREATE TABLE public.fulfilment_window_booking (
   booking_id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
   store_id uuid NOT NULL,
@@ -106,10 +106,10 @@ CREATE TABLE fulfilment_window_booking (
   CONSTRAINT fulfilment_window_booking_tenant_order_unique UNIQUE (tenant_id, order_id),
   CONSTRAINT fulfilment_window_booking_slot_fk
     FOREIGN KEY (tenant_id, store_id, outlet_id, slot_id)
-    REFERENCES fulfilment_window_slot (tenant_id, store_id, outlet_id, slot_id)
+    REFERENCES public.fulfilment_window_slot (tenant_id, store_id, outlet_id, slot_id)
 );
 
-CREATE TABLE fulfilment_window_event (
+CREATE TABLE public.fulfilment_window_event (
   event_id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL,
   store_id uuid NOT NULL,
@@ -130,36 +130,36 @@ CREATE TABLE fulfilment_window_event (
   CONSTRAINT fulfilment_window_event_metadata_object CHECK (jsonb_typeof(metadata) = 'object'),
   CONSTRAINT fulfilment_window_event_outlet_fk
     FOREIGN KEY (tenant_id, store_id, outlet_id)
-    REFERENCES outlet (tenant_id, store_id, outlet_id)
+    REFERENCES public.outlet (tenant_id, store_id, outlet_id)
 );
 
-ALTER TABLE fulfilment_window_template ENABLE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_template FORCE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_slot ENABLE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_slot FORCE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_booking ENABLE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_booking FORCE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_event ENABLE ROW LEVEL SECURITY;
-ALTER TABLE fulfilment_window_event FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_template ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_template FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_slot ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_slot FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_booking ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_booking FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_event ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fulfilment_window_event FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY fulfilment_window_template_tenant_isolation ON fulfilment_window_template
+CREATE POLICY fulfilment_window_template_tenant_isolation ON public.fulfilment_window_template
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-CREATE POLICY fulfilment_window_slot_tenant_isolation ON fulfilment_window_slot
+CREATE POLICY fulfilment_window_slot_tenant_isolation ON public.fulfilment_window_slot
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-CREATE POLICY fulfilment_window_booking_tenant_isolation ON fulfilment_window_booking
+CREATE POLICY fulfilment_window_booking_tenant_isolation ON public.fulfilment_window_booking
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
-CREATE POLICY fulfilment_window_event_tenant_isolation ON fulfilment_window_event
+CREATE POLICY fulfilment_window_event_tenant_isolation ON public.fulfilment_window_event
   FOR ALL
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
-REVOKE UPDATE, DELETE ON fulfilment_window_event FROM PUBLIC;
+REVOKE UPDATE, DELETE ON public.fulfilment_window_event FROM PUBLIC;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION prevent_fulfilment_window_template_mutation()
@@ -174,9 +174,9 @@ END;
 $$;
 -- +goose StatementEnd
 
-DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON fulfilment_window_template;
+DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON public.fulfilment_window_template;
 CREATE TRIGGER fulfilment_window_template_immutable
-  BEFORE UPDATE OR DELETE ON fulfilment_window_template
+  BEFORE UPDATE OR DELETE ON public.fulfilment_window_template
   FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_template_mutation();
 
 -- +goose StatementBegin
@@ -203,9 +203,9 @@ END;
 $$;
 -- +goose StatementEnd
 
-DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON fulfilment_window_booking;
+DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON public.fulfilment_window_booking;
 CREATE TRIGGER fulfilment_window_booking_snapshot_immutable
-  BEFORE UPDATE ON fulfilment_window_booking
+  BEFORE UPDATE ON public.fulfilment_window_booking
   FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_booking_snapshot_mutation();
 
 -- +goose StatementBegin
@@ -221,19 +221,19 @@ END;
 $$;
 -- +goose StatementEnd
 
-DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON fulfilment_window_event;
+DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON public.fulfilment_window_event;
 CREATE TRIGGER fulfilment_window_event_append_only
-  BEFORE UPDATE OR DELETE ON fulfilment_window_event
+  BEFORE UPDATE OR DELETE ON public.fulfilment_window_event
   FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_event_mutation();
 
 -- +goose Down
-DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON fulfilment_window_event;
+DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON public.fulfilment_window_event;
 DROP FUNCTION IF EXISTS prevent_fulfilment_window_event_mutation();
-DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON fulfilment_window_booking;
+DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON public.fulfilment_window_booking;
 DROP FUNCTION IF EXISTS prevent_fulfilment_window_booking_snapshot_mutation();
-DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON fulfilment_window_template;
+DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON public.fulfilment_window_template;
 DROP FUNCTION IF EXISTS prevent_fulfilment_window_template_mutation();
-DROP TABLE fulfilment_window_event;
-DROP TABLE fulfilment_window_booking;
-DROP TABLE fulfilment_window_slot;
-DROP TABLE fulfilment_window_template;
+DROP TABLE public.fulfilment_window_event;
+DROP TABLE public.fulfilment_window_booking;
+DROP TABLE public.fulfilment_window_slot;
+DROP TABLE public.fulfilment_window_template;

@@ -3,6 +3,7 @@ package fulfilmentwindows
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,14 +23,14 @@ func TestV2071MigrationShape(t *testing.T) {
 	sql := string(contents)
 	required := []string{
 		"-- +goose Up",
-		"CREATE TABLE fulfilment_window_template",
-		"CREATE TABLE fulfilment_window_slot",
-		"CREATE TABLE fulfilment_window_booking",
-		"CREATE TABLE fulfilment_window_event",
-		"ALTER TABLE fulfilment_window_template FORCE ROW LEVEL SECURITY",
-		"ALTER TABLE fulfilment_window_slot FORCE ROW LEVEL SECURITY",
-		"ALTER TABLE fulfilment_window_booking FORCE ROW LEVEL SECURITY",
-		"ALTER TABLE fulfilment_window_event FORCE ROW LEVEL SECURITY",
+		"CREATE TABLE public.fulfilment_window_template",
+		"CREATE TABLE public.fulfilment_window_slot",
+		"CREATE TABLE public.fulfilment_window_booking",
+		"CREATE TABLE public.fulfilment_window_event",
+		"ALTER TABLE public.fulfilment_window_template FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE public.fulfilment_window_slot FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE public.fulfilment_window_booking FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE public.fulfilment_window_event FORCE ROW LEVEL SECURITY",
 		"CREATE POLICY fulfilment_window_template_tenant_isolation",
 		"CREATE POLICY fulfilment_window_slot_tenant_isolation",
 		"CREATE POLICY fulfilment_window_booking_tenant_isolation",
@@ -48,6 +49,20 @@ func TestV2071MigrationShape(t *testing.T) {
 	for _, fragment := range required {
 		if !strings.Contains(sql, fragment) {
 			t.Errorf("migration is missing %q", fragment)
+		}
+	}
+	for _, relation := range []string{
+		"outlet",
+		"fulfilment_window_template",
+		"fulfilment_window_slot",
+		"fulfilment_window_booking",
+		"fulfilment_window_event",
+	} {
+		unqualified := regexp.MustCompile(
+			`\b(?:TABLE|ON|REFERENCES|FROM)\s+` + relation + `\b`,
+		)
+		if unqualified.MatchString(sql) {
+			t.Errorf("migration contains unqualified relation reference %q", relation)
 		}
 	}
 }
