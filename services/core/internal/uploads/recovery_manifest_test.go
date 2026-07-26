@@ -87,6 +87,9 @@ func TestRecoveryManifestLogicalIDRejectsNonCanonicalIdentity(t *testing.T) {
 
 func TestRecoveryManifestParsesPendingFinalizedAndAllVariants(t *testing.T) {
 	manifest, identities := recoveryManifestFixture(t)
+	if err := validateRecoveryManifest(manifest); err != nil {
+		t.Fatalf("fixture manifest invalid before encoding: %v objects=%#v", err, manifest.Objects)
+	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +98,8 @@ func TestRecoveryManifestParsesPendingFinalizedAndAllVariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseRecoveryManifest() error = %v", err)
 	}
-	if parsed.ObjectCount != 6 || len(parsed.Objects) != 6 {
-		t.Fatalf("object count = %d/%d, want 6/6", parsed.ObjectCount, len(parsed.Objects))
+	if parsed.ObjectCount != len(identities) || len(parsed.Objects) != len(identities) {
+		t.Fatalf("object count = %d/%d, want %d", parsed.ObjectCount, len(parsed.Objects), len(identities))
 	}
 	if err := validateRecoveryManifestInventory(parsed, identities); err != nil {
 		t.Fatalf("validateRecoveryManifestInventory() error = %v", err)
@@ -278,6 +281,8 @@ func recoveryManifestFixture(t *testing.T) (RecoveryManifest, []recoveryObjectId
 	identities := []recoveryObjectIdentity{
 		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000001", Kind: KindStockSheet},
 		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000002", Kind: KindStockSheet, Present: true},
+		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000004", Kind: KindFreshProduceSheet},
+		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000005", Kind: KindFreshProduceSheet, Present: true},
 		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000003", Kind: KindProductImage, Present: true},
 		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000003", Kind: KindProductImage, Variant: VariantThumbnail, Present: true},
 		{Scope: scope, UploadID: "40000000-0000-4000-8000-000000000003", Kind: KindProductImage, Variant: VariantListing, Present: true},
@@ -305,7 +310,7 @@ func recoveryManifestFixture(t *testing.T) (RecoveryManifest, []recoveryObjectId
 			if identity.Kind == KindProductImage {
 				object.ContentType = MIMEImagePNG
 			}
-			object.SHA256 = strings.Repeat(string(rune('a'+index)), 64)
+			object.SHA256 = strings.Repeat("0123456789abcdef"[index:index+1], 64)
 			object.SizeBytes = int64(index + 1)
 		}
 		objects = append(objects, object)

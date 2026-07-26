@@ -128,8 +128,8 @@ func TestRecoveryServiceApplyConsumesExactApprovalAndResealsEachAuthority(t *tes
 		t.Fatalf("unexpected transaction calls: begin=%d reseal=%d complete=%d",
 			fixture.store.beginCalls, fixture.store.resealCalls, fixture.store.completeCalls)
 	}
-	if fixture.storage.pendingCalls != 1 || fixture.storage.finalizedCalls != 1 ||
-		fixture.storage.variantCalls != 1 || fixture.storage.restoreCalls != 3 {
+	if fixture.storage.pendingCalls != 1 || fixture.storage.finalizedCalls != 3 ||
+		fixture.storage.variantCalls != 1 || fixture.storage.restoreCalls != len(fixture.rows) {
 		t.Fatalf("unexpected storage calls: %#v", fixture.storage)
 	}
 	if len(fixture.store.lastAuthorization.CompletedLogicalIDs) != len(fixture.rows) {
@@ -155,7 +155,7 @@ func TestRecoveryServiceApplyReplacesNoObjectPendingAuthorityWithoutProviderByte
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fixture.storage.pendingCalls != 0 || fixture.storage.restoreCalls != 2 {
+	if fixture.storage.pendingCalls != 0 || fixture.storage.restoreCalls != len(fixture.rows)-1 {
 		t.Fatal("no-object pending row wrote provider bytes")
 	}
 	envelope, ok := fixture.store.resealed[logicalID]
@@ -426,11 +426,14 @@ func newRecoveryServiceFixture(t *testing.T) *recoveryServiceFixture {
 	t.Helper()
 	scope := Scope{TenantID: uuid.NewString(), StoreID: uuid.NewString(), OutletID: uuid.NewString()}
 	rows := []recoveryRestoreRow{
-		recoveryFixtureRow(scope, KindStockSheet, "", storageReferencePending, true),
+		recoveryFixtureRow(scope, KindFreshProduceSheet, "", storageReferencePending, true),
+		recoveryFixtureRow(scope, KindFreshProduceSheet, "", storageReferenceFinalized, true),
+		recoveryFixtureRow(scope, KindFreshProduceSheet, "", storageReferenceFinalized, true),
 		recoveryFixtureRow(scope, KindProductImage, "", storageReferenceFinalized, true),
 		recoveryFixtureRow(scope, KindProductImage, VariantThumbnail, "", true),
 	}
-	bodies := [][]byte{[]byte("stock"), []byte("image"), []byte("thumb")}
+	rows[2].DeclaredContentType = MIMEXLSX
+	bodies := [][]byte{[]byte("fresh pending"), []byte("fresh csv"), []byte("fresh xlsx"), []byte("image"), []byte("thumb")}
 	objects := make([]RecoveryObject, 0, len(rows))
 	artifacts := map[string][]byte{
 		recoveryDatabaseFilename:             []byte("postgres dump"),

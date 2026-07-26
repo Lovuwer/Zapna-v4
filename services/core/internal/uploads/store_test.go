@@ -160,6 +160,38 @@ func TestUploadCreateRejectsKeyReuseAndInProgressWithoutSideEffects(t *testing.T
 	}
 }
 
+func TestFreshProduceCreateReplayCannotCrossKind(t *testing.T) {
+	storage := &recordingUploadStorage{}
+	transactions := newMemoryUploadTransactions(ResolveGuardSnapshot([]GuardPolicyRow{
+		{Key: GuardStockSheetEnabled, Enabled: true},
+		{Key: GuardFreshProduceSheetEnabled, Enabled: true},
+		{Key: GuardProductImageEnabled, Enabled: true},
+	}, nil))
+	service := newUploadServiceForTest(t, transactions, storage)
+	fresh := validCreateUploadCommand()
+	fresh.Creation.Kind = KindFreshProduceSheet
+	fresh.Creation.OriginalFilename = "fresh.csv"
+	fresh.IdempotencyKey = "create-sheet-cross-kind"
+
+	first, err := service.Create(context.Background(), fresh)
+	if err != nil {
+		t.Fatalf("fresh Create: %v", err)
+	}
+	replayed, err := service.Create(context.Background(), fresh)
+	if err != nil {
+		t.Fatalf("fresh replay: %v", err)
+	}
+	stock := validCreateUploadCommand()
+	stock.IdempotencyKey = fresh.IdempotencyKey
+	stock.RequestHash = fresh.RequestHash
+	if _, err := service.Create(context.Background(), stock); !errors.Is(err, ErrUploadTransferIneligible) {
+		t.Fatalf("cross-kind replay error = %v, want %v", err, ErrUploadTransferIneligible)
+	}
+	if !replayed.Replayed || replayed.UploadID != first.UploadID || transactions.createCalls != 1 {
+		t.Fatalf("fresh replay=%#v first=%#v create calls=%d", replayed, first, transactions.createCalls)
+	}
+}
+
 func newUploadServiceForTest(t *testing.T, transactions UploadTransactions, storage UploadStorage) *UploadService {
 	t.Helper()
 	ids := []string{"018f0f52-8c17-7a2e-8c2f-67a18d63d001", "018f0f52-8c17-7a2e-8c2f-67a18d63d002"}

@@ -143,6 +143,11 @@ func TestUploadReadinessHandlersExposeOnlyVersionedSafeFields(t *testing.T) {
 				router.Get("/v1/internal/uploads/{upload_id}/ready-for-parse", handlers.ReadyForParse)
 			},
 			forbidden: []string{"original_filename", "declared_content_type", "scan_state", "processing_state", "storage", "object_key", "rows", "scanner"}},
+		{name: "fresh produce", kind: KindFreshProduceSheet, path: "/v1/internal/uploads/00000000-0000-4000-8000-000000000029/ready-for-parse",
+			register: func(router *chi.Mux, handlers *ReadinessHTTPHandlers) {
+				router.Get("/v1/internal/uploads/{upload_id}/ready-for-parse", handlers.ReadyForParse)
+			},
+			forbidden: []string{"original_filename", "declared_content_type", "scan_state", "processing_state", "storage", "object_key", "rows", "scanner"}},
 		{name: "image", kind: KindProductImage, path: "/v1/internal/uploads/00000000-0000-4000-8000-000000000029/ready-image",
 			register: func(router *chi.Mux, handlers *ReadinessHTTPHandlers) {
 				router.Get("/v1/internal/uploads/{upload_id}/ready-image", handlers.ReadyImage)
@@ -153,8 +158,9 @@ func TestUploadReadinessHandlersExposeOnlyVersionedSafeFields(t *testing.T) {
 			record := readyUploadRecord(test.kind, readyAt)
 			record.UploadID = "00000000-0000-4000-8000-000000000029"
 			store := &memoryReadinessStore{record: record, guards: readinessImageGuards(true), variants: completeImageReadinessVariants()}
+			recorder := &recordingUploadHTTPEventRecorder{}
 			handlers := NewReadinessHTTPHandlers(ReadinessHTTPHandlerConfig{
-				Readiness: NewUploadReadinessService(store, time.Now), ResolveRequest: fixedUploadRequestResolver,
+				Readiness: NewUploadReadinessService(store, time.Now), ResolveRequest: fixedUploadRequestResolver, Observability: recorder,
 			})
 			router := chi.NewRouter()
 			test.register(router, handlers)
@@ -177,6 +183,9 @@ func TestUploadReadinessHandlersExposeOnlyVersionedSafeFields(t *testing.T) {
 				if strings.Contains(body, forbidden) {
 					t.Fatalf("response leaked %q: %s", forbidden, body)
 				}
+			}
+			if len(recorder.events) != 1 || recorder.events[0].Kind != test.kind {
+				t.Fatalf("readiness telemetry = %#v, want kind %s", recorder.events, test.kind)
 			}
 		})
 	}
@@ -302,7 +311,7 @@ func (store *memoryReadinessStore) GetSafeMetadata(_ context.Context, scope Scop
 }
 
 func (store *memoryReadinessStore) GetStockSheetReadiness(_ context.Context, scope Scope, uploadID string) (uploadRecord, error) {
-	if store.record.Kind != KindStockSheet || store.record.State != StateReady || store.record.ScanState != ScanClean ||
+	if !isSheetKind(store.record.Kind) || store.record.State != StateReady || store.record.ScanState != ScanClean ||
 		store.record.ProcessingState != ProcessingComplete {
 		return uploadRecord{}, ErrUploadNotFound
 	}

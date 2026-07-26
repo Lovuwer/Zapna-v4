@@ -56,15 +56,17 @@ func TestSheetSafetyRejectsUnsafeWorkbookFeaturesWithBoundedReasons(t *testing.T
 			})
 		}, reason: SheetExternalRelationship},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := InspectStockSheetSafety(bytes.NewReader(test.body(t)), MIMEXLSX)
-			if err != nil || result.Safe || result.Reason != test.reason {
-				t.Fatalf("sheet safety result=%#v error=%v, want %s", result, err, test.reason)
-			}
-			if result.RowsParsed != 0 || bytes.Contains([]byte(result.String()), []byte("attacker.invalid")) {
-				t.Fatalf("unsafe sheet result leaked source data: %s", result.String())
-			}
-		})
+		for _, kind := range []UploadKind{KindStockSheet, KindFreshProduceSheet} {
+			t.Run(test.name+"/"+string(kind), func(t *testing.T) {
+				result, err := InspectStockSheetSafety(bytes.NewReader(test.body(t)), MIMEXLSX, kind)
+				if err != nil || result.Safe || result.Reason != test.reason {
+					t.Fatalf("sheet safety result=%#v error=%v, want %s", result, err, test.reason)
+				}
+				if result.RowsParsed != 0 || bytes.Contains([]byte(result.String()), []byte("attacker.invalid")) {
+					t.Fatalf("unsafe sheet result leaked source data: %s", result.String())
+				}
+			})
+		}
 	}
 }
 
@@ -79,12 +81,14 @@ func TestSheetSafetyRejectsContainerAndDetectedTypeMismatch(t *testing.T) {
 		{name: "XLSX declared as CSV", body: buildSafeSheetFixture(t), mime: MIMETextCSV, reason: SheetContentTypeMismatch},
 		{name: "trailing XLSX data", body: append(buildSafeSheetFixture(t), 0), mime: MIMEXLSX, reason: SheetArchiveUnsafe},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			result, err := InspectStockSheetSafety(bytes.NewReader(test.body), test.mime)
-			if err != nil || result.Safe || result.Reason != test.reason {
-				t.Fatalf("sheet safety result=%#v error=%v, want %s", result, err, test.reason)
-			}
-		})
+		for _, kind := range []UploadKind{KindStockSheet, KindFreshProduceSheet} {
+			t.Run(test.name+"/"+string(kind), func(t *testing.T) {
+				result, err := InspectStockSheetSafety(bytes.NewReader(test.body), test.mime, kind)
+				if err != nil || result.Safe || result.Reason != test.reason {
+					t.Fatalf("sheet safety result=%#v error=%v, want %s", result, err, test.reason)
+				}
+			})
+		}
 	}
 }
 

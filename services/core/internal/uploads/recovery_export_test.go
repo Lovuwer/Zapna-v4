@@ -29,7 +29,7 @@ func TestRecoveryExporterPublishesAuthenticatedManifestLast(t *testing.T) {
 	presentPendingID := "77777777-7777-4777-8777-777777777777"
 	items := []recoveryExportInventoryItem{
 		{
-			Identity: recoveryObjectIdentity{Scope: scope, UploadID: uploadID, Kind: KindStockSheet},
+			Identity: recoveryObjectIdentity{Scope: scope, UploadID: uploadID, Kind: KindFreshProduceSheet},
 			State:    StateReady, Phase: storageReferenceFinalized, SealedEnvelope: bytes.Repeat([]byte("s"), 64),
 			ContentType: MIMETextCSV, SizeBytes: int64(len(stockBody)), SHA256: stockDigest,
 		},
@@ -39,25 +39,25 @@ func TestRecoveryExporterPublishesAuthenticatedManifestLast(t *testing.T) {
 			SHA256: variantDigest, PublicReference: "/v1/internal/upload-variants/" + strings.Repeat("a", 64), OpaqueReference: strings.Repeat("a", 64),
 		},
 		{
-			Identity: recoveryObjectIdentity{Scope: scope, UploadID: pendingID, Kind: KindProductImage},
+			Identity: recoveryObjectIdentity{Scope: scope, UploadID: pendingID, Kind: KindFreshProduceSheet},
 			State:    StateRequested, Phase: storageReferencePending, SealedEnvelope: bytes.Repeat([]byte("p"), 64),
-			ContentType: MIMEImagePNG,
+			ContentType: MIMETextCSV,
 		},
 		{
-			Identity: recoveryObjectIdentity{Scope: scope, UploadID: presentPendingID, Kind: KindProductImage},
+			Identity: recoveryObjectIdentity{Scope: scope, UploadID: presentPendingID, Kind: KindFreshProduceSheet},
 			State:    StateUploaded, Phase: storageReferencePending, SealedEnvelope: bytes.Repeat([]byte("q"), 64),
-			ContentType: MIMEImagePNG,
+			ContentType: MIMETextCSV,
 		},
 	}
 	source := &recoveryExportFakeSource{items: items}
 	storage := &recoveryExportFakeStorage{
-		finalized: map[string][]byte{uploadID: stockBody, presentPendingID: variantBody},
+		finalized: map[string][]byte{uploadID: stockBody, presentPendingID: stockBody},
 		variants:  map[string][]byte{imageID + "/" + string(VariantThumbnail): variantBody},
 		pending: map[string]recoveryPendingObservation{
 			pendingID: {Present: false},
 			presentPendingID: {
-				Present: true, VersionID: "immutable-version-1", ContentType: MIMEImagePNG,
-				SizeBytes: int64(len(variantBody)), SHA256: variantDigest,
+				Present: true, VersionID: "immutable-version-1", ContentType: MIMETextCSV,
+				SizeBytes: int64(len(stockBody)), SHA256: stockDigest,
 			},
 		},
 	}
@@ -73,7 +73,7 @@ func TestRecoveryExporterPublishesAuthenticatedManifestLast(t *testing.T) {
 		t.Fatalf("Export() error = %v", err)
 	}
 	if !result.Complete || result.ObjectCount != 4 || result.PresentObjectCount != 3 ||
-		result.TotalBytes != int64(len(stockBody)+len(variantBody)*2) {
+		result.TotalBytes != int64(len(stockBody)*2+len(variantBody)) {
 		t.Fatalf("unexpected privacy-safe result: %#v", result)
 	}
 	if source.calls != 1 || maintenance.validations != 2 {

@@ -30,11 +30,17 @@ func TestPolicyLifecycleTransitionsUseOneExactTupleMatrix(t *testing.T) {
 		{"delete quarantined", KindStockSheet, status(StateQuarantined, ScanInfected, ProcessingFailed), status(StateDeleted, ScanInfected, ProcessingFailed)},
 	}
 	for _, test := range valid {
-		t.Run(test.name, func(t *testing.T) {
-			if result := ValidateStateTransition(test.kind, test.from, test.to); !result.OK() {
-				t.Fatalf("valid transition rejected: %#v", result.Issues)
-			}
-		})
+		kinds := []UploadKind{test.kind}
+		if test.kind == KindStockSheet {
+			kinds = append(kinds, KindFreshProduceSheet)
+		}
+		for _, kind := range kinds {
+			t.Run(test.name+"/"+string(kind), func(t *testing.T) {
+				if result := ValidateStateTransition(kind, test.from, test.to); !result.OK() {
+					t.Fatalf("valid transition rejected: %#v", result.Issues)
+				}
+			})
+		}
 	}
 
 	invalid := []struct {
@@ -51,9 +57,15 @@ func TestPolicyLifecycleTransitionsUseOneExactTupleMatrix(t *testing.T) {
 		{"unknown state", KindStockSheet, status("unknown", ScanClean, ProcessingComplete), status(StateDeleted, ScanClean, ProcessingComplete)},
 	}
 	for _, test := range invalid {
-		t.Run(test.name, func(t *testing.T) {
-			assertIssue(t, ValidateStateTransition(test.kind, test.from, test.to), ProblemStateInvalidTransition, "invalid_state_transition")
-		})
+		kinds := []UploadKind{test.kind}
+		if test.kind == KindStockSheet {
+			kinds = append(kinds, KindFreshProduceSheet)
+		}
+		for _, kind := range kinds {
+			t.Run(test.name+"/"+string(kind), func(t *testing.T) {
+				assertIssue(t, ValidateStateTransition(kind, test.from, test.to), ProblemStateInvalidTransition, "invalid_state_transition")
+			})
+		}
 	}
 }
 

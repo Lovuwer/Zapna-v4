@@ -23,6 +23,8 @@ func TestUploadContentDetectionAcceptsExactSupportedContainers(t *testing.T) {
 	}{
 		{name: "csv", kind: KindStockSheet, body: []byte("\xef\xbb\xbfsku,qty\nopaque,1\n"), wantMIME: MIMETextCSV},
 		{name: "xlsx", kind: KindStockSheet, body: validXLSX, wantMIME: MIMEXLSX},
+		{name: "fresh csv", kind: KindFreshProduceSheet, body: []byte("\xef\xbb\xbfsku,qty\nopaque,1\n"), wantMIME: MIMETextCSV},
+		{name: "fresh xlsx", kind: KindFreshProduceSheet, body: validXLSX, wantMIME: MIMEXLSX},
 		{name: "jpeg", kind: KindProductImage, body: validJPEG, wantMIME: MIMEImageJPEG},
 		{name: "png", kind: KindProductImage, body: validPNG, wantMIME: MIMEImagePNG},
 		{name: "webp", kind: KindProductImage, body: validWebP, wantMIME: MIMEImageWebP},
@@ -70,6 +72,15 @@ func TestUploadContentDetectionRejectsSpoofingPolyglotsAndTrailingData(t *testin
 		{name: "xlsx duplicate normalized entry", kind: KindStockSheet, body: xlsxDuplicate},
 		{name: "xlsx expansion ratio", kind: KindStockSheet, body: xlsxBomb},
 		{name: "fake zip", kind: KindStockSheet, body: []byte("PK\x03\x04not-a-zip")},
+		{name: "fresh csv nul", kind: KindFreshProduceSheet, body: []byte("sku\x00,qty\n")},
+		{name: "fresh csv image signature", kind: KindFreshProduceSheet, body: buildPNGFixture()},
+		{name: "fresh csv embedded zip local header", kind: KindFreshProduceSheet, body: []byte("sku,qty\nopaque,1\nPK\x03\x04archive")},
+		{name: "fresh csv suffixed zip directory", kind: KindFreshProduceSheet, body: []byte("sku,qty\nopaque,1\nPK\x05\x06")},
+		{name: "fresh csv embedded webp header", kind: KindFreshProduceSheet, body: []byte("sku,qty\nRIFF1234WEBP,1\n")},
+		{name: "fresh xlsx trailing", kind: KindFreshProduceSheet, body: xlsxTrailing},
+		{name: "fresh xlsx duplicate normalized entry", kind: KindFreshProduceSheet, body: xlsxDuplicate},
+		{name: "fresh xlsx expansion ratio", kind: KindFreshProduceSheet, body: xlsxBomb},
+		{name: "fresh fake zip", kind: KindFreshProduceSheet, body: []byte("PK\x03\x04not-a-zip")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, result := DetectUploadContent(bytes.NewReader(test.body), test.kind)

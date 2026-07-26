@@ -38,7 +38,7 @@ func (handlers *ReadinessHTTPHandlers) ReadyForParse(w http.ResponseWriter, r *h
 		writeUploadError(w, r, request.RequestID, err)
 		return
 	}
-	handlers.recordReadinessEvent(r, request, KindStockSheet, UploadResultReady, "none")
+	handlers.recordReadinessEvent(r, request, result.Kind, UploadResultReady, "none")
 	w.Header().Set("Cache-Control", "no-store")
 	writeUploadJSON(w, http.StatusOK, uploadEnvelope[uploadcontract.StockSheetReadiness]{
 		Data: stockSheetReadinessWire(result), Meta: uploadResponseMeta(request.RequestID),
