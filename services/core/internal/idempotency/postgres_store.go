@@ -178,7 +178,10 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 	}
 	attemptID, ok := idempotencyAttemptFromContext(ctx)
 	if !ok {
-		return ErrStaleAttempt
+		if record.restarted {
+			return ErrStaleAttempt
+		}
+		attemptID = record.RequestID
 	}
 	return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, record.RequestHash, attemptID, status, body)
 }
@@ -199,7 +202,10 @@ func (s *PostgresStore) CompleteInProgress(ctx context.Context, tenantID string,
 		}
 		attemptID, ok := idempotencyAttemptFromContext(ctx)
 		if !ok {
-			return ErrStaleAttempt
+			if record.restarted {
+				return ErrStaleAttempt
+			}
+			attemptID = record.RequestID
 		}
 		return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, record.RequestHash, attemptID, status, body)
 	})
@@ -288,6 +294,8 @@ func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, 
 	if completion.AttemptID == "" {
 		if attemptID, ok := idempotencyAttemptFromContext(ctx); ok {
 			completion.AttemptID = attemptID
+		} else if !record.restarted {
+			completion.AttemptID = record.RequestID
 		}
 	}
 	if completion.AttemptID == "" {
@@ -375,7 +383,7 @@ func (s *PostgresStore) MarkFailedRetryableTx(ctx context.Context, tx db.Tx, ten
 	return RetryCASResult{Record: record}, ErrTerminalStateProtected
 }
 
-func (s *PostgresStore) RestartFailedRetryable(ctx context.Context, tenantID string, scope string, key string, requestHash string, nextAttemptID string) (RetryCASResult, error) {
+func (s *PostgresStore) RestartFailedRetryable(ctx context.Context, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
 	if s == nil || s.DB == nil {
 		return RetryCASResult{}, ErrStoreUnavailable
 	}
@@ -385,21 +393,18 @@ func (s *PostgresStore) RestartFailedRetryable(ctx context.Context, tenantID str
 	if !validRequestHash(requestHash) {
 		return RetryCASResult{}, ErrWrongRequestHash
 	}
-	if !validPostgresAttemptID(nextAttemptID) {
-		return RetryCASResult{}, ErrStaleAttempt
-	}
 	var result RetryCASResult
 	err := db.WithTenant(ctx, s.DB, db.TenantContext{
 		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-restart",
 	}, func(ctx context.Context, tx db.Tx) error {
 		var err error
-		result, err = s.RestartFailedRetryableTx(ctx, tx, tenantID, scope, key, requestHash, nextAttemptID)
+		result, err = s.RestartFailedRetryableTx(ctx, tx, tenantID, scope, key, requestHash)
 		return err
 	})
 	return result, err
 }
 
-func (s *PostgresStore) RestartFailedRetryableTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, requestHash string, nextAttemptID string) (RetryCASResult, error) {
+func (s *PostgresStore) RestartFailedRetryableTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
 	if s == nil || tx == nil {
 		return RetryCASResult{}, ErrStoreUnavailable
 	}
@@ -408,9 +413,6 @@ func (s *PostgresStore) RestartFailedRetryableTx(ctx context.Context, tx db.Tx, 
 	}
 	if !validRequestHash(requestHash) {
 		return RetryCASResult{}, ErrWrongRequestHash
-	}
-	if !validPostgresAttemptID(nextAttemptID) {
-		return RetryCASResult{}, ErrStaleAttempt
 	}
 	current, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
 	if err != nil {
@@ -423,16 +425,18 @@ func (s *PostgresStore) RestartFailedRetryableTx(ctx context.Context, tx db.Tx, 
 	case StateInProgress:
 		return RetryCASResult{Record: current}, nil
 	case StateFailedRetry:
-		if current.RequestID == nextAttemptID {
-			return RetryCASResult{Record: current}, ErrStaleAttempt
-		}
 	default:
 		return RetryCASResult{Record: current}, ErrRestartNotAllowed
+	}
+	nextAttemptID, err := newDistinctAttemptID(current.RequestID)
+	if err != nil {
+		return RetryCASResult{}, err
 	}
 	updated, err := tx.Exec(ctx, `
 		UPDATE idempotency_record
 		SET state = 'in_progress', request_id = $5::uuid, response_status = NULL, response_body = NULL,
-		    response_body_bytes = NULL, updated_at = now()
+		    -- Empty non-NULL bytes mark a restarted generation; replay states never consume them.
+		    response_body_bytes = ''::bytea, updated_at = now()
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3
 		  AND request_hash = $4 AND state = 'failed_retryable'
 	`, tenantID, scope, key, requestHash, nextAttemptID)
@@ -514,14 +518,16 @@ func (s *PostgresStore) loadRecordTx(ctx context.Context, tx db.Tx, tenantID str
 		SELECT request_hash, COALESCE(response_status, 0),
 		       COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8'), ''::bytea),
 		       state, COALESCE(resource_type, ''), COALESCE(resource_id, ''),
-		       actor_type, actor_id, request_id::text, expires_at
+		       actor_type, actor_id, request_id::text, expires_at,
+		       state = 'in_progress' AND response_status IS NULL AND response_body IS NULL
+		         AND response_body_bytes IS NOT NULL AND octet_length(response_body_bytes) = 0
 		FROM idempotency_record
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3`+lockClause,
 		tenantID, scope, key,
 	).Scan(
 		&record.RequestHash, &record.ResponseStatus, &record.ResponseBody,
 		&record.State, &record.ResourceType, &record.ResourceID,
-		&record.ActorType, &record.ActorID, &record.RequestID, &record.ExpiresAt,
+		&record.ActorType, &record.ActorID, &record.RequestID, &record.ExpiresAt, &record.restarted,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Record{}, ErrRecordNotFound
@@ -544,6 +550,20 @@ func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, comple
 	if !validResourceCompletion(completion) {
 		return ErrResourceCompletionInvalid
 	}
+	record, err := s.loadRecordTx(ctx, tx, completion.TenantID, completion.Scope, completion.Key, true)
+	if err != nil {
+		return err
+	}
+	attemptID, ok := idempotencyAttemptFromContext(ctx)
+	if !ok {
+		if record.restarted {
+			return ErrStaleAttempt
+		}
+		attemptID = record.RequestID
+	}
+	if record.RequestID != attemptID {
+		return ErrStaleAttempt
+	}
 	updated, err := tx.Exec(ctx, `
 		UPDATE idempotency_record
 		SET state = 'completed',
@@ -554,10 +574,11 @@ func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, comple
 		    response_body_bytes = NULL,
 		    updated_at = now()
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		  AND request_id = $6::uuid
 		  AND state = 'in_progress'
 		  AND resource_type IS NULL
 		  AND resource_id IS NULL
-	`, completion.TenantID, completion.Scope, completion.Key, completion.ResourceType, completion.ResourceID)
+	`, completion.TenantID, completion.Scope, completion.Key, completion.ResourceType, completion.ResourceID, attemptID)
 	if err != nil {
 		return err
 	}

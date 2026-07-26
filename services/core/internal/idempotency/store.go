@@ -56,6 +56,7 @@ type Record struct {
 	ActorID         string
 	RequestID       string
 	ExpiresAt       time.Time
+	restarted       bool
 }
 
 type ResourceCompletion struct {
@@ -167,8 +168,16 @@ func StoredResponseCompletionFromContext(ctx context.Context, status int, body [
 
 func PrepareStoredResponseCompletion(ctx context.Context, completion StoredResponseCompletion) error {
 	execution, ok := storedResponseExecutionFromContext(ctx)
-	if !ok || !sameStoredResponseIdentity(execution.identity, completion) ||
-		!validReplayResponse(completion.ResponseStatus, completion.ResponseBody) {
+	if !ok {
+		return ErrStoredResponseCompletionMismatch
+	}
+	if completion.RequestHash == "" {
+		completion.RequestHash = execution.identity.RequestHash
+	}
+	if completion.AttemptID == "" {
+		completion.AttemptID = execution.identity.AttemptID
+	}
+	if !sameStoredResponseIdentity(execution.identity, completion) || !validReplayResponse(completion.ResponseStatus, completion.ResponseBody) {
 		return ErrStoredResponseCompletionMismatch
 	}
 	if completion.RequestHash != "" {
@@ -266,7 +275,7 @@ type Store interface {
 type RetryStore interface {
 	Store
 	MarkFailedRetryable(context.Context, string, string, string, RetryableFailure) (RetryCASResult, error)
-	RestartFailedRetryable(context.Context, string, string, string, string, string) (RetryCASResult, error)
+	RestartFailedRetryable(context.Context, string, string, string, string) (RetryCASResult, error)
 	CompleteInProgressCAS(context.Context, string, string, string, string, string, int, []byte) error
 	LoadStoredReplay(context.Context, string, string, string, string) (Record, error)
 }
@@ -350,7 +359,10 @@ func (s *MemoryStore) Complete(ctx context.Context, tenantID string, scope strin
 	}
 	attemptID, ok := idempotencyAttemptFromContext(ctx)
 	if !ok {
-		return ErrStaleAttempt
+		if record.restarted {
+			return ErrStaleAttempt
+		}
+		attemptID = record.RequestID
 	}
 	return s.completeInProgressCASLocked(id, record.RequestHash, attemptID, status, body)
 }
@@ -368,7 +380,10 @@ func (s *MemoryStore) CompleteInProgress(ctx context.Context, tenantID string, s
 	}
 	attemptID, ok := idempotencyAttemptFromContext(ctx)
 	if !ok {
-		return ErrStaleAttempt
+		if record.restarted {
+			return ErrStaleAttempt
+		}
+		attemptID = record.RequestID
 	}
 	return s.completeInProgressCASLocked(id, record.RequestHash, attemptID, status, body)
 }
@@ -453,7 +468,7 @@ func (s *MemoryStore) MarkFailedRetryable(_ context.Context, tenantID string, sc
 	return RetryCASResult{Won: true, Record: cloneRecord(record)}, nil
 }
 
-func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string, scope string, key string, requestHash string, nextAttemptID string) (RetryCASResult, error) {
+func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !validIdentity(tenantID, scope, key) {
@@ -461,9 +476,6 @@ func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string,
 	}
 	if !validRequestHash(requestHash) {
 		return RetryCASResult{}, ErrWrongRequestHash
-	}
-	if !validAttemptID(nextAttemptID) {
-		return RetryCASResult{}, ErrStaleAttempt
 	}
 	id := recordID(tenantID, scope, key)
 	record, ok := s.records[id]
@@ -475,11 +487,13 @@ func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string,
 	}
 	switch record.State {
 	case StateFailedRetry:
-		if record.RequestID == nextAttemptID {
-			return RetryCASResult{Record: cloneRecord(record)}, ErrStaleAttempt
+		nextAttemptID, err := newDistinctAttemptID(record.RequestID)
+		if err != nil {
+			return RetryCASResult{}, err
 		}
 		record.State = StateInProgress
 		record.RequestID = nextAttemptID
+		record.restarted = true
 		record.ResponseStatus = 0
 		record.ResponseBody = nil
 		record.ExecutionDigest = nil
@@ -615,6 +629,15 @@ func newAttemptID() (string, error) {
 	encoded[23] = '-'
 	hex.Encode(encoded[24:36], value[10:16])
 	return string(encoded), nil
+}
+
+func newDistinctAttemptID(current string) (string, error) {
+	for {
+		next, err := newAttemptID()
+		if err != nil || next != current {
+			return next, err
+		}
+	}
 }
 
 func cloneRecord(record Record) Record {

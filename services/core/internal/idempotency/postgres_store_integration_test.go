@@ -333,16 +333,13 @@ func TestPostgresStoreMarkFailedRetryableCASAndRollback(t *testing.T) {
 func TestPostgresStoreRestartFailedRetryableSingleWinner(t *testing.T) {
 	ctx := context.Background()
 	store, record := retryablePostgresRecord(t, ctx, "restart-concurrent")
-	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "not-a-uuid"); !errors.Is(err, ErrStaleAttempt) {
-		t.Fatalf("invalid next attempt error = %v", err)
-	}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "44444444-4444-4444-8444-444444444445")
+			result, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
 			if err != nil {
 				t.Errorf("restart: %v", err)
 			} else if result.Won {
@@ -354,6 +351,23 @@ func TestPostgresStoreRestartFailedRetryableSingleWinner(t *testing.T) {
 	if winners.Load() != 1 {
 		t.Fatalf("restart winners = %d", winners.Load())
 	}
+	current, err := store.Begin(ctx, record)
+	if err != nil || current.Outcome != BeginInProgress {
+		t.Fatalf("current attempt = %#v err=%v", current, err)
+	}
+	if _, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, ExpectedAttemptID: current.Record.RequestID,
+		SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || !next.Won || next.Record.RequestID == current.Record.RequestID || next.Record.RequestID == record.RequestID {
+		t.Fatalf("next generation = %#v err=%v", next, err)
+	}
+	if err := store.CompleteInProgressCAS(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, current.Record.RequestID, 200, []byte(`{"stale":true}`)); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("prior generation completion error = %v", err)
+	}
 }
 
 func TestPostgresStoreTerminalRowsAreProtectedAndReplayExactBytes(t *testing.T) {
@@ -363,7 +377,7 @@ func TestPostgresStoreTerminalRowsAreProtectedAndReplayExactBytes(t *testing.T) 
 	if err := forcePostgresState(t, ctx, store, record, StateFailedTerminal, 422, body); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "44444444-4444-4444-8444-444444444445"); !errors.Is(err, ErrRestartNotAllowed) {
+	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash); !errors.Is(err, ErrRestartNotAllowed) {
 		t.Fatalf("restart error = %v", err)
 	}
 	replay, err := store.LoadStoredReplay(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
@@ -387,14 +401,10 @@ func TestPostgresStoreBeginReturnsTerminalReplayOutcome(t *testing.T) {
 func TestPostgresStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal(t *testing.T) {
 	ctx := context.Background()
 	store, record := startedPostgresRecord(t, ctx, "legacy-complete")
-	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 200, []byte(`{"unsafe":true}`)); !errors.Is(err, ErrStaleAttempt) {
-		t.Fatalf("unfenced legacy completion error = %v", err)
-	}
-	fenced := ContextWithIdempotencyAttempt(ctx, record.RequestID)
-	if err := store.Complete(fenced, record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Complete(fenced, record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwrite":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwrite":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
 		t.Fatalf("terminal overwrite error = %v", err)
 	}
 }
@@ -423,10 +433,11 @@ func TestPostgresStoreCompletionCASRejectsStaleHash(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("restart fixture mark: %v", err)
 	}
-	nextAttempt := "44444444-4444-4444-8444-444444444446"
-	if _, err := restarted.RestartFailedRetryable(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, nextAttempt); err != nil {
+	restartResult, err := restarted.RestartFailedRetryable(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash)
+	if err != nil {
 		t.Fatal(err)
 	}
+	nextAttempt := restartResult.Record.RequestID
 	if err := restarted.Complete(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, 200, []byte(`{"stale":true}`)); !errors.Is(err, ErrStaleAttempt) {
 		t.Fatalf("unfenced stale legacy completion error = %v", err)
 	}
@@ -438,6 +449,15 @@ func TestPostgresStoreCompletionCASRejectsStaleHash(t *testing.T) {
 	}
 	if err := restarted.CompleteInProgressCAS(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, restartRecord.RequestID, 200, []byte(`{"stale":true}`)); !errors.Is(err, ErrStaleAttempt) {
 		t.Fatalf("stale attempt completion error = %v", err)
+	}
+	err = db.WithTenant(ctx, restarted.DB, db.TenantContext{TenantID: restartRecord.TenantID, RequestID: restartRecord.RequestID, ActorID: restartRecord.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		return restarted.CompleteResourceTx(ctx, tx, ResourceCompletion{
+			TenantID: restartRecord.TenantID, Scope: restartRecord.Scope, Key: restartRecord.Key,
+			ResourceType: "upload", ResourceID: "stale-resource",
+		})
+	})
+	if !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("stale resource completion error = %v", err)
 	}
 	if err := restarted.CompleteInProgressCAS(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, nextAttempt, 200, []byte(`{"winner":true}`)); err != nil {
 		t.Fatalf("winner completion: %v", err)
@@ -482,16 +502,6 @@ func TestPostgresLegacyStoredResponseCompletionBindsDigestAndReplaysExactBytes(t
 	store, record := startedPostgresRecord(t, ctx, "legacy-stored-response")
 	body := []byte("{\"ok\":true}\n")
 	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
-		return store.CompleteStoredResponseTx(ctx, tx, StoredResponseCompletion{
-			TenantID: record.TenantID, Scope: record.Scope, Key: record.Key,
-			ResponseStatus: 200, ResponseBody: body,
-		})
-	})
-	if !errors.Is(err, ErrStaleAttempt) {
-		t.Fatalf("unfenced stored response error = %v", err)
-	}
-	fenced := ContextWithIdempotencyAttempt(ctx, record.RequestID)
-	err = db.WithTenant(fenced, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
 		return store.CompleteStoredResponseTx(ctx, tx, StoredResponseCompletion{
 			TenantID: record.TenantID, Scope: record.Scope, Key: record.Key,
 			ResponseStatus: 200, ResponseBody: body,
