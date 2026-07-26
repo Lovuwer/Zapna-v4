@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -91,6 +92,32 @@ type v2012FixtureHarness struct {
 }
 
 var v2012TestHarness v2012FixtureHarness
+
+func TestV2012MigrationQualifiesPublicRelations(t *testing.T) {
+	migration, err := os.ReadFile(filepath.Join(
+		"..",
+		"..",
+		"migrations",
+		"202607200012_v2_012_store_payments.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(migration)
+	for _, relation := range []string{
+		"store",
+		"store_payment_provider_config",
+		"razorpay_payment_attempt",
+		"store_payment_fact_outbox",
+	} {
+		unqualified := regexp.MustCompile(
+			`\b(?:TABLE|ON|REFERENCES|FROM)\s+` + relation + `\b`,
+		)
+		if unqualified.MatchString(sql) {
+			t.Errorf("migration contains unqualified relation reference %q", relation)
+		}
+	}
+}
 
 func TestArchitectureHasNoRefundableBalanceAuthority(t *testing.T) {
 	files, err := filepath.Glob("*.go")
