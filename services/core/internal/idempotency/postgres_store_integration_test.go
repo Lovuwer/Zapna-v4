@@ -97,7 +97,8 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	if idempotencyRows != 1 || replayAudits != 1 || keyReuseAudits != 1 {
 		t.Fatalf("durable evidence rows idempotency=%d replay_audit=%d key_reuse_audit=%d, want 1/1/1", idempotencyRows, replayAudits, keyReuseAudits)
 	}
-	if err := store.CompleteInProgress(ctx, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+	fenced := ContextWithIdempotencyAttempt(ctx, "33333333-3333-4333-8333-333333333331")
+	if err := store.CompleteInProgress(fenced, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
 		t.Fatalf("outer compare-and-set completion error = %v, want ErrTerminalStateProtected", err)
 	}
 	if storedJSON != `{"created": true}` || string(storedBytes) != "7b2263726561746564223a747275657d" {
@@ -298,10 +299,16 @@ func TestPostgresStoreTwoTenantsSameScopeKeyAreIsolated(t *testing.T) {
 func TestPostgresStoreMarkFailedRetryableCASAndRollback(t *testing.T) {
 	ctx := context.Background()
 	store, record := startedPostgresRecord(t, ctx, "mark-rollback")
+	if _, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, ExpectedAttemptID: "not-a-uuid",
+		SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	}); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("invalid attempt mark error = %v", err)
+	}
 	sentinel := errors.New("rollback")
 	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
 		result, err := store.MarkFailedRetryableTx(ctx, tx, record.TenantID, record.Scope, record.Key, RetryableFailure{
-			RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+			RequestHash: record.RequestHash, ExpectedAttemptID: record.RequestID, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
 		})
 		if err != nil || !result.Won {
 			t.Fatalf("mark result = %#v err=%v", result, err)
@@ -316,7 +323,7 @@ func TestPostgresStoreMarkFailedRetryableCASAndRollback(t *testing.T) {
 		t.Fatalf("rollback state = %#v err=%v", result, err)
 	}
 	marked, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
-		RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+		RequestHash: record.RequestHash, ExpectedAttemptID: record.RequestID, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
 	})
 	if err != nil || !marked.Won || marked.Record.State != StateFailedRetry {
 		t.Fatalf("durable mark = %#v err=%v", marked, err)
@@ -326,13 +333,16 @@ func TestPostgresStoreMarkFailedRetryableCASAndRollback(t *testing.T) {
 func TestPostgresStoreRestartFailedRetryableSingleWinner(t *testing.T) {
 	ctx := context.Background()
 	store, record := retryablePostgresRecord(t, ctx, "restart-concurrent")
+	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "not-a-uuid"); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("invalid next attempt error = %v", err)
+	}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+			result, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "44444444-4444-4444-8444-444444444445")
 			if err != nil {
 				t.Errorf("restart: %v", err)
 			} else if result.Won {
@@ -353,7 +363,7 @@ func TestPostgresStoreTerminalRowsAreProtectedAndReplayExactBytes(t *testing.T) 
 	if err := forcePostgresState(t, ctx, store, record, StateFailedTerminal, 422, body); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash); !errors.Is(err, ErrRestartNotAllowed) {
+	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "44444444-4444-4444-8444-444444444445"); !errors.Is(err, ErrRestartNotAllowed) {
 		t.Fatalf("restart error = %v", err)
 	}
 	replay, err := store.LoadStoredReplay(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
@@ -377,10 +387,14 @@ func TestPostgresStoreBeginReturnsTerminalReplayOutcome(t *testing.T) {
 func TestPostgresStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal(t *testing.T) {
 	ctx := context.Background()
 	store, record := startedPostgresRecord(t, ctx, "legacy-complete")
-	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 200, []byte(`{"unsafe":true}`)); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("unfenced legacy completion error = %v", err)
+	}
+	fenced := ContextWithIdempotencyAttempt(ctx, record.RequestID)
+	if err := store.Complete(fenced, record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwrite":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+	if err := store.Complete(fenced, record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwrite":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
 		t.Fatalf("terminal overwrite error = %v", err)
 	}
 }
@@ -388,8 +402,45 @@ func TestPostgresStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal(t
 func TestPostgresStoreCompletionCASRejectsStaleHash(t *testing.T) {
 	ctx := context.Background()
 	store, record := startedPostgresRecord(t, ctx, "stale-complete")
-	if err := store.CompleteInProgressCAS(ctx, record.TenantID, record.Scope, record.Key, "stale", 200, []byte(`{"ok":true}`)); !errors.Is(err, ErrWrongRequestHash) {
+	if err := store.CompleteInProgressCAS(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash, "not-a-uuid", 200, []byte(`{"ok":true}`)); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("invalid completion attempt error = %v", err)
+	}
+	if err := store.CompleteInProgressCAS(ctx, record.TenantID, record.Scope, record.Key, "stale", record.RequestID, 200, []byte(`{"ok":true}`)); !errors.Is(err, ErrWrongRequestHash) {
 		t.Fatalf("stale completion error = %v", err)
+	}
+	restarted := store
+	restartRecord := record
+	restartRecord.Scope += ".stale-attempt"
+	restartRecord.Key = "idem-stale-attempt"
+	restartRecord.RequestHash = "sha256:stale-attempt"
+	started, err := restarted.Begin(ctx, restartRecord)
+	if err != nil || started.Outcome != BeginStarted {
+		t.Fatalf("restart fixture begin = %#v err=%v", started, err)
+	}
+	if _, err := restarted.MarkFailedRetryable(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, RetryableFailure{
+		RequestHash: restartRecord.RequestHash, ExpectedAttemptID: restartRecord.RequestID,
+		SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	}); err != nil {
+		t.Fatalf("restart fixture mark: %v", err)
+	}
+	nextAttempt := "44444444-4444-4444-8444-444444444446"
+	if _, err := restarted.RestartFailedRetryable(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, nextAttempt); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Complete(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, 200, []byte(`{"stale":true}`)); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("unfenced stale legacy completion error = %v", err)
+	}
+	if _, err := restarted.MarkFailedRetryable(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, RetryableFailure{
+		RequestHash: restartRecord.RequestHash, ExpectedAttemptID: restartRecord.RequestID,
+		SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	}); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("stale attempt failure mark error = %v", err)
+	}
+	if err := restarted.CompleteInProgressCAS(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, restartRecord.RequestID, 200, []byte(`{"stale":true}`)); !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("stale attempt completion error = %v", err)
+	}
+	if err := restarted.CompleteInProgressCAS(ctx, restartRecord.TenantID, restartRecord.Scope, restartRecord.Key, restartRecord.RequestHash, nextAttempt, 200, []byte(`{"winner":true}`)); err != nil {
+		t.Fatalf("winner completion: %v", err)
 	}
 }
 
@@ -412,7 +463,7 @@ func TestPostgresStoreAmbiguousCommitFailsClosed(t *testing.T) {
 	store, record := startedPostgresRecord(t, ctx, "ambiguous")
 	sentinel := errors.New("ambiguous transaction result")
 	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
-		if err := store.CompleteInProgressCASTx(ctx, tx, record.TenantID, record.Scope, record.Key, record.RequestHash, 200, []byte(`{"ok":true}`)); err != nil {
+		if err := store.CompleteInProgressCASTx(ctx, tx, record.TenantID, record.Scope, record.Key, record.RequestHash, record.RequestID, 200, []byte(`{"ok":true}`)); err != nil {
 			return err
 		}
 		return sentinel
@@ -431,6 +482,16 @@ func TestPostgresLegacyStoredResponseCompletionBindsDigestAndReplaysExactBytes(t
 	store, record := startedPostgresRecord(t, ctx, "legacy-stored-response")
 	body := []byte("{\"ok\":true}\n")
 	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		return store.CompleteStoredResponseTx(ctx, tx, StoredResponseCompletion{
+			TenantID: record.TenantID, Scope: record.Scope, Key: record.Key,
+			ResponseStatus: 200, ResponseBody: body,
+		})
+	})
+	if !errors.Is(err, ErrStaleAttempt) {
+		t.Fatalf("unfenced stored response error = %v", err)
+	}
+	fenced := ContextWithIdempotencyAttempt(ctx, record.RequestID)
+	err = db.WithTenant(fenced, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
 		return store.CompleteStoredResponseTx(ctx, tx, StoredResponseCompletion{
 			TenantID: record.TenantID, Scope: record.Scope, Key: record.Key,
 			ResponseStatus: 200, ResponseBody: body,
@@ -465,7 +526,7 @@ func retryablePostgresRecord(t *testing.T, ctx context.Context, suffix string) (
 	t.Helper()
 	store, record := startedPostgresRecord(t, ctx, suffix)
 	result, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
-		RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+		RequestHash: record.RequestHash, ExpectedAttemptID: record.RequestID, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
 	})
 	if err != nil || !result.Won {
 		t.Fatalf("mark retryable = %#v err=%v", result, err)

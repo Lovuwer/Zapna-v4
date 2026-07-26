@@ -147,7 +147,7 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		recorder := newResponseRecorder()
-		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key, requestHash))
+		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key, requestHash, result.Record.RequestID))
 		next.ServeHTTP(recorder, r)
 		if completion, ok := CommittedStoredResponseFromContext(r.Context()); ok {
 			replay, err := retryStore.LoadStoredReplay(r.Context(), identity.TenantID, config.Scope, key, requestHash)
@@ -169,7 +169,7 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}
-		if err := retryStore.CompleteInProgressCAS(r.Context(), identity.TenantID, config.Scope, key, requestHash, recorder.status, recorder.body.Bytes()); err != nil {
+		if err := retryStore.CompleteInProgressCAS(r.Context(), identity.TenantID, config.Scope, key, requestHash, result.Record.RequestID, recorder.status, recorder.body.Bytes()); err != nil {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}

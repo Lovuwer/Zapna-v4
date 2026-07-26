@@ -3,8 +3,10 @@ package idempotency
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"strconv"
@@ -37,6 +39,7 @@ var ErrProofReferenceInvalid = errors.New("proof_reference_invalid")
 var ErrTerminalStateProtected = errors.New("terminal_state_protected")
 var ErrDurableReplayUnverified = errors.New("durable_replay_unverified")
 var ErrTenantIdentityInvalid = errors.New("tenant_identity_invalid")
+var ErrStaleAttempt = errors.New("stale_attempt")
 
 type Record struct {
 	TenantID        string
@@ -68,16 +71,18 @@ type StoredResponseCompletion struct {
 	Scope           string
 	Key             string
 	RequestHash     string
+	AttemptID       string
 	ResponseStatus  int
 	ResponseBody    []byte
 	ExecutionDigest []byte
 }
 
 type RetryableFailure struct {
-	RequestHash    string
-	SafeStatus     int
-	SafeResponse   []byte
-	ProofReference string
+	RequestHash       string
+	ExpectedAttemptID string
+	SafeStatus        int
+	SafeResponse      []byte
+	ProofReference    string
 }
 
 type RetryCASResult struct {
@@ -102,12 +107,36 @@ func ContextWithStoredResponseExecution(ctx context.Context, tenantID string, sc
 		ctx = context.Background()
 	}
 	hash := ""
+	attemptID := ""
 	if len(requestHash) > 0 {
 		hash = requestHash[0]
 	}
+	if len(requestHash) > 1 {
+		attemptID = requestHash[1]
+		ctx = ContextWithIdempotencyAttempt(ctx, attemptID)
+	} else if existingAttemptID, ok := idempotencyAttemptFromContext(ctx); ok {
+		attemptID = existingAttemptID
+	}
 	return context.WithValue(ctx, storedResponseExecutionContextKey{}, &storedResponseExecution{
-		identity: StoredResponseCompletion{TenantID: tenantID, Scope: scope, Key: key, RequestHash: hash},
+		identity: StoredResponseCompletion{TenantID: tenantID, Scope: scope, Key: key, RequestHash: hash, AttemptID: attemptID},
 	})
+}
+
+type idempotencyAttemptContextKey struct{}
+
+func ContextWithIdempotencyAttempt(ctx context.Context, attemptID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, idempotencyAttemptContextKey{}, attemptID)
+}
+
+func idempotencyAttemptFromContext(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	attemptID, ok := ctx.Value(idempotencyAttemptContextKey{}).(string)
+	return attemptID, ok && validAttemptID(attemptID)
 }
 
 func StoredResponseCompletionFromContext(ctx context.Context, status int, body []byte) (StoredResponseCompletion, bool) {
@@ -210,7 +239,7 @@ func storedResponseExecutionFromContext(ctx context.Context) (*storedResponseExe
 
 func sameStoredResponseIdentity(left StoredResponseCompletion, right StoredResponseCompletion) bool {
 	return left.TenantID == right.TenantID && left.Scope == right.Scope && left.Key == right.Key &&
-		(left.RequestHash == "" || right.RequestHash == "" || left.RequestHash == right.RequestHash)
+		left.RequestHash == right.RequestHash && left.AttemptID == right.AttemptID
 }
 
 func equalStoredResponseCompletion(left StoredResponseCompletion, right StoredResponseCompletion) bool {
@@ -237,8 +266,8 @@ type Store interface {
 type RetryStore interface {
 	Store
 	MarkFailedRetryable(context.Context, string, string, string, RetryableFailure) (RetryCASResult, error)
-	RestartFailedRetryable(context.Context, string, string, string, string) (RetryCASResult, error)
-	CompleteInProgressCAS(context.Context, string, string, string, string, int, []byte) error
+	RestartFailedRetryable(context.Context, string, string, string, string, string) (RetryCASResult, error)
+	CompleteInProgressCAS(context.Context, string, string, string, string, string, int, []byte) error
 	LoadStoredReplay(context.Context, string, string, string, string) (Record, error)
 }
 
@@ -265,6 +294,9 @@ func (s *MemoryStore) Begin(_ context.Context, record Record) (BeginResult, erro
 	if !validIdentity(record.TenantID, record.Scope, record.Key) {
 		return BeginResult{}, ErrTenantIdentityInvalid
 	}
+	if !validRequestHash(record.RequestHash) {
+		return BeginResult{}, ErrWrongRequestHash
+	}
 	if s.records == nil {
 		s.records = map[string]Record{}
 	}
@@ -275,6 +307,13 @@ func (s *MemoryStore) Begin(_ context.Context, record Record) (BeginResult, erro
 		ok = false
 	}
 	if !ok {
+		if !validAttemptID(record.RequestID) {
+			var err error
+			record.RequestID, err = newAttemptID()
+			if err != nil {
+				return BeginResult{}, err
+			}
+		}
 		record.State = StateInProgress
 		s.records[id] = record
 		return BeginResult{Outcome: BeginStarted, Record: record}, nil
@@ -298,7 +337,7 @@ func (s *MemoryStore) currentTime() time.Time {
 	return s.now().UTC()
 }
 
-func (s *MemoryStore) Complete(_ context.Context, tenantID string, scope string, key string, status int, body []byte) error {
+func (s *MemoryStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !validIdentity(tenantID, scope, key) {
@@ -309,36 +348,56 @@ func (s *MemoryStore) Complete(_ context.Context, tenantID string, scope string,
 	if !ok {
 		return ErrRecordNotFound
 	}
-	return s.completeInProgressCASLocked(id, record.RequestHash, status, body)
+	attemptID, ok := idempotencyAttemptFromContext(ctx)
+	if !ok {
+		return ErrStaleAttempt
+	}
+	return s.completeInProgressCASLocked(id, record.RequestHash, attemptID, status, body)
 }
 
 func (s *MemoryStore) CompleteInProgress(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !validIdentity(tenantID, scope, key) {
+		return ErrTenantIdentityInvalid
+	}
 	id := recordID(tenantID, scope, key)
 	record, ok := s.records[id]
 	if !ok {
 		return ErrRecordNotFound
 	}
-	return s.completeInProgressCASLocked(id, record.RequestHash, status, body)
+	attemptID, ok := idempotencyAttemptFromContext(ctx)
+	if !ok {
+		return ErrStaleAttempt
+	}
+	return s.completeInProgressCASLocked(id, record.RequestHash, attemptID, status, body)
 }
 
-func (s *MemoryStore) CompleteInProgressCAS(_ context.Context, tenantID string, scope string, key string, requestHash string, status int, body []byte) error {
+func (s *MemoryStore) CompleteInProgressCAS(_ context.Context, tenantID string, scope string, key string, requestHash string, expectedAttemptID string, status int, body []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !validIdentity(tenantID, scope, key) {
 		return ErrTenantIdentityInvalid
 	}
-	return s.completeInProgressCASLocked(recordID(tenantID, scope, key), requestHash, status, body)
+	if !validRequestHash(requestHash) {
+		return ErrWrongRequestHash
+	}
+	if !validAttemptID(expectedAttemptID) {
+		return ErrStaleAttempt
+	}
+	return s.completeInProgressCASLocked(recordID(tenantID, scope, key), requestHash, expectedAttemptID, status, body)
 }
 
-func (s *MemoryStore) completeInProgressCASLocked(id string, requestHash string, status int, body []byte) error {
+func (s *MemoryStore) completeInProgressCASLocked(id string, requestHash string, expectedAttemptID string, status int, body []byte) error {
 	record, ok := s.records[id]
 	if !ok {
 		return ErrRecordNotFound
 	}
 	if record.RequestHash != requestHash {
 		return ErrWrongRequestHash
+	}
+	if record.RequestID != expectedAttemptID {
+		return ErrStaleAttempt
 	}
 	if record.State != StateInProgress {
 		return ErrTerminalStateProtected
@@ -360,7 +419,13 @@ func (s *MemoryStore) MarkFailedRetryable(_ context.Context, tenantID string, sc
 	if !validIdentity(tenantID, scope, key) {
 		return RetryCASResult{}, ErrTenantIdentityInvalid
 	}
-	if !validProofReference(failure.ProofReference) {
+	if !validRequestHash(failure.RequestHash) {
+		return RetryCASResult{}, ErrWrongRequestHash
+	}
+	if !validAttemptID(failure.ExpectedAttemptID) {
+		return RetryCASResult{}, ErrStaleAttempt
+	}
+	if !validProofReference(failure.ProofReference, tenantID, scope, key, failure.RequestHash, failure.SafeResponse) {
 		return RetryCASResult{}, ErrProofReferenceInvalid
 	}
 	if !validReplayResponse(failure.SafeStatus, failure.SafeResponse) {
@@ -374,6 +439,9 @@ func (s *MemoryStore) MarkFailedRetryable(_ context.Context, tenantID string, sc
 	if record.RequestHash != failure.RequestHash {
 		return RetryCASResult{Record: cloneRecord(record)}, ErrWrongRequestHash
 	}
+	if record.RequestID != failure.ExpectedAttemptID {
+		return RetryCASResult{Record: cloneRecord(record)}, ErrStaleAttempt
+	}
 	if record.State != StateInProgress {
 		return RetryCASResult{Record: cloneRecord(record)}, ErrTerminalStateProtected
 	}
@@ -385,11 +453,17 @@ func (s *MemoryStore) MarkFailedRetryable(_ context.Context, tenantID string, sc
 	return RetryCASResult{Won: true, Record: cloneRecord(record)}, nil
 }
 
-func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
+func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string, scope string, key string, requestHash string, nextAttemptID string) (RetryCASResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !validIdentity(tenantID, scope, key) {
 		return RetryCASResult{}, ErrTenantIdentityInvalid
+	}
+	if !validRequestHash(requestHash) {
+		return RetryCASResult{}, ErrWrongRequestHash
+	}
+	if !validAttemptID(nextAttemptID) {
+		return RetryCASResult{}, ErrStaleAttempt
 	}
 	id := recordID(tenantID, scope, key)
 	record, ok := s.records[id]
@@ -401,7 +475,11 @@ func (s *MemoryStore) RestartFailedRetryable(_ context.Context, tenantID string,
 	}
 	switch record.State {
 	case StateFailedRetry:
+		if record.RequestID == nextAttemptID {
+			return RetryCASResult{Record: cloneRecord(record)}, ErrStaleAttempt
+		}
 		record.State = StateInProgress
+		record.RequestID = nextAttemptID
 		record.ResponseStatus = 0
 		record.ResponseBody = nil
 		record.ExecutionDigest = nil
@@ -472,34 +550,71 @@ func writeLengthDelimited(writer io.Writer, value []byte) {
 
 func validIdentity(values ...string) bool {
 	for _, value := range values {
-		if value == "" || value != strings.TrimSpace(value) {
+		if value == "" || value != strings.TrimSpace(value) || hasControl(value) {
 			return false
 		}
 	}
 	return true
 }
 
-func validProofReference(value string) bool {
-	if value == "" || len(value) > maxProofReferenceBytes || value != strings.TrimSpace(value) {
+func validProofReference(value string, tenantID string, scope string, key string, requestHash string, response []byte) bool {
+	if value == "" || len(value) > maxProofReferenceBytes || value != strings.TrimSpace(value) || hasControl(value) {
 		return false
 	}
-	for _, char := range value {
-		if char < 0x20 || char == 0x7f {
+	for _, sensitive := range []string{tenantID, scope, key, requestHash, string(response)} {
+		if sensitive != "" && strings.Contains(value, sensitive) {
 			return false
 		}
 	}
 	return true
+}
+
+func validRequestHash(value string) bool {
+	return value != "" && value == strings.TrimSpace(value) && !hasControl(value)
+}
+
+func validAttemptID(value string) bool {
+	return value != "" && len(value) <= 256 && value == strings.TrimSpace(value) && !hasControl(value)
+}
+
+func hasControl(value string) bool {
+	for _, char := range value {
+		if char < 0x20 || char == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func validReplayResponse(status int, body []byte) bool {
 	if status < 100 || status > 599 {
 		return false
 	}
-	noBody := status >= 100 && status < 200 || status == 204 || status == 304
+	noBody := status >= 100 && status < 200 || status == 204 || status == 205 || status == 304
 	if noBody {
 		return len(body) == 0
 	}
 	return len(body) > 0
+}
+
+func newAttemptID() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	value[6] = value[6]&0x0f | 0x40
+	value[8] = value[8]&0x3f | 0x80
+	encoded := make([]byte, 36)
+	hex.Encode(encoded[0:8], value[0:4])
+	encoded[8] = '-'
+	hex.Encode(encoded[9:13], value[4:6])
+	encoded[13] = '-'
+	hex.Encode(encoded[14:18], value[6:8])
+	encoded[18] = '-'
+	hex.Encode(encoded[19:23], value[8:10])
+	encoded[23] = '-'
+	hex.Encode(encoded[24:36], value[10:16])
+	return string(encoded), nil
 }
 
 func cloneRecord(record Record) Record {
