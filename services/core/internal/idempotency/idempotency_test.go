@@ -394,7 +394,7 @@ func TestMiddlewareFailsClosedWhenIdempotencyAuditWriterMissing(t *testing.T) {
 }
 
 func TestMiddlewareDoesNotExposeSuccessWhenDurableCompleteFails(t *testing.T) {
-	store := &completeFailingStore{Store: NewMemoryStore(), err: errors.New("durable complete failed")}
+	store := &completeFailingStore{RetryStore: NewMemoryStore(), err: errors.New("durable complete failed")}
 	var sideEffects atomic.Int32
 	handler := Middleware(MiddlewareConfig{
 		Store:       store,
@@ -454,7 +454,7 @@ func TestMiddlewareCarriesStartedStoredResponseIdentityIntoHandlerContext(t *tes
 }
 
 func TestMiddlewarePreservesDomainCommittedStoredResponseWithoutOuterOverwrite(t *testing.T) {
-	store := &countingCompleteStore{Store: NewMemoryStore()}
+	store := &countingCompleteStore{RetryStore: NewMemoryStore()}
 	wantBody := []byte(`{"data":{"state":"cancelled"},"meta":{"served_at":"fixed"}}` + "\n")
 	handler := Middleware(MiddlewareConfig{
 		Store: store, Scope: "upload.cancel.v1", OperationID: "cancelUpload",
@@ -607,20 +607,340 @@ func TestMiddlewareOuterCompletionCannotOverwriteAlreadyCompletedRecord(t *testi
 }
 
 type countingCompleteStore struct {
-	Store
+	RetryStore
 	completeCalls atomic.Int32
 }
 
 func (store *countingCompleteStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
 	store.completeCalls.Add(1)
-	return store.Store.Complete(ctx, tenantID, scope, key, status, body)
+	return store.RetryStore.Complete(ctx, tenantID, scope, key, status, body)
 }
 
 type completeFailingStore struct {
-	Store
+	RetryStore
 	err error
 }
 
 func (s *completeFailingStore) Complete(context.Context, string, string, string, int, []byte) error {
 	return s.err
+}
+
+func (s *completeFailingStore) CompleteInProgressCAS(context.Context, string, string, string, string, int, []byte) error {
+	return s.err
+}
+
+func TestReplayDigestVersionedDomainSeparatedLengthDelimited(t *testing.T) {
+	left, err := replayDigest("ab", "c", "key", "hash", 200, []byte(`{"ok":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := replayDigest("a", "bc", "key", "hash", 200, []byte(`{"ok":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left == right {
+		t.Fatal("length-delimited tenant and scope values must not collide")
+	}
+}
+
+func TestReplayDigestUsesExactReplayBytes(t *testing.T) {
+	left, err := replayDigest("tenant-a", "scope-a", "key-a", "hash-a", 200, []byte(`{"a":1,"b":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := replayDigest("tenant-a", "scope-a", "key-a", "hash-a", 200, []byte(`{"b":2,"a":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left == right {
+		t.Fatal("digest must bind exact replay bytes")
+	}
+}
+
+func TestMemoryStoreMarkFailedRetryableRequiresSameHashAndDurablePrecondition(t *testing.T) {
+	store, record := startedMemoryRecord(t, "tenant-a", "retry-key")
+	if _, err := store.MarkFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: "wrong", SafeStatus: http.StatusServiceUnavailable, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	}); !errors.Is(err, ErrWrongRequestHash) {
+		t.Fatalf("wrong hash error = %v", err)
+	}
+	if _, err := store.MarkFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: http.StatusServiceUnavailable, SafeResponse: []byte(`{"retry":true}`),
+	}); !errors.Is(err, ErrProofReferenceInvalid) {
+		t.Fatalf("missing proof error = %v", err)
+	}
+	result, err := store.MarkFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: http.StatusServiceUnavailable, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	})
+	if err != nil || !result.Won || result.Record.State != StateFailedRetry {
+		t.Fatalf("mark retryable = %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreMarkFailedRetryableRollbackLeavesInProgress(t *testing.T) {
+	store, record := startedMemoryRecord(t, "tenant-a", "rollback-key")
+	_, _ = store.MarkFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: 204, SafeResponse: []byte(`not-empty`), ProofReference: "reconciled:no-side-effect",
+	})
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginInProgress {
+		t.Fatalf("invalid failure mutated state: %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreRestartFailedRetryableSingleWinner(t *testing.T) {
+	store, record := retryableMemoryRecord(t, "tenant-a", "restart-key")
+	first, err := store.RestartFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || !first.Won || first.Record.State != StateInProgress || first.Record.ResponseStatus != 0 || len(first.Record.ResponseBody) != 0 {
+		t.Fatalf("first restart = %#v err=%v", first, err)
+	}
+	second, err := store.RestartFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || second.Won || second.Record.State != StateInProgress {
+		t.Fatalf("second restart = %#v err=%v", second, err)
+	}
+}
+
+func TestMemoryStoreRestartDoesNotTouchCompletedOrFailedTerminal(t *testing.T) {
+	for _, state := range []string{StateCompleted, StateFailedTerminal} {
+		store := NewMemoryStore()
+		record := Record{TenantID: "tenant-a", Scope: "scope-a", Key: "terminal-" + state, RequestHash: "hash-a", State: state, ResponseStatus: 409, ResponseBody: []byte(`{"safe":true}`)}
+		store.records[recordID(record.TenantID, record.Scope, record.Key)] = record
+		if _, err := store.RestartFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash); !errors.Is(err, ErrRestartNotAllowed) {
+			t.Fatalf("%s restart error = %v", state, err)
+		}
+		if got := store.records[recordID(record.TenantID, record.Scope, record.Key)]; got.State != state || string(got.ResponseBody) != `{"safe":true}` {
+			t.Fatalf("%s changed: %#v", state, got)
+		}
+	}
+}
+
+func TestMemoryStoreCompletionCASRejectsStaleHash(t *testing.T) {
+	store, record := startedMemoryRecord(t, "tenant-a", "complete-cas-key")
+	if err := store.CompleteInProgressCAS(context.Background(), record.TenantID, record.Scope, record.Key, "stale", 200, []byte(`{"ok":true}`)); !errors.Is(err, ErrWrongRequestHash) {
+		t.Fatalf("stale completion error = %v", err)
+	}
+	result, _ := store.Begin(context.Background(), record)
+	if result.Outcome != BeginInProgress {
+		t.Fatalf("stale completion changed state: %#v", result)
+	}
+}
+
+func TestMemoryStoreTerminalReplayPreservesExactStatusAndBytes(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "tenant-a", Scope: "scope-a", Key: "terminal-replay", RequestHash: "hash-a", State: StateFailedTerminal, ResponseStatus: 422, ResponseBody: []byte("{\"safe\":true}\n")}
+	store.records[recordID(record.TenantID, record.Scope, record.Key)] = record
+	replay, err := store.LoadStoredReplay(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || replay.ResponseStatus != 422 || !bytes.Equal(replay.ResponseBody, record.ResponseBody) || len(replay.ExecutionDigest) != 32 {
+		t.Fatalf("terminal replay = %#v err=%v", replay, err)
+	}
+}
+
+func TestMemoryStoreBeginReturnsTerminalReplayOutcome(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "tenant-a", Scope: "scope-a", Key: "terminal-begin", RequestHash: "hash-a", State: StateFailedTerminal, ResponseStatus: 409, ResponseBody: []byte(`{"safe":true}`)}
+	store.records[recordID(record.TenantID, record.Scope, record.Key)] = record
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginTerminalReplay {
+		t.Fatalf("terminal begin = %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal(t *testing.T) {
+	store, record := startedMemoryRecord(t, "tenant-a", "legacy-complete")
+	if err := store.Complete(context.Background(), record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Complete(context.Background(), record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+		t.Fatalf("terminal overwrite error = %v", err)
+	}
+	replay, err := store.LoadStoredReplay(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || replay.ResponseStatus != 200 || string(replay.ResponseBody) != `{"ok":true}` {
+		t.Fatalf("legacy replay = %#v err=%v", replay, err)
+	}
+}
+
+func TestMemoryStoreRecoveryFailsClosedOnMalformedStoredReplay(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "tenant-a", Scope: "scope-a", Key: "malformed", RequestHash: "hash-a", State: StateCompleted, ResponseStatus: 204, ResponseBody: []byte(`unexpected`)}
+	store.records[recordID(record.TenantID, record.Scope, record.Key)] = record
+	if _, err := store.LoadStoredReplay(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash); !errors.Is(err, ErrDurableReplayUnverified) {
+		t.Fatalf("malformed replay error = %v", err)
+	}
+}
+
+func TestMemoryStoreTwoTenantsSameScopeKeyAreIsolated(t *testing.T) {
+	storeA, recordA := startedMemoryRecord(t, "tenant-a", "shared-key")
+	recordB := recordA
+	recordB.TenantID = "tenant-b"
+	result, err := storeA.Begin(context.Background(), recordB)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("tenant B begin = %#v err=%v", result, err)
+	}
+}
+
+func TestMemoryStoreRejectsInvalidTenantIdentity(t *testing.T) {
+	store := NewMemoryStore()
+	if _, err := store.Begin(context.Background(), Record{TenantID: " tenant-a", Scope: "scope-a", Key: "key-a", RequestHash: "hash-a"}); !errors.Is(err, ErrTenantIdentityInvalid) {
+		t.Fatalf("invalid tenant error = %v", err)
+	}
+}
+
+func TestMemoryStoreConcurrentRestartSingleWinner(t *testing.T) {
+	store, record := retryableMemoryRecord(t, "tenant-a", "concurrent-restart")
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := store.RestartFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, record.RequestHash)
+			if err != nil {
+				t.Errorf("restart: %v", err)
+				return
+			}
+			if result.Won {
+				winners.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if winners.Load() != 1 {
+		t.Fatalf("restart winners = %d", winners.Load())
+	}
+}
+
+func TestMiddlewareNeverAutomaticallyRestartsFailedRetryable(t *testing.T) {
+	store, record := retryableMemoryRecord(t, "tenant-a", "middleware-no-restart")
+	var calls atomic.Int32
+	handler := retryMiddleware(store, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	rec := serveRetryRequest(handler, record.Key)
+	if rec.Code != http.StatusConflict || calls.Load() != 0 {
+		t.Fatalf("response/calls = %d/%d", rec.Code, calls.Load())
+	}
+}
+
+func TestMiddlewarePreparedCompletionNeverFlushesSuccess(t *testing.T) {
+	store := NewMemoryStore()
+	handler := retryMiddleware(store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, _ := StoredResponseCompletionFromContext(r.Context(), 200, []byte(`{"secret":true}`))
+		if err := PrepareStoredResponseCompletion(r.Context(), completion); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(200)
+		_, _ = w.Write(completion.ResponseBody)
+	}))
+	rec := serveRetryRequest(handler, "prepared-only")
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("prepared response escaped: %d/%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMiddlewareCommittedCompletionRequiresDurableExactReplay(t *testing.T) {
+	store := NewMemoryStore()
+	handler := retryMiddleware(store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, _ := StoredResponseCompletionFromContext(r.Context(), 200, []byte(`{"stored":true}`))
+		if err := store.CompleteInProgressCAS(r.Context(), completion.TenantID, completion.Scope, completion.Key, completion.RequestHash, completion.ResponseStatus, completion.ResponseBody); err != nil {
+			t.Fatal(err)
+		}
+		if err := PrepareStoredResponseCompletion(r.Context(), completion); err != nil {
+			t.Fatal(err)
+		}
+		if err := CommitStoredResponseCompletion(r.Context()); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"different":true}`))
+	}))
+	rec := serveRetryRequest(handler, "committed-exact")
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), "different") {
+		t.Fatalf("mismatch escaped: %d/%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMiddlewareReplaysFailedTerminalSafeResponseWithoutNext(t *testing.T) {
+	store := NewMemoryStore()
+	record := Record{TenantID: "tenant-a", Scope: "scope-a", Key: "terminal-http", RequestHash: retryRequestHash(t), State: StateFailedTerminal, ResponseStatus: 422, ResponseBody: []byte(`{"safe":true}`)}
+	store.records[recordID(record.TenantID, record.Scope, record.Key)] = record
+	var calls atomic.Int32
+	handler := retryMiddleware(store, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	rec := serveRetryRequest(handler, record.Key)
+	if rec.Code != 422 || rec.Body.String() != `{"safe":true}` || calls.Load() != 0 {
+		t.Fatalf("terminal response/calls = %d/%q/%d", rec.Code, rec.Body.String(), calls.Load())
+	}
+}
+
+func TestMiddlewareAmbiguousCommitFailsClosed(t *testing.T) {
+	store := &ambiguousReplayStore{RetryStore: NewMemoryStore()}
+	handler := retryMiddleware(store, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		completion, _ := StoredResponseCompletionFromContext(r.Context(), 200, []byte(`{"ok":true}`))
+		_ = store.RetryStore.CompleteInProgressCAS(r.Context(), completion.TenantID, completion.Scope, completion.Key, completion.RequestHash, completion.ResponseStatus, completion.ResponseBody)
+		_ = PrepareStoredResponseCompletion(r.Context(), completion)
+		_ = CommitStoredResponseCompletion(r.Context())
+		w.WriteHeader(200)
+		_, _ = w.Write(completion.ResponseBody)
+	}))
+	rec := serveRetryRequest(handler, "ambiguous-commit")
+	if rec.Code != 500 || strings.Contains(rec.Body.String(), `"ok":true`) {
+		t.Fatalf("ambiguous response escaped: %d/%q", rec.Code, rec.Body.String())
+	}
+}
+
+type ambiguousReplayStore struct {
+	RetryStore
+}
+
+func (*ambiguousReplayStore) LoadStoredReplay(context.Context, string, string, string, string) (Record, error) {
+	return Record{}, ErrDurableReplayUnverified
+}
+
+func startedMemoryRecord(t *testing.T, tenant, key string) (*MemoryStore, Record) {
+	t.Helper()
+	store := NewMemoryStore()
+	record := Record{TenantID: tenant, Scope: "scope-a", Key: key, RequestHash: "hash-a", ExpiresAt: time.Now().Add(time.Hour)}
+	result, err := store.Begin(context.Background(), record)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("begin = %#v err=%v", result, err)
+	}
+	return store, record
+}
+
+func retryableMemoryRecord(t *testing.T, tenant, key string) (*MemoryStore, Record) {
+	t.Helper()
+	store, record := startedMemoryRecord(t, tenant, key)
+	result, err := store.MarkFailedRetryable(context.Background(), record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	})
+	if err != nil || !result.Won {
+		t.Fatalf("mark retryable = %#v err=%v", result, err)
+	}
+	return store, record
+}
+
+func retryMiddleware(store Store, next http.Handler) http.Handler {
+	return Middleware(MiddlewareConfig{
+		Store: store, Scope: "scope-a", OperationID: "retryOperation",
+		TenantID: "tenant-a", ActorID: "actor-a", ActorType: "tenant_member",
+		TTL: time.Hour, AuditWriter: &audit.MemoryWriter{},
+	}, next)
+}
+
+func serveRetryRequest(handler http.Handler, key string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/v1/retry", nil)
+	req.Header.Set(Header, key)
+	req.Header.Set(api.RequestIDHeader, "33333333-3333-4333-8333-333333333399")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func retryRequestHash(t *testing.T) string {
+	t.Helper()
+	hash, err := CanonicalRequestHash(HashInput{
+		Method: "POST", Path: "/v1/retry", ActorID: "actor-a", ActorType: "tenant_member",
+		TenantID: "tenant-a", OperationID: "retryOperation", Scope: "scope-a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
 }

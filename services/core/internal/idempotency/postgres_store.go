@@ -1,6 +1,7 @@
 package idempotency
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -115,6 +116,9 @@ func (s *PostgresStore) beginTxAt(ctx context.Context, tx db.Tx, record Record, 
 	if existing.State == StateCompleted {
 		return BeginResult{Outcome: BeginReplay, Record: existing}, nil
 	}
+	if existing.State == StateFailedTerminal {
+		return BeginResult{Outcome: BeginTerminalReplay, Record: existing}, nil
+	}
 	_ = observability.RecordStorefrontGauge("storefront_api_idempotency_in_progress_age_seconds", map[string]string{
 		"scope": record.Scope,
 	}, existingAgeSeconds)
@@ -124,6 +128,9 @@ func (s *PostgresStore) beginTxAt(ctx context.Context, tx db.Tx, record Record, 
 func (s *PostgresStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
 	if s == nil || s.DB == nil {
 		return ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return ErrTenantIdentityInvalid
 	}
 	return db.WithTenant(ctx, s.DB, db.TenantContext{
 		TenantID:  tenantID,
@@ -138,92 +145,287 @@ func (s *PostgresStore) CompleteTx(ctx context.Context, tx db.Tx, tenantID strin
 	if s == nil || tx == nil {
 		return ErrStoreUnavailable
 	}
-	bodyJSON := strings.TrimSpace(string(body))
-	if bodyJSON == "" {
-		bodyJSON = "null"
-	}
-
-	updated, err := tx.Exec(ctx, `
-			UPDATE idempotency_record
-			SET state = 'completed',
-			    response_status = $4,
-			    response_body = $5::jsonb,
-			    response_body_bytes = $6::bytea,
-			    updated_at = now()
-			WHERE tenant_id = $1 AND scope = $2 AND key = $3
-		`, tenantID, scope, key, status, bodyJSON, body)
+	record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
 	if err != nil {
 		return err
 	}
-	if updated.RowsAffected() == 0 {
-		return ErrRecordNotFound
-	}
-	return nil
+	return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, record.RequestHash, status, body)
 }
 
 func (s *PostgresStore) CompleteInProgress(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
 	if s == nil || s.DB == nil {
 		return ErrStoreUnavailable
 	}
-	bodyJSON := strings.TrimSpace(string(body))
-	if bodyJSON == "" {
-		bodyJSON = "null"
+	if !validIdentity(tenantID, scope, key) {
+		return ErrTenantIdentityInvalid
 	}
 	return db.WithTenant(ctx, s.DB, db.TenantContext{
 		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-complete",
 	}, func(ctx context.Context, tx db.Tx) error {
-		updated, err := tx.Exec(ctx, `
-			UPDATE idempotency_record
-			SET state = 'completed', response_status = $4, response_body = $5::jsonb,
-			    response_body_bytes = $6::bytea, updated_at = now()
-			WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND state = 'in_progress'
-		`, tenantID, scope, key, status, bodyJSON, body)
+		record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
 		if err != nil {
 			return err
 		}
-		if updated.RowsAffected() == 0 {
-			return ErrRecordNotFound
-		}
-		return nil
+		return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, record.RequestHash, status, body)
 	})
 }
 
-func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, completion StoredResponseCompletion) error {
-	if s == nil || tx == nil || !validStoredResponseCompletion(completion) {
+func (s *PostgresStore) CompleteInProgressCAS(ctx context.Context, tenantID string, scope string, key string, requestHash string, status int, body []byte) error {
+	if s == nil || s.DB == nil {
 		return ErrStoreUnavailable
 	}
-	bodyJSON := strings.TrimSpace(string(completion.ResponseBody))
-	if bodyJSON == "" {
-		bodyJSON = "null"
+	if !validIdentity(tenantID, scope, key) {
+		return ErrTenantIdentityInvalid
 	}
+	return db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-complete",
+	}, func(ctx context.Context, tx db.Tx) error {
+		return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, requestHash, status, body)
+	})
+}
+
+func (s *PostgresStore) CompleteInProgressCASTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, requestHash string, status int, body []byte) error {
+	if s == nil || tx == nil {
+		return ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return ErrTenantIdentityInvalid
+	}
+	if !validReplayResponse(status, body) {
+		return ErrDurableReplayUnverified
+	}
+	bodyJSON := replayBodyJSON(body)
 	updated, err := tx.Exec(ctx, `
 		UPDATE idempotency_record
-		SET state = 'completed',
-		    response_status = $4,
-		    response_body = $5::jsonb,
-		    response_body_bytes = $6::bytea,
-		    updated_at = now()
+		SET state = 'completed', response_status = $5, response_body = $6::jsonb,
+		    response_body_bytes = $7::bytea, updated_at = now()
 		WHERE tenant_id = $1 AND scope = $2 AND key = $3
-		  AND state = 'in_progress'
-		  AND resource_type IS NULL
-		  AND resource_id IS NULL
-	`, completion.TenantID, completion.Scope, completion.Key, completion.ResponseStatus, bodyJSON, completion.ResponseBody)
+		  AND request_hash = $4 AND state = 'in_progress'
+	`, tenantID, scope, key, requestHash, status, bodyJSON, body)
 	if err != nil {
 		return err
 	}
-	if updated.RowsAffected() == 0 {
-		return ErrRecordNotFound
+	if updated.RowsAffected() == 1 {
+		return nil
 	}
-	return nil
+	record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, false)
+	if err != nil {
+		return err
+	}
+	if record.RequestHash != requestHash {
+		return ErrWrongRequestHash
+	}
+	return ErrTerminalStateProtected
+}
+
+func (s *PostgresStore) CompleteStoredResponseTx(ctx context.Context, tx db.Tx, completion StoredResponseCompletion) error {
+	if s == nil || tx == nil {
+		return ErrStoreUnavailable
+	}
+	if !validStoredResponseCompletion(completion) {
+		return ErrStoredResponseCompletionMismatch
+	}
+	record, err := s.loadRecordTx(ctx, tx, completion.TenantID, completion.Scope, completion.Key, true)
+	if err != nil {
+		return err
+	}
+	if completion.RequestHash == "" {
+		completion.RequestHash = record.RequestHash
+	} else if completion.RequestHash != record.RequestHash {
+		return ErrWrongRequestHash
+	}
+	digest, err := replayDigest(completion.TenantID, completion.Scope, completion.Key, completion.RequestHash, completion.ResponseStatus, completion.ResponseBody)
+	if err != nil || len(completion.ExecutionDigest) > 0 && !bytes.Equal(completion.ExecutionDigest, digest[:]) {
+		return ErrStoredResponseCompletionMismatch
+	}
+	return s.CompleteInProgressCASTx(ctx, tx, completion.TenantID, completion.Scope, completion.Key, completion.RequestHash, completion.ResponseStatus, completion.ResponseBody)
 }
 
 func validStoredResponseCompletion(completion StoredResponseCompletion) bool {
-	for _, value := range []string{completion.TenantID, completion.Scope, completion.Key} {
-		if value == "" || value != strings.TrimSpace(value) {
-			return false
-		}
+	return validIdentity(completion.TenantID, completion.Scope, completion.Key) &&
+		validReplayResponse(completion.ResponseStatus, completion.ResponseBody)
+}
+
+func (s *PostgresStore) MarkFailedRetryable(ctx context.Context, tenantID string, scope string, key string, failure RetryableFailure) (RetryCASResult, error) {
+	if s == nil || s.DB == nil {
+		return RetryCASResult{}, ErrStoreUnavailable
 	}
-	return completion.ResponseStatus >= 100 && completion.ResponseStatus <= 599 && len(completion.ResponseBody) > 0
+	if !validIdentity(tenantID, scope, key) {
+		return RetryCASResult{}, ErrTenantIdentityInvalid
+	}
+	var result RetryCASResult
+	err := db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-retry",
+	}, func(ctx context.Context, tx db.Tx) error {
+		var err error
+		result, err = s.MarkFailedRetryableTx(ctx, tx, tenantID, scope, key, failure)
+		return err
+	})
+	return result, err
+}
+
+func (s *PostgresStore) MarkFailedRetryableTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, failure RetryableFailure) (RetryCASResult, error) {
+	if s == nil || tx == nil {
+		return RetryCASResult{}, ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return RetryCASResult{}, ErrTenantIdentityInvalid
+	}
+	if !validProofReference(failure.ProofReference) {
+		return RetryCASResult{}, ErrProofReferenceInvalid
+	}
+	if !validReplayResponse(failure.SafeStatus, failure.SafeResponse) {
+		return RetryCASResult{}, ErrDurableReplayUnverified
+	}
+	updated, err := tx.Exec(ctx, `
+		UPDATE idempotency_record
+		SET state = 'failed_retryable', response_status = $5,
+		    response_body = $6::jsonb, response_body_bytes = $7::bytea, updated_at = now()
+		WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		  AND request_hash = $4 AND state = 'in_progress'
+	`, tenantID, scope, key, failure.RequestHash, failure.SafeStatus, replayBodyJSON(failure.SafeResponse), failure.SafeResponse)
+	if err != nil {
+		return RetryCASResult{}, err
+	}
+	record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
+	if err != nil {
+		return RetryCASResult{}, err
+	}
+	if record.RequestHash != failure.RequestHash {
+		return RetryCASResult{Record: record}, ErrWrongRequestHash
+	}
+	if updated.RowsAffected() == 1 {
+		return RetryCASResult{Won: true, Record: record}, nil
+	}
+	return RetryCASResult{Record: record}, ErrTerminalStateProtected
+}
+
+func (s *PostgresStore) RestartFailedRetryable(ctx context.Context, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
+	if s == nil || s.DB == nil {
+		return RetryCASResult{}, ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return RetryCASResult{}, ErrTenantIdentityInvalid
+	}
+	var result RetryCASResult
+	err := db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-restart",
+	}, func(ctx context.Context, tx db.Tx) error {
+		var err error
+		result, err = s.RestartFailedRetryableTx(ctx, tx, tenantID, scope, key, requestHash)
+		return err
+	})
+	return result, err
+}
+
+func (s *PostgresStore) RestartFailedRetryableTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, requestHash string) (RetryCASResult, error) {
+	if s == nil || tx == nil {
+		return RetryCASResult{}, ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return RetryCASResult{}, ErrTenantIdentityInvalid
+	}
+	updated, err := tx.Exec(ctx, `
+		UPDATE idempotency_record
+		SET state = 'in_progress', response_status = NULL, response_body = NULL,
+		    response_body_bytes = NULL, updated_at = now()
+		WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		  AND request_hash = $4 AND state = 'failed_retryable'
+	`, tenantID, scope, key, requestHash)
+	if err != nil {
+		return RetryCASResult{}, err
+	}
+	record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
+	if err != nil {
+		return RetryCASResult{}, err
+	}
+	if record.RequestHash != requestHash {
+		return RetryCASResult{Record: record}, ErrWrongRequestHash
+	}
+	if updated.RowsAffected() == 1 {
+		return RetryCASResult{Won: true, Record: record}, nil
+	}
+	if record.State == StateInProgress {
+		return RetryCASResult{Record: record}, nil
+	}
+	return RetryCASResult{Record: record}, ErrRestartNotAllowed
+}
+
+func (s *PostgresStore) LoadStoredReplay(ctx context.Context, tenantID string, scope string, key string, requestHash string) (Record, error) {
+	if s == nil || s.DB == nil {
+		return Record{}, ErrStoreUnavailable
+	}
+	if !validIdentity(tenantID, scope, key) {
+		return Record{}, ErrTenantIdentityInvalid
+	}
+	var record Record
+	err := db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-replay",
+	}, func(ctx context.Context, tx db.Tx) error {
+		var err error
+		record, err = s.LoadStoredReplayTx(ctx, tx, tenantID, scope, key, requestHash)
+		return err
+	})
+	return record, err
+}
+
+func (s *PostgresStore) LoadStoredReplayTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, requestHash string) (Record, error) {
+	if s == nil || tx == nil {
+		return Record{}, ErrStoreUnavailable
+	}
+	record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, false)
+	if err != nil {
+		return Record{}, err
+	}
+	if record.RequestHash != requestHash {
+		return Record{}, ErrWrongRequestHash
+	}
+	if record.State != StateCompleted && record.State != StateFailedTerminal ||
+		!validReplayResponse(record.ResponseStatus, record.ResponseBody) {
+		return Record{}, ErrDurableReplayUnverified
+	}
+	digest, err := replayDigest(tenantID, scope, key, requestHash, record.ResponseStatus, record.ResponseBody)
+	if err != nil {
+		return Record{}, ErrDurableReplayUnverified
+	}
+	record.ExecutionDigest = append([]byte(nil), digest[:]...)
+	return record, nil
+}
+
+func (s *PostgresStore) loadRecordTx(ctx context.Context, tx db.Tx, tenantID string, scope string, key string, lock bool) (Record, error) {
+	if !validIdentity(tenantID, scope, key) {
+		return Record{}, ErrTenantIdentityInvalid
+	}
+	lockClause := ""
+	if lock {
+		lockClause = " FOR UPDATE"
+	}
+	record := Record{TenantID: tenantID, Scope: scope, Key: key}
+	err := tx.QueryRow(ctx, `
+		SELECT request_hash, COALESCE(response_status, 0),
+		       COALESCE(response_body_bytes, convert_to(response_body::text, 'UTF8'), ''::bytea),
+		       state, COALESCE(resource_type, ''), COALESCE(resource_id, ''),
+		       actor_type, actor_id, request_id::text, expires_at
+		FROM idempotency_record
+		WHERE tenant_id = $1 AND scope = $2 AND key = $3`+lockClause,
+		tenantID, scope, key,
+	).Scan(
+		&record.RequestHash, &record.ResponseStatus, &record.ResponseBody,
+		&record.State, &record.ResourceType, &record.ResourceID,
+		&record.ActorType, &record.ActorID, &record.RequestID, &record.ExpiresAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Record{}, ErrRecordNotFound
+	}
+	return record, err
+}
+
+func replayBodyJSON(body []byte) string {
+	value := strings.TrimSpace(string(body))
+	if value == "" {
+		return "null"
+	}
+	return value
 }
 
 func (s *PostgresStore) CompleteResourceTx(ctx context.Context, tx db.Tx, completion ResourceCompletion) error {

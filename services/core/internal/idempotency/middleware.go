@@ -3,6 +3,8 @@ package idempotency
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,6 +52,11 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		if config.Store == nil {
+			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
+			return
+		}
+		retryStore, ok := config.Store.(RetryStore)
+		if !ok {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}
@@ -104,7 +111,12 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		switch result.Outcome {
-		case BeginReplay:
+		case BeginReplay, BeginTerminalReplay:
+			replay, err := retryStore.LoadStoredReplay(r.Context(), identity.TenantID, config.Scope, key, requestHash)
+			if err != nil {
+				writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
+				return
+			}
 			recordStorefrontIdempotencyReplay(config.Scope, "replayed")
 			if err := recordAudit(r.Context(), config, identity, key, r.Header.Get(api.RequestIDHeader), "idempotency.replay", "replay", "completed_response_replayed"); err != nil {
 				writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
@@ -112,9 +124,9 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			}
 			w.Header().Set("X-Zapna-Idempotency-Replayed", "true")
 			w.Header().Set("Idempotency-Replayed", "true")
-			applyReplayHeaders(w.Header(), config.ReplayHeaders, result.Record)
-			w.WriteHeader(result.Record.ResponseStatus)
-			_, _ = w.Write(result.Record.ResponseBody)
+			applyReplayHeaders(w.Header(), config.ReplayHeaders, replay)
+			w.WriteHeader(replay.ResponseStatus)
+			_, _ = w.Write(replay.ResponseBody)
 			return
 		case BeginInProgress:
 			recordStorefrontIdempotencyConflict(config.Scope, "in_progress")
@@ -135,10 +147,18 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			return
 		}
 		recorder := newResponseRecorder()
-		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key))
+		r = r.WithContext(ContextWithStoredResponseExecution(r.Context(), identity.TenantID, config.Scope, key, requestHash))
 		next.ServeHTTP(recorder, r)
 		if completion, ok := CommittedStoredResponseFromContext(r.Context()); ok {
-			if completion.ResponseStatus != recorder.status || !bytes.Equal(completion.ResponseBody, recorder.body.Bytes()) {
+			replay, err := retryStore.LoadStoredReplay(r.Context(), identity.TenantID, config.Scope, key, requestHash)
+			if err != nil ||
+				completion.ResponseStatus != recorder.status ||
+				!bytes.Equal(completion.ResponseBody, recorder.body.Bytes()) ||
+				replay.ResponseStatus != completion.ResponseStatus ||
+				!bytes.Equal(replay.ResponseBody, completion.ResponseBody) ||
+				len(completion.ExecutionDigest) != sha256.Size ||
+				len(replay.ExecutionDigest) != sha256.Size ||
+				!hmac.Equal(replay.ExecutionDigest, completion.ExecutionDigest) {
 				writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 				return
 			}
@@ -149,7 +169,7 @@ func Middleware(config MiddlewareConfig, next http.Handler) http.Handler {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}
-		if err := completeInProgress(r.Context(), config.Store, identity.TenantID, config.Scope, key, recorder.status, recorder.body.Bytes()); err != nil {
+		if err := retryStore.CompleteInProgressCAS(r.Context(), identity.TenantID, config.Scope, key, requestHash, recorder.status, recorder.body.Bytes()); err != nil {
 			writeProblem(w, api.NewProblem("system.internal", r.Header.Get(api.RequestIDHeader), nil, nil))
 			return
 		}
@@ -167,13 +187,6 @@ func applyReplayHeaders(destination http.Header, resolve func(Record) http.Heade
 			destination.Add(key, value)
 		}
 	}
-}
-
-func completeInProgress(ctx context.Context, store Store, tenantID string, scope string, key string, status int, body []byte) error {
-	if completer, ok := store.(inProgressCompleter); ok {
-		return completer.CompleteInProgress(ctx, tenantID, scope, key, status, body)
-	}
-	return store.Complete(ctx, tenantID, scope, key, status, body)
 }
 
 func recordStorefrontIdempotencyReplay(scope string, outcome string) {

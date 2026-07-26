@@ -1,6 +1,7 @@
 package idempotency
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,6 +9,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,8 +97,8 @@ func TestPostgresIdempotencyStoreAndAuditIntegration(t *testing.T) {
 	if idempotencyRows != 1 || replayAudits != 1 || keyReuseAudits != 1 {
 		t.Fatalf("durable evidence rows idempotency=%d replay_audit=%d key_reuse_audit=%d, want 1/1/1", idempotencyRows, replayAudits, keyReuseAudits)
 	}
-	if err := store.CompleteInProgress(ctx, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrRecordNotFound) {
-		t.Fatalf("outer compare-and-set completion error = %v, want ErrRecordNotFound", err)
+	if err := store.CompleteInProgress(ctx, postgresTestTenantID, scope, key, 202, []byte(`{"overwritten":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+		t.Fatalf("outer compare-and-set completion error = %v, want ErrTerminalStateProtected", err)
 	}
 	if storedJSON != `{"created": true}` || string(storedBytes) != "7b2263726561746564223a747275657d" {
 		t.Fatalf("dual-written response json=%q bytes_hex=%q", storedJSON, storedBytes)
@@ -257,6 +260,230 @@ func TestPostgresResourceRefreshCompletionIsTransactionalAndCarriesNoStoredRespo
 	if responseStatus.Valid || responseBody != nil {
 		t.Fatalf("resource completion stored response payload: status=%#v body=%q", responseStatus, responseBody)
 	}
+}
+
+func TestPostgresStoreRLSRejectsCrossTenantRecord(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "rls-cross-tenant")
+	_, err := store.LoadStoredReplay(ctx, "22222222-2222-4222-8222-222222222222", record.Scope, record.Key, record.RequestHash)
+	if !errors.Is(err, ErrRecordNotFound) {
+		t.Fatalf("cross-tenant load error = %v", err)
+	}
+}
+
+func TestPostgresStoreRequiresTenantContext(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "requires-context")
+	var count int
+	err := store.DB.(*pgxpool.Pool).QueryRow(ctx, `
+		SELECT count(*) FROM idempotency_record WHERE scope = $1 AND key = $2
+	`, record.Scope, record.Key).Scan(&count)
+	if err == nil && count != 0 {
+		t.Fatalf("unscoped query exposed %d rows", count)
+	}
+}
+
+func TestPostgresStoreTwoTenantsSameScopeKeyAreIsolated(t *testing.T) {
+	ctx := context.Background()
+	store, recordA := startedPostgresRecord(t, ctx, "two-tenants")
+	recordB := recordA
+	recordB.TenantID = "22222222-2222-4222-8222-222222222222"
+	recordB.RequestID = "44444444-4444-4444-8444-444444444444"
+	result, err := store.Begin(ctx, recordB)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("tenant B begin = %#v err=%v", result, err)
+	}
+}
+
+func TestPostgresStoreMarkFailedRetryableCASAndRollback(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "mark-rollback")
+	sentinel := errors.New("rollback")
+	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		result, err := store.MarkFailedRetryableTx(ctx, tx, record.TenantID, record.Scope, record.Key, RetryableFailure{
+			RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+		})
+		if err != nil || !result.Won {
+			t.Fatalf("mark result = %#v err=%v", result, err)
+		}
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("rollback error = %v", err)
+	}
+	result, err := store.Begin(ctx, record)
+	if err != nil || result.Outcome != BeginInProgress {
+		t.Fatalf("rollback state = %#v err=%v", result, err)
+	}
+	marked, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	})
+	if err != nil || !marked.Won || marked.Record.State != StateFailedRetry {
+		t.Fatalf("durable mark = %#v err=%v", marked, err)
+	}
+}
+
+func TestPostgresStoreRestartFailedRetryableSingleWinner(t *testing.T) {
+	ctx := context.Background()
+	store, record := retryablePostgresRecord(t, ctx, "restart-concurrent")
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+			if err != nil {
+				t.Errorf("restart: %v", err)
+			} else if result.Won {
+				winners.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if winners.Load() != 1 {
+		t.Fatalf("restart winners = %d", winners.Load())
+	}
+}
+
+func TestPostgresStoreTerminalRowsAreProtectedAndReplayExactBytes(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "terminal-protected")
+	body := []byte("{\"safe\":true}\n")
+	if err := forcePostgresState(t, ctx, store, record, StateFailedTerminal, 422, body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RestartFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash); !errors.Is(err, ErrRestartNotAllowed) {
+		t.Fatalf("restart error = %v", err)
+	}
+	replay, err := store.LoadStoredReplay(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || replay.ResponseStatus != 422 || !bytes.Equal(replay.ResponseBody, body) {
+		t.Fatalf("terminal replay = %#v err=%v", replay, err)
+	}
+}
+
+func TestPostgresStoreBeginReturnsTerminalReplayOutcome(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "terminal-begin")
+	if err := forcePostgresState(t, ctx, store, record, StateFailedTerminal, 409, []byte(`{"safe":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.Begin(ctx, record)
+	if err != nil || result.Outcome != BeginTerminalReplay {
+		t.Fatalf("terminal begin = %#v err=%v", result, err)
+	}
+}
+
+func TestPostgresStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "legacy-complete")
+	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 200, []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Complete(ctx, record.TenantID, record.Scope, record.Key, 201, []byte(`{"overwrite":true}`)); !errors.Is(err, ErrTerminalStateProtected) {
+		t.Fatalf("terminal overwrite error = %v", err)
+	}
+}
+
+func TestPostgresStoreCompletionCASRejectsStaleHash(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "stale-complete")
+	if err := store.CompleteInProgressCAS(ctx, record.TenantID, record.Scope, record.Key, "stale", 200, []byte(`{"ok":true}`)); !errors.Is(err, ErrWrongRequestHash) {
+		t.Fatalf("stale completion error = %v", err)
+	}
+}
+
+func TestPostgresStorePreparedOnlyNeverPublishesSuccess(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "prepared-only")
+	execution := ContextWithStoredResponseExecution(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+	completion, _ := StoredResponseCompletionFromContext(execution, 200, []byte(`{"prepared":true}`))
+	if err := PrepareStoredResponseCompletion(execution, completion); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.Begin(ctx, record)
+	if err != nil || result.Outcome != BeginInProgress {
+		t.Fatalf("prepared state = %#v err=%v", result, err)
+	}
+}
+
+func TestPostgresStoreAmbiguousCommitFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "ambiguous")
+	sentinel := errors.New("ambiguous transaction result")
+	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		if err := store.CompleteInProgressCASTx(ctx, tx, record.TenantID, record.Scope, record.Key, record.RequestHash, 200, []byte(`{"ok":true}`)); err != nil {
+			return err
+		}
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("ambiguous error = %v", err)
+	}
+	result, err := store.Begin(ctx, record)
+	if err != nil || result.Outcome != BeginInProgress {
+		t.Fatalf("ambiguous rollback state = %#v err=%v", result, err)
+	}
+}
+
+func TestPostgresLegacyStoredResponseCompletionBindsDigestAndReplaysExactBytes(t *testing.T) {
+	ctx := context.Background()
+	store, record := startedPostgresRecord(t, ctx, "legacy-stored-response")
+	body := []byte("{\"ok\":true}\n")
+	err := db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		return store.CompleteStoredResponseTx(ctx, tx, StoredResponseCompletion{
+			TenantID: record.TenantID, Scope: record.Scope, Key: record.Key,
+			ResponseStatus: 200, ResponseBody: body,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := store.LoadStoredReplay(ctx, record.TenantID, record.Scope, record.Key, record.RequestHash)
+	if err != nil || !bytes.Equal(replay.ResponseBody, body) || len(replay.ExecutionDigest) != 32 {
+		t.Fatalf("legacy replay = %#v err=%v", replay, err)
+	}
+}
+
+func startedPostgresRecord(t *testing.T, ctx context.Context, suffix string) (*PostgresStore, Record) {
+	t.Helper()
+	store := NewPostgresStore(openIdempotencyDatabase(t, ctx))
+	now := time.Now().UTC()
+	record := Record{
+		TenantID: postgresTestTenantID, Scope: "test.idempotency.retry." + suffix + "." + now.Format("20060102T150405.000000000"),
+		Key: "idem-" + suffix, RequestHash: "sha256:" + suffix, ActorType: "tenant_member",
+		ActorID: postgresTestActorID, RequestID: "33333333-3333-4333-8333-333333333390", ExpiresAt: now.Add(time.Hour),
+	}
+	result, err := store.Begin(ctx, record)
+	if err != nil || result.Outcome != BeginStarted {
+		t.Fatalf("begin = %#v err=%v", result, err)
+	}
+	return store, record
+}
+
+func retryablePostgresRecord(t *testing.T, ctx context.Context, suffix string) (*PostgresStore, Record) {
+	t.Helper()
+	store, record := startedPostgresRecord(t, ctx, suffix)
+	result, err := store.MarkFailedRetryable(ctx, record.TenantID, record.Scope, record.Key, RetryableFailure{
+		RequestHash: record.RequestHash, SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+	})
+	if err != nil || !result.Won {
+		t.Fatalf("mark retryable = %#v err=%v", result, err)
+	}
+	return store, record
+}
+
+func forcePostgresState(t *testing.T, ctx context.Context, store *PostgresStore, record Record, state string, status int, body []byte) error {
+	t.Helper()
+	return db.WithTenant(ctx, store.DB, db.TenantContext{TenantID: record.TenantID, RequestID: record.RequestID, ActorID: record.ActorID}, func(ctx context.Context, tx db.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE idempotency_record
+			SET state = $4, response_status = $5, response_body = $6::jsonb,
+			    response_body_bytes = $7::bytea, updated_at = now()
+			WHERE tenant_id = $1 AND scope = $2 AND key = $3
+		`, record.TenantID, record.Scope, record.Key, state, status, replayBodyJSON(body), body)
+		return err
+	})
 }
 
 type handlerWriter func(status *int, body *[]byte)
