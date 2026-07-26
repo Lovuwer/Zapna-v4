@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestOpenMigratedAllocatesDedicatedPublicDatabase(t *testing.T) {
@@ -46,10 +49,94 @@ func TestOpenMigratedAllocatesDedicatedPublicDatabase(t *testing.T) {
 	if !regexp.MustCompile(`^zapna_it_[a-f0-9]{32}$`).MatchString(databaseName) || sessionUser != currentUser || superuser || bypassRLS || databaseOwner != "zapna_core_owner" || schemaOwner != "zapna_core_owner" {
 		t.Fatalf("allocated database authority contract drifted")
 	}
+	var migrationHead int64
+	if err := pool.QueryRow(ctx, `
+		SELECT max(version_id)
+		FROM goose_db_version
+		WHERE is_applied
+	`).Scan(&migrationHead); err != nil {
+		t.Fatal(err)
+	}
+	if migrationHead != baselineVersion {
+		t.Fatalf("OpenMigrated head = %d, want accepted baseline %d", migrationHead, baselineVersion)
+	}
 	if err := cleanup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	cleaned = true
+}
+
+func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := OpenMigratedHead(ctx, migrationDirectory, "head-allocator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleaned := false
+	t.Cleanup(func() {
+		if !cleaned {
+			_ = cleanup(context.Background())
+		}
+	})
+
+	var databaseName, applicationRole string
+	var migrationHead int64
+	if err := pool.QueryRow(ctx, `
+		SELECT pg_catalog.current_database(), current_user,
+			(SELECT max(version_id) FROM goose_db_version WHERE is_applied)
+	`).Scan(&databaseName, &applicationRole, &migrationHead); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^zapna_it_[a-f0-9]{32}$`).MatchString(databaseName) ||
+		!regexp.MustCompile(`^zapna_it_app_[a-f0-9]{24}$`).MatchString(applicationRole) {
+		t.Fatalf("head fixture database=%q application role=%q", databaseName, applicationRole)
+	}
+	if migrationHead != 202607230039 {
+		t.Fatalf("OpenMigratedHead head = %d, want 202607230039", migrationHead)
+	}
+
+	if err := cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cleaned = true
+
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- assertion failures remain authoritative
+	var databaseExists, applicationRoleExists, postgresDatabaseExists, runtimeRoleExists bool
+	if err := admin.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = $1),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $2),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = 'postgres'),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_runtime')
+	`, databaseName, applicationRole).Scan(
+		&databaseExists,
+		&applicationRoleExists,
+		&postgresDatabaseExists,
+		&runtimeRoleExists,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if databaseExists || applicationRoleExists || !postgresDatabaseExists || !runtimeRoleExists {
+		t.Fatalf(
+			"cleanup database=%t role=%t postgres=%t runtime=%t",
+			databaseExists,
+			applicationRoleExists,
+			postgresDatabaseExists,
+			runtimeRoleExists,
+		)
+	}
 }
 
 func TestOpenMigratedRequiresDedicatedAuthorityCluster(t *testing.T) {
@@ -60,9 +147,30 @@ func TestOpenMigratedRequiresDedicatedAuthorityCluster(t *testing.T) {
 			_ = os.Setenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL", previous)
 		}
 	})
-	pool, cleanup, err := OpenMigrated(context.Background(), "postgres://shared/must-not-be-used", "../../migrations", "missing")
-	if err == nil || pool != nil || cleanup != nil {
-		t.Fatal("missing dedicated authority cluster was accepted")
+	tests := []struct {
+		name string
+		open func() (*pgxpool.Pool, func(context.Context) error, error)
+	}{
+		{
+			name: "accepted_baseline",
+			open: func() (*pgxpool.Pool, func(context.Context) error, error) {
+				return OpenMigrated(context.Background(), "postgres://shared/must-not-be-used", "../../migrations", "missing")
+			},
+		},
+		{
+			name: "repository_head",
+			open: func() (*pgxpool.Pool, func(context.Context) error, error) {
+				return OpenMigratedHead(context.Background(), "../../migrations", "missing")
+			},
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			pool, cleanup, err := testCase.open()
+			if err == nil || pool != nil || cleanup != nil {
+				t.Fatal("missing dedicated authority cluster was accepted")
+			}
+		})
 	}
 }
 

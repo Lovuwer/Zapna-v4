@@ -29,6 +29,13 @@ var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var ErrFixtureRollbackBoundary = errors.New("integrationdb: fixture is not at the exact rollback boundary")
 
+type migrationApplyMode uint8
+
+const (
+	applyAcceptedBaseline migrationApplyMode = iota
+	applyRepositoryHead
+)
+
 // DownOneAtExactHeadForFixture permits one test-only rollback only after
 // proving that the fixture is at the caller's exact, reviewed migration head.
 func DownOneAtExactHeadForFixture(ctx context.Context, database *sql.DB, migrationDir string, exactHead int64) error {
@@ -144,6 +151,16 @@ type V2033PrivilegeFixture struct {
 // accepted baseline as the legacy application owner, cuts over authority, and
 // returns only the NOBYPASS application/runtime pool.
 func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
+	return openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+}
+
+// OpenMigratedHead allocates the same isolated authority fixture as
+// OpenMigrated, then applies every migration through the repository head.
+func OpenMigratedHead(ctx context.Context, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
+	return openMigrated(ctx, migrationDir, schemaPrefix, applyRepositoryHead)
+}
+
+func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string, applyMode migrationApplyMode) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
 	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
 	if clusterURL == "" || strings.TrimSpace(migrationDir) == "" {
 		return nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory are required")
@@ -259,9 +276,18 @@ func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPref
 		return nil, nil, fmt.Errorf("integrationdb: cut over authority: %w", err)
 	}
 	migratorURL := connectionString(clusterConfig, databaseName, "zapna_core_migrator", migratorPassword)
-	if err := databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, baselineVersion); err != nil {
+	var migrateErr error
+	switch applyMode {
+	case applyAcceptedBaseline:
+		migrateErr = databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, baselineVersion)
+	case applyRepositoryHead:
+		migrateErr = databasemigrate.Up(ctx, migratorURL, migrationDir)
+	default:
+		migrateErr = errors.New("integrationdb: unknown migration apply mode")
+	}
+	if migrateErr != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, fmt.Errorf("integrationdb: validate owner-switching migration: %w", err)
+		return nil, nil, fmt.Errorf("integrationdb: validate owner-switching migration: %w", migrateErr)
 	}
 	poolConfig, err := pgxpool.ParseConfig(applicationURL)
 	if err != nil {
