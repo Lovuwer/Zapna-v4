@@ -162,7 +162,7 @@ CREATE POLICY fulfilment_window_event_tenant_isolation ON public.fulfilment_wind
 REVOKE UPDATE, DELETE ON public.fulfilment_window_event FROM PUBLIC;
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION prevent_fulfilment_window_template_mutation()
+CREATE OR REPLACE FUNCTION public.prevent_fulfilment_window_template_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -177,10 +177,10 @@ $$;
 DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON public.fulfilment_window_template;
 CREATE TRIGGER fulfilment_window_template_immutable
   BEFORE UPDATE OR DELETE ON public.fulfilment_window_template
-  FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_template_mutation();
+  FOR EACH ROW EXECUTE FUNCTION public.prevent_fulfilment_window_template_mutation();
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION prevent_fulfilment_window_booking_snapshot_mutation()
+CREATE OR REPLACE FUNCTION public.prevent_fulfilment_window_booking_snapshot_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -206,10 +206,10 @@ $$;
 DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON public.fulfilment_window_booking;
 CREATE TRIGGER fulfilment_window_booking_snapshot_immutable
   BEFORE UPDATE ON public.fulfilment_window_booking
-  FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_booking_snapshot_mutation();
+  FOR EACH ROW EXECUTE FUNCTION public.prevent_fulfilment_window_booking_snapshot_mutation();
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION prevent_fulfilment_window_event_mutation()
+CREATE OR REPLACE FUNCTION public.prevent_fulfilment_window_event_mutation()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
@@ -224,15 +224,15 @@ $$;
 DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON public.fulfilment_window_event;
 CREATE TRIGGER fulfilment_window_event_append_only
   BEFORE UPDATE OR DELETE ON public.fulfilment_window_event
-  FOR EACH ROW EXECUTE FUNCTION prevent_fulfilment_window_event_mutation();
+  FOR EACH ROW EXECUTE FUNCTION public.prevent_fulfilment_window_event_mutation();
 
 -- +goose Down
 DROP TRIGGER IF EXISTS fulfilment_window_event_append_only ON public.fulfilment_window_event;
-DROP FUNCTION IF EXISTS prevent_fulfilment_window_event_mutation();
+DROP FUNCTION IF EXISTS public.prevent_fulfilment_window_event_mutation();
 DROP TRIGGER IF EXISTS fulfilment_window_booking_snapshot_immutable ON public.fulfilment_window_booking;
-DROP FUNCTION IF EXISTS prevent_fulfilment_window_booking_snapshot_mutation();
+DROP FUNCTION IF EXISTS public.prevent_fulfilment_window_booking_snapshot_mutation();
 DROP TRIGGER IF EXISTS fulfilment_window_template_immutable ON public.fulfilment_window_template;
-DROP FUNCTION IF EXISTS prevent_fulfilment_window_template_mutation();
+DROP FUNCTION IF EXISTS public.prevent_fulfilment_window_template_mutation();
 DROP TABLE public.fulfilment_window_event;
 DROP TABLE public.fulfilment_window_booking;
 DROP TABLE public.fulfilment_window_slot;

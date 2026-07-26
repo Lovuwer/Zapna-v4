@@ -65,6 +65,18 @@ func TestV2071MigrationShape(t *testing.T) {
 			t.Errorf("migration contains unqualified relation reference %q", relation)
 		}
 	}
+	for _, function := range []string{
+		"prevent_fulfilment_window_template_mutation",
+		"prevent_fulfilment_window_booking_snapshot_mutation",
+		"prevent_fulfilment_window_event_mutation",
+	} {
+		unqualified := regexp.MustCompile(
+			`\b(?:FUNCTION|PROCEDURE)\s+(?:IF\s+EXISTS\s+)?` + function + `\b`,
+		)
+		if unqualified.MatchString(sql) {
+			t.Errorf("migration contains unqualified function reference %q", function)
+		}
+	}
 }
 
 func TestStoreValidationRejectsUntrustedScopeAndInvalidConfiguration(t *testing.T) {
