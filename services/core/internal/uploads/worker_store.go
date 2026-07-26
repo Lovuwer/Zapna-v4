@@ -90,7 +90,7 @@ func (store *PostgresUploadStore) OldestScanQueueAges(
 	platform WorkerPlatformContext,
 	now time.Time,
 ) (map[UploadKind]time.Duration, error) {
-	ages := map[UploadKind]time.Duration{KindStockSheet: 0, KindProductImage: 0}
+	ages := map[UploadKind]time.Duration{KindStockSheet: 0, KindFreshProduceSheet: 0, KindProductImage: 0}
 	if store == nil || store.beginner == nil || platform.RequestID == "" || platform.ActorID == "" || now.IsZero() {
 		return nil, ErrUploadConfiguration
 	}
@@ -110,7 +110,7 @@ func (store *PostgresUploadStore) OldestScanQueueAges(
 	}
 	for _, row := range rows {
 		kind := UploadKind(row.Kind)
-		if kind != KindStockSheet && kind != KindProductImage {
+		if !isSheetKind(kind) && kind != KindProductImage {
 			return nil, ErrUploadConfiguration
 		}
 		age := now.UTC().Sub(row.OldestFinalizedAt.UTC())

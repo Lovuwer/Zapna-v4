@@ -62,7 +62,7 @@ func DetectUploadContent(reader io.Reader, kind UploadKind) (DetectedUploadConte
 
 	contentType := ""
 	switch kind {
-	case KindStockSheet:
+	case KindStockSheet, KindFreshProduceSheet:
 		switch {
 		case looksLikeZIP(body):
 			if err := validateXLSXContainer(body); err == nil {

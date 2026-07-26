@@ -215,7 +215,7 @@ func (recorder *UploadObservability) RecordUploadGuardSnapshot(snapshot GuardSna
 }
 
 func (recorder *UploadObservability) RecordScanQueueOldestAge(kind UploadKind, age time.Duration) {
-	if recorder == nil || (kind != KindStockSheet && kind != KindProductImage) {
+	if recorder == nil || (!isSheetKind(kind) && kind != KindProductImage) {
 		return
 	}
 	if age < 0 {
@@ -227,7 +227,7 @@ func (recorder *UploadObservability) RecordScanQueueOldestAge(kind UploadKind, a
 }
 
 func (recorder *UploadObservability) RecordLeaseReclaim(kind UploadKind, succeeded bool) {
-	if recorder == nil || (kind != KindStockSheet && kind != KindProductImage) {
+	if recorder == nil || (!isSheetKind(kind) && kind != KindProductImage) {
 		return
 	}
 	result := "failure"
@@ -256,7 +256,7 @@ func (recorder *UploadObservability) recordScannerSignature(observedAt time.Time
 }
 
 func validUploadHTTPEvent(event UploadHTTPEvent) bool {
-	if event.Kind != KindStockSheet && event.Kind != KindProductImage {
+	if !isSheetKind(event.Kind) && event.Kind != KindProductImage {
 		return false
 	}
 	if event.RequestID == "" {

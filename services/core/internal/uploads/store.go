@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	uploadResourceType      = "upload_object"
-	stockSheetCreateScope   = "upload.create.stock_sheet.v1"
-	productImageCreateScope = "upload.create.product_image.v1"
-	uploadCreateAuditAction = "upload.create.accepted"
-	uploadCreateRetention   = 24 * time.Hour
+	uploadResourceType           = "upload_object"
+	stockSheetCreateScope        = "upload.create.stock_sheet.v1"
+	freshProduceSheetCreateScope = "upload.create.fresh_produce_sheet.v1"
+	productImageCreateScope      = "upload.create.product_image.v1"
+	uploadCreateAuditAction      = "upload.create.accepted"
+	uploadCreateRetention        = 24 * time.Hour
 )
 
 var (
@@ -320,6 +321,8 @@ func createIdempotencyScope(kind UploadKind) (string, error) {
 	switch kind {
 	case KindStockSheet:
 		return stockSheetCreateScope, nil
+	case KindFreshProduceSheet:
+		return freshProduceSheetCreateScope, nil
 	case KindProductImage:
 		return productImageCreateScope, nil
 	default:

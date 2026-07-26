@@ -15,8 +15,9 @@ type ProcessingState string
 type VariantName string
 
 const (
-	KindStockSheet   UploadKind = "stock_sheet"
-	KindProductImage UploadKind = "product_image"
+	KindStockSheet        UploadKind = "stock_sheet"
+	KindFreshProduceSheet UploadKind = "fresh_produce_sheet"
+	KindProductImage      UploadKind = "product_image"
 )
 
 const (
@@ -57,7 +58,7 @@ const (
 	VariantDetail    VariantName = "detail"
 )
 
-var uploadKinds = [...]UploadKind{KindStockSheet, KindProductImage}
+var uploadKinds = [...]UploadKind{KindStockSheet, KindFreshProduceSheet, KindProductImage}
 
 var lifecycleStates = [...]LifecycleState{
 	StateRequested, StateUploaded, StateFinalizePending, StateScanQueued,
@@ -73,6 +74,10 @@ var processingStates = [...]ProcessingState{
 }
 
 func UploadKinds() []UploadKind { return append([]UploadKind(nil), uploadKinds[:]...) }
+
+func isSheetKind(kind UploadKind) bool {
+	return kind == KindStockSheet || kind == KindFreshProduceSheet
+}
 
 func LifecycleStates() []LifecycleState {
 	return append([]LifecycleState(nil), lifecycleStates[:]...)

@@ -36,9 +36,16 @@ func (result SheetSafetyResult) String() string {
 	return fmt.Sprintf("safe=%t reason=%s rows_parsed=%d", result.Safe, result.Reason, result.RowsParsed)
 }
 
-func InspectStockSheetSafety(source io.Reader, authoritativeContentType string) (SheetSafetyResult, error) {
+func InspectStockSheetSafety(source io.Reader, authoritativeContentType string, kinds ...UploadKind) (SheetSafetyResult, error) {
 	if source == nil {
 		return SheetSafetyResult{}, ErrUploadConfiguration
+	}
+	kind := KindStockSheet
+	if len(kinds) > 1 || len(kinds) == 1 && !isSheetKind(kinds[0]) {
+		return SheetSafetyResult{}, ErrUploadConfiguration
+	}
+	if len(kinds) == 1 {
+		kind = kinds[0]
 	}
 	body, err := io.ReadAll(io.LimitReader(source, MaxStockSheetBytes+1))
 	if err != nil {
@@ -49,7 +56,7 @@ func InspectStockSheetSafety(source io.Reader, authoritativeContentType string) 
 	}
 	switch authoritativeContentType {
 	case MIMETextCSV:
-		detected, validation := DetectUploadContent(bytes.NewReader(body), KindStockSheet)
+		detected, validation := DetectUploadContent(bytes.NewReader(body), kind)
 		if !validation.OK() || detected.ContentType != MIMETextCSV {
 			return unsafeSheet(SheetContentTypeMismatch), nil
 		}

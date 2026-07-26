@@ -54,7 +54,7 @@ func cleanStockSheetEligibilityFromRecord(record uploadRecord) cleanStockSheetEl
 }
 
 func evaluateCleanStockSheetReadiness(candidate cleanStockSheetEligibility, scope Scope, uploadID string) (StockSheetReadiness, error) {
-	if candidate.UploadID != uploadID || !scope.Matches(candidate.Scope) || candidate.Kind != KindStockSheet {
+	if candidate.UploadID != uploadID || !scope.Matches(candidate.Scope) || !isSheetKind(candidate.Kind) {
 		return StockSheetReadiness{}, ErrUploadNotFound
 	}
 	if !candidate.Scope.Complete() || !knownLifecycleState(candidate.State) || !knownScanState(candidate.ScanState) ||

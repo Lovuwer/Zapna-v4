@@ -46,6 +46,10 @@ func (handlers *HTTPHandlers) CreateStockSheet(w http.ResponseWriter, r *http.Re
 	handlers.create(w, r, KindStockSheet, "createStockSheetUpload")
 }
 
+func (handlers *HTTPHandlers) CreateFreshProduceSheet(w http.ResponseWriter, r *http.Request) {
+	handlers.create(w, r, KindFreshProduceSheet, "createFreshProduceSheetUpload")
+}
+
 func (handlers *HTTPHandlers) CreateProductImage(w http.ResponseWriter, r *http.Request) {
 	handlers.create(w, r, KindProductImage, "createProductImageUpload")
 }
@@ -144,7 +148,7 @@ func (handlers *HTTPHandlers) Finalize(w http.ResponseWriter, r *http.Request) {
 		Request: requestContext, UploadID: strings.TrimSpace(chi.URLParam(r, "upload_id")),
 	})
 	if err != nil {
-		if result.Metadata.Kind == KindStockSheet || result.Metadata.Kind == KindProductImage {
+		if _, known := policyForKind(result.Metadata.Kind); known {
 			handlers.recordHTTPEvent(r, requestContext, UploadOperationFinalize, result.Metadata.Kind, UploadResultRejected, uploadProblemCode(err))
 		}
 		writeUploadError(w, r, requestContext.RequestID, err)

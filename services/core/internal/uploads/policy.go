@@ -23,6 +23,7 @@ type kindPolicy struct {
 
 var kindPolicies = [...]kindPolicy{
 	{kind: KindStockSheet, contentTypes: []string{MIMETextCSV, MIMEXLSX}, maxBytes: MaxStockSheetBytes},
+	{kind: KindFreshProduceSheet, contentTypes: []string{MIMETextCSV, MIMEXLSX}, maxBytes: MaxStockSheetBytes},
 	{kind: KindProductImage, contentTypes: []string{MIMEImageJPEG, MIMEImagePNG, MIMEImageWebP}, maxBytes: MaxProductImageBytes},
 }
 

@@ -63,7 +63,7 @@ type recoveryObjectIdentity struct {
 
 func recoveryLogicalID(identity recoveryObjectIdentity) (string, error) {
 	if !identity.Scope.CanonicalUUIDs() || !canonicalRecoveryUUID(identity.UploadID) ||
-		(identity.Kind != KindStockSheet && identity.Kind != KindProductImage) {
+		(!isSheetKind(identity.Kind) && identity.Kind != KindProductImage) {
 		return "", ErrRecoveryManifestInvalid
 	}
 	if identity.Variant != "" {
@@ -226,7 +226,7 @@ func validateRecoveryManifest(manifest RecoveryManifest) error {
 		seenPaths[object.BackupPath] = struct{}{}
 
 		kind := UploadKind(object.Kind)
-		if kind != KindStockSheet && kind != KindProductImage {
+		if !isSheetKind(kind) && kind != KindProductImage {
 			return ErrRecoveryManifestInvalid
 		}
 		variant := VariantName(object.Variant)

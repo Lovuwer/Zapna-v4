@@ -319,8 +319,8 @@ func (processor *UploadWorkerProcessor) processContent(ctx context.Context, tx c
 		return processor.requeueProcessing(ctx, queries, record, leaseOwner, "processing_source_unavailable")
 	}
 	switch record.Kind {
-	case KindStockSheet:
-		result, inspectErr := InspectStockSheetSafety(reader, record.DetectedContentType)
+	case KindStockSheet, KindFreshProduceSheet:
+		result, inspectErr := InspectStockSheetSafety(reader, record.DetectedContentType, record.Kind)
 		closeErr := reader.Close()
 		if inspectErr != nil || closeErr != nil {
 			return processor.requeueProcessing(ctx, queries, record, leaseOwner, "sheet_inspector_unavailable")

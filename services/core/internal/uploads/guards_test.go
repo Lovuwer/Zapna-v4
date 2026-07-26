@@ -9,6 +9,7 @@ import (
 func TestGuardKeysAndCompiledDefaultsMatchV2029Contract(t *testing.T) {
 	wantKeys := []GuardKey{
 		GuardStockSheetEnabled,
+		GuardFreshProduceSheetEnabled,
 		GuardProductImageEnabled,
 		GuardScanEnforce,
 		GuardPublicVariantsEnabled,
@@ -20,6 +21,7 @@ func TestGuardKeysAndCompiledDefaultsMatchV2029Contract(t *testing.T) {
 
 	wantNames := []GuardKey{
 		"uploads.stock_sheet.enabled",
+		"uploads.fresh_produce_sheet.enabled",
 		"uploads.product_image.enabled",
 		"uploads.scan.enforce",
 		"uploads.product_image.public_variants.enabled",

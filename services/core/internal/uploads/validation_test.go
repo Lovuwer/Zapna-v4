@@ -11,7 +11,7 @@ import (
 )
 
 func TestValidationContractConstantsAreExactAndImmutable(t *testing.T) {
-	assertExactValues(t, "upload kinds", UploadKinds(), []UploadKind{KindStockSheet, KindProductImage})
+	assertExactValues(t, "upload kinds", UploadKinds(), []UploadKind{KindStockSheet, KindFreshProduceSheet, KindProductImage})
 	assertExactValues(t, "lifecycle states", LifecycleStates(), []LifecycleState{
 		StateRequested, StateUploaded, StateFinalizePending, StateScanQueued, StateScanning, StateProcessing,
 		StateReady, StateCancelled, StateFailedValidation, StateFailedProcessing, StateQuarantined, StateDeleted,

@@ -67,6 +67,7 @@ func readyMetadata(kind UploadKind) SafeMetadata {
 func fullyEnabledGuards() GuardSnapshot {
 	return ResolveGuardSnapshot([]GuardPolicyRow{
 		{Key: GuardStockSheetEnabled, Enabled: true},
+		{Key: GuardFreshProduceSheetEnabled, Enabled: true},
 		{Key: GuardProductImageEnabled, Enabled: true},
 		{Key: GuardScanEnforce, Enabled: true},
 		{Key: GuardPublicVariantsEnabled, Enabled: true},

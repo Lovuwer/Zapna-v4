@@ -252,7 +252,7 @@ func (keyring *storageReferenceKeyring) authenticateKeyID(context storageReferen
 func validateStorageReferenceContext(context storageReferenceContext) error {
 	if !context.Scope.Complete() ||
 		!exactNonEmpty(context.UploadID) ||
-		(context.Kind != KindStockSheet && context.Kind != KindProductImage) ||
+		(!isSheetKind(context.Kind) && context.Kind != KindProductImage) ||
 		(context.Phase != storageReferencePending && context.Phase != storageReferenceFinalized) {
 		return errStorageReferenceInvalid
 	}

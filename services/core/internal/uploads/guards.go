@@ -5,11 +5,12 @@ package uploads
 type GuardKey string
 
 const (
-	GuardStockSheetEnabled     GuardKey = "uploads.stock_sheet.enabled"
-	GuardProductImageEnabled   GuardKey = "uploads.product_image.enabled"
-	GuardScanEnforce           GuardKey = "uploads.scan.enforce"
-	GuardPublicVariantsEnabled GuardKey = "uploads.product_image.public_variants.enabled"
-	GuardEmergencyPause        GuardKey = "uploads.emergency_pause"
+	GuardStockSheetEnabled        GuardKey = "uploads.stock_sheet.enabled"
+	GuardFreshProduceSheetEnabled GuardKey = "uploads.fresh_produce_sheet.enabled"
+	GuardProductImageEnabled      GuardKey = "uploads.product_image.enabled"
+	GuardScanEnforce              GuardKey = "uploads.scan.enforce"
+	GuardPublicVariantsEnabled    GuardKey = "uploads.product_image.public_variants.enabled"
+	GuardEmergencyPause           GuardKey = "uploads.emergency_pause"
 )
 
 // GuardPolicyRow is the persistence-independent input consumed by the guard
@@ -35,6 +36,7 @@ type guardIndex uint8
 
 const (
 	guardStockSheetEnabled guardIndex = iota
+	guardFreshProduceSheetEnabled
 	guardProductImageEnabled
 	guardScanEnforce
 	guardPublicVariantsEnabled
@@ -51,11 +53,12 @@ type guardDefinition struct {
 // compiled defaults. Resolution, enumeration, and accessors all index this
 // table so a future additive change cannot silently update only one surface.
 var guardDefinitions = [guardCount]guardDefinition{
-	guardStockSheetEnabled:     {key: GuardStockSheetEnabled, defaultEnabled: false},
-	guardProductImageEnabled:   {key: GuardProductImageEnabled, defaultEnabled: false},
-	guardScanEnforce:           {key: GuardScanEnforce, defaultEnabled: true},
-	guardPublicVariantsEnabled: {key: GuardPublicVariantsEnabled, defaultEnabled: false},
-	guardEmergencyPause:        {key: GuardEmergencyPause, defaultEnabled: false},
+	guardStockSheetEnabled:        {key: GuardStockSheetEnabled, defaultEnabled: false},
+	guardFreshProduceSheetEnabled: {key: GuardFreshProduceSheetEnabled, defaultEnabled: false},
+	guardProductImageEnabled:      {key: GuardProductImageEnabled, defaultEnabled: false},
+	guardScanEnforce:              {key: GuardScanEnforce, defaultEnabled: true},
+	guardPublicVariantsEnabled:    {key: GuardPublicVariantsEnabled, defaultEnabled: false},
+	guardEmergencyPause:           {key: GuardEmergencyPause, defaultEnabled: false},
 }
 
 // GuardSnapshot is an immutable effective view of all V2-029 guards. Its zero
@@ -144,6 +147,10 @@ func (s GuardSnapshot) StockSheetCreateEnabled() bool {
 	return s.Healthy() && !s.EmergencyPaused() && s.values[guardStockSheetEnabled]
 }
 
+func (s GuardSnapshot) FreshProduceSheetCreateEnabled() bool {
+	return s.Healthy() && !s.EmergencyPaused() && s.values[guardFreshProduceSheetEnabled]
+}
+
 // ProductImageCreateEnabled reports the complete product-image create
 // decision. Emergency pause blocks new create work even when the kind guard is
 // enabled.
@@ -192,6 +199,11 @@ func EvaluateGuard(action PolicyAction, kind UploadKind, snapshot GuardSnapshot)
 				return GuardDecision{Allowed: true}
 			}
 			return GuardDecision{GuardKey: GuardStockSheetEnabled, ReasonCode: createGuardReason(snapshot)}
+		case KindFreshProduceSheet:
+			if snapshot.FreshProduceSheetCreateEnabled() {
+				return GuardDecision{Allowed: true}
+			}
+			return GuardDecision{GuardKey: GuardFreshProduceSheetEnabled, ReasonCode: createGuardReason(snapshot)}
 		case KindProductImage:
 			if snapshot.ProductImageCreateEnabled() {
 				return GuardDecision{Allowed: true}

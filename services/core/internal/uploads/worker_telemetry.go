@@ -42,7 +42,7 @@ func (record UploadWorkerTelemetryFunc) RecordUploadWorkerSignal(ctx context.Con
 }
 
 func validUploadWorkerSignal(signal UploadWorkerSignal) bool {
-	if signal.Kind != KindStockSheet && signal.Kind != KindProductImage {
+	if !isSheetKind(signal.Kind) && signal.Kind != KindProductImage {
 		return false
 	}
 	switch signal.Stage {
