@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently determine whether V2-029 is production ready for its declared one-supermarket stock-sheet and product-image upload scope.
+**Goal:** Independently determine whether V2-029 is production ready for its declared one-supermarket stock-sheet, fresh-produce-sheet, and product-image upload scope.
 
-**Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus self-hosted amendment Plans 10-13, verified implementation `V0`, reviewed evidence commit `S0`, Plan 00's single pre-review output set, exact-version no-cache variant-origin evidence, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01-08 and 10-13 are frozen. Plan 09 then owns the SHA-bound final evaluation and exact-commit validation passes.
+**Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus amendment/compatibility Plans 10–16, verified implementation `V0`, reviewed evidence commit `S0`, Plan 00's single pre-review output set, exact-version no-cache variant-origin evidence, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01–08 and 10–16 are frozen. Plan 09 then owns the SHA-bound final evaluation and exact-commit validation passes.
 
 **Tech Stack:** Existing production-readiness tooling, repository gates, independent GPT-5.6 Luna forensic reviews, independent Terra production-readiness review, and `zapna-slice-review-verdict`.
 
@@ -14,7 +14,7 @@
 
 - Primary spec: `docs/specs/V2-029-upload-service.md`
 - Plan index: `docs/plans/V2-029/V2-029-00-plan-index.md`
-- Implementation plans: `V2-029-01-v2-032-negative-test-guardrail-repair.md` through `V2-029-08-observability-privacy-rollback-evidence.md`, plus `V2-029-10-provider-neutral-s3-contract.md` through `V2-029-13-backup-restore-operations-evidence.md`
+- Implementation plans: `V2-029-01-v2-032-negative-test-guardrail-repair.md` through `V2-029-08-observability-privacy-rollback-evidence.md`, plus `V2-029-10-provider-neutral-s3-contract.md` through `V2-029-16-fresh-produce-contract-runtime-integration.md`
 - Approved amendment design: `docs/superpowers/specs/2026-07-13-v2-029-provider-neutral-self-hosted-storage-design.md`
 - Reviewer packet: `docs/release/production-readiness/v2-029/reviewer-packet.md`
 - Required foundations: V2-004, V2-026, V2-050, V2-032.
@@ -49,7 +49,7 @@
 
 ## Tasks
 
-- [ ] After Plans 01-08 and 10-13 are committed with a clean tree, fetch the
+- [ ] After Plans 01–08 and 10–16 are committed with a clean tree, fetch the
   configured PR target and freeze its tip as `T0`. If the target advanced or is
   not already an ancestor of the candidate, first incorporate it through the
   normal branch workflow, resolve conflicts, choose a new clean `V0`, run every
@@ -72,8 +72,10 @@
   binds the same lineage and all required technical/evidence gates. Missing,
   stale, partial, divergent, dirty, or mismatched outputs block review rather
   than triggering a second execution.
-- [ ] Confirm the frozen evidence proves only `stock_sheet` and `product_image`;
-  tenant/store/outlet forced RLS; exact states/guards; authenticated AEAD storage
+- [ ] Confirm the frozen evidence proves exactly `stock_sheet`,
+  `fresh_produce_sheet`, and `product_image`; separate fresh-produce create guard
+  and idempotency scope with cross-kind replay rejection; tenant/store/outlet
+  forced RLS; exact states/guards; authenticated AEAD storage
   authority and rotation; exact-version full-container MIME checks; scanner
   fail-closed behavior; safe V2-033/V2-025/V2-024 DTOs; and central problem,
   idempotency, audit, support-bind, worker, and quarantine controls.
@@ -83,10 +85,17 @@
   and shared caching disabled, independent backup, maintenance fencing,
   Postgres/OpenBao clean-room restore, re-sealing, credential separation,
   rollback, and no raw storage exposure.
+- [ ] Confirm the retained existing-mode reports contain every Plan 16 fresh
+  scenario ID: `fresh_csv_create_finalize_ready_source`,
+  `fresh_xlsx_create_finalize_ready_source`, `fresh_guard_isolation`,
+  `fresh_idempotency_scope_isolation`, `fresh_create_blocked`,
+  `fresh_finalize_blocked`, `fresh_processing_blocked`, and
+  `fresh_readiness_preserved`. A seventh smoke mode, a renamed artifact, or a
+  missing/duplicate/unknown scenario blocks review.
 - [ ] Confirm emergency pause/rollback stop creation, finalization,
   processing-to-ready transitions, and public-variant publication while existing
-  ready stock-sheet metadata/readiness remains readable unless maintenance or an
-  incident-specific read pause is active.
+  ready stock-sheet and fresh-produce-sheet metadata/readiness remains readable
+  unless maintenance or an incident-specific read pause is active.
 - [ ] Confirm no generic file manager, public raw bucket, customer upload,
   provider/generated materialization route, source/lineage field, service
   capability/guard, external stock authority, live POS/ERP integration,
@@ -222,7 +231,7 @@ maintaining a competing status history.
 ## Acceptance Criteria
 
 - [ ] The final reviewer is independent from the implementation agent.
-- [ ] The review covers security, privacy, tenant isolation, idempotency, exact-version no-cache origin delivery, recovery, ownership, failure behavior, operations, rollback, and forbidden scope.
+- [ ] The review covers security, privacy, tenant isolation, per-kind idempotency, fresh-produce route/guard/readiness/source behavior, exact-version no-cache origin delivery, recovery, ownership, failure behavior, operations, rollback, and forbidden scope.
 - [ ] The verdict is one of the two permitted values and contains exact blockers when it is not approved.
 - [ ] Production readiness is assessed only for the declared V2-029 Phase 1 upload scope; V2-066 provider/generated behavior and shared caching are excluded.
 - [ ] The reviewer packet and verdict bind the fetched PR-target tip, trusted merge-base, reviewed tree, complete base-to-reviewed change manifest, ledger, and pre-review output; omission, target/lineage/base drift, stale artifacts, or force-push fails closed.

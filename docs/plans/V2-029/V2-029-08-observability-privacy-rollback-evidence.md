@@ -14,7 +14,7 @@ audit/log fields. Upload policy controls creation, finalization,
 processing-to-ready transitions, and public-variant publication. The current
 one-supermarket candidate serves processed variants through the authenticated
 exact-version origin with shared body caching disabled. Plan 08 consumes focused
-Plan 12/13 evidence, runs the sole clean live session, and records live status;
+Plans 12–16 evidence, runs the sole clean live session, and records live status;
 it does not own recovery implementation or independent review procedures.
 
 **Tech Stack:** Go 1.26.4, Prometheus/OpenTelemetry, existing audit and
@@ -30,13 +30,14 @@ SeaweedFS/OpenBao/ClamAV/Postgres/Nginx Compose candidate.
 - Recovery requirements contract: approved self-hosted design.
 - Exact-version variant origin: Plan 12.
 - Recovery implementation/report producers/verifier hooks: Plan 13.
+- Fresh-produce product, persistence, and shared integration: Plans 14–16.
 - Independent review/evaluate/validate procedure: Plan 09.
-- Prerequisite: Plans 12 and 13 implementation-complete/review-clean with live
+- Prerequisite: Plans 12–16 implementation-complete/review-clean with live
   evidence deliberately pending this session.
 
 Plan 08 owns the one consolidated release-candidate session,
 `plan-08-verification.md`, and the live-evidence/status updates for Plans 08,
-12, and 13. Plan 00's ledger is the sole mutable cross-plan status authority.
+12–16. Plan 00's ledger is the sole mutable cross-plan status authority.
 
 ## Mandatory Worker Skills
 
@@ -59,7 +60,7 @@ Plan 08 owns the one consolidated release-candidate session,
 - The single production-shaped session and external artifact root.
 - `docs/release/production-readiness/v2-029/plan-08-verification.md`.
 - Status/evidence-only updates after the live session to Plan 00's ledger, Plan
-  08, Plan 12/13 live-evidence boxes, and their verification files.
+  08, Plans 12–16 live-evidence boxes, and their verification files.
 
 Plan 08 does not own backup/restore implementation or report schemas (Plan 13),
 the deepest origin path (Plan 12), packet/pre-review construction (Plan 00), or
@@ -87,8 +88,9 @@ review/evaluate/validate/PR artifact workflow (Plan 09).
 
 - [ ] Emergency pause and rollback prevent new creation, finalization,
   processing-to-ready transitions, and public-variant publication.
-- [ ] Existing ready stock-sheet metadata/readiness remains readable unless the
-  separate maintenance epoch or an incident-specific read pause is active.
+- [ ] Existing ready stock-sheet and fresh-produce-sheet metadata/readiness
+  remains readable unless the separate maintenance epoch or an incident-specific
+  read pause is active.
   Existing published catalog, checkout, and orders stay under their owning
   specs.
 - [ ] Scanner, S3/provider, KMS, origin, and backup failures fail affected work
@@ -142,10 +144,23 @@ review/evaluate/validate/PR artifact workflow (Plan 09).
 - [ ] Keep synthetic fixtures for invalid type/size/checksum, scan pending,
   quarantine, wrong scope, metadata stripping, no-storage-leak, provider/KMS,
   backup/restore, host recovery, scanner outage, and rollback behavior.
+- [ ] Add fresh-produce synthetic coverage for distinct create guard and
+  idempotency scope, route/finalize, scan-clean/readiness, safe-source, wrong
+  scope, and cross-kind replay rejection. Reuse the stock-sheet safety fixtures
+  instead of creating a second parser or worker harness.
 - [ ] Keep synthetic logic evidence distinct from the production-shaped session;
   generated secrets and `compose.test.yaml` cannot close release readiness.
 - [ ] Use the smoke-mode and accepted-artifact inventory defined by Plan 13
   Task 6; do not maintain a duplicate list here.
+- [ ] Require Plan 16's fresh scenario IDs inside the existing
+  `upload-provider-contract` report:
+  `fresh_csv_create_finalize_ready_source`,
+  `fresh_xlsx_create_finalize_ready_source`, `fresh_guard_isolation`, and
+  `fresh_idempotency_scope_isolation`; and inside `upload-rollback`:
+  `fresh_create_blocked`, `fresh_finalize_blocked`,
+  `fresh_processing_blocked`, and `fresh_readiness_preserved`. Missing,
+  duplicate, or unknown scenarios block the existing six-mode session; no
+  seventh mode or report is permitted.
 - [ ] Bind the live stack proof to the actual runtime environment and the exact
   rollback producer image. Production export accepts only a runtime-proven
   `staging` environment; `local` authority is confined to the synthetic test
@@ -158,7 +173,7 @@ review/evaluate/validate/PR artifact workflow (Plan 09).
 
 ### Task 5: Run The One Consolidated Release-Candidate Session
 
-Run only after Plans 12/13 are implementation-complete/review-clean. The base
+Run only after Plans 12–16 are implementation-complete/review-clean. The base
 Compose stack uses pre-existing deployment-owned secret files outside the
 checkout. The test override and generated synthetic identities are forbidden.
 
@@ -284,7 +299,7 @@ origin, backup/restore, or smoke work.
   backup target, service health, deployment identities, current origin evidence,
   or any required report leaves the session blocked and unchecked.
 - [ ] Only after the exact artifact inventory passes, update Plan 00's ledger and
-  the Plan 12/13 live-evidence status. Commit only the allowlisted status/evidence
+  the Plans 12–16 live-evidence status. Commit only the allowlisted status/evidence
   delta as `S0` with `parent(S0)=V0`. Any code/config/runtime repair creates a new
   `V0` and invalidates the session.
 - [ ] Do not construct the packet, rerun pre-review, evaluate a verdict, validate
@@ -296,8 +311,8 @@ origin, backup/restore, or smoke work.
 - [ ] Telemetry is diagnosable without high-cardinality labels or private upload
   content.
 - [ ] Emergency pause/rollback semantics match the normative spec and preserve
-  existing ready stock-sheet metadata/readiness except during maintenance or an
-  incident-specific read pause.
+  existing ready stock-sheet and fresh-produce-sheet metadata/readiness except
+  during maintenance or an incident-specific read pause.
 - [ ] Provider, KMS, scanner, exact-version origin, backup, and restore failures
   fail closed and are observable without secret/PII leakage.
 - [ ] The production-shaped session proves private S3 policy/version/lifecycle,
@@ -305,6 +320,7 @@ origin, backup/restore, or smoke work.
   scoped access, authenticated variant-origin delivery with caching disabled,
   independent backup, clean-room restore/re-seal, host recovery, rollback, and
   artifact scrubbing.
-- [ ] Plan 08 records one live session and status update only; Plan 13 owns
+- [ ] Plan 08 records one live session and status update only; Plans 12–16 own
+  their implementation surfaces, Plan 13 owns
   recovery producers, Plan 00 owns pre-review command authority/status ledger,
   and Plan 09 owns independent review/evaluate/validate.
