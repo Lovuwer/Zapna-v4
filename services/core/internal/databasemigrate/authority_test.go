@@ -416,11 +416,19 @@ func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t
 }
 
 func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
-	legacy := map[string]string{"database": "application", "schema:public": "application", "table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application", "table:stock_snapshot": "application"}
+	legacy := map[string]string{
+		"database": "application", "schema:public": "application",
+		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
+		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
+	}
 	if err := validateCutoverOwners(legacy, "application"); err != nil {
 		t.Fatalf("legacy owner set rejected: %v", err)
 	}
-	cutover := map[string]string{"database": ownerRole, "schema:public": ownerRole, "table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole, "table:stock_snapshot": ownerRole}
+	cutover := map[string]string{
+		"database": ownerRole, "schema:public": ownerRole,
+		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
+		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
+	}
 	if err := validateCutoverOwners(cutover, "application"); err != nil {
 		t.Fatalf("idempotent owner set rejected: %v", err)
 	}

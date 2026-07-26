@@ -75,6 +75,23 @@ existing V2-004 migration authority, and V2-029 DB gates.
   contracts, `cmd/core`, shared jobs/observability, generated clients, or
   release evidence.
 
+### Execution Ownership Expansion
+
+The coordinator explicitly authorized this execution branch to close the
+bounded V2-004 migration-authority gap in the same lane. Governed migration
+could not alter `upload_object` or `upload_guard_policy` after cutover because
+those two existing V2-029 tables remained application-owned.
+
+This expansion is limited to
+`services/core/internal/databasemigrate/authority.go`, its direct unit and
+integration tests, and the existing
+`services/core/internal/db/rls_integration_test.go` fixture path resolution
+required by the authority API's absolute-path contract. Cutover transfers only those two tables to
+`zapna_core_owner`, grants only runtime CRUD to `zapna_core_runtime`, preserves
+forced RLS and the exact tenant-isolation policies, and verifies the policy
+fingerprint is unchanged. It adds no table, role, blanket grant, bypass,
+parallel migration authority, or shared OpenAPI/generated-client/runtime work.
+
 ## Fixed Persistence Contract
 
 | Concern | Required behavior |

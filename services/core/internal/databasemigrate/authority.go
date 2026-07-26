@@ -182,6 +182,8 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
 			return prior, nil, false, err
 		}
+	} else if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
+		return prior, nil, false, err
 	}
 	for _, function := range legacy.SecurityDefiners {
 		if function.OwnerBypassRLS {
@@ -199,6 +201,16 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	}
 	if err := applyFocusedOwnershipAndACL(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	uploadSecuritySHA256, err := loadManagedUploadSecuritySHA256(ctx, transaction)
+	if err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if uploadSecuritySHA256 != legacy.UploadSecuritySHA256 {
+		return prior, nil, false, fmt.Errorf("%w: managed upload RLS or policy drifted", errPostflightContract)
 	}
 	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
@@ -264,6 +276,7 @@ func classifyFailure(err error, committed bool, migration bool) string {
 
 type cutoverPreflight struct {
 	FunctionInventorySHA256 string
+	UploadSecuritySHA256    string
 	UnrelatedRelations      map[string]string
 	SecurityDefiners        []functionState
 	Owners                  map[string]string
@@ -290,6 +303,8 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		{"table:goose_db_version", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.goose_db_version'::pg_catalog.regclass`},
 		{"sequence:goose_db_version_id_seq", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.goose_db_version_id_seq'::pg_catalog.regclass`},
 		{"table:stock_snapshot", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.stock_snapshot'::pg_catalog.regclass`},
+		{"table:upload_object", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_object'::pg_catalog.regclass`},
+		{"table:upload_guard_policy", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_guard_policy'::pg_catalog.regclass`},
 	} {
 		var owner string
 		if err := transaction.QueryRowContext(ctx, object.query).Scan(&owner); err != nil {
@@ -310,6 +325,10 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 	if err != nil {
 		return result, err
 	}
+	result.UploadSecuritySHA256, err = loadManagedUploadSecuritySHA256(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
 	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction)
 	if err != nil {
 		return result, err
@@ -326,7 +345,10 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 
 func validateCutoverOwners(owners map[string]string, applicationRole string) error {
 	wantLegacy, wantCutover := true, true
-	for _, key := range []string{"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq", "table:stock_snapshot"} {
+	for _, key := range []string{
+		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
+		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
+	} {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
 	}
@@ -353,8 +375,17 @@ func validateLegacyCutoverACL(ctx context.Context, database catalogQuerier) erro
 	if err != nil {
 		return err
 	}
+	uploadObjectACL, err := loadRelationACL(ctx, database, "upload_object")
+	if err != nil {
+		return err
+	}
+	uploadGuardACL, err := loadRelationACL(ctx, database, "upload_guard_policy")
+	if err != nil {
+		return err
+	}
 	if !sameACL(databaseACL, []aclState{{Grantee: "PUBLIC", Privilege: "CONNECT"}, {Grantee: "PUBLIC", Privilege: "TEMPORARY"}}) ||
-		!sameACL(schemaACL, []aclState{{Grantee: "PUBLIC", Privilege: "USAGE"}}) || len(stockACL) != 0 || len(gooseACL) != 0 {
+		!sameACL(schemaACL, []aclState{{Grantee: "PUBLIC", Privilege: "USAGE"}}) ||
+		len(stockACL) != 0 || len(gooseACL) != 0 || len(uploadObjectACL) != 0 || len(uploadGuardACL) != 0 {
 		return errors.New("legacy cutover ACL drifted")
 	}
 	for _, relation := range []string{"store", "outlet", "listing"} {
@@ -365,6 +396,136 @@ func validateLegacyCutoverACL(ctx context.Context, database catalogQuerier) erro
 		if len(ownerACL) != 0 {
 			return fmt.Errorf("legacy owner privilege drifted for %s", relation)
 		}
+	}
+	return nil
+}
+
+func validateManagedUploadAuthority(ctx context.Context, database catalogQuerier) error {
+	wantACL := []aclState{
+		{Grantee: runtimeRole, Privilege: "DELETE"},
+		{Grantee: runtimeRole, Privilege: "INSERT"},
+		{Grantee: runtimeRole, Privilege: "SELECT"},
+		{Grantee: runtimeRole, Privilege: "UPDATE"},
+	}
+	for _, relation := range []string{"upload_object", "upload_guard_policy"} {
+		var owner string
+		if err := database.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(class.relowner)
+			FROM pg_catalog.pg_class AS class
+			WHERE class.oid = ('public.' || $1)::pg_catalog.regclass
+		`, relation).Scan(&owner); err != nil {
+			return fmt.Errorf("inspect managed upload owner for %s: %w", relation, err)
+		}
+		if owner != ownerRole {
+			return fmt.Errorf("managed upload owner drifted for %s", relation)
+		}
+		acl, err := loadRelationACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if !sameACL(acl, wantACL) {
+			return fmt.Errorf("managed upload ACL drifted for %s", relation)
+		}
+	}
+	_, err := loadManagedUploadSecuritySHA256(ctx, database)
+	return err
+}
+
+func loadManagedUploadSecuritySHA256(ctx context.Context, database catalogQuerier) (string, error) {
+	if err := validateManagedUploadTenantPolicies(ctx, database); err != nil {
+		return "", err
+	}
+	rows, err := database.QueryContext(ctx, `
+		SELECT class.relname, class.relrowsecurity, class.relforcerowsecurity,
+			COALESCE((
+				SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+					'name', policy.polname,
+					'command', policy.polcmd,
+					'permissive', policy.polpermissive,
+					'roles', policy.polroles::text,
+					'using', pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+					'check', pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+				) ORDER BY policy.polname)::text
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			), '[]')
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		WHERE namespace.nspname = 'public'
+			AND class.relname IN ('upload_object', 'upload_guard_policy')
+		ORDER BY class.relname
+	`)
+	if err != nil {
+		return "", fmt.Errorf("inspect managed upload RLS: %w", err)
+	}
+	defer rows.Close()
+	hash := sha256.New()
+	count := 0
+	for rows.Next() {
+		var relation, policies string
+		var enabled, forced bool
+		if err := rows.Scan(&relation, &enabled, &forced, &policies); err != nil {
+			return "", err
+		}
+		if !enabled || !forced {
+			return "", fmt.Errorf("managed upload forced RLS contract failed for %s", relation)
+		}
+		_, _ = fmt.Fprintf(hash, "%s\x1f%t\x1f%t\x1f%s\x1e", relation, enabled, forced, policies)
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if count != 2 {
+		return "", errors.New("managed upload relation inventory drifted")
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQuerier) error {
+	rows, err := database.QueryContext(ctx, `
+		SELECT class.relname, policy.polname, policy.polcmd, policy.polpermissive,
+			policy.polroles = ARRAY[0::oid],
+			pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+			pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+		FROM pg_catalog.pg_policy AS policy
+		JOIN pg_catalog.pg_class AS class ON class.oid = policy.polrelid
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		WHERE namespace.nspname = 'public'
+			AND (
+				(class.relname = 'upload_object' AND policy.polname = 'upload_object_tenant_isolation')
+				OR (class.relname = 'upload_guard_policy' AND policy.polname = 'upload_guard_policy_tenant_isolation')
+			)
+		ORDER BY class.relname
+	`)
+	if err != nil {
+		return fmt.Errorf("inspect managed upload tenant policies: %w", err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var relation string
+		var policy policyState
+		if err := rows.Scan(
+			&relation, &policy.Name, &policy.Command, &policy.Permissive,
+			&policy.PublicOnly, &policy.Using, &policy.WithCheck,
+		); err != nil {
+			return err
+		}
+		wantName := relation + "_tenant_isolation"
+		if policy != (policyState{
+			Name: wantName, Command: "*", Permissive: true, PublicOnly: true,
+			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
+		}) {
+			return fmt.Errorf("managed upload tenant policy drifted for %s", relation)
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if count != 2 {
+		return errors.New("managed upload tenant policy inventory drifted")
 	}
 	return nil
 }
@@ -383,7 +544,9 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 			AND namespace.nspname !~ '^pg_temp_'
 			AND (
 				(class.relowner = owner_role.oid AND NOT (
-					namespace.nspname = 'public' AND class.relname IN ('goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot')
+					namespace.nspname = 'public' AND class.relname IN (
+						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+					)
 				))
 				OR EXISTS (
 					SELECT 1
@@ -392,7 +555,9 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 					))) AS acl
 					WHERE acl.grantee = owner_role.oid
 						AND NOT (
-							(namespace.nspname = 'public' AND class.relname IN ('goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot'))
+							(namespace.nspname = 'public' AND class.relname IN (
+								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 						)
 				)
@@ -585,7 +750,8 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND namespace.nspname !~ '^pg_toast'
 			AND namespace.nspname !~ '^pg_temp_'
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
-				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'store', 'outlet', 'listing'
+				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
+				'store', 'outlet', 'listing'
 			))
 		ORDER BY 1
 	`)
@@ -713,6 +879,8 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.goose_db_version OWNER TO " + ownerRole,
 			"ALTER SEQUENCE public.goose_db_version_id_seq OWNER TO " + ownerRole,
 			"ALTER TABLE public.stock_snapshot OWNER TO " + ownerRole,
+			"ALTER TABLE public.upload_object OWNER TO " + ownerRole,
+			"ALTER TABLE public.upload_guard_policy OWNER TO " + ownerRole,
 			"GRANT REFERENCES ON public.store, public.outlet, public.listing TO " + ownerRole,
 		}},
 		{"database_acl", []string{
@@ -734,6 +902,10 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"GRANT SELECT, INSERT, UPDATE ON TABLE public.stock_snapshot TO " + runtimeRole,
 			"REVOKE ALL ON TABLE public.goose_db_version FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
 			"GRANT SELECT ON TABLE public.goose_db_version TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.upload_object FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_object TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.upload_guard_policy FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_guard_policy TO " + runtimeRole,
 		}},
 	}
 	for _, class := range classes {

@@ -2683,7 +2683,11 @@ func runMigrations(t *testing.T, _ string) {
 	if baselineURL == "" {
 		t.Fatal("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL is required for the bounded V2-033 legacy fixture")
 	}
-	if err := databasemigrate.PrepareLegacyBaselineForFixture(context.Background(), baselineURL, filepath.Join("..", "..", "migrations")); err != nil {
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatalf("resolve migration directory: %v", err)
+	}
+	if err := databasemigrate.PrepareLegacyBaselineForFixture(context.Background(), baselineURL, migrationDirectory); err != nil {
 		t.Fatalf("prepare bounded V2-033 legacy baseline: %v", err)
 	}
 }

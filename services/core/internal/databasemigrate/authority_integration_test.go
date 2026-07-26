@@ -153,18 +153,38 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_snapshot OWNER TO postgres`)
 			return func() {}
 		}},
+		{"upload_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object OWNER TO postgres`)
+			return func() {}
+		}},
 		{"source_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_snapshot TO PUBLIC`)
+			return func() {}
+		}},
+		{"upload_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.upload_guard_policy TO PUBLIC`)
 			return func() {}
 		}},
 		{"source_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_snapshot NO FORCE ROW LEVEL SECURITY`)
 			return func() {}
 		}},
+		{"upload_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
 		{"source_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DROP POLICY stock_snapshot_tenant_isolation ON public.stock_snapshot;
 				CREATE POLICY stock_snapshot_tenant_isolation ON public.stock_snapshot FOR ALL USING (true) WITH CHECK (true);
+			`)
+			return func() {}
+		}},
+		{"upload_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `
+				DROP POLICY upload_guard_policy_tenant_isolation ON public.upload_guard_policy;
+				CREATE POLICY upload_guard_policy_tenant_isolation ON public.upload_guard_policy
+				FOR ALL USING (true) WITH CHECK (true);
 			`)
 			return func() {}
 		}},
@@ -1428,6 +1448,9 @@ func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationH
 	}
 	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err != nil {
 		t.Fatalf("catalog contract: %v", err)
+	}
+	if err := validateManagedUploadAuthority(ctx, database); err != nil {
+		t.Fatalf("managed upload authority contract: %v", err)
 	}
 	if _, err := database.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
 		t.Fatalf("assume owner for Goose version assertion: %v", err)
