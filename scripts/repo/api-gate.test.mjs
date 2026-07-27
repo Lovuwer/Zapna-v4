@@ -916,6 +916,20 @@ test("V2-029 contract gate rejects every private provider, scanner, KMS, version
         };
       },
     },
+    {
+      name: "immediate create object key",
+      field: "object_key",
+      mutate(service) {
+        service.components.schemas.CreateUploadEnvelope.properties.object_key = { type: "string" };
+      },
+    },
+    {
+      name: "immediate create bucket",
+      field: "bucket",
+      mutate(service) {
+        service.components.schemas.CreateUploadEnvelope.properties.bucket = { type: "string" };
+      },
+    },
   ];
 
   for (const testCase of cases) {
