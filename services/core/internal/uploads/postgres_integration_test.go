@@ -95,7 +95,11 @@ func TestV2029UploadCreateConcurrentResourceRefreshPostgres(t *testing.T) {
 func TestV2029UploadCreateRestartsFailedRetryableSingleWinnerPostgres(t *testing.T) {
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
-	storage := &postgresIntegrationStorage{keyring: mustUploadIntegrationKeyring(t, "retry", 0x22)}
+	storage := &postgresIntegrationStorage{
+		keyring:        mustUploadIntegrationKeyring(t, "retry", 0x22),
+		pendingStarted: make(chan struct{}),
+		releasePending: make(chan struct{}),
+	}
 	uploadID := uuid.NewString()
 	service := NewUploadService(UploadServiceConfig{
 		Transactions: NewPostgresUploadStore(pool),
@@ -124,15 +128,24 @@ func TestV2029UploadCreateRestartsFailedRetryableSingleWinnerPostgres(t *testing
 	}
 
 	const callers = 8
-	start := make(chan struct{})
 	results := make(chan CreateUploadResult, callers)
 	errorsFound := make(chan error, callers)
 	var group sync.WaitGroup
-	for range callers {
+	group.Add(1)
+	go func() {
+		defer group.Done()
+		result, err := service.Create(ctx, command)
+		if err != nil {
+			errorsFound <- err
+			return
+		}
+		results <- result
+	}()
+	<-storage.pendingStarted
+	for range callers - 1 {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			<-start
 			result, err := service.Create(ctx, command)
 			if err != nil {
 				errorsFound <- err
@@ -141,8 +154,12 @@ func TestV2029UploadCreateRestartsFailedRetryableSingleWinnerPostgres(t *testing
 			results <- result
 		}()
 	}
-	close(start)
+	waiting := waitForUploadScopeLockWaiters(t, ctx, pool)
+	close(storage.releasePending)
 	group.Wait()
+	if waiting == 0 {
+		t.Fatal("no retry loser reached the upload scope serialization lock")
+	}
 	close(results)
 	close(errorsFound)
 	for err := range errorsFound {
@@ -167,6 +184,29 @@ func TestV2029UploadCreateRestartsFailedRetryableSingleWinnerPostgres(t *testing
 		t.Fatalf("create/replay/pending = %d/%d/%d, want 1/%d/1", created, replayed, storage.pendingCalls.Load(), callers-1)
 	}
 	assertOneUploadResourceLink(t, ctx, pool, fixture, command, uploadID)
+}
+
+func waitForUploadScopeLockWaiters(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*)
+			FROM pg_locks AS lock
+			JOIN pg_stat_activity AS activity ON activity.pid = lock.pid
+			WHERE activity.datname = current_database()
+			  AND lock.locktype = 'advisory'
+			  AND NOT lock.granted
+		`).Scan(&waiting); err != nil {
+			t.Fatalf("inspect upload scope lock waiters: %v", err)
+		}
+		if waiting > 0 {
+			return waiting
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return 0
 }
 
 func TestUploadCreatePolicyIssuanceIsOrderedBeforeSourceMaintenancePostgres(t *testing.T) {
@@ -633,17 +673,23 @@ func assertOneUploadResourceLink(t *testing.T, ctx context.Context, pool *pgxpoo
 }
 
 type postgresIntegrationStorage struct {
-	keyring      *StorageReferenceKeyring
-	signedURL    string
-	signedFields map[string]string
-	pendingCalls atomic.Int64
-	signCalls    atomic.Int64
-	signStarted  chan struct{}
-	releaseSign  chan struct{}
+	keyring        *StorageReferenceKeyring
+	signedURL      string
+	signedFields   map[string]string
+	pendingCalls   atomic.Int64
+	signCalls      atomic.Int64
+	pendingStarted chan struct{}
+	releasePending chan struct{}
+	signStarted    chan struct{}
+	releaseSign    chan struct{}
 }
 
 func (storage *postgresIntegrationStorage) CreatePendingReference(_ context.Context, referenceContext storageReferenceContext) ([]byte, error) {
 	storage.pendingCalls.Add(1)
+	if storage.pendingStarted != nil {
+		close(storage.pendingStarted)
+		<-storage.releasePending
+	}
 	return storage.keyring.seal(referenceContext, storageReference{
 		Provider: "s3", Bucket: "v2-029-private", ObjectKey: "pending/" + referenceContext.UploadID,
 	})
