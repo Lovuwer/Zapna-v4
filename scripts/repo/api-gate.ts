@@ -1489,11 +1489,18 @@ function isAllowedV2032Path(path) {
 }
 
 function isAllowedV2024Path(path) {
-  return isAllowedV2024OwnedPath(path) || isAllowedV2029PublicUploadPath(path) || isAllowedV2004Path(path);
+  return isAllowedV2024OwnedPath(path) ||
+    isAllowedV2029PublicUploadPath(path) ||
+    isAllowedV2033PublicImportPath(path) ||
+    isAllowedV2004Path(path);
 }
 
 function isAllowedV2029PublicUploadPath(path) {
   return V2_029_UPLOAD_OPERATIONS.some((route) => route.internal === false && route.path === path);
+}
+
+function isAllowedV2033PublicImportPath(path) {
+  return V2_033_IMPORT_PARSER_ROUTES.some((route) => route.internal === false && route.path === path);
 }
 
 function isNonPublicBoundaryCorrection(operation, serviceCurrent, usedOperationIDs) {
