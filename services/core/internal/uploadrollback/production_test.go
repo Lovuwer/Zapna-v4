@@ -1,8 +1,12 @@
 package uploadrollback
 
 import (
+	"context"
+	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -40,6 +44,41 @@ func TestFreshRollbackSentinelBodyIsNonzeroAndSynthetic(t *testing.T) {
 		t.Fatal("fresh rollback sentinel body is empty")
 	}
 }
+
+func TestRestoreGuardRecordsLocksScopeBeforeReplacement(t *testing.T) {
+	tx := &guardRestoreRecordingTx{}
+	if err := restoreGuardRecords(t.Context(), tx, []guardRecord{{
+		Key: string(uploads.GuardEmergencyPause), Enabled: true, ActorID: drillActorID,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(tx.statements) != 3 ||
+		!strings.Contains(tx.statements[0], "pg_advisory_xact_lock") ||
+		!strings.Contains(tx.statements[1], "DELETE FROM upload_guard_policy") ||
+		!strings.Contains(tx.statements[2], "INSERT INTO upload_guard_policy") {
+		t.Fatalf("guard restore statement order = %#v", tx.statements)
+	}
+}
+
+type guardRestoreRecordingTx struct {
+	statements []string
+}
+
+func (tx *guardRestoreRecordingTx) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+	tx.statements = append(tx.statements, sql)
+	return pgconn.CommandTag{}, nil
+}
+
+func (*guardRestoreRecordingTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	panic("unexpected Query")
+}
+
+func (*guardRestoreRecordingTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	panic("unexpected QueryRow")
+}
+
+func (*guardRestoreRecordingTx) Commit(context.Context) error   { return nil }
+func (*guardRestoreRecordingTx) Rollback(context.Context) error { return nil }
 
 func TestCatalogPreservationRejectsMutationMissingAndExtraAtEveryGraphPosition(t *testing.T) {
 	tables := []string{"category", "product", "listing", "stock", "ledger"}

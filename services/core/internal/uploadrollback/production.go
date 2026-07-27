@@ -625,23 +625,34 @@ func (executor *ProductionExecutor) RestoreGuards(ctx context.Context, state Gua
 		return ErrProductionConfiguration
 	}
 	return executor.withTenant(ctx, drillRequestID, drillActorID, func(ctx context.Context, tx coredb.Tx) error {
+		return restoreGuardRecords(ctx, tx, records)
+	})
+}
+
+func restoreGuardRecords(ctx context.Context, tx coredb.Tx, records []guardRecord) error {
+	if err := coredb.NewV2029Queries(tx).LockV2029UploadGuardScope(ctx, coredb.LockV2029UploadGuardScopeParams{
+		TenantID: drillTenantID,
+		StoreID:  drillStoreID,
+		OutletID: drillOutletID,
+	}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM upload_guard_policy
+		WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
+	`, drillTenantID, drillStoreID, drillOutletID); err != nil {
+		return err
+	}
+	for _, record := range records {
 		if _, err := tx.Exec(ctx, `
-			DELETE FROM upload_guard_policy
-			WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		`, drillTenantID, drillStoreID, drillOutletID); err != nil {
+			INSERT INTO upload_guard_policy (
+				tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id, created_at, updated_at
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8)
+		`, drillTenantID, drillStoreID, drillOutletID, record.Key, record.Enabled, record.ActorID, record.CreatedAt, record.UpdatedAt); err != nil {
 			return err
 		}
-		for _, record := range records {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO upload_guard_policy (
-					tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id, created_at, updated_at
-				) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8)
-			`, drillTenantID, drillStoreID, drillOutletID, record.Key, record.Enabled, record.ActorID, record.CreatedAt, record.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (executor *ProductionExecutor) GuardsRestored(ctx context.Context, expected GuardState) (bool, error) {

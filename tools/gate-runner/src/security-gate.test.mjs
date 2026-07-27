@@ -697,7 +697,7 @@ async function createV2029SecurityFixture() {
     "docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md": "private versioned path-style SSE-KMS OpenBao mounted service identity lifecycle rotation monitoring backup restore fail closed",
     "docs/release/production-readiness/v2-029/clamd-provisioning.md": "digest-pinned network-isolated StreamMaxLength MaxScanSize MaxFileSize MaxRecursion MaxFiles AlertExceedsMax 24 hours fail closed",
     "docs/release/production-readiness/v2-029/capability-provisioning.md": "least privilege v2_029_upload_support_case_bind CLI upload-access-provision bind dry run revoke",
-    "docs/release/production-readiness/v2-029/guard-provisioning.md": "uploads.stock_sheet.enabled uploads.product_image.enabled uploads.scan.enforce uploads.product_image.public_variants.enabled uploads.emergency_pause",
+    "docs/release/production-readiness/v2-029/guard-provisioning.md": "uploads.stock_sheet.enabled uploads.fresh_produce_sheet.enabled uploads.product_image.enabled uploads.scan.enforce uploads.product_image.public_variants.enabled uploads.emergency_pause",
     "docs/release/production-readiness/v2-029/rollback-drill.md": "rollback create finalize readiness quarantine audit idempotency recovery scrub",
     "ops/runbooks/v2-029-upload-incident.md": "emergency pause scanner outage stale signatures storage failure worker recovery fail closed",
     "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json": JSON.stringify(v2029SyntheticVerification()),
