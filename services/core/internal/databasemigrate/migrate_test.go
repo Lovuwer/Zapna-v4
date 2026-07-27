@@ -441,7 +441,8 @@ func TestGooseEntrypointsUseMigrationAuthority(t *testing.T) {
 				violations = append(violations, fmt.Sprintf("%s: %s goose.%s", relative, detail, selector.Sel.Name))
 				return true
 			}
-			if integrationDBAliases[identifier.Name] && selector.Sel.Name == "DownOneAtExactHeadForFixture" {
+			if integrationDBAliases[identifier.Name] &&
+				(selector.Sel.Name == "DownOneAtExactHeadForFixture" || selector.Sel.Name == "ReapplyOneAtExactHeadForFixture") {
 				if direct && boundedFixtureRollbackAllowed(relative, functionName, args) {
 					return true
 				}

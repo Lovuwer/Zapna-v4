@@ -335,7 +335,7 @@ func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
 	adminConfig.Database = databaseName
 	adminDB := stdlib.OpenDB(*adminConfig)
 	t.Cleanup(func() { _ = adminDB.Close() })
-	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607260029, nil); err != nil {
+	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, nil, 202607260029); err != nil {
 		t.Fatalf("empty-compatible fresh-produce down/up: %v", err)
 	}
 

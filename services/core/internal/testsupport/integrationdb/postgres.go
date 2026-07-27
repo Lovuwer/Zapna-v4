@@ -61,8 +61,8 @@ func ReapplyOneAtExactHeadForFixture(
 	ctx context.Context,
 	database *sql.DB,
 	migrationDir string,
-	exactHead int64,
 	whileRolledBack func() error,
+	exactHead int64,
 ) error {
 	if err := DownOneAtExactHeadForFixture(ctx, database, migrationDir, exactHead); err != nil {
 		return err
