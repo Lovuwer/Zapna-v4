@@ -700,6 +700,7 @@ async function createV2029SecurityFixture() {
     "docs/release/production-readiness/v2-029/guard-provisioning.md": "uploads.stock_sheet.enabled uploads.fresh_produce_sheet.enabled uploads.product_image.enabled uploads.scan.enforce uploads.product_image.public_variants.enabled uploads.emergency_pause",
     "docs/release/production-readiness/v2-029/rollback-drill.md": "rollback create finalize readiness quarantine audit idempotency recovery scrub",
     "ops/runbooks/v2-029-upload-incident.md": "emergency pause scanner outage stale signatures storage failure worker recovery fail closed",
+    "scripts/v2-029/upload-rc-stack.ts": "pg_advisory_xact_lock v2-029:upload-guard: uploads.product_image.public_variants.enabled FROM guard_lock",
     "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json": JSON.stringify(v2029SyntheticVerification()),
   };
   for (const [path, content] of Object.entries(files)) {
