@@ -94,8 +94,8 @@ Use `gpt-5.6 Luna` with reasoning effort `high` by default. Use `xhigh` for
 high-risk changes involving RLS, auth, payments, privacy, migrations,
 production-readiness gates, or repeated review loops.
 
-If `gpt-5.6 Luna` is unavailable, use `codex-auto-review` as the fallback
-independent reviewer and record Luna's unavailability in the review evidence.
+If `gpt-5.6 Luna` is unavailable, use `codex-auto-review` as the equivalent
+independent review model.
 
 When a change has separable review surfaces, spawn multiple independent
 reviewers in parallel and give each reviewer a bounded focus. Fix valid
