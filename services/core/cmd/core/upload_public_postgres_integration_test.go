@@ -6,7 +6,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -16,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/xuri/excelize/v2"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
@@ -23,10 +28,226 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
+	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 	"github.com/zapna/core/internal/testsupport/providerfixture"
 	"github.com/zapna/core/internal/uploads"
 )
+
+func TestFreshProduceSheetPostgresS3EndToEndIntegration(t *testing.T) {
+	ctx, pool := openFreshUploadPublicIntegrationPool(t)
+	fixture := seedUploadPublicIntegrationFixture(t, ctx, pool)
+	storage := newUploadPublicIntegrationStorage(t, ctx)
+	store := uploads.NewPostgresUploadStore(pool)
+	auditWriter := audit.NewPostgresWriter(pool)
+	access := uploads.NewUploadAccessService(store, time.Now)
+	session := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID: fixture.actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: fixture.tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{
+			authz.CapabilityUploadRequest,
+			authz.CapabilityUploadFinalizeRequest,
+			authz.CapabilityUploadMetadataRead,
+			authz.CapabilityUploadCancel,
+		}},
+	}}}
+	server := httpserver.NewWithOptions(testBuildInfo(), httpserver.Options{
+		Environment:            api.EnvironmentLocal,
+		Listener:               api.ListenerPublic,
+		IdempotencyStore:       idempotency.NewPostgresStore(pool),
+		IdempotencyAuditWriter: auditWriter,
+		UploadCreator: uploads.NewUploadService(uploads.UploadServiceConfig{
+			Transactions: store,
+			Storage:      storage,
+		}),
+		UploadFinalizer: uploads.NewUploadFinalizer(uploads.UploadFinalizerConfig{
+			Store: store, Storage: storage, ExecutorActorID: uuid.NewString(), Now: time.Now,
+		}),
+		UploadAccess: access,
+		UploadRouteSecurityResolver: productionUploadRouteSecurityResolver(
+			session, access, uploads.NewExactUploadSupportResolver(pool),
+		),
+	})
+
+	disabledBody := uploadPublicCreateBody(t, "fresh.csv", uploads.MIMETextCSV, []byte("sku,stock\nopaque,7\n"))
+	disabled := performUploadPublicIntegrationJSONRequest(
+		t, server, fixture, http.MethodPost, "/v1/uploads/fresh-produce-sheets", "fresh-disabled-"+uuid.NewString(), disabledBody,
+	)
+	if disabled.Code != http.StatusServiceUnavailable || !strings.Contains(disabled.Body.String(), string(uploads.ProblemFeatureDisabled)) {
+		t.Fatalf("default-off fresh create = %d/%s", disabled.Code, disabled.Body.String())
+	}
+
+	withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO upload_guard_policy (
+			  tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, 'uploads.fresh_produce_sheet.enabled', true, $4::uuid)
+			ON CONFLICT (tenant_id, store_id, outlet_id, guard_key)
+			DO UPDATE SET enabled = EXCLUDED.enabled, updated_by_actor_id = EXCLUDED.updated_by_actor_id
+		`, fixture.tenantID, fixture.storeID, fixture.outletID, fixture.actorID)
+		return err
+	})
+
+	processor, err := uploads.NewUploadWorkerProcessor(uploads.UploadWorkerProcessorConfig{
+		Storage: storage, Scanner: uploadPublicCleanScanner{}, AuditWriter: auditWriter,
+	})
+	if err != nil {
+		t.Fatalf("create upload processor: %v", err)
+	}
+	scheduler, err := jobs.NewUploadProcessScheduler(jobs.UploadProcessSchedulerConfig{
+		Store: store, Processor: jobs.TenantUploadProcessUnit{Processor: processor},
+		Runner: jobs.DBTenantRunner{Beginner: pool},
+		WorkerOptions: jobs.WorkerRunOptions{
+			IdempotencyStore: idempotency.NewPostgresStore(pool),
+			AuditWriter:      auditWriter,
+			IdempotencyTTL:   5 * time.Second,
+		},
+		BatchSize: 16, Concurrency: 1,
+	})
+	if err != nil {
+		t.Fatalf("create upload scheduler: %v", err)
+	}
+	readiness := uploads.NewUploadReadinessService(store, time.Now)
+	source := uploads.NewReadyStockSheetSourceService(store, storage, time.Now)
+
+	for _, test := range []struct {
+		name        string
+		filename    string
+		contentType string
+		body        func(*testing.T) []byte
+	}{
+		{
+			name: "csv", filename: "fresh.csv", contentType: uploads.MIMETextCSV,
+			body: func(*testing.T) []byte { return []byte("sku,stock\nopaque,7\n") },
+		},
+		{
+			name: "xlsx", filename: "fresh.xlsx", contentType: uploads.MIMEXLSX,
+			body: uploadPublicSafeXLSX,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := test.body(t)
+			create := performUploadPublicIntegrationJSONRequest(
+				t,
+				server,
+				fixture,
+				http.MethodPost,
+				"/v1/uploads/fresh-produce-sheets",
+				"fresh-create-"+test.name+"-"+uuid.NewString(),
+				uploadPublicCreateBody(t, test.filename, test.contentType, body),
+			)
+			if create.Code != http.StatusCreated || create.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("fresh create = %d headers=%v body=%s", create.Code, create.Header(), create.Body.String())
+			}
+			var created struct {
+				Data struct {
+					UploadID string `json:"upload_id"`
+					Transfer struct {
+						URL    string            `json:"url"`
+						Fields map[string]string `json:"fields"`
+					} `json:"transfer"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil {
+				t.Fatalf("decode fresh create response: %v", err)
+			}
+			if _, err := uuid.Parse(created.Data.UploadID); err != nil || created.Data.Transfer.URL == "" || len(created.Data.Transfer.Fields) == 0 {
+				t.Fatalf("fresh create response = %#v", created.Data)
+			}
+			if status := submitUploadPublicPresignedPost(t, created.Data.Transfer.URL, created.Data.Transfer.Fields, body); status < 200 || status >= 300 {
+				t.Fatalf("fresh transfer status = %d", status)
+			}
+
+			finalized := performUploadPublicIntegrationJSONRequest(
+				t,
+				server,
+				fixture,
+				http.MethodPost,
+				"/v1/uploads/"+created.Data.UploadID+"/finalize",
+				"fresh-finalize-"+test.name+"-"+uuid.NewString(),
+				[]byte(`{}`),
+			)
+			if finalized.Code != http.StatusOK || finalized.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("fresh finalize = %d headers=%v body=%s", finalized.Code, finalized.Header(), finalized.Body.String())
+			}
+			var finalizedEnvelope struct {
+				Data struct {
+					Kind  string `json:"kind"`
+					State string `json:"state"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(finalized.Body.Bytes(), &finalizedEnvelope); err != nil {
+				t.Fatalf("decode fresh finalize response: %v", err)
+			}
+			if finalizedEnvelope.Data.Kind != string(uploads.KindFreshProduceSheet) || finalizedEnvelope.Data.State != string(uploads.StateScanQueued) {
+				t.Fatalf("fresh finalized metadata = %#v", finalizedEnvelope.Data)
+			}
+
+			if err := scheduler.RunOnce(ctx); err != nil {
+				t.Fatalf("process fresh scan: %v", err)
+			}
+			if err := scheduler.RunOnce(ctx); err != nil {
+				t.Fatalf("process fresh sheet safety: %v", err)
+			}
+
+			request := uploads.UploadRequestContext{
+				Scope: uploads.Scope{
+					TenantID: fixture.tenantID,
+					StoreID:  fixture.storeID,
+					OutletID: fixture.outletID,
+				},
+				ActorType: "service",
+				ActorID:   "service:v2-033-parser",
+				RequestID: uuid.NewString(),
+				TraceID:   uuid.NewString(),
+			}
+			ready, err := readiness.ReadyForParse(ctx, request, created.Data.UploadID)
+			if err != nil {
+				t.Fatalf("fresh readiness: %v", err)
+			}
+			if ready.Kind != uploads.KindFreshProduceSheet || ready.State != uploads.StateReady ||
+				ready.DetectedContentType != test.contentType || ready.FinalSizeBytes != int64(len(body)) {
+				t.Fatalf("fresh readiness = %#v", ready)
+			}
+
+			exact, err := source.Open(ctx, request, created.Data.UploadID)
+			if err != nil {
+				t.Fatalf("open exact fresh source: %v", err)
+			}
+			got, readErr := io.ReadAll(exact.Body)
+			closeErr := exact.Body.Close()
+			if readErr != nil || closeErr != nil {
+				t.Fatalf("read/close exact fresh source: %v/%v", readErr, closeErr)
+			}
+			bodyDigest := sha256.Sum256(body)
+			if !bytes.Equal(got, body) || exact.Readiness.Kind != uploads.KindFreshProduceSheet ||
+				exact.Readiness.ContentSHA256 != hex.EncodeToString(bodyDigest[:]) {
+				t.Fatalf("exact fresh source mismatch: bytes=%d readiness=%#v", len(got), exact.Readiness)
+			}
+
+			starter := importparser.NewParseRunStarter(importparser.ParseRunStarterConfig{
+				Readiness:     readiness,
+				Store:         uploadPublicUnexpectedParseRunStore{},
+				ParserVersion: "v2-033-current",
+			})
+			parserRequest := request
+			parserRequest.ActorType = string(authstepup.ActorTypeTenantMember)
+			parserRequest.ActorID = fixture.actorID
+			parserRequest.RequestID = uuid.NewString()
+			_, err = starter.Start(ctx, importparser.ParseRunStartCommand{
+				Request: parserRequest,
+				Input: importparser.ParseRunCreateInput{
+					UploadID: created.Data.UploadID,
+					StoreID:  fixture.storeID,
+					OutletID: fixture.outletID,
+				},
+			})
+			if !errors.Is(err, importparser.ProblemUploadNotReady) {
+				t.Fatalf("current V2-033 fresh-kind result = %v, want %v", err, importparser.ProblemUploadNotReady)
+			}
+		})
+	}
+}
 
 func TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres(t *testing.T) {
 	ctx, pool := openUploadPublicIntegrationPool(t)
@@ -153,9 +374,25 @@ type uploadPublicIntegrationFixture struct {
 }
 
 func openUploadPublicIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	return openUploadPublicIntegrationPoolAtHead(t, false)
+}
+
+func openFreshUploadPublicIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	return openUploadPublicIntegrationPoolAtHead(t, true)
+}
+
+func openUploadPublicIntegrationPoolAtHead(t *testing.T, repositoryHead bool) (context.Context, *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "v2029_upload_public")
+	migrationDir := filepath.Join("..", "..", "migrations")
+	var pool *pgxpool.Pool
+	var cleanup func(context.Context) error
+	var err error
+	if repositoryHead {
+		pool, cleanup, err = integrationdb.OpenMigratedHead(ctx, migrationDir, "v2029_upload_public_fresh")
+	} else {
+		pool, cleanup, err = integrationdb.OpenMigrated(ctx, "", migrationDir, "v2029_upload_public")
+	}
 	if err != nil {
 		t.Fatalf("open isolated upload public integration database: %v", err)
 	}
@@ -339,11 +576,16 @@ func newUploadPublicIntegrationStorage(t *testing.T, ctx context.Context) upload
 
 func performUploadPublicIntegrationRequest(t *testing.T, handler http.Handler, fixture uploadPublicIntegrationFixture, method string, path string, key string) *httptest.ResponseRecorder {
 	t.Helper()
-	body := strings.NewReader("")
+	body := []byte(nil)
 	if method == http.MethodPost {
-		body = strings.NewReader(`{}`)
+		body = []byte(`{}`)
 	}
-	request := httptest.NewRequest(method, path, body)
+	return performUploadPublicIntegrationJSONRequest(t, handler, fixture, method, path, key, body)
+}
+
+func performUploadPublicIntegrationJSONRequest(t *testing.T, handler http.Handler, fixture uploadPublicIntegrationFixture, method string, path string, key string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	request := httptest.NewRequest(method, path, bytes.NewReader(body))
 	request.Header.Set("Authorization", "Bearer public-upload-integration")
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set(api.RequestIDHeader, fixture.requestID)
@@ -355,6 +597,100 @@ func performUploadPublicIntegrationRequest(t *testing.T, handler http.Handler, f
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	return response
+}
+
+func uploadPublicCreateBody(t *testing.T, filename string, contentType string, body []byte) []byte {
+	t.Helper()
+	digest := sha256.Sum256(body)
+	encoded, err := json.Marshal(map[string]any{
+		"original_filename": filename,
+		"content_type":      contentType,
+		"size_bytes":        len(body),
+		"sha256":            hex.EncodeToString(digest[:]),
+	})
+	if err != nil {
+		t.Fatalf("encode public upload create body: %v", err)
+	}
+	return encoded
+}
+
+func submitUploadPublicPresignedPost(t *testing.T, targetURL string, fields map[string]string, body []byte) int {
+	t.Helper()
+	var requestBody bytes.Buffer
+	writer := multipart.NewWriter(&requestBody)
+	for key, value := range fields {
+		if err := writer.WriteField(key, value); err != nil {
+			t.Fatalf("write presigned field: %v", err)
+		}
+	}
+	file, err := writer.CreateFormFile("file", "upload.bin")
+	if err != nil {
+		t.Fatalf("create presigned file field: %v", err)
+	}
+	if _, err := file.Write(body); err != nil {
+		t.Fatalf("write presigned file: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close presigned multipart body: %v", err)
+	}
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, targetURL, &requestBody)
+	if err != nil {
+		t.Fatalf("create presigned request: %v", err)
+	}
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	provider, err := providerfixture.LoadFromEnvironment()
+	if err != nil {
+		t.Fatal("provider fixture is required")
+	}
+	response, err := provider.HTTPClient.Do(request)
+	if err != nil {
+		t.Fatalf("submit presigned request: %v", err)
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return response.StatusCode
+}
+
+func uploadPublicSafeXLSX(t *testing.T) []byte {
+	t.Helper()
+	workbook := excelize.NewFile()
+	t.Cleanup(func() {
+		if err := workbook.Close(); err != nil {
+			t.Errorf("close XLSX fixture: %v", err)
+		}
+	})
+	if err := workbook.SetCellValue("Sheet1", "A1", "opaque"); err != nil {
+		t.Fatalf("write XLSX fixture: %v", err)
+	}
+	buffer, err := workbook.WriteToBuffer()
+	if err != nil {
+		t.Fatalf("encode XLSX fixture: %v", err)
+	}
+	return buffer.Bytes()
+}
+
+type uploadPublicCleanScanner struct{}
+
+func (uploadPublicCleanScanner) Scan(_ context.Context, source io.Reader) (uploads.ScanResult, error) {
+	if _, err := io.Copy(io.Discard, source); err != nil {
+		return uploads.ScanResult{}, err
+	}
+	return uploads.ScanResult{
+		Outcome:         uploads.ScannerClean,
+		EngineVersion:   "integration",
+		DatabaseVersion: "integration",
+		SignatureAt:     time.Now().UTC(),
+	}, nil
+}
+
+type uploadPublicUnexpectedParseRunStore struct{}
+
+func (uploadPublicUnexpectedParseRunStore) WithParseRunTenant(
+	context.Context,
+	uploads.UploadRequestContext,
+	func(context.Context, importparser.ParseRunStartTransaction) error,
+) error {
+	return errors.New("fresh produce must be rejected before V2-033 persistence")
 }
 
 func withUploadPublicTenant(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture uploadPublicIntegrationFixture, operation func(context.Context, coredb.Tx) error) {
