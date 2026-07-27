@@ -13,8 +13,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,23 +53,7 @@ func TestFreshProduceSheetPostgresS3EndToEndIntegration(t *testing.T) {
 			authz.CapabilityUploadCancel,
 		}},
 	}}}
-	server := httpserver.NewWithOptions(testBuildInfo(), httpserver.Options{
-		Environment:            api.EnvironmentLocal,
-		Listener:               api.ListenerPublic,
-		IdempotencyStore:       idempotency.NewPostgresStore(pool),
-		IdempotencyAuditWriter: auditWriter,
-		UploadCreator: uploads.NewUploadService(uploads.UploadServiceConfig{
-			Transactions: store,
-			Storage:      storage,
-		}),
-		UploadFinalizer: uploads.NewUploadFinalizer(uploads.UploadFinalizerConfig{
-			Store: store, Storage: storage, ExecutorActorID: uuid.NewString(), Now: time.Now,
-		}),
-		UploadAccess: access,
-		UploadRouteSecurityResolver: productionUploadRouteSecurityResolver(
-			session, access, uploads.NewExactUploadSupportResolver(pool),
-		),
-	})
+	server := newFreshUploadPublicServer(pool, store, storage, auditWriter, access, session, fixture)
 
 	disabledBody := uploadPublicCreateBody(t, "fresh.csv", uploads.MIMETextCSV, []byte("sku,stock\nopaque,7\n"))
 	disabled := performUploadPublicIntegrationJSONRequest(
@@ -78,6 +64,14 @@ func TestFreshProduceSheetPostgresS3EndToEndIntegration(t *testing.T) {
 	}
 
 	withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE upload_guard_policy
+			SET enabled = false, updated_by_actor_id = $4::uuid
+			WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
+			  AND guard_key = 'uploads.stock_sheet.enabled'
+		`, fixture.tenantID, fixture.storeID, fixture.outletID, fixture.actorID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO upload_guard_policy (
 			  tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id
@@ -87,6 +81,7 @@ func TestFreshProduceSheetPostgresS3EndToEndIntegration(t *testing.T) {
 		`, fixture.tenantID, fixture.storeID, fixture.outletID, fixture.actorID)
 		return err
 	})
+	testFreshProducePublicCreateFailureMatrix(t, ctx, pool, fixture, store, storage, auditWriter, access, session, server)
 
 	processor, err := uploads.NewUploadWorkerProcessor(uploads.UploadWorkerProcessorConfig{
 		Storage: storage, Scanner: uploadPublicCleanScanner{}, AuditWriter: auditWriter,
@@ -249,6 +244,328 @@ func TestFreshProduceSheetPostgresS3EndToEndIntegration(t *testing.T) {
 	}
 }
 
+func newFreshUploadPublicServer(
+	pool *pgxpool.Pool,
+	store *uploads.PostgresUploadStore,
+	storage uploads.UploadStorage,
+	auditWriter *audit.PostgresWriter,
+	access *uploads.UploadAccessService,
+	session *visibilityRouteAuthSessionStub,
+	assignedFixture uploadPublicIntegrationFixture,
+) http.Handler {
+	return httpserver.NewWithOptions(testBuildInfo(), httpserver.Options{
+		Environment:            api.EnvironmentLocal,
+		Listener:               api.ListenerPublic,
+		IdempotencyStore:       idempotency.NewPostgresStore(pool),
+		IdempotencyAuditWriter: auditWriter,
+		UploadCreator: uploads.NewUploadService(uploads.UploadServiceConfig{
+			Transactions: store,
+			Storage:      storage,
+		}),
+		UploadFinalizer: uploads.NewUploadFinalizer(uploads.UploadFinalizerConfig{
+			Store: store, Storage: storage, ExecutorActorID: uuid.NewString(), Now: time.Now,
+		}),
+		UploadAccess: access,
+		UploadRouteSecurityResolver: productionUploadRouteSecurityResolver(
+			session,
+			access,
+			uploads.NewExactUploadSupportResolver(pool),
+			uploads.Scope{
+				TenantID: assignedFixture.tenantID,
+				StoreID:  assignedFixture.storeID,
+				OutletID: assignedFixture.outletID,
+			},
+		),
+	})
+}
+
+func testFreshProducePublicCreateFailureMatrix(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	fixture uploadPublicIntegrationFixture,
+	store *uploads.PostgresUploadStore,
+	storage uploads.UploadStorage,
+	auditWriter *audit.PostgresWriter,
+	access *uploads.UploadAccessService,
+	session *visibilityRouteAuthSessionStub,
+	server http.Handler,
+) {
+	t.Helper()
+	const freshPath = "/v1/uploads/fresh-produce-sheets"
+	validBody := uploadPublicCreateBody(t, "fresh.csv", uploads.MIMETextCSV, []byte("sku,stock\nmatrix,3\n"))
+
+	t.Run("fresh guard is isolated from stock", func(t *testing.T) {
+		stockBody := uploadPublicCreateBody(t, "stock.csv", uploads.MIMETextCSV, []byte("sku,stock\nmatrix,3\n"))
+		response := performUploadPublicIntegrationJSONRequest(
+			t, server, fixture, http.MethodPost, "/v1/uploads/stock-sheets", "stock-disabled-"+uuid.NewString(), stockBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusServiceUnavailable, string(uploads.ProblemFeatureDisabled))
+	})
+
+	t.Run("validation and request boundary failures", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			body   []byte
+			status int
+			code   string
+		}{
+			{name: "malformed body", body: []byte(`{"original_filename":`), status: http.StatusBadRequest, code: "request.validation_failed"},
+			{name: "unsupported type", body: uploadPublicCreateBody(t, "fresh.bin", "application/octet-stream", []byte("opaque")), status: http.StatusUnsupportedMediaType, code: string(uploads.ProblemContentTypeNotAllowed)},
+			{name: "oversize", body: uploadPublicCreateBodyForSize(t, "fresh.csv", uploads.MIMETextCSV, 15*1024*1024+1, strings.Repeat("a", 64)), status: http.StatusRequestEntityTooLarge, code: string(uploads.ProblemSizeLimitExceeded)},
+			{name: "checksum", body: uploadPublicCreateBodyForSize(t, "fresh.csv", uploads.MIMETextCSV, 1, "bad"), status: http.StatusUnprocessableEntity, code: string(uploads.ProblemChecksumMismatch)},
+		}
+		for _, test := range cases {
+			t.Run(test.name, func(t *testing.T) {
+				response := performUploadPublicIntegrationJSONRequest(
+					t, server, fixture, http.MethodPost, freshPath, "fresh-invalid-"+uuid.NewString(), test.body,
+				)
+				assertUploadPublicProblem(t, response, test.status, test.code)
+			})
+		}
+	})
+
+	t.Run("missing capability", func(t *testing.T) {
+		deniedSession := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+			ActorID: fixture.actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: fixture.tenantID,
+		}}}
+		denied := newFreshUploadPublicServer(pool, store, storage, auditWriter, access, deniedSession, fixture)
+		response := performUploadPublicIntegrationJSONRequest(
+			t, denied, fixture, http.MethodPost, freshPath, "fresh-denied-"+uuid.NewString(), validBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+	})
+
+	t.Run("wrong tenant store and outlet fail closed", func(t *testing.T) {
+		wrongTenantSession := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+			ActorID: fixture.actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: uuid.NewString(),
+			Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{authz.CapabilityUploadRequest}},
+		}}}
+		wrongTenant := newFreshUploadPublicServer(pool, store, storage, auditWriter, access, wrongTenantSession, fixture)
+		response := performUploadPublicIntegrationJSONRequest(
+			t, wrongTenant, fixture, http.MethodPost, freshPath, "fresh-wrong-tenant-"+uuid.NewString(), validBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusNotFound, "object.not_found")
+
+		wrongScope := fixture
+		wrongScope.storeID = uuid.NewString()
+		wrongScope.outletID = uuid.NewString()
+		response = performUploadPublicIntegrationJSONRequest(
+			t, server, wrongScope, http.MethodPost, freshPath, "fresh-wrong-scope-"+uuid.NewString(), validBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusNotFound, "object.not_found")
+	})
+
+	t.Run("same tenant second outlet is not assigned authority", func(t *testing.T) {
+		second := fixture
+		second.outletID = uuid.NewString()
+		withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO outlet (tenant_id, store_id, outlet_id, name, status)
+				VALUES ($1::uuid, $2::uuid, $3::uuid, 'V2-029 unassigned outlet', 'active')
+			`, second.tenantID, second.storeID, second.outletID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `
+				INSERT INTO upload_guard_policy (
+				  tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id
+				) VALUES ($1::uuid, $2::uuid, $3::uuid, 'uploads.fresh_produce_sheet.enabled', true, $4::uuid)
+			`, second.tenantID, second.storeID, second.outletID, second.actorID)
+			return err
+		})
+		key := "fresh-unassigned-outlet-" + uuid.NewString()
+		var acceptedAuditsBefore int
+		withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM api_audit_log WHERE action = 'upload.create.accepted'`).Scan(&acceptedAuditsBefore)
+		})
+		response := performUploadPublicIntegrationJSONRequest(
+			t, server, second, http.MethodPost, freshPath, key, validBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusNotFound, "object.not_found")
+		var uploadCount, idempotencyCount, acceptedAuditsAfter int
+		withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT
+				  (SELECT count(*) FROM upload_object WHERE outlet_id = $1::uuid),
+				  (SELECT count(*) FROM idempotency_record
+				   WHERE scope = 'upload.create.fresh_produce_sheet.v1' AND key = $2),
+				  (SELECT count(*) FROM api_audit_log WHERE action = 'upload.create.accepted')
+			`, second.outletID, key).Scan(&uploadCount, &idempotencyCount, &acceptedAuditsAfter)
+		})
+		if uploadCount != 0 || idempotencyCount != 0 || acceptedAuditsAfter != acceptedAuditsBefore {
+			t.Fatalf(
+				"unassigned outlet persisted upload/idempotency/accepted-audit side effects = %d/%d/%d->%d",
+				uploadCount, idempotencyCount, acceptedAuditsBefore, acceptedAuditsAfter,
+			)
+		}
+	})
+
+	t.Run("changed body reuses no idempotency authority", func(t *testing.T) {
+		key := "fresh-key-reuse-" + uuid.NewString()
+		first := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, validBody)
+		if first.Code != http.StatusCreated {
+			t.Fatalf("first fresh key use = %d/%s", first.Code, first.Body.String())
+		}
+		changed := uploadPublicCreateBody(t, "changed.csv", uploads.MIMETextCSV, []byte("sku,stock\nmatrix,3\n"))
+		assertUploadPublicProblem(
+			t,
+			performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, changed),
+			http.StatusConflict,
+			"idempotency.key_reuse",
+		)
+	})
+
+	t.Run("stock and fresh scopes are independent", func(t *testing.T) {
+		setUploadPublicGuard(t, ctx, pool, fixture, "uploads.stock_sheet.enabled", true)
+		t.Cleanup(func() {
+			setUploadPublicGuard(t, context.Background(), pool, fixture, "uploads.stock_sheet.enabled", false)
+		})
+		key := "cross-kind-" + uuid.NewString()
+		fresh := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, validBody)
+		stockBody := uploadPublicCreateBody(t, "stock.csv", uploads.MIMETextCSV, []byte("sku,stock\nmatrix,3\n"))
+		stock := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, "/v1/uploads/stock-sheets", key, stockBody)
+		if fresh.Code != http.StatusCreated || stock.Code != http.StatusCreated ||
+			uploadPublicResponseID(t, fresh) == uploadPublicResponseID(t, stock) {
+			t.Fatalf("fresh/stock scope isolation = %d/%s and %d/%s", fresh.Code, fresh.Body.String(), stock.Code, stock.Body.String())
+		}
+		setUploadPublicGuard(t, ctx, pool, fixture, "uploads.stock_sheet.enabled", false)
+	})
+
+	t.Run("concurrent duplicate has one resource and replayed transfer instructions", func(t *testing.T) {
+		const callers = 8
+		key := "fresh-concurrent-" + uuid.NewString()
+		start := make(chan struct{})
+		responses := make(chan *httptest.ResponseRecorder, callers)
+		servers := make([]http.Handler, callers)
+		for index := range servers {
+			concurrentSession := &visibilityRouteAuthSessionStub{response: session.response}
+			servers[index] = newFreshUploadPublicServer(pool, store, storage, auditWriter, access, concurrentSession, fixture)
+		}
+		var group sync.WaitGroup
+		for index := range callers {
+			group.Add(1)
+			go func(handler http.Handler) {
+				defer group.Done()
+				requestFixture := fixture
+				requestFixture.requestID = uuid.NewString()
+				<-start
+				responses <- performUploadPublicIntegrationJSONRequest(
+					t, handler, requestFixture, http.MethodPost, freshPath, key, validBody,
+				)
+			}(servers[index])
+		}
+		close(start)
+		group.Wait()
+		close(responses)
+		uploadIDs := map[string]struct{}{}
+		replayed := 0
+		for response := range responses {
+			if response.Code != http.StatusCreated {
+				t.Fatalf("concurrent fresh response = %d/%s", response.Code, response.Body.String())
+			}
+			uploadIDs[uploadPublicResponseID(t, response)] = struct{}{}
+			if response.Header().Get("Idempotency-Replayed") == "true" {
+				replayed++
+			}
+		}
+		if len(uploadIDs) != 1 || replayed != callers-1 {
+			t.Fatalf("concurrent fresh resources/replays = %d/%d, want 1/%d", len(uploadIDs), replayed, callers-1)
+		}
+	})
+
+	t.Run("signer failure commits resource and exact replay refreshes transfer", func(t *testing.T) {
+		failingStorage := newUploadPublicIntegrationSigningFailureStorage(t, ctx)
+		failingServer := newFreshUploadPublicServer(pool, store, failingStorage, auditWriter, access, session, fixture)
+		key := "fresh-signer-" + uuid.NewString()
+		first := performUploadPublicIntegrationJSONRequest(t, failingServer, fixture, http.MethodPost, freshPath, key, validBody)
+		assertUploadPublicProblem(t, first, http.StatusServiceUnavailable, "system.dependency_unready")
+		resourceID := uploadPublicIdempotencyResourceID(t, ctx, pool, fixture, "upload.create.fresh_produce_sheet.v1", key)
+		replay := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, validBody)
+		if replay.Code != http.StatusCreated || replay.Header().Get("Idempotency-Replayed") != "true" ||
+			uploadPublicResponseID(t, replay) != resourceID {
+			t.Fatalf("fresh signer replay = %d headers=%v body=%s resource=%s", replay.Code, replay.Header(), replay.Body.String(), resourceID)
+		}
+	})
+
+	t.Run("failed retryable restart wins and completes", func(t *testing.T) {
+		key := "fresh-restart-" + uuid.NewString()
+		requestHash := uploadPublicCreateRequestHash(t, fixture, freshPath, validBody)
+		idempotencyStore := idempotency.NewPostgresStore(pool)
+		attemptID := uuid.NewString()
+		begin, err := idempotencyStore.Begin(ctx, idempotency.Record{
+			TenantID: fixture.tenantID, Scope: "upload.create.fresh_produce_sheet.v1", Key: key,
+			RequestHash: requestHash, ActorType: string(authstepup.ActorTypeTenantMember), ActorID: fixture.actorID,
+			RequestID: attemptID, ExpiresAt: time.Now().UTC().Add(time.Hour),
+		})
+		if err != nil || begin.Outcome != idempotency.BeginStarted {
+			t.Fatalf("seed fresh retryable begin = %#v/%v", begin, err)
+		}
+		failure, err := idempotencyStore.MarkFailedRetryable(ctx, fixture.tenantID, "upload.create.fresh_produce_sheet.v1", key, idempotency.RetryableFailure{
+			RequestHash: requestHash, ExpectedAttemptID: attemptID, SafeStatus: http.StatusServiceUnavailable,
+			SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+		})
+		if err != nil || !failure.Won {
+			t.Fatalf("seed fresh failed_retryable = %#v/%v", failure, err)
+		}
+		response := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, validBody)
+		if response.Code != http.StatusCreated || response.Header().Get("Idempotency-Replayed") == "true" {
+			t.Fatalf("fresh retry restart = %d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+		}
+	})
+
+	t.Run("stale in progress remains fenced", func(t *testing.T) {
+		key := "fresh-in-progress-" + uuid.NewString()
+		requestHash := uploadPublicCreateRequestHash(t, fixture, freshPath, validBody)
+		attemptID := uuid.NewString()
+		begin, err := idempotency.NewPostgresStore(pool).Begin(ctx, idempotency.Record{
+			TenantID: fixture.tenantID, Scope: "upload.create.fresh_produce_sheet.v1", Key: key,
+			RequestHash: requestHash, ActorType: string(authstepup.ActorTypeTenantMember), ActorID: fixture.actorID,
+			RequestID: attemptID, ExpiresAt: time.Now().UTC().Add(time.Hour),
+		})
+		if err != nil || begin.Outcome != idempotency.BeginStarted {
+			t.Fatalf("seed fresh in-progress = %#v/%v", begin, err)
+		}
+		withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := tx.Exec(ctx, `
+				UPDATE idempotency_record SET updated_at = now() - interval '2 hours'
+				WHERE scope = 'upload.create.fresh_produce_sheet.v1' AND key = $1
+			`, key)
+			return err
+		})
+		response := performUploadPublicIntegrationJSONRequest(t, server, fixture, http.MethodPost, freshPath, key, validBody)
+		assertUploadPublicProblem(t, response, http.StatusConflict, "idempotency.in_progress")
+		var state, storedAttempt string
+		withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT state, request_id::text FROM idempotency_record
+				WHERE scope = 'upload.create.fresh_produce_sheet.v1' AND key = $1
+			`, key).Scan(&state, &storedAttempt)
+		})
+		if state != idempotency.StateInProgress || storedAttempt != attemptID {
+			t.Fatalf("fresh in-progress fence = %s/%s, want %s/%s", state, storedAttempt, idempotency.StateInProgress, attemptID)
+		}
+	})
+
+	t.Run("stored response digest mismatch remains fail closed", func(t *testing.T) {
+		testUploadPublicStoredResponseMismatch(t, ctx, pool, fixture)
+	})
+
+	t.Run("emergency pause blocks only while active", func(t *testing.T) {
+		setUploadPublicGuard(t, ctx, pool, fixture, "uploads.emergency_pause", true)
+		response := performUploadPublicIntegrationJSONRequest(
+			t, server, fixture, http.MethodPost, freshPath, "fresh-paused-"+uuid.NewString(), validBody,
+		)
+		assertUploadPublicProblem(t, response, http.StatusServiceUnavailable, string(uploads.ProblemFeatureDisabled))
+		setUploadPublicGuard(t, ctx, pool, fixture, "uploads.emergency_pause", false)
+		resumed := performUploadPublicIntegrationJSONRequest(
+			t, server, fixture, http.MethodPost, freshPath, "fresh-resumed-"+uuid.NewString(), validBody,
+		)
+		if resumed.Code != http.StatusCreated {
+			t.Fatalf("fresh create after guarded resume = %d/%s", resumed.Code, resumed.Body.String())
+		}
+	})
+}
+
 func TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres(t *testing.T) {
 	ctx, pool := openUploadPublicIntegrationPool(t)
 	fixture := seedUploadPublicIntegrationFixture(t, ctx, pool)
@@ -273,7 +590,10 @@ func TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres(t *testing.T) {
 		}),
 		UploadAccess: access,
 		UploadRouteSecurityResolver: productionUploadRouteSecurityResolver(
-			session, access, uploads.NewExactUploadSupportResolver(pool),
+			session,
+			access,
+			uploads.NewExactUploadSupportResolver(pool),
+			uploads.Scope{TenantID: fixture.tenantID, StoreID: fixture.storeID, OutletID: fixture.outletID},
 		),
 	})
 
@@ -559,6 +879,68 @@ func newUploadPublicIntegrationStorage(t *testing.T, ctx context.Context) upload
 	if err != nil {
 		t.Fatal("provider fixture is required")
 	}
+	return newUploadPublicIntegrationStorageForProvider(t, ctx, provider)
+}
+
+func newUploadPublicIntegrationSigningFailureStorage(t *testing.T, ctx context.Context) uploads.UploadStorage {
+	t.Helper()
+	provider, err := providerfixture.LoadFromEnvironment()
+	if err != nil {
+		t.Fatal("provider fixture is required")
+	}
+	environment := []string{
+		"AWS_ACCESS_KEY_ID",
+		"AWS_SECRET_ACCESS_KEY",
+		"AWS_SESSION_TOKEN",
+		"AWS_SHARED_CREDENTIALS_FILE",
+		"AWS_CONFIG_FILE",
+		"AWS_EC2_METADATA_DISABLED",
+	}
+	type environmentValue struct {
+		value string
+		set   bool
+	}
+	saved := make(map[string]environmentValue, len(environment))
+	for _, key := range environment {
+		value, set := os.LookupEnv(key)
+		saved[key] = environmentValue{value: value, set: set}
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("isolate signing-failure credentials: %v", err)
+		}
+	}
+	missingAuthority := filepath.Join(t.TempDir(), "missing-aws-authority")
+	for key, value := range map[string]string{
+		"AWS_SHARED_CREDENTIALS_FILE": missingAuthority,
+		"AWS_CONFIG_FILE":             missingAuthority,
+		"AWS_EC2_METADATA_DISABLED":   "true",
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			t.Fatalf("configure signing-failure credentials: %v", err)
+		}
+	}
+	defer func() {
+		for _, key := range environment {
+			value := saved[key]
+			var restoreErr error
+			if value.set {
+				restoreErr = os.Setenv(key, value.value)
+			} else {
+				restoreErr = os.Unsetenv(key)
+			}
+			if restoreErr != nil {
+				t.Fatalf("restore provider credentials: %v", restoreErr)
+			}
+		}
+	}()
+	return newUploadPublicIntegrationStorageForProvider(t, ctx, provider)
+}
+
+func newUploadPublicIntegrationStorageForProvider(
+	t *testing.T,
+	ctx context.Context,
+	provider providerfixture.Fixture,
+) uploads.UploadStorage {
+	t.Helper()
 	keyring, err := uploads.NewStorageReferenceKeyring(uploads.StorageReferenceKeyConfig{ID: "public-test", Material: bytes.Repeat([]byte{0x29}, 32)})
 	if err != nil {
 		t.Fatal(err)
@@ -602,16 +984,107 @@ func performUploadPublicIntegrationJSONRequest(t *testing.T, handler http.Handle
 func uploadPublicCreateBody(t *testing.T, filename string, contentType string, body []byte) []byte {
 	t.Helper()
 	digest := sha256.Sum256(body)
+	return uploadPublicCreateBodyForSize(t, filename, contentType, int64(len(body)), hex.EncodeToString(digest[:]))
+}
+
+func uploadPublicCreateBodyForSize(t *testing.T, filename string, contentType string, sizeBytes int64, checksum string) []byte {
+	t.Helper()
 	encoded, err := json.Marshal(map[string]any{
 		"original_filename": filename,
 		"content_type":      contentType,
-		"size_bytes":        len(body),
-		"sha256":            hex.EncodeToString(digest[:]),
+		"size_bytes":        sizeBytes,
+		"sha256":            checksum,
 	})
 	if err != nil {
 		t.Fatalf("encode public upload create body: %v", err)
 	}
 	return encoded
+}
+
+func assertUploadPublicProblem(t *testing.T, response *httptest.ResponseRecorder, status int, code string) {
+	t.Helper()
+	if response.Code != status || !strings.Contains(response.Body.String(), `"`+code+`"`) {
+		t.Fatalf("public upload problem = %d/%s, want %d/%s", response.Code, response.Body.String(), status, code)
+	}
+}
+
+func uploadPublicResponseID(t *testing.T, response *httptest.ResponseRecorder) string {
+	t.Helper()
+	var envelope struct {
+		Data struct {
+			UploadID string `json:"upload_id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || envelope.Data.UploadID == "" {
+		t.Fatalf("decode public upload response ID: %v, body=%s", err, response.Body.String())
+	}
+	return envelope.Data.UploadID
+}
+
+func setUploadPublicGuard(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	fixture uploadPublicIntegrationFixture,
+	key string,
+	enabled bool,
+) {
+	t.Helper()
+	withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO upload_guard_policy (
+			  tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid)
+			ON CONFLICT (tenant_id, store_id, outlet_id, guard_key)
+			DO UPDATE SET enabled = EXCLUDED.enabled, updated_by_actor_id = EXCLUDED.updated_by_actor_id
+		`, fixture.tenantID, fixture.storeID, fixture.outletID, key, enabled, fixture.actorID)
+		return err
+	})
+}
+
+func uploadPublicCreateRequestHash(
+	t *testing.T,
+	fixture uploadPublicIntegrationFixture,
+	path string,
+	body []byte,
+) string {
+	t.Helper()
+	hash, err := idempotency.CanonicalRequestHash(idempotency.HashInput{
+		Method:      http.MethodPost,
+		Path:        path,
+		Body:        body,
+		ActorID:     fixture.actorID,
+		ActorType:   string(authstepup.ActorTypeTenantMember),
+		TenantID:    fixture.tenantID,
+		OperationID: "createFreshProduceSheetUpload",
+		Scope:       "upload.create.fresh_produce_sheet.v1",
+	})
+	if err != nil {
+		t.Fatalf("hash fresh public create request: %v", err)
+	}
+	return hash
+}
+
+func uploadPublicIdempotencyResourceID(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	fixture uploadPublicIntegrationFixture,
+	scope string,
+	key string,
+) string {
+	t.Helper()
+	var resourceID string
+	withUploadPublicTenant(t, ctx, pool, fixture, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COALESCE(resource_id, '') FROM idempotency_record
+			WHERE scope = $1 AND key = $2
+		`, scope, key).Scan(&resourceID)
+	})
+	if resourceID == "" {
+		t.Fatal("committed public upload idempotency record has no resource ID")
+	}
+	return resourceID
 }
 
 func submitUploadPublicPresignedPost(t *testing.T, targetURL string, fields map[string]string, body []byte) int {
