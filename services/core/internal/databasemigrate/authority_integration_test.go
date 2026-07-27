@@ -230,21 +230,21 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		{"unmanaged_owner_ownership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				ALTER TABLE public.api_route_version OWNER TO zapna_core_owner;
+				ALTER TABLE public.api_contract_snapshot OWNER TO zapna_core_owner;
 			`)
 			return func() {}
 		}},
 		{"unmanaged_owner_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner;
+				GRANT SELECT ON TABLE public.api_contract_snapshot TO zapna_core_owner;
 			`)
 			return func() {}
 		}},
 		{"unmanaged_owner_grant_option", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner WITH GRANT OPTION;
+				GRANT SELECT ON TABLE public.api_contract_snapshot TO zapna_core_owner WITH GRANT OPTION;
 			`)
 			return func() {}
 		}},

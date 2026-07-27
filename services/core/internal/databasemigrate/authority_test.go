@@ -420,6 +420,7 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
 		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
+		"table:api_namespace_registry": "application", "table:api_route_version": "application",
 	}
 	if err := validateCutoverOwners(legacy, "application"); err != nil {
 		t.Fatalf("legacy owner set rejected: %v", err)
@@ -428,6 +429,7 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
+		"table:api_namespace_registry": ownerRole, "table:api_route_version": ownerRole,
 	}
 	if err := validateCutoverOwners(cutover, "application"); err != nil {
 		t.Fatalf("idempotent owner set rejected: %v", err)

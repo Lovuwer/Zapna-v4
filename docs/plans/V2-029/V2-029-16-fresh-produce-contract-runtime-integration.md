@@ -157,6 +157,16 @@ untouched. Upload creation remains `resource_refresh`; this expansion adds no
 stored-response path, middleware, table, migration, or parallel idempotency
 authority.
 
+Task 1 also exposed a bounded V2-004 cutover prerequisite: the accepted
+post-cutover migration identity owned the upload tables but not the established
+V2-050 namespace and route registries, so no later additive route seed could
+execute. This worktree therefore expands to
+`services/core/internal/databasemigrate/authority.go` and its direct tests to
+adopt `api_namespace_registry` plus `api_route_version`, preserve only their
+existing runtime `SELECT`/`INSERT`/`UPDATE` needs, and keep public, application,
+and permanent migrator authority revoked. This is a foundation-owned ancestor
+commit; it adds no route behavior or alternate registry.
+
 ## Tasks
 
 ### Task 1: Register The Public Route And Runtime Handler

@@ -305,6 +305,8 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		{"table:stock_snapshot", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.stock_snapshot'::pg_catalog.regclass`},
 		{"table:upload_object", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_object'::pg_catalog.regclass`},
 		{"table:upload_guard_policy", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_guard_policy'::pg_catalog.regclass`},
+		{"table:api_namespace_registry", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_namespace_registry'::pg_catalog.regclass`},
+		{"table:api_route_version", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_route_version'::pg_catalog.regclass`},
 	} {
 		var owner string
 		if err := transaction.QueryRowContext(ctx, object.query).Scan(&owner); err != nil {
@@ -348,6 +350,7 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) err
 	for _, key := range []string{
 		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
 		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
+		"table:api_namespace_registry", "table:api_route_version",
 	} {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
@@ -545,7 +548,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 			AND (
 				(class.relowner = owner_role.oid AND NOT (
 					namespace.nspname = 'public' AND class.relname IN (
-						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
+						'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
 					)
 				))
 				OR EXISTS (
@@ -556,7 +560,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 					WHERE acl.grantee = owner_role.oid
 						AND NOT (
 							(namespace.nspname = 'public' AND class.relname IN (
-								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
+								'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 						)
@@ -751,7 +756,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND namespace.nspname !~ '^pg_temp_'
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
-				'store', 'outlet', 'listing'
+				'api_namespace_registry', 'api_route_version', 'store', 'outlet', 'listing'
 			))
 		ORDER BY 1
 	`)
@@ -881,6 +886,8 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.stock_snapshot OWNER TO " + ownerRole,
 			"ALTER TABLE public.upload_object OWNER TO " + ownerRole,
 			"ALTER TABLE public.upload_guard_policy OWNER TO " + ownerRole,
+			"ALTER TABLE public.api_namespace_registry OWNER TO " + ownerRole,
+			"ALTER TABLE public.api_route_version OWNER TO " + ownerRole,
 			"GRANT REFERENCES ON public.store, public.outlet, public.listing TO " + ownerRole,
 		}},
 		{"database_acl", []string{
@@ -906,6 +913,10 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_object TO " + runtimeRole,
 			"REVOKE ALL ON TABLE public.upload_guard_policy FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
 			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_guard_policy TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.api_namespace_registry FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT ON TABLE public.api_namespace_registry TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.api_route_version FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT, UPDATE ON TABLE public.api_route_version TO " + runtimeRole,
 		}},
 	}
 	for _, class := range classes {

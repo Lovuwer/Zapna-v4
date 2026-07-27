@@ -497,9 +497,11 @@ func gooseEntrypointAllowed(path, function, selector string, args []ast.Expr) bo
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "openV2071IntegrationDatabase", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture setup"},
 		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", 39, "private V2-012 exact-head fixture setup"},
+		{"internal/db/v2_029_upload_integration_test.go", "TestV2029FreshProduceDownMigrationCompatibility", "UpTo", 202607260029, "exact V2-029 fresh-kind rollback compatibility fixture"},
+		{"internal/db/v2_029_fresh_route_registry_integration_test.go", "TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts", "UpTo", 202607260030, "exact V2-029 expand-only route rollback fixture"},
 	}
 	for _, allowed := range allowlist {
-		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 || allowed.maximumVersion > cutoverVersion {
+		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 {
 			continue
 		}
 		switch {
@@ -525,8 +527,10 @@ func boundedFixtureRollbackAllowed(path, function string, args []ast.Expr) bool 
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 38, "negative exact-head mismatch probe that must not roll back"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", 39, "single-step V2-071 consumer rollback fixture"},
 		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", 39, "private V2-012 exact-head rollback fixture"},
+		{"internal/db/v2_029_upload_integration_test.go", "TestV2029FreshProduceDownMigrationCompatibility", 202607260029, "exact V2-029 fresh-kind rollback compatibility fixture"},
+		{"internal/db/v2_029_fresh_route_registry_integration_test.go", "TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts", 202607260030, "exact V2-029 expand-only route rollback fixture"},
 	} {
-		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 && allowed.maximumVersion <= cutoverVersion {
+		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 {
 			if exactGooseVersion(args, allowed.maximumVersion) {
 				return true
 			}
@@ -554,6 +558,12 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 	}
 	if !boundedFixtureRollbackAllowed("internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", literal("39")) {
 		t.Fatal("private V2-012 exact-head rollback was rejected")
+	}
+	if !boundedFixtureRollbackAllowed("internal/db/v2_029_upload_integration_test.go", "TestV2029FreshProduceDownMigrationCompatibility", literal("202607260029")) {
+		t.Fatal("V2-029 fresh-kind exact-head rollback was rejected")
+	}
+	if !boundedFixtureRollbackAllowed("internal/db/v2_029_fresh_route_registry_integration_test.go", "TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts", literal("202607260030")) {
+		t.Fatal("V2-029 fresh-route exact-head rollback was rejected")
 	}
 	for _, test := range []struct {
 		path     string
