@@ -93,6 +93,21 @@ export function createZapnaApiClient(options) {
   assert.equal(checks[0].status, "pass");
 });
 
+test("allows the generated client wrapper's typed logout operation", async () => {
+  const root = await fixtureRoot("zapna-storefront-usage-client-wrapper-logout-pass");
+  await mkdir(join(root, "packages/api-client-ts/src"), { recursive: true });
+  await writeFile(join(root, "packages/api-client-ts/src/client.ts"), `
+export function logout(client) {
+  return client.POST("/v1/auth/logout", { body: { reason: "user_logout" } });
+}
+`);
+  await writeMobileMetadata(root, "1.0.0");
+
+  const checks = await collectStorefrontApiUsageChecks(root);
+
+  assert.equal(checks[0].status, "pass");
+});
+
 test("fails handwritten v1 route literals passed through wrapper calls", async () => {
   const root = await fixtureRoot("zapna-storefront-usage-wrapper-route-literal");
   await writeFile(join(root, "apps/customer-web/src/page.ts"), `const api = { get(path) { return path; } };\napi.get("/v1/public/storefront-status");\n`);

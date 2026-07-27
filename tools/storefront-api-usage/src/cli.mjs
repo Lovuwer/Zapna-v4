@@ -214,6 +214,7 @@ function stripAllowedApiClientBoundaryUsage(text, rel) {
     .replaceAll('path !== "/v1/_meta/version-policy"', 'path !== "__zapna_allowed_version_policy__"')
     .replaceAll('path !== "/v1/_meta/support/blocked-client"', 'path !== "__zapna_allowed_blocked_client__"')
     .replaceAll('path !== "/v1/auth/logout"', 'path !== "__zapna_allowed_logout__"')
+    .replaceAll('client.POST("/v1/auth/logout"', 'client.POST("__zapna_allowed_logout__"')
     .replaceAll("globalThis.fetch(request)", "__zapna_allowed_fetch_delegate__(request)");
 }
 
