@@ -4305,6 +4305,18 @@ function v2029RepositoryFinalStateIsStrict(
     v2029WorkerTimingFunctionsAreExact(relatedSQL) &&
     v2029WorkerEligibilityFunctionIsExact(sql) &&
     v2029WorkerEligibilityFunctionIsExact(relatedSQL) &&
+    v2029FreshConstraintReplacementIsExact(
+      sql,
+      ["stock_sheet", "fresh_produce_sheet", "product_image"],
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.fresh_produce_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    ) &&
     exactStringSet(ownedRLSInventory, expectedRLSInventory) &&
     exactStringSet(relatedRLSInventory, expectedRLSInventory) &&
     exactStringSet(

@@ -235,12 +235,41 @@ func TestV2029FreshProduceSheetPostgresLifecycleAndRLS(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		foundLiveReference := false
 		for _, item := range inventory {
 			if item.UploadID == uploadID && item.Kind == "fresh_produce_sheet" {
-				return nil
+				foundLiveReference = true
+				break
 			}
 		}
-		return errors.New("fresh-produce upload absent from recovery inventory")
+		if !foundLiveReference {
+			return errors.New("fresh-produce upload absent from live storage-reference inventory")
+		}
+		recovery, err := queries.ListV2029RecoveryInventory(ctx, ListV2029RecoveryInventoryParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, item := range recovery {
+			if item.UploadID != uploadID || item.Kind != "fresh_produce_sheet" {
+				continue
+			}
+			restoredID, err := queries.ResealV2029RecoveryUploadObject(ctx, ResealV2029RecoveryUploadObjectParams{
+				TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID,
+				UploadID: uploadID, Kind: item.Kind, Phase: item.Phase,
+				OldStorageReferenceEnvelope: item.StorageReferenceEnvelope,
+				NewStorageReferenceEnvelope: []byte("sealed:v1:restored:" + uploadID),
+			})
+			if err != nil {
+				return err
+			}
+			if restoredID != uploadID {
+				return fmt.Errorf("restored fresh-produce upload = %q", restoredID)
+			}
+			return nil
+		}
+		return errors.New("fresh-produce upload absent from recovery export inventory")
 	}); err != nil {
 		t.Fatalf("complete and read fresh-produce upload: %v", err)
 	}

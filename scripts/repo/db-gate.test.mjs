@@ -584,6 +584,8 @@ test("V2-029 database gate rejects later migration weakening", async () => {
   const laterDrifts = [
     "ALTER TABLE upload_object NO FORCE ROW LEVEL SECURITY;",
     "ALTER TABLE upload_object DROP CONSTRAINT upload_object_state_check;",
+    "ALTER TABLE upload_object DROP CONSTRAINT upload_object_kind_check;",
+    "ALTER TABLE upload_guard_policy DROP CONSTRAINT upload_guard_policy_guard_key_check;",
     "ALTER POLICY upload_object_platform_worker_resolve_select ON upload_object USING (true);",
     "DROP POLICY upload_support_case_scope_platform_resolve_select ON upload_support_case_scope;",
     "CREATE POLICY upload_object_later_bypass ON upload_object FOR SELECT USING (true);",
