@@ -20814,7 +20814,8 @@
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
-        "x-zapna-tenant-source": "jwt_membership"
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.fresh_produce_sheet.enabled"
       }
     },
     "/v1/uploads/product-images": {
@@ -21212,7 +21213,8 @@
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
-        "x-zapna-tenant-source": "jwt_membership"
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.product_image.enabled"
       }
     },
     "/v1/uploads/stock-sheets": {
@@ -21610,7 +21612,8 @@
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
-        "x-zapna-tenant-source": "jwt_membership"
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.stock_sheet.enabled"
       }
     },
     "/v1/uploads/{upload_id}": {

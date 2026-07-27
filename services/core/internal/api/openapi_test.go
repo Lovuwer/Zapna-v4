@@ -169,7 +169,8 @@ func TestOpenAPIV2029FreshProduceCreateOperationIsExactAndSafe(t *testing.T) {
 		operation["x-zapna-internal"] != false ||
 		operation["x-zapna-hidden"] != false ||
 		operation["x-zapna-idempotency-scope"] != "upload.create.fresh_produce_sheet.v1" ||
-		operation["x-zapna-idempotency-strategy"] != IdempotencyStrategyResourceRefresh {
+		operation["x-zapna-idempotency-strategy"] != IdempotencyStrategyResourceRefresh ||
+		operation["x-zapna-upload-guard"] != "uploads.fresh_produce_sheet.enabled" {
 		t.Fatalf("fresh-produce operation metadata = %#v", operation)
 	}
 	for _, header := range []string{"Idempotency-Key", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {

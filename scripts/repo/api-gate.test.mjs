@@ -728,6 +728,7 @@ test("V2-029 fresh-produce contract stays exact across artifacts, client, manife
   assert.equal(operation?.operationId, "createFreshProduceSheetUpload");
   assert.equal(operation?.["x-zapna-idempotency-scope"], "upload.create.fresh_produce_sheet.v1");
   assert.equal(operation?.["x-zapna-idempotency-strategy"], "resource_refresh");
+  assert.equal(operation?.["x-zapna-upload-guard"], "uploads.fresh_produce_sheet.enabled");
   assert.equal(operation?.requestBody?.content?.["application/json"]?.schema?.$ref, "#/components/schemas/CreateFreshProduceSheetUploadRequest");
   assert.equal(operation?.responses?.["201"]?.content?.["application/json"]?.schema?.$ref, "#/components/schemas/CreateUploadEnvelope");
   assert.equal(serviceUploadOperations.filter(({ path }) => !path.includes("/variant-")).length, 8);
@@ -813,6 +814,7 @@ test("V2-029 API gate rejects fresh operation, enum, client, manifest, or DB rou
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
   const service = JSON.parse(await readFile(servicePath, "utf8"));
   service.paths["/v1/uploads/fresh-produce-sheets"].post["x-zapna-idempotency-strategy"] = "stored_response";
+  service.paths["/v1/uploads/fresh-produce-sheets"].post["x-zapna-upload-guard"] = "uploads.stock_sheet.enabled";
   service.components.schemas.SafeMetadata.properties.kind.enum.push("generic_file");
   service.components.schemas.CreateFreshProduceSheetUploadRequest.properties.content_type.enum.push("image/png");
   await writeFile(servicePath, JSON.stringify(service));

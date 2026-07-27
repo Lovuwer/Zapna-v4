@@ -45,9 +45,9 @@ const CHANGE_RANK = { none: 0, patch: 1, additive: 2, breaking: 3 };
 const VALID_ZAPNA_AUTH_CLASSES = new Set(["none", "bearer", "internal_network", "service_token", "provider_signature"]);
 const VALID_ZAPNA_TENANT_SOURCES = new Set(["none", "jwt_membership", "object_lookup", "provider_mapping", "platform_case", "worker_source"]);
 const V2_029_UPLOAD_OPERATIONS = [
-  { path: "/v1/uploads/stock-sheets", method: "post", operationId: "createStockSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.stock_sheet.v1", idempotencyStrategy: "resource_refresh" },
-  { path: "/v1/uploads/fresh-produce-sheets", method: "post", operationId: "createFreshProduceSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.fresh_produce_sheet.v1", idempotencyStrategy: "resource_refresh", requestSchema: "CreateFreshProduceSheetUploadRequest", responseSchema: "CreateUploadEnvelope" },
-  { path: "/v1/uploads/product-images", method: "post", operationId: "createProductImageUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.product_image.v1", idempotencyStrategy: "resource_refresh" },
+  { path: "/v1/uploads/stock-sheets", method: "post", operationId: "createStockSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.stock_sheet.v1", idempotencyStrategy: "resource_refresh", uploadGuard: "uploads.stock_sheet.enabled" },
+  { path: "/v1/uploads/fresh-produce-sheets", method: "post", operationId: "createFreshProduceSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.fresh_produce_sheet.v1", idempotencyStrategy: "resource_refresh", uploadGuard: "uploads.fresh_produce_sheet.enabled", requestSchema: "CreateFreshProduceSheetUploadRequest", responseSchema: "CreateUploadEnvelope" },
+  { path: "/v1/uploads/product-images", method: "post", operationId: "createProductImageUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.product_image.v1", idempotencyStrategy: "resource_refresh", uploadGuard: "uploads.product_image.enabled" },
   { path: "/v1/uploads/{upload_id}/finalize", method: "post", operationId: "finalizeUpload", capability: "upload.finalize.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.finalize.v1", idempotencyStrategy: "stored_response" },
   { path: "/v1/uploads/{upload_id}", method: "get", operationId: "getUploadMetadata", capability: "upload.metadata_read", authClass: "bearer", internal: false, hidden: false, idempotency: "", idempotencyStrategy: "" },
   { path: "/v1/uploads/{upload_id}/cancel", method: "post", operationId: "cancelUpload", capability: "upload.cancel", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.cancel.v1", idempotencyStrategy: "stored_response" },
@@ -2334,6 +2334,9 @@ export async function collectV2029UploadContractChecks(root, storefront) {
       }
     } else if ((operation["x-zapna-idempotency-strategy"] ?? "") !== expected.idempotencyStrategy) {
       routeFindings.push(`${method.toUpperCase()} ${path} must not declare an idempotency strategy`);
+    }
+    if ((operation["x-zapna-upload-guard"] ?? "") !== (expected.uploadGuard ?? "")) {
+      routeFindings.push(`${method.toUpperCase()} ${path} upload guard must be ${expected.uploadGuard ?? "empty"}`);
     }
     if (expected.requestSchema) {
       const requestSchemaRef = operation.requestBody?.content?.["application/json"]?.schema?.$ref;

@@ -22,6 +22,7 @@ func TestV2029FreshProduceCreateRouteContract(t *testing.T) {
 		record.ObjectPredicate != PredicateOperatorTenantMembershipRoute ||
 		record.IdempotencyScope != "upload.create.fresh_produce_sheet.v1" ||
 		record.IdempotencyStrategy != IdempotencyStrategyResourceRefresh ||
+		record.UploadGuard != "uploads.fresh_produce_sheet.enabled" ||
 		record.RateLimitPolicyKey != "admin.high_risk.default.v1" ||
 		record.AuditEvent != "upload.create.accepted" ||
 		record.RequestSchema != "CreateFreshProduceSheetUploadRequest" ||
