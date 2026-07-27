@@ -390,7 +390,7 @@ func attestConnectionBoundary(ctx context.Context, target *sql.DB, targetURL str
 	for rows.Next() {
 		var sibling string
 		if err := rows.Scan(&sibling); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return fmt.Errorf("connection boundary discovery failed: %w", err)
 		}
 		siblings = append(siblings, sibling)

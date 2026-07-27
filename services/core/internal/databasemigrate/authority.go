@@ -682,11 +682,11 @@ func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, 
 	for rows.Next() {
 		var role roleState
 		if err := rows.Scan(&role.Name, &role.CanLogin, &role.Superuser, &role.BypassRLS, &role.CreateDB, &role.CreateRole, &role.Replication, &role.Inherit); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		if err := validateRole(role, wantRoles[role.Name]); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return fmt.Errorf("legacy role %s drifted: %w", role.Name, err)
 		}
 		seenRoles[role.Name] = true
@@ -741,12 +741,12 @@ func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, 
 	for rows.Next() {
 		var membership membershipState
 		if err := rows.Scan(&membership.Role, &membership.Member, &membership.Admin, &membership.Inherit, &membership.Set); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		want, ok := allowed[[2]string{membership.Role, membership.Member}]
 		if !ok || membership != want {
-			rows.Close()
+			_ = rows.Close()
 			return errors.New("legacy membership drifted")
 		}
 		seen[[2]string{membership.Role, membership.Member}] = true
@@ -2347,7 +2347,7 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 			return err
 		}
 	}
-	if existingData, err := os.ReadFile(path); err == nil {
+	if existingData, err := os.ReadFile(path); err == nil { // #nosec G304 -- prepareEvidenceTarget validated the canonical private evidence path and fixed artifact name.
 		var existing evidenceRecord
 		var exact map[string]json.RawMessage
 		if json.Unmarshal(existingData, &existing) != nil || json.Unmarshal(existingData, &exact) != nil || !isExactEvidenceSchema(exact) ||
@@ -2433,7 +2433,7 @@ func validateMigrationEvidencePrerequisite(path, candidateSHA, releaseID string)
 }
 
 func validateAuthorityArtifact(path, candidateSHA, releaseID string) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- callers derive the fixed authority artifact name from a validated private attempt directory.
 	if err != nil {
 		return err
 	}
