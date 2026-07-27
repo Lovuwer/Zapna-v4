@@ -45,7 +45,7 @@ func TestProductionUploadRouteSecurityResolverBindsTenantAndExactSupportTranspor
 		ActorID: uploadRuntimeActorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: uploadRuntimeTenantID,
 		Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{authz.CapabilityUploadMetadataRead}},
 	}}}
-	resolver := productionUploadRouteSecurityResolver(session, metadata, support)
+	resolver := productionUploadRouteSecurityResolver(session, metadata, support, scope)
 	if resolver == nil {
 		t.Fatal("production upload security resolver is nil")
 	}
@@ -138,7 +138,7 @@ func TestProductionUploadRouteSecurityResolverCreateAndCancelHeaderRules(t *test
 		ActorID: uploadRuntimeActorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: uploadRuntimeTenantID,
 		Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{authz.CapabilityUploadRequest, authz.CapabilityUploadCancel}},
 	}}}
-	resolver := productionUploadRouteSecurityResolver(session, metadata, &exactUploadSupportResolverStub{scope: scope})
+	resolver := productionUploadRouteSecurityResolver(session, metadata, &exactUploadSupportResolverStub{scope: scope}, scope)
 
 	for _, operationID := range []string{
 		"createStockSheetUpload",
@@ -150,7 +150,39 @@ func TestProductionUploadRouteSecurityResolverCreateAndCancelHeaderRules(t *test
 		if err != nil || !createSecurity.Object.Exists || createSecurity.Object.ID != createRecord.OperationID {
 			t.Fatalf("%s security=%#v err=%v", operationID, createSecurity, err)
 		}
+		assertUploadRuntimePredicateAllowed(t, createSecurity, createRecord)
 	}
+
+	t.Run("same tenant alternate store or outlet is hidden", func(t *testing.T) {
+		for _, header := range []string{"X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {
+			for _, operationID := range []string{"createStockSheetUpload", "createFreshProduceSheetUpload"} {
+				createRecord := routeRecordByOperationForTest(t, operationID)
+				request := uploadRuntimeRequest(http.MethodPost, "")
+				request.Header.Set(header, "77777777-7777-4777-8777-777777777777")
+				security, err := resolver(request, createRecord)
+				if err != nil {
+					t.Fatalf("%s %s scope substitution: %v", operationID, header, err)
+				}
+				if security.Object.Exists || security.Object.StoreID != scope.StoreID || security.Object.OutletID != scope.OutletID {
+					t.Fatalf("%s %s security = %#v, want hidden authoritative assigned scope", operationID, header, security)
+				}
+				assertUploadRuntimePredicateHidden(t, security, createRecord)
+			}
+		}
+	})
+
+	t.Run("missing assigned scope fails create closed", func(t *testing.T) {
+		unassigned := productionUploadRouteSecurityResolver(session, metadata, &exactUploadSupportResolverStub{scope: scope}, uploads.Scope{})
+		createRecord := routeRecordByOperationForTest(t, "createStockSheetUpload")
+		security, err := unassigned(uploadRuntimeRequest(http.MethodPost, ""), createRecord)
+		if err != nil {
+			t.Fatalf("resolve unassigned create: %v", err)
+		}
+		if security.Object.Exists {
+			t.Fatalf("unassigned create security = %#v, want hidden", security)
+		}
+		assertUploadRuntimePredicateHidden(t, security, createRecord)
+	})
 
 	cancelRecord := routeRecordByOperationForTest(t, "cancelUpload")
 	cancelRequest := uploadRuntimeRequest(http.MethodPost, uploadRuntimeUploadID)
