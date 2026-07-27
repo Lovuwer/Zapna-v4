@@ -492,6 +492,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogSnapshotRouteRecord(),
 		catalogVisibilityRouteRecord(),
 		uploadCreateRouteRecord(KindStockSheetRoute),
+		uploadCreateRouteRecord(KindFreshProduceSheetRoute),
 		uploadCreateRouteRecord(KindProductImageRoute),
 		uploadFinalizeRouteRecord(),
 		uploadMetadataRouteRecord(),
@@ -538,8 +539,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 }
 
 const (
-	KindStockSheetRoute   = "stock_sheet"
-	KindProductImageRoute = "product_image"
+	KindStockSheetRoute        = "stock_sheet"
+	KindFreshProduceSheetRoute = "fresh_produce_sheet"
+	KindProductImageRoute      = "product_image"
 )
 
 func uploadCreateRouteRecord(kind string) RouteRecord {
@@ -547,7 +549,13 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 	operationID := "createStockSheetUpload"
 	scope := "upload.create.stock_sheet.v1"
 	requestSchema := "CreateStockSheetUploadRequest"
-	if kind == KindProductImageRoute {
+	switch kind {
+	case KindFreshProduceSheetRoute:
+		path = "/v1/uploads/fresh-produce-sheets"
+		operationID = "createFreshProduceSheetUpload"
+		scope = "upload.create.fresh_produce_sheet.v1"
+		requestSchema = "CreateFreshProduceSheetUploadRequest"
+	case KindProductImageRoute:
 		path = "/v1/uploads/product-images"
 		operationID = "createProductImageUpload"
 		scope = "upload.create.product_image.v1"

@@ -440,6 +440,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		handler http.HandlerFunc
 	}{
 		{method: http.MethodPost, path: "/v1/uploads/stock-sheets", handler: uploadHandlers.CreateStockSheet},
+		{method: http.MethodPost, path: "/v1/uploads/fresh-produce-sheets", handler: uploadHandlers.CreateFreshProduceSheet},
 		{method: http.MethodPost, path: "/v1/uploads/product-images", handler: uploadHandlers.CreateProductImage},
 		{method: http.MethodPost, path: "/v1/uploads/{upload_id}/finalize", handler: uploadHandlers.Finalize},
 		{method: http.MethodGet, path: "/v1/uploads/{upload_id}", handler: uploadHandlers.Metadata},

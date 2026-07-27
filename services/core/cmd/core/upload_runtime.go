@@ -780,7 +780,9 @@ func resolveTenantUploadSecurity(
 	if actor.Type != "tenant_member" || !scope.Complete() || caseID != "" {
 		return uploadSecurityContext(actor, object), nil
 	}
-	if record.OperationID == "createStockSheetUpload" || record.OperationID == "createProductImageUpload" {
+	if record.OperationID == "createStockSheetUpload" ||
+		record.OperationID == "createFreshProduceSheetUpload" ||
+		record.OperationID == "createProductImageUpload" {
 		object.ID = record.OperationID
 		object.Exists = true
 		return uploadSecurityContext(actor, object), nil

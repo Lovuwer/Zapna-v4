@@ -140,10 +140,16 @@ func TestProductionUploadRouteSecurityResolverCreateAndCancelHeaderRules(t *test
 	}}}
 	resolver := productionUploadRouteSecurityResolver(session, metadata, &exactUploadSupportResolverStub{scope: scope})
 
-	createRecord := routeRecordByOperationForTest(t, "createStockSheetUpload")
-	createSecurity, err := resolver(uploadRuntimeRequest(http.MethodPost, ""), createRecord)
-	if err != nil || !createSecurity.Object.Exists || createSecurity.Object.ID != createRecord.OperationID {
-		t.Fatalf("create security=%#v err=%v", createSecurity, err)
+	for _, operationID := range []string{
+		"createStockSheetUpload",
+		"createFreshProduceSheetUpload",
+		"createProductImageUpload",
+	} {
+		createRecord := routeRecordByOperationForTest(t, operationID)
+		createSecurity, err := resolver(uploadRuntimeRequest(http.MethodPost, ""), createRecord)
+		if err != nil || !createSecurity.Object.Exists || createSecurity.Object.ID != createRecord.OperationID {
+			t.Fatalf("%s security=%#v err=%v", operationID, createSecurity, err)
+		}
 	}
 
 	cancelRecord := routeRecordByOperationForTest(t, "cancelUpload")
