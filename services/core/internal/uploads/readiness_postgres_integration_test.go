@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestV2029UploadReadinessPostgresUsesScopedSafeProjectionsAndAudit(t *testing.T) {
@@ -93,6 +94,47 @@ func TestV2029UploadReadinessPostgresUsesScopedSafeProjectionsAndAudit(t *testin
 	}
 }
 
+func TestFreshProduceReadinessPostgres(t *testing.T) {
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, filepath.Join("..", "..", "migrations"), "v2029_fresh_readiness")
+	if err != nil {
+		t.Fatalf("open fresh-produce readiness database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := cleanup(cleanupContext); err != nil {
+			t.Errorf("clean fresh-produce readiness database: %v", err)
+		}
+	})
+	fixture := seedUploadIntegrationScope(t, ctx, pool)
+	readyAt := time.Now().UTC().Truncate(time.Microsecond)
+	if err := enableReadinessIntegrationGuards(ctx, pool, fixture); err != nil {
+		t.Fatalf("enable readiness guards: %v", err)
+	}
+	uploadID := seedReadyUpload(t, ctx, pool, fixture, KindFreshProduceSheet, readyAt)
+	service := NewUploadReadinessService(NewPostgresUploadStore(pool), time.Now)
+	request := UploadRequestContext{
+		Scope: fixture.scope, ActorType: "service", ActorID: fixture.actorID,
+		RequestID: uuid.NewString(), TraceID: "trace-fresh-produce",
+	}
+
+	ready, err := service.ReadyForParse(ctx, request, uploadID)
+	if err != nil {
+		t.Fatalf("fresh-produce ReadyForParse: %v", err)
+	}
+	if ready.UploadID != uploadID || ready.Kind != KindFreshProduceSheet || ready.State != StateReady ||
+		ready.Scope != fixture.scope || ready.ReadyAt != readyAt {
+		t.Fatalf("fresh-produce readiness = %#v", ready)
+	}
+
+	request.Scope.OutletID = uuid.NewString()
+	request.RequestID = uuid.NewString()
+	if _, err := service.ReadyForParse(ctx, request, uploadID); !errors.Is(err, ErrUploadNotFound) {
+		t.Fatalf("wrong-scope fresh-produce readiness error = %v", err)
+	}
+}
+
 func TestV2029UploadReadinessUpgradeAddsReadyAtToExistingSafeView(t *testing.T) {
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
@@ -156,7 +198,7 @@ func enableReadinessIntegrationGuards(ctx context.Context, pool coredb.Beginner,
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.NewV2029Queries(tx)
-		for _, key := range []GuardKey{GuardProductImageEnabled, GuardPublicVariantsEnabled} {
+		for _, key := range []GuardKey{GuardFreshProduceSheetEnabled, GuardProductImageEnabled, GuardPublicVariantsEnabled} {
 			if _, err := queries.UpsertV2029UploadGuardPolicy(ctx, coredb.UpsertV2029UploadGuardPolicyParams{
 				TenantID: fixture.scope.TenantID, StoreID: fixture.scope.StoreID, OutletID: fixture.scope.OutletID,
 				GuardKey: string(key), Enabled: true, UpdatedByActorID: fixture.actorID, UpdatedAt: time.Now().UTC(),

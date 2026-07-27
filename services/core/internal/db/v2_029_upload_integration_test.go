@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
+	integrationdb "github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 type v2029UploadTestScope struct {
@@ -155,6 +159,170 @@ func TestV2029VariantInsertRejectsIncompleteOrNoncanonicalAuthorityAtomically(t 
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestV2029FreshProduceSheetPostgresLifecycleAndRLS(t *testing.T) {
+	ctx, pool := openV2029UploadIntegrationPool(t)
+	scopeA := insertV2029UploadTestScope(t, ctx, pool)
+	scopeB := insertV2029UploadTestScope(t, ctx, pool)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	uploadID := v2029TestUUID(t)
+	queued := prepareV2029ProcessingQueued(t, ctx, pool, scopeA, uploadID, "fresh_produce_sheet", now)
+	stockUploadID := v2029TestUUID(t)
+	imageUploadID := v2029TestUUID(t)
+	queueV2029Upload(t, ctx, pool, scopeA, stockUploadID, "stock_sheet", now)
+	queueV2029Upload(t, ctx, pool, scopeA, imageUploadID, "product_image", now)
+	sharedChecksum := sha256.Sum256([]byte("v2-029-shared-sheet-image-checksum"))
+	if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+		result, err := tx.Exec(ctx, `
+			UPDATE upload_object
+			SET content_sha256 = $4
+			WHERE tenant_id = $1 AND store_id = $2 AND outlet_id = $3
+				AND upload_id IN ($5::uuid, $6::uuid, $7::uuid)
+		`, scopeA.tenantID, scopeA.storeID, scopeA.outletID, sharedChecksum[:], uploadID, stockUploadID, imageUploadID)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 3 {
+			return fmt.Errorf("shared-checksum update affected %d uploads", result.RowsAffected())
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("coexist fresh, stock, and image checksums: %v", err)
+	}
+	leaseOwner := "fresh-produce-worker"
+	var claimed V2029UploadObject
+
+	if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+		claimNow := time.Now().UTC().Truncate(time.Microsecond)
+		var err error
+		claimed, err = NewV2029Queries(tx).ClaimV2029ProcessingWork(ctx, ClaimV2029ProcessingWorkParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID,
+			UploadID: uploadID, ExpectedWorkVersion: queued.WorkVersion, LeaseOwner: leaseOwner,
+			LeaseExpiresAt: claimNow.Add(2 * time.Minute), NowAt: claimNow,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("claim fresh-produce processing: %v", err)
+	}
+
+	if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+		queries := NewV2029Queries(tx)
+		ready, err := queries.CompleteV2029UploadProcessing(ctx, CompleteV2029UploadProcessingParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID,
+			UploadID: uploadID, ExpectedWorkVersion: claimed.WorkVersion,
+			LeaseOwner: leaseOwner, ReadyAt: now.Add(time.Second),
+		})
+		if err != nil {
+			return err
+		}
+		if ready.Kind != "fresh_produce_sheet" || ready.State != "ready" || ready.ProcessingState != "complete" {
+			return fmt.Errorf("completed fresh-produce upload = %s", v2029UploadStateSummary(ready))
+		}
+		safe, err := queries.GetV2029CleanStockSheetReadiness(ctx, GetV2029CleanStockSheetReadinessParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadID,
+		})
+		if err != nil {
+			return err
+		}
+		if safe.Kind != "fresh_produce_sheet" {
+			return fmt.Errorf("safe readiness kind = %q", safe.Kind)
+		}
+		inventory, err := queries.ListV2029LiveStorageReferenceInventory(ctx, ListV2029LiveStorageReferenceInventoryParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, LimitCount: 100,
+		})
+		if err != nil {
+			return err
+		}
+		for _, item := range inventory {
+			if item.UploadID == uploadID && item.Kind == "fresh_produce_sheet" {
+				return nil
+			}
+		}
+		return errors.New("fresh-produce upload absent from recovery inventory")
+	}); err != nil {
+		t.Fatalf("complete and read fresh-produce upload: %v", err)
+	}
+
+	readiness := GetV2029CleanStockSheetReadinessParams{
+		TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID, UploadID: uploadID,
+	}
+	if _, err := NewV2029Queries(pool).GetV2029CleanStockSheetReadiness(ctx, readiness); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("unscoped fresh-produce readiness error = %v, want pgx.ErrNoRows", err)
+	}
+	if err := WithTenant(ctx, pool, v2029TenantContext(scopeB), func(ctx context.Context, tx Tx) error {
+		_, err := NewV2029Queries(tx).GetV2029CleanStockSheetReadiness(ctx, readiness)
+		return err
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant fresh-produce readiness error = %v, want pgx.ErrNoRows", err)
+	}
+	for name, wrongScope := range map[string]GetV2029CleanStockSheetReadinessParams{
+		"store":  {TenantID: scopeA.tenantID, StoreID: v2029TestUUID(t), OutletID: scopeA.outletID, UploadID: uploadID},
+		"outlet": {TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.otherOutlet, UploadID: uploadID},
+	} {
+		if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+			_, err := NewV2029Queries(tx).GetV2029CleanStockSheetReadiness(ctx, wrongScope)
+			return err
+		}); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("wrong-%s fresh-produce readiness error = %v, want pgx.ErrNoRows", name, err)
+		}
+	}
+	if err := WithTenant(ctx, pool, v2029TenantContext(scopeA), func(ctx context.Context, tx Tx) error {
+		_, err := NewV2029Queries(tx).CompleteV2029UploadProcessing(ctx, CompleteV2029UploadProcessingParams{
+			TenantID: scopeA.tenantID, StoreID: scopeA.storeID, OutletID: scopeA.outletID,
+			UploadID: uploadID, ExpectedWorkVersion: claimed.WorkVersion,
+			LeaseOwner: leaseOwner, ReadyAt: now.Add(2 * time.Second),
+		})
+		return err
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("stale fresh-produce completion error = %v, want pgx.ErrNoRows", err)
+	}
+}
+
+func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
+	ctx := context.Background()
+	migrationDir, err := filepath.Abs("../../migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, migrationDir, "v2029-fresh-down")
+	if err != nil {
+		t.Fatalf("open fresh-produce migration fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("cleanup fresh-produce migration fixture: %v", err)
+		}
+	})
+
+	var databaseName string
+	if err := pool.QueryRow(ctx, `SELECT current_database()`).Scan(&databaseName); err != nil {
+		t.Fatal(err)
+	}
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = databaseName
+	adminDB := stdlib.OpenDB(*adminConfig)
+	t.Cleanup(func() { _ = adminDB.Close() })
+	const migrationHead int64 = 202607260029
+
+	if err := integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, migrationHead); err != nil {
+		t.Fatalf("empty-compatible fresh-produce down: %v", err)
+	}
+	if err := goose.UpTo(adminDB, migrationDir, migrationHead); err != nil {
+		t.Fatalf("restore fresh-produce migration: %v", err)
+	}
+
+	scope := insertV2029UploadTestScope(t, ctx, pool)
+	queueV2029Upload(t, ctx, pool, scope, v2029TestUUID(t), "fresh_produce_sheet", time.Now().UTC().Truncate(time.Microsecond))
+	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, migrationHead)
+	var postgresErr *pgconn.PgError
+	if !errors.As(err, &postgresErr) || postgresErr.Code != "23514" ||
+		!strings.Contains(postgresErr.Message, "fresh_produce_sheet rows exist") {
+		t.Fatalf("fresh-produce down error = %v, want fail-closed 23514", err)
 	}
 }
 

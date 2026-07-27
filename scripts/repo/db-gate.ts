@@ -567,6 +567,7 @@ const v2033ImportParserContractPath =
 const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
 const v2029UploadMaintenanceMigrationPath = `${migrationDir}/202607180030_v2_029_upload_maintenance.sql`;
 const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
+const v2029FreshProduceMigrationPath = `${migrationDir}/202607260029_v2_029_fresh_produce_sheet.sql`;
 const v2029UploadQueriesPath =
   "services/core/internal/db/queries/v2_029_uploads.sql";
 const v2029QueryFacadePath = "services/core/internal/db/queries_v2_029.go";
@@ -819,6 +820,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2029VariantStorageMigrationSQL = await readTextIfExists(
     root,
     v2029VariantStorageMigrationPath,
+  );
+  const v2029FreshProduceMigrationSQL = await readTextIfExists(
+    root,
+    v2029FreshProduceMigrationPath,
   );
   const v2029UploadQueriesSQL = await readTextIfExists(
     root,
@@ -2440,6 +2445,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
       v2029RelatedMigrationsSQL,
       v2029SQLCArchitectureIsStrict,
       v2029VariantStorageMigrationSQL,
+      v2029FreshProduceMigrationSQL,
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
@@ -3403,8 +3409,15 @@ function v2029UploadDatabaseChecks(
   relatedMigrationsSQL = sql,
   sqlcArchitectureIsStrict = false,
   variantStorageMigrationSQL = "",
+  freshProduceMigrationSQL = "",
 ) {
   const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const activeFinalStateSQL = [
+    activeSQL,
+    stripSQLComments(stripGooseDownSections(freshProduceMigrationSQL)),
+  ]
+    .filter((migrationSQL) => migrationSQL.trim() !== "")
+    .join("\n");
   const activeRepositorySQL = stripSQLComments(
     stripGooseDownSections(repositorySQL),
   );
@@ -3525,9 +3538,19 @@ function v2029UploadDatabaseChecks(
       ) &&
     v2029PlatformPoliciesAreExact(activeSQL);
   const migrationFinalStateIsStrict = v2029MigrationFinalStateIsStrict(
-    activeSQL,
+    activeFinalStateSQL,
     expectedPolicyNames,
   );
+  const freshProduceCompatibilityIsExact =
+    v2029FreshProduceMigrationIsExact(freshProduceMigrationSQL) &&
+    v2029QueryHasExactSheetKindPredicate(
+      querySQL,
+      "GetV2029CleanStockSheetReadiness",
+    ) &&
+    v2029QueryHasExactSheetKindPredicate(
+      querySQL,
+      "CompleteV2029UploadProcessing",
+    );
 
   const uploadConstraintsAreExact =
     exactInCheckConstraint(
@@ -3905,6 +3928,13 @@ function v2029UploadDatabaseChecks(
     v2029WorkerTimingFunctionsAreExact(activeSQL) &&
     v2029WorkerTimingQueriesAreStrict(querySQL);
   return [
+    check(
+      freshProduceCompatibilityIsExact,
+      "DRIFT-DB-V2-029-FRESH-PRODUCE",
+      "V2-029 widens only the owned upload and guard constraints plus the two sheet-generic queries for fresh produce.",
+      "Restore the exact additive fresh-produce migration, fail-closed rollback, and two-sheet-kind readiness/completion predicates.",
+      [v2029FreshProduceMigrationPath, v2029UploadQueriesPath],
+    ),
     check(
       missingTables.length === 0 && tableInventoryIsExact,
       "DRIFT-DB-V2-029-UPLOAD-TABLES",
@@ -4699,6 +4729,9 @@ function v2029RepositoryStatementIsCanonical(
   expectedIndexPairs,
 ) {
   const normalized = oneLine(statement);
+  if (v2029FreshConstraintStatementIsAllowed(normalized)) {
+    return true;
+  }
   if (v2029VariantStorageStatementIsCanonical(statement)) {
     return true;
   }
@@ -4802,11 +4835,158 @@ function v2029VariantStorageMigrationIsExact(sql) {
   );
 }
 
+function v2029FreshProduceMigrationIsExact(sql) {
+  if (sql.trim() === "") {
+    return false;
+  }
+  const [up, down = ""] = sql.split(/--\s*\+goose\s+Down\b/i);
+  const activeUp = stripSQLComments(stripGooseDownSections(up));
+  const activeDown = stripSQLComments(down);
+  return (
+    v2029FreshConstraintReplacementIsExact(
+      activeUp,
+      ["stock_sheet", "fresh_produce_sheet", "product_image"],
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.fresh_produce_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    ) &&
+    v2029FreshConstraintReplacementIsExact(
+      activeDown,
+      ["stock_sheet", "product_image"],
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    ) &&
+    /\bDO\s+\$\$[\s\S]*\bFROM\s+upload_object\s+WHERE\s+kind\s*=\s*'fresh_produce_sheet'[\s\S]*\bFROM\s+upload_guard_policy\s+WHERE\s+guard_key\s*=\s*'uploads\.fresh_produce_sheet\.enabled'[\s\S]*\bRAISE\s+EXCEPTION\s+USING\s+ERRCODE\s*=\s*'23514'/i.test(
+      activeDown,
+    )
+  );
+}
+
+function v2029FreshConstraintReplacementIsExact(
+  sql,
+  expectedKinds,
+  expectedGuardKeys,
+) {
+  const statements = topLevelSQLStatements(sql).map(oneLine);
+  const expected = [
+    ["upload_object", "upload_object_kind_check", "kind", expectedKinds],
+    [
+      "upload_guard_policy",
+      "upload_guard_policy_guard_key_check",
+      "guard_key",
+      expectedGuardKeys,
+    ],
+  ];
+  return expected.every(([table, constraint, column, values]) => {
+    const related = statements.filter((statement) =>
+      new RegExp(
+        `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+.*\\b${escapeRegExp(constraint)}\\b`,
+        "i",
+      ).test(statement),
+    );
+    if (related.length !== 3) {
+      return false;
+    }
+    const drop = new RegExp(
+      `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+DROP\\s+CONSTRAINT\\s+${escapeRegExp(constraint)}$`,
+      "i",
+    );
+    const validate = new RegExp(
+      `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+VALIDATE\\s+CONSTRAINT\\s+${escapeRegExp(constraint)}$`,
+      "i",
+    );
+    const add = new RegExp(
+      `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+ADD\\s+CONSTRAINT\\s+${escapeRegExp(constraint)}\\s+CHECK\\s*\\(\\s*${escapeRegExp(column)}\\s+IN\\s*\\(([^)]*)\\)\\s*\\)\\s+NOT\\s+VALID$`,
+      "i",
+    );
+    const addMatch = related
+      .map((statement) => add.exec(statement))
+      .find(Boolean);
+    return (
+      related.filter((statement) => drop.test(statement)).length === 1 &&
+      related.filter((statement) => validate.test(statement)).length === 1 &&
+      addMatch !== undefined &&
+      exactStringSet(sqlStringLiterals(addMatch[1] ?? ""), values)
+    );
+  });
+}
+
+function v2029QueryHasExactSheetKindPredicate(sql, queryName) {
+  const queries = sqlcNamedQueries(sql, queryName);
+  if (queries.length !== 1) {
+    return false;
+  }
+  const matches = Array.from(
+    queries[0].body.matchAll(/\bkind\s+IN\s*\(([^)]*)\)/gi),
+  );
+  return (
+    matches.length === 1 &&
+    exactStringSet(sqlStringLiterals(matches[0][1] ?? ""), [
+      "stock_sheet",
+      "fresh_produce_sheet",
+    ])
+  );
+}
+
+function v2029FreshConstraintStatementIsAllowed(statement) {
+  const specs = [
+    [
+      "upload_object",
+      "upload_object_kind_check",
+      "kind",
+      ["stock_sheet", "fresh_produce_sheet", "product_image"],
+    ],
+    [
+      "upload_guard_policy",
+      "upload_guard_policy_guard_key_check",
+      "guard_key",
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.fresh_produce_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    ],
+  ];
+  return specs.some(([table, constraint, column, values]) => {
+    if (
+      new RegExp(
+        `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+(?:DROP|VALIDATE)\\s+CONSTRAINT\\s+${escapeRegExp(constraint)}$`,
+        "i",
+      ).test(statement)
+    ) {
+      return true;
+    }
+    const add = new RegExp(
+      `^ALTER\\s+TABLE\\s+${escapeRegExp(table)}\\s+ADD\\s+CONSTRAINT\\s+${escapeRegExp(constraint)}\\s+CHECK\\s*\\(\\s*${escapeRegExp(column)}\\s+IN\\s*\\(([^)]*)\\)\\s*\\)\\s+NOT\\s+VALID$`,
+      "i",
+    ).exec(statement);
+    return (
+      add !== null &&
+      exactStringSet(sqlStringLiterals(add[1] ?? ""), values)
+    );
+  });
+}
+
 function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
   const statements = topLevelSQLStatements(sql);
   const statementsAreOwned = statements.every(v2029OwnedStatementIsAllowed);
   const alterTableStatements = statements.filter((statement) =>
-    /^ALTER\s+TABLE\b/i.test(statement),
+    /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
+      oneLine(statement),
+    ),
   );
   const actualRLSStatements = alterTableStatements.map((statement, index) => {
     const match = /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.exec(
@@ -4872,7 +5052,19 @@ function v2029MigrationFinalStateIsStrict(sql, expectedPolicyNames) {
     v2029ViewsAreExact(sql) &&
     v2029AuthorityFunctionsAreExact(sql) &&
     v2029WorkerTimingFunctionsAreExact(sql) &&
-    v2029WorkerEligibilityFunctionIsExact(sql)
+    v2029WorkerEligibilityFunctionIsExact(sql) &&
+    v2029FreshConstraintReplacementIsExact(
+      sql,
+      ["stock_sheet", "fresh_produce_sheet", "product_image"],
+      [
+        "uploads.stock_sheet.enabled",
+        "uploads.fresh_produce_sheet.enabled",
+        "uploads.product_image.enabled",
+        "uploads.scan.enforce",
+        "uploads.product_image.public_variants.enabled",
+        "uploads.emergency_pause",
+      ],
+    )
   );
 }
 
@@ -4888,6 +5080,7 @@ function v2029OwnedStatementIsAllowed(statement) {
     /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?[A-Za-z_][A-Za-z0-9_]*\s+(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
       normalized,
     ) ||
+    v2029FreshConstraintStatementIsAllowed(normalized) ||
     /^CREATE\s+POLICY\s+[A-Za-z_][A-Za-z0-9_]*\s+ON\s+[A-Za-z_][A-Za-z0-9_]*\b/i.test(
       normalized,
     ) ||
@@ -5899,7 +6092,7 @@ function v2029ReadProjectionQueriesAreStrict(sql) {
         "store_id = @store_id::uuid",
         "outlet_id = @outlet_id::uuid",
         "upload_id = @upload_id::uuid",
-        "kind = 'stock_sheet'",
+        "kind IN ('stock_sheet', 'fresh_produce_sheet')",
         "state = 'ready'",
         "scan_state = 'clean'",
         "processing_state = 'complete'",

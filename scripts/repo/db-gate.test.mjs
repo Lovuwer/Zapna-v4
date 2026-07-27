@@ -22,6 +22,10 @@ const v2029MaintenanceMigrationSource = await readFile(
   new URL("../../services/core/migrations/202607180030_v2_029_upload_maintenance.sql", import.meta.url),
   "utf8",
 );
+const v2029FreshProduceMigrationSource = await readFile(
+  new URL("../../services/core/migrations/202607260029_v2_029_fresh_produce_sheet.sql", import.meta.url),
+  "utf8",
+);
 const v2029UploadQueriesSource = await readFile(
   new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -297,6 +301,7 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
 });
 
 const v2029UploadGateCodes = [
+  "DRIFT-DB-V2-029-FRESH-PRODUCE",
   "DRIFT-DB-V2-029-UPLOAD-TABLES",
   "DRIFT-DB-V2-029-UPLOAD-SCOPE",
   "DRIFT-DB-V2-029-UPLOAD-RLS",
@@ -326,6 +331,93 @@ test("V2-029 database gate accepts the exact upload persistence contract", async
       checks.find((check) => check.code === code)?.status,
       "pass",
       `${code} must exist and accept the canonical V2-029 fixture`,
+    );
+  }
+});
+
+test("V2-029 database gate enforces fresh produce persistence compatibility", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-fresh-pass");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-029-FRESH-PRODUCE",
+    )?.status,
+    "pass",
+    "V2-029 must enforce the exact additive fresh-produce migration and sheet-query contract",
+  );
+});
+
+test("V2-029 fresh produce gate rejects migration and query drift", async () => {
+  const drifts = [
+    {
+      name: "missing fresh kind",
+      migration: v2029FreshProduceMigrationSource.replace(
+        "'stock_sheet', 'fresh_produce_sheet', 'product_image'",
+        "'stock_sheet', 'product_image'",
+      ),
+    },
+    {
+      name: "extra upload kind",
+      migration: v2029FreshProduceMigrationSource.replace(
+        "'fresh_produce_sheet', 'product_image'",
+        "'fresh_produce_sheet', 'document', 'product_image'",
+      ),
+    },
+    {
+      name: "missing fresh guard",
+      migration: v2029FreshProduceMigrationSource.replace(
+        "    'uploads.fresh_produce_sheet.enabled',\n",
+        "",
+      ),
+    },
+    {
+      name: "extra guard",
+      migration: v2029FreshProduceMigrationSource.replace(
+        "    'uploads.fresh_produce_sheet.enabled',",
+        "    'uploads.fresh_produce_sheet.enabled',\n    'uploads.document.enabled',",
+      ),
+    },
+    {
+      name: "rollback does not inspect fresh uploads",
+      migration: v2029FreshProduceMigrationSource.replace(
+        "WHERE kind = 'fresh_produce_sheet'",
+        "WHERE kind = 'stock_sheet'",
+      ),
+    },
+    {
+      name: "readiness omits fresh",
+      queries: v2029UploadQueriesSource.replace(
+        "kind IN ('stock_sheet', 'fresh_produce_sheet')",
+        "kind = 'stock_sheet'",
+      ),
+    },
+    {
+      name: "completion omits fresh",
+      queries: v2029UploadQueriesSource.replace(
+        "    kind IN ('stock_sheet', 'fresh_produce_sheet')",
+        "    kind = 'stock_sheet'",
+      ),
+    },
+  ];
+
+  for (const drift of drifts) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2029-fresh-${drift.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2029Migration(root, validV2029UploadMigrationFixture());
+    await writeV2029Queries(root, drift.queries ?? validV2029UploadQueriesFixture());
+    if (drift.migration) {
+      await writeV2029FreshProduceMigration(root, drift.migration);
+    }
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.equal(
+      checks.find(
+        (check) => check.code === "DRIFT-DB-V2-029-FRESH-PRODUCE",
+      )?.status,
+      "fail",
+      `${drift.name} must fail the fresh-produce contract`,
     );
   }
 });
@@ -2123,7 +2215,10 @@ test("V2-029 database gate rejects upload persistence drift", async () => {
       ),
     },
     ...[
-      ["GetV2029CleanStockSheetReadiness", "AND kind = 'stock_sheet'"],
+      [
+        "GetV2029CleanStockSheetReadiness",
+        "AND kind IN ('stock_sheet', 'fresh_produce_sheet')",
+      ],
       ["GetV2029CleanStockSheetReadiness", "AND state = 'ready'"],
       ["GetV2029CleanStockSheetReadiness", "AND scan_state = 'clean'"],
       ["GetV2029CleanStockSheetReadiness", "AND processing_state = 'complete'"],
@@ -5581,6 +5676,20 @@ async function writeV2029Migration(root, sql) {
       "services/core/migrations/202607180030_v2_029_upload_maintenance.sql",
     ),
     v2029MaintenanceMigrationSource,
+  );
+  await writeV2029FreshProduceMigration(
+    root,
+    v2029FreshProduceMigrationSource,
+  );
+}
+
+async function writeV2029FreshProduceMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607260029_v2_029_fresh_produce_sheet.sql",
+    ),
+    sql,
   );
 }
 

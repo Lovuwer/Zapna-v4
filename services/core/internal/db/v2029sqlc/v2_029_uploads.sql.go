@@ -616,7 +616,7 @@ WHERE tenant_id = $2::uuid
   AND lease_expires_at > $1::timestamptz
   AND v2029_upload_observed_at_is_current($1::timestamptz)
   AND (
-    kind = 'stock_sheet'
+    kind IN ('stock_sheet', 'fresh_produce_sheet')
     OR (
       kind = 'product_image'
       AND (SELECT COUNT(*)
@@ -1207,7 +1207,7 @@ WHERE tenant_id = $1::uuid
   AND store_id = $2::uuid
   AND outlet_id = $3::uuid
   AND upload_id = $4::uuid
-  AND kind = 'stock_sheet'
+  AND kind IN ('stock_sheet', 'fresh_produce_sheet')
   AND state = 'ready'
   AND scan_state = 'clean'
   AND processing_state = 'complete'

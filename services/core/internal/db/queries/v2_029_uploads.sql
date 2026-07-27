@@ -164,7 +164,7 @@ WHERE tenant_id = @tenant_id::uuid
   AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid
   AND upload_id = @upload_id::uuid
-  AND kind = 'stock_sheet'
+  AND kind IN ('stock_sheet', 'fresh_produce_sheet')
   AND state = 'ready'
   AND scan_state = 'clean'
   AND processing_state = 'complete';
@@ -780,7 +780,7 @@ WHERE tenant_id = @tenant_id::uuid
   AND lease_expires_at > @ready_at::timestamptz
   AND v2029_upload_observed_at_is_current(@ready_at::timestamptz)
   AND (
-    kind = 'stock_sheet'
+    kind IN ('stock_sheet', 'fresh_produce_sheet')
     OR (
       kind = 'product_image'
       AND (SELECT COUNT(*)
