@@ -276,7 +276,8 @@ func freshWorkerRecord(mime string) uploadRecord {
 			OutletID: "33333333-3333-4333-8333-333333333333",
 		},
 		UploadID: "44444444-4444-4444-8444-444444444444",
-		Kind:     KindFreshProduceSheet, DetectedContentType: mime,
+		Kind:     KindFreshProduceSheet, State: StateProcessing, ScanState: ScanClean,
+		ProcessingState: ProcessingInProgress, DetectedContentType: mime,
 		FinalSizeBytes: 64, ContentSHA256: strings.Repeat("a", 64),
 		StorageReferenceEnvelope: []byte("sealed"), WorkVersion: 7,
 	}
@@ -312,6 +313,10 @@ type freshWorkerQueries struct {
 func (queries *freshWorkerQueries) CompleteV2029UploadProcessing(context.Context, coredb.CompleteV2029UploadProcessingParams) (coredb.V2029UploadObject, error) {
 	queries.completeCalls++
 	return coredb.V2029UploadObject{}, nil
+}
+
+func (queries *freshWorkerQueries) ListV2029UploadGuardSnapshot(context.Context, coredb.ListV2029UploadGuardSnapshotParams) ([]coredb.V2029UploadGuardPolicy, error) {
+	return nil, nil
 }
 
 func (queries *freshWorkerQueries) FailV2029UploadProcessing(context.Context, coredb.FailV2029UploadProcessingParams) (coredb.V2029UploadObject, error) {

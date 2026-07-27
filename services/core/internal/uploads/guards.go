@@ -49,7 +49,7 @@ type guardDefinition struct {
 	defaultEnabled bool
 }
 
-// guardDefinitions is the single registry of the five V2-029 guard names and
+// guardDefinitions is the single registry of the six V2-029 guard names and
 // compiled defaults. Resolution, enumeration, and accessors all index this
 // table so a future additive change cannot silently update only one surface.
 var guardDefinitions = [guardCount]guardDefinition{
@@ -165,6 +165,13 @@ func (s GuardSnapshot) FinalizeEnabled() bool {
 	return s.Healthy() && !s.EmergencyPaused()
 }
 
+// ProcessingToReadyEnabled reports whether a claimed sheet worker may commit
+// its final ready transition. A disabled or unreadable guard snapshot keeps
+// the upload recoverable instead of allowing a fail-open ready result.
+func (s GuardSnapshot) ProcessingToReadyEnabled() bool {
+	return s.Healthy() && !s.EmergencyPaused()
+}
+
 // ScanEnforced returns the effective scanner-enforcement guard. It is always
 // true for unavailable or malformed snapshots.
 func (s GuardSnapshot) ScanEnforced() bool {
@@ -172,8 +179,9 @@ func (s GuardSnapshot) ScanEnforced() bool {
 }
 
 // PublicVariantsEnabled returns the public-image-variant recovery decision.
-// Emergency pause intentionally does not mask it: the normative pause affects
-// only new create/finalize work and must preserve recovery of existing images.
+// Emergency pause intentionally does not mask it: product-image recovery
+// remains owned by this guard, while sheet ready transitions use the separate
+// processing-to-ready decision.
 func (s GuardSnapshot) PublicVariantsEnabled() bool {
 	return s.Healthy() && s.values[guardPublicVariantsEnabled]
 }
@@ -189,7 +197,7 @@ func (s GuardSnapshot) EmergencyPaused() bool {
 
 // EvaluateGuard centralizes the guard-to-action mapping used by handlers and
 // workers. Emergency pause intentionally does not block metadata, recovery, or
-// public-variant recovery.
+// the existing product-image public-variant recovery path.
 func EvaluateGuard(action PolicyAction, kind UploadKind, snapshot GuardSnapshot) GuardDecision {
 	switch action {
 	case PolicyCreate:
@@ -214,6 +222,14 @@ func EvaluateGuard(action PolicyAction, kind UploadKind, snapshot GuardSnapshot)
 		}
 	case PolicyFinalize:
 		if snapshot.FinalizeEnabled() {
+			return GuardDecision{Allowed: true}
+		}
+		return GuardDecision{GuardKey: GuardEmergencyPause, ReasonCode: createGuardReason(snapshot)}
+	case PolicyProcessingToReady:
+		if !isSheetKind(kind) {
+			return GuardDecision{ReasonCode: "unsupported_kind"}
+		}
+		if snapshot.ProcessingToReadyEnabled() {
 			return GuardDecision{Allowed: true}
 		}
 		return GuardDecision{GuardKey: GuardEmergencyPause, ReasonCode: createGuardReason(snapshot)}

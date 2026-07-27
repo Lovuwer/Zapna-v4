@@ -225,12 +225,14 @@ func TestUploadReadinessRejectsMalformedOrSignedVariantReferences(t *testing.T) 
 
 func TestUploadReadinessPreservesExistingReadyRecoveryDuringEmergencyPause(t *testing.T) {
 	readyAt := time.Date(2026, 7, 12, 12, 0, 0, 0, time.UTC)
-	stockStore := &memoryReadinessStore{
-		record: readyUploadRecord(KindStockSheet, readyAt),
-		guards: ResolveGuardSnapshot([]GuardPolicyRow{{Key: GuardEmergencyPause, Enabled: true}}, nil),
-	}
-	if _, err := NewUploadReadinessService(stockStore, time.Now).ReadyForParse(context.Background(), validFinalizeCommand().Request, stockStore.record.UploadID); err != nil {
-		t.Fatalf("paused stock recovery read: %v", err)
+	for _, kind := range []UploadKind{KindStockSheet, KindFreshProduceSheet} {
+		store := &memoryReadinessStore{
+			record: readyUploadRecord(kind, readyAt),
+			guards: ResolveGuardSnapshot([]GuardPolicyRow{{Key: GuardEmergencyPause, Enabled: true}}, nil),
+		}
+		if _, err := NewUploadReadinessService(store, time.Now).ReadyForParse(context.Background(), validFinalizeCommand().Request, store.record.UploadID); err != nil {
+			t.Fatalf("paused %s recovery read: %v", kind, err)
+		}
 	}
 	imageStore := &memoryReadinessStore{
 		record: readyUploadRecord(KindProductImage, readyAt), variants: completeImageReadinessVariants(),

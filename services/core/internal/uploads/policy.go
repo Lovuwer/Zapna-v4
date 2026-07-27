@@ -194,12 +194,13 @@ func ShapeSafeReadiness(metadata SafeMetadata) (SafeReadiness, ValidationResult)
 type PolicyAction string
 
 const (
-	PolicyCreate        PolicyAction = "create"
-	PolicyFinalize      PolicyAction = "finalize"
-	PolicyPublicVariant PolicyAction = "public_variant"
-	PolicyMetadataRead  PolicyAction = "metadata_read"
-	PolicyRecovery      PolicyAction = "recovery"
-	PolicyCancel        PolicyAction = "cancel"
+	PolicyCreate            PolicyAction = "create"
+	PolicyFinalize          PolicyAction = "finalize"
+	PolicyProcessingToReady PolicyAction = "processing_to_ready"
+	PolicyPublicVariant     PolicyAction = "public_variant"
+	PolicyMetadataRead      PolicyAction = "metadata_read"
+	PolicyRecovery          PolicyAction = "recovery"
+	PolicyCancel            PolicyAction = "cancel"
 )
 
 type PolicyInput struct {
@@ -265,6 +266,10 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 		return PolicyDecision{Allowed: true}
 	case PolicyMetadataRead, PolicyRecovery:
 		return PolicyDecision{Allowed: true}
+	case PolicyProcessingToReady:
+		if !isSheetKind(input.Kind) {
+			return policyDenied(ProblemKindNotAllowed, "processing_to_ready_requires_sheet")
+		}
 	case PolicyPublicVariant:
 		if input.Kind != KindProductImage {
 			return policyDenied(ProblemKindNotAllowed, "public_variant_requires_product_image")
@@ -287,7 +292,7 @@ func EvaluatePolicy(input PolicyInput) PolicyDecision {
 
 func knownPolicyAction(action PolicyAction) bool {
 	switch action {
-	case PolicyCreate, PolicyFinalize, PolicyPublicVariant, PolicyMetadataRead, PolicyRecovery, PolicyCancel:
+	case PolicyCreate, PolicyFinalize, PolicyProcessingToReady, PolicyPublicVariant, PolicyMetadataRead, PolicyRecovery, PolicyCancel:
 		return true
 	default:
 		return false
@@ -309,6 +314,8 @@ func policyStatusAllowed(action PolicyAction, kind UploadKind, value UploadStatu
 		return value == (UploadStatus{StateRequested, ScanNotRequired, ProcessingNotStarted}) ||
 			value == (UploadStatus{StateUploaded, ScanNotRequired, ProcessingNotStarted}) ||
 			value == (UploadStatus{StateFinalizePending, ScanNotRequired, ProcessingNotStarted})
+	case PolicyProcessingToReady:
+		return value == (UploadStatus{StateProcessing, ScanClean, ProcessingInProgress})
 	case PolicyPublicVariant:
 		return value.State == StateProcessing && value.ScanState == ScanClean &&
 			(value.ProcessingState == ProcessingInProgress || value.ProcessingState == ProcessingBlockedByPolicy)
