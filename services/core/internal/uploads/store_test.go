@@ -160,6 +160,26 @@ func TestUploadCreateRejectsKeyReuseAndInProgressWithoutSideEffects(t *testing.T
 	}
 }
 
+func TestUploadCreateCompletesTheWinningIdempotencyAttempt(t *testing.T) {
+	storage := &recordingUploadStorage{}
+	transactions := newMemoryUploadTransactions(healthyCreateGuards())
+	command := validCreateUploadCommand()
+	winningAttemptID := "00000000-0000-4000-8000-000000000079"
+	transactions.forcedOutcome = idempotency.BeginStarted
+	transactions.idempotency = idempotency.Record{
+		TenantID: command.Creation.Scope.TenantID, Scope: stockSheetCreateScope,
+		Key: command.IdempotencyKey, RequestHash: command.RequestHash,
+		RequestID: winningAttemptID, State: idempotency.StateInProgress,
+	}
+
+	if _, err := newUploadServiceForTest(t, transactions, storage).Create(context.Background(), command); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if transactions.completeAttemptID != winningAttemptID {
+		t.Fatalf("completed attempt = %q, want %q", transactions.completeAttemptID, winningAttemptID)
+	}
+}
+
 func TestFreshProduceCreateReplayCannotCrossKind(t *testing.T) {
 	storage := &recordingUploadStorage{}
 	transactions := newMemoryUploadTransactions(ResolveGuardSnapshot([]GuardPolicyRow{
@@ -234,15 +254,16 @@ func healthyCreateGuards() GuardSnapshot {
 }
 
 type memoryUploadTransactions struct {
-	guards        GuardSnapshot
-	idempotency   idempotency.Record
-	uploads       map[string]uploadRecord
-	audits        []audit.Entry
-	forcedOutcome string
-	failAt        string
-	inTransaction bool
-	createCalls   int
-	completeCalls int
+	guards            GuardSnapshot
+	idempotency       idempotency.Record
+	uploads           map[string]uploadRecord
+	audits            []audit.Entry
+	forcedOutcome     string
+	failAt            string
+	inTransaction     bool
+	createCalls       int
+	completeCalls     int
+	completeAttemptID string
 }
 
 func newMemoryUploadTransactions(guards GuardSnapshot) *memoryUploadTransactions {
@@ -311,10 +332,14 @@ func (m *memoryUploadTransactions) WriteAudit(_ context.Context, entry audit.Ent
 	return nil
 }
 
-func (m *memoryUploadTransactions) CompleteCreate(_ context.Context, completion idempotency.ResourceCompletion) error {
+func (m *memoryUploadTransactions) CompleteCreate(_ context.Context, completion idempotency.ResourceCompletion, attemptID string) error {
 	m.completeCalls++
 	if m.failAt == "complete" {
 		return errors.New("completion failed")
+	}
+	m.completeAttemptID = attemptID
+	if attemptID != m.idempotency.RequestID {
+		return idempotency.ErrStaleAttempt
 	}
 	m.idempotency.State = idempotency.StateCompleted
 	m.idempotency.ResourceType = completion.ResourceType

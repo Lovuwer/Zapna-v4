@@ -144,6 +144,19 @@ Do not modify V2-033 parser/import code or runbook, V2-024/V2-025 behavior,
 `UploadStorage`, provider topology, image-origin behavior, auth capability
 registries, or another generated client.
 
+### Execution Ownership Expansion
+
+Plan 16's public transaction acceptance requires the already-reviewed V2-004
+`failed_retryable` restart and attempt-fencing primitives to be consumed by the
+existing V2-029 upload transaction adapter. The coordinator therefore expands
+this serialized worktree to `services/core/internal/uploads/store.go`,
+`services/core/internal/uploads/postgres_store.go`, and their direct tests.
+The adapter may restart only an exact `failed_retryable` record, bind resource
+completion to the winning attempt ID, and leave ordinary `in_progress` records
+untouched. Upload creation remains `resource_refresh`; this expansion adds no
+stored-response path, middleware, table, migration, or parallel idempotency
+authority.
+
 ## Tasks
 
 ### Task 1: Register The Public Route And Runtime Handler

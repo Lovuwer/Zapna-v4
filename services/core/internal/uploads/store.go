@@ -102,7 +102,7 @@ type uploadTransaction interface {
 	CreateUpload(context.Context, uploadRecord) (uploadRecord, error)
 	GetUploadForTransfer(context.Context, Scope, string) (uploadRecord, error)
 	WriteAudit(context.Context, audit.Entry) error
-	CompleteCreate(context.Context, idempotency.ResourceCompletion) error
+	CompleteCreate(context.Context, idempotency.ResourceCompletion, string) error
 }
 
 type UploadServiceConfig struct {
@@ -229,7 +229,7 @@ func (service *UploadService) Create(ctx context.Context, command CreateUploadCo
 				Key:          command.IdempotencyKey,
 				ResourceType: uploadResourceType,
 				ResourceID:   record.UploadID,
-			}); err != nil {
+			}, begin.Record.RequestID); err != nil {
 				return fmt.Errorf("%w: complete create", ErrUploadDependency)
 			}
 		case idempotency.BeginReplay:

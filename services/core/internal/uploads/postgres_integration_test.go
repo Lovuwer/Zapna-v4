@@ -92,6 +92,83 @@ func TestV2029UploadCreateConcurrentResourceRefreshPostgres(t *testing.T) {
 	assertOneUploadResourceLink(t, ctx, pool, fixture, command, uploadID)
 }
 
+func TestV2029UploadCreateRestartsFailedRetryableSingleWinnerPostgres(t *testing.T) {
+	ctx, pool := openUploadIntegrationPool(t)
+	fixture := seedUploadIntegrationScope(t, ctx, pool)
+	storage := &postgresIntegrationStorage{keyring: mustUploadIntegrationKeyring(t, "retry", 0x22)}
+	uploadID := uuid.NewString()
+	service := NewUploadService(UploadServiceConfig{
+		Transactions: NewPostgresUploadStore(pool),
+		Storage:      storage,
+		Now:          func() time.Time { return time.Now().UTC() },
+		NewUploadID:  func() string { return uploadID },
+	})
+	command := uploadIntegrationCreateCommand(fixture, "v2-029-retry-"+uuid.NewString(), uuid.NewString())
+	idempotencyStore := idempotency.NewPostgresStore(pool)
+	begin, err := idempotencyStore.Begin(ctx, idempotency.Record{
+		TenantID: fixture.scope.TenantID, Scope: stockSheetCreateScope, Key: command.IdempotencyKey,
+		RequestHash: command.RequestHash, ActorType: command.ActorType, ActorID: command.ActorID,
+		RequestID: command.RequestID, ExpiresAt: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil || begin.Outcome != idempotency.BeginStarted {
+		t.Fatalf("seed retryable begin = %#v, %v", begin, err)
+	}
+	if result, err := idempotencyStore.MarkFailedRetryable(
+		ctx, fixture.scope.TenantID, stockSheetCreateScope, command.IdempotencyKey,
+		idempotency.RetryableFailure{
+			RequestHash: command.RequestHash, ExpectedAttemptID: begin.Record.RequestID,
+			SafeStatus: 503, SafeResponse: []byte(`{"retry":true}`), ProofReference: "reconciled:no-side-effect",
+		},
+	); err != nil || !result.Won {
+		t.Fatalf("seed failed_retryable = %#v, %v", result, err)
+	}
+
+	const callers = 8
+	start := make(chan struct{})
+	results := make(chan CreateUploadResult, callers)
+	errorsFound := make(chan error, callers)
+	var group sync.WaitGroup
+	for range callers {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			<-start
+			result, err := service.Create(ctx, command)
+			if err != nil {
+				errorsFound <- err
+				return
+			}
+			results <- result
+		}()
+	}
+	close(start)
+	group.Wait()
+	close(results)
+	close(errorsFound)
+	for err := range errorsFound {
+		t.Errorf("retry Create: %v", err)
+	}
+	if t.Failed() {
+		return
+	}
+	created := 0
+	replayed := 0
+	for result := range results {
+		if result.UploadID != uploadID {
+			t.Fatalf("upload ID = %q, want %q", result.UploadID, uploadID)
+		}
+		if result.Replayed {
+			replayed++
+		} else {
+			created++
+		}
+	}
+	if created != 1 || replayed != callers-1 || storage.pendingCalls.Load() != 1 {
+		t.Fatalf("create/replay/pending = %d/%d/%d, want 1/%d/1", created, replayed, storage.pendingCalls.Load(), callers-1)
+	}
+	assertOneUploadResourceLink(t, ctx, pool, fixture, command, uploadID)
+}
+
 func TestUploadCreatePolicyIssuanceIsOrderedBeforeSourceMaintenancePostgres(t *testing.T) {
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)
