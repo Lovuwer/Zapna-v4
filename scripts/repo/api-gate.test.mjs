@@ -876,6 +876,65 @@ test("V2-029 contract gate rejects reachable private fields and misplaced suppor
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SUPPORT-BOUNDARY")?.status, "fail");
 });
 
+test("V2-029 contract gate rejects every private provider, scanner, KMS, version, and row field class", async (t) => {
+  const cases = [
+    {
+      name: "provider metadata",
+      field: "provider_version",
+      mutate(service) {
+        service.components.schemas.SafeMetadata.properties.provider_version = { type: "string" };
+      },
+    },
+    {
+      name: "provider version authority",
+      field: "version_id",
+      mutate(service) {
+        service.components.schemas.StockSheetReadiness.properties.version_id = { type: "string" };
+      },
+    },
+    {
+      name: "KMS error detail",
+      field: "kms_key_id",
+      mutate(service) {
+        service.components.schemas.ProblemEnvelope.properties.kms_key_id = { type: "string" };
+      },
+    },
+    {
+      name: "scanner example output",
+      field: "scanner_output",
+      mutate(service) {
+        service.paths["/v1/uploads/{upload_id}"].get["x-zapna-example"] = { scanner_output: "private" };
+      },
+    },
+    {
+      name: "generated client rows",
+      field: "rows",
+      mutate(service) {
+        service.components.schemas.CreateUploadEnvelope.properties.rows = {
+          type: "array",
+          items: { type: "object" },
+        };
+      },
+    },
+  ];
+
+  for (const testCase of cases) {
+    await t.test(testCase.name, async () => {
+      const root = await createV2029ContractFixtureRoot(`zapna-v2-029-private-${testCase.field}`);
+      const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+      const service = JSON.parse(await readFile(servicePath, "utf8"));
+      testCase.mutate(service);
+      await writeFile(servicePath, JSON.stringify(service));
+      const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+
+      const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+      const safeSchemas = checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS");
+      assert.equal(safeSchemas?.status, "fail");
+      assert.match(safeSchemas.message, new RegExp(testCase.field));
+    });
+  }
+});
+
 test("V2-029 contract gate rejects support or transfer material in operation examples", async () => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-029-operation-example");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
@@ -993,12 +1052,18 @@ test("V2-029 compatibility accepts only the exact fresh-produce safe enum expans
                 "application/json": {
                   schema: {
                     type: "object",
-                    required: ["kind"],
+                    required: ["data"],
                     properties: {
-                      kind: {
-                        type: "string",
-                        enum: ["stock_sheet", "product_image"],
-                        "x-zapna-enum-mode": "closed",
+                      data: {
+                        type: "object",
+                        required: ["kind"],
+                        properties: {
+                          kind: {
+                            type: "string",
+                            enum: ["stock_sheet", "product_image"],
+                            "x-zapna-enum-mode": "closed",
+                          },
+                        },
                       },
                     },
                   },
@@ -1011,7 +1076,7 @@ test("V2-029 compatibility accepts only the exact fresh-produce safe enum expans
     },
   };
   const current = structuredClone(baseline);
-  current.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.kind.enum = [
+  current.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.data.properties.kind.enum = [
     "stock_sheet",
     "fresh_produce_sheet",
     "product_image",
@@ -1030,11 +1095,11 @@ test("V2-029 compatibility accepts only the exact fresh-produce safe enum expans
   assert.equal(apiGate.classifyOpenAPIChange(baseline, current, "V2-050").change_class, "additive");
 
   const extraKind = structuredClone(current);
-  extraKind.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.kind.enum.push("generic_file");
+  extraKind.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.data.properties.kind.enum.push("generic_file");
   assert.equal(apiGate.classifyOpenAPIChange(baseline, extraKind, "V2-029").change_class, "breaking");
 
   const wrongField = structuredClone(baseline);
-  const responseSchema = wrongField.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema;
+  const responseSchema = wrongField.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.data;
   responseSchema.required.push("state");
   responseSchema.properties.state = {
     type: "string",
@@ -1042,8 +1107,19 @@ test("V2-029 compatibility accepts only the exact fresh-produce safe enum expans
     "x-zapna-enum-mode": "closed",
   };
   const wrongFieldCurrent = structuredClone(wrongField);
-  wrongFieldCurrent.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.state.enum.push("fresh_produce_sheet");
+  wrongFieldCurrent.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.data.properties.state.enum.push("fresh_produce_sheet");
   assert.equal(apiGate.classifyOpenAPIChange(wrongField, wrongFieldCurrent, "V2-029").change_class, "breaking");
+
+  const unrelatedBaseline = structuredClone(baseline);
+  unrelatedBaseline.paths["/v1/catalog/unrelated"] = structuredClone(unrelatedBaseline.paths["/v1/uploads/{upload_id}"]);
+  delete unrelatedBaseline.paths["/v1/uploads/{upload_id}"];
+  const unrelatedCurrent = structuredClone(unrelatedBaseline);
+  unrelatedCurrent.paths["/v1/catalog/unrelated"].get.responses[200].content["application/json"].schema.properties.data.properties.kind.enum = [
+    "stock_sheet",
+    "fresh_produce_sheet",
+    "product_image",
+  ];
+  assert.equal(apiGate.classifyOpenAPIChange(unrelatedBaseline, unrelatedCurrent, "V2-029").change_class, "breaking");
 });
 
 test("V2-029 boundary correction requires baseline signals service retention and zero client usage", () => {

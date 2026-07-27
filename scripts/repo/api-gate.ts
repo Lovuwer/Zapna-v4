@@ -1084,7 +1084,13 @@ function compareEnumSchema(baseline, current, location, changes, compatibilityEx
 }
 
 function isAcceptedV2029FreshProduceEnumExpansion(location, baselineValues, currentValues) {
-  if (!location.endsWith(".kind")) return false;
+  const acceptedLocations = new Set([
+    "get /v1/uploads/{upload_id} response.data.kind",
+    "post /v1/uploads/{upload_id}/finalize response.data.kind",
+    "post /v1/uploads/{upload_id}/cancel response.data.kind",
+    "get /v1/internal/uploads/{upload_id}/ready-for-parse response.data.kind",
+  ]);
+  if (!acceptedLocations.has(location)) return false;
   const exactExpansion = (before, after) =>
     sameStrings(baselineValues, before) && baselineValues.length === before.length &&
     sameStrings(currentValues, after) && currentValues.length === after.length;
@@ -2424,7 +2430,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   }
 
   const schemaFindings = [];
-  const forbiddenPrivateFieldPattern = /storage[_-]?(?:reference|ref|key)|raw[_-]?(?:scan|scanner|exif|sheet|row)|scan[_-]?payload|scanner[_-]?payload|(?:^|[_-])(?:exif|xmp|iptc)(?:$|[_-])|source[_-]?sheet[_-]?data/i;
+  const forbiddenPrivateFieldPattern = /storage[_-]?(?:reference|ref|key)|raw[_-]?(?:scan|scanner|exif|sheet|row)|scan[_-]?payload|scanner[_-]?(?:payload|output|reply|response)|provider[_-]?(?:version|reply|response|output)|version[_-]?id|kms(?:[_-]?(?:key|key[_-]?id|data|reply|response))?|(?:^|[_-])rows?(?:$|[_-])|(?:^|[_-])(?:exif|xmp|iptc)(?:$|[_-])|source[_-]?sheet[_-]?data/i;
   const transferFieldPattern = /(?:^|[_-])(?:signed[_-]?url|transfer|policy|form[_-]?fields|url|object[_-]?key|storage[_-]?key)(?:$|[_-])/i;
   const persistenceOnlyFieldPattern = /resource[_-]?refresh|idempotency[_-]?descriptor/i;
   for (const route of V2_029_ALL_UPLOAD_OPERATIONS) {
