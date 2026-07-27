@@ -319,6 +319,10 @@ func (queries *freshWorkerQueries) ListV2029UploadGuardSnapshot(context.Context,
 	return nil, nil
 }
 
+func (queries *freshWorkerQueries) LockV2029UploadGuardScope(context.Context, coredb.LockV2029UploadGuardScopeParams) error {
+	return nil
+}
+
 func (queries *freshWorkerQueries) FailV2029UploadProcessing(context.Context, coredb.FailV2029UploadProcessingParams) (coredb.V2029UploadObject, error) {
 	queries.failCalls++
 	return coredb.V2029UploadObject{}, nil
