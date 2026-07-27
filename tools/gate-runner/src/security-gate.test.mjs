@@ -182,6 +182,21 @@ test("V2-029 privacy schema covers every retained smoke mode", async () => {
   }
 });
 
+test("V2-029 current smoke authority includes exact fresh provider and rollback scenarios", () => {
+  assert.deepEqual(V2_029_SMOKE_SCENARIOS["upload-provider-contract"].slice(-4), [
+    "fresh_csv_create_finalize_ready_source",
+    "fresh_xlsx_create_finalize_ready_source",
+    "fresh_guard_isolation",
+    "fresh_idempotency_scope_isolation",
+  ]);
+  assert.deepEqual(V2_029_SMOKE_SCENARIOS["upload-rollback"].slice(3, 7), [
+    "fresh_create_blocked",
+    "fresh_finalize_blocked",
+    "fresh_processing_blocked",
+    "fresh_readiness_preserved",
+  ]);
+});
+
 test("V2-029 spec dispatch is explicit and other specs do not inherit upload checks", async () => {
   const uploadChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "v2-029" });
   const otherChecks = await collectSpecSecurityChecks({ root: process.cwd(), spec: "V2-026" });
@@ -524,11 +539,29 @@ test("V2-029 scenario arrays require exact contract membership, cardinality, and
   [reordered.scenarios[0], reordered.scenarios[1]] = [reordered.scenarios[1], reordered.scenarios[0]];
   assert.match(validateV2029EvidenceArtifact(reordered, path).join("\n"), /scenarios must exactly match/i);
 
-  const duplicate = v2029SyntheticVerification();
+  const duplicate = v2029UploadSmokeEvidence(mode);
   duplicate.scenarios[1] = { ...duplicate.scenarios[0] };
+  assert.match(validateV2029EvidenceArtifact(duplicate, path).join("\n"), /scenarios must exactly match/i);
+
+  const unknown = v2029UploadSmokeEvidence(mode);
+  unknown.scenarios[3].scenario = "unknown";
+  assert.match(validateV2029EvidenceArtifact(unknown, path).join("\n"), /scenarios must exactly match/i);
+
+  const legacyShapeOutsideHistoricalFixture = v2029UploadSmokeEvidence("upload-provider-contract");
+  legacyShapeOutsideHistoricalFixture.scenarios.splice(-4);
   assert.match(
     validateV2029EvidenceArtifact(
-      duplicate,
+      legacyShapeOutsideHistoricalFixture,
+      "docs/release/production-readiness/v2-029/evidence/upload-provider-contract.fixture.json",
+    ).join("\n"),
+    /scenarios must exactly match/i,
+  );
+
+  const duplicateSynthetic = v2029SyntheticVerification();
+  duplicateSynthetic.scenarios[1] = { ...duplicateSynthetic.scenarios[0] };
+  assert.match(
+    validateV2029EvidenceArtifact(
+      duplicateSynthetic,
       "docs/release/production-readiness/v2-029/evidence/synthetic-upload-verification.fixture.json",
     ).join("\n"),
     /scenarios must exactly match/i,

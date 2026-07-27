@@ -349,6 +349,33 @@ func (processor *UploadWorkerProcessor) processContent(ctx context.Context, tx c
 			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeBlocked, false)
 			return processor.deferSheetReadyForPolicy(ctx, queries, record, leaseOwner, decision.ReasonCode)
 		}
+		lockErr := queries.LockV2029UploadGuardScope(ctx, coredb.LockV2029UploadGuardScopeParams{
+			TenantID: record.Scope.TenantID,
+			StoreID:  record.Scope.StoreID,
+			OutletID: record.Scope.OutletID,
+		})
+		guards = postgresUploadTransaction{queries: queries}.GuardSnapshot(ctx, record.Scope)
+		if lockErr != nil {
+			guards = ResolveGuardSnapshot(nil, lockErr)
+		}
+		if processor.guardTelemetry != nil {
+			processor.guardTelemetry.RecordUploadGuardSnapshot(guards)
+		}
+		decision = EvaluatePolicy(PolicyInput{
+			Action: PolicyProcessingToReady,
+			Kind:   record.Kind,
+			Status: UploadStatus{
+				State: record.State, ScanState: record.ScanState, ProcessingState: record.ProcessingState,
+			},
+			Guards: guards, ScopeMatched: true, CapabilityAuthorized: true, AuditAvailable: true,
+		})
+		if !decision.Allowed {
+			if decision.ProblemCode != ProblemFeatureDisabled {
+				return ErrUploadStateConflict
+			}
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeBlocked, false)
+			return processor.deferSheetReadyForPolicy(ctx, queries, record, leaseOwner, decision.ReasonCode)
+		}
 		processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeReady, false)
 		return completeUploadProcessing(ctx, queries, record, leaseOwner, now)
 	case KindProductImage:

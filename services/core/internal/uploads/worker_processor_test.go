@@ -116,6 +116,32 @@ func TestUploadWorkerProcessorUnhealthyGuardSnapshotFailsClosedToSheetRetry(t *t
 	}
 }
 
+func TestUploadWorkerProcessorRechecksSheetPauseUnderCompletionLock(t *testing.T) {
+	now := time.Date(2026, 7, 27, 10, 30, 0, 0, time.UTC)
+	processor := &UploadWorkerProcessor{
+		storage:       &sheetPolicyWorkerStorage{body: []byte("sku,quantity\napple,4\n")},
+		now:           func() time.Time { return now },
+		policyRecheck: 30 * time.Second,
+	}
+	queries := &sheetPolicyWorkerQueries{guardSnapshots: [][]coredb.V2029UploadGuardPolicy{
+		nil,
+		{{GuardKey: string(GuardEmergencyPause), Enabled: true}},
+	}}
+
+	if err := processor.processContent(
+		t.Context(), nil, queries, sheetPolicyWorkerRecord(KindFreshProduceSheet), "worker-a", "request-a",
+	); err != nil {
+		t.Fatalf("processContent: %v", err)
+	}
+	if queries.lockCalls != 1 || queries.guardReads != 2 || queries.completeCalls != 0 ||
+		len(queries.requeues) != 1 || queries.requeues[0].FailureCode != "emergency_pause" {
+		t.Fatalf(
+			"completion fencing lock=%d reads=%d complete=%d requeues=%#v",
+			queries.lockCalls, queries.guardReads, queries.completeCalls, queries.requeues,
+		)
+	}
+}
+
 func TestUploadWorkerProcessorPersistsVariantAuthorityAtomically(t *testing.T) {
 	writes := []processedVariantWriteResult{
 		{PublicReference: "/variants/staging/" + strings.Repeat("a", 64), OpaqueReference: strings.Repeat("a", 64), StorageReferenceEnvelope: bytes.Repeat([]byte{0x91}, 96)},
@@ -211,7 +237,10 @@ func (storage *sheetPolicyWorkerStorage) OpenFinalized(
 type sheetPolicyWorkerQueries struct {
 	coredb.V2029QueryModule
 	guards        []coredb.V2029UploadGuardPolicy
+	guardSnapshots [][]coredb.V2029UploadGuardPolicy
 	guardErr      error
+	guardReads    int
+	lockCalls     int
 	requeues      []coredb.RequeueV2029ProcessingFailureParams
 	completeCalls int
 }
@@ -220,7 +249,21 @@ func (queries *sheetPolicyWorkerQueries) ListV2029UploadGuardSnapshot(
 	context.Context,
 	coredb.ListV2029UploadGuardSnapshotParams,
 ) ([]coredb.V2029UploadGuardPolicy, error) {
+	if queries.guardReads < len(queries.guardSnapshots) {
+		rows := queries.guardSnapshots[queries.guardReads]
+		queries.guardReads++
+		return append([]coredb.V2029UploadGuardPolicy(nil), rows...), queries.guardErr
+	}
+	queries.guardReads++
 	return append([]coredb.V2029UploadGuardPolicy(nil), queries.guards...), queries.guardErr
+}
+
+func (queries *sheetPolicyWorkerQueries) LockV2029UploadGuardScope(
+	context.Context,
+	coredb.LockV2029UploadGuardScopeParams,
+) error {
+	queries.lockCalls++
+	return nil
 }
 
 func (queries *sheetPolicyWorkerQueries) RequeueV2029ProcessingFailure(

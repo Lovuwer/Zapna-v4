@@ -44,6 +44,7 @@ type Querier interface {
 	ListV2029UploadGuardSnapshot(ctx context.Context, arg ListV2029UploadGuardSnapshotParams) ([]UploadGuardPolicy, error)
 	ListV2029VariantActivationCandidates(ctx context.Context, arg ListV2029VariantActivationCandidatesParams) ([]ListV2029VariantActivationCandidatesRow, error)
 	ListV2029VariantOriginCandidates(ctx context.Context, arg ListV2029VariantOriginCandidatesParams) ([]ListV2029VariantOriginCandidatesRow, error)
+	LockV2029UploadGuardScope(ctx context.Context, arg LockV2029UploadGuardScopeParams) error
 	MarkV2029UploadFinalizePending(ctx context.Context, arg MarkV2029UploadFinalizePendingParams) (UploadObject, error)
 	MarkV2029UploadProcessingBlocked(ctx context.Context, arg MarkV2029UploadProcessingBlockedParams) (UploadObject, error)
 	MarkV2029UploadQuarantined(ctx context.Context, arg MarkV2029UploadQuarantinedParams) (UploadObject, error)

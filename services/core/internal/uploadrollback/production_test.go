@@ -2,7 +2,44 @@ package uploadrollback
 
 import (
 	"testing"
+
+	"github.com/zapna/core/internal/uploads"
 )
+
+func TestRecoveryGuardBaselineRequiresExactFreshProduceGuard(t *testing.T) {
+	expected := map[uploads.GuardKey]bool{
+		uploads.GuardStockSheetEnabled:        true,
+		uploads.GuardFreshProduceSheetEnabled: true,
+		uploads.GuardProductImageEnabled:      true,
+		uploads.GuardScanEnforce:              true,
+		uploads.GuardPublicVariantsEnabled:    true,
+		uploads.GuardEmergencyPause:           false,
+	}
+	records := make([]guardRecord, 0, len(expected))
+	for key, enabled := range expected {
+		records = append(records, guardRecord{Key: string(key), Enabled: enabled})
+	}
+	if !recoveryGuardBaselineExact(records, expected) {
+		t.Fatal("exact guard baseline was rejected")
+	}
+	withoutFresh := append([]guardRecord(nil), records...)
+	for index, record := range withoutFresh {
+		if record.Key == string(uploads.GuardFreshProduceSheetEnabled) {
+			withoutFresh = append(withoutFresh[:index], withoutFresh[index+1:]...)
+			break
+		}
+	}
+	if recoveryGuardBaselineExact(withoutFresh, expected) {
+		t.Fatal("guard baseline without fresh-produce authority unexpectedly passed")
+	}
+}
+
+func TestFreshRollbackSentinelBodyIsNonzeroAndSynthetic(t *testing.T) {
+	body := freshRollbackCSV()
+	if len(body) == 0 {
+		t.Fatal("fresh rollback sentinel body is empty")
+	}
+}
 
 func TestCatalogPreservationRejectsMutationMissingAndExtraAtEveryGraphPosition(t *testing.T) {
 	tables := []string{"category", "product", "listing", "stock", "ledger"}

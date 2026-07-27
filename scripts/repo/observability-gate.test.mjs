@@ -244,6 +244,25 @@ test("V2-029 observability gate rejects arbitrary nonliteral values for all runt
   assert.equal(strongChecks.every((check) => check.status !== "fail"), true, JSON.stringify(strongChecks.filter((check) => check.status === "fail"), null, 2));
 });
 
+test("V2-029 observability gate requires the exact three-kind central runtime allowlist", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-029-fresh-kind-"));
+  await writeV2029ObservabilityFixture(root, {
+    runtimeLabelMode: "unsafe_nonliteral",
+    strongCentralRuntime: true,
+  });
+  const runtimePath = join(root, "services/core/internal/observability/storefront_runtime.go");
+  const runtime = await readFile(runtimePath, "utf8");
+  await writeFile(runtimePath, runtime.replace('"stock_sheet", "fresh_produce_sheet", "product_image"', '"stock_sheet", "product_image"'));
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-029");
+
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-029-RUNTIME-CALLSITE"
+    && check.status === "fail"
+    && check.message.includes("upload_requests_total")), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-029-RUNTIME-LABEL-VALUES" && check.status === "fail"), true);
+});
+
 test("V2-029 observability gate requires canonical central qualification for literal recording calls", async () => {
   for (const runtimeRecorderMode of ["fake_module", "unqualified_local"]) {
     const root = await mkdtemp(join(tmpdir(), `zapna-observability-v2-029-${runtimeRecorderMode}-`));
@@ -846,7 +865,7 @@ async function writeV2029StrongCentralRuntime(root) {
   await writeFileAt(root, "services/core/internal/observability/storefront_runtime.go", `package observability
 
 var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
-var uploadMetricKinds = setOf("stock_sheet", "product_image")
+var uploadMetricKinds = setOf("stock_sheet", "fresh_produce_sheet", "product_image")
 var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
 var uploadMetricStates = setOf("requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing", "ready", "cancelled", "failed_validation", "failed_processing", "quarantined", "deleted", "not_required", "queued", "clean", "infected", "failed", "not_started", "in_progress", "blocked_by_policy", "complete", "scan", "sheet_safety", "image_processing", "variant_policy")
 var uploadMetricProblemCodes = setOf("none", "upload.kind_not_allowed", "upload.content_type_not_allowed", "upload.size_limit_exceeded", "upload.checksum_mismatch", "upload.not_finalized", "upload.scan_pending", "upload.quarantined", "upload.deleted", "upload.wrong_store_or_outlet", "upload.feature_disabled", "request.validation_failed", "state.invalid_transition", "permission.denied", "object.not_found", "idempotency.key_missing", "idempotency.key_reuse", "idempotency.in_progress", "audit.write_unavailable", "system.internal", "system.dependency_unready")

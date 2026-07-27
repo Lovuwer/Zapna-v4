@@ -704,6 +704,7 @@ const v2029TenantScopedQueryNames = [
 ];
 const v2029WorkerQueryNames = [
   "SetV2029UploadWorkerContext",
+  "LockV2029UploadGuardScope",
   "DiscoverV2029UploadWorkCandidates",
   "ListV2029OldestScanQueueTimes",
   "ResolveV2029UploadWorkerScope",

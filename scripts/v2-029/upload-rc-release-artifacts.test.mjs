@@ -176,6 +176,34 @@ test("release artifact binding rejects missing, extra, cross-window, secret-bear
       writeJSON(join(artifactRoot, name), { ...report, window: "v2-029-rc-000" });
     },
     ({ artifactRoot }) => {
+      const path = join(artifactRoot, "provider-capabilities.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      report.command_exits = report.command_exits.filter(({ command_id }) =>
+        command_id !== "provider.fresh_produce_end_to_end_pass_verified");
+      writeJSON(path, report);
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "rollback-drill-report.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      report.checks = report.checks.filter(({ rule_id }) =>
+        rule_id !== "rollback.fresh_processing_blocked");
+      writeJSON(path, report);
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "smoke-upload-provider-contract.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      report.source_fixture.scenarios[report.source_fixture.scenarios.length - 1].scenario = "unknown";
+      writeJSON(path, report);
+    },
+    ({ artifactRoot }) => {
+      const path = join(artifactRoot, "smoke-upload-rollback.json");
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      report.source_fixture.scenarios[report.source_fixture.scenarios.length - 1] = {
+        ...report.source_fixture.scenarios[0],
+      };
+      writeJSON(path, report);
+    },
+    ({ artifactRoot }) => {
       const path = join(artifactRoot, "backup-target-report.json");
       writeJSON(path, { schema_version: "v2-029.backup-target.v1", ok: true, secret: "hvs.sensitive-material", checks: [] });
     },

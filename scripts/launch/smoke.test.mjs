@@ -147,6 +147,29 @@ test("V2-029 live smoke authority never substitutes the generic integration suit
     .every(({ artifact, evidence_kind, evidence_id }) =>
       artifact === "rollback-drill-report.json" &&
       evidence_kind === "check" && evidence_id.startsWith("rollback.")));
+  assert.deepEqual(
+    Object.keys(v2029LiveSmokeScenarioAuthority["upload-provider-contract"]).slice(-4),
+    [
+      "fresh_csv_create_finalize_ready_source",
+      "fresh_xlsx_create_finalize_ready_source",
+      "fresh_guard_isolation",
+      "fresh_idempotency_scope_isolation",
+    ],
+  );
+  assert.ok(Object.values(v2029LiveSmokeScenarioAuthority["upload-provider-contract"]).slice(-4)
+    .every(({ artifact, evidence_kind, evidence_id }) =>
+      artifact === "provider-capabilities.json" &&
+      evidence_kind === "command" &&
+      evidence_id === "provider.fresh_produce_end_to_end_pass_verified"));
+  assert.deepEqual(
+    Object.keys(v2029LiveSmokeScenarioAuthority["upload-rollback"]).slice(3, 7),
+    [
+      "fresh_create_blocked",
+      "fresh_finalize_blocked",
+      "fresh_processing_blocked",
+      "fresh_readiness_preserved",
+    ],
+  );
 });
 
 test("V2-029 live smoke rejects duplicate-key external evidence before writing a report", async () => {
@@ -183,7 +206,9 @@ test("V2-029 live smoke rejects stale, cross-session, inexact, unbound, and syml
   const cases = [
     ["stale", (fixture) => { fixture.captured_at = "2020-01-01T00:00:00.000Z"; }],
     ["cross-session", (fixture) => { fixture.stack_run_proof_sha256 = "f".repeat(64); }],
+    ["missing-scenario", (fixture) => { fixture.scenarios.pop(); }],
     ["duplicate-scenario", (fixture) => { fixture.scenarios[1] = { ...fixture.scenarios[0] }; }],
+    ["unknown-scenario", (fixture) => { fixture.scenarios[0].scenario = "unknown"; }],
     ["wrong-artifact", (fixture) => { fixture.scenarios[0].artifact = "rc-stack-report.json"; }],
     ["wrong-artifact-digest", (fixture) => { fixture.scenarios[0].artifact_sha256 = "e".repeat(64); }],
   ];

@@ -1,6 +1,6 @@
 # V2-029 Upload Incident Runbook
 
-Owner: SRE with Backend and Security escalation. Scope: V2-029 stock-sheet and product-image upload creation, finalization, scanning, processing, readiness, quarantine, storage, and worker recovery.
+Owner: SRE with Backend and Security escalation. Scope: V2-029 stock-sheet, fresh-produce-sheet, and product-image upload creation, finalization, scanning, processing, readiness, quarantine, storage, and worker recovery.
 
 ## Safety invariants
 
@@ -8,7 +8,7 @@ Owner: SRE with Backend and Security escalation. Scope: V2-029 stock-sheet and p
 - Use only `kind`, `state`, `result`, `problem_code`, and `env` metric labels. Correlate an individual request through the existing request ID and traceparent controls.
 - Scanner, storage, guard, or telemetry uncertainty is fail closed. Work stays non-ready.
 - Emergency pause and rollback block new creation, finalization, processing-to-ready transitions, and public-variant publication. They do not delete metadata, audit, idempotency, quarantine, ready uploads, processed variants, or versioned objects.
-- Existing ready stock-sheet metadata and readiness remain readable unless the durable maintenance epoch or an incident-specific read pause is active. Unsafe, uncertain, or newly processed work remains non-ready until guarded resume.
+- Existing ready stock-sheet and fresh-produce-sheet metadata and readiness remain readable unless the durable maintenance epoch or an incident-specific read pause is active. Unsafe, uncertain, or newly processed work remains non-ready until guarded resume.
 - Published catalog, checkout, and orders remain unchanged under their owning specs. V2-029 rollback does not mutate them.
 
 ## Triage
@@ -25,12 +25,13 @@ Use the approved guard-provisioning workflow to atomically set these exact effec
 | Guard | Safe incident value |
 |---|---:|
 | `uploads.stock_sheet.enabled` | `false` |
+| `uploads.fresh_produce_sheet.enabled` | `false` |
 | `uploads.product_image.enabled` | `false` |
 | `uploads.scan.enforce` | `true` |
 | `uploads.product_image.public_variants.enabled` | `false` unless Security explicitly preserves already-validated image recovery |
 | `uploads.emergency_pause` | `true` |
 
-Verify create and finalize return the canonical feature-disabled problem, processing cannot transition an upload to ready, public variants cannot be newly published, and `upload_emergency_pause_active{env=...}` clears stale zeroes by reporting `1`. Existing ready stock-sheet metadata/readiness remains readable unless maintenance or an incident read pause is active. Do not use V2-048 controls.
+Verify stock-sheet, fresh-produce-sheet, and product-image create and finalize return the canonical feature-disabled problem. Verify processing cannot transition new work to ready, including the bounded fresh-produce processing sentinel, public variants cannot be newly published, and `upload_emergency_pause_active{env=...}` clears stale zeroes by reporting `1`. Existing ready stock-sheet and fresh-produce-sheet metadata/readiness must remain readable unless maintenance or an incident read pause is active. The rollback drill must report `rollback.fresh_create_blocked`, `rollback.fresh_finalize_blocked`, `rollback.fresh_processing_blocked`, and `rollback.fresh_readiness_preserved` as passing before the incident evidence is accepted. Do not use V2-048 controls.
 
 ## Scanner outage or stale signatures
 
@@ -115,12 +116,13 @@ commands and report producers, and Plan 08 alone owns live evidence.
 - **Guarded resume:** unchanged source epoch or verified replacement authority;
   successful cleanup; fresh object-store, KMS, scanner, lifecycle, disk, origin,
   credential-rotation, backup, and restore-drill signals; creation and
-  finalization re-enabled independently; workers/readiness resumed before
-  public variants; emergency pause cleared last.
+  finalization re-enabled independently for stock-sheet, fresh-produce-sheet,
+  and product-image; workers/readiness resumed and the fresh-produce ready
+  source verified before public variants; emergency pause cleared last.
 
 ## Restore service
 
-Restore only after scanner freshness, scanner limits, storage controls, route/auth controls, worker recovery, and privacy scrub checks are fresh and passing. Clear `uploads.emergency_pause` last. Enable stock-sheet or product-image creation independently, leave scan enforcement true, and enable public variants only after the image recovery contract is verified. Monitor all V2-029 alerts for at least one complete operational window.
+Restore only after scanner freshness, scanner limits, storage controls, route/auth controls, worker recovery, and privacy scrub checks are fresh and passing. Keep `uploads.stock_sheet.enabled`, `uploads.fresh_produce_sheet.enabled`, and `uploads.product_image.enabled` independently controlled throughout recovery. Re-enable fresh-produce creation/finalization only after the fresh guard-isolation and idempotency-scope checks pass; resume fresh processing only after the fresh rollback checks and ready-source verification pass. Confirm fresh readiness remains available for the preserved sentinel. Leave scan enforcement true, enable public variants only after the image recovery contract is verified, and clear `uploads.emergency_pause` last. Monitor all V2-029 alerts for at least one complete operational window.
 
 ## Escalation
 

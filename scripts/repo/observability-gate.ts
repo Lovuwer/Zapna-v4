@@ -527,7 +527,7 @@ const V2_029_GAUGE_METRICS = new Set([
 ]);
 const V2_029_ALLOWED_LABEL_VALUES = new Map([
   ["env", new Set(["test", "local", "ci", "staging", "production", "development"])],
-  ["kind", new Set(["stock_sheet", "product_image"])],
+  ["kind", new Set(["stock_sheet", "fresh_produce_sheet", "product_image"])],
   ["result", new Set(["accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked"])],
   ["state", new Set([
     "requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing",

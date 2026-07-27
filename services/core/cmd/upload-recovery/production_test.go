@@ -459,6 +459,17 @@ func TestPreEpochPolicyStrictlyBindsNormalAPIPresignedPost(t *testing.T) {
 	if err != nil || !bytes.Equal(parsed.Body, body) {
 		t.Fatalf("parseUploadRecoveryPreEpochPolicy() policy=%#v error=%v", parsed, err)
 	}
+	fresh := policy
+	fresh.Fields = cloneStringMap(policy.Fields)
+	fresh.Fields["x-amz-meta-kind"] = string(uploads.KindFreshProduceSheet)
+	if _, err := parseUploadRecoveryPreEpochPolicy(
+		mustJSON(t, fresh),
+		commandRecoveryScope(),
+		startedAt,
+		config,
+	); err != nil {
+		t.Fatalf("fresh produce pre-epoch policy rejected: %v", err)
+	}
 
 	for name, mutate := range map[string]func(*uploadRecoveryPreEpochPolicyDocument){
 		"cross scope": func(value *uploadRecoveryPreEpochPolicyDocument) {
@@ -484,6 +495,9 @@ func TestPreEpochPolicyStrictlyBindsNormalAPIPresignedPost(t *testing.T) {
 		},
 		"wrong signed tenant": func(value *uploadRecoveryPreEpochPolicyDocument) {
 			value.Fields["x-amz-meta-tenant-id"] = testRecoveryActorID
+		},
+		"unknown upload kind": func(value *uploadRecoveryPreEpochPolicyDocument) {
+			value.Fields["x-amz-meta-kind"] = "unknown"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -137,6 +137,11 @@ func TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels(t *testing.T) {
 		t.Fatalf("RecordUploadMetric valid labels: %v", err)
 	}
 	if err := RecordUploadMetric("upload_requests_total", map[string]string{
+		"kind": "fresh_produce_sheet", "result": "accepted", "problem_code": "none", "env": "test",
+	}); err != nil {
+		t.Fatalf("RecordUploadMetric fresh produce labels: %v", err)
+	}
+	if err := RecordUploadMetric("upload_requests_total", map[string]string{
 		"kind": "stock_sheet", "result": "accepted", "problem_code": "none", "env": "test",
 		"upload_id": "11111111-1111-4111-8111-111111111111",
 	}); err == nil {
@@ -158,7 +163,7 @@ func TestV2029UploadMetricRecorderRejectsUnsafeOrUnboundedLabels(t *testing.T) {
 		t.Fatal("unbounded problem code accepted")
 	}
 	samples := StorefrontMetricSamples()
-	if len(samples) != 1 || samples[0].Name != "upload_requests_total" {
+	if len(samples) != 2 || samples[0].Name != "upload_requests_total" || samples[1].Name != "upload_requests_total" {
 		t.Fatalf("upload metric samples = %#v", samples)
 	}
 }

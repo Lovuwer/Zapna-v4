@@ -349,15 +349,27 @@ WHERE tenant_id = @tenant_id::uuid
   AND outlet_id = @outlet_id::uuid
 ORDER BY guard_key;
 
+-- name: LockV2029UploadGuardScope :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+  'v2-029:upload-guard:' || @tenant_id::text || ':' || @store_id::text || ':' || @outlet_id::text,
+  0
+));
+
 -- name: UpsertV2029UploadGuardPolicy :one
+WITH guard_lock AS (
+  SELECT pg_advisory_xact_lock(hashtextextended(
+    'v2-029:upload-guard:' || @tenant_id::text || ':' || @store_id::text || ':' || @outlet_id::text,
+    0
+  ))
+)
 INSERT INTO upload_guard_policy (
   tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id,
   created_at, updated_at
 )
-VALUES (
+SELECT
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @guard_key, @enabled,
   @updated_by_actor_id::uuid, @updated_at::timestamptz, @updated_at::timestamptz
-)
+FROM guard_lock
 ON CONFLICT (tenant_id, store_id, outlet_id, guard_key) DO UPDATE
 SET enabled = EXCLUDED.enabled,
     updated_by_actor_id = EXCLUDED.updated_by_actor_id,
