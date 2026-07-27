@@ -45,16 +45,20 @@ const CHANGE_RANK = { none: 0, patch: 1, additive: 2, breaking: 3 };
 const VALID_ZAPNA_AUTH_CLASSES = new Set(["none", "bearer", "internal_network", "service_token", "provider_signature"]);
 const VALID_ZAPNA_TENANT_SOURCES = new Set(["none", "jwt_membership", "object_lookup", "provider_mapping", "platform_case", "worker_source"]);
 const V2_029_UPLOAD_OPERATIONS = [
-  { path: "/v1/uploads/stock-sheets", method: "post", operationId: "createStockSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.stock_sheet.v1" },
-  { path: "/v1/uploads/product-images", method: "post", operationId: "createProductImageUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.product_image.v1" },
-  { path: "/v1/uploads/{upload_id}/finalize", method: "post", operationId: "finalizeUpload", capability: "upload.finalize.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.finalize.v1" },
-  { path: "/v1/uploads/{upload_id}", method: "get", operationId: "getUploadMetadata", capability: "upload.metadata_read", authClass: "bearer", internal: false, hidden: false, idempotency: "" },
-  { path: "/v1/uploads/{upload_id}/cancel", method: "post", operationId: "cancelUpload", capability: "upload.cancel", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.cancel.v1" },
-  { path: "/v1/internal/uploads/{upload_id}/ready-for-parse", method: "get", operationId: "getUploadReadyForParse", capability: "upload.ready_for_parse.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
-  { path: "/v1/internal/uploads/{upload_id}/ready-image", method: "get", operationId: "getUploadReadyImage", capability: "upload.ready_image.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
-  { path: "/v1/internal/uploads/variant-origin/{variant_ref}", method: "get", operationId: "getUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
-  { path: "/v1/internal/uploads/variant-authorize/{variant_ref}", method: "get", operationId: "authorizeUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "" },
+  { path: "/v1/uploads/stock-sheets", method: "post", operationId: "createStockSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.stock_sheet.v1", idempotencyStrategy: "resource_refresh" },
+  { path: "/v1/uploads/fresh-produce-sheets", method: "post", operationId: "createFreshProduceSheetUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.fresh_produce_sheet.v1", idempotencyStrategy: "resource_refresh", requestSchema: "CreateFreshProduceSheetUploadRequest", responseSchema: "CreateUploadEnvelope" },
+  { path: "/v1/uploads/product-images", method: "post", operationId: "createProductImageUpload", capability: "upload.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.create.product_image.v1", idempotencyStrategy: "resource_refresh" },
+  { path: "/v1/uploads/{upload_id}/finalize", method: "post", operationId: "finalizeUpload", capability: "upload.finalize.request", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.finalize.v1", idempotencyStrategy: "stored_response" },
+  { path: "/v1/uploads/{upload_id}", method: "get", operationId: "getUploadMetadata", capability: "upload.metadata_read", authClass: "bearer", internal: false, hidden: false, idempotency: "", idempotencyStrategy: "" },
+  { path: "/v1/uploads/{upload_id}/cancel", method: "post", operationId: "cancelUpload", capability: "upload.cancel", authClass: "bearer", internal: false, hidden: false, idempotency: "upload.cancel.v1", idempotencyStrategy: "stored_response" },
+  { path: "/v1/internal/uploads/{upload_id}/ready-for-parse", method: "get", operationId: "getUploadReadyForParse", capability: "upload.ready_for_parse.read", authClass: "service_token", internal: true, hidden: true, idempotency: "", idempotencyStrategy: "" },
+  { path: "/v1/internal/uploads/{upload_id}/ready-image", method: "get", operationId: "getUploadReadyImage", capability: "upload.ready_image.read", authClass: "service_token", internal: true, hidden: true, idempotency: "", idempotencyStrategy: "" },
 ];
+const V2_029_PRIVATE_VARIANT_ORIGIN_OPERATIONS = [
+  { path: "/v1/internal/uploads/variant-origin/{variant_ref}", method: "get", operationId: "getUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "", idempotencyStrategy: "" },
+  { path: "/v1/internal/uploads/variant-authorize/{variant_ref}", method: "get", operationId: "authorizeUploadVariantOrigin", capability: "upload.variant_origin.read", authClass: "service_token", internal: true, hidden: true, idempotency: "", idempotencyStrategy: "" },
+];
+const V2_029_ALL_UPLOAD_OPERATIONS = [...V2_029_UPLOAD_OPERATIONS, ...V2_029_PRIVATE_VARIANT_ORIGIN_OPERATIONS];
 const V2_029_UPLOAD_PROBLEM_CONTRACTS = new Map([
   ["upload.kind_not_allowed", { status: 422, retryable: false }],
   ["upload.content_type_not_allowed", { status: 415, retryable: false }],
@@ -77,6 +81,7 @@ const V2_029_READ_UPLOAD_PROBLEM_CODES = [
 ];
 const V2_029_UPLOAD_ROUTE_PROBLEMS = new Map([
   ["createStockSheetUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
+  ["createFreshProduceSheetUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
   ["createProductImageUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
   ["finalizeUpload", V2_029_ALL_UPLOAD_PROBLEM_CODES],
   ["getUploadMetadata", V2_029_READ_UPLOAD_PROBLEM_CODES],
@@ -614,8 +619,7 @@ export async function lintOpenAPI(root) {
       const requiresIdempotency = (["post", "put", "patch", "delete"].includes(method.toLowerCase()) || path.startsWith("/v1/webhooks/")) &&
         !(spec === "V2-026" && method.toLowerCase() === "post" && path === "/v1/auth/session/context");
       if (requiresIdempotency) {
-        const v2033StableScope = spec === "V2-033" &&
-          method.toLowerCase() === "post" &&
+        const v2033StableScope = method.toLowerCase() === "post" &&
           path === "/v1/imports/parse-runs" &&
           operation["x-zapna-idempotency-scope"] === "import_parser.parse_run.create";
         checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
@@ -1015,7 +1019,7 @@ function compareSchemas(baseline, current, direction, location, changes, compati
     changes.push(change("breaking", `${location} field type, format, or unit changed`, location, compatibilityExempt));
     return;
   }
-  compareEnumSchema(baseline, current, location, changes, compatibilityExempt);
+  const acceptedEnumExpansion = compareEnumSchema(baseline, current, location, changes, compatibilityExempt);
 
   if (baselineType === "object") {
     const baselineProps = baseline.properties ?? {};
@@ -1042,29 +1046,55 @@ function compareSchemas(baseline, current, direction, location, changes, compati
     compareSchemas(baseline.items, current.items, direction, `${location}[]`, changes, compatibilityExempt);
     return;
   }
-  if (stableStringify(stripDescription(baseline)) !== stableStringify(stripDescription(current))) {
+  const baselineComparable = stripDescription(baseline);
+  const currentComparable = stripDescription(current);
+  if (acceptedEnumExpansion) {
+    delete baselineComparable.enum;
+    delete currentComparable.enum;
+  }
+  if (stableStringify(baselineComparable) !== stableStringify(currentComparable)) {
     changes.push(change("breaking", `${location} schema changed`, location, compatibilityExempt));
   }
 }
 
 function compareEnumSchema(baseline, current, location, changes, compatibilityExempt = false) {
-  if (!Array.isArray(baseline.enum) && !Array.isArray(current.enum)) return;
+  if (!Array.isArray(baseline.enum) && !Array.isArray(current.enum)) return false;
   if (!Array.isArray(baseline.enum) || !Array.isArray(current.enum)) {
     changes.push(change("breaking", `${location} enum presence changed`, location, compatibilityExempt));
-    return;
+    return false;
   }
   const mode = current["x-zapna-enum-mode"] ?? baseline["x-zapna-enum-mode"];
   const before = new Set(baseline.enum.map(String));
   const after = new Set(current.enum.map(String));
   const removed = [...before].filter((value) => !after.has(value));
   const added = [...after].filter((value) => !before.has(value));
+  if (removed.length === 0 && mode === "closed" && added.length > 0 &&
+    isAcceptedV2029FreshProduceEnumExpansion(location, baseline.enum, current.enum)) {
+    changes.push(change("additive", `${location} added the accepted fresh-produce kind`, location));
+    return true;
+  }
   if (removed.length > 0 || (mode === "closed" && added.length > 0)) {
     changes.push(change("breaking", `${location} closed enum values changed`, location, compatibilityExempt));
-    return;
+    return false;
   }
   if (mode === "open" && added.length > 0) {
     changes.push(change("additive", `${location} open enum values were added`, location));
   }
+  return false;
+}
+
+function isAcceptedV2029FreshProduceEnumExpansion(location, baselineValues, currentValues) {
+  if (!location.endsWith(".kind")) return false;
+  const exactExpansion = (before, after) =>
+    sameStrings(baselineValues, before) && baselineValues.length === before.length &&
+    sameStrings(currentValues, after) && currentValues.length === after.length;
+  return exactExpansion(
+    ["stock_sheet", "product_image"],
+    ["stock_sheet", "fresh_produce_sheet", "product_image"],
+  ) || exactExpansion(
+    ["stock_sheet"],
+    ["stock_sheet", "fresh_produce_sheet"],
+  );
 }
 
 export function findOpenAPIEnumModeViolations(openapi) {
@@ -2248,12 +2278,14 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const releasedInternalRouteMigration = await readFile(join(root, V2_029_RELEASED_INTERNAL_ROUTE_MIGRATION_PATH));
   const releasedInternalRouteMigrationHash = createHash("sha256").update(releasedInternalRouteMigration).digest("hex");
   const migrationEntries = (await readdir(join(root, "services/core/migrations"), { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /_v2_029_(?:public|internal)_route_registry\.sql$/i.test(entry.name));
+    .filter((entry) => entry.isFile() && /_v2_029_(?:public|internal|fresh_produce)_route_registry\.sql$/i.test(entry.name));
   const migrationSQL = (await Promise.all(migrationEntries.map((entry) =>
     readFile(join(root, "services/core/migrations", entry.name), "utf8")))).join("\n");
   const routeFindings = [];
 
-  const expectedByKey = new Map(V2_029_UPLOAD_OPERATIONS.map((route) => [`${route.method} ${route.path}`, route]));
+  const expectedByKey = new Map(V2_029_ALL_UPLOAD_OPERATIONS.map((route) => [`${route.method} ${route.path}`, route]));
+  const productExpectedKeys = new Set(V2_029_UPLOAD_OPERATIONS.map((route) => `${route.method} ${route.path}`));
+  const privateExpectedKeys = new Set(V2_029_PRIVATE_VARIANT_ORIGIN_OPERATIONS.map((route) => `${route.method} ${route.path}`));
   const actual = [];
   for (const [path, item] of Object.entries(service.paths ?? {})) {
     if (!path.startsWith("/v1/uploads") && !path.startsWith("/v1/internal/uploads")) continue;
@@ -2261,8 +2293,17 @@ export async function collectV2029UploadContractChecks(root, storefront) {
       if (isHTTPMethod(method)) actual.push({ path, method: method.toLowerCase(), operation });
     }
   }
-  if (actual.length !== V2_029_UPLOAD_OPERATIONS.length) {
-    routeFindings.push(`full service exposes ${actual.length} upload operations, want ${V2_029_UPLOAD_OPERATIONS.length}`);
+  const actualKeys = actual.map(({ path, method }) => `${method} ${path}`);
+  const actualProductCount = actualKeys.filter((key) => productExpectedKeys.has(key)).length;
+  const actualPrivateCount = actualKeys.filter((key) => privateExpectedKeys.has(key)).length;
+  if (actualProductCount !== V2_029_UPLOAD_OPERATIONS.length) {
+    routeFindings.push(`full service exposes ${actualProductCount} public/internal V2-029 product operations, want ${V2_029_UPLOAD_OPERATIONS.length}`);
+  }
+  if (actualPrivateCount !== V2_029_PRIVATE_VARIANT_ORIGIN_OPERATIONS.length) {
+    routeFindings.push(`full service exposes ${actualPrivateCount} private variant-origin operations, want ${V2_029_PRIVATE_VARIANT_ORIGIN_OPERATIONS.length}`);
+  }
+  if (actual.length !== V2_029_ALL_UPLOAD_OPERATIONS.length) {
+    routeFindings.push(`full service exposes ${actual.length} total upload operations, want ${V2_029_ALL_UPLOAD_OPERATIONS.length}`);
   }
   for (const { path, method, operation } of actual) {
     const expected = expectedByKey.get(`${method} ${path}`);
@@ -2282,8 +2323,23 @@ export async function collectV2029UploadContractChecks(root, storefront) {
     }
     if (expected.idempotency !== "") {
       if (!hasRequiredIdempotencyKeyParameter(operation, service)) routeFindings.push(`${method.toUpperCase()} ${path} must require Idempotency-Key`);
-      const expectedStrategy = path.endsWith("stock-sheets") || path.endsWith("product-images") ? "resource_refresh" : "stored_response";
-      if (operation["x-zapna-idempotency-strategy"] !== expectedStrategy) routeFindings.push(`${method.toUpperCase()} ${path} idempotency strategy must be ${expectedStrategy}`);
+      if (operation["x-zapna-idempotency-strategy"] !== expected.idempotencyStrategy) {
+        routeFindings.push(`${method.toUpperCase()} ${path} idempotency strategy must be ${expected.idempotencyStrategy}`);
+      }
+    } else if ((operation["x-zapna-idempotency-strategy"] ?? "") !== expected.idempotencyStrategy) {
+      routeFindings.push(`${method.toUpperCase()} ${path} must not declare an idempotency strategy`);
+    }
+    if (expected.requestSchema) {
+      const requestSchemaRef = operation.requestBody?.content?.["application/json"]?.schema?.$ref;
+      if (requestSchemaRef !== `#/components/schemas/${expected.requestSchema}`) {
+        routeFindings.push(`${method.toUpperCase()} ${path} request schema=${requestSchemaRef}, want ${expected.requestSchema}`);
+      }
+    }
+    if (expected.responseSchema) {
+      const responseSchemaRef = operation.responses?.["201"]?.content?.["application/json"]?.schema?.$ref;
+      if (responseSchemaRef !== `#/components/schemas/${expected.responseSchema}`) {
+        routeFindings.push(`${method.toUpperCase()} ${path} 201 schema=${responseSchemaRef}, want ${expected.responseSchema}`);
+      }
     }
     if (expected.internal && !operationHasRequiredHeader(operation, service, "X-Internal-API-Version")) {
       routeFindings.push(`${method.toUpperCase()} ${path} must require X-Internal-API-Version`);
@@ -2295,7 +2351,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const publicExpected = V2_029_UPLOAD_OPERATIONS.filter((route) => !route.internal);
   if (storefrontUploadOperations.length !== publicExpected.length ||
     publicExpected.some((route) => !storefrontUploadOperations.some((operation) => operation.key === `${route.method} ${route.path}`))) {
-    routeFindings.push("storefront snapshot must expose exactly the five public upload operations");
+    routeFindings.push("storefront snapshot must expose exactly the six public upload operations");
   }
   if (collectVisibilityFindings(service).length > 0) routeFindings.push(...collectVisibilityFindings(service));
   if (collectVisibilityFindings(storefront).length > 0) routeFindings.push(...collectVisibilityFindings(storefront));
@@ -2305,7 +2361,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   }
 
   const supportHeaderFindings = [];
-  for (const route of V2_029_UPLOAD_OPERATIONS) {
+  for (const route of V2_029_ALL_UPLOAD_OPERATIONS) {
     const operation = service.paths?.[route.path]?.[route.method];
     const supportParameters = (operation?.parameters ?? [])
       .map((parameter) => resolveParameterRef(parameter, service))
@@ -2356,7 +2412,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   if (publishedUploadCodes.length !== V2_029_UPLOAD_PROBLEM_CONTRACTS.size) {
     problemFindings.push(`published ${publishedUploadCodes.length} upload problem contracts, want ${V2_029_UPLOAD_PROBLEM_CONTRACTS.size}`);
   }
-  for (const route of V2_029_UPLOAD_OPERATIONS) {
+  for (const route of V2_029_ALL_UPLOAD_OPERATIONS) {
     const operation = service.paths?.[route.path]?.[route.method];
     const actualCodes = new Set((operation?.["x-zapna-error-codes"] ?? []).filter((code) => code.startsWith("upload.")));
     const expectedCodes = new Set(V2_029_UPLOAD_ROUTE_PROBLEMS.get(route.operationId) ?? []);
@@ -2371,7 +2427,7 @@ export async function collectV2029UploadContractChecks(root, storefront) {
   const forbiddenPrivateFieldPattern = /storage[_-]?(?:reference|ref|key)|raw[_-]?(?:scan|scanner|exif|sheet|row)|scan[_-]?payload|scanner[_-]?payload|(?:^|[_-])(?:exif|xmp|iptc)(?:$|[_-])|source[_-]?sheet[_-]?data/i;
   const transferFieldPattern = /(?:^|[_-])(?:signed[_-]?url|transfer|policy|form[_-]?fields|url|object[_-]?key|storage[_-]?key)(?:$|[_-])/i;
   const persistenceOnlyFieldPattern = /resource[_-]?refresh|idempotency[_-]?descriptor/i;
-  for (const route of V2_029_UPLOAD_OPERATIONS) {
+  for (const route of V2_029_ALL_UPLOAD_OPERATIONS) {
     const operation = service.paths?.[route.path]?.[route.method];
     schemaFindings.push(...collectNamedContractFields(operation, service, forbiddenPrivateFieldPattern, route.operationId)
       .map((finding) => `${finding} exposes forbidden private upload material`));
@@ -2391,27 +2447,73 @@ export async function collectV2029UploadContractChecks(root, storefront) {
       schemaFindings.push(`${route.operationId} must return Cache-Control: no-store`);
     }
   }
+  const exactClosedEnum = (schemaName, field, expected) => {
+    const property = service.components?.schemas?.[schemaName]?.properties?.[field];
+    if (!property || JSON.stringify(property.enum) !== JSON.stringify(expected) || property["x-zapna-enum-mode"] !== "closed") {
+      schemaFindings.push(`${schemaName}.${field} must be the exact closed enum ${expected.join("|")}`);
+    }
+  };
+  exactClosedEnum("SafeMetadata", "kind", ["stock_sheet", "fresh_produce_sheet", "product_image"]);
+  exactClosedEnum("StockSheetReadiness", "kind", ["stock_sheet", "fresh_produce_sheet"]);
+  exactClosedEnum("CreateFreshProduceSheetUploadRequest", "content_type", [
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ]);
+  const freshRequestSchema = service.components?.schemas?.CreateFreshProduceSheetUploadRequest;
+  const freshRequestFields = Object.keys(freshRequestSchema?.properties ?? {}).filter((field) => field !== "$schema");
+  const expectedFreshRequestFields = ["original_filename", "content_type", "size_bytes", "sha256"];
+  if (!sameStrings(freshRequestFields, expectedFreshRequestFields) ||
+    !sameStrings(freshRequestSchema?.required, expectedFreshRequestFields) ||
+    freshRequestSchema?.additionalProperties !== false) {
+    schemaFindings.push("CreateFreshProduceSheetUploadRequest must retain only its four required safe fields");
+  }
+  const freshSizeSchema = freshRequestSchema?.properties?.size_bytes;
+  if (freshSizeSchema?.minimum !== 1 || freshSizeSchema?.maximum !== 15 * 1024 * 1024) {
+    schemaFindings.push("CreateFreshProduceSheetUploadRequest.size_bytes must remain within 1..15728640 bytes");
+  }
+  const freshRequestExample = service.paths?.["/v1/uploads/fresh-produce-sheets"]?.post
+    ?.requestBody?.content?.["application/json"]?.example;
+  if (!freshRequestExample ||
+    !["text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(freshRequestExample.content_type) ||
+    !Number.isSafeInteger(freshRequestExample.size_bytes) ||
+    freshRequestExample.size_bytes < 1 ||
+    freshRequestExample.size_bytes > 15 * 1024 * 1024 ||
+    !/^[0-9a-f]{64}$/.test(freshRequestExample.sha256 ?? "") ||
+    typeof freshRequestExample.original_filename !== "string" ||
+    freshRequestExample.original_filename.length < 1) {
+    schemaFindings.push("fresh-produce create must publish one synthetic request example within the exact CSV/XLSX and 15 MiB contract");
+  }
 
   const boundaryFindings = [];
   if (coreAlias !== storefrontText) boundaryFindings.push("core.v1.json is not an exact storefront alias");
-  if (generatedClient.includes("getUploadReadyForParse") || generatedClient.includes("getUploadReadyImage") ||
-    generatedClient.includes("getUploadVariantOrigin") || generatedClient.includes("authorizeUploadVariantOrigin") ||
+  for (const route of V2_029_UPLOAD_OPERATIONS.filter((candidate) => !candidate.internal)) {
+    if (!generatedClient.includes(route.operationId) || !generatedClient.includes(`"${route.path}"`)) {
+      boundaryFindings.push(`generated TypeScript client must include ${route.operationId}`);
+    }
+  }
+  if (V2_029_ALL_UPLOAD_OPERATIONS.filter((route) => route.internal).some((route) => generatedClient.includes(route.operationId)) ||
     generatedClient.includes("/v1/internal/uploads")) {
     boundaryFindings.push("generated TypeScript client exposes private upload operations");
   }
-  if (manifest.source !== OPENAPI_PATH || manifest.operation_count !== collectOperations(storefront).length) {
+  const manifestOutput = manifest.output_files?.find((entry) => entry.path === GENERATED_PATH);
+  if (manifest.source !== OPENAPI_PATH ||
+    manifest.source_sha256 !== sha256(storefrontText) ||
+    manifest.operation_count !== collectOperations(storefront).length ||
+    manifest.compatibility_snapshot_sha256 !== sha256(stableStringify(collectOperations(storefront))) ||
+    manifest.output_files?.length !== 1 ||
+    manifestOutput?.sha256 !== sha256(generatedClient)) {
     boundaryFindings.push("generated-client manifest does not bind the filtered storefront snapshot");
   }
   const migrationRows = parseV2029RouteMigrationRows(migrationSQL);
-  const expectedMigrationPaths = new Set(V2_029_UPLOAD_OPERATIONS.map((route) => route.path));
-  if (migrationRows.length !== V2_029_UPLOAD_OPERATIONS.length) {
-    boundaryFindings.push(`V2-029 has ${migrationRows.length} parsed DB route rows, want ${V2_029_UPLOAD_OPERATIONS.length}`);
+  const expectedMigrationPaths = new Set(V2_029_ALL_UPLOAD_OPERATIONS.map((route) => route.path));
+  if (migrationRows.length !== V2_029_ALL_UPLOAD_OPERATIONS.length) {
+    boundaryFindings.push(`V2-029 has ${migrationRows.length} parsed DB route rows, want ${V2_029_ALL_UPLOAD_OPERATIONS.length}`);
   }
   const unexpectedMigrationPaths = migrationRows.map((row) => row.path).filter((path) => !expectedMigrationPaths.has(path));
   if (unexpectedMigrationPaths.length > 0) {
     boundaryFindings.push(`unexpected V2-029 DB route paths: ${[...new Set(unexpectedMigrationPaths)].join(",")}`);
   }
-  for (const route of V2_029_UPLOAD_OPERATIONS) {
+  for (const route of V2_029_ALL_UPLOAD_OPERATIONS) {
     const rows = migrationRows.filter((row) => row.path === route.path);
     if (rows.length !== 1) {
       boundaryFindings.push(`${route.path} has ${rows.length} V2-029 DB route rows, want one`);

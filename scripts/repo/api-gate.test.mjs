@@ -428,6 +428,7 @@ test("V2-050 API lint allows canonical meta roots and rejects forbidden aliases"
 
 test("V2-029 API gate dispatches to its canonical upload and shared internal roots", async () => {
   assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/stock-sheets", "V2-029"), true);
+  assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/fresh-produce-sheets", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/product-images", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/uploads/{upload_id}/finalize", "V2-029"), true);
   assert.equal(apiGate.isAllowedAPIPath("/v1/internal/uploads/{upload_id}/ready-for-parse", "V2-029"), true);
@@ -707,6 +708,67 @@ test("V2-029 final upload contract gate reconciles service storefront and genera
   assert.deepEqual(checks.filter((check) => check.status !== "pass"), []);
 });
 
+test("V2-029 fresh-produce contract stays exact across artifacts, client, manifest, and DB route row", async () => {
+  const repoRoot = process.cwd();
+  const service = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/core-service.v1.openapi.json"), "utf8"));
+  const storefrontText = await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8");
+  const storefront = JSON.parse(storefrontText);
+  const legacyAlias = await readFile(join(repoRoot, "packages/api-contracts/openapi/core.v1.json"), "utf8");
+  const generatedClient = await readFile(join(repoRoot, "packages/api-client-ts/src/generated/core.ts"), "utf8");
+  const manifest = JSON.parse(await readFile(join(repoRoot, "packages/api-client-ts/openapi-client-manifest.json"), "utf8"));
+  const freshPath = "/v1/uploads/fresh-produce-sheets";
+  const operation = service.paths?.[freshPath]?.post;
+  const serviceUploadOperations = Object.entries(service.paths)
+    .filter(([path]) => path.startsWith("/v1/uploads") || path.startsWith("/v1/internal/uploads"))
+    .flatMap(([path, item]) => Object.keys(item).filter((method) => ["get", "post", "put", "patch", "delete"].includes(method)).map((method) => ({ path, method })));
+  const storefrontUploadOperations = Object.entries(storefront.paths)
+    .filter(([path]) => path.startsWith("/v1/uploads") || path.startsWith("/v1/internal/uploads"))
+    .flatMap(([path, item]) => Object.keys(item).filter((method) => ["get", "post", "put", "patch", "delete"].includes(method)).map((method) => ({ path, method })));
+
+  assert.equal(operation?.operationId, "createFreshProduceSheetUpload");
+  assert.equal(operation?.["x-zapna-idempotency-scope"], "upload.create.fresh_produce_sheet.v1");
+  assert.equal(operation?.["x-zapna-idempotency-strategy"], "resource_refresh");
+  assert.equal(operation?.requestBody?.content?.["application/json"]?.schema?.$ref, "#/components/schemas/CreateFreshProduceSheetUploadRequest");
+  assert.equal(operation?.responses?.["201"]?.content?.["application/json"]?.schema?.$ref, "#/components/schemas/CreateUploadEnvelope");
+  assert.equal(serviceUploadOperations.filter(({ path }) => !path.includes("/variant-")).length, 8);
+  assert.equal(serviceUploadOperations.filter(({ path }) => path.includes("/variant-")).length, 2);
+  assert.equal(storefrontUploadOperations.length, 6);
+  assert.ok(storefront.paths?.[freshPath]?.post);
+  assert.match(generatedClient, /createFreshProduceSheetUpload/);
+  assert.equal(legacyAlias, storefrontText);
+  assert.equal(manifest.source, "packages/api-contracts/openapi/storefront-api.v1.openapi.json");
+  assert.equal(manifest.source_sha256, `sha256:${createHash("sha256").update(storefrontText).digest("hex")}`);
+
+  const freshRequest = service.components.schemas.CreateFreshProduceSheetUploadRequest;
+  assert.deepEqual(freshRequest.properties.content_type.enum, [
+    "text/csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ]);
+  assert.equal(freshRequest.properties.content_type["x-zapna-enum-mode"], "closed");
+  assert.equal(freshRequest.properties.size_bytes.minimum, 1);
+  assert.equal(freshRequest.properties.size_bytes.maximum, 15 * 1024 * 1024);
+  assert.deepEqual(freshRequest.required.toSorted(), ["content_type", "original_filename", "sha256", "size_bytes"]);
+  assert.deepEqual(
+    Object.keys(freshRequest.properties).filter((field) => field !== "$schema").toSorted(),
+    ["content_type", "original_filename", "sha256", "size_bytes"],
+  );
+  assert.deepEqual(service.components.schemas.SafeMetadata.properties.kind.enum, [
+    "stock_sheet",
+    "fresh_produce_sheet",
+    "product_image",
+  ]);
+  assert.deepEqual(service.components.schemas.StockSheetReadiness.properties.kind.enum, [
+    "stock_sheet",
+    "fresh_produce_sheet",
+  ]);
+
+  const migration = await readFile(
+    join(repoRoot, "services/core/migrations/202607260030_v2_029_fresh_produce_route_registry.sql"),
+    "utf8",
+  );
+  assert.match(migration, /000000029210[\s\S]*\/v1\/uploads\/fresh-produce-sheets[\s\S]*'POST'/);
+});
+
 test("V2-029 keeps released route migrations immutable and deprecates the unused authorize-only route additively", async () => {
   const repoRoot = process.cwd();
   const releasedPath = join(repoRoot, "services/core/migrations/202607100032_v2_029_internal_route_registry.sql");
@@ -743,6 +805,30 @@ test("V2-029 API gate rejects released migration drift and scans the additive fi
 
   await rm(join(root, "services/core/migrations/202607140029_v2_029_internal_route_registry.sql"));
   checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
+});
+
+test("V2-029 API gate rejects fresh operation, enum, client, manifest, or DB route parity drift", async () => {
+  const root = await createV2029ContractFixtureRoot("zapna-v2-029-fresh-parity");
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const service = JSON.parse(await readFile(servicePath, "utf8"));
+  service.paths["/v1/uploads/fresh-produce-sheets"].post["x-zapna-idempotency-strategy"] = "stored_response";
+  service.components.schemas.SafeMetadata.properties.kind.enum.push("generic_file");
+  service.components.schemas.CreateFreshProduceSheetUploadRequest.properties.content_type.enum.push("image/png");
+  await writeFile(servicePath, JSON.stringify(service));
+  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const generatedPath = join(root, "packages/api-client-ts/src/generated/core.ts");
+  await writeFile(generatedPath, (await readFile(generatedPath, "utf8")).replaceAll("createFreshProduceSheetUpload", "missingFreshProduceOperation"));
+  const manifestPath = join(root, "packages/api-client-ts/openapi-client-manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.source_sha256 = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  await rm(join(root, "services/core/migrations/202607260030_v2_029_fresh_produce_route_registry.sql"));
+
+  const checks = await apiGate.collectV2029UploadContractChecks(root, storefront);
+
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-ROUTES")?.status, "fail");
+  assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-SAFE-SCHEMAS")?.status, "fail");
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
@@ -847,7 +933,7 @@ test("V2-029 contract gate rejects route problem substitution and DB route metad
   assert.equal(checks.find((check) => check.code === "API-LINT-V2-029-CLIENT-BOUNDARY")?.status, "fail");
 });
 
-test("V2-029 contract gate rejects unexpected tenth DB route rows", async () => {
+test("V2-029 contract gate rejects unexpected eleventh DB route rows", async () => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-029-extra-route-row");
   const migrationRoot = join(root, "services/core/migrations");
   const routeMigration = (await readdir(migrationRoot)).find((name) => name.includes("v2_029_public_route_registry"));
@@ -891,6 +977,73 @@ test("V2-029 compatibility rejects a silent full-service baseline refresh", asyn
 
   assert.equal(checks[0].status, "fail");
   assert.match(checks[0].message, /full-service compatibility baseline was refreshed/);
+});
+
+test("V2-029 compatibility accepts only the exact fresh-produce safe enum expansion", () => {
+  const baseline = {
+    openapi: "3.1.0",
+    info: { title: "test", version: "1" },
+    paths: {
+      "/v1/uploads/{upload_id}": {
+        get: {
+          operationId: "getUploadMetadata",
+          responses: {
+            200: {
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["kind"],
+                    properties: {
+                      kind: {
+                        type: "string",
+                        enum: ["stock_sheet", "product_image"],
+                        "x-zapna-enum-mode": "closed",
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+  const current = structuredClone(baseline);
+  current.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.kind.enum = [
+    "stock_sheet",
+    "fresh_produce_sheet",
+    "product_image",
+  ];
+  current.paths["/v1/uploads/fresh-produce-sheets"] = {
+    post: {
+      operationId: "createFreshProduceSheetUpload",
+      responses: { 201: { content: { "application/json": { schema: { type: "object" } } } } },
+    },
+  };
+
+  const accepted = apiGate.classifyOpenAPIChange(baseline, current, "V2-029");
+  assert.equal(accepted.change_class, "additive");
+  assert.equal(accepted.changes.some((change) => change.change_class === "breaking"), false);
+  assert.equal(apiGate.classifyOpenAPIChange(baseline, current, "V2-024").change_class, "additive");
+  assert.equal(apiGate.classifyOpenAPIChange(baseline, current, "V2-050").change_class, "additive");
+
+  const extraKind = structuredClone(current);
+  extraKind.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.kind.enum.push("generic_file");
+  assert.equal(apiGate.classifyOpenAPIChange(baseline, extraKind, "V2-029").change_class, "breaking");
+
+  const wrongField = structuredClone(baseline);
+  const responseSchema = wrongField.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema;
+  responseSchema.required.push("state");
+  responseSchema.properties.state = {
+    type: "string",
+    enum: ["requested", "ready"],
+    "x-zapna-enum-mode": "closed",
+  };
+  const wrongFieldCurrent = structuredClone(wrongField);
+  wrongFieldCurrent.paths["/v1/uploads/{upload_id}"].get.responses[200].content["application/json"].schema.properties.state.enum.push("fresh_produce_sheet");
+  assert.equal(apiGate.classifyOpenAPIChange(wrongField, wrongFieldCurrent, "V2-029").change_class, "breaking");
 });
 
 test("V2-029 boundary correction requires baseline signals service retention and zero client usage", () => {

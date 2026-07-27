@@ -15,6 +15,16 @@ type CreateUploadRequest struct {
 	SHA256           string `json:"sha256" minLength:"64" maxLength:"64" pattern:"^[0-9a-f]{64}$"`
 }
 
+// CreateFreshProduceSheetUploadRequest is the public fresh-sheet create
+// contract. Runtime validation still uses the shared upload policy, while this
+// route-specific DTO keeps generated clients bounded to CSV/XLSX and 15 MiB.
+type CreateFreshProduceSheetUploadRequest struct {
+	OriginalFilename string `json:"original_filename" minLength:"1" maxLength:"255" example:"fresh-produce-sheet.csv"`
+	ContentType      string `json:"content_type" enum:"text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" example:"text/csv"`
+	SizeBytes        int64  `json:"size_bytes" minimum:"1" maximum:"15728640" example:"1024"`
+	SHA256           string `json:"sha256" minLength:"64" maxLength:"64" pattern:"^[0-9a-f]{64}$" example:"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
+}
+
 type TransferTarget struct {
 	URL       string            `json:"url" format:"uri"`
 	Fields    map[string]string `json:"fields"`
@@ -29,7 +39,7 @@ type CreateUploadResponse struct {
 type SafeMetadata struct {
 	Scope               Scope     `json:"scope"`
 	UploadID            string    `json:"upload_id" format:"uuid"`
-	Kind                string    `json:"kind" enum:"stock_sheet,product_image"`
+	Kind                string    `json:"kind" enum:"stock_sheet,fresh_produce_sheet,product_image"`
 	State               string    `json:"state"`
 	OriginalFilename    string    `json:"original_filename" maxLength:"255"`
 	DeclaredContentType string    `json:"declared_content_type"`
@@ -51,7 +61,7 @@ type StockSheetReadiness struct {
 	TenantID            string    `json:"tenant_id" format:"uuid"`
 	StoreID             string    `json:"store_id" format:"uuid"`
 	OutletID            string    `json:"outlet_id" format:"uuid"`
-	Kind                string    `json:"kind" enum:"stock_sheet"`
+	Kind                string    `json:"kind" enum:"stock_sheet,fresh_produce_sheet"`
 	SHA256              string    `json:"sha256" pattern:"^[0-9a-f]{64}$"`
 	DetectedContentType string    `json:"detected_content_type" enum:"text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"`
 	FinalSizeBytes      int64     `json:"final_size_bytes" minimum:"1" maximum:"15728640"`

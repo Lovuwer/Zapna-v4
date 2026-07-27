@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -91,6 +92,11 @@ func TestUploadReadinessOpenAPIIsVersionedNarrowAndCapabilitySeparated(t *testin
 		"detected_content_type", "final_size_bytes", "ready_at", "state",
 	}
 	assertSchemaFieldsExactly(t, stockSheetSchema, wantStockSheetFields)
+	kindSchema := stockSheetSchema["properties"].(map[string]any)["kind"].(map[string]any)
+	if want := []any{"stock_sheet", "fresh_produce_sheet"}; !reflect.DeepEqual(kindSchema["enum"], want) ||
+		kindSchema["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("StockSheetReadiness.kind = %#v, want exact closed sheet kinds", kindSchema)
+	}
 	for _, forbidden := range []string{
 		"provider", "endpoint", "bucket", "object_key", "version_id",
 		"kms", "credential", "cache", "origin",
@@ -181,7 +187,7 @@ func TestUploadCreateOperationExamplesExcludeEphemeralTransferMaterial(t *testin
 		t.Fatalf("BuildOpenAPIDocument: %v", err)
 	}
 	paths := doc["paths"].(map[string]any)
-	for _, path := range []string{"/v1/uploads/stock-sheets", "/v1/uploads/product-images"} {
+	for _, path := range []string{"/v1/uploads/stock-sheets", "/v1/uploads/fresh-produce-sheets", "/v1/uploads/product-images"} {
 		operation := paths[path].(map[string]any)["post"].(map[string]any)
 		operationExample, _ := json.Marshal(operation["x-zapna-example"])
 		for _, forbidden := range []string{"transfer", "url", "policy", "fields"} {
