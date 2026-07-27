@@ -167,6 +167,11 @@ existing runtime `SELECT`/`INSERT`/`UPDATE` needs, and keep public, application,
 and permanent migrator authority revoked. This is a foundation-owned ancestor
 commit; it adds no route behavior or alternate registry.
 
+The project owner accepted the resulting V2-004 amendment bytes at SHA-256
+`8b1450ac66648aa3e33a2c53907417c88a060433347e00409a0cb069600dcbe2`.
+The same amendment owns the exact-head disposable-database rollback/reapply
+test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
+
 ## Tasks
 
 ### Task 1: Register The Public Route And Runtime Handler

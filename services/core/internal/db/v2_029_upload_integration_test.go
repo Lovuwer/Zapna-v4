@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	integrationdb "github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
@@ -336,11 +335,8 @@ func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
 	adminConfig.Database = databaseName
 	adminDB := stdlib.OpenDB(*adminConfig)
 	t.Cleanup(func() { _ = adminDB.Close() })
-	if err := integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607260029); err != nil {
-		t.Fatalf("empty-compatible fresh-produce down: %v", err)
-	}
-	if err := goose.UpTo(adminDB, migrationDir, 202607260029); err != nil {
-		t.Fatalf("restore fresh-produce migration: %v", err)
+	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607260029, nil); err != nil {
+		t.Fatalf("empty-compatible fresh-produce down/up: %v", err)
 	}
 
 	scope := insertV2029UploadTestScope(t, ctx, pool)

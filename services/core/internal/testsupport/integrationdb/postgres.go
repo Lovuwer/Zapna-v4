@@ -55,6 +55,36 @@ func DownOneAtExactHeadForFixture(ctx context.Context, database *sql.DB, migrati
 	return nil
 }
 
+// ReapplyOneAtExactHeadForFixture permits one test-only down/up cycle after
+// proving that the disposable fixture is at the caller's exact reviewed head.
+func ReapplyOneAtExactHeadForFixture(
+	ctx context.Context,
+	database *sql.DB,
+	migrationDir string,
+	exactHead int64,
+	whileRolledBack func() error,
+) error {
+	if err := DownOneAtExactHeadForFixture(ctx, database, migrationDir, exactHead); err != nil {
+		return err
+	}
+	if whileRolledBack != nil {
+		if err := whileRolledBack(); err != nil {
+			return fmt.Errorf("integrationdb: exercise rolled-back fixture: %w", err)
+		}
+	}
+	if err := goose.UpByOneContext(ctx, database, filepath.Clean(migrationDir)); err != nil {
+		return fmt.Errorf("integrationdb: reapply exact fixture head: %w", err)
+	}
+	current, err := goose.GetDBVersionContext(ctx, database)
+	if err != nil {
+		return fmt.Errorf("integrationdb: read reapplied fixture head: %w", err)
+	}
+	if current != exactHead {
+		return fmt.Errorf("%w: current=%d expected=%d", ErrFixtureRollbackBoundary, current, exactHead)
+	}
+	return nil
+}
+
 // OpenDedicatedPreCutoverFixture allocates one empty database owned by a
 // unique NOBYPASS login for a bounded legacy migration replay. It never opens
 // or mutates a caller-supplied database.

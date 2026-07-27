@@ -493,11 +493,11 @@ func gooseEntrypointAllowed(path, function, selector string, args []ast.Expr) bo
 		{"internal/databasemigrate/migrate.go", "migrate", "UpToContext", cutoverVersion, "production bounded migration authority"},
 		{"internal/databasemigrate/migrate.go", "PrepareLegacyBaselineForFixture", "UpToContext", cutoverVersion, "accepted-boundary fixture authority"},
 		{"internal/testsupport/integrationdb/postgres.go", "DownOneAtExactHeadForFixture", "DownContext", cutoverVersion, "audited exact-head fixture rollback seam"},
+		{"internal/testsupport/integrationdb/postgres.go", "ReapplyOneAtExactHeadForFixture", "UpByOneContext", cutoverVersion, "audited exact-head fixture reapply seam"},
 		{"internal/authstepup/security_event_integration_test.go", "TestSecurityEventIntegrationMigration057RepairsStalePayloadBeforeSafeConstraint", "UpTo", 202606290058, "pre-cutover stale-event fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "TestV2071MigrationUpDownUpAndTenantIsolation", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture"},
 		{"internal/fulfilmentwindows/store_integration_test.go", "openV2071IntegrationDatabase", "UpTo", 39, "explicit baseline-plus-V2-071 consumer fixture setup"},
 		{"internal/storepayments/store_postgres_test.go", "openV2012ExactHeadFixture", "UpTo", 39, "private V2-012 exact-head fixture setup"},
-		{"internal/db/v2_029_upload_integration_test.go", "TestV2029FreshProduceDownMigrationCompatibility", "UpTo", 202607260029, "exact V2-029 fresh-kind rollback compatibility fixture"},
 	}
 	for _, allowed := range allowlist {
 		if allowed.path != path || allowed.function != function || allowed.selector != selector || allowed.reason == "" || allowed.maximumVersion <= 0 {
@@ -541,6 +541,9 @@ func TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead(t *testing.
 	literal := func(value string) []ast.Expr { return []ast.Expr{&ast.BasicLit{Kind: token.INT, Value: value}} }
 	if !gooseEntrypointAllowed("internal/testsupport/integrationdb/postgres.go", "DownOneAtExactHeadForFixture", "DownContext", nil) {
 		t.Fatal("audited rollback seam cannot call goose.DownContext")
+	}
+	if !gooseEntrypointAllowed("internal/testsupport/integrationdb/postgres.go", "ReapplyOneAtExactHeadForFixture", "UpByOneContext", nil) {
+		t.Fatal("audited reapply seam cannot call goose.UpByOneContext")
 	}
 	if gooseEntrypointAllowed("internal/testsupport/integrationdb/postgres.go", "anotherHelper", "DownContext", nil) {
 		t.Fatal("raw goose.DownContext escaped the audited helper")
