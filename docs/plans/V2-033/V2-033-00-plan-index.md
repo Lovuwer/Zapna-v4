@@ -98,7 +98,7 @@ Plan 02 R1 then returned `BLOCK_SLICE_SCOPE` because its exhaustive evidence sti
 | 22-23 | Import-kind domain and template validation compatibility | Independent parser/validation review (`codex-auto-review`, `xhigh`) | Historical 01-21 implementation; V2-029 fresh-produce readiness on `main` |
 | 24-25 | Forward-only immutable `import_kind` persistence and SQL-contract compatibility | Independent migration/RLS/definer-contract review (`codex-auto-review`, `xhigh`) | 23 approved |
 | 26-27 | Parse-start, worker, read, sample, and handoff lineage propagation | Independent tenant/idempotency/retry/failure-path review (`codex-auto-review`, `xhigh`) | 25 approved |
-| 28-29 | Shared OpenAPI and generated-client compatibility | Independent contract/source-truth review (`codex-auto-review`, `high`) | 27 approved |
+| 28-29 | Shared OpenAPI and generated-client compatibility | Independent contract/source-truth review (`codex-auto-review`, `high`) | 27 approved; V2-050 Plan 10 approved against the exact Plan 09 head |
 | 30-31 | Compatibility evidence, observability, rollback, and fixture ledger | Independent evidence/privacy/operations review (`codex-auto-review`, `xhigh`) | 29 approved |
 | 32 | Independent current-spec compatibility review | Final bounded-slice and production-readiness verdicts | 31 approved |
 
@@ -147,6 +147,10 @@ material compatibility defect requires a focused reproduction.
   independent review. Confirmed P0-P2 findings are repaired and freshly
   reviewed before the next checkpoint; P3 findings are recorded without
   blocking the bounded slice.
+- Plan 28 has two hard ancestors: Plan 27 must approve the exact Plan 26 runtime
+  head, and V2-050 Plan 10 must record a review-clean combined slice verdict
+  against the exact V2-050 Plan 09 head. The Plan 09/10 commits must be present
+  in Plan 28 ancestry before generation or compatibility commands run.
 
 ### Compatibility Plan Review Repair Record
 
