@@ -1,0 +1,103 @@
+# V2-033 Import Kind OpenAPI And Generated Client Compatibility Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Expose immutable `import_kind` additively through the existing V2-050 route/OpenAPI/generated-client authority after the review-clean runtime supports it.
+
+**Architecture:** The five established V2-033 routes, operation IDs, capabilities, request shapes, and public/internal visibility remain unchanged. Existing runtime response types generate required closed-enum response fields, the shared API gates prove the field is present everywhere run lineage is returned and absent from parse-create input, and the existing TypeScript client is regenerated from the canonical snapshots.
+
+**Tech Stack:** Huma v2, V2-050 `RouteRecord`, OpenAPI 3.1 snapshots, Redocly, openapi-typescript, Node.js test runner.
+
+---
+
+> **Source authority:** The active V2-033 spec and review-clean Plan 26 runtime types control. This plan does not add a route or an `import_kind` request parameter; it publishes an additive server-owned response fact.
+
+## Foundation Usage Evidence And Dependencies
+
+- API lifecycle, route registry, snapshots, generation, and compatibility: extend V2-050 only.
+- Runtime DTO authority: exact Plan 26 reviewed head.
+- Required reviewed ancestor: Plan 27 `APPROVE_SLICE_SCOPE`.
+- Forbidden: client-supplied kind, new route/method/operation ID, a second OpenAPI generator/client, public exposure of internal routes, upload/storage fields, raw-value weakening, or catalog/stock authority.
+- New foundation introduced: No.
+
+## Files
+
+- Modify: `services/core/internal/api/route_record.go`
+- Modify: `services/core/internal/api/route_record_test.go`
+- Modify: `services/core/internal/api/openapi.go`
+- Modify: `services/core/internal/api/openapi_test.go`
+- Modify: `services/core/internal/api/openapi_importparser_contract_test.go`
+- Modify: `services/core/internal/apiversioning/route_scan_test.go`
+- Modify: `packages/api-contracts/openapi/core.v1.json`
+- Modify: `packages/api-contracts/openapi/core-service.v1.openapi.json`
+- Modify: `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
+- Modify/generated: `packages/api-client-ts/src/generated/core.ts`
+- Modify: `packages/api-client-ts/src/index.ts`
+- Modify: `packages/api-client-ts/openapi-client-manifest.json`
+- Modify: `packages/api-client-ts/src/client.test.mjs`
+- Modify: `scripts/repo/api-gate.ts`
+- Modify: `scripts/repo/api-gate.test.mjs`
+
+No route-registry migration is needed because method, path, namespace, auth class, capability, idempotency, schema version, and status do not change. If execution discovers an actual registry mismatch, stop this slice and prove the mismatch before expanding ownership.
+
+## Mandatory Skills And Execution Order
+
+- [ ] Use Ponytail `full`, `executing-plans`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, and `verification-before-completion`.
+- [ ] Start only after Plan 27 approves the exact runtime head. Serialize OpenAPI generation and generated-client edits.
+- [ ] Run generation, Go/Node tests, and API gates only through `zapna-cloud-worker`.
+
+## Tasks
+
+### Task 1: Lock The Additive Contract
+
+- [ ] Add failing runtime/OpenAPI tests requiring `import_kind` with exact enum `stock_sheet | fresh_produce_sheet` in the parse-create response, safe summary, row-list data, scrubbed sample, and staged handoff schemas.
+- [ ] Add negative tests proving parse-create request, path/query/header parameters, cursor payload, row objects, and River job schemas cannot accept or override `import_kind`.
+- [ ] Keep all five methods, paths, operation IDs, capabilities, auth classes, idempotency metadata, internal headers, response status codes, and public/internal visibility byte-for-byte equivalent except for generated schema digests.
+- [ ] Require every V2-033 example to carry a valid kind where the response schema requires it. Examples remain synthetic and contain no raw real rows, PII, object keys, signed URLs, filenames as authority, or publish instructions.
+
+### Task 2: Generate Canonical Artifacts
+
+- [ ] Generate the canonical core, service, and storefront snapshots using the existing V2-050 generator. Do not hand-edit generated JSON or TypeScript.
+- [ ] Regenerate `packages/api-client-ts/src/generated/core.ts`, exports, and manifest. Public generated response types expose the closed union; internal operations follow the existing V2-050 exclusion/visibility policy.
+- [ ] Confirm old clients remain compatible with the additive response property and no existing property changes optionality, type, enum, status, or meaning.
+
+### Task 3: Deepen Existing Gates Minimally
+
+- [ ] Extend the current V2-033 API gate inventory to compare runtime, route records, all applicable OpenAPI snapshots, generated output, and the active spec for the exact kind enum and required response placement.
+- [ ] Add artifact-shaped mutations for missing kind, open/string-only kind, an image/unknown kind, kind present in create input, stale generated output, and mismatch between public/service snapshots.
+- [ ] Keep forbidden-scope protections intact: no old ERP routes/contracts, live adapters, V2-048, object handles, AI publish, or canonical catalog/stock writers.
+- [ ] Reuse existing scripts and package commands; do not add a new gate runner or package.
+
+## Focused Cloud Verification
+
+Run only these commands through `C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1 run -RemoteCommand` against the exact source snapshot:
+
+```powershell
+Push-Location services/core
+go test ./internal/api ./internal/apiversioning -run "Test.*V2033.*(ImportKind|OpenAPI|Route)|Test.*ImportParse.*Contract" -count=1
+$code = $LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { exit $code }
+node --experimental-strip-types --test --test-name-pattern "V2-033|import_kind" scripts/repo/api-gate.test.mjs packages/api-client-ts/src/client.test.mjs
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+corepack pnpm api:generate --report json --spec V2-033
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+corepack pnpm api:lint --report json --spec V2-033
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+corepack pnpm api:check-drift --report json --spec V2-033
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+corepack pnpm api:compat --report json --spec V2-033
+exit $LASTEXITCODE
+```
+
+Expected: every command exits `0`; generation leaves no drift; `import_kind` is a required closed response field in each declared lineage schema, absent from create input, and represented as the same TypeScript union.
+
+Run local `git diff --check`, inspect generated diffs for scope and unsafe examples, and record exact commands, exits, summaries, source SHA, generator/tool versions, artifact digests, and cloud paths.
+
+## Acceptance Criteria
+
+- [ ] Runtime, route contracts, OpenAPI snapshots, generated TypeScript, examples, and API gates agree on the exact two-value kind.
+- [ ] The create request and all queue/authority inputs remain kind-free.
+- [ ] The change is additive and old-client compatible.
+- [ ] Internal routes remain internal and privacy/authority constraints remain unchanged.
+- [ ] No route migration, parallel generator/client, upload authority, catalog/stock writer, or V2-048 behavior is introduced.
