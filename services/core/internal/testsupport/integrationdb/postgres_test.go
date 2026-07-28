@@ -99,8 +99,8 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 		!regexp.MustCompile(`^zapna_it_app_[a-f0-9]{24}$`).MatchString(applicationRole) {
 		t.Fatalf("head fixture database=%q application role=%q", databaseName, applicationRole)
 	}
-	if migrationHead != 202607230039 {
-		t.Fatalf("OpenMigratedHead head = %d, want 202607230039", migrationHead)
+	if migrationHead != 202607260030 {
+		t.Fatalf("OpenMigratedHead head = %d, want 202607260030", migrationHead)
 	}
 
 	if err := cleanup(ctx); err != nil {

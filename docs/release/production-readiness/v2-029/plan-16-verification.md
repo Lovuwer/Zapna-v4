@@ -7,6 +7,8 @@
 - Implementation range: `f3c26b8` through reviewed source head `6e4d26e`.
 - Focused Plan 08 test repair: `6c27e72`.
 - Status record: `100a7cb`.
+- Final review-repair candidate: `c0ecbef` plus the documented
+  `internal/testsupport/integrationdb/postgres_test.go` ownership expansion.
 - The implementation reuses V2-004/V2-026/V2-050 and the existing V2-029
   upload/storage authorities. It adds no V2-048 dependency, parser behavior,
   provider branch, client generator, or smoke mode.
@@ -43,11 +45,43 @@ Each named row below has matching `<name>.log`, `<name>.time`, and
 | `corepack pnpm api:compat --report json --spec V2-050` | repository root | 0 | 1.99 s | Shared-contract regression passed; `api-compat-v2050.*`. |
 | `corepack pnpm storefront-api:usage --report json --spec V2-050` | repository root | 0 | 0.68 s | Generated Storefront client usage passed; `storefront-usage.*`. |
 
+Terra's final-head migration-authority finding was reproduced and repaired
+without creating another lane. The omitted file
+`services/core/internal/testsupport/integrationdb/postgres_test.go` is part of
+the established V2-004 integration-fixture authority: its repository-head
+expectation was minimally advanced from `202607230039` to the V2-029 route
+migration head `202607260030`. The following final-head checks ran on the same
+worker snapshot:
+
+| Exact command | CWD / required environment | Exit | Duration | Result / artifacts |
+| --- | --- | ---: | ---: | --- |
+| `go test ./internal/databasemigrate -count=1` | `services/core`; test process `umask 0022` | 0 | 1.63 s | Package passed. `/var/tmp/v2-029-plan16-authority-final-r2/databasemigrate-unit.{log,time,exit}`; log SHA-256 `672e636cdf3098d86f0f9535082e190baa3b5b70bf8357ab50faa410328c50e1`. |
+| `go test -tags=integration ./internal/databasemigrate -run '^TestAuthorityCutoverAdoptsExactHistoricalRegistryAuthority$' -count=1` | `services/core`; explicit disposable authority cluster below | 0 | 8.31 s | Package passed. `/var/tmp/v2-029-plan16-authority-final-r2/registry-adoption-integration.{log,time,exit}`; log SHA-256 `8950edab63780484e61dbc0616e836b7cb8f163837a2fc2da1add31daeed65f0`. |
+| `go test ./internal/db -run '^TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts$' -count=1` | `services/core`; explicit disposable authority cluster below | 0 | 3.92 s | Package passed. `/var/tmp/v2-029-plan16-authority-final-r2/route-registry-reapply.{log,time,exit}`; log SHA-256 `8a954840bcb38f28b58d493b9d99ac988b5adc180cf6a55e6dea11787d3f50c6`. |
+| `go test -tags=integration ./internal/testsupport/integrationdb -run '^TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture$' -count=1` | `services/core`; explicit disposable authority cluster below | 0 | 3.66 s | Package passed in 2.902 s. `/var/tmp/v2-029-plan16-integrationdb-head-r6`; log SHA-256 `bafa89ba7a00a63bc4b32dc5c659199c58549a3b36a11b999b2a8b477f02315e`; directory manifest SHA-256 `036fcf01ee95cb6ce39b8b5758d6e8a4e323d844024d9c7334f7ffbfdb719653`. |
+
+Both authority runs used the pinned Postgres image
+`postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1`
+in uniquely named, `zapna.test-only=true`, loopback-only containers. The
+tagged fixture run supplied
+`ZAPNA_AUTHORITY_TEST_CLUSTER_URL=postgresql://postgres:<redacted>@127.0.0.1:<ephemeral>/postgres?sslmode=disable`;
+its HBA admitted `zapna_core_migrator` only to
+`^zapna_it_[0-9a-f]{32}$`, rejected that role elsewhere, and required SCRAM
+for other host roles. The fixture itself asserted bounded database
+`zapna_it_[0-9a-f]{32}` and application-role
+`zapna_it_app_[0-9a-f]{24}` identities, then proved both were removed.
+`/var/tmp/v2-029-plan16-authority-final-r2/cleanup.txt` and
+`/var/tmp/v2-029-plan16-integrationdb-head-r6/cleanup.txt` both record zero
+remaining exact test containers; their SHA-256 values are respectively
+`5e06f5ed4bff93da74199f70d3323dc19285edb16d9939f06b95905ceb805213`
+and the same value. The authority artifact manifest has SHA-256
+`d9c4c52239fa95c3dd73d7a3ea8d209abde5517993c597b6302a0ff76237109f`.
+
 The fresh pinned-scanner command
 `corepack pnpm repo:security -- --spec V2-029 --report json` ran from the
 repository root with
-`PATH=/home/jtkongogle25_gmail_com/.cache/zapna-security-tools/bin:$PATH` and
-`UV_CACHE_DIR=/home/jtkongogle25_gmail_com/.cache/zapna-security-tools/uv-cache`.
+`PATH=$ZAPNA_SECURITY_TOOLS_ROOT/bin:$PATH` and
+`UV_CACHE_DIR=$ZAPNA_SECURITY_TOOLS_ROOT/uv-cache`.
 It exited `0` in `161.49 s`: 41 passed, 0 failed, 0 warnings. Evidence is
 `/var/tmp/v2-029-plan16-security-timed`; `security.log` has SHA-256
 `7449c721fb5213ee557e40a736fbdd2e616b05cb0ae22167c502c67cdae73d03`,
@@ -73,10 +107,16 @@ Additional repair and Plan 08 preflight evidence retained:
 - Compose policy preflight: exit `0`, no failed rules,
   `/var/tmp/v2-029-plan08-verify-compose.log`, SHA-256
   `38da3aa66c448f8b1268dabca5b0266e666b2d5f2a208517df710f3fba92fd64`.
-- `corepack pnpm repo:spec --report json` and
-  `corepack pnpm repo:docs --report json`: exit `0`, one pass each; final
-  evidence-repair reruns are recorded with the evidence commit.
-- `git diff --check`: exit `0`.
+- `corepack pnpm repo:spec --report json`: exit `0`, one pass, `0.70 s`;
+  `/var/tmp/v2-029-review-repair-doc-gates/spec.log`, SHA-256
+  `dca5a270105086b0a1260ed83eb4a3de5a943bc238e8d83b82d7e3e1699033dd`.
+- `corepack pnpm repo:docs --report json`: exit `0`, one pass, `0.56 s`;
+  `/var/tmp/v2-029-review-repair-doc-gates/docs.log`, SHA-256
+  `05939b7ac4a446df20fb22bc75719d4011920acda95261f73430dc458cbe92fc`.
+  The directory manifest has SHA-256
+  `d856f7edf3f14ffa1c9d1ce586d8136215566c7316700999015bbb1cc8386136`.
+- `git diff --check`: exit `0`, `0.058 s`, run locally against the complete
+  review-repair working tree.
 
 ## Material Findings And Repairs
 
@@ -90,6 +130,17 @@ Additional repair and Plan 08 preflight evidence retained:
 - The Plan 08 focused Go command exposed a stale two-kind queue-age test
   expectation. `6c27e72` explicitly covers the fresh kind and asserts the
   canonical kind count; focused and full requested package commands passed.
+- Terra's P1 final-head evidence finding reproduced a stale repository-head
+  assertion in the shared integration fixture: the first correctly tagged run
+  reached migration `202607260030` but the test still expected
+  `202607230039`. The ownership expansion above repairs that exact assertion.
+  Two intermediate disposable harness attempts then proved that the default
+  HBA was too broad and that a trailing-slash database-regex spelling rejected
+  the intended target; neither was accepted as evidence. The final r6 HBA
+  enforces the intended connection boundary and the required test passes.
+- The unrelated V2-071 `#nosec G101` suppression in the wider branch ancestry
+  is an inherited global-security support change. It is not claimed as Plan
+  16-owned evidence.
 
 ## Independent Review
 
@@ -100,10 +151,11 @@ Additional repair and Plan 08 preflight evidence retained:
   fallback forensic reviewer then correctly blocked `0dbe6bb` because the
   initial canonical records omitted exact commands, durations, fixture
   identity, artifact hashes, and valid verdict syntax.
-- This detailed record is the P2 repair. Fresh Terra and `codex-auto-review`
-  reviews must bind the final evidence-repair SHA before landing; their exact
-  identities, reviewed SHA, findings, repairs, and verdicts are appended after
-  that immutable commit exists.
+- This detailed record plus the bounded fixture-head repair is the P1/P2
+  repair. Fresh Terra and `codex-auto-review` reviews must bind the immutable
+  repair commit before landing; their exact identities, reviewed SHA,
+  findings, repairs, and verdicts are appended in the provenance-only status
+  commit after those reviews complete.
 
 ## External Live-Evidence Blocker
 
