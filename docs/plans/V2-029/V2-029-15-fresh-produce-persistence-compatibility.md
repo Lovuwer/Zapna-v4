@@ -48,13 +48,13 @@ existing V2-004 migration authority, and V2-029 DB gates.
 
 ## Mandatory Worker Skills
 
-- [ ] Use Ponytail at `full`, `test-driven-development`,
+- [x] Use Ponytail at `full`, `test-driven-development`,
   `systematic-debugging`, `verification-before-completion`, and
   `requesting-code-review`.
-- [ ] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
+- [x] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
   use `zapna-slice-review-verdict`, and use `zapna-cloud-worker` for every
   build/test/migration/diagnostic command.
-- [ ] Treat forced RLS, migration rollback, and lease fencing as security
+- [x] Treat forced RLS, migration rollback, and lease fencing as security
   boundaries; a missing integration database is a blocker, not a skip.
 
 ## Reserved Migration And Ownership
@@ -108,13 +108,13 @@ parallel migration authority, or shared OpenAPI/generated-client/runtime work.
 
 ### Task 1: Reserve And Gate The Additive Migration
 
-- [ ] Run and record the global migration filename/identifier/applied-state scan.
+- [x] Run and record the global migration filename/identifier/applied-state scan.
   Require the reserved identifier to be unused.
-- [ ] Add failing DB-gate mutation tests that require the exact three-kind and
+- [x] Add failing DB-gate mutation tests that require the exact three-kind and
   six-guard-key sets and reject missing fresh, unknown extra kinds/keys,
   rewritten historical migration authority, constraint removal without
   replacement, or a non-forced-RLS parallel table.
-- [ ] Run RED:
+- [x] Run RED:
 
 ```powershell
 node --experimental-strip-types --test --test-name-pattern "V2-029.*fresh|fresh.*V2-029" scripts/repo/db-gate.test.mjs
@@ -123,28 +123,28 @@ node --experimental-strip-types --test --test-name-pattern "V2-029.*fresh|fresh.
 Expected: nonzero because the additive migration and widened verifier contract
 do not exist.
 
-- [ ] Create the additive migration. Drop and recreate only
+- [x] Create the additive migration. Drop and recreate only
   `upload_object_kind_check` and `upload_guard_policy_guard_key_check` with the
   exact widened sets. Do not edit `202607100029_v2_029_uploads.sql`, create a
   new table, seed tenant/store/outlet IDs, or change RLS/policies.
-- [ ] Add rollback SQL only when it can prove no fresh rows or guard rows exist;
+- [x] Add rollback SQL only when it can prove no fresh rows or guard rows exist;
   otherwise fail rollback closed with a clear operator error rather than
   deleting or coercing data.
 
 ### Task 2: Widen The Canonical Queries And Regenerate SQLC
 
-- [ ] Add failing static/query tests for clean fresh readiness and fenced
+- [x] Add failing static/query tests for clean fresh readiness and fenced
   processing completion.
-- [ ] Change only the canonical SQL:
+- [x] Change only the canonical SQL:
   - `kind = 'stock_sheet'` in clean-sheet readiness becomes the exact
     two-sheet-kind predicate;
   - the sheet arm of `CompleteV2029UploadProcessing` accepts the same exact two
     kinds;
   - product-image variant requirements stay unchanged.
-- [ ] Inspect every kind predicate in the canonical source. Widen only
+- [x] Inspect every kind predicate in the canonical source. Widen only
   sheet-generic operations; keep product-image variant, blocked-policy, and
   image-readiness predicates product-image-only.
-- [ ] Regenerate through the existing pinned owner:
+- [x] Regenerate through the existing pinned owner:
 
 ```powershell
 Push-Location services/core
@@ -154,32 +154,32 @@ Pop-Location
 exit $code
 ```
 
-- [ ] Prove `services/core/internal/db/queries_v2_029.go` remains alias-only,
+- [x] Prove `services/core/internal/db/queries_v2_029.go` remains alias-only,
   `services/core/sqlc.yaml` does not acquire V2-029 ownership, and committed
   generated output exactly matches clean regeneration.
 
 ### Task 3: Prove Forced-RLS And Worker/Recovery Behavior
 
-- [ ] Add real-Postgres tests that create one fresh upload under tenant A and
+- [x] Add real-Postgres tests that create one fresh upload under tenant A and
   prove no-context, tenant B, wrong-store, and wrong-outlet reads/claims fail.
-- [ ] Cover the complete lifecycle: requested insert, guard snapshot with fresh
+- [x] Cover the complete lifecycle: requested insert, guard snapshot with fresh
   enabled, finalize facts, scan queue, fenced claim, scan-clean processing,
   ready completion without variants, clean readiness, safe metadata, and
   storage-reference inventory.
-- [ ] Prove stock/fresh/image rows can coexist with the same checksum without a
+- [x] Prove stock/fresh/image rows can coexist with the same checksum without a
   global dedup uniqueness constraint.
-- [ ] Prove missing fresh guard uses the compiled default off, a scoped fresh
+- [x] Prove missing fresh guard uses the compiled default off, a scoped fresh
   guard row does not enable stock, duplicate/malformed/unknown rows fail closed,
   and ordinary tenant access cannot read sealed references or support bindings.
-- [ ] Cover scanner retry, expired lease takeover, stale-fence rejection,
+- [x] Cover scanner retry, expired lease takeover, stale-fence rejection,
   recovery export/restore query adapters, and product-image variant lineage
   unchanged.
-- [ ] Add down-migration tests for both the empty-compatible case and the
+- [x] Add down-migration tests for both the empty-compatible case and the
   fail-closed case with at least one fresh upload or guard row.
 
 ### Task 4: Run Focused Cloud Verification
 
-- [ ] Run only these commands through `zapna-cloud-worker`, using a fresh
+- [x] Run only these commands through `zapna-cloud-worker`, using a fresh
   disposable Postgres database:
 
 ```powershell
@@ -202,35 +202,35 @@ Expected: every command exits `0`; SQLC drift is empty; the focused integration
 tests run rather than skip; DB-gate JSON reports the exact three kinds and six
 guards.
 
-- [ ] Run local `git diff --check` and a scoped diff inspection.
-- [ ] Record exact commands, exits, summary, database fixture identity in
+- [x] Run local `git diff --check` and a scoped diff inspection.
+- [x] Record exact commands, exits, summary, database fixture identity in
   bounded form, and cloud artifact paths.
 
 ### Task 5: Independent Review And Handoff
 
-- [ ] Obtain independent Luna xhigh review for migration safety, forced RLS,
+- [x] Obtain independent Luna xhigh review for migration safety, forced RLS,
   tenant/store/outlet isolation, worker fencing/retry, constraint rollback,
   recovery, SQLC drift, and test executability.
-- [ ] Obtain independent Terra xhigh review for V2-004 migration authority,
+- [x] Obtain independent Terra xhigh review for V2-004 migration authority,
   single query-source ownership, spec alignment, and the Plan 16 boundary.
-- [ ] Prove or reproduce each proposed P0-P2 finding, repair confirmed findings
+- [x] Prove or reproduce each proposed P0-P2 finding, repair confirmed findings
   minimally, rerun affected verification, and obtain fresh review until no
   valid material finding remains.
-- [ ] Commit only the reviewed migration/query/generated/test/gate files. Do not
+- [x] Commit only the reviewed migration/query/generated/test/gate files. Do not
   merge, push, rebase, or regenerate API clients in this slice unless the
   coordinator invocation explicitly authorizes that action.
 
 ## Acceptance Criteria
 
-- [ ] Existing V2-029 tables and forced-RLS policies remain the sole persistence
+- [x] Existing V2-029 tables and forced-RLS policies remain the sole persistence
   authority.
-- [ ] Exactly three upload kinds and six guard keys can persist.
-- [ ] Clean fresh sheets use the same scoped readiness, worker, and recovery
+- [x] Exactly three upload kinds and six guard keys can persist.
+- [x] Clean fresh sheets use the same scoped readiness, worker, and recovery
   queries as ordinary stock sheets.
-- [ ] Product-image variant lineage and blocked-policy constraints are unchanged.
-- [ ] Migration rollback never destroys or coerces fresh data.
-- [ ] No route, capability, OpenAPI, generated client, shared runtime, parser,
+- [x] Product-image variant lineage and blocked-policy constraints are unchanged.
+- [x] Migration rollback never destroys or coerces fresh data.
+- [x] No route, capability, OpenAPI, generated client, shared runtime, parser,
   catalog, upload provider, or V2-048 behavior is added.
-- [ ] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
+- [x] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
   `BLOCK_NOT_PRODUCTION_READY` pending Plan 16, V2-033 compatibility, Plan 08
   live evidence, and Plan 09 review.

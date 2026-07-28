@@ -56,13 +56,13 @@ Node.js 22.16.0, pnpm 10.12.1.
 
 ## Mandatory Worker Skills
 
-- [ ] Use Ponytail at `full`, `test-driven-development`,
+- [x] Use Ponytail at `full`, `test-driven-development`,
   `systematic-debugging`, `verification-before-completion`, and
   `requesting-code-review`.
-- [ ] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
+- [x] Read `docs/agent-guides/model-orchestration.md` before dispatch or review,
   use `zapna-slice-review-verdict`, and use `zapna-cloud-worker` for every
   build/test/generation/migration/diagnostic command.
-- [ ] Apply existing tenant, idempotency, API-generation, and evidence-schema
+- [x] Apply existing tenant, idempotency, API-generation, and evidence-schema
   patterns; do not add another middleware, client, runner, or smoke mode.
 
 ## Reserved Migration, Concurrency, And Merge Order
@@ -176,34 +176,34 @@ test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
 
 ### Task 1: Register The Public Route And Runtime Handler
 
-- [ ] Add failing route-record/server tests for exact path, method, operation
+- [x] Add failing route-record/server tests for exact path, method, operation
   ID, capability, auth class, tenant source, object predicate, rate policy,
   audit event, error-code set, required idempotency key, resource-refresh
   strategy, no-store response, and public-listener-only dispatch.
-- [ ] Prove the fresh route is absent from the internal listener, the
+- [x] Prove the fresh route is absent from the internal listener, the
   ready-for-parse route stays internal, and no new finalize/read/cancel or source
   route exists.
-- [ ] Add the one route record by extending the existing kind-driven route
+- [x] Add the one route record by extending the existing kind-driven route
   helper. Avoid a copied route constructor.
-- [ ] Register `HTTPHandlers.CreateFreshProduceSheet` in the existing upload
+- [x] Register `HTTPHandlers.CreateFreshProduceSheet` in the existing upload
   route list. Reuse the existing middleware, security resolver, rate limiter,
   idempotency, audit, and request body limit.
-- [ ] Add the additive V2-050 route-registry migration with one deterministic
+- [x] Add the additive V2-050 route-registry migration with one deterministic
   opaque row, exact namespace ownership, active `/v1` lifecycle metadata, and
   idempotent insertion. Do not rewrite historical route migrations.
-- [ ] Match the accepted V2-050 expand-only route-registry policy: the down
+- [x] Match the accepted V2-050 expand-only route-registry policy: the down
   section intentionally retains the fresh route row and never disables,
   rewrites, or deletes registry history. Operational rollback uses the
   default-off fresh guard plus runtime rollback while the registry remains
   authoritative.
-- [ ] Add up/down/up tests proving exact route-row/runtime parity, idempotent
+- [x] Add up/down/up tests proving exact route-row/runtime parity, idempotent
   reapply, preservation of every existing route row, retention of the fresh row
   across down, and rejection of a pre-existing conflicting row rather than
   silently normalizing its identity or ownership.
 
 ### Task 2: Prove The Public Transaction And Failure Contract
 
-- [ ] Add a real-Postgres/public-HTTP integration test covering default-off
+- [x] Add a real-Postgres/public-HTTP integration test covering default-off
   denial, fresh-only enablement, valid CSV/XLSX create, signer failure after
   commit, exact replay with the same upload/new transfer instruction,
   concurrent duplicate, safe restart from the accepted V2-004
@@ -211,69 +211,69 @@ test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
   mismatch, idempotency-key reuse with changed body, stock/fresh scope
   separation, wrong tenant/store/outlet, missing capability, malformed body,
   unsupported type, oversize, checksum mismatch, and emergency pause.
-- [ ] Continue the accepted object through generic finalize, authoritative
+- [x] Continue the accepted object through generic finalize, authoritative
   complete-content detection, scan/processing worker, clean ready-for-parse,
   and the verified exact-version byte source. Assert the returned kind is
   `fresh_produce_sheet` and no storage authority or row content enters the
   response/audit/telemetry.
-- [ ] Cover scanner outage/retry, infection/quarantine, unsafe workbook,
+- [x] Cover scanner outage/retry, infection/quarantine, unsafe workbook,
   stale-fence takeover, audit failure, cancellation, recovery export/restore,
   rollback pause, and guarded resume without affecting ordinary stock/image or
   unrelated commerce.
-- [ ] Prove V2-033 parser start remains a genuine downstream blocker until its
+- [x] Prove V2-033 parser start remains a genuine downstream blocker until its
   separately reviewed compatibility plan accepts the returned fresh kind. Do
   not weaken the current V2-033 kind check in this slice.
 
 ### Task 3: Extend The Safe Contract And OpenAPI Pipeline
 
-- [ ] Widen only safe upload-kind enums to
+- [x] Widen only safe upload-kind enums to
   `stock_sheet|fresh_produce_sheet|product_image`, and the ready-for-parse kind
   enum to `stock_sheet|fresh_produce_sheet`.
-- [ ] Add the fresh create operation through the existing route-record-to-Huma
+- [x] Add the fresh create operation through the existing route-record-to-Huma
   path with synthetic opaque examples and exact 15 MiB/CSV/XLSX constraints.
-- [ ] Keep signed URL/policy/form fields only in immediate create responses.
+- [x] Keep signed URL/policy/form fields only in immediate create responses.
   Metadata, finalize, cancel, readiness, errors, examples, and client models
   must remain free of storage keys, signed authority, provider versions, KMS
   data, scanner output, rows, and filenames as authority.
-- [ ] Update the V2-029 API gate's exact expected route inventory from five to
+- [x] Update the V2-029 API gate's exact expected route inventory from five to
   six public operations and from seven to eight public/internal product
   operations. Private variant-origin routes retain their separate existing
   contract.
-- [ ] Require exact operation/idempotency/guard/schema parity across DB route
+- [x] Require exact operation/idempotency/guard/schema parity across DB route
   row, runtime record, full-service OpenAPI, storefront artifact, storefront
   aliases, generated manifest, and generated client.
-- [ ] Generate through the existing V2-050 pipeline. Do not hand-edit generated
+- [x] Generate through the existing V2-050 pipeline. Do not hand-edit generated
   JSON or TypeScript and do not create a second client.
-- [ ] Run compatibility against the frozen prior baseline and require the new
+- [x] Run compatibility against the frozen prior baseline and require the new
   route/enum values to classify as additive. Any removal, internal-route
   exposure, idempotency weakening, or unsafe schema field is blocking.
 
 ### Task 4: Extend Shared Runtime Allowlists And Operations
 
-- [ ] Add `fresh_produce_sheet` to the shared worker queue-age initialization,
+- [x] Add `fresh_produce_sheet` to the shared worker queue-age initialization,
   worker/HTTP telemetry kind allowlists, central observability label registry,
   and deterministic observability gate.
-- [ ] Keep labels bounded to exact kind/state/result/problem/environment values
+- [x] Keep labels bounded to exact kind/state/result/problem/environment values
   and reject identifiers, filenames, checksums, refs, endpoints, provider
   replies, or content.
-- [ ] Extend the recovery command's kind validation to the three exact kinds
+- [x] Extend the recovery command's kind validation to the three exact kinds
   while retaining configured one-supermarket scope, maintenance fencing,
   manifest validation, exact-version authority, and no HTTP recovery surface.
-- [ ] Extend the rollback drill with a nonzero fresh-sheet sentinel alongside
+- [x] Extend the rollback drill with a nonzero fresh-sheet sentinel alongside
   existing stock/image evidence. Prove pause blocks new fresh create/finalize
   and processing-to-ready, while existing ready fresh metadata/readiness remains
   readable outside maintenance/read-pause.
-- [ ] Update the V2-029 incident runbook's guard table and fresh-specific
+- [x] Update the V2-029 incident runbook's guard table and fresh-specific
   disable/resume checks. Do not add a V2-048 kill switch or duplicate recovery
   procedure.
-- [ ] Extend the existing `upload-provider-contract` live scenario authority
+- [x] Extend the existing `upload-provider-contract` live scenario authority
   with the four exact provider scenario IDs in the fixed contract, proving CSV
   and XLSX create, finalize, scan/safety clean, ready-for-parse, verified
   exact-version source, distinct guard, distinct idempotency scope, and
   cross-kind replay denial. Bind all four to the exact fresh-focused provider
   capability command/test in the fixed contract; do not add a seventh smoke
   mode or artifact.
-- [ ] Extend the existing `upload-rollback` report producer and closed validator
+- [x] Extend the existing `upload-rollback` report producer and closed validator
   with the four exact rollback checks in the fixed contract. Update
   `upload-smoke-export`, launch-smoke validation, and the security gate so
   missing/duplicate/unknown fresh scenario IDs fail closed. Preserve Plan 13's
@@ -281,7 +281,7 @@ test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
 
 ### Task 5: Focused Cloud Verification
 
-- [ ] Run the exact focused commands through `zapna-cloud-worker`:
+- [x] Run the exact focused commands through `zapna-cloud-worker`:
 
 ```powershell
 if (!$env:ZAPNA_TEST_DATABASE_URL) { throw 'ZAPNA_TEST_DATABASE_URL is required; focused integration tests must not skip' }
@@ -322,7 +322,7 @@ third kind without unsafe fields. Provider-backed tests must also fail
 explicitly when their required S3/KMS/ClamAV environment is absent; they may
 not report success through a skip.
 
-- [ ] Run regression contract gates for V2-024 and V2-050 because the shared
+- [x] Run regression contract gates for V2-024 and V2-050 because the shared
   artifacts are reused:
 
 ```powershell
@@ -342,46 +342,46 @@ corepack pnpm storefront-api:usage --report json --spec V2-050
 exit $LASTEXITCODE
 ```
 
-- [ ] Run local `git diff --check`, inspect the full scoped diff, and record
+- [x] Run local `git diff --check`, inspect the full scoped diff, and record
   exact commands, exits, summaries, durations, and cloud artifact paths.
-- [ ] Do not run the Plan 08 Docker release-candidate session or Plan 00's full
+- [x] Do not run the Plan 08 Docker release-candidate session or Plan 00's full
   frozen suite. Plan 08 remains the sole live-session owner.
 
 ### Task 6: Independent Review, Status, And Handoff
 
-- [ ] Obtain independent Luna xhigh review for public-route authorization,
+- [x] Obtain independent Luna xhigh review for public-route authorization,
   tenant isolation, resource-refresh idempotency, transaction/crash behavior,
   scanner/worker failures, recovery/rollback, safe schemas, generated drift,
   and plan executability.
-- [ ] Obtain independent Terra xhigh review for normative spec alignment,
+- [x] Obtain independent Terra xhigh review for normative spec alignment,
   V2-004/V2-050 ownership, product/integration seam, route-count authority,
   downstream V2-033 blocker, and absence of parallel upload/storage/runtime
   foundations.
-- [ ] Prove or reproduce each proposed P0-P2 finding, repair confirmed findings
+- [x] Prove or reproduce each proposed P0-P2 finding, repair confirmed findings
   minimally, rerun affected focused verification, and obtain fresh review until
   no valid material finding remains.
-- [ ] Update Plan 00's ledger with reviewed Plan 14/15/16 commits and residual
+- [x] Update Plan 00's ledger with reviewed Plan 14/15/16 commits and residual
   blockers. Leave production readiness unchecked.
-- [ ] Hand off to existing Plan 08 for the single consolidated live session,
+- [x] Hand off to existing Plan 08 for the single consolidated live session,
   then Plan 09 for frozen independent readiness review.
 
 ## Acceptance Criteria
 
-- [ ] The exact fresh create route is registered, authorized, idempotent,
+- [x] The exact fresh create route is registered, authorized, idempotent,
   default-off, scoped, audited, rate-limited, and generated through existing
   foundations.
-- [ ] Create -> signed transfer -> finalize -> scan -> sheet safety -> ready ->
+- [x] Create -> signed transfer -> finalize -> scan -> sheet safety -> ready ->
   ready-for-parse -> verified exact-version source works for fresh CSV/XLSX
   without a parallel authority.
-- [ ] Existing stock-sheet and product-image behavior remains compatible.
-- [ ] Ready-for-parse stays one internal route and returns the actual safe sheet
+- [x] Existing stock-sheet and product-image behavior remains compatible.
+- [x] Ready-for-parse stays one internal route and returns the actual safe sheet
   kind with no storage/provider authority.
-- [ ] Recovery, rollback, observability, and security gates recognize the third
+- [x] Recovery, rollback, observability, and security gates recognize the third
   kind and remain fail closed.
-- [ ] V2-033 parser acceptance remains explicitly blocked on its separately
+- [x] V2-033 parser acceptance remains explicitly blocked on its separately
   owned compatibility plan; no parser code is changed here.
-- [ ] No V2-048 dependency, generic file manager, second router/client,
+- [x] No V2-048 dependency, generic file manager, second router/client,
   provider branch, public raw object, or production-readiness claim is added.
-- [ ] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
+- [x] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
   `BLOCK_NOT_PRODUCTION_READY` until existing Plans 08/09 and downstream
   compatibility gates close.
