@@ -1,0 +1,50 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-23",
+  "reviewed_head": "d4a23537e2ffac845d6cd01e28bc8be92b27ae63",
+  "remote_snapshot": "~/zapna-v2-033-plan22-p2-repair-exact-20260728",
+  "commands": [
+    {
+      "phase": "red",
+      "command": "go test ./internal/importparser -run \"Test.*CandidateDigest\" -count=1",
+      "exit_code": 1,
+      "expected": "fail",
+      "summary": "The domain, CSV, and XLSX forged-identity assertions reproduced the cross-kind candidate-digest collision.",
+      "artifact": "~/zapna-v2-033-plan22-p2-repair-20260728/artifacts/v2-033/plan22-p2-repair/red-candidate-digest.log"
+    },
+    {
+      "phase": "final",
+      "command": "go test ./internal/importparser -run 'Test.*(ImportKind|Template|WholePack|CandidateDigest)' -count=1",
+      "exit_code": 0,
+      "duration_seconds": 0.029,
+      "summary": "Focused import-kind, template, whole-pack, and candidate-digest tests passed.",
+      "artifact": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-focused-kind.log",
+      "metadata": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-focused-kind.meta"
+    },
+    {
+      "phase": "final",
+      "command": "go test ./internal/importparser -run 'Test(CSV|XLSX).*(Manifest|Kind|Fixture|Determinism)' -count=1",
+      "exit_code": 0,
+      "duration_seconds": 0.657,
+      "summary": "CSV/XLSX kind fixtures, manifests, and determinism tests passed.",
+      "artifact": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-fixtures.log",
+      "metadata": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-fixtures.meta"
+    },
+    {
+      "phase": "final",
+      "command": "go test ./internal/importparser -count=1",
+      "exit_code": 0,
+      "duration_seconds": 6.474,
+      "summary": "The complete importparser package passed on the exact repaired source snapshot.",
+      "artifact": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-full-importparser.log",
+      "metadata": "~/zapna-v2-033-plan22-p2-repair-exact-20260728/artifacts/v2-033/plan22-p2-repair/exact-final-full-importparser.meta"
+    },
+    {
+      "phase": "local",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    }
+  ]
+}

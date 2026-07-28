@@ -1,0 +1,32 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-23",
+  "implementation_base": "791f59465a12ecfbaa2d5b78a4fb005fe2bcc005",
+  "original_implementation": "5cf24d0b1521f9d860a41d0184d3f1b4f131e4bb",
+  "reviewed_head": "d4a23537e2ffac845d6cd01e28bc8be92b27ae63",
+  "reviewer": {
+    "task": "/root/v2033_plan23_rereview",
+    "model": "codex-auto-review",
+    "reasoning_effort": "xhigh",
+    "read_only": true
+  },
+  "findings": [
+    {
+      "id": "PLAN23-CROSS-KIND-CANDIDATE-DIGEST",
+      "severity": "P2",
+      "class": "slice_owned",
+      "resolution": "confirmed_fixed_by_independent_rereview",
+      "repair_commit": "d4a23537e2ffac845d6cd01e28bc8be92b27ae63",
+      "evidence": "CandidateDigest now includes non-empty import_kind and mrp_requirement; domain, CSV, and XLSX forged-identity regressions prove cross-kind divergence while the legacy zero-kind digest remains exact."
+    }
+  ],
+  "rereview": {
+    "unresolved_p0_p3": [],
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+  },
+  "open_p0_p2": 0,
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
