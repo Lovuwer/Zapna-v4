@@ -19,8 +19,13 @@
 - Required reviewed ancestors: Plan 27 `APPROVE_SLICE_SCOPE` against the exact
   Plan 26 runtime head, plus V2-050 Plan 10
   `combined_slice_scope_verdict: APPROVE_SLICE_SCOPE` against the exact Plan 09
-  head. Both reviewed heads and the Plan 09/10 commits must be ancestors of the
-  Plan 28 checkout; otherwise stop before editing or generation.
+  head in
+  `docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json`.
+  The exact Plan 10 evidence commit is the last commit touching that verdict
+  artifact and must contain all five Plan 10 coordinator artifacts with commit
+  message `docs(v2-050): record required response exception review`. Both
+  reviewed heads and the Plan 09/10 commits must be ancestors of the Plan 28
+  checkout; otherwise stop before editing or generation.
 - Forbidden: client-supplied kind, new route/method/operation ID, a second OpenAPI generator/client, public exposure of internal routes, upload/storage fields, raw-value weakening, or catalog/stock authority.
 - New foundation introduced: No.
 
@@ -53,7 +58,7 @@ No route-registry migration is needed because method, path, namespace, auth clas
 ## Mandatory Skills And Execution Order
 
 - [ ] Use Ponytail `full`, `executing-plans`, `test-driven-development`, `zapna-pii-scrubber-india`, `systematic-debugging`, and `verification-before-completion`.
-- [ ] Start only after Plan 27 approves the exact runtime head and V2-050 Plan 10 approves the exact Plan 09 head. Verify both commits are ancestors of the checkout. Serialize OpenAPI generation and generated-client edits.
+- [ ] Start only after Plan 27 approves the exact runtime head and V2-050 Plan 10 approves the exact Plan 09 head. Parse `docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json`, require `combined_slice_scope_verdict: APPROVE_SLICE_SCOPE`, `v2_033_plan_28_gate: OPEN`, and its reviewed Plan 09 head; derive the exact Plan 10 evidence commit with `git log -1 --format=%H -- docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json`, require its subject to equal `docs(v2-050): record required response exception review`, and use `git merge-base --is-ancestor` to prove both the reviewed Plan 09 head and Plan 10 evidence commit are ancestors of the checkout. Serialize OpenAPI generation and generated-client edits.
 - [ ] Run generation, Go/Node tests, and API gates only through `zapna-cloud-worker`.
 
 ## Tasks

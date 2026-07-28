@@ -135,6 +135,48 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
 
   Always record `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`. If combined scope approves, set `v2_033_plan_28_gate: OPEN`; otherwise set it to `BLOCKED`. Conditional language is a block.
 
+## Task 5: Commit Coordinator Review Evidence
+
+- [ ] **Step 1: Verify the final coordinator-only diff.**
+
+  After both immutable reviewer outputs, finding adjudication, verification
+  ledger, and `review-verdict.json` are complete, run local
+  `git diff --check`, inspect `git status --short`, and confirm the only
+  uncommitted paths are these five coordinator-owned artifacts:
+
+  ```text
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/forensic-review.md
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/authority-review.md
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/finding-resolution.json
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/verification-commands.json
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json
+  ```
+
+  Any other dirty path blocks this commit; preserve it and resolve ownership
+  rather than staging it.
+
+- [ ] **Step 2: Stage only the five named artifacts and commit.**
+
+  Run `git add --` with the five literal paths above, then
+  `git diff --cached --check` and inspect `git diff --cached --name-only`.
+  Commit with the exact message:
+
+  ```text
+  docs(v2-050): record required response exception review
+  ```
+
+  Record the resulting commit SHA as the exact V2-050 Plan 10 evidence commit.
+  Do not amend Plan 09, implementation source, or reviewer output during this
+  step.
+
+- [ ] **Step 3: Prove the checkpoint is clean.**
+
+  Run `git status --short` and require no output. Verify
+  `git log -1 --format=%H --
+  docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json`
+  equals the recorded Plan 10 evidence commit. V2-033 Plan 28 remains blocked
+  until this exact commit is an ancestor of its checkout.
+
 ## Acceptance Criteria
 
 - [ ] Both reviewers are independent, concurrent, read-only, `xhigh`, and bound to one exact Plan 09 base/head.
@@ -142,5 +184,6 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
 - [ ] Synthetic proof has exactly eight tagged exception changes with the exact ID; both live Plan 09 exception subsets are `not_applicable` and empty; ordinary baseline additions remain separately visible and equal the pre-Plan-28 recorded sets; the actual live exception-subset assertion remains assigned to V2-033 Plans 28-29.
 - [ ] The adapter is response-only and the frozen client module's fixed SHA, request semantics, parser semantics, identity, package/version, exports, and generated hash are unchanged.
 - [ ] The exact coordinator artifacts exist and preserve immutable reviewer outputs.
+- [ ] The five coordinator artifacts are committed together with exact message `docs(v2-050): record required response exception review`; the recorded Plan 10 evidence commit is clean and is the last commit touching `review-verdict.json`.
 - [ ] Both slice verdicts and the combined verdict are explicit; production readiness remains `BLOCK_NOT_PRODUCTION_READY`.
-- [ ] V2-033 Plan 28 opens only for the exact review-clean Plan 09 head.
+- [ ] V2-033 Plan 28 opens only for the exact review-clean Plan 09 head and exact clean Plan 10 evidence commit.

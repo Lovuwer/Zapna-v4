@@ -226,18 +226,72 @@ No other file is owned. In particular, keep `packages/api-contracts/fixtures/old
   Use only `C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1 run -RemoteCommand` for Node/pnpm/hash commands. Bind evidence to the exact source snapshot and run:
 
   ```powershell
+  $ErrorActionPreference = "Stop"
+  $compatEvidenceRoot = "/var/tmp/v2-050-plan09"
+  New-Item -ItemType Directory -Force $compatEvidenceRoot | Out-Null
+
+  function Invoke-CompatReport {
+    param(
+      [Parameter(Mandatory = $true)][string]$Spec,
+      [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    corepack pnpm --silent api:compat --report json --spec $Spec |
+      Tee-Object -FilePath $Path |
+      Out-Host
+    $commandExit = $LASTEXITCODE
+    if ($commandExit -ne 0) {
+      throw "api:compat failed for $Spec with exit $commandExit"
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+      throw "api:compat did not create $Path"
+    }
+
+    try {
+      $null = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json
+    }
+    catch {
+      throw "api:compat artifact is not valid JSON: $Path"
+    }
+
+    $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+    [pscustomobject]@{
+      spec = $Spec
+      path = $Path
+      sha256 = "sha256:$digest"
+      exit_code = $commandExit
+    }
+  }
+
   node --experimental-strip-types --test --test-name-pattern "V2-033 import_kind|required-response exception|old-client fixture parses all V2-033" scripts/repo/api-gate.test.mjs
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   node --experimental-strip-types --test scripts/repo/api-gate.test.mjs
-  corepack pnpm api:compat --report json --spec V2-050
-  corepack pnpm api:compat --report json --spec V2-033
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  $compatArtifacts = @()
+  $compatArtifacts += Invoke-CompatReport `
+    -Spec "V2-050" `
+    -Path "$compatEvidenceRoot/api-compat-v2-050.json"
+  $compatArtifacts += Invoke-CompatReport `
+    -Spec "V2-033" `
+    -Path "$compatEvidenceRoot/api-compat-v2-033.json"
+  $compatArtifacts |
+    ConvertTo-Json -Depth 4 |
+    Set-Content -Encoding utf8NoBOM -LiteralPath "$compatEvidenceRoot/report-sha256.json"
+
   corepack pnpm api:check-drift --report json --spec V2-050
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   corepack pnpm repo:spec
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   corepack pnpm repo:docs
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   sha256sum packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   sha256sum packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json packages/api-contracts/openapi/core-service.v1.compat-baseline.json packages/api-contracts/openapi/core.v1.compat-baseline.json
+  exit $LASTEXITCODE
   ```
 
-  Expected: every command exits `0`; synthetic candidate tests classify exactly eight entries in `required_response_exception_changes` as `additive` and tag each only with `v2_033_import_kind_required_response_addition_v1`; both live compatibility reports pass with `required_response_exception_state: "not_applicable"`, `required_response_exception_ids: []`, and `required_response_exception_changes: []` because current OpenAPI has no `import_kind`; ordinary frozen-baseline changes remain separately recorded and digest-bound; old-client execution through the adapter covers all three public V2-033 responses while the sealed module hash equals the fixed value; drift passes; the three baseline hashes equal their pre-Plan-09 values.
+  Run this PowerShell block on the cloud worker. Expected: every command exits `0`; both exact compatibility artifact paths exist, parse as JSON, and have their paths/SHA-256 digests recorded in `/var/tmp/v2-050-plan09/report-sha256.json`; synthetic candidate tests classify exactly eight entries in `required_response_exception_changes` as `additive` and tag each only with `v2_033_import_kind_required_response_addition_v1`; both live compatibility reports pass with `required_response_exception_state: "not_applicable"`, `required_response_exception_ids: []`, and `required_response_exception_changes: []` because current OpenAPI has no `import_kind`; ordinary frozen-baseline changes remain separately recorded and digest-bound; old-client execution through the adapter covers all three public V2-033 responses while the sealed module hash equals the fixed value; drift passes; the three baseline hashes equal their pre-Plan-09 values.
 
 - [ ] **Step 2: Run local non-build verification.**
 
