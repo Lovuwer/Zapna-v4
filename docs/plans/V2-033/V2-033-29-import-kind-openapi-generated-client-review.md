@@ -26,6 +26,7 @@
 - [ ] Compare runtime, all applicable OpenAPI snapshots, generated TypeScript/export manifest, examples, and API gate inventories for exact agreement.
 - [ ] Mutate each negative fixture class: missing/open/unknown kind, request kind, stale client, snapshot mismatch, invalid example, internal-route exposure, and forbidden upload/catalog authority. Every mutation must fail the owning gate.
 - [ ] Confirm generation used the existing V2-050 tools, no generated artifact was hand-edited, and the compatibility result is additive for old clients.
+- [ ] Inspect the actual Plan 28 V2-050 and V2-033 compatibility JSON reports. Both must be `additive`, both must contain exactly `required_response_exception_ids: ["v2_033_import_kind_required_response_addition_v1"]`, and their classified change set must be exactly the eight authorized response additions. `not_applicable`, a missing/extra ID, or unrelated drift blocks the slice.
 - [ ] Report findings first with severity, file/line, proof, failure class, and required invariant. Prove or reproduce P0-P2 findings before repair; re-run affected gates and obtain fresh `codex-auto-review`.
 - [ ] Record non-material P3 observations without blocking.
 - [ ] After the reviewer returns, the coordinator transcribes the immutable
@@ -41,6 +42,8 @@ node --experimental-strip-types --test --test-name-pattern "V2-033|import_kind" 
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 corepack pnpm api:check-drift --report json --spec V2-033
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+corepack pnpm api:compat --report json --spec V2-050
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 corepack pnpm api:compat --report json --spec V2-033
 exit $LASTEXITCODE
 ```
@@ -50,6 +53,7 @@ Every reproduction runs only through `zapna-cloud-worker` and records exact sour
 ## Verdict And Acceptance Criteria
 
 - [ ] No valid unresolved P0-P2 contract, generation, request-authority, example, compatibility, or gate finding remains.
+- [ ] The actual V2-050 and V2-033 reports prove the complete eight-member set is additive with only the exact named exception ID; Plan 09's earlier `not_applicable` state is not reused as consumer evidence.
 - [ ] Record `slice_scope_verdict: APPROVE_SLICE_SCOPE` only against the exact review-clean Plan 28 head.
 - [ ] Record `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`; shared contract compatibility alone is not full production approval.
 - [ ] Plan 30 may start only after this checkpoint approves.

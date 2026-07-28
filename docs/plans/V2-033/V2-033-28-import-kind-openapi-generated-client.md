@@ -22,6 +22,12 @@
 
 ## Files
 
+> **Minimal planning ownership expansion:** V2-050 Plan 09 discovered that its
+> live compatibility reports must remain `not_applicable` because the pre-Plan-28
+> OpenAPI has no `import_kind`. This consumer plan therefore owns the first
+> actual live additive/exception-ID assertion; no additional implementation
+> authority or file is introduced by this clarification.
+
 - Modify: `services/core/internal/api/route_record.go`
 - Modify: `services/core/internal/api/route_record_test.go`
 - Modify: `services/core/internal/api/openapi.go`
@@ -64,6 +70,7 @@ No route-registry migration is needed because method, path, namespace, auth clas
 ### Task 3: Deepen Existing Gates Minimally
 
 - [ ] Extend the current V2-033 API gate inventory to compare runtime, route records, all applicable OpenAPI snapshots, generated output, and the active spec for the exact kind enum and required response placement.
+- [ ] Run the V2-050 named-exception classifier against the actual generated service/storefront documents. Require both `api:compat --spec V2-050` and `--spec V2-033` reports to classify the complete eight-member addition as `additive` and emit the sorted unique `required_response_exception_ids` value `["v2_033_import_kind_required_response_addition_v1"]`; `not_applicable`, a missing/extra ID, or any other change is a failure.
 - [ ] Add artifact-shaped mutations for missing kind, open/string-only kind, an image/unknown kind, kind present in create input, stale generated output, and mismatch between public/service snapshots.
 - [ ] Keep forbidden-scope protections intact: no old ERP routes/contracts, live adapters, V2-048, object handles, AI publish, or canonical catalog/stock writers.
 - [ ] Reuse existing scripts and package commands; do not add a new gate runner or package.
@@ -90,7 +97,7 @@ corepack pnpm api:compat --report json --spec V2-033
 exit $LASTEXITCODE
 ```
 
-Expected: every command exits `0`; generation leaves no drift; `import_kind` is a required closed response field in each declared lineage schema, absent from create input, and represented as the same TypeScript union.
+Expected: every command exits `0`; generation leaves no drift; `import_kind` is a required closed response field in each declared lineage schema, absent from create input, and represented as the same TypeScript union. The actual V2-050 and V2-033 compatibility JSON reports both classify only the complete eight-member addition as `additive` and contain only `v2_033_import_kind_required_response_addition_v1` in `required_response_exception_ids`.
 
 Run local `git diff --check`, inspect generated diffs for scope and unsafe examples, and record exact commands, exits, summaries, source SHA, generator/tool versions, artifact digests, and cloud paths.
 
@@ -99,5 +106,6 @@ Run local `git diff --check`, inspect generated diffs for scope and unsafe examp
 - [ ] Runtime, route contracts, OpenAPI snapshots, generated TypeScript, examples, and API gates agree on the exact two-value kind.
 - [ ] The create request and all queue/authority inputs remain kind-free.
 - [ ] The change is additive and old-client compatible.
+- [ ] Actual V2-050 and V2-033 compatibility reports are additive and carry exactly the named V2-050 exception ID; the Plan 09 `not_applicable` state is no longer accepted after generation.
 - [ ] Internal routes remain internal and privacy/authority constraints remain unchanged.
 - [ ] No route migration, parallel generator/client, upload authority, catalog/stock writer, or V2-048 behavior is introduced.

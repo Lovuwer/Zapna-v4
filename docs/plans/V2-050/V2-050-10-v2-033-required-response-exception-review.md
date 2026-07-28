@@ -2,18 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `executing-plans` and `zapna-slice-review-verdict` for this review checkpoint. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently prove that Plan 09 is a source-authorized, fail-closed, non-emergency exception for only the exact atomic V2-033 `import_kind` response addition before V2-033 Plan 28 may start.
+**Goal:** Independently prove that Plan 09 is a source-authorized, fail-closed, non-emergency exception for only the exact atomic V2-033 `import_kind` response addition, with bound synthetic and sealed-client proof, before V2-033 Plan 28 may start.
 
 **Architecture:** The coordinator dispatches two read-only reviewers concurrently against one immutable Plan 09 head/base: `codex-auto-review` at `xhigh` owns forensic classifier, hostile mutation, old-client, and frozen-artifact review; Terra at `xhigh` owns V2-050 source authority, exception scope, dependency, and policy review. Confirmed P0-P2 findings return to the Plan 09 owner for minimal repair, fresh bounded verification, and a new concurrent review of the replacement head.
 
-**Tech Stack:** `codex-auto-review` (`xhigh`), Terra (`xhigh`), existing V2-050/V2-033 API gates, OpenAPI fixture diffs, frozen old generated-client runner, `zapna-slice-review-verdict`.
+**Tech Stack:** `codex-auto-review` (`xhigh`), Terra (`xhigh`), existing V2-050/V2-033 API gates, canonical OpenAPI projection diffs, sealed old generated-client module, response-only adapter, `zapna-slice-review-verdict`.
 
 ---
 
 ## Preconditions And Read-Only Scope
 
 - [ ] V2-033 Plan 27 records `slice_scope_verdict: APPROVE_SLICE_SCOPE` for the runtime head named in Plan 09 evidence.
-- [ ] Plan 09 has one exact commit, base SHA, diff, cloud verification ledger, compatibility JSON reports, three-baseline hash output, and local `git diff --check` evidence.
+- [ ] Plan 09 has one exact commit, base SHA, diff, cloud verification ledger, synthetic comparator results, two live compatibility JSON reports with `required_response_exception_state: "not_applicable"` and `required_response_exception_ids: []`, sealed-client and three-baseline hash output, and local `git diff --check` evidence.
 - [ ] Both reviewers receive the same active V2-050 spec, active V2-033 spec, foundation guide, V2-050 Plans 00/03/09/10, V2-033 Plans 27-29, exact Plan 09 diff, and evidence ledger.
 - [ ] Reviewers are read-only. They do not edit, stage, commit, regenerate, refresh baselines, run broad suites, or approve their own implementation.
 - [ ] V2-033 Plan 28 remains blocked until the coordinator records both review-clean slice verdicts against the same head.
@@ -49,11 +49,13 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
   Use `codex-auto-review` with reasoning effort `xhigh`. Require findings first with severity, exact file/line, blocker class, proof/reproducer, violated invariant, and minimal unblock condition. Its bounded surface is:
 
   - semantic comparison against the synthetic pre-change fixture;
+  - exact binding to the approved Plan 27 head, deterministic projection digest, full operation metadata, and complete reachable-schema closure;
   - exact five-service/three-storefront atomic inventory;
   - required string/exact closed enum enforcement;
-  - named additive evidence output for V2-050 and V2-033;
-  - hostile partial, extra, optional, type, enum, request, parameter, cursor, job, row, generic, emergency, malformed-fixture, and unrelated-change mutations;
-  - executable old-client parsing of all three public responses without request authority;
+  - named additive evidence output from ordinary comparator synthetic candidate tests and `not_applicable` with no ID from both live reports;
+  - hostile existing-property removal/type/format/requiredness, response-status, route/method/operation-ID/security/metadata, request, parameter, reachable-schema, partial, extra, optional, enum, cursor, job, row, generic, emergency, malformed-fixture, head/digest/reference-closure, and unrelated-change mutations;
+  - executable old-client parsing of all three public responses through the response-only adapter without request/parser authority;
+  - byte-identical `api-client-ts-1.0.0.mjs` at SHA-256 `7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a`;
   - unchanged baselines and SHA constants;
   - gate false positives, false negatives, mutation leakage, nondeterminism, and evidence-binding gaps.
 
@@ -66,7 +68,9 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
   - whether the full applicable set and forbidden surfaces match V2-033 Plans 27-29;
   - whether V2-004/V2-026/V2-050 ownership remains intact;
   - whether V2-048, ERP/POS/local agent, upload authority, catalog/stock authority, route, runtime, generated-client, or production-enable scope was reopened;
-  - whether the synthetic fixture is legitimate bounded pre-change authority without weakening frozen baselines;
+  - whether the synthetic fixture is a complete canonical projection bound to the exact reviewed Plan 27 head and deterministic digest, rather than an author-controlled reduced projection;
+  - whether live Plan 09 reports correctly remain `not_applicable` without the named ID and the first actual report-ID/additive proof is owned by V2-033 Plans 28-29;
+  - whether the separate adapter preserves the sealed generated client's exact identity, request behavior, and parser behavior;
   - whether Plan 09 completion correctly gates V2-033 Plan 28.
 
 - [ ] **Step 3: Preserve reviewer independence.**
@@ -101,6 +105,7 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
   node --experimental-strip-types --test --test-name-pattern "V2-033 import_kind|required-response exception|old-client fixture parses all V2-033" scripts/repo/api-gate.test.mjs
   corepack pnpm api:compat --report json --spec V2-050
   corepack pnpm api:compat --report json --spec V2-033
+  sha256sum packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs
   sha256sum packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json packages/api-contracts/openapi/core-service.v1.compat-baseline.json packages/api-contracts/openapi/core.v1.compat-baseline.json
   ```
 
@@ -124,6 +129,8 @@ Any missing input, conditional approval, reviewer disagreement, unresolved P0-P2
 
 - [ ] Both reviewers are independent, concurrent, read-only, `xhigh`, and bound to one exact Plan 09 base/head.
 - [ ] No valid unresolved P0-P2 classifier, fixture, old-client, frozen-artifact, source-authority, dependency, or evidence finding remains.
+- [ ] Synthetic proof is additive with the exact ID, both live Plan 09 reports are `not_applicable` with no ID, and the actual live additive/ID assertion remains assigned to V2-033 Plans 28-29.
+- [ ] The adapter is response-only and the frozen client module's fixed SHA, request semantics, parser semantics, identity, package/version, exports, and generated hash are unchanged.
 - [ ] The exact coordinator artifacts exist and preserve immutable reviewer outputs.
 - [ ] Both slice verdicts and the combined verdict are explicit; production readiness remains `BLOCK_NOT_PRODUCTION_READY`.
 - [ ] V2-033 Plan 28 opens only for the exact review-clean Plan 09 head.

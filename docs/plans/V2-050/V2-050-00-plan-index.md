@@ -52,7 +52,7 @@
 - [x] Agent F owns admin/audit/support operations only: `services/core/internal/authz`, `services/core/internal/audit`, V2-026 step-up integration points, admin API handlers, blocked-client support endpoint, support runbook, and audit payload tests.
 - [x] Agent G owns observability and telemetry only: `services/core/internal/observability`, `services/core/internal/jobs`, `infra/observability`, `scripts/repo/observability-gate.ts`, sunset gate fixtures, dashboards, alerts, and rollback drill artifacts.
 - [x] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification artifacts, reviewer packet, and declared scope for their assigned review.
-- [ ] Agent H owns only the Plan 09 V2-050 spec amendment, API classifier/gate tests, synthetic V2-033 pre-change fixture, and frozen old-client compatibility fixture/runner. Agent H must not edit runtime schemas, current OpenAPI snapshots, generated clients, compatibility baselines, or baseline SHA constants.
+- [ ] Agent H owns only the Plan 09 V2-050 spec amendment, API classifier/gate tests, bound canonical V2-033 pre-change projection, old-client JSON evidence fixture, and separate response-only test adapter. Agent H must keep `packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs` byte-identical and must not edit runtime schemas, current OpenAPI snapshots, generated clients, compatibility baselines, or baseline SHA constants.
 - [ ] Plan 10 dispatches two read-only reviewers concurrently: `codex-auto-review` at `xhigh` for forensic classifier/fixture/failure-path review and Terra at `xhigh` for V2-050 source authority, scope, and dependency adjudication. Neither reviewer may edit files or approve full production readiness.
 
 ## Cross-Plan Rules
@@ -72,7 +72,7 @@
 - [x] `sunset` routes never invoke controller handlers.
 - [x] Support operators cannot override compatibility decisions.
 - [x] Rollback must preserve route registry rows, audit events, compatibility aggregates, EAS rollout decisions, and generated-client evidence.
-- [ ] `v2_033_import_kind_required_response_addition_v1` is a named non-emergency classification exception, not a reusable policy: it applies atomically to the exact V2-033 response members and operations named in Plan 09, requires old-client parsing proof, never authorizes a request/parameter/cursor/job/row field, and cannot use the V2-050 emergency-exception path.
+- [ ] `v2_033_import_kind_required_response_addition_v1` is a named non-emergency classification exception, not a reusable policy: Plan 09 proves it with a canonical projection bound to the exact review-clean Plan 27 head and a byte-identical old client exercised through a response-only adapter; live Plan 09 reports remain `not_applicable` with no ID, while V2-033 Plans 28-29 own the first actual additive/ID report assertion after the field is published. It applies atomically to the exact V2-033 response members and operations named in Plan 09, never authorizes a request/parameter/cursor/job/row field, and cannot use the V2-050 emergency-exception path.
 - [ ] The three frozen compatibility baselines and their SHA constants remain immutable. Plan 09 uses a bounded synthetic pre-change fixture because the frozen baselines predate the V2-033 parse routes; neither Plan 09 nor V2-033 Plan 28 may refresh those baselines to manufacture comparison authority.
 
 ## Spec Coverage Matrix

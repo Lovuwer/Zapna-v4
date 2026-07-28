@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add the one named, non-emergency V2-050 classifier exception that permits V2-033 to publish server-owned `import_kind` as an atomic required closed-enum response addition while proving supported old clients still parse every affected storefront response.
+**Goal:** Add the one named, non-emergency V2-050 classifier exception and complete pre-change/old-client proof so V2-033 can later publish server-owned `import_kind` as an atomic required closed-enum response addition.
 
-**Architecture:** V2-050 remains the only API compatibility authority. The ordinary rule that a new required response member is breaking remains unchanged; a bounded synthetic pre-change OpenAPI fixture supplies comparison authority because all three frozen compatibility baselines predate the V2-033 parse routes, and the classifier reclassifies only the exact complete V2-033 member set as additive with evidence ID `v2_033_import_kind_required_response_addition_v1`.
+**Architecture:** V2-050 remains the only API compatibility authority. The ordinary rule that a new required response member is breaking remains unchanged; a canonical synthetic pre-change OpenAPI projection, bound to the exact review-clean V2-033 Plan 27 head and its deterministic digest, proves that only the exact eight-member candidate is additive. At the Plan 09 head the current OpenAPI still lacks `import_kind`, so live V2-050/V2-033 compatibility reports must be `not_applicable` with no exception ID; V2-033 Plans 28-29 own the later live-report additive/ID proof after publishing the field.
 
-**Tech Stack:** Node.js 22.16.0, TypeScript 5.8.3, OpenAPI 3.1 JSON fixtures, Node test runner, existing V2-050 API gate, existing frozen `@zapna/api-client-ts` 1.0.0 fixture runner.
+**Tech Stack:** Node.js 22.16.0, TypeScript 5.8.3, OpenAPI 3.1 JSON fixtures, Node test runner, existing V2-050 API gate, sealed `@zapna/api-client-ts` 1.0.0 fixture module, separate response-only test adapter.
 
 ---
 
@@ -21,7 +21,7 @@
 - Foundation owner for OpenAPI/generated clients: V2-050, extended through the existing `scripts/repo/api-gate.ts`.
 - Foundation owner for release evidence/gates: V2-001/V2-050 existing repo and API gates.
 - Forbidden or deferred specs considered: V2-048 and every live ERP/POS/local-agent/writeback surface remain forbidden dependencies.
-- Existing files/routes/gates extended: active V2-050 spec, API gate and tests, old-client fixture and runner.
+- Existing files/routes/gates extended: active V2-050 spec, API gate and tests, and old-client evidence fixtures.
 - New foundation introduced: No.
 - If any new foundation is proposed, accepted spec that reopens the scope: Not applicable; stop rather than introduce one.
 
@@ -49,9 +49,9 @@ The service set is exactly five operations/members and the storefront set is exa
 - Modify: `scripts/repo/api-gate.test.mjs`
 - Create: `scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json`
 - Modify: `packages/api-contracts/fixtures/old-client-compatibility.v1.json`
-- Modify: `packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs`
+- Create: `packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs`
 
-No other file is owned. In particular, do not modify `services/core`, current OpenAPI artifacts, generated TypeScript, any `*.compat-baseline.json`, `FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256`, `FROZEN_SERVICE_COMPAT_BASELINE_SHA256`, or another frozen/hash constant.
+No other file is owned. In particular, keep `packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs` byte-identical at its fixed pre-Plan-09 SHA-256 `7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a`. Do not modify `services/core`, current OpenAPI artifacts, generated TypeScript, any `*.compat-baseline.json`, `FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256`, `FROZEN_SERVICE_COMPAT_BASELINE_SHA256`, or another frozen/hash constant.
 
 ## Task 1: Amend The V2-050 Source Contract
 
@@ -85,34 +85,31 @@ No other file is owned. In particular, do not modify `services/core`, current Op
 
 - [ ] **Step 1: Write failing fixture-loader and inventory tests.**
 
-  Add tests whose names match `V2-033 import_kind|required-response exception`. They must require a versioned fixture with this top-level contract:
+  Add tests whose names match `V2-033 import_kind|required-response exception`. They must require a versioned fixture with exactly these top-level fields and no others:
 
-  ```json
-  {
-    "schema_version": "v2-033-import-kind-required-response-prechange.v1",
-    "exception_id": "v2_033_import_kind_required_response_addition_v1",
-    "service": {},
-    "storefront": {}
-  }
-  ```
+  - `schema_version`, exactly `v2-033-import-kind-required-response-prechange.v1`;
+  - `exception_id`, exactly `v2_033_import_kind_required_response_addition_v1`;
+  - `plan_27_reviewed_head`, the lowercase 40-hex head read mechanically from the approved Plan 27 review verdict;
+  - `projection_sha256`, `sha256:` followed by the lowercase 64-hex digest of the canonical projection described below;
+  - `service` and `storefront`, the two canonical OpenAPI projections.
 
-  `service` is a minimal valid OpenAPI 3.1 document containing the exact five operations and pre-change response schemas; `storefront` contains the exact three public operations and pre-change response schemas. Neither document contains `import_kind`. Operations and schemas must be resolved by method/path/operation ID and response-member location, not array position or a broad name regex.
+  The executor must resolve `plan_27_reviewed_head` mechanically from the approved Plan 27 review verdict and fail if it is not the exact checked-out ancestor. `projection_sha256` is computed over the RFC 8785 canonical serialization of exactly `{"service":...,"storefront":...}` so it is non-self-referential and deterministic. `service` is the complete relevant pre-change OpenAPI 3.1 projection for the exact five operations; `storefront` is the complete relevant projection for the exact three public operations. Each projection includes full operation metadata, method/path/operation ID, security, parameters, request body, every response status and envelope, and the complete transitive closure of reachable component-schema references. Neither document contains `import_kind`. Operations and schemas are resolved by method/path/operation ID and response-member location, not array position or a broad name regex.
 
 - [ ] **Step 2: Run the focused Node tests through `zapna-cloud-worker` and record RED.**
 
   Run the focused command from the final verification block. Expected before implementation: non-zero exit with missing fixture/exception-classifier assertions. Record the exact command, exit, source SHA, and remote log path.
 
-- [ ] **Step 3: Add the minimal fixture and validated loader.**
+- [ ] **Step 3: Add the canonical bound fixture and validated loader.**
 
-  Create `scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json` with only the exact pre-change service/storefront operations, response envelopes, lineage schemas, and references needed for comparison. Reject an absent/malformed schema version, wrong exception ID, missing or extra operation, wrong operation ID, missing or extra target schema, any pre-existing `import_kind`, or any request/parameter/cursor/job/row `import_kind`.
+  Create `scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json` by projecting the exact approved Plan 27 head, not from an author-written reduced document. Retain the exact five service and three storefront operations, all relevant operation metadata, statuses, parameters, request schemas, response envelopes, and the complete reachable schema-reference closure. Record and verify the reviewed-head binding and deterministic projection digest. Reject an absent/malformed schema version, wrong exception ID, wrong reviewed head, digest mismatch, dangling or omitted reachable reference, missing or extra operation, wrong operation ID, missing or extra target schema, any pre-existing `import_kind`, or any request/parameter/cursor/job/row `import_kind`.
 
-  Do not copy or refresh a frozen compatibility baseline. Do not add a SHA constant for the synthetic fixture; validate its semantic inventory directly.
+  Do not copy or refresh a frozen compatibility baseline. The projection digest is evidence binding for this versioned test fixture, not a replacement compatibility-baseline constant.
 
 ## Task 3: Implement The Named Classification
 
 - [ ] **Step 1: Add hostile failing tests before classifier code.**
 
-  Starting from a deep clone of the synthetic fixture, create the intended post-change service/storefront documents and assert:
+  Starting from a deep clone of the bound canonical projection, create the intended post-change service/storefront candidate documents and run the ordinary comparator from fixture to candidate. Assert:
 
   ```js
   assert.equal(result.change_class, "additive");
@@ -131,17 +128,19 @@ No other file is owned. In particular, do not modify `services/core`, current Op
   }
   ```
 
-  Add one mutation per hostile class: one of eight entries absent; service/storefront mismatch; extra target; field optional; non-string field; enum missing, reordered with a different set, open, missing enum mode, or containing a third value; request body field; path/query/header parameter; cursor field; job/River schema field; any row-object field; different operation ID; generic exception ID; emergency evidence/environment present; unrelated required response addition; malformed/missing synthetic fixture. Every mutation must remain `breaking` or fail the gate, and must not emit the named evidence ID.
+  Prove the entire allowed diff is exactly the eight `import_kind` additions. Add one mutation per hostile class: one of eight entries absent; service/storefront mismatch; extra target; field optional; non-string field; enum missing, reordered with a different set, open, missing enum mode, or containing a third value; request body field; path/query/header parameter; cursor field; job/River schema field; any row-object field; any removal or type/format/requiredness change to an existing property; any response-status change; route, method, operation ID, security, summary, description, tag, deprecation, or other operation-metadata drift; request-body or parameter drift; any reachable-schema drift; generic exception ID; emergency evidence/environment present; unrelated required response addition; malformed/missing synthetic fixture; reviewed-head mismatch; projection-digest mismatch; or incomplete reference closure. Every mutation must remain `breaking` or fail the gate, and must not emit the named evidence ID.
 
 - [ ] **Step 2: Add an exact-set exception helper.**
 
-  Implement one helper keyed by the literal exception ID. It receives the pre-change fixture plus service/storefront current documents, proves equality to the eight-entry inventory, proves every field is required `string` with the exact closed enum, proves all forbidden placements absent, and returns either the named evidence or a structured blocking finding. Do not add a generic exception registry, wildcard, schema suffix match, environment switch, evidence file, or call to `emergencyExceptionAllowed`.
+  Implement one helper keyed by the literal exception ID. It verifies fixture head/digest/reference closure, runs the ordinary comparator, proves the comparator's entire change set is exactly the eight-entry inventory, proves every field is required `string` with the exact closed enum, proves all forbidden placements absent, and returns either the named evidence or a structured blocking finding. Do not add an author-controlled minimal projection, generic exception registry, wildcard, schema suffix match, environment switch, evidence file, or call to `emergencyExceptionAllowed`.
 
 - [ ] **Step 3: Integrate with V2-050/V2-033 compatibility output.**
 
-  Keep the ordinary schema comparator unchanged for all other changes. When and only when the helper proves the complete set, replace those eight required-response breaking records with additive records carrying the named evidence. Expose the sorted unique `required_response_exception_ids` array in the compatibility report and include the synthetic fixture plus old-client fixture/runner in report paths. Both `--spec V2-050` and `--spec V2-033` must produce the same named evidence for this addition.
+  Keep the ordinary schema comparator unchanged for all other changes. When and only when the helper proves the complete synthetic candidate set, replace those eight required-response breaking records with additive records carrying the named evidence. Expose the sorted unique `required_response_exception_ids` array in compatibility reports and include the synthetic projection, old-client JSON fixture, sealed-client module, and response adapter in report paths.
 
-  If the applicable set is incomplete or hostile, `DRIFT-API-COMPAT` fails even if an emergency evidence file or `Api-Change: breaking` trailer exists. This plan has no emergency path.
+  At the Plan 09 implementation head, the repository's current OpenAPI has none of the eight additions. Therefore both live `api:compat --spec V2-050` and `--spec V2-033` runs must pass with `required_response_exception_state: "not_applicable"` and `required_response_exception_ids: []`; emitting the named ID or `additive` from a live report is a failure. V2-033 Plan 28 owns the first live candidate containing all eight additions and Plan 29 owns review of the resulting `additive` plus exact named-ID reports.
+
+  If the synthetic applicable set is incomplete or hostile, `DRIFT-API-COMPAT` fails even if an emergency evidence file or `Api-Change: breaking` trailer exists. This plan has no emergency path.
 
 ## Task 4: Prove Frozen Old-Client Parsing
 
@@ -149,15 +148,15 @@ No other file is owned. In particular, do not modify `services/core`, current Op
 
   Extend `old-client-compatibility.v1.json` with category `v2_033_required_response_additions`. Add exactly three synthetic public response cases for `createImportParseRun`, `getImportParseRun`, and `listImportParseRunRows`. Each response includes a valid `import_kind`, preserves all fields the frozen client already knows, and contains no real row/raw value, PII, filename authority, object key, signed URL, or publish instruction.
 
-- [ ] **Step 2: Exercise the frozen generated-client runner.**
+- [ ] **Step 2: Exercise the sealed generated client through a test-only adapter.**
 
-  Add `v2_033_required_response_additions` to `OLD_GENERATED_CLIENT_SNAPSHOT.exercised_behaviors`. Extend `createOldGeneratedClientFixtureRunner()` and its fake response routing so the unchanged old-client request surface parses each of the three current responses and returns only known pre-change fields. Add three entries to `supported_old_clients[0].fixtures`.
+  Create `packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs`. It supplies only synthetic current response payloads and a fake transport while invoking/observing the public behavior exported by the sealed `api-client-ts-1.0.0.mjs`; it cannot replace the client's request builder, response parser, exports, or asserted behavior. Update `old-client-compatibility.v1.json` with exactly three evidence cases and adapter metadata, but do not edit the sealed module or its `OLD_GENERATED_CLIENT_SNAPSHOT`.
 
   The aggregate test name must contain `old-client fixture parses all V2-033` and must prove the fixture set equals the exact three public operation IDs. It must fail when a case is missing, `import_kind` is absent/invalid, the runner reads `import_kind` as required old-client knowledge, or any old-client request sends `import_kind`.
 
 - [ ] **Step 3: Keep old-client identity honest.**
 
-  Do not regenerate or relabel the frozen client as a new version. Do not change its package name, package version, API major, required public exports, or `generated_core_sha256`; only the fixture runner and declared exercised behavior change.
+  Verify `api-client-ts-1.0.0.mjs` stays byte-identical at SHA-256 `7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a`. Do not regenerate, rewrite, or relabel it; its package name, package version, API major, required public exports, and `generated_core_sha256` remain exact, including generated hash `sha256:81a2df961a24fe624a9a6561019fea8212cdb2657bd2c62b6e5692eb47c61b2b`. Its request semantics, parser semantics, and declared exercised behaviors also remain exact. Tests must prove the adapter cannot intercept/replace the request builder or parser, cannot make a request contain `import_kind`, cannot make the old client require/read `import_kind`, and only controls the fake transport response bytes.
 
 ## Task 5: Verification And Commit
 
@@ -173,10 +172,11 @@ No other file is owned. In particular, do not modify `services/core`, current Op
   corepack pnpm api:check-drift --report json --spec V2-050
   corepack pnpm repo:spec
   corepack pnpm repo:docs
+  sha256sum packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs
   sha256sum packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json packages/api-contracts/openapi/core-service.v1.compat-baseline.json packages/api-contracts/openapi/core.v1.compat-baseline.json
   ```
 
-  Expected: every command exits `0`; both compatibility reports classify the exact exception as additive and emit only `v2_033_import_kind_required_response_addition_v1`; old-client execution covers all three public V2-033 responses; drift passes; the three baseline hashes equal their pre-Plan-09 values.
+  Expected: every command exits `0`; synthetic candidate tests classify only the exact eight-member set as `additive` and emit only `v2_033_import_kind_required_response_addition_v1`; both live compatibility reports pass with `required_response_exception_state: "not_applicable"` and `required_response_exception_ids: []` because current OpenAPI has no `import_kind`; old-client execution through the adapter covers all three public V2-033 responses while the sealed module hash equals the fixed value; drift passes; the three baseline hashes equal their pre-Plan-09 values.
 
 - [ ] **Step 2: Run local non-build verification.**
 
@@ -196,8 +196,8 @@ No other file is owned. In particular, do not modify `services/core`, current Op
 
 - [ ] The active V2-050 spec owns the precise exception and preserves the default breaking rule.
 - [ ] The exact five service and three storefront response members are required closed two-value strings and are accepted only atomically.
-- [ ] The classifier emits `additive` plus the exact named evidence ID for both V2-050 and V2-033.
-- [ ] Hostile negative tests prove request, parameter, cursor, job, row, generic, partial, over-broad, and emergency paths cannot use the exception.
-- [ ] An executable frozen old generated client parses all three affected storefront responses without sending or depending on `import_kind`.
+- [ ] The bound canonical projection and ordinary comparator prove the exact eight-member synthetic candidate is `additive` with the exact named evidence ID; live Plan 09 reports are `not_applicable` with no ID.
+- [ ] Hostile negative tests prove existing-property, response-status, route/method/operation/security/metadata, request, parameter, reachable-schema, cursor, job, row, generic, partial, over-broad, and emergency drift cannot use the exception.
+- [ ] The byte-identical frozen old generated client parses all three affected storefront responses through a separate response adapter without sending or depending on `import_kind`.
 - [ ] All three frozen baselines and every frozen/SHA constant are unchanged.
 - [ ] No runtime, current OpenAPI, generated-client, route, database, emergency, or production-enable behavior is implemented.
