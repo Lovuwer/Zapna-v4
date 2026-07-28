@@ -43,13 +43,24 @@ Each named row below has matching `<name>.log`, `<name>.time`, and
 | `corepack pnpm api:compat --report json --spec V2-050` | repository root | 0 | 1.99 s | Shared-contract regression passed; `api-compat-v2050.*`. |
 | `corepack pnpm storefront-api:usage --report json --spec V2-050` | repository root | 0 | 0.68 s | Generated Storefront client usage passed; `storefront-usage.*`. |
 
-The pinned security command previously passed 35 checks with no
-failures/warnings. Its retained log is
-`/var/tmp/v2-029-security-repair-final.log`, SHA-256
-`934942b4c9658bfd091f989ece2ffaa0322e7a45bf1a5c73b345c9c1eabd4eb9`.
-A timed refresh is being recorded separately because a worker restart removed
-the ephemeral scanner binaries; the first 2.39-second refresh attempt failed
-only with scanner `ENOENT` and is not represented as a passing gate.
+The fresh pinned-scanner command
+`corepack pnpm repo:security -- --spec V2-029 --report json` ran from the
+repository root with
+`PATH=/home/jtkongogle25_gmail_com/.cache/zapna-security-tools/bin:$PATH` and
+`UV_CACHE_DIR=/home/jtkongogle25_gmail_com/.cache/zapna-security-tools/uv-cache`.
+It exited `0` in `161.49 s`: 41 passed, 0 failed, 0 warnings. Evidence is
+`/var/tmp/v2-029-plan16-security-timed`; `security.log` has SHA-256
+`7449c721fb5213ee557e40a736fbdd2e616b05cb0ae22167c502c67cdae73d03`,
+`time.txt` has SHA-256
+`05630d976deed17ae4652e1ca054127364d35925f50c6c8a46307e40564b5ee6`,
+and `exit.txt` has SHA-256
+`9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa`.
+The evidence directory also records exact command/CWD/environment, tool
+versions, official archive checksum verification, binary hashes, source and
+scanner-artifact hashes, and evidence-file hashes. The scanners are Gitleaks
+8.27.2, OSV Scanner 2.3.0, Syft 1.42.3, Grype 0.109.1, Gosec 2.27.1,
+Actionlint 1.7.12, uv/uvx 0.11.7, and Zizmor 1.25.2. No cache was pruned and no
+repository file was changed by restoration.
 
 Additional repair and Plan 08 preflight evidence retained:
 
