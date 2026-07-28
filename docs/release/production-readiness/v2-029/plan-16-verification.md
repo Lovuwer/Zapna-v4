@@ -7,7 +7,8 @@
 - Implementation range: `f3c26b8` through reviewed source head `6e4d26e`.
 - Focused Plan 08 test repair: `6c27e72`.
 - Status record: `100a7cb`.
-- Final review-repair candidate: `c0ecbef` plus the documented
+- Final review-repair head:
+  `86fcc8c7566656b38a8d3f8f0e22587b52f55972`, including the documented
   `internal/testsupport/integrationdb/postgres_test.go` ownership expansion.
 - The implementation reuses V2-004/V2-026/V2-050 and the existing V2-029
   upload/storage authorities. It adds no V2-048 dependency, parser behavior,
@@ -151,11 +152,20 @@ Additional repair and Plan 08 preflight evidence retained:
   fallback forensic reviewer then correctly blocked `0dbe6bb` because the
   initial canonical records omitted exact commands, durations, fixture
   identity, artifact hashes, and valid verdict syntax.
-- This detailed record plus the bounded fixture-head repair is the P1/P2
-  repair. Fresh Terra and `codex-auto-review` reviews must bind the immutable
-  repair commit before landing; their exact identities, reviewed SHA,
-  findings, repairs, and verdicts are appended in the provenance-only status
-  commit after those reviews complete.
+- Mendel (`/root/v2029_final_auto_review`, `codex-auto-review`, xhigh) reviewed
+  exact SHA `86fcc8c7566656b38a8d3f8f0e22587b52f55972`. It found no P0-P3
+  slice-owned defect, confirmed the earlier evidence/status/privacy findings
+  closed, and returned `APPROVE_SLICE_SCOPE` /
+  `BLOCK_NOT_PRODUCTION_READY`.
+- Rawls (`/root/v2029_final_terra_review`, `gpt-5.6-terra`, xhigh) reviewed the
+  same exact SHA. It found no P0-P3 slice-owned defect, confirmed the prior P1
+  final-head authority gap closed, accepted the V2-004/V2-026/V2-050 and
+  V2-033 boundaries, and returned `APPROVE_SLICE_SCOPE` /
+  `BLOCK_NOT_PRODUCTION_READY`.
+- Terra classified Plan 08's absent deployment/restore session as
+  `external_evidence` and the stock-only V2-033 parser plus Plan 09 frozen
+  decision as `future_full_spec_gate`. Neither blocks landing this bounded
+  source slice.
 
 ## External Live-Evidence Blocker
 
@@ -172,6 +182,6 @@ Plan 09 consequently cannot freeze canonical `S0` or run its protected trusted
 review workflow. These external readiness blockers do not invalidate or block
 landing the bounded review-clean source slice.
 
-`slice_scope_verdict: BLOCK_SLICE_SCOPE`
+`slice_scope_verdict: APPROVE_SLICE_SCOPE`
 
 `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`
