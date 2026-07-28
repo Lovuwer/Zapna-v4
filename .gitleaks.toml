@@ -34,3 +34,15 @@ paths = [
 regexes = [
   '''publishIdempotencyKey\s*=\s*"publish-route-idempotency-key-001"''',
 ]
+
+[[allowlists]]
+description = "Historical V2-071 test-only idempotency fixtures."
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^services/core/internal/fulfilmentwindows/http_test\.go$''',
+]
+regexes = [
+  '''Idempotency-Key",\s*"(?:valid-idempotency-key-1234|private-raw-idempotency-key-1234)"''',
+  '''rawKey\s*=\s*"(?:bad|private-raw-idempotency-key-1234)"''',
+]

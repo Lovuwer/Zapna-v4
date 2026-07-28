@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/pressly/goose/v3"
 	integrationdb "github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
@@ -336,18 +335,13 @@ func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
 	adminConfig.Database = databaseName
 	adminDB := stdlib.OpenDB(*adminConfig)
 	t.Cleanup(func() { _ = adminDB.Close() })
-	const migrationHead int64 = 202607260029
-
-	if err := integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, migrationHead); err != nil {
-		t.Fatalf("empty-compatible fresh-produce down: %v", err)
-	}
-	if err := goose.UpTo(adminDB, migrationDir, migrationHead); err != nil {
-		t.Fatalf("restore fresh-produce migration: %v", err)
+	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, nil, 202607260029); err != nil {
+		t.Fatalf("empty-compatible fresh-produce down/up: %v", err)
 	}
 
 	scope := insertV2029UploadTestScope(t, ctx, pool)
 	queueV2029Upload(t, ctx, pool, scope, v2029TestUUID(t), "fresh_produce_sheet", time.Now().UTC().Truncate(time.Microsecond))
-	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, migrationHead)
+	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607260029)
 	var postgresErr *pgconn.PgError
 	if !errors.As(err, &postgresErr) || postgresErr.Code != "23514" ||
 		!strings.Contains(postgresErr.Message, "fresh_produce_sheet rows exist") {

@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -31,6 +32,29 @@ func TestDualListenerInventoriesSeparatePublicAndPrivateRoutes(t *testing.T) {
 	compatibility := http.MethodGet + " /v1/internal/uploads/variant-authorize/{variant_ref}"
 	if !internal[compatibility] || public[compatibility] {
 		t.Fatalf("deprecated authorize-only compatibility route inventory mismatch: public=%v internal=%v", public[compatibility], internal[compatibility])
+	}
+}
+
+func TestFreshProduceCreateDispatchesOnlyOnPublicListener(t *testing.T) {
+	public := registeredRouteKeys(t, NewWithOptions(testBuildInfo(), Options{Environment: api.EnvironmentLocal, Listener: api.ListenerPublic}))
+	internal := registeredRouteKeys(t, NewWithOptions(testBuildInfo(), Options{Environment: api.EnvironmentLocal, Listener: api.ListenerInternal}))
+	freshCreate := http.MethodPost + " /v1/uploads/fresh-produce-sheets"
+	if !public[freshCreate] || internal[freshCreate] {
+		t.Fatalf("fresh create listener mismatch: public=%t internal=%t", public[freshCreate], internal[freshCreate])
+	}
+	readyForParse := http.MethodGet + " /v1/internal/uploads/{upload_id}/ready-for-parse"
+	if public[readyForParse] || !internal[readyForParse] {
+		t.Fatalf("ready-for-parse listener mismatch: public=%t internal=%t", public[readyForParse], internal[readyForParse])
+	}
+	for key := range public {
+		if key != freshCreate && strings.Contains(key, "fresh-produce") {
+			t.Fatalf("unexpected additional public fresh-produce route %s", key)
+		}
+	}
+	for key := range internal {
+		if strings.Contains(key, "fresh-produce") {
+			t.Fatalf("unexpected internal fresh-produce route %s", key)
+		}
 	}
 }
 

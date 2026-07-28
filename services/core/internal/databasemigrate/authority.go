@@ -158,7 +158,8 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if legacy.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
 		return prior, nil, false, fmt.Errorf("accepted function inventory drifted: got %s", legacy.FunctionInventorySHA256)
 	}
-	if err := validateCutoverOwners(legacy.Owners, config.ApplicationRole); err != nil {
+	ownershipPhase, err := validateCutoverOwners(legacy.Owners, config.ApplicationRole)
+	if err != nil {
 		return prior, nil, false, err
 	}
 	for _, schema := range legacy.Schemas {
@@ -175,22 +176,31 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil || validateStockPolicy(stockPolicy) != nil {
 		return prior, nil, false, errors.New("stock snapshot policy contract failed")
 	}
-	if legacy.Owners["database"] == config.ApplicationRole {
+	if ownershipPhase == cutoverOwnershipLegacy {
 		if err := validateLegacyCutoverACL(ctx, transaction); err != nil {
 			return prior, nil, false, err
 		}
 		if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
 			return prior, nil, false, err
 		}
-	} else if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
-		return prior, nil, false, err
+	} else {
+		if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
+			return prior, nil, false, err
+		}
+		registryOwner := ownerRole
+		if ownershipPhase == cutoverOwnershipRegistryAdoption {
+			registryOwner = config.ApplicationRole
+		}
+		if err := validateRegistryAuthority(ctx, transaction, registryOwner); err != nil {
+			return prior, nil, false, err
+		}
 	}
 	for _, function := range legacy.SecurityDefiners {
 		if function.OwnerBypassRLS {
 			return prior, nil, false, errors.New("security definer has bypass owner")
 		}
 	}
-	if err := validateLegacyPrivilegeState(ctx, transaction, config.ApplicationRole, legacy.Owners["database"] == ownerRole); err != nil {
+	if err := validateLegacyPrivilegeState(ctx, transaction, config.ApplicationRole, ownershipPhase != cutoverOwnershipLegacy); err != nil {
 		return prior, nil, false, err
 	}
 	if err := validateMigratorHasNoPermanentRelationAuthority(ctx, transaction); err != nil {
@@ -203,6 +213,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
 	if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if err := validateRegistryAuthority(ctx, transaction, ownerRole); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	uploadSecuritySHA256, err := loadManagedUploadSecuritySHA256(ctx, transaction)
@@ -305,6 +318,8 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		{"table:stock_snapshot", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.stock_snapshot'::pg_catalog.regclass`},
 		{"table:upload_object", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_object'::pg_catalog.regclass`},
 		{"table:upload_guard_policy", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_guard_policy'::pg_catalog.regclass`},
+		{"table:api_namespace_registry", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_namespace_registry'::pg_catalog.regclass`},
+		{"table:api_route_version", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_route_version'::pg_catalog.regclass`},
 	} {
 		var owner string
 		if err := transaction.QueryRowContext(ctx, object.query).Scan(&owner); err != nil {
@@ -343,19 +358,40 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 	return result, nil
 }
 
-func validateCutoverOwners(owners map[string]string, applicationRole string) error {
-	wantLegacy, wantCutover := true, true
-	for _, key := range []string{
+type cutoverOwnershipPhase uint8
+
+const (
+	cutoverOwnershipLegacy cutoverOwnershipPhase = iota
+	cutoverOwnershipRegistryAdoption
+	cutoverOwnershipComplete
+)
+
+func validateCutoverOwners(owners map[string]string, applicationRole string) (cutoverOwnershipPhase, error) {
+	wantLegacy, wantCutover, wantRegistryAdoption := true, true, true
+	coreKeys := []string{
 		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
 		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
-	} {
+	}
+	for _, key := range coreKeys {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
+		wantRegistryAdoption = wantRegistryAdoption && owners[key] == ownerRole
 	}
-	if !wantLegacy && !wantCutover {
-		return errors.New("cutover object owners must be uniformly legacy or cut over")
+	for _, key := range []string{"table:api_namespace_registry", "table:api_route_version"} {
+		wantLegacy = wantLegacy && owners[key] == applicationRole
+		wantCutover = wantCutover && owners[key] == ownerRole
+		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
 	}
-	return nil
+	switch {
+	case wantLegacy:
+		return cutoverOwnershipLegacy, nil
+	case wantRegistryAdoption:
+		return cutoverOwnershipRegistryAdoption, nil
+	case wantCutover:
+		return cutoverOwnershipComplete, nil
+	default:
+		return 0, errors.New("cutover object owners must be uniformly legacy, cut over, or in the exact registry-adoption phase")
+	}
 }
 
 func validateLegacyCutoverACL(ctx context.Context, database catalogQuerier) error {
@@ -383,9 +419,18 @@ func validateLegacyCutoverACL(ctx context.Context, database catalogQuerier) erro
 	if err != nil {
 		return err
 	}
+	namespaceRegistryACL, err := loadRelationACL(ctx, database, "api_namespace_registry")
+	if err != nil {
+		return err
+	}
+	routeVersionACL, err := loadRelationACL(ctx, database, "api_route_version")
+	if err != nil {
+		return err
+	}
 	if !sameACL(databaseACL, []aclState{{Grantee: "PUBLIC", Privilege: "CONNECT"}, {Grantee: "PUBLIC", Privilege: "TEMPORARY"}}) ||
 		!sameACL(schemaACL, []aclState{{Grantee: "PUBLIC", Privilege: "USAGE"}}) ||
-		len(stockACL) != 0 || len(gooseACL) != 0 || len(uploadObjectACL) != 0 || len(uploadGuardACL) != 0 {
+		len(stockACL) != 0 || len(gooseACL) != 0 || len(uploadObjectACL) != 0 || len(uploadGuardACL) != 0 ||
+		len(namespaceRegistryACL) != 0 || len(routeVersionACL) != 0 {
 		return errors.New("legacy cutover ACL drifted")
 	}
 	for _, relation := range []string{"store", "outlet", "listing"} {
@@ -429,6 +474,45 @@ func validateManagedUploadAuthority(ctx context.Context, database catalogQuerier
 	}
 	_, err := loadManagedUploadSecuritySHA256(ctx, database)
 	return err
+}
+
+func validateRegistryAuthority(ctx context.Context, database catalogQuerier, wantOwner string) error {
+	wantACL := map[string][]aclState{
+		"api_namespace_registry": nil,
+		"api_route_version":      nil,
+	}
+	if wantOwner == ownerRole {
+		wantACL["api_namespace_registry"] = []aclState{
+			{Grantee: runtimeRole, Privilege: "INSERT"},
+			{Grantee: runtimeRole, Privilege: "SELECT"},
+		}
+		wantACL["api_route_version"] = []aclState{
+			{Grantee: runtimeRole, Privilege: "INSERT"},
+			{Grantee: runtimeRole, Privilege: "SELECT"},
+			{Grantee: runtimeRole, Privilege: "UPDATE"},
+		}
+	}
+	for _, relation := range []string{"api_namespace_registry", "api_route_version"} {
+		var owner string
+		if err := database.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(class.relowner)
+			FROM pg_catalog.pg_class AS class
+			WHERE class.oid = ('public.' || $1)::pg_catalog.regclass
+		`, relation).Scan(&owner); err != nil {
+			return fmt.Errorf("inspect registry owner for %s: %w", relation, err)
+		}
+		if owner != wantOwner {
+			return fmt.Errorf("registry owner drifted for %s", relation)
+		}
+		acl, err := loadRelationACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if !sameACL(acl, wantACL[relation]) {
+			return fmt.Errorf("registry ACL drifted for %s", relation)
+		}
+	}
+	return nil
 }
 
 func loadManagedUploadSecuritySHA256(ctx context.Context, database catalogQuerier) (string, error) {
@@ -545,7 +629,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 			AND (
 				(class.relowner = owner_role.oid AND NOT (
 					namespace.nspname = 'public' AND class.relname IN (
-						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
+						'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
 					)
 				))
 				OR EXISTS (
@@ -556,7 +641,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 					WHERE acl.grantee = owner_role.oid
 						AND NOT (
 							(namespace.nspname = 'public' AND class.relname IN (
-								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy'
+								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
+								'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 						)
@@ -596,11 +682,11 @@ func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, 
 	for rows.Next() {
 		var role roleState
 		if err := rows.Scan(&role.Name, &role.CanLogin, &role.Superuser, &role.BypassRLS, &role.CreateDB, &role.CreateRole, &role.Replication, &role.Inherit); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		if err := validateRole(role, wantRoles[role.Name]); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return fmt.Errorf("legacy role %s drifted: %w", role.Name, err)
 		}
 		seenRoles[role.Name] = true
@@ -655,12 +741,12 @@ func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, 
 	for rows.Next() {
 		var membership membershipState
 		if err := rows.Scan(&membership.Role, &membership.Member, &membership.Admin, &membership.Inherit, &membership.Set); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		want, ok := allowed[[2]string{membership.Role, membership.Member}]
 		if !ok || membership != want {
-			rows.Close()
+			_ = rows.Close()
 			return errors.New("legacy membership drifted")
 		}
 		seen[[2]string{membership.Role, membership.Member}] = true
@@ -751,7 +837,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND namespace.nspname !~ '^pg_temp_'
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
-				'store', 'outlet', 'listing'
+				'api_namespace_registry', 'api_route_version', 'store', 'outlet', 'listing'
 			))
 		ORDER BY 1
 	`)
@@ -881,6 +967,8 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.stock_snapshot OWNER TO " + ownerRole,
 			"ALTER TABLE public.upload_object OWNER TO " + ownerRole,
 			"ALTER TABLE public.upload_guard_policy OWNER TO " + ownerRole,
+			"ALTER TABLE public.api_namespace_registry OWNER TO " + ownerRole,
+			"ALTER TABLE public.api_route_version OWNER TO " + ownerRole,
 			"GRANT REFERENCES ON public.store, public.outlet, public.listing TO " + ownerRole,
 		}},
 		{"database_acl", []string{
@@ -906,6 +994,10 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_object TO " + runtimeRole,
 			"REVOKE ALL ON TABLE public.upload_guard_policy FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
 			"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.upload_guard_policy TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.api_namespace_registry FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT ON TABLE public.api_namespace_registry TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.api_route_version FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT, UPDATE ON TABLE public.api_route_version TO " + runtimeRole,
 		}},
 	}
 	for _, class := range classes {
@@ -2255,7 +2347,7 @@ func writeEvidence(path string, evidence evidenceRecord) error {
 			return err
 		}
 	}
-	if existingData, err := os.ReadFile(path); err == nil {
+	if existingData, err := os.ReadFile(path); err == nil { // #nosec G304 -- prepareEvidenceTarget validated the canonical private evidence path and fixed artifact name.
 		var existing evidenceRecord
 		var exact map[string]json.RawMessage
 		if json.Unmarshal(existingData, &existing) != nil || json.Unmarshal(existingData, &exact) != nil || !isExactEvidenceSchema(exact) ||
@@ -2341,7 +2433,7 @@ func validateMigrationEvidencePrerequisite(path, candidateSHA, releaseID string)
 }
 
 func validateAuthorityArtifact(path, candidateSHA, releaseID string) error {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- callers derive the fixed authority artifact name from a validated private attempt directory.
 	if err != nil {
 		return err
 	}

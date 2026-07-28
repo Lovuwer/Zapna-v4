@@ -994,6 +994,16 @@ test("variant origin verification reuses one bounded ordered no-cache live-drill
     reportFile: "C:/evidence/variant-origin-report.json",
   });
   assert.deepEqual(plan.map((phase) => phase.phase_id), variantOriginPhaseIDs);
+  for (const command of [
+    plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").commands[0],
+    plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").cleanup[0],
+  ]) {
+    const sql = command.argv.at(-1);
+    assert.match(sql, /WITH guard_lock AS/);
+    assert.match(sql, /pg_advisory_xact_lock/);
+    assert.match(sql, /v2-029:upload-guard:/);
+    assert.match(sql, /UPDATE upload_guard_policy guard[\s\S]*FROM guard_lock/);
+  }
   const commands = plan.flatMap((phase) => [...phase.commands, ...phase.cleanup]);
   assert.ok(commands.length > variantOriginPhaseIDs.length);
   assert.ok(commands.every((command) => command.executable === "docker" && command.argv[0] === "compose"));
@@ -1010,7 +1020,7 @@ test("variant origin verification reuses one bounded ordered no-cache live-drill
   assert.match(candidatePoll.argv.join(" "), /candidate unavailable after bounded wait/);
   assert.deepEqual(plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").cleanup.map((command) => command.phase_id), ["variant_origin.revocation_restore"]);
   const revocationSQL = plan.find((phase) => phase.phase_id === "variant_origin.revocation_denied").commands[0].argv.at(-1);
-  assert.match(revocationSQL, /^WITH changed AS \(UPDATE /);
+  assert.match(revocationSQL, /^WITH guard_lock AS \(.+\), changed AS \(UPDATE /);
   assert.match(revocationSQL, /\) SELECT CASE count\(\*\) WHEN 1 THEN 'disabled'/);
   assert.doesNotMatch(revocationSQL, /RETURNING 'disabled'/);
   assert.deepEqual(plan.find((phase) => phase.phase_id === "variant_origin.state_denied").cleanup.map((command) => command.phase_id), ["variant_origin.state_restore"]);

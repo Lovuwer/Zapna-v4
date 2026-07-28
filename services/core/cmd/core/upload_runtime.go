@@ -172,7 +172,16 @@ func buildProductionUploadRuntime(config runtimeConfig, sessionService authstepu
 		worker:               worker,
 		parseRunCursorSecret: []byte(config.CatalogReadCursorSecret),
 	}
-	runtime.securityResolver = productionUploadRouteSecurityResolver(sessionService, access, supportResolver)
+	runtime.securityResolver = productionUploadRouteSecurityResolver(
+		sessionService,
+		access,
+		supportResolver,
+		uploads.Scope{
+			TenantID: config.UploadReadyForParseTenantID,
+			StoreID:  config.UploadReadyForParseStoreID,
+			OutletID: config.UploadReadyForParseOutletID,
+		},
+	)
 	runtime.readyForParseSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, false)
 	runtime.readyImageSecurityResolver = productionUploadReadinessRouteSecurityResolver(config, true)
 	if uploadVariantOriginConfigurationRequested(config) {
@@ -714,10 +723,14 @@ func productionUploadRouteSecurityResolver(
 	sessionService authstepup.SessionAPI,
 	access uploadMetadataReader,
 	supportResolver authz.ExactUploadSupportAuthorityResolver,
+	assignedCreateScope uploads.Scope,
 ) httpserver.RouteSecurityResolver {
 	authenticator, ok := sessionService.(routeAuthContextService)
 	if !ok || authenticator == nil || access == nil || supportResolver == nil {
 		return nil
+	}
+	if !assignedCreateScope.CanonicalUUIDs() {
+		assignedCreateScope = uploads.Scope{}
 	}
 	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
 		requestID := catalogReadRequestID(r)
@@ -751,7 +764,7 @@ func productionUploadRouteSecurityResolver(
 		if actor.Type == "platform_member" && record.OperationID == "getUploadMetadata" {
 			return resolveSupportUploadSecurity(r, record, requestID, uploadID, caseID, actor, access, supportResolver)
 		}
-		return resolveTenantUploadSecurity(r, record, requestID, uploadID, caseID, actor, access)
+		return resolveTenantUploadSecurity(r, record, requestID, uploadID, caseID, actor, access, assignedCreateScope)
 	}
 }
 
@@ -767,26 +780,32 @@ func resolveTenantUploadSecurity(
 	caseID string,
 	actor authz.Actor,
 	access uploadMetadataReader,
+	assignedCreateScope uploads.Scope,
 ) (httpserver.RouteSecurityContext, error) {
-	scope := uploads.Scope{
+	requestScope := uploads.Scope{
 		TenantID: actor.TenantID,
 		StoreID:  strings.TrimSpace(r.Header.Get("X-Zapna-Store-ID")),
 		OutletID: strings.TrimSpace(r.Header.Get("X-Zapna-Outlet-ID")),
 	}
 	object := authz.Object{
-		ID: uploadID, Type: "upload", TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		ID: uploadID, Type: "upload", TenantID: requestScope.TenantID, StoreID: requestScope.StoreID, OutletID: requestScope.OutletID,
 		SupportCaseID: caseID,
 	}
-	if actor.Type != "tenant_member" || !scope.Complete() || caseID != "" {
+	if actor.Type != "tenant_member" || !requestScope.Complete() || caseID != "" {
 		return uploadSecurityContext(actor, object), nil
 	}
-	if record.OperationID == "createStockSheetUpload" || record.OperationID == "createProductImageUpload" {
+	if record.OperationID == "createStockSheetUpload" ||
+		record.OperationID == "createFreshProduceSheetUpload" ||
+		record.OperationID == "createProductImageUpload" {
+		object.TenantID = assignedCreateScope.TenantID
+		object.StoreID = assignedCreateScope.StoreID
+		object.OutletID = assignedCreateScope.OutletID
 		object.ID = record.OperationID
-		object.Exists = true
+		object.Exists = requestScope.Matches(assignedCreateScope)
 		return uploadSecurityContext(actor, object), nil
 	}
 	projection, err := access.AuthorizationProjection(r.Context(), uploads.UploadRequestContext{
-		Scope: scope, ActorType: actor.Type, ActorID: actor.ID, RequestID: requestID,
+		Scope: requestScope, ActorType: actor.Type, ActorID: actor.ID, RequestID: requestID,
 	}, uploadID)
 	if err == nil {
 		object.Exists = true

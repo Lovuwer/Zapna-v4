@@ -1092,7 +1092,7 @@ func validUploadRecoveryPolicyFields(
 		return false
 	}
 	switch document.Fields["x-amz-meta-kind"] {
-	case string(uploads.KindStockSheet), string(uploads.KindProductImage):
+	case string(uploads.KindStockSheet), string(uploads.KindFreshProduceSheet), string(uploads.KindProductImage):
 	default:
 		return false
 	}

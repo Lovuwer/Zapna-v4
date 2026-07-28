@@ -13,11 +13,11 @@
 ## Source Authority And Blocking Prerequisite
 
 - V2-004 owns Postgres, RLS, migrations, and the migration runner. Existing FR-005 forbids `BYPASSRLS` in request/admin pools but does not explicitly authorize a deployment principal.
-- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`.
-- `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is the authority record. Its coordinator-authorized sole-owner deviation replaces the obsolete three-organizational-owner gate with one hash-specific `project_owner` decision by Joel. It preserves accepted history for both the original SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE` and the current amended hash above. The accepted authority-contract commit is `4ba7ab7c65322eaa1195d7ff984de044145df5ef`; no agent may restore or fabricate separate Commerce Platform, Security, or SRE identities.
+- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`.
+- `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is the authority record. Its coordinator-authorized sole-owner deviation replaces the obsolete three-organizational-owner gate with one hash-specific `project_owner` decision by Joel. It preserves accepted history for the original SHA-256 `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`, the intermediate `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`, and the current amended hash above. The current authority checkpoint is implemented through `84234f5e58b7ebd7fdd61445d214383e9b7c7da7`; no agent may restore or fabricate separate Commerce Platform, Security, or SRE identities.
 - A changed amendment hash requires plan synchronization and a fresh hash-specific project-owner decision. This plan does not create foundation authority by itself.
 - Current code has no migrator role, tenant registry, signed complete tenant manifest, or maintenance function. `core-migrate` uses the runtime URL and performs no role preflight.
-- The concrete V2-029 adapter creates the application login as database/object owner and `NOBYPASSRLS`. V2-024 `stock_snapshot` is FORCE RLS and has no explicit runtime ACL because ownership currently supplies access.
+- The original V2-029 adapter created the application login as database/object owner and `NOBYPASSRLS`. The accepted cutover now adopts the exact named V2-024, V2-029, and V2-050 relations below while leaving unrelated legacy objects untouched.
 - V2-068 proves the consumer gap: tenant-scoped fixture seed can commit, but a later Goose transaction without tenant context sees zero source rows.
 
 ## Exact Owned Files
@@ -109,16 +109,25 @@ not add, remove, or change a default-ACL row or entry.
 
 The bounded existing-database cutover, in one admin transaction behind advisory lock `202607140029` and with zero other application/migration sessions, is exact:
 
-- transfer current database, `public`, `goose_db_version`, and `stock_snapshot` ownership to `zapna_core_owner` without changing rows;
+- transfer current database, `public`, `goose_db_version`, its sequence,
+  `stock_snapshot`, `upload_object`, and `upload_guard_policy` ownership to
+  `zapna_core_owner` without changing rows;
+- accept the exact later registry-adoption phase where only
+  `api_namespace_registry` and `api_route_version` remain application-owned,
+  then transfer those two tables without changing rows; reject a partial or
+  otherwise mixed owner phase;
 - preserve every accepted-baseline function/procedure owner, body, configuration, security mode, and ACL; require each existing owner to be `NOBYPASSRLS`, reject an unknown/missing signature or bypass owner, and never transfer a legacy function to the migrator;
 - grant owner `REFERENCES` only on `store`, `outlet`, and `listing`, required by V2-068's foreign keys;
 - revoke every privilege on `stock_snapshot` from `PUBLIC` and `zapna_core_runtime`, then grant runtime exactly `SELECT,INSERT,UPDATE`; grant no `DELETE,TRUNCATE,REFERENCES,TRIGGER`;
 - grant runtime exactly `SELECT` on `goose_db_version` for readiness and no mutation privilege;
+- grant runtime exactly `SELECT,INSERT` on `api_namespace_registry` and exactly
+  `SELECT,INSERT,UPDATE` on `api_route_version`; require zero other non-owner
+  registry ACLs before and after adoption;
 - revoke database `CONNECT,TEMPORARY` from `PUBLIC`; grant migrator direct `CONNECT`; grant runtime group `CONNECT,TEMPORARY` so the application inherits them; revoke all schema privileges from `PUBLIC`, runtime, migrator, and the application login, then grant exactly `USAGE` on `public` to runtime and migrator. `PUBLIC` schema `USAGE` is deliberately not retained, nobody except the schema owner has `CREATE`, and every unexpected schema grantee fails cutover;
 - require the deployment authentication policy (`pg_hba.conf` role-plus-database rules or a managed-service equivalent) to allow `zapna_core_migrator` to authenticate to exactly the target database and reject it for `postgres`, every template-connectable database, and every sibling database even when that database still grants `PUBLIC CONNECT`. The deployment adapter must fail closed if it cannot attest this target-only rule; a platform without equivalent per-database authentication isolation must use a dedicated single-application cluster. Production unprivileged/sibling roles receive no target connection, while the dedicated test cluster grants its negative-test login direct target `CONNECT` only;
-- preserve all other legacy relation/function owners and ACLs. This focused cutover removes runtime ownership only from schema/Goose/stock; it does not break a legacy security-definer's relation privilege closure or silently redesign unrelated product privileges.
+- preserve all other legacy relation/function owners and ACLs. This focused cutover removes application ownership only from the exact named database/schema/Goose/stock/upload/registry objects; it does not break a legacy security-definer's relation privilege closure or silently redesign unrelated product privileges.
 
-The application login may therefore remain owner of unrelated pre-cutover relations/functions. That inherited foundation debt is not widened or called production-ready here; it is recorded for the V2-004 readiness owner. For this scope, the login loses database/schema/Goose/stock ownership and cannot alter any V2-068 object created after cutover. A broader legacy-object owner/ACL conversion requires each owning product plan's exact privilege matrix and is deliberately not guessed in this focused follow-up.
+The application login may therefore remain owner of unrelated pre-cutover relations/functions. That inherited foundation debt is not widened or called production-ready here; it is recorded for the V2-004 readiness owner. For this scope, the login loses ownership of the exact database/schema/Goose/stock/upload/registry inventory and cannot alter any owner-created post-cutover object. A broader legacy-object owner/ACL conversion requires each owning product plan's exact privilege matrix and is deliberately not guessed in this focused follow-up.
 
 Every migration after the cutover boundary must pass a static/live compatibility gate before it is admitted: it may create new owner-owned objects, but must include exact runtime/group ACLs for those objects and exact owner privileges for any legacy reference. V2-068 is the first bounded consumer proved here. V2-012, V2-071, and every other unmerged owner must add exact ACLs in their own plans before a deployable runtime candidate; those later gates are not Plan 08 acceptance dependencies. Missing ACLs block that consumer and cannot be replaced by blanket grants.
 

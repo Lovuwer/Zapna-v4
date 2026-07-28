@@ -13,7 +13,7 @@ const (
 	ProblemQuoteStale            = "fulfilment_window.quote_stale"
 	ProblemUnserviceable         = "fulfilment_window.unserviceable"
 	ProblemFull                  = "fulfilment_window.full"
-	ProblemCutoffPassed          = "fulfilment_window.cutoff_passed"
+	ProblemCutoffPassed          = "fulfilment_window.cutoff_passed" // #nosec G101 -- public problem code, not credential material.
 	ProblemVersionConflict       = "fulfilment_window.version_conflict"
 	ProblemClosed                = "fulfilment_window.closed"
 	ProblemOutsideBookingHorizon = "fulfilment_window.outside_booking_horizon"

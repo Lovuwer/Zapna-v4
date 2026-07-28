@@ -330,6 +330,52 @@ func (processor *UploadWorkerProcessor) processContent(ctx context.Context, tx c
 			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeFailed, false)
 			return failUploadProcessing(ctx, queries, record, leaseOwner, now, string(result.Reason))
 		}
+		guards := postgresUploadTransaction{queries: queries}.GuardSnapshot(ctx, record.Scope)
+		if processor.guardTelemetry != nil {
+			processor.guardTelemetry.RecordUploadGuardSnapshot(guards)
+		}
+		decision := EvaluatePolicy(PolicyInput{
+			Action: PolicyProcessingToReady,
+			Kind:   record.Kind,
+			Status: UploadStatus{
+				State: record.State, ScanState: record.ScanState, ProcessingState: record.ProcessingState,
+			},
+			Guards: guards, ScopeMatched: true, CapabilityAuthorized: true, AuditAvailable: true,
+		})
+		if !decision.Allowed {
+			if decision.ProblemCode != ProblemFeatureDisabled {
+				return ErrUploadStateConflict
+			}
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeBlocked, false)
+			return processor.deferSheetReadyForPolicy(ctx, queries, record, leaseOwner, decision.ReasonCode)
+		}
+		lockErr := queries.LockV2029UploadGuardScope(ctx, coredb.LockV2029UploadGuardScopeParams{
+			TenantID: record.Scope.TenantID,
+			StoreID:  record.Scope.StoreID,
+			OutletID: record.Scope.OutletID,
+		})
+		guards = postgresUploadTransaction{queries: queries}.GuardSnapshot(ctx, record.Scope)
+		if lockErr != nil {
+			guards = ResolveGuardSnapshot(nil, lockErr)
+		}
+		if processor.guardTelemetry != nil {
+			processor.guardTelemetry.RecordUploadGuardSnapshot(guards)
+		}
+		decision = EvaluatePolicy(PolicyInput{
+			Action: PolicyProcessingToReady,
+			Kind:   record.Kind,
+			Status: UploadStatus{
+				State: record.State, ScanState: record.ScanState, ProcessingState: record.ProcessingState,
+			},
+			Guards: guards, ScopeMatched: true, CapabilityAuthorized: true, AuditAvailable: true,
+		})
+		if !decision.Allowed {
+			if decision.ProblemCode != ProblemFeatureDisabled {
+				return ErrUploadStateConflict
+			}
+			processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeBlocked, false)
+			return processor.deferSheetReadyForPolicy(ctx, queries, record, leaseOwner, decision.ReasonCode)
+		}
 		processor.recordSignal(ctx, record.Kind, UploadWorkerStageSheet, UploadWorkerOutcomeReady, false)
 		return completeUploadProcessing(ctx, queries, record, leaseOwner, now)
 	case KindProductImage:
@@ -378,6 +424,23 @@ func (processor *UploadWorkerProcessor) requeueProcessing(ctx context.Context, q
 	fence := workerFence(record, leaseOwner)
 	_, err := queries.RequeueV2029ProcessingFailure(ctx, coredb.RequeueV2029ProcessingFailureParams{
 		NextAttemptAt: now.Add(processor.retryDelayForAttempt(record.AttemptCount)), FailureCode: canonicalFailureCode(code), UpdatedAt: now,
+		TenantID: fence.tenantID, StoreID: fence.storeID, OutletID: fence.outletID, UploadID: fence.uploadID,
+		ExpectedWorkVersion: fence.version, LeaseOwner: fence.owner,
+	})
+	return uploadStateError(err)
+}
+
+func (processor *UploadWorkerProcessor) deferSheetReadyForPolicy(
+	ctx context.Context,
+	queries coredb.V2029QueryModule,
+	record uploadRecord,
+	leaseOwner string,
+	code string,
+) error {
+	now := processor.now().UTC()
+	fence := workerFence(record, leaseOwner)
+	_, err := queries.RequeueV2029ProcessingFailure(ctx, coredb.RequeueV2029ProcessingFailureParams{
+		NextAttemptAt: now.Add(processor.policyRecheck), FailureCode: canonicalFailureCode(code), UpdatedAt: now,
 		TenantID: fence.tenantID, StoreID: fence.storeID, OutletID: fence.outletID, UploadID: fence.uploadID,
 		ExpectedWorkVersion: fence.version, LeaseOwner: fence.owner,
 	})

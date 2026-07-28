@@ -62,6 +62,51 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 	assertRuntimeStockContinuityAndAuthorityIsolation(t, harness)
 }
 
+func TestAuthorityCutoverAdoptsExactHistoricalRegistryAuthority(t *testing.T) {
+	t.Run("adopts_clean_transition", func(t *testing.T) {
+		harness := newAuthorityIntegrationHarness(t, false)
+		if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+			t.Fatalf("establish prior cut-over fixture: %v", err)
+		}
+		prepareHistoricalRegistryAuthority(t, harness)
+		if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+			t.Fatalf("adopt historical registry authority: %v", err)
+		}
+		database, err := sql.Open("pgx", harness.adminTargetURL())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+		if err := validateRegistryAuthority(context.Background(), database, ownerRole); err != nil {
+			t.Fatalf("managed registry authority contract: %v", err)
+		}
+	})
+
+	t.Run("rejects_hostile_non_runtime_grant", func(t *testing.T) {
+		harness := newAuthorityIntegrationHarness(t, false)
+		if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+			t.Fatalf("establish prior cut-over fixture: %v", err)
+		}
+		prepareHistoricalRegistryAuthority(t, harness)
+		staleRole := "zapna_stale_" + strings.TrimPrefix(harness.siblingDatabaseName, "zapna_sibling_")
+		execAuthorityAdmin(t, harness, `
+			CREATE ROLE `+quoteIdentifier(staleRole)+` NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT;
+			GRANT SELECT ON TABLE public.api_route_version TO `+quoteIdentifier(staleRole)+`;
+		`)
+		assertCutoverPreflightRejectsWithoutMutation(t, harness)
+	})
+}
+
+func prepareHistoricalRegistryAuthority(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	execAuthorityAdmin(t, harness, `
+		ALTER TABLE public.api_namespace_registry OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
+		ALTER TABLE public.api_route_version OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
+		REVOKE ALL ON TABLE public.api_namespace_registry FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+		REVOKE ALL ON TABLE public.api_route_version FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+	`)
+}
+
 func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 	harness := newAuthorityIntegrationHarness(t, false)
 	invokeV2033 := func() bool {
@@ -230,21 +275,21 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		{"unmanaged_owner_ownership", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				ALTER TABLE public.api_route_version OWNER TO zapna_core_owner;
+				ALTER TABLE public.api_contract_snapshot OWNER TO zapna_core_owner;
 			`)
 			return func() {}
 		}},
 		{"unmanaged_owner_grant", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner;
+				GRANT SELECT ON TABLE public.api_contract_snapshot TO zapna_core_owner;
 			`)
 			return func() {}
 		}},
 		{"unmanaged_owner_grant_option", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `
 				DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner') THEN CREATE ROLE zapna_core_owner NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT; END IF; END $$;
-				GRANT SELECT ON TABLE public.api_route_version TO zapna_core_owner WITH GRANT OPTION;
+				GRANT SELECT ON TABLE public.api_contract_snapshot TO zapna_core_owner WITH GRANT OPTION;
 			`)
 			return func() {}
 		}},

@@ -94,6 +94,83 @@ func TestV2029UploadWorkerLeaseAndUploadProcessConcurrent(t *testing.T) {
 	assertWorkerUploadState(t, ctx, pool, fixture, uploadID, StateReady, ProcessingComplete)
 }
 
+func TestV2029SheetReadyGuardLockSerializesEmergencyPauseUpdate(t *testing.T) {
+	ctx, pool := openUploadIntegrationPool(t)
+	fixture := seedUploadIntegrationScope(t, ctx, pool)
+	now := time.Now().UTC()
+	setGuard := func(enabled bool) error {
+		return coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: fixture.scope.TenantID,
+			RequestID: uuid.NewString(),
+			ActorID:  fixture.actorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := coredb.NewV2029Queries(tx).UpsertV2029UploadGuardPolicy(ctx, coredb.UpsertV2029UploadGuardPolicyParams{
+				TenantID: fixture.scope.TenantID, StoreID: fixture.scope.StoreID, OutletID: fixture.scope.OutletID,
+				GuardKey: string(GuardEmergencyPause), Enabled: enabled, UpdatedByActorID: fixture.actorID, UpdatedAt: now,
+			})
+			return err
+		})
+	}
+	if err := setGuard(false); err != nil {
+		t.Fatal(err)
+	}
+
+	pauseDone := make(chan error, 1)
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID,
+		RequestID: uuid.NewString(),
+		ActorID:  UploadWorkerActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.NewV2029Queries(tx)
+		if err := queries.LockV2029UploadGuardScope(ctx, coredb.LockV2029UploadGuardScopeParams{
+			TenantID: fixture.scope.TenantID,
+			StoreID:  fixture.scope.StoreID,
+			OutletID: fixture.scope.OutletID,
+		}); err != nil {
+			return err
+		}
+		if snapshot := (postgresUploadTransaction{queries: queries}).GuardSnapshot(ctx, fixture.scope); snapshot.EmergencyPaused() {
+			return errors.New("emergency pause was enabled before the completion lock")
+		}
+		go func() {
+			pauseDone <- setGuard(true)
+		}()
+		select {
+		case updateErr := <-pauseDone:
+			if updateErr != nil {
+				return updateErr
+			}
+			return errors.New("emergency pause update bypassed the sheet completion lock")
+		case <-time.After(150 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-pauseDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("emergency pause update did not resume after the completion lock released")
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID,
+		RequestID: uuid.NewString(),
+		ActorID:  fixture.actorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if snapshot := (postgresUploadTransaction{queries: coredb.NewV2029Queries(tx)}).GuardSnapshot(ctx, fixture.scope); !snapshot.EmergencyPaused() {
+			return errors.New("serialized emergency pause update was not persisted")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestV2029UploadWorkerReusesAndAuditsPartialVariantsAcrossRetry(t *testing.T) {
 	ctx, pool := openUploadIntegrationPool(t)
 	fixture := seedUploadIntegrationScope(t, ctx, pool)

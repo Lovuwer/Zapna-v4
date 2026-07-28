@@ -115,7 +115,7 @@ var importParserMetricResults = setOf(
 )
 var importParserRowResults = setOf("physical", "staged", "error")
 var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
-var uploadMetricKinds = setOf("stock_sheet", "product_image")
+var uploadMetricKinds = setOf("stock_sheet", "fresh_produce_sheet", "product_image")
 var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
 var uploadMetricStates = setOf(
 	"requested", "uploaded", "finalize_pending", "scan_queued", "scanning", "processing",

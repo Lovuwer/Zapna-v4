@@ -1,10 +1,10 @@
 spec_id: V2-004
 title: V2-004 Dedicated Schema And All-Tenant Data-Migration Authority Amendment
-contract_status: proposal_pending_explicit_owner_acceptance
+contract_status: accepted_by_project_owner_for_exact_hash
 production_enablement_status: BLOCKED_PENDING_ACCEPTANCE_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 base_spec: specs/V2-004-storefront-api-base-scaffold.md
 proposal_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
-updated_at: 2026-07-22
+updated_at: 2026-07-27
 
 # V2-004 Dedicated Migration Authority Amendment Proposal
 
@@ -50,7 +50,7 @@ observability, rollback, and one-supermarket Phase 1 rule remains unchanged.
 
 | Principal | Exact attributes | Membership and authority |
 | --- | --- | --- |
-| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. |
+| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, V2-029 upload tables, the V2-050 namespace and route registries, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. |
 | `zapna_core_migrator` | `LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Has only `zapna_core_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`. It is an authenticated one-shot deployment identity, never an object or function owner. |
 | `zapna_core_runtime` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Existing runtime ACL group. It is not a member of owner or migrator. |
 | Application login | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT` | Inherits only `zapna_core_runtime WITH ADMIN FALSE, INHERIT TRUE, SET FALSE`; it cannot assume runtime, owner, or migrator. |
@@ -150,6 +150,26 @@ This focused cutover does not claim a complete legacy-owner conversion. A later
 consumer that touches another legacy object must publish its exact ownership,
 reference, runtime ACL, and live compatibility contract. Blanket or default
 grants are forbidden.
+
+The reviewed V2-029 adoption extends that same focused cutover without creating
+a second authority. Cutover accepts exactly three ownership phases:
+
+1. the complete legacy phase, where every focused object is application-owned;
+2. the registry-adoption phase, where the database, `public`,
+   `goose_db_version`, its sequence, `stock_snapshot`, `upload_object`, and
+   `upload_guard_policy` are already `zapna_core_owner`-owned while exactly
+   `api_namespace_registry` and `api_route_version` remain application-owned;
+3. the complete phase, where every named object is `zapna_core_owner`-owned.
+
+Every other mixed or unknown owner state fails before mutation. The adoption
+phase requires both registries to have zero non-owner ACLs. Cutover transfers
+only those two registries, grants runtime exactly `SELECT,INSERT` on
+`api_namespace_registry` and exactly `SELECT,INSERT,UPDATE` on
+`api_route_version`, and revokes all registry authority from `PUBLIC`, the
+application login, and the permanent migrator. Complete-phase preflight and
+postflight require those exact owners and ACLs, including zero grant options or
+unknown-role grants. Existing registry rows, constraints, triggers, functions,
+and route lifecycle history remain unchanged.
 
 Fresh databases apply the accepted pre-cutover baseline through
 `202607190050` with the existing non-bypass application owner before runtime
@@ -273,6 +293,12 @@ product package.
   allowlist may contain only version-bounded fixture tests with exact file,
   selector, maximum version, and reason; no allowlisted caller may reach a
   migration that requires the dedicated authority.
+- A disposable dedicated-database fixture may exercise one immutable
+  post-cutover migration's expand-only down/up compatibility only through the
+  V2-004 `integrationdb` seam. That seam proves the exact starting head, runs
+  only one down or one down/up step, verifies the restored head, and keeps raw
+  Goose entrypoints out of product packages. It never operates on a shared,
+  staging, production, or caller-supplied database.
 - Foundation acceptance uses a synthetic two-tenant forced-RLS source and
   target to prove the owner-to-migrator-to-owner sequence, source-write fence,
   parity, temporary grant cleanup, rollback/retry, advisory-lock serialization,

@@ -26,7 +26,11 @@ func TestUploadProcessRecordsQueueAgeAndLeaseReclaimMetrics(t *testing.T) {
 	candidate.LeaseExpiresAt = now.Add(-time.Minute)
 	store := &recordingUploadWorkStore{
 		candidates: []uploads.WorkCandidate{candidate},
-		queueAges:  map[uploads.UploadKind]time.Duration{uploads.KindStockSheet: 5 * time.Minute, uploads.KindProductImage: 0},
+		queueAges: map[uploads.UploadKind]time.Duration{
+			uploads.KindStockSheet:        5 * time.Minute,
+			uploads.KindFreshProduceSheet: 2 * time.Minute,
+			uploads.KindProductImage:      0,
+		},
 	}
 	scheduler, err := NewUploadProcessScheduler(UploadProcessSchedulerConfig{
 		Store: store, Processor: &recordingUploadProcessUnit{}, Runner: directUploadTenantRunner{}, Telemetry: telemetry,
@@ -43,7 +47,7 @@ func TestUploadProcessRecordsQueueAgeAndLeaseReclaimMetrics(t *testing.T) {
 	for _, sample := range observability.StorefrontMetricSamples() {
 		metricNames[sample.Name]++
 	}
-	if metricNames["upload_scan_queue_oldest_age_seconds"] != 2 || metricNames["upload_worker_lease_reclaims_total"] != 1 {
+	if metricNames["upload_scan_queue_oldest_age_seconds"] != len(uploads.UploadKinds()) || metricNames["upload_worker_lease_reclaims_total"] != 1 {
 		t.Fatalf("upload scheduler metrics = %#v", metricNames)
 	}
 }

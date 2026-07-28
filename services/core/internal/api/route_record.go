@@ -73,6 +73,7 @@ type RouteRecord struct {
 	StepUpActions         []string
 	IdempotencyScope      string
 	IdempotencyStrategy   string
+	UploadGuard           string
 	CatalogGuard          string
 	CatalogEmergencyGuard string
 	RateLimitPolicyKey    string
@@ -202,6 +203,9 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 	}
 	if !record.SunsetAt.IsZero() {
 		extensions["x-zapna-sunset-at"] = record.SunsetAt.UTC().Format(time.RFC3339)
+	}
+	if record.UploadGuard != "" {
+		extensions["x-zapna-upload-guard"] = record.UploadGuard
 	}
 	if record.StepUpAction != "" {
 		extensions["x-zapna-step-up-action"] = record.StepUpAction
@@ -492,6 +496,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogSnapshotRouteRecord(),
 		catalogVisibilityRouteRecord(),
 		uploadCreateRouteRecord(KindStockSheetRoute),
+		uploadCreateRouteRecord(KindFreshProduceSheetRoute),
 		uploadCreateRouteRecord(KindProductImageRoute),
 		uploadFinalizeRouteRecord(),
 		uploadMetadataRouteRecord(),
@@ -538,8 +543,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 }
 
 const (
-	KindStockSheetRoute   = "stock_sheet"
-	KindProductImageRoute = "product_image"
+	KindStockSheetRoute        = "stock_sheet"
+	KindFreshProduceSheetRoute = "fresh_produce_sheet"
+	KindProductImageRoute      = "product_image"
 )
 
 func uploadCreateRouteRecord(kind string) RouteRecord {
@@ -547,11 +553,20 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 	operationID := "createStockSheetUpload"
 	scope := "upload.create.stock_sheet.v1"
 	requestSchema := "CreateStockSheetUploadRequest"
-	if kind == KindProductImageRoute {
+	guard := "uploads.stock_sheet.enabled"
+	switch kind {
+	case KindFreshProduceSheetRoute:
+		path = "/v1/uploads/fresh-produce-sheets"
+		operationID = "createFreshProduceSheetUpload"
+		scope = "upload.create.fresh_produce_sheet.v1"
+		requestSchema = "CreateFreshProduceSheetUploadRequest"
+		guard = "uploads.fresh_produce_sheet.enabled"
+	case KindProductImageRoute:
 		path = "/v1/uploads/product-images"
 		operationID = "createProductImageUpload"
 		scope = "upload.create.product_image.v1"
 		requestSchema = "CreateProductImageUploadRequest"
+		guard = "uploads.product_image.enabled"
 	}
 	record := baseRouteRecord(http.MethodPost, path, operationID, "upload.request", AuthClassBearer, "tenant_member", false)
 	record.RequestSchema = requestSchema
@@ -564,6 +579,7 @@ func uploadCreateRouteRecord(kind string) RouteRecord {
 	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
 	record.IdempotencyScope = scope
 	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.UploadGuard = guard
 	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
 	record.AuditEvent = "upload.create.accepted"
 	record.ErrorCodes = uploadMutationProblemCodes()

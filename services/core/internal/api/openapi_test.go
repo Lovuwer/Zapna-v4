@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -151,6 +152,80 @@ func TestOpenAPIProblemEnvelopeIncludesV2029UploadTaxonomyAndExamples(t *testing
 		if example["code"] != want.code || example["status"] != want.status || example["retryable"] != want.retryable || example["detail"] != want.detail {
 			t.Errorf("OpenAPI example for %s = %#v", want.code, example)
 		}
+	}
+}
+
+func TestOpenAPIV2029FreshProduceCreateOperationIsExactAndSafe(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/uploads/fresh-produce-sheets", "post")
+	if operation["operationId"] != "createFreshProduceSheetUpload" ||
+		operation["x-zapna-capability"] != "upload.request" ||
+		operation["x-zapna-auth-class"] != AuthClassBearer ||
+		operation["x-zapna-auth-audience"] != "tenant_member" ||
+		operation["x-zapna-internal"] != false ||
+		operation["x-zapna-hidden"] != false ||
+		operation["x-zapna-idempotency-scope"] != "upload.create.fresh_produce_sheet.v1" ||
+		operation["x-zapna-idempotency-strategy"] != IdempotencyStrategyResourceRefresh ||
+		operation["x-zapna-upload-guard"] != "uploads.fresh_produce_sheet.enabled" {
+		t.Fatalf("fresh-produce operation metadata = %#v", operation)
+	}
+	for _, header := range []string{"Idempotency-Key", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {
+		if !openAPIOperationHasRequiredHeader(operation, header) {
+			t.Fatalf("fresh-produce create is missing required %s: %#v", header, operation["parameters"])
+		}
+	}
+
+	requestContent := operation["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)
+	requestSchemaRef := requestContent["schema"].(map[string]any)["$ref"]
+	if requestSchemaRef != "#/components/schemas/CreateFreshProduceSheetUploadRequest" {
+		t.Fatalf("fresh-produce request schema = %v", requestSchemaRef)
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	requestSchema := schemas["CreateFreshProduceSheetUploadRequest"].(map[string]any)
+	properties := requestSchema["properties"].(map[string]any)
+	for _, field := range []string{"original_filename", "content_type", "size_bytes", "sha256"} {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("fresh-produce request schema missing %s: %#v", field, properties)
+		}
+	}
+	contentType := properties["content_type"].(map[string]any)
+	wantContentTypes := []any{"text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+	if !reflect.DeepEqual(contentType["enum"], wantContentTypes) || contentType["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("fresh-produce content_type schema = %#v, want exact closed CSV/XLSX enum", contentType)
+	}
+	sizeBytes := properties["size_bytes"].(map[string]any)
+	if sizeBytes["minimum"] != float64(1) || sizeBytes["maximum"] != float64(15*1024*1024) {
+		t.Fatalf("fresh-produce size_bytes schema = %#v, want 1..15 MiB", sizeBytes)
+	}
+	requestExample, _ := json.Marshal(requestContent["example"])
+	for _, forbidden := range []string{"storage", "object_key", "version_id", "kms", "scanner", "row", "signed_url", "policy", "form_fields"} {
+		if strings.Contains(strings.ToLower(string(requestExample)), forbidden) {
+			t.Fatalf("fresh-produce request example leaked %q: %s", forbidden, requestExample)
+		}
+	}
+
+	responses := operation["responses"].(map[string]any)
+	created := responses["201"].(map[string]any)
+	if _, ok := created["headers"].(map[string]any)["Cache-Control"]; !ok {
+		t.Fatalf("fresh-produce create lost Cache-Control: %#v", created["headers"])
+	}
+	createdContent := created["content"].(map[string]any)["application/json"].(map[string]any)
+	if createdContent["schema"].(map[string]any)["$ref"] != "#/components/schemas/CreateUploadEnvelope" {
+		t.Fatalf("fresh-produce response schema = %#v", createdContent["schema"])
+	}
+	createdExample, _ := json.Marshal(createdContent["example"])
+	if !strings.Contains(strings.ToLower(string(createdExample)), "transfer") {
+		t.Fatalf("fresh-produce immediate create response lost transfer material: %s", createdExample)
+	}
+
+	safeKind := schemas["SafeMetadata"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)
+	wantSafeKinds := []any{"stock_sheet", "fresh_produce_sheet", "product_image"}
+	if !reflect.DeepEqual(safeKind["enum"], wantSafeKinds) || safeKind["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("SafeMetadata.kind = %#v, want exact closed upload kinds", safeKind)
 	}
 }
 

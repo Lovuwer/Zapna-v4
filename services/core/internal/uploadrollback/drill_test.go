@@ -54,7 +54,7 @@ func TestRunFailsClosedWhenOperatorGuardRestoreFails(t *testing.T) {
 	executor.restoreErrs["operator"] = errors.New("operator restore failed")
 	report := Run(context.Background(), strings.Repeat("a", 64), executor, time.Now)
 
-	if report.OK || report.Checks[len(report.Checks)-1].OK || report.Checks[5].OK {
+	if report.OK || report.Checks[len(report.Checks)-1].OK || checkOK(report, "rollback.worker_recovery_preserved") {
 		t.Fatalf("operator cleanup failure was not retained: %#v", report)
 	}
 	if !executor.recoverCalled {
@@ -67,7 +67,7 @@ func TestRunSkipsRecoveryWhenRecoveryGuardRestoreFailsButStillRestoresOperator(t
 	executor.restoreErrs["recovery"] = errors.New("recovery restore failed")
 	report := Run(context.Background(), strings.Repeat("a", 64), executor, time.Now)
 
-	if executor.recoverCalled || report.Checks[5].OK {
+	if executor.recoverCalled || checkOK(report, "rollback.worker_recovery_preserved") {
 		t.Fatalf("worker recovery ran without the recovery guard baseline: %#v", report)
 	}
 	if !reflect.DeepEqual(executor.restoreOrder, []string{"recovery", "operator"}) {
@@ -86,7 +86,7 @@ func TestRunRequiresRealPostRestoreWorkerRecoveryEvidence(t *testing.T) {
 	if !executor.recoverCalled {
 		t.Fatal("worker recovery was not attempted after recovery guard verification")
 	}
-	if report.Checks[5].OK {
+	if checkOK(report, "rollback.worker_recovery_preserved") {
 		t.Fatalf("pre-restore worker evidence incorrectly passed recovery: %#v", report)
 	}
 	if !report.Checks[len(report.Checks)-1].OK {
@@ -130,8 +130,31 @@ func TestRunReservesFreshOperatorRestoreBudgetAfterRecoveryDeadline(t *testing.T
 	if executor.activeGuard != "operator" {
 		t.Fatalf("final guard = %q, want exact operator snapshot", executor.activeGuard)
 	}
-	if report.Checks[5].OK || !report.Checks[len(report.Checks)-1].OK {
+	if checkOK(report, "rollback.worker_recovery_preserved") || !report.Checks[len(report.Checks)-1].OK {
 		t.Fatalf("expired recovery budget affected the wrong rules: %#v", report)
+	}
+}
+
+func TestRunFailsClosedWhenAnyFreshRollbackCheckFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*fakeExecutor)
+		ruleID string
+	}{
+		{"create", func(executor *fakeExecutor) { executor.freshCreateBlocked = false }, "rollback.fresh_create_blocked"},
+		{"finalize", func(executor *fakeExecutor) { executor.freshFinalizeBlocked = false }, "rollback.fresh_finalize_blocked"},
+		{"processing", func(executor *fakeExecutor) { executor.freshWorkerBlocked = false }, "rollback.fresh_processing_blocked"},
+		{"readiness", func(executor *fakeExecutor) { executor.freshReadinessPreserved = false }, "rollback.fresh_readiness_preserved"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			executor := newFakeExecutor()
+			test.mutate(executor)
+			report := Run(context.Background(), strings.Repeat("a", 64), executor, time.Now)
+			if report.OK || checkOK(report, test.ruleID) {
+				t.Fatalf("%s unexpectedly passed: %#v", test.ruleID, report)
+			}
+		})
 	}
 }
 
@@ -150,14 +173,22 @@ type fakeExecutor struct {
 	operatorRestoreContextDistinct bool
 	operatorVerifyContextDistinct  bool
 	cancel                         context.CancelFunc
+	freshCreateBlocked             bool
+	freshFinalizeBlocked           bool
+	freshWorkerBlocked             bool
+	freshReadinessPreserved        bool
 }
 
 func newFakeExecutor() *fakeExecutor {
 	return &fakeExecutor{
-		restoreErrs:         map[string]error{},
-		verifyErrs:          map[string]error{},
-		activeGuard:         "operator",
-		cleanupContextsLive: true,
+		restoreErrs:             map[string]error{},
+		verifyErrs:              map[string]error{},
+		activeGuard:             "operator",
+		cleanupContextsLive:     true,
+		freshCreateBlocked:      true,
+		freshFinalizeBlocked:    true,
+		freshWorkerBlocked:      true,
+		freshReadinessPreserved: true,
 	}
 }
 
@@ -196,8 +227,26 @@ func (*fakeExecutor) ReadinessPreservedAndPublicVariantDenied(context.Context) (
 	return true, nil
 }
 
-func (*fakeExecutor) ComparePreservation(context.Context, PreservationState) (PreservationResult, error) {
-	return PreservationResult{true, true, true, true}, nil
+func (executor *fakeExecutor) FreshCreateBlocked(context.Context) (bool, error) {
+	return executor.freshCreateBlocked, nil
+}
+
+func (executor *fakeExecutor) FreshFinalizeBlocked(context.Context) (bool, error) {
+	return executor.freshFinalizeBlocked, nil
+}
+
+func (executor *fakeExecutor) FreshReadinessPreserved(context.Context) (bool, error) {
+	return executor.freshReadinessPreserved, nil
+}
+
+func (executor *fakeExecutor) ComparePreservation(context.Context, PreservationState) (PreservationResult, error) {
+	return PreservationResult{
+		QuarantinePreserved:             true,
+		AuditIdempotencyPreserved:       true,
+		WorkerBlockedUnderRollback:      true,
+		FreshWorkerBlockedUnderRollback: executor.freshWorkerBlocked,
+		PublishedCatalogUnchanged:       true,
+	}, nil
 }
 
 func (executor *fakeExecutor) RestoreGuards(ctx context.Context, state GuardState) error {
@@ -238,4 +287,13 @@ func (executor *fakeExecutor) RecoverWorkerAfterGuardRestore(ctx context.Context
 		return false, ctx.Err()
 	}
 	return executor.recoverErr == nil, executor.recoverErr
+}
+
+func checkOK(report Report, ruleID string) bool {
+	for _, check := range report.Checks {
+		if check.RuleID == ruleID {
+			return check.OK
+		}
+	}
+	return false
 }

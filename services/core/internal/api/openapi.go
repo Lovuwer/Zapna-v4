@@ -485,6 +485,13 @@ type createUploadInput struct {
 	Body           uploadcontract.CreateUploadRequest
 }
 
+type createFreshProduceSheetUploadInput struct {
+	StoreID        string `header:"X-Zapna-Store-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Authoritative store scope within the authenticated tenant membership."`
+	OutletID       string `header:"X-Zapna-Outlet-ID" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Authoritative outlet scope within the authenticated tenant membership."`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target."`
+	Body           uploadcontract.CreateFreshProduceSheetUploadRequest
+}
+
 type emptyUploadMutationRequest struct{}
 
 type finalizeUploadInput struct {
@@ -1553,6 +1560,11 @@ func registerV2029UploadDocumentationRoutes(app huma.API) {
 	huma.Register(app, stockCreate, func(context.Context, *createUploadInput) (*createUploadOutput, error) {
 		return sampleCreateUploadOutput("stock_sheet"), nil
 	})
+	freshProduceCreate := operationWithProblem(uploadCreateRouteRecord(KindFreshProduceSheetRoute), "createFreshProduceSheetUpload")
+	freshProduceCreate.DefaultStatus = http.StatusCreated
+	huma.Register(app, freshProduceCreate, func(context.Context, *createFreshProduceSheetUploadInput) (*createUploadOutput, error) {
+		return sampleCreateUploadOutput("fresh_produce_sheet"), nil
+	})
 	imageCreate := operationWithProblem(uploadCreateRouteRecord(KindProductImageRoute), "createProductImageUpload")
 	imageCreate.DefaultStatus = http.StatusCreated
 	huma.Register(app, imageCreate, func(context.Context, *createUploadInput) (*createUploadOutput, error) {
@@ -2125,6 +2137,7 @@ func applyV2029UploadEnumModes(doc map[string]any) {
 		schemaName string
 		fields     []string
 	}{
+		{schemaName: "CreateFreshProduceSheetUploadRequest", fields: []string{"content_type"}},
 		{schemaName: "SafeMetadata", fields: []string{"kind", "state"}},
 		{schemaName: "StockSheetReadiness", fields: []string{"kind", "state"}},
 		{schemaName: "ImageVariantReadiness", fields: []string{"name"}},

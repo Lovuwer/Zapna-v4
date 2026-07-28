@@ -1417,6 +1417,64 @@
         ],
         "type": "object"
       },
+      "CreateFreshProduceSheetUploadRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CreateFreshProduceSheetUploadRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "content_type": {
+            "enum": [
+              "text/csv",
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ],
+            "examples": [
+              "text/csv"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "original_filename": {
+            "examples": [
+              "fresh-produce-sheet.csv"
+            ],
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "examples": [
+              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ],
+            "maxLength": 64,
+            "minLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "size_bytes": {
+            "examples": [
+              1024
+            ],
+            "format": "int64",
+            "maximum": 15728640,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "original_filename",
+          "content_type",
+          "size_bytes",
+          "sha256"
+        ],
+        "type": "object"
+      },
       "CreateImportParseRunEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -2509,6 +2567,7 @@
           "kind": {
             "enum": [
               "stock_sheet",
+              "fresh_produce_sheet",
               "product_image"
             ],
             "type": "string",
@@ -14673,6 +14732,431 @@
         "x-zapna-tenant-source": "platform_case"
       }
     },
+    "/v1/uploads/fresh-produce-sheets": {
+      "post": {
+        "operationId": "createFreshProduceSheetUpload",
+        "parameters": [
+          {
+            "description": "Authoritative store scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative store scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Authoritative outlet scope within the authenticated tenant membership.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Authoritative outlet scope within the authenticated tenant membership.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key whose exact replay reuses the upload identity and refreshes only the short-lived transfer target.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "content_type": "text/csv",
+                "original_filename": "fresh-produce-sheet.csv",
+                "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "size_bytes": 1024
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CreateFreshProduceSheetUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "transfer": {
+                      "expires_at": "1970-01-01T00:00:00Z",
+                      "fields": {
+                        "example": "redacted"
+                      },
+                      "url": "https://example.invalid/resource"
+                    },
+                    "upload_id": "00000000-0000-4000-8000-000000000000"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CreateUploadEnvelope"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotency-Replayed": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Zapna-Idempotency-Replayed": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "upload.deleted",
+                  "detail": "The requested upload was not found.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not found",
+                  "type": "https://api.zapna.invalid/problems/upload.deleted"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "upload.size_limit_exceeded",
+                  "detail": "The upload exceeds the allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Upload size limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/upload.size_limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "upload.content_type_not_allowed",
+                  "detail": "The upload content type is not allowed.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 415,
+                  "title": "Upload content type not allowed",
+                  "type": "https://api.zapna.invalid/problems/upload.content_type_not_allowed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "upload.kind_not_allowed",
+                  "detail": "The upload kind is not allowed.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Upload kind not allowed",
+                  "type": "https://api.zapna.invalid/problems/upload.kind_not_allowed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "createFreshProduceSheetUpload",
+        "tags": [
+          "uploads"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "upload.create.accepted",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "upload.request"
+        ],
+        "x-zapna-capability": "upload.request",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "request.validation_failed",
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "upload.kind_not_allowed",
+          "upload.content_type_not_allowed",
+          "upload.size_limit_exceeded",
+          "upload.checksum_mismatch",
+          "upload.not_finalized",
+          "upload.scan_pending",
+          "upload.quarantined",
+          "upload.deleted",
+          "upload.wrong_store_or_outlet",
+          "upload.feature_disabled",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "upload_id": "018f0f52-8c17-7a2e-8c2f-67a18d63d001"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "uploads",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "upload.create.fresh_produce_sheet.v1",
+        "x-zapna-idempotency-strategy": "resource_refresh",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/uploads",
+        "x-zapna-object-auth": "operator_tenant_membership",
+        "x-zapna-package-export": "createFreshProduceSheetUpload",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.fresh_produce_sheet.enabled"
+      }
+    },
     "/v1/uploads/product-images": {
       "post": {
         "operationId": "createProductImageUpload",
@@ -15068,7 +15552,8 @@
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
-        "x-zapna-tenant-source": "jwt_membership"
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.product_image.enabled"
       }
     },
     "/v1/uploads/stock-sheets": {
@@ -15466,7 +15951,8 @@
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
-        "x-zapna-tenant-source": "jwt_membership"
+        "x-zapna-tenant-source": "jwt_membership",
+        "x-zapna-upload-guard": "uploads.stock_sheet.enabled"
       }
     },
     "/v1/uploads/{upload_id}": {

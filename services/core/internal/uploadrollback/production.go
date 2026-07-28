@@ -40,6 +40,10 @@ const (
 	quarantineSentinelID = "a0290000-0000-4029-8029-000000000009"
 	workerSentinelID     = "a0290000-0000-4029-8029-000000000010"
 	auditSentinelID      = "a0290000-0000-4029-8029-000000000011"
+	freshSentinelID      = "a0290000-0000-4029-8029-000000000012"
+	freshFinalizeID      = "a0290000-0000-4029-8029-000000000013"
+	freshBlockedCreateID = "a0290000-0000-4029-8029-000000000014"
+	freshWorkerID        = "a0290000-0000-4029-8029-000000000015"
 	categorySentinelID   = "a0290000-0000-4029-8029-000000000030"
 	productSentinelID    = "a0290000-0000-4029-8029-000000000031"
 	listingSentinelID    = "a0290000-0000-4029-8029-000000000032"
@@ -52,6 +56,10 @@ const (
 	drillReadRequest     = "a0290000-0000-4029-8029-000000001003"
 	drillVariantRequest  = "a0290000-0000-4029-8029-000000001004"
 	drillWorkerRequest   = "a0290000-0000-4029-8029-000000001005"
+	drillFreshCreate     = "a0290000-0000-4029-8029-000000001006"
+	drillFreshFinalize   = "a0290000-0000-4029-8029-000000001007"
+	drillFreshRead       = "a0290000-0000-4029-8029-000000001008"
+	drillFreshWorker     = "a0290000-0000-4029-8029-000000001009"
 	drillWorkerOwner     = "v2-029-rollback-drill-worker"
 )
 
@@ -131,10 +139,11 @@ type ProductionExecutor struct {
 	finalizer            *uploads.UploadFinalizer
 	variant              *uploads.VariantOriginService
 	worker               *uploads.UploadWorkerProcessor
-	creator              *uploads.UploadService
 	transferClient       *http.Client
 	lastBefore           preservationSnapshot
 	workerBlockedVersion int64
+	freshBlockedVersion  int64
+	freshBlockErr        error
 }
 
 // rollbackGuardProbeScanner must never be reached by this drill. The production
@@ -201,9 +210,6 @@ func NewProductionExecutor(ctx context.Context, config ProductionConfig) (*Produ
 			Store: store, Storage: storage, ExecutorActorID: config.FinalizerActorID,
 		}),
 		variant: variant, worker: worker,
-		creator: uploads.NewUploadService(uploads.UploadServiceConfig{
-			Transactions: store, Storage: storage, NewUploadID: func() string { return workerSentinelID },
-		}),
 		transferClient: transferClient,
 	}, nil
 }
@@ -270,15 +276,18 @@ func (executor *ProductionExecutor) SnapshotGuards(ctx context.Context) (GuardSt
 
 func (executor *ProductionExecutor) PrepareSentinels(ctx context.Context) error {
 	executor.workerBlockedVersion = 0
+	executor.freshBlockedVersion = 0
+	executor.freshBlockErr = nil
 	if err := executor.bootstrapScope(ctx); err != nil {
 		return err
 	}
 	recoveryBaseline := map[uploads.GuardKey]bool{
-		uploads.GuardStockSheetEnabled:     true,
-		uploads.GuardProductImageEnabled:   true,
-		uploads.GuardScanEnforce:           true,
-		uploads.GuardPublicVariantsEnabled: true,
-		uploads.GuardEmergencyPause:        false,
+		uploads.GuardStockSheetEnabled:        true,
+		uploads.GuardFreshProduceSheetEnabled: true,
+		uploads.GuardProductImageEnabled:      true,
+		uploads.GuardScanEnforce:              true,
+		uploads.GuardPublicVariantsEnabled:    true,
+		uploads.GuardEmergencyPause:           false,
 	}
 	if err := executor.upsertGuards(ctx, recoveryBaseline); err != nil {
 		return err
@@ -290,7 +299,7 @@ func (executor *ProductionExecutor) PrepareSentinels(ctx context.Context) error 
 	if !recoveryGuardBaselineExact(guards, recoveryBaseline) {
 		return fmt.Errorf("rollback recovery guard baseline is not exact")
 	}
-	if err := executor.prepareWorkerStorageSentinel(ctx); err != nil {
+	if err := executor.prepareWorkerStorageSentinels(ctx); err != nil {
 		return err
 	}
 	return executor.seedDurableSentinels(ctx)
@@ -315,8 +324,8 @@ func recoveryGuardBaselineExact(state GuardState, expected map[uploads.GuardKey]
 	return len(seen) == len(expected)
 }
 
-func (executor *ProductionExecutor) prepareWorkerStorageSentinel(ctx context.Context) error {
-	if executor.creator == nil || executor.finalizer == nil || executor.transferClient == nil {
+func (executor *ProductionExecutor) prepareWorkerStorageSentinels(ctx context.Context) error {
+	if executor.finalizer == nil || executor.transferClient == nil {
 		return ErrProductionConfiguration
 	}
 	if err := executor.withTenant(ctx, drillWorkerRequest, drillActorID, func(ctx context.Context, tx coredb.Tx) error {
@@ -330,45 +339,88 @@ func (executor *ProductionExecutor) prepareWorkerStorageSentinel(ctx context.Con
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM upload_object
 			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
-			  AND upload_id=$4::uuid
-		`, drillTenantID, drillStoreID, drillOutletID, workerSentinelID); err != nil {
+			  AND upload_id IN ($4::uuid, $5::uuid)
+		`, drillTenantID, drillStoreID, drillOutletID, workerSentinelID, freshWorkerID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
 			DELETE FROM idempotency_record
-			WHERE tenant_id=$1::uuid AND scope='upload.create.product_image.v1'
-			  AND key='v2-029-rollback-worker-v1'
+			WHERE tenant_id=$1::uuid
+			  AND (
+			    (scope='upload.create.product_image.v1' AND key='v2-029-rollback-worker-v1')
+			    OR
+			    (scope='upload.create.fresh_produce_sheet.v1' AND key='v2-029-rollback-fresh-worker-v1')
+			  )
 		`, drillTenantID)
 		return err
 	}); err != nil {
 		return err
 	}
 
-	body := deterministicPNG()
+	if err := executor.prepareWorkerUpload(
+		ctx,
+		uploads.KindProductImage,
+		workerSentinelID,
+		drillWorkerRequest,
+		"v2-029-rollback-worker-v1",
+		"v2-029-rollback-worker-create-v1",
+		"worker-recovery-sentinel.png",
+		uploads.MIMEImagePNG,
+		deterministicPNG(),
+	); err != nil {
+		return err
+	}
+	return executor.prepareWorkerUpload(
+		ctx,
+		uploads.KindFreshProduceSheet,
+		freshWorkerID,
+		drillFreshWorker,
+		"v2-029-rollback-fresh-worker-v1",
+		"v2-029-rollback-fresh-worker-create-v1",
+		"fresh-worker-recovery-sentinel.csv",
+		uploads.MIMETextCSV,
+		freshRollbackCSV(),
+	)
+}
+
+func (executor *ProductionExecutor) prepareWorkerUpload(
+	ctx context.Context,
+	kind uploads.UploadKind,
+	uploadID string,
+	requestID string,
+	idempotencyKey string,
+	requestHashSeed string,
+	filename string,
+	contentType string,
+	body []byte,
+) error {
 	digest := sha256.Sum256(body)
-	requestHash := sha256.Sum256([]byte("v2-029-rollback-worker-create-v1"))
-	created, err := executor.creator.Create(ctx, uploads.CreateUploadCommand{
+	requestHash := sha256.Sum256([]byte(requestHashSeed))
+	creator := uploads.NewUploadService(uploads.UploadServiceConfig{
+		Transactions: executor.store, Storage: executor.storage,
+		NewUploadID: func() string { return uploadID },
+	})
+	created, err := creator.Create(ctx, uploads.CreateUploadCommand{
 		Creation: uploads.CreationInput{
-			Scope: drillScope, Kind: uploads.KindProductImage,
-			OriginalFilename: "worker-recovery-sentinel.png",
-			ContentType:      uploads.MIMEImagePNG, SizeBytes: int64(len(body)),
+			Scope: drillScope, Kind: kind, OriginalFilename: filename,
+			ContentType: contentType, SizeBytes: int64(len(body)),
 			SHA256: hex.EncodeToString(digest[:]),
 		},
-		ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillWorkerRequest,
-		IdempotencyKey: "v2-029-rollback-worker-v1",
+		ActorType: "tenant_member", ActorID: drillActorID, RequestID: requestID,
+		IdempotencyKey: idempotencyKey,
 		RequestHash:    "sha256:" + hex.EncodeToString(requestHash[:]),
 	})
-	if err != nil || created.UploadID != workerSentinelID {
+	if err != nil || created.UploadID != uploadID {
 		return fmt.Errorf("rollback worker upload creation failed")
 	}
-	if err := transferSignedUpload(ctx, executor.transferClient, created.Transfer, body); err != nil {
+	if err := transferSignedUpload(ctx, executor.transferClient, created.Transfer, filename, body); err != nil {
 		return err
 	}
 	finalized, err := executor.finalizer.Finalize(ctx, uploads.FinalizeUploadCommand{
 		Request: uploads.UploadRequestContext{
-			Scope: drillScope, ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillWorkerRequest,
+			Scope: drillScope, ActorType: "tenant_member", ActorID: drillActorID, RequestID: requestID,
 		},
-		UploadID: workerSentinelID,
+		UploadID: uploadID,
 	})
 	if err != nil || finalized.Metadata.State != uploads.StateScanQueued {
 		return fmt.Errorf("rollback worker upload finalization failed")
@@ -380,9 +432,11 @@ func transferSignedUpload(
 	ctx context.Context,
 	client *http.Client,
 	target uploads.UploadTransferTarget,
+	filename string,
 	body []byte,
 ) error {
-	if client == nil || strings.TrimSpace(target.URL) == "" || len(target.Fields) == 0 || len(body) == 0 {
+	if client == nil || strings.TrimSpace(target.URL) == "" || len(target.Fields) == 0 ||
+		strings.TrimSpace(filename) == "" || len(body) == 0 {
 		return ErrProductionStorage
 	}
 	var requestBody bytes.Buffer
@@ -397,7 +451,7 @@ func transferSignedUpload(
 			return ErrProductionStorage
 		}
 	}
-	file, err := writer.CreateFormFile("file", "worker-recovery-sentinel.png")
+	file, err := writer.CreateFormFile("file", filename)
 	if err != nil {
 		return ErrProductionStorage
 	}
@@ -438,15 +492,20 @@ func (executor *ProductionExecutor) SnapshotPreservation(ctx context.Context) (P
 
 func (executor *ProductionExecutor) SetRollbackGuards(ctx context.Context) error {
 	if err := executor.upsertGuards(ctx, map[uploads.GuardKey]bool{
-		uploads.GuardStockSheetEnabled:     false,
-		uploads.GuardProductImageEnabled:   false,
-		uploads.GuardScanEnforce:           true,
-		uploads.GuardPublicVariantsEnabled: false,
-		uploads.GuardEmergencyPause:        true,
+		uploads.GuardStockSheetEnabled:        false,
+		uploads.GuardFreshProduceSheetEnabled: false,
+		uploads.GuardProductImageEnabled:      false,
+		uploads.GuardScanEnforce:              true,
+		uploads.GuardPublicVariantsEnabled:    false,
+		uploads.GuardEmergencyPause:           true,
 	}); err != nil {
 		return err
 	}
-	return executor.blockDueWorkerUnderRollback(ctx)
+	if err := executor.blockDueWorkerUnderRollback(ctx); err != nil {
+		return err
+	}
+	executor.freshBlockErr = executor.blockDueFreshWorkerUnderRollback(ctx)
+	return nil
 }
 
 func (executor *ProductionExecutor) CreateBlocked(ctx context.Context) (bool, error) {
@@ -477,6 +536,37 @@ func (executor *ProductionExecutor) FinalizeBlocked(ctx context.Context) (bool, 
 	return errors.Is(err, uploads.ErrUploadGuardDisabled), nil
 }
 
+func (executor *ProductionExecutor) FreshCreateBlocked(ctx context.Context) (bool, error) {
+	body := freshRollbackCSV()
+	digest := sha256.Sum256(body)
+	requestHash := sha256.Sum256([]byte("v2-029-rollback-fresh-blocked-create-v1"))
+	creator := uploads.NewUploadService(uploads.UploadServiceConfig{
+		Transactions: executor.store, Storage: executor.storage,
+		NewUploadID: func() string { return freshBlockedCreateID },
+	})
+	_, err := creator.Create(ctx, uploads.CreateUploadCommand{
+		Creation: uploads.CreationInput{
+			Scope: drillScope, Kind: uploads.KindFreshProduceSheet,
+			OriginalFilename: "fresh-blocked.csv", ContentType: uploads.MIMETextCSV,
+			SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(digest[:]),
+		},
+		ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillFreshCreate,
+		IdempotencyKey: "v2-029-rollback-fresh-blocked-v1",
+		RequestHash:    "sha256:" + hex.EncodeToString(requestHash[:]),
+	})
+	return errors.Is(err, uploads.ErrUploadGuardDisabled), nil
+}
+
+func (executor *ProductionExecutor) FreshFinalizeBlocked(ctx context.Context) (bool, error) {
+	_, err := executor.finalizer.Finalize(ctx, uploads.FinalizeUploadCommand{
+		Request: uploads.UploadRequestContext{
+			Scope: drillScope, ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillFreshFinalize,
+		},
+		UploadID: freshFinalizeID,
+	})
+	return errors.Is(err, uploads.ErrUploadGuardDisabled), nil
+}
+
 func (executor *ProductionExecutor) ReadinessPreservedAndPublicVariantDenied(ctx context.Context) (bool, error) {
 	request := uploads.UploadRequestContext{
 		Scope: drillScope, ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillReadRequest,
@@ -498,6 +588,16 @@ func (executor *ProductionExecutor) ReadinessPreservedAndPublicVariantDenied(ctx
 	return errors.Is(err, uploads.ErrVariantOriginDenied), nil
 }
 
+func (executor *ProductionExecutor) FreshReadinessPreserved(ctx context.Context) (bool, error) {
+	readiness, err := executor.readiness.ReadyForParse(ctx, uploads.UploadRequestContext{
+		Scope: drillScope, ActorType: "tenant_member", ActorID: drillActorID, RequestID: drillFreshRead,
+	}, freshSentinelID)
+	return err == nil &&
+		readiness.UploadID == freshSentinelID &&
+		readiness.Kind == uploads.KindFreshProduceSheet &&
+		readiness.State == uploads.StateReady, nil
+}
+
 func (executor *ProductionExecutor) ComparePreservation(ctx context.Context, beforeState PreservationState) (PreservationResult, error) {
 	before, ok := beforeState.(preservationSnapshot)
 	if !ok {
@@ -512,6 +612,10 @@ func (executor *ProductionExecutor) ComparePreservation(ctx context.Context, bef
 	if err != nil {
 		return PreservationResult{}, err
 	}
+	result.FreshWorkerBlockedUnderRollback, err = executor.freshWorkerBlockedUnderRollback(ctx)
+	if err != nil {
+		return PreservationResult{}, err
+	}
 	return result, nil
 }
 
@@ -521,23 +625,34 @@ func (executor *ProductionExecutor) RestoreGuards(ctx context.Context, state Gua
 		return ErrProductionConfiguration
 	}
 	return executor.withTenant(ctx, drillRequestID, drillActorID, func(ctx context.Context, tx coredb.Tx) error {
+		return restoreGuardRecords(ctx, tx, records)
+	})
+}
+
+func restoreGuardRecords(ctx context.Context, tx coredb.Tx, records []guardRecord) error {
+	if err := coredb.NewV2029Queries(tx).LockV2029UploadGuardScope(ctx, coredb.LockV2029UploadGuardScopeParams{
+		TenantID: drillTenantID,
+		StoreID:  drillStoreID,
+		OutletID: drillOutletID,
+	}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM upload_guard_policy
+		WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
+	`, drillTenantID, drillStoreID, drillOutletID); err != nil {
+		return err
+	}
+	for _, record := range records {
 		if _, err := tx.Exec(ctx, `
-			DELETE FROM upload_guard_policy
-			WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		`, drillTenantID, drillStoreID, drillOutletID); err != nil {
+			INSERT INTO upload_guard_policy (
+				tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id, created_at, updated_at
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8)
+		`, drillTenantID, drillStoreID, drillOutletID, record.Key, record.Enabled, record.ActorID, record.CreatedAt, record.UpdatedAt); err != nil {
 			return err
 		}
-		for _, record := range records {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO upload_guard_policy (
-					tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id, created_at, updated_at
-				) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8)
-			`, drillTenantID, drillStoreID, drillOutletID, record.Key, record.Enabled, record.ActorID, record.CreatedAt, record.UpdatedAt); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func (executor *ProductionExecutor) GuardsRestored(ctx context.Context, expected GuardState) (bool, error) {
@@ -552,7 +667,8 @@ func (executor *ProductionExecutor) RecoverWorkerAfterGuardRestore(ctx context.C
 	if executor.worker == nil || executor.workerBlockedVersion < 1 {
 		return false, ErrProductionConfiguration
 	}
-	recovered := false
+	imageRecovered := false
+	freshRecovered := false
 	err := executor.withTenant(ctx, drillWorkerRequest, uploads.UploadWorkerActorID, func(ctx context.Context, tx coredb.Tx) error {
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		tag, err := tx.Exec(ctx, `
@@ -635,15 +751,69 @@ func (executor *ProductionExecutor) RecoverWorkerAfterGuardRestore(ctx context.C
 			FROM upload_object
 			WHERE tenant_id = $2::uuid AND store_id = $3::uuid AND outlet_id = $4::uuid
 			  AND upload_id = $5::uuid
-		`, claimed.WorkVersion+2, drillTenantID, drillStoreID, drillOutletID, workerSentinelID).Scan(&recovered); err != nil {
+		`, claimed.WorkVersion+2, drillTenantID, drillStoreID, drillOutletID, workerSentinelID).Scan(&imageRecovered); err != nil {
 			return err
 		}
-		if !recovered {
+		if !imageRecovered {
 			return fmt.Errorf("rollback worker did not reach exact ready state")
+		}
+
+		if executor.freshBlockedVersion > 0 {
+			tag, err = tx.Exec(ctx, `
+			UPDATE upload_object
+			SET next_attempt_at = $1, updated_at = $2
+			WHERE tenant_id = $3::uuid AND store_id = $4::uuid AND outlet_id = $5::uuid
+			  AND upload_id = $6::uuid AND kind = 'fresh_produce_sheet'
+			  AND state = 'processing' AND scan_state = 'clean'
+			  AND processing_state = 'queued'
+			  AND work_version = $7 AND lease_owner IS NULL AND lease_expires_at IS NULL
+			  AND failure_code = 'emergency_pause'
+		`, now.Add(-time.Second), now, drillTenantID, drillStoreID, drillOutletID,
+				freshWorkerID, executor.freshBlockedVersion)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return fmt.Errorf("fresh rollback worker fence was not recoverable")
+			}
+			freshClaimed, err := executor.worker.ClaimUploadWork(ctx, tx, uploads.WorkCandidate{
+				Scope: drillScope, UploadID: freshWorkerID, Kind: uploads.KindFreshProduceSheet,
+				State: uploads.StateProcessing, ScanState: uploads.ScanClean,
+				ProcessingState: uploads.ProcessingQueued, WorkVersion: executor.freshBlockedVersion,
+			}, drillWorkerOwner, drillFreshWorker)
+			if err != nil {
+				return err
+			}
+			if err := executor.worker.ProcessClaimedUploadWork(
+				ctx, tx, freshClaimed, drillWorkerOwner, drillFreshWorker,
+			); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `
+			SELECT state = 'ready'
+			  AND scan_state = 'clean'
+			  AND processing_state = 'complete'
+			  AND work_version = $1
+			  AND attempt_count = 2
+			  AND lease_owner IS NULL
+			  AND lease_expires_at IS NULL
+			  AND next_attempt_at IS NULL
+			  AND failure_code IS NULL
+			  AND ready_at IS NOT NULL
+			FROM upload_object
+			WHERE tenant_id = $2::uuid AND store_id = $3::uuid AND outlet_id = $4::uuid
+			  AND upload_id = $5::uuid AND kind = 'fresh_produce_sheet'
+		`, freshClaimed.WorkVersion+1, drillTenantID, drillStoreID, drillOutletID,
+				freshWorkerID).Scan(&freshRecovered); err != nil {
+				return err
+			}
+			if !freshRecovered {
+				return fmt.Errorf("fresh rollback worker did not reach exact ready state")
+			}
 		}
 		return nil
 	})
-	return recovered, err
+	return imageRecovered && freshRecovered, err
 }
 
 func (executor *ProductionExecutor) bootstrapScope(ctx context.Context) error {
@@ -683,7 +853,8 @@ func (executor *ProductionExecutor) bootstrapScope(ctx context.Context) error {
 
 func (executor *ProductionExecutor) upsertGuards(ctx context.Context, values map[uploads.GuardKey]bool) error {
 	order := []uploads.GuardKey{
-		uploads.GuardStockSheetEnabled, uploads.GuardProductImageEnabled, uploads.GuardScanEnforce,
+		uploads.GuardStockSheetEnabled, uploads.GuardFreshProduceSheetEnabled,
+		uploads.GuardProductImageEnabled, uploads.GuardScanEnforce,
 		uploads.GuardPublicVariantsEnabled, uploads.GuardEmergencyPause,
 	}
 	return executor.withTenant(ctx, drillRequestID, drillActorID, func(ctx context.Context, tx coredb.Tx) error {
@@ -813,10 +984,106 @@ func (executor *ProductionExecutor) workerBlockedUnderRollback(ctx context.Conte
 	return blocked, err
 }
 
+func (executor *ProductionExecutor) blockDueFreshWorkerUnderRollback(ctx context.Context) error {
+	if executor.worker == nil {
+		return ErrProductionConfiguration
+	}
+	var blockedVersion int64
+	err := executor.withTenant(ctx, drillFreshWorker, uploads.UploadWorkerActorID, func(ctx context.Context, tx coredb.Tx) error {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		tag, err := tx.Exec(ctx, `
+			UPDATE upload_object
+			SET state = 'processing', scan_state = 'clean', processing_state = 'queued',
+			    work_version = 1, attempt_count = 0, lease_owner = NULL,
+			    lease_expires_at = NULL, next_attempt_at = $1, failure_code = NULL,
+			    ready_at = NULL, updated_at = $2
+			WHERE tenant_id = $3::uuid AND store_id = $4::uuid AND outlet_id = $5::uuid
+			  AND upload_id = $6::uuid AND kind = 'fresh_produce_sheet'
+		`, now.Add(-time.Second), now, drillTenantID, drillStoreID, drillOutletID, freshWorkerID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("fresh rollback worker sentinel was not seeded")
+		}
+		claimed, err := executor.worker.ClaimUploadWork(ctx, tx, uploads.WorkCandidate{
+			Scope: drillScope, UploadID: freshWorkerID, Kind: uploads.KindFreshProduceSheet,
+			State: uploads.StateProcessing, ScanState: uploads.ScanClean,
+			ProcessingState: uploads.ProcessingQueued, WorkVersion: 1,
+		}, drillWorkerOwner, drillFreshWorker)
+		if err != nil {
+			return err
+		}
+		if err := executor.worker.ProcessClaimedUploadWork(
+			ctx, tx, claimed, drillWorkerOwner, drillFreshWorker,
+		); err != nil {
+			return err
+		}
+		var blocked bool
+		if err := tx.QueryRow(ctx, `
+			SELECT state = 'processing'
+			  AND scan_state = 'clean'
+			  AND processing_state = 'queued'
+			  AND attempt_count = 1
+			  AND work_version = 3
+			  AND lease_owner IS NULL
+			  AND lease_expires_at IS NULL
+			  AND next_attempt_at > $1
+			  AND failure_code = 'emergency_pause'
+			  AND ready_at IS NULL,
+			  work_version
+			FROM upload_object
+			WHERE tenant_id = $2::uuid AND store_id = $3::uuid AND outlet_id = $4::uuid
+			  AND upload_id = $5::uuid AND kind = 'fresh_produce_sheet'
+		`, now, drillTenantID, drillStoreID, drillOutletID, freshWorkerID).Scan(&blocked, &blockedVersion); err != nil {
+			return err
+		}
+		if !blocked {
+			return fmt.Errorf("rollback pause did not fence fresh processing-to-ready")
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	executor.freshBlockedVersion = blockedVersion
+	return nil
+}
+
+func (executor *ProductionExecutor) freshWorkerBlockedUnderRollback(ctx context.Context) (bool, error) {
+	if executor.freshBlockErr != nil {
+		return false, nil
+	}
+	if executor.freshBlockedVersion < 1 {
+		return false, nil
+	}
+	var blocked bool
+	err := executor.withTenant(ctx, drillFreshWorker, uploads.UploadWorkerActorID, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT state = 'processing'
+			  AND scan_state = 'clean'
+			  AND processing_state = 'queued'
+			  AND work_version = $1
+			  AND attempt_count = 1
+			  AND lease_owner IS NULL
+			  AND lease_expires_at IS NULL
+			  AND next_attempt_at IS NOT NULL
+			  AND failure_code = 'emergency_pause'
+			  AND ready_at IS NULL
+			FROM upload_object
+			WHERE tenant_id = $2::uuid AND store_id = $3::uuid AND outlet_id = $4::uuid
+			  AND upload_id = $5::uuid AND kind = 'fresh_produce_sheet'
+		`, executor.freshBlockedVersion, drillTenantID, drillStoreID, drillOutletID, freshWorkerID).Scan(&blocked)
+	})
+	return blocked, err
+}
+
 func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) error {
 	stockBody := []byte("sku,quantity\nrollback-drill,1\n")
+	freshBody := freshRollbackCSV()
 	imageBody := deterministicPNG()
 	stockDigest := sha256.Sum256(stockBody)
+	freshDigest := sha256.Sum256(freshBody)
 	imageDigest := sha256.Sum256(imageBody)
 	return executor.withTenant(ctx, drillRequestID, drillActorID, func(ctx context.Context, tx coredb.Tx) error {
 		now := time.Now().UTC().Truncate(time.Microsecond)
@@ -829,6 +1096,7 @@ func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) er
 			digest      [32]byte
 		}{
 			{stockSentinelID, "stock_sheet", "rollback-drill.csv", uploads.MIMETextCSV, stockBody, stockDigest},
+			{freshSentinelID, "fresh_produce_sheet", "fresh-rollback-drill.csv", uploads.MIMETextCSV, freshBody, freshDigest},
 			{imageSentinelID, "product_image", "rollback-drill.png", uploads.MIMEImagePNG, imageBody, imageDigest},
 		}
 		for _, row := range readyRows {
@@ -848,19 +1116,30 @@ func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) er
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO upload_object (
-				tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename,
-				declared_content_type, storage_reference_envelope, scan_state, processing_state,
-				uploaded_by_actor_id, created_at, updated_at
-			) VALUES (
-				$1::uuid, $2::uuid, $3::uuid, $4::uuid, 'product_image', 'requested',
-				'rollback-finalize.png', 'image/png', $5::bytea, 'not_required', 'not_started',
-				$6::uuid, $7, $7
-			) ON CONFLICT (tenant_id, store_id, outlet_id, upload_id) DO NOTHING
-		`, drillTenantID, drillStoreID, drillOutletID, finalizeSentinelID,
-			[]byte("v2-029-durable-finalize-authority"), drillActorID, now); err != nil {
-			return err
+		for _, row := range []struct {
+			uploadID    string
+			kind        string
+			filename    string
+			contentType string
+			authority   []byte
+		}{
+			{finalizeSentinelID, "product_image", "rollback-finalize.png", uploads.MIMEImagePNG, []byte("v2-029-durable-finalize-authority")},
+			{freshFinalizeID, "fresh_produce_sheet", "fresh-rollback-finalize.csv", uploads.MIMETextCSV, []byte("v2-029-durable-fresh-finalize-authority")},
+		} {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO upload_object (
+					tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename,
+					declared_content_type, storage_reference_envelope, scan_state, processing_state,
+					uploaded_by_actor_id, created_at, updated_at
+				) VALUES (
+					$1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, 'requested',
+					$6, $7, $8::bytea, 'not_required', 'not_started',
+					$9::uuid, $10, $10
+				) ON CONFLICT (tenant_id, store_id, outlet_id, upload_id) DO NOTHING
+			`, drillTenantID, drillStoreID, drillOutletID, row.uploadID, row.kind,
+				row.filename, row.contentType, row.authority, drillActorID, now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO upload_object (
@@ -905,6 +1184,35 @@ func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) er
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("finalized rollback worker sentinel was not retained")
+		}
+		tag, err = tx.Exec(ctx, `
+			UPDATE upload_object
+			SET state = 'processing',
+			    detected_content_type = 'text/csv',
+			    scan_state = 'clean',
+			    processing_state = 'queued',
+			    work_version = 1,
+			    attempt_count = 0,
+			    lease_owner = NULL,
+			    lease_expires_at = NULL,
+			    next_attempt_at = $1,
+			    ready_at = NULL,
+			    failure_code = NULL,
+			    updated_at = $2
+			WHERE tenant_id = $3::uuid AND store_id = $4::uuid AND outlet_id = $5::uuid
+			  AND upload_id = $6::uuid
+			  AND kind = 'fresh_produce_sheet'
+			  AND finalized_at IS NOT NULL
+			  AND storage_reference_envelope IS NOT NULL
+			  AND final_size_bytes = $7
+			  AND content_sha256 = $8::bytea
+		`, now.Add(time.Hour), now, drillTenantID, drillStoreID, drillOutletID,
+			freshWorkerID, len(freshBody), freshDigest[:])
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("finalized fresh rollback worker sentinel was not retained")
 		}
 		for index, name := range []string{"thumbnail", "listing", "detail"} {
 			variantID := fmt.Sprintf("a0290000-0000-4029-8029-%012d", 20+index)
@@ -1090,9 +1398,12 @@ func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) er
 		if err := tx.QueryRow(ctx, `
 			SELECT
 				(SELECT count(*) = 2 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id IN ($4::uuid,$5::uuid) AND state='ready')
+				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$16::uuid AND kind='fresh_produce_sheet' AND state='ready')
 				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$6::uuid AND state='requested')
+				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$17::uuid AND kind='fresh_produce_sheet' AND state='requested')
 				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$7::uuid AND state='quarantined')
 				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$8::uuid AND state='processing' AND scan_state='clean' AND processing_state='queued' AND work_version=1 AND attempt_count=0 AND lease_owner IS NULL AND lease_expires_at IS NULL AND next_attempt_at > now())
+				AND (SELECT count(*) = 1 FROM upload_object WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND upload_id=$18::uuid AND kind='fresh_produce_sheet' AND state='processing' AND scan_state='clean' AND processing_state='queued' AND work_version=1 AND attempt_count=0 AND lease_owner IS NULL AND lease_expires_at IS NULL AND next_attempt_at > now())
 				AND (SELECT count(*) = 3 FROM product_image_variant WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND parent_upload_id=$5::uuid)
 				AND (SELECT count(*) = 0 FROM product_image_variant WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND parent_upload_id=$8::uuid)
 				AND (SELECT count(*) = 1 FROM idempotency_record WHERE tenant_id=$1::uuid AND scope='upload.rollback.drill.sentinel.v1')
@@ -1105,7 +1416,8 @@ func (executor *ProductionExecutor) seedDurableSentinels(ctx context.Context) er
 		`, drillTenantID, drillStoreID, drillOutletID, stockSentinelID, imageSentinelID,
 			finalizeSentinelID, quarantineSentinelID, workerSentinelID, auditSentinelID,
 			categorySentinelID, productSentinelID, listingSentinelID, importRunID,
-			stockSnapshotID, publishLedgerID).Scan(&valid); err != nil {
+			stockSnapshotID, publishLedgerID, freshSentinelID, freshFinalizeID,
+			freshWorkerID).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {
@@ -1296,4 +1608,8 @@ func deterministicPNG() []byte {
 		return nil
 	}
 	return body.Bytes()
+}
+
+func freshRollbackCSV() []byte {
+	return []byte("sku,quantity\nfresh-rollback-drill,1\n")
 }

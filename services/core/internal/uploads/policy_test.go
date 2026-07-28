@@ -161,6 +161,8 @@ func TestPolicyRejectsActionIncompatibleLifecycleTuples(t *testing.T) {
 	}{
 		{name: "create ready", action: PolicyCreate, kind: KindStockSheet, status: status(StateReady, ScanClean, ProcessingComplete)},
 		{name: "finalize ready", action: PolicyFinalize, kind: KindStockSheet, status: status(StateReady, ScanClean, ProcessingComplete)},
+		{name: "processing-to-ready already ready", action: PolicyProcessingToReady, kind: KindStockSheet, status: status(StateReady, ScanClean, ProcessingComplete)},
+		{name: "processing-to-ready product image", action: PolicyProcessingToReady, kind: KindProductImage, status: status(StateProcessing, ScanClean, ProcessingInProgress)},
 		{name: "public variant ready", action: PolicyPublicVariant, kind: KindProductImage, status: status(StateReady, ScanClean, ProcessingComplete)},
 		{name: "public variant queued", action: PolicyPublicVariant, kind: KindProductImage, status: status(StateProcessing, ScanClean, ProcessingQueued)},
 	}
@@ -170,16 +172,21 @@ func TestPolicyRejectsActionIncompatibleLifecycleTuples(t *testing.T) {
 			input.Kind = test.kind
 			input.Status = test.status
 			decision := EvaluatePolicy(input)
-			if decision.Allowed || decision.ProblemCode != ProblemStateInvalidTransition {
-				t.Fatalf("decision = %#v, want invalid transition denial", decision)
+			wantCode := ProblemStateInvalidTransition
+			if test.action == PolicyProcessingToReady && test.kind == KindProductImage {
+				wantCode = ProblemKindNotAllowed
+			}
+			if decision.Allowed || decision.ProblemCode != wantCode {
+				t.Fatalf("decision = %#v, want denial %s", decision, wantCode)
 			}
 		})
 	}
 }
 
-func TestPolicyEmergencyPauseBlocksOnlyCreateAndFinalize(t *testing.T) {
+func TestPolicyEmergencyPauseBlocksCreateFinalizeAndSheetProcessingToReady(t *testing.T) {
 	paused := ResolveGuardSnapshot([]GuardPolicyRow{
 		{Key: GuardStockSheetEnabled, Enabled: true},
+		{Key: GuardFreshProduceSheetEnabled, Enabled: true},
 		{Key: GuardProductImageEnabled, Enabled: true},
 		{Key: GuardScanEnforce, Enabled: true},
 		{Key: GuardPublicVariantsEnabled, Enabled: true},
@@ -191,6 +198,22 @@ func TestPolicyEmergencyPauseBlocksOnlyCreateAndFinalize(t *testing.T) {
 		input.Guards = paused
 		if decision := EvaluatePolicy(input); decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled {
 			t.Fatalf("paused %s decision = %#v", action, decision)
+		}
+	}
+	for _, kind := range []UploadKind{KindStockSheet, KindFreshProduceSheet} {
+		input := allowedPolicyInput(PolicyProcessingToReady)
+		input.Kind = kind
+		input.Status = status(StateProcessing, ScanClean, ProcessingInProgress)
+		input.Guards = paused
+		decision := EvaluatePolicy(input)
+		if decision.Allowed || decision.ProblemCode != ProblemFeatureDisabled ||
+			decision.ReasonCode != "emergency_pause" {
+			t.Fatalf("paused %s processing-to-ready decision = %#v", kind, decision)
+		}
+
+		input.Guards = fullyEnabledGuards()
+		if decision := EvaluatePolicy(input); !decision.Allowed {
+			t.Fatalf("resumed %s processing-to-ready decision = %#v", kind, decision)
 		}
 	}
 	for _, action := range []PolicyAction{PolicyMetadataRead, PolicyRecovery} {

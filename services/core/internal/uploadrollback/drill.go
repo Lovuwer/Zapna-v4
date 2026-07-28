@@ -18,6 +18,10 @@ var orderedRuleIDs = [...]string{
 	"rollback.create_blocked",
 	"rollback.finalize_blocked",
 	"rollback.readiness_preserved",
+	"rollback.fresh_create_blocked",
+	"rollback.fresh_finalize_blocked",
+	"rollback.fresh_processing_blocked",
+	"rollback.fresh_readiness_preserved",
 	"rollback.quarantine_preserved",
 	"rollback.audit_idempotency_preserved",
 	"rollback.worker_recovery_preserved",
@@ -54,6 +58,9 @@ type Executor interface {
 	CreateBlocked(context.Context) (bool, error)
 	FinalizeBlocked(context.Context) (bool, error)
 	ReadinessPreservedAndPublicVariantDenied(context.Context) (bool, error)
+	FreshCreateBlocked(context.Context) (bool, error)
+	FreshFinalizeBlocked(context.Context) (bool, error)
+	FreshReadinessPreserved(context.Context) (bool, error)
 	ComparePreservation(context.Context, PreservationState) (PreservationResult, error)
 	RestoreGuards(context.Context, GuardState) error
 	GuardsRestored(context.Context, GuardState) (bool, error)
@@ -61,10 +68,11 @@ type Executor interface {
 }
 
 type PreservationResult struct {
-	QuarantinePreserved        bool
-	AuditIdempotencyPreserved  bool
-	WorkerBlockedUnderRollback bool
-	PublishedCatalogUnchanged  bool
+	QuarantinePreserved             bool
+	AuditIdempotencyPreserved       bool
+	WorkerBlockedUnderRollback      bool
+	FreshWorkerBlockedUnderRollback bool
+	PublishedCatalogUnchanged       bool
 }
 
 func Run(ctx context.Context, stackRunProofSHA256 string, executor Executor, now func() time.Time) (report Report) {
@@ -158,12 +166,20 @@ func runWithCleanupTimeout(
 	setCheck(&report, "rollback.finalize_blocked", finalizeErr == nil && finalizeBlocked)
 	readinessPreserved, readinessErr := executor.ReadinessPreservedAndPublicVariantDenied(ctx)
 	setCheck(&report, "rollback.readiness_preserved", readinessErr == nil && readinessPreserved)
+	freshCreateBlocked, freshCreateErr := executor.FreshCreateBlocked(ctx)
+	setCheck(&report, "rollback.fresh_create_blocked", freshCreateErr == nil && freshCreateBlocked)
+	freshFinalizeBlocked, freshFinalizeErr := executor.FreshFinalizeBlocked(ctx)
+	setCheck(&report, "rollback.fresh_finalize_blocked", freshFinalizeErr == nil && freshFinalizeBlocked)
+	freshReadinessPreserved, freshReadinessErr := executor.FreshReadinessPreserved(ctx)
+	setCheck(&report, "rollback.fresh_readiness_preserved", freshReadinessErr == nil && freshReadinessPreserved)
 
 	preserved, preserveErr := executor.ComparePreservation(ctx, before)
 	if preserveErr == nil {
 		setCheck(&report, "rollback.quarantine_preserved", preserved.QuarantinePreserved)
 		setCheck(&report, "rollback.audit_idempotency_preserved", preserved.AuditIdempotencyPreserved)
-		workerBlockedUnderRollback = preserved.WorkerBlockedUnderRollback
+		setCheck(&report, "rollback.fresh_processing_blocked", preserved.FreshWorkerBlockedUnderRollback)
+		workerBlockedUnderRollback = preserved.WorkerBlockedUnderRollback ||
+			preserved.FreshWorkerBlockedUnderRollback
 		setCheck(&report, "rollback.published_catalog_checkout_state_unchanged", preserved.PublishedCatalogUnchanged)
 	}
 	return report

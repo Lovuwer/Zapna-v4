@@ -2303,6 +2303,24 @@ func (q *Queries) ListV2029VariantOriginCandidates(ctx context.Context, arg List
 	return items, nil
 }
 
+const lockV2029UploadGuardScope = `-- name: LockV2029UploadGuardScope :exec
+SELECT pg_advisory_xact_lock(hashtextextended(
+  'v2-029:upload-guard:' || $1::text || ':' || $2::text || ':' || $3::text,
+  0
+))
+`
+
+type LockV2029UploadGuardScopeParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+func (q *Queries) LockV2029UploadGuardScope(ctx context.Context, arg LockV2029UploadGuardScopeParams) error {
+	_, err := q.db.Exec(ctx, lockV2029UploadGuardScope, arg.TenantID, arg.StoreID, arg.OutletID)
+	return err
+}
+
 const markV2029UploadFinalizePending = `-- name: MarkV2029UploadFinalizePending :one
 UPDATE upload_object
 SET state = 'finalize_pending',
@@ -3600,14 +3618,20 @@ func (q *Queries) TakeOverV2029ExpiredScanWork(ctx context.Context, arg TakeOver
 }
 
 const upsertV2029UploadGuardPolicy = `-- name: UpsertV2029UploadGuardPolicy :one
+WITH guard_lock AS (
+  SELECT pg_advisory_xact_lock(hashtextextended(
+    'v2-029:upload-guard:' || $1::text || ':' || $2::text || ':' || $3::text,
+    0
+  ))
+)
 INSERT INTO upload_guard_policy (
   tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id,
   created_at, updated_at
 )
-VALUES (
+SELECT
   $1::uuid, $2::uuid, $3::uuid, $4, $5,
   $6::uuid, $7::timestamptz, $7::timestamptz
-)
+FROM guard_lock
 ON CONFLICT (tenant_id, store_id, outlet_id, guard_key) DO UPDATE
 SET enabled = EXCLUDED.enabled,
     updated_by_actor_id = EXCLUDED.updated_by_actor_id,

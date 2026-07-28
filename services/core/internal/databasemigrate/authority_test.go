@@ -420,26 +420,39 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
 		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
+		"table:api_namespace_registry": "application", "table:api_route_version": "application",
 	}
-	if err := validateCutoverOwners(legacy, "application"); err != nil {
+	if phase, err := validateCutoverOwners(legacy, "application"); err != nil || phase != cutoverOwnershipLegacy {
 		t.Fatalf("legacy owner set rejected: %v", err)
 	}
 	cutover := map[string]string{
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
+		"table:api_namespace_registry": ownerRole, "table:api_route_version": ownerRole,
 	}
-	if err := validateCutoverOwners(cutover, "application"); err != nil {
+	if phase, err := validateCutoverOwners(cutover, "application"); err != nil || phase != cutoverOwnershipComplete {
 		t.Fatalf("idempotent owner set rejected: %v", err)
+	}
+	registryAdoption := mapsClone(cutover)
+	registryAdoption["table:api_namespace_registry"] = "application"
+	registryAdoption["table:api_route_version"] = "application"
+	if phase, err := validateCutoverOwners(registryAdoption, "application"); err != nil || phase != cutoverOwnershipRegistryAdoption {
+		t.Fatalf("exact registry-adoption owner set rejected: %v", err)
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
-	if err := validateCutoverOwners(mixed, "application"); err == nil {
+	if _, err := validateCutoverOwners(mixed, "application"); err == nil {
 		t.Fatal("mixed owner state was accepted")
+	}
+	partialRegistryAdoption := mapsClone(registryAdoption)
+	partialRegistryAdoption["table:api_route_version"] = ownerRole
+	if _, err := validateCutoverOwners(partialRegistryAdoption, "application"); err == nil {
+		t.Fatal("partial registry-adoption owner state was accepted")
 	}
 	unknown := mapsClone(legacy)
 	unknown["database"] = "hostile"
-	if err := validateCutoverOwners(unknown, "application"); err == nil {
+	if _, err := validateCutoverOwners(unknown, "application"); err == nil {
 		t.Fatal("unknown owner was accepted")
 	}
 }

@@ -158,6 +158,19 @@ func TestGuardSnapshotZeroValueIsFailClosed(t *testing.T) {
 	assertFailClosedGuardSnapshot(t, snapshot, GuardSnapshotUnavailable)
 }
 
+func TestGuardSnapshotProcessingToReadyFollowsEmergencyPause(t *testing.T) {
+	if !CompiledGuardDefaults().ProcessingToReadyEnabled() {
+		t.Fatal("healthy unpaused defaults blocked processing-to-ready")
+	}
+	paused := ResolveGuardSnapshot([]GuardPolicyRow{{Key: GuardEmergencyPause, Enabled: true}}, nil)
+	if paused.ProcessingToReadyEnabled() {
+		t.Fatal("emergency pause allowed processing-to-ready")
+	}
+	if (GuardSnapshot{}).ProcessingToReadyEnabled() {
+		t.Fatal("unavailable guard snapshot allowed processing-to-ready")
+	}
+}
+
 func TestGuardKeysReturnsAnIndependentCopy(t *testing.T) {
 	keys := GuardKeys()
 	keys[0] = "tampered"

@@ -205,7 +205,20 @@ func (transaction postgresUploadTransaction) BeginCreate(ctx context.Context, re
 	if transaction.idempotency == nil || transaction.tx == nil {
 		return idempotency.BeginResult{}, ErrUploadConfiguration
 	}
-	return transaction.idempotency.BeginTx(ctx, transaction.tx, record)
+	begin, err := transaction.idempotency.BeginTx(ctx, transaction.tx, record)
+	if err != nil || begin.Outcome != idempotency.BeginInProgress || begin.Record.State != idempotency.StateFailedRetry {
+		return begin, err
+	}
+	restarted, err := transaction.idempotency.RestartFailedRetryableTx(
+		ctx, transaction.tx, record.TenantID, record.Scope, record.Key, record.RequestHash,
+	)
+	if err != nil {
+		return idempotency.BeginResult{}, err
+	}
+	if !restarted.Won {
+		return idempotency.BeginResult{Outcome: idempotency.BeginInProgress, Record: restarted.Record}, nil
+	}
+	return idempotency.BeginResult{Outcome: idempotency.BeginStarted, Record: restarted.Record}, nil
 }
 
 func (transaction postgresUploadTransaction) CreateUpload(ctx context.Context, record uploadRecord) (uploadRecord, error) {
@@ -520,11 +533,15 @@ func (transaction postgresUploadTransaction) WriteAudit(ctx context.Context, ent
 	return audit.RequiredWriteTx(ctx, transaction.audit, transaction.tx, entry)
 }
 
-func (transaction postgresUploadTransaction) CompleteCreate(ctx context.Context, completion idempotency.ResourceCompletion) error {
+func (transaction postgresUploadTransaction) CompleteCreate(ctx context.Context, completion idempotency.ResourceCompletion, attemptID string) error {
 	if transaction.idempotency == nil || transaction.tx == nil {
 		return ErrUploadConfiguration
 	}
-	return transaction.idempotency.CompleteResourceTx(ctx, transaction.tx, completion)
+	return transaction.idempotency.CompleteResourceTx(
+		idempotency.ContextWithIdempotencyAttempt(ctx, attemptID),
+		transaction.tx,
+		completion,
+	)
 }
 
 func (transaction postgresUploadTransaction) CompleteStoredResponse(ctx context.Context, completion idempotency.StoredResponseCompletion) error {

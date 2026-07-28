@@ -18,7 +18,7 @@ func validateEvidenceAttemptPermissions(mode os.FileMode) bool {
 }
 
 func syncEvidenceDirectory(directory string) error {
-	directoryHandle, err := os.Open(directory)
+	directoryHandle, err := os.Open(directory) // #nosec G304 -- directory is the validated private evidence attempt directory and is opened only for fsync.
 	if err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func syncEvidenceDirectory(directory string) error {
 
 func acquireEvidenceAttemptLock(attemptDirectory string) (func(), error) {
 	lockPath := filepath.Join(attemptDirectory, ".evidence.lock")
-	lock, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 -- lockPath uses a fixed filename under the validated private attempt directory.
 	if err != nil {
 		return nil, err
 	}

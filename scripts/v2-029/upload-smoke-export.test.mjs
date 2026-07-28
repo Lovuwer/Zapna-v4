@@ -64,6 +64,40 @@ test("refuses partial or stale source evidence before writing any fixture", {
   }
 });
 
+test("refuses missing fresh provider and rollback evidence before writing any fixture", {
+  skip: process.platform === "win32",
+}, () => {
+  for (const [artifact, expectedError, mutate] of [
+    ["provider-capabilities.json", /scenario evidence/, (report) => {
+      report.command_exits = report.command_exits.filter(({ command_id }) =>
+        command_id !== "provider.fresh_produce_end_to_end_pass_verified");
+    }],
+    ["rollback-drill-report.json", /rollback drill report is invalid/, (report) => {
+      report.checks = report.checks.filter(({ rule_id }) =>
+        rule_id !== "rollback.fresh_processing_blocked");
+    }],
+  ]) {
+    const fixture = liveArtifacts();
+    try {
+      const path = join(fixture.artifactRoot, artifact);
+      const report = JSON.parse(readFileSync(path, "utf8"));
+      mutate(report);
+      writePrivateJSON(path, report, false);
+      assert.throws(() => exportV2029LiveSmokeFixtures({
+        artifactRoot: fixture.artifactRoot,
+        fixtureRoot: fixture.fixtureRoot,
+        window: "v2-029-rc-001",
+        environment: "staging",
+        actorRole: "role:sre_oncall",
+        repoRoot: resolve("."),
+      }), expectedError);
+      assert.deepEqual(readdirSync(fixture.fixtureRoot), []);
+    } finally {
+      fixture.cleanup();
+    }
+  }
+});
+
 test("refuses caller-labelled local runtime evidence as staging", {
   skip: process.platform === "win32",
 }, () => {

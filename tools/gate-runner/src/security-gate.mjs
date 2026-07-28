@@ -48,23 +48,37 @@ const V2_029_OPERATIONAL_DOC_CONTRACTS = Object.freeze([
   ["docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md", ["private", "versioned", "path-style", "SSE-KMS", "OpenBao", "mounted", "service identity", "lifecycle", "rotation", "monitoring", "backup", "restore", "fail closed"]],
   ["docs/release/production-readiness/v2-029/clamd-provisioning.md", ["digest-pinned", "network-isolated", "StreamMaxLength", "MaxScanSize", "MaxFileSize", "MaxRecursion", "MaxFiles", "AlertExceedsMax", "24 hours"]],
   ["docs/release/production-readiness/v2-029/capability-provisioning.md", ["least privilege", "v2_029_upload_support_case_bind", "CLI upload-access-provision bind", "revoke"]],
-  ["docs/release/production-readiness/v2-029/guard-provisioning.md", ["uploads.stock_sheet.enabled", "uploads.product_image.enabled", "uploads.scan.enforce", "uploads.product_image.public_variants.enabled", "uploads.emergency_pause"]],
+  ["docs/release/production-readiness/v2-029/guard-provisioning.md", ["uploads.stock_sheet.enabled", "uploads.fresh_produce_sheet.enabled", "uploads.product_image.enabled", "uploads.scan.enforce", "uploads.product_image.public_variants.enabled", "uploads.emergency_pause"]],
   ["docs/release/production-readiness/v2-029/rollback-drill.md", ["rollback", "create", "finalize", "readiness", "quarantine", "audit", "idempotency", "recovery", "scrub"]],
-  ["ops/runbooks/v2-029-upload-incident.md", ["emergency pause", "scanner outage", "stale signatures", "storage failure", "worker", "fail closed"]],
+  ["ops/runbooks/v2-029-upload-incident.md", ["emergency pause", "uploads.fresh_produce_sheet.enabled", "fresh processing", "fresh readiness", "scanner outage", "stale signatures", "storage failure", "worker", "fail closed"]],
+  ["scripts/v2-029/upload-rc-stack.ts", ["pg_advisory_xact_lock", "v2-029:upload-guard:", "uploads.product_image.public_variants.enabled", "FROM guard_lock"]],
 ]);
-export const V2_029_SMOKE_SCENARIOS = Object.freeze({
-  "upload-provider-contract": [
+const V2_029_HISTORICAL_SYNTHETIC_SMOKE_SCENARIOS = Object.freeze({
+  "upload-provider-contract": Object.freeze([
     "presigned_post_finalize", "wrong_type_rejected", "wrong_size_rejected", "wrong_checksum_rejected",
     "policy_field_injection_rejected", "adversarial_container_rejected", "aead_context_binding",
     "key_rotation_inventory", "clamd_clean_eicar", "clamd_limit_fail_closed", "metadata_stripping", "no_storage_leak",
+  ]),
+  "upload-rollback": Object.freeze([
+    "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
+    "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+  ]),
+});
+export const V2_029_SMOKE_SCENARIOS = Object.freeze({
+  "upload-provider-contract": [
+    ...V2_029_HISTORICAL_SYNTHETIC_SMOKE_SCENARIOS["upload-provider-contract"],
+    "fresh_csv_create_finalize_ready_source", "fresh_xlsx_create_finalize_ready_source",
+    "fresh_guard_isolation", "fresh_idempotency_scope_isolation",
   ],
   "upload-scanner-outage": [
     "scanner_down_fail_closed", "stale_signature", "malformed_version", "future_signature",
     "cache_boundary", "deployment_clock_jump", "worker_recovery",
   ],
   "upload-rollback": [
-    "create_blocked", "finalize_blocked", "readiness_preserved", "quarantine_preserved",
-    "audit_idempotency_preserved", "worker_recovery", "published_domains_untouched",
+    "create_blocked", "finalize_blocked", "readiness_preserved",
+    "fresh_create_blocked", "fresh_finalize_blocked", "fresh_processing_blocked", "fresh_readiness_preserved",
+    "quarantine_preserved", "audit_idempotency_preserved", "worker_recovery",
+    "published_catalog_checkout_state_unchanged", "guard_state_restored",
   ],
   "upload-kms-outage": [
     "kms_unavailable_fail_closed", "create_finalize_blocked", "worker_ready_transition_blocked",
@@ -406,6 +420,22 @@ function validateV2029ClosedSchema(value, repoPath) {
   return problems;
 }
 
+function v2029UploadSmokeScenarios(value, repoPath) {
+  const currentScenarios = V2_029_SMOKE_SCENARIOS[value?.mode];
+  const historicalScenarios = V2_029_HISTORICAL_SYNTHETIC_SMOKE_SCENARIOS[value?.mode];
+  if (!currentScenarios || !historicalScenarios) return currentScenarios;
+
+  const historicalFixture = repoPath ===
+      `docs/release/production-readiness/v2-029/evidence/${value.mode}.fixture.json` &&
+    value.window === "local-synthetic-v2-029" &&
+    value.environment === "local" &&
+    value.evidence_source === "local_synthetic_fixture" &&
+    value.captured_at === "2026-07-12T00:00:00.000Z" &&
+    value.synthetic === true &&
+    value.scrubbed === true;
+  return historicalFixture ? historicalScenarios : currentScenarios;
+}
+
 function v2029SchemaFor(value, repoPath) {
   const evidenceRoot = "docs/release/production-readiness/v2-029/evidence";
   if (repoPath === V2_029_SYNTHETIC_EVIDENCE_PATH) {
@@ -422,7 +452,7 @@ function v2029SchemaFor(value, repoPath) {
     });
   }
   if (value?.schema_version === "v2-029.upload-smoke.v1") {
-    const scenarios = V2_029_SMOKE_SCENARIOS[value?.mode];
+    const scenarios = v2029UploadSmokeScenarios(value, repoPath);
     if (!scenarios || repoPath !== `${evidenceRoot}/${value.mode}.fixture.json`) return undefined;
     return objectField({
       schema_version: fixedField("v2-029.upload-smoke.v1"),

@@ -38,6 +38,7 @@ const requiredProviderIntegrationTests = [
   { commandID: "provider.s3_integration_pass_verified", packageName: "github.com/zapna/core/internal/uploads", testName: "TestS3StorageIntegration" },
   { commandID: "provider.ready_stock_sheet_pass_verified", packageName: "github.com/zapna/core/internal/uploads", testName: "TestReadyStockSheetSourcePostgresS3Integration" },
   { commandID: "provider.public_boundary_pass_verified", packageName: "github.com/zapna/core/cmd/core", testName: "TestUploadPromotedRegressionsCrossPublicHTTPAndPostgres" },
+  { commandID: "provider.fresh_produce_end_to_end_pass_verified", packageName: "github.com/zapna/core/cmd/core", testName: "TestFreshProduceSheetPostgresS3EndToEndIntegration" },
   { commandID: "provider.validation_contract_pass_verified", packageName: "github.com/zapna/core/internal/uploads", testName: "TestValidationCreationInputEnforcesKindTypeSizeChecksumFilenameAndScope" },
   { commandID: "provider.reference_key_rotation_pass_verified", packageName: "github.com/zapna/core/internal/uploads", testName: "TestStorageReferenceKeyRotationAndConfigurationValidation" },
   { commandID: "provider.clamd_clean_eicar_limit_outage_pass_verified", packageName: "github.com/zapna/core/internal/uploads", testName: "TestClamdIntegrationCleanEICARLimitAndOutage" },
