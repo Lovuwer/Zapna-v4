@@ -15,34 +15,57 @@
 
 All builds, tests, generation, migrations, scanners, and diagnostics ran on
 `zapna-v2-029-test`. The retained final-source snapshot is
-`/var/tmp/v2-029-plan16-task2`.
+`/var/tmp/v2-029-plan16-task2`. Unless a different working directory is shown,
+commands ran from that repository root. The timed deterministic evidence is
+under `/var/tmp/v2-029-plan16-evidence-timed`; its `SHA256SUMS` file has
+SHA-256 `83b100d05e584d343d73cd9c8faf2839e434c787a79d9d247504dba3105e6c0a`.
+Each named row below has matching `<name>.log`, `<name>.time`, and
+`<name>.exit` files there.
 
-| Command | Exit | Result / artifact |
-| --- | ---: | --- |
-| Exact Plan 16 non-integration Go package command | 0 | Passed; `/var/tmp/v2-029-plan16-go-repair.OlQ8Uf`. |
-| Exact Plan 16 integration Go command with `GOFLAGS=-p=1` | 0 | Ran rather than skipped and passed; `/var/tmp/v2-029-plan16-integration-serial.0M1N6P`. |
-| `node --experimental-strip-types --test --test-name-pattern "V2-029\|fresh" scripts/repo/api-gate.test.mjs` | 0 | 29 passed, 0 failed; `/var/tmp/v2-029-api-focused-fixed.log`. |
-| `node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/db-gate.test.mjs` | 0 | Passed; `/var/tmp/v2-029-db-focused-fixed.log`. |
-| `corepack pnpm api:generate --report json --spec V2-029` | 0 | Generation completed. |
-| `corepack pnpm api:lint --report json --spec V2-029` | 0 | Passed. |
-| `corepack pnpm api:check-drift --report json --spec V2-029` | 0 | No generated drift. |
-| `corepack pnpm api:compat --report json --spec V2-029` | 0 | Additive compatibility classification passed. |
-| V2-024 and V2-050 API lint/drift/compat regression gates | 0 | Shared contract regressions passed. |
-| `corepack pnpm storefront-api:usage --report json --spec V2-050` | 0 | Storefront usage passed after typed logout repair. |
-| `corepack pnpm repo:observability -- --spec V2-029 --report json` | 0 | 53 passed, 0 failed, 0 warnings; `/var/tmp/v2-029-plan08-repo-observability.log`. |
-| `corepack pnpm repo:security -- --spec V2-029 --report json` | 0 | 35 passed, 0 failed, 0 warnings; `/var/tmp/v2-029-security-repair-final.log`. |
-| `corepack pnpm install --frozen-lockfile` with pnpm `10.12.1` | 0 | Reproducible dependency install passed. |
-| Live brace-glob reproducer for minimatch `5.1.9` patched, `9.0.8`, and `10.2.5` | 0 | All three generations passed. |
-| `corepack pnpm@11.4.0 --pm-on-fail=ignore audit --json` | 0 | Zero info/low/moderate/high/critical findings; `/var/tmp/v2-029-pnpm-audit-fixed.json`. |
-| Plan 08 observability-gate tests | 0 | 14 passed, 0 failed. |
-| Plan 08 smoke tests | 0 | 10 passed, 0 failed, 1 platform-specific skip. |
-| Plan 08 production-readiness tests | 0 | 24 passed, 0 failed. |
-| Plan 08 security-gate tests | 0 | 24 passed, 0 failed. |
-| Exact Plan 08 focused Go package command with `set -o pipefail` | 0 | All five packages passed after `6c27e72`; `/var/tmp/v2-029-plan08-go-focused-repair.log`. |
-| `upload-rc-stack.ts verify-compose ... --allow-unresolved-deployment-secret-paths --report json` | 0 | Compose policy passed with no failed rules; `/var/tmp/v2-029-plan08-verify-compose.log`. |
-| `corepack pnpm repo:spec --report json` | 0 | 1 passed, 0 failed, 0 warnings; `/var/tmp/v2-029-ledger-spec.log`. |
-| `corepack pnpm repo:docs --report json` | 0 | 1 passed, 0 failed, 0 warnings; `/var/tmp/v2-029-ledger-docs.log`. |
-| `git diff --check` | 0 | No whitespace errors. |
+| Exact command | CWD / required environment | Exit | Duration | Result / artifact name |
+| --- | --- | ---: | ---: | --- |
+| `go test ./internal/uploads ./internal/api ./internal/httpserver ./internal/jobs ./internal/observability ./internal/uploadrollback ./cmd/core ./cmd/upload-recovery -run 'Test.*FreshProduce\|Test.*Upload.*Route\|Test.*Upload.*Readiness\|Test.*Upload.*Runtime\|Test.*Upload.*Observability\|Test.*Upload.*Recovery\|Test.*Upload.*Rollback' -count=1` | `services/core`; `ZAPNA_REQUIRE_INTEGRATION_DB=1`; a nonempty bounded fixture marker was supplied, but no integration-tag test consumed it | 0 | 13.74 s | All requested packages passed; `go-nonintegration.*`. |
+| `GOFLAGS=-p=1 go test -tags=integration ./internal/uploads ./internal/httpserver ./internal/jobs ./internal/uploadrollback ./cmd/core -run 'Test.*FreshProduce\|Test.*Upload.*Public.*Postgres\|Test.*Upload.*Worker\|Test.*Upload.*Rollback' -count=1` | `services/core`; `ZAPNA_REQUIRE_INTEGRATION_DB=1`; isolated loopback Postgres fixture; serialized packages | 0 | 23.220 s reported package total | Ran rather than skipped; all five packages passed. `/var/tmp/v2-029-plan16-integration-serial.0M1N6P/go-integration.txt`, SHA-256 `73d61736c47ca8d71d7917f3e1eb94d95599a1766000ba2e9ea3a394b5918ccb`. |
+| `node --experimental-strip-types --test --test-name-pattern 'V2-029\|fresh' scripts/repo/api-gate.test.mjs` | repository root | 0 | 5.89 s | 29 passed, 0 failed; `api-gate.*`. |
+| `node --experimental-strip-types --test --test-name-pattern 'V2-029\|fresh' scripts/repo/observability-gate.test.mjs` | repository root | 0 | 2.00 s | Focused observability contract passed; `observability-gate.*`. |
+| `node --experimental-strip-types --test scripts/v2-029/upload-rc-capabilities.test.mjs scripts/v2-029/upload-rc-release-artifacts.test.mjs scripts/v2-029/upload-smoke-export.test.mjs scripts/launch/smoke.test.mjs tools/gate-runner/src/security-gate.test.mjs` | repository root | 0 | 74.70 s | Existing six-mode evidence authority plus additive fresh scenarios passed; `evidence-tests.*`. |
+| `corepack pnpm db:migration:check --report json --spec V2-029` | repository root | 0 | 319.62 s | Migration authority gate passed; `migration-check.*`. |
+| `corepack pnpm api:generate --report json --spec V2-029` | repository root | 0 | 2.80 s | Existing generator completed; `api-generate.*`. |
+| `corepack pnpm api:lint --report json --spec V2-029` | repository root | 0 | 3.80 s | V2-029 API lint passed; `api-lint-v2029.*`. |
+| `corepack pnpm api:check-drift --report json --spec V2-029` | repository root | 0 | 2.70 s | Generated artifacts had no drift; `api-drift-v2029.*`. |
+| `corepack pnpm api:compat --report json --spec V2-029` | repository root | 0 | 1.90 s | Additive compatibility passed; `api-compat-v2029.*`. |
+| `corepack pnpm repo:observability -- --spec V2-029 --report json` | repository root | 0 | 1.49 s | 53 passed, 0 failed, 0 warnings; `repo-observability.*`. |
+| `corepack pnpm api:lint --report json --spec V2-024` | repository root | 0 | 3.58 s | Shared-contract regression passed; `api-lint-v2024.*`. |
+| `corepack pnpm api:check-drift --report json --spec V2-024` | repository root | 0 | 2.97 s | Shared-contract regression passed; `api-drift-v2024.*`. |
+| `corepack pnpm api:compat --report json --spec V2-024` | repository root | 0 | 1.97 s | Shared-contract regression passed; `api-compat-v2024.*`. |
+| `corepack pnpm api:lint --report json --spec V2-050` | repository root | 0 | 3.35 s | Shared-contract regression passed; `api-lint-v2050.*`. |
+| `corepack pnpm api:check-drift --report json --spec V2-050` | repository root | 0 | 2.95 s | Shared-contract regression passed; `api-drift-v2050.*`. |
+| `corepack pnpm api:compat --report json --spec V2-050` | repository root | 0 | 1.99 s | Shared-contract regression passed; `api-compat-v2050.*`. |
+| `corepack pnpm storefront-api:usage --report json --spec V2-050` | repository root | 0 | 0.68 s | Generated Storefront client usage passed; `storefront-usage.*`. |
+
+The pinned security command previously passed 35 checks with no
+failures/warnings. Its retained log is
+`/var/tmp/v2-029-security-repair-final.log`, SHA-256
+`934942b4c9658bfd091f989ece2ffaa0322e7a45bf1a5c73b345c9c1eabd4eb9`.
+A timed refresh is being recorded separately because a worker restart removed
+the ephemeral scanner binaries; the first 2.39-second refresh attempt failed
+only with scanner `ENOENT` and is not represented as a passing gate.
+
+Additional repair and Plan 08 preflight evidence retained:
+
+- `node --experimental-strip-types --test --test-name-pattern 'V2-029' scripts/repo/db-gate.test.mjs`: exit `0`, 50.649 s TAP duration,
+  `/var/tmp/v2-029-db-focused-fixed.log`, SHA-256
+  `0a819d31fac978b8fecbbb1be0013ad55122b2c4ab523582604b785696feb4ae`.
+- Exact Plan 08 focused Go packages: exit `0`,
+  `/var/tmp/v2-029-plan08-go-focused-repair.log`, SHA-256
+  `a1d22fd53973185b2ccb8b6555ad01e8648958a5a356aa0e6919ef15faee6707`.
+- Compose policy preflight: exit `0`, no failed rules,
+  `/var/tmp/v2-029-plan08-verify-compose.log`, SHA-256
+  `38da3aa66c448f8b1268dabca5b0266e666b2d5f2a208517df710f3fba92fd64`.
+- `corepack pnpm repo:spec --report json` and
+  `corepack pnpm repo:docs --report json`: exit `0`, one pass each; final
+  evidence-repair reruns are recorded with the evidence commit.
+- `git diff --check`: exit `0`.
 
 ## Material Findings And Repairs
 
@@ -62,10 +85,14 @@ All builds, tests, generation, migrations, scanners, and diagnostics ran on
 - Luna was unavailable. The user-authorized `codex-auto-review` equivalent
   independently reviewed `100a7cb`: no P0-P3, `APPROVE_SLICE_SCOPE`, with
   production readiness blocked only on Plans 08/09.
-- Terra accepted the source implementation through `6e4d26e`, then correctly
-  blocked `100a7cb` because Plans 14-16 lacked canonical verification records.
-  This record set and synchronized plan checkboxes are the repair and require a
-  fresh Terra and fallback-forensic review before landing.
+- Terra accepted the source implementation through `6e4d26e`. Terra and the
+  fallback forensic reviewer then correctly blocked `0dbe6bb` because the
+  initial canonical records omitted exact commands, durations, fixture
+  identity, artifact hashes, and valid verdict syntax.
+- This detailed record is the P2 repair. Fresh Terra and `codex-auto-review`
+  reviews must bind the final evidence-repair SHA before landing; their exact
+  identities, reviewed SHA, findings, repairs, and verdicts are appended after
+  that immutable commit exists.
 
 ## External Live-Evidence Blocker
 
@@ -82,6 +109,6 @@ Plan 09 consequently cannot freeze canonical `S0` or run its protected trusted
 review workflow. These external readiness blockers do not invalidate or block
 landing the bounded review-clean source slice.
 
-`slice_scope_verdict: PENDING_REVIEW_AFTER_EVIDENCE_REPAIR`
+`slice_scope_verdict: BLOCK_SLICE_SCOPE`
 
 `production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY`

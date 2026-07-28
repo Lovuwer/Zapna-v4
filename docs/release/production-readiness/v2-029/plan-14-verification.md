@@ -13,25 +13,27 @@
 ## Focused Verification
 
 All build and test commands ran on `zapna-v2-029-test`; no build or test ran
-locally.
+locally. The working directory was
+`/var/tmp/v2-029-plan16-task2/services/core`; no special environment was
+required.
 
-| Command | Exit | Result |
-| --- | ---: | --- |
-| `go test ./internal/uploads -run "Test.*FreshProduce\|TestValidationContractConstants\|TestGuard\|TestPolicy\|TestUploadContentDetection\|TestSheetSafety\|TestReadyStockSheet\|TestRecoveryManifest\|TestRecoveryExporter\|TestRecoveryService\|TestStorageReference\|TestUploadObservability\|TestUploadWorker" -count=1` | 0 | Fresh kind, guard/idempotency isolation, shared sheet validation, worker/readiness, sealed authority, recovery, and bounded telemetry passed. |
-| `go test ./internal/uploads -count=1` | 0 | Complete owning-package unit gate passed. |
-| `git diff --check` | 0 | No whitespace errors. |
+| Exact command | Exit | Duration | Result / cloud artifact / SHA-256 |
+| --- | ---: | ---: | --- |
+| `go test ./internal/uploads -run 'Test.*FreshProduce\|TestValidationContractConstants\|TestGuard\|TestPolicy\|TestUploadContentDetection\|TestSheetSafety\|TestReadyStockSheet\|TestRecoveryManifest\|TestRecoveryExporter\|TestRecoveryService\|TestStorageReference\|TestUploadObservability\|TestUploadWorker' -count=1` | 0 | 5.62 s | Fresh kind, guard/idempotency isolation, validation, worker/readiness, sealed authority, recovery, and bounded telemetry passed. `/var/tmp/v2-029-plan14-focused.log`, SHA-256 `075e4011da50a4dfdc2c4dd6dcfc2484ec1fa142d9142c5cd67042adaf5a5ae6`; timing `/var/tmp/v2-029-plan14-focused.time`, SHA-256 `81f0a6c761879c8f727c65e01d4e0d4621d6fb90f0553048c9d6102ed209daea`. |
+| `go test ./internal/uploads -count=1` | 0 | 3.33 s | Complete owning-package unit gate passed. `/var/tmp/v2-029-plan14-package.log`, SHA-256 `2faaae55274b31e1a3eb5e760d37b9d51e2895d644525904453313bde9bc4522`; timing `/var/tmp/v2-029-plan14-package.time`, SHA-256 `5b816b4dc54a36e837a40d6404fbd11867fd96e8c60507956d4e68222f057a04`. |
+| `git diff --check` | 0 | 0.085 s | No whitespace errors. |
 
 The later Plan 16 exact integration gate also exercised the completed Plan 14
 module at the reviewed aggregate head and passed without skips.
 
 ## Independent Review
 
-- Independent forensic/security/failure-path review: no confirmed P0-P2
-  finding remained after `d940920`.
-- Independent Terra authority/spec review: the slice deepens the existing
-  upload module and preserves the Plan 15/16 ownership seams.
-- The final aggregate V2-029 review must include this record and its checked
-  plan before the branch is landed.
+- The implementation review/repair loop completed at `d940920`; no confirmed
+  P0-P2 finding remained.
+- The final aggregate reviews are the user-authorized `codex-auto-review`
+  forensic fallback (Luna unavailable) and Terra architecture/authority review.
+  They review the exact final evidence-repair head and include this Plan 14
+  record, tenant/guard/idempotency/failure paths, and the Plan 15/16 seams.
 
 ## Residual Blockers
 
