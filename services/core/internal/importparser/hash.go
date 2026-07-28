@@ -71,10 +71,14 @@ func CandidateDigest(identity ParserIdentity, candidates []AdvisoryCandidate) (C
 	payload := struct {
 		ParserVersion     ParserVersion       `json:"parser_version"`
 		ParserFingerprint ParserFingerprint   `json:"parser_fingerprint"`
+		ImportKind        ImportKind           `json:"import_kind,omitempty"`
+		MRPRequirement    MRPRequirement       `json:"mrp_requirement,omitempty"`
 		Candidates        []AdvisoryCandidate `json:"candidates"`
 	}{
 		ParserVersion:     identity.Version,
 		ParserFingerprint: identity.Fingerprint,
+		ImportKind:        identity.ImportKind,
+		MRPRequirement:    identity.MRPRequirement,
 		Candidates:        slices.Clone(candidates),
 	}
 	encoded, err := json.Marshal(payload)

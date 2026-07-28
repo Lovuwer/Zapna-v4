@@ -469,6 +469,31 @@ func TestCSVKindFailsBeforeConsumerSideEffects(t *testing.T) {
 	}
 }
 
+func TestCSVForgedIdentityCandidateDigestBindsKind(t *testing.T) {
+	content := []byte("ItemDesc,Rate,Bal\nTomato,20,4\n")
+	base, err := NewParserIdentity("v2-033-csv-v1", HeaderDictionaryVersionV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parse := func(kind ImportKind, requirement MRPRequirement) ParsedRow {
+		t.Helper()
+		identity := base
+		identity.ImportKind = kind
+		identity.MRPRequirement = requirement
+		consumer := &recordingParsedRowConsumer{retain: true}
+		_, err := ParseCSVWithKind(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, kind, CSVParseOptions{Identity: identity, Consumer: consumer})
+		if err != nil || len(consumer.rows) != 1 {
+			t.Fatalf("kind=%q rows=%#v err=%v", kind, consumer.rows, err)
+		}
+		return consumer.rows[0]
+	}
+	stock := parse(ImportKindStockSheet, MRPRequirementConditional)
+	fresh := parse(ImportKindFreshProduceSheet, MRPRequirementOptional)
+	if stock.CandidateDigest == fresh.CandidateDigest {
+		t.Fatalf("forged identity produced cross-kind candidate digest %q", stock.CandidateDigest)
+	}
+}
+
 func TestCSVLegacyAPIKeepsFractionalQuantityBridgeBehavior(t *testing.T) {
 	result, err := parseCSVString("ItemDesc,Rate,Bal\nChana Dal,75.50,12.250\n")
 	if err != nil || result.RowCountStaged != 1 || result.RowCountError != 0 || len(result.Rows) != 1 {

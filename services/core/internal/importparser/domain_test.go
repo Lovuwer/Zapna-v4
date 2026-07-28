@@ -340,6 +340,18 @@ func TestImportKindRegistryAndCandidateDigest(t *testing.T) {
 	if stockDigest == freshDigest {
 		t.Fatal("candidate digest did not bind import kind")
 	}
+	forgedFresh := stock
+	forgedFresh.ImportKind = ImportKindFreshProduceSheet
+	forgedFresh.MRPRequirement = MRPRequirementOptional
+	forgedFreshDigest, _ := CandidateDigest(forgedFresh, candidates)
+	if stockDigest == forgedFreshDigest {
+		t.Error("candidate digest trusted a forged kind identity fingerprint")
+	}
+	legacy, _ := NewParserIdentity("v2-033-parser-v1", HeaderDictionaryVersionV1)
+	legacyDigest, _ := CandidateDigest(legacy, candidates)
+	if want := CandidateEvidenceDigest("sha256:959f108397c5fc70bceaf184acd261965bb78bceaae411705202a03d6ea59661"); legacyDigest != want {
+		t.Fatalf("legacy zero-kind candidate digest = %q, want %q", legacyDigest, want)
+	}
 	evidence := RowEvidence{SourceSheet: "csv", SourceRow: 2, OriginalHeaders: []string{"ItemDesc"}, RawValues: []string{"Tea"}}
 	first, _ := RowHash(evidence)
 	second, _ := RowHash(evidence)

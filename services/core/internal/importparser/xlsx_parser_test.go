@@ -229,6 +229,31 @@ func TestXLSXKindTemplateAndInvalidKind(t *testing.T) {
 	}
 }
 
+func TestXLSXForgedIdentityCandidateDigestBindsKind(t *testing.T) {
+	fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Produce", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Tomato", "20", "4"}}}}})
+	base, err := NewParserIdentity("v2-033-xlsx-v1", HeaderDictionaryVersionV1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parse := func(kind ImportKind, requirement MRPRequirement) ParsedRow {
+		t.Helper()
+		identity := base
+		identity.ImportKind = kind
+		identity.MRPRequirement = requirement
+		consumer := &recordingParsedRowConsumer{retain: true}
+		_, err := ParseXLSXWithKind(context.Background(), XLSXInput{Reader: bytes.NewReader(fixture), SizeBytes: int64(len(fixture))}, kind, XLSXParseOptions{Identity: identity, Consumer: consumer})
+		if err != nil || len(consumer.rows) != 1 {
+			t.Fatalf("kind=%q rows=%#v err=%v", kind, consumer.rows, err)
+		}
+		return consumer.rows[0]
+	}
+	stock := parse(ImportKindStockSheet, MRPRequirementConditional)
+	fresh := parse(ImportKindFreshProduceSheet, MRPRequirementOptional)
+	if stock.CandidateDigest == fresh.CandidateDigest {
+		t.Fatalf("forged identity produced cross-kind candidate digest %q", stock.CandidateDigest)
+	}
+}
+
 func TestXLSXRowsAlignToHeadersBeforeHashAndNormalization(t *testing.T) {
 	parseRows := func(t *testing.T, rows [][]string) (*recordingParsedRowConsumer, error) {
 		t.Helper()
