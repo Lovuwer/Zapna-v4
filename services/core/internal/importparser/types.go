@@ -15,9 +15,44 @@ type ParserVersion string
 
 type ParserFingerprint string
 
+type ImportKind string
+
+const (
+	ImportKindStockSheet        ImportKind = "stock_sheet"
+	ImportKindFreshProduceSheet ImportKind = "fresh_produce_sheet"
+)
+
+func ImportKinds() []ImportKind {
+	return []ImportKind{ImportKindStockSheet, ImportKindFreshProduceSheet}
+}
+
+func validImportKind(kind ImportKind) bool {
+	return slices.Contains(ImportKinds(), kind)
+}
+
+type MRPRequirement string
+
+const (
+	MRPRequirementConditional MRPRequirement = "conditional"
+	MRPRequirementOptional    MRPRequirement = "optional"
+)
+
+func mrpRequirementFor(kind ImportKind) (MRPRequirement, bool) {
+	switch kind {
+	case ImportKindStockSheet:
+		return MRPRequirementConditional, true
+	case ImportKindFreshProduceSheet:
+		return MRPRequirementOptional, true
+	default:
+		return "", false
+	}
+}
+
 type ParserIdentity struct {
-	Version     ParserVersion
-	Fingerprint ParserFingerprint
+	Version        ParserVersion
+	Fingerprint    ParserFingerprint
+	ImportKind     ImportKind
+	MRPRequirement MRPRequirement
 }
 
 type ParserLimits struct {

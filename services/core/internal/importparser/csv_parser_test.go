@@ -369,7 +369,7 @@ func TestCSVManifestChecksumsAndOracles(t *testing.T) {
 			continue
 		}
 		if fixture.ExpectedCode == "" {
-			result, err := parseCSVBytes(data, int64(len(data)))
+			result, err := parseCSVBytesForManifest(data, fixture.Kind)
 			if err != nil {
 				t.Errorf("%s parse error = %v", fixture.File, err)
 				continue
@@ -377,7 +377,11 @@ func TestCSVManifestChecksumsAndOracles(t *testing.T) {
 			if result.RowCountTotal != fixture.Total || result.RowCountStaged != fixture.Staged || result.RowCountError != fixture.Errors {
 				t.Errorf("%s counts = %d/%d/%d, want %d/%d/%d", fixture.File, result.RowCountTotal, result.RowCountStaged, result.RowCountError, fixture.Total, fixture.Staged, fixture.Errors)
 			}
-			if got := rowOracle(result.Rows); !reflect.DeepEqual(got, fixture.Rows) {
+			got := rowOracle(result.Rows)
+			if validImportKind(ImportKind(fixture.Kind)) {
+				got = kindRowOracle(result.Rows)
+			}
+			if !reflect.DeepEqual(got, fixture.Rows) {
 				t.Errorf("%s row oracle = %#v, want %#v", fixture.File, got, fixture.Rows)
 			}
 			continue
@@ -393,6 +397,139 @@ func TestCSVManifestChecksumsAndOracles(t *testing.T) {
 			t.Errorf("%s safe code = %q, want %q", fixture.File, actualCode, fixture.ExpectedCode)
 		}
 	}
+}
+
+func TestCSVKindTemplateWholePackAndMRPPolicy(t *testing.T) {
+	tests := []struct {
+		name        string
+		kind        ImportKind
+		content     string
+		requirement MRPRequirement
+		wantMRP     bool
+		wantState   RowState
+		wantReason  ErrorReason
+		wantQty     string
+	}{
+		{name: "stock missing mrp", kind: ImportKindStockSheet, content: "ItemDesc,Rate,Bal\nTea,10.50,004.000\n", requirement: MRPRequirementConditional, wantState: RowStateStaged, wantQty: "4.000"},
+		{name: "fresh missing mrp", kind: ImportKindFreshProduceSheet, content: "ItemDesc,Rate,Bal\nTomato,20,4.1\n", requirement: MRPRequirementOptional, wantState: RowStateParserError, wantReason: ErrorReasonWholePackQuantityRequired, wantQty: "4.100"},
+		{name: "stock present mrp", kind: ImportKindStockSheet, content: "ItemDesc,MRP,Rate,Bal\nTea,12,10,4\n", requirement: MRPRequirementConditional, wantMRP: true, wantState: RowStateStaged, wantQty: "4.000"},
+		{name: "fresh invalid mrp", kind: ImportKindFreshProduceSheet, content: "ItemDesc,MRP,Rate,Bal\nTomato,not-money,20,-2.500\n", requirement: MRPRequirementOptional, wantMRP: true, wantState: RowStateParserError, wantReason: ErrorReasonInvalidMoney, wantQty: "-2.500"},
+		{name: "thought experiment order", kind: ImportKindStockSheet, content: "Rate,Bal,ItemDesc\n10,0,Tea\n", requirement: MRPRequirementConditional, wantState: RowStateStaged, wantQty: "0.000"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			identity, err := NewKindParserIdentity("v2-033-csv-v1", HeaderDictionaryVersionV1, test.kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			consumer := &recordingParsedRowConsumer{retain: true}
+			_, err = ParseCSVWithKind(context.Background(), CSVInput{Reader: bytes.NewReader([]byte(test.content)), SizeBytes: int64(len(test.content))}, test.kind, CSVParseOptions{Identity: identity, Consumer: consumer})
+			if err != nil || len(consumer.rows) != 1 {
+				t.Fatalf("parse rows=%#v err=%v", consumer.rows, err)
+			}
+			row := consumer.rows[0]
+			if row.ImportKind != test.kind || row.MRPRequirement != test.requirement || row.MRPCandidatePresent != test.wantMRP || row.RowState != test.wantState {
+				t.Fatalf("row metadata/state = %#v", row)
+			}
+			var quantity string
+			for _, candidate := range row.AdvisoryCandidates {
+				if candidate.Candidate == CandidateStockQuantity && candidate.NormalizedValue != nil {
+					quantity = *candidate.NormalizedValue
+				}
+			}
+			if quantity != test.wantQty {
+				t.Fatalf("quantity=%q want=%q", quantity, test.wantQty)
+			}
+			if test.wantReason != "" {
+				found := false
+				for _, fieldErr := range row.FieldErrors {
+					if fieldErr.SafeReason() == test.wantReason {
+						found = true
+					}
+					if strings.Contains(fieldErr.Error(), "not-money") || strings.Contains(fieldErr.Error(), "-2.500") {
+						t.Fatalf("diagnostic leaked raw value: %v", fieldErr)
+					}
+				}
+				if !found {
+					t.Fatalf("missing reason %q in %#v", test.wantReason, row.FieldErrors)
+				}
+			}
+		})
+	}
+}
+
+func TestCSVKindFailsBeforeConsumerSideEffects(t *testing.T) {
+	content := []byte("ItemDesc\nTea\n")
+	for _, kind := range []ImportKind{"", "unknown", "product_image", ImportKindStockSheet} {
+		consumer := &recordingParsedRowConsumer{retain: true}
+		_, err := ParseCSVWithKind(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, kind, CSVParseOptions{Identity: csvTestIdentity(t), Consumer: consumer})
+		if err == nil || len(consumer.rows) != 0 || consumer.committed || consumer.aborted {
+			t.Fatalf("kind=%q consumer=%#v err=%v", kind, consumer, err)
+		}
+	}
+}
+
+func TestCSVLegacyAPIKeepsFractionalQuantityBridgeBehavior(t *testing.T) {
+	result, err := parseCSVString("ItemDesc,Rate,Bal\nChana Dal,75.50,12.250\n")
+	if err != nil || result.RowCountStaged != 1 || result.RowCountError != 0 || len(result.Rows) != 1 {
+		t.Fatalf("legacy result=%#v err=%v", result, err)
+	}
+	row := result.Rows[0]
+	if row.ImportKind != "" || row.MRPRequirement != "" || row.MRPCandidatePresent || len(row.FieldErrors) != 0 {
+		t.Fatalf("legacy API acquired kind-aware behavior: %#v", row)
+	}
+}
+
+func TestCSVKindWholePackQuantityMatrix(t *testing.T) {
+	tests := []struct {
+		raw        string
+		normalized string
+		reason     ErrorReason
+	}{
+		{raw: "0", normalized: "0.000"},
+		{raw: "4", normalized: "4.000"},
+		{raw: "004.000", normalized: "4.000"},
+		{raw: "-2.000", normalized: "-2.000"},
+		{raw: "4.1", normalized: "4.100", reason: ErrorReasonWholePackQuantityRequired},
+		{raw: "12.250", normalized: "12.250", reason: ErrorReasonWholePackQuantityRequired},
+		{raw: "-2.500", normalized: "-2.500", reason: ErrorReasonWholePackQuantityRequired},
+		{raw: "", normalized: ""},
+		{raw: "raw_quantity_marker", normalized: "", reason: ErrorReasonInvalidQuantity},
+	}
+	for _, test := range tests {
+		t.Run(test.raw, func(t *testing.T) {
+			content := "ItemDesc,Bal\nTea," + test.raw + "\n"
+			identity, _ := NewKindParserIdentity("v2-033-csv-v1", HeaderDictionaryVersionV1, ImportKindStockSheet)
+			consumer := &recordingParsedRowConsumer{retain: true}
+			_, err := ParseCSVWithKind(context.Background(), CSVInput{Reader: bytes.NewReader([]byte(content)), SizeBytes: int64(len(content))}, ImportKindStockSheet, CSVParseOptions{Identity: identity, Consumer: consumer})
+			if err != nil || len(consumer.rows) != 1 {
+				t.Fatalf("parse rows=%#v err=%v", consumer.rows, err)
+			}
+			row := consumer.rows[0]
+			var normalized string
+			for _, candidate := range row.AdvisoryCandidates {
+				if candidate.Candidate == CandidateStockQuantity && candidate.NormalizedValue != nil {
+					normalized = *candidate.NormalizedValue
+				}
+			}
+			if normalized != test.normalized || len(row.FieldErrors) != btoi(test.reason != "") {
+				t.Fatalf("raw=%q normalized=%q errors=%#v", test.raw, normalized, row.FieldErrors)
+			}
+			if test.reason != "" && row.FieldErrors[0].SafeReason() != test.reason {
+				t.Fatalf("raw=%q reason=%q", test.raw, row.FieldErrors[0].SafeReason())
+			}
+			if strings.Contains(fmt.Sprint(row.FieldErrors), test.raw) && test.raw != "" {
+				t.Fatalf("diagnostic leaked raw value %q", test.raw)
+			}
+		})
+	}
+}
+
+func btoi(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
 }
 
 type csvFixtureManifest struct {
@@ -414,9 +551,11 @@ type csvFixtureManifestEntry struct {
 }
 
 type csvRowOracle struct {
-	SourceRow       uint64 `json:"source_row"`
-	RowHash         string `json:"row_hash"`
-	CandidateDigest string `json:"candidate_digest"`
+	SourceRow       uint64        `json:"source_row"`
+	RowHash         string        `json:"row_hash"`
+	CandidateDigest string        `json:"candidate_digest"`
+	RowState        RowState      `json:"row_state,omitempty"`
+	SafeReasons     []ErrorReason `json:"safe_reasons,omitempty"`
 }
 
 func rowOracle(rows []ParsedRow) []csvRowOracle {
@@ -425,6 +564,88 @@ func rowOracle(rows []ParsedRow) []csvRowOracle {
 		result[index] = csvRowOracle{SourceRow: row.SourceRow, RowHash: string(row.RowHash), CandidateDigest: string(row.CandidateDigest)}
 	}
 	return result
+}
+
+func kindRowOracle(rows []ParsedRow) []csvRowOracle {
+	result := rowOracle(rows)
+	for index, row := range rows {
+		result[index].RowState = row.RowState
+		for _, fieldErr := range row.FieldErrors {
+			result[index].SafeReasons = append(result[index].SafeReasons, fieldErr.SafeReason())
+		}
+	}
+	return result
+}
+
+func parseCSVBytesForManifest(content []byte, kind string) (csvTestResult, error) {
+	if !validImportKind(ImportKind(kind)) {
+		return parseCSVBytes(content, int64(len(content)))
+	}
+	identity, err := NewKindParserIdentity("v2-033-csv-v1", HeaderDictionaryVersionV1, ImportKind(kind))
+	if err != nil {
+		return csvTestResult{}, err
+	}
+	consumer := &recordingParsedRowConsumer{retain: true}
+	summary, err := ParseCSVWithKind(context.Background(), CSVInput{Reader: bytes.NewReader(content), SizeBytes: int64(len(content))}, ImportKind(kind), CSVParseOptions{Identity: identity, Consumer: consumer})
+	return csvTestResult{CSVParseResult: summary, Rows: consumer.rows}, err
+}
+
+func TestCSVKindManifestMutationDeterminism(t *testing.T) {
+	content := readCSVFixture(t, "manifest.json")
+	var manifest csvFixtureManifest
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	var entry csvFixtureManifestEntry
+	for _, candidate := range manifest.Fixtures {
+		if candidate.File == "stock_kind.csv" {
+			entry = candidate
+		}
+	}
+	data := readCSVFixture(t, entry.File)
+	result, err := parseCSVBytesForManifest(data, entry.Kind)
+	if err != nil || !csvKindManifestMatches(entry, data, result) {
+		t.Fatalf("baseline manifest entry did not match: %v", err)
+	}
+	mutations := map[string]func(*csvFixtureManifestEntry){
+		"kind":             func(value *csvFixtureManifestEntry) { value.Kind = string(ImportKindFreshProduceSheet) },
+		"checksum":         func(value *csvFixtureManifestEntry) { value.SHA256 = strings.Repeat("0", 64) },
+		"row state":        func(value *csvFixtureManifestEntry) { value.Rows[0].RowState = RowStateStaged },
+		"safe reason":      func(value *csvFixtureManifestEntry) { value.Rows[0].SafeReasons[0] = ErrorReasonInvalidQuantity },
+		"row hash":         func(value *csvFixtureManifestEntry) { value.Rows[0].RowHash = "sha256:mutated" },
+		"candidate digest": func(value *csvFixtureManifestEntry) { value.Rows[0].CandidateDigest = "sha256:mutated" },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			changed := entry
+			changed.Rows = append([]csvRowOracle(nil), entry.Rows...)
+			changed.Rows[0].SafeReasons = append([]ErrorReason(nil), entry.Rows[0].SafeReasons...)
+			mutate(&changed)
+			if csvKindManifestMatches(changed, data, result) {
+				t.Fatal("mutated manifest still matched")
+			}
+		})
+	}
+	mutatedBytes := append([]byte(nil), data...)
+	mutatedBytes[len(mutatedBytes)-1] ^= 1
+	if csvKindManifestMatches(entry, mutatedBytes, result) {
+		t.Fatal("mutated fixture bytes still matched")
+	}
+}
+
+func csvKindManifestMatches(entry csvFixtureManifestEntry, data []byte, result csvTestResult) bool {
+	sum := sha256.Sum256(data)
+	if !validImportKind(ImportKind(entry.Kind)) || hex.EncodeToString(sum[:]) != entry.SHA256 ||
+		result.RowCountTotal != entry.Total || result.RowCountStaged != entry.Staged || result.RowCountError != entry.Errors ||
+		!reflect.DeepEqual(kindRowOracle(result.Rows), entry.Rows) {
+		return false
+	}
+	for _, row := range result.Rows {
+		if row.ImportKind != ImportKind(entry.Kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseCSVFixture(t *testing.T, name string) csvTestResult {

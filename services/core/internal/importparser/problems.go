@@ -60,6 +60,7 @@ const (
 	ErrorReasonHeaderValueAlignment      ErrorReason = "header_value_alignment"
 	ErrorReasonInvalidMoney              ErrorReason = "invalid_money"
 	ErrorReasonInvalidQuantity           ErrorReason = "invalid_quantity"
+	ErrorReasonWholePackQuantityRequired ErrorReason = "whole_pack_quantity_required"
 	ErrorReasonUnsupportedCandidate      ErrorReason = "unsupported_candidate"
 	ErrorReasonCSVEncodingUnsupported    ErrorReason = "csv_encoding_unsupported"
 	ErrorReasonCSVMalformed              ErrorReason = "csv_malformed"
@@ -266,6 +267,7 @@ func validErrorReason(reason ErrorReason) bool {
 		ErrorReasonHeaderValueAlignment,
 		ErrorReasonInvalidMoney,
 		ErrorReasonInvalidQuantity,
+		ErrorReasonWholePackQuantityRequired,
 		ErrorReasonUnsupportedCandidate,
 		ErrorReasonCSVEncodingUnsupported,
 		ErrorReasonCSVMalformed,

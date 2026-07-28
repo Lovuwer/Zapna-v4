@@ -34,6 +34,17 @@ type CSVParseResult struct {
 }
 
 func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (result CSVParseResult, returnErr error) {
+	return parseCSV(ctx, input, "", false, options)
+}
+
+func ParseCSVWithKind(ctx context.Context, input CSVInput, kind ImportKind, options CSVParseOptions) (CSVParseResult, error) {
+	if !validImportKind(kind) || options.Identity.ImportKind != kind {
+		return CSVParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, 0, 0, 0)
+	}
+	return parseCSV(ctx, input, kind, true, options)
+}
+
+func parseCSV(ctx context.Context, input CSVInput, kind ImportKind, kindAware bool, options CSVParseOptions) (result CSVParseResult, returnErr error) {
 	limits := options.Limits
 	if limits == (ParserLimits{}) {
 		limits = DefaultParserLimits()
@@ -97,7 +108,11 @@ func ParseCSV(ctx context.Context, input CSVInput, options CSVParseOptions) (res
 			if recordIsBlank(record) {
 				continue
 			}
-			assembler, err = newRecordAssembler(record, options.Identity)
+			if kindAware {
+				assembler, err = newKindRecordAssembler(record, options.Identity, kind)
+			} else {
+				assembler, err = newRecordAssembler(record, options.Identity)
+			}
 			if err != nil {
 				return CSVParseResult{}, err
 			}

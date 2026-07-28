@@ -22,6 +22,20 @@ func NewParserIdentity(version string, dictionaryVersion HeaderDictionaryVersion
 	}, nil
 }
 
+func NewKindParserIdentity(version string, dictionaryVersion HeaderDictionaryVersion, kind ImportKind) (ParserIdentity, error) {
+	requirement, ok := mrpRequirementFor(kind)
+	if !parserVersionPattern.MatchString(version) || dictionaryVersion == "" || !ok {
+		return ParserIdentity{}, errors.New("import_parser.parser_identity_invalid")
+	}
+	sum := sha256.Sum256([]byte("v2-033-kind-parser-identity\x00" + version + "\x00" + string(dictionaryVersion) + "\x00" + string(kind) + "\x00" + string(requirement)))
+	return ParserIdentity{
+		Version:        ParserVersion(version),
+		Fingerprint:    ParserFingerprint("sha256:" + hex.EncodeToString(sum[:])),
+		ImportKind:     kind,
+		MRPRequirement: requirement,
+	}, nil
+}
+
 func RowHash(evidence RowEvidence) (EvidenceDigest, error) {
 	if evidence.SourceSheet == "" {
 		return "", NewFieldError(ProblemUnsupportedFileType, "source_sheet", "missing_source_sheet")

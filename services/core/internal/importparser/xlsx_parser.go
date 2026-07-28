@@ -33,6 +33,17 @@ type XLSXParseResult struct {
 }
 
 func ParseXLSX(ctx context.Context, input XLSXInput, options XLSXParseOptions) (result XLSXParseResult, returnErr error) {
+	return parseXLSX(ctx, input, "", false, options)
+}
+
+func ParseXLSXWithKind(ctx context.Context, input XLSXInput, kind ImportKind, options XLSXParseOptions) (XLSXParseResult, error) {
+	if !validImportKind(kind) || options.Identity.ImportKind != kind {
+		return XLSXParseResult{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, 0, 0, 0)
+	}
+	return parseXLSX(ctx, input, kind, true, options)
+}
+
+func parseXLSX(ctx context.Context, input XLSXInput, kind ImportKind, kindAware bool, options XLSXParseOptions) (result XLSXParseResult, returnErr error) {
 	limits := options.Limits
 	if limits == (ParserLimits{}) {
 		limits = DefaultParserLimits()
@@ -98,7 +109,7 @@ func ParseXLSX(ctx context.Context, input XLSXInput, options XLSXParseOptions) (
 		if err != nil || !visible {
 			return XLSXParseResult{}, unsafeXLSXProblem()
 		}
-		if err := parseXLSXSheet(parseContext, workbook, sheet, options.Identity, limits, &result, transaction); err != nil {
+		if err := parseXLSXSheet(parseContext, workbook, sheet, kind, kindAware, options.Identity, limits, &result, transaction); err != nil {
 			return XLSXParseResult{}, err
 		}
 	}
@@ -149,7 +160,7 @@ func readBoundedXLSX(ctx context.Context, reader io.ReadSeeker, maxBytes int64) 
 	return output.Bytes(), nil
 }
 
-func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, identity ParserIdentity, limits ParserLimits, result *XLSXParseResult, transaction parsedRowTransaction) (returnErr error) {
+func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, kind ImportKind, kindAware bool, identity ParserIdentity, limits ParserLimits, result *XLSXParseResult, transaction parsedRowTransaction) (returnErr error) {
 	rows, err := workbook.Rows(sheet)
 	if err != nil {
 		return unsafeXLSXProblem()
@@ -179,7 +190,11 @@ func parseXLSXSheet(ctx context.Context, workbook *excelize.File, sheet string, 
 			if recordIsBlank(values) {
 				continue
 			}
-			assembler, err = newRecordAssembler(values, identity)
+			if kindAware {
+				assembler, err = newKindRecordAssembler(values, identity, kind)
+			} else {
+				assembler, err = newRecordAssembler(values, identity)
+			}
 			if err != nil {
 				return err
 			}

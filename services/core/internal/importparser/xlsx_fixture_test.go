@@ -3,12 +3,14 @@ package importparser
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -202,12 +204,14 @@ type xlsxFixtureManifest struct {
 }
 
 type xlsxFixtureManifestEntry struct {
-	File         string `json:"file"`
-	SHA256       string `json:"sha256"`
-	Total        int    `json:"total"`
-	Staged       int    `json:"staged"`
-	Errors       int    `json:"errors"`
-	ExpectedCode string `json:"expected_code,omitempty"`
+	Kind         string         `json:"kind,omitempty"`
+	File         string         `json:"file"`
+	SHA256       string         `json:"sha256"`
+	Total        int            `json:"total"`
+	Staged       int            `json:"staged"`
+	Errors       int            `json:"errors"`
+	ExpectedCode string         `json:"expected_code,omitempty"`
+	Rows         []csvRowOracle `json:"rows,omitempty"`
 }
 
 func TestXLSXManifestChecksumsAndExactOutcomes(t *testing.T) {
@@ -236,7 +240,7 @@ func TestXLSXManifestChecksumsAndExactOutcomes(t *testing.T) {
 		if got := hex.EncodeToString(sum[:]); got != entry.SHA256 {
 			t.Errorf("%s checksum = %s, want %s", entry.File, got, entry.SHA256)
 		}
-		result, _, parseErr := parseXLSXFixture(t, fixture, DefaultParserLimits())
+		result, consumer, parseErr := parseXLSXManifestFixture(t, fixture, entry.Kind)
 		actualCode := ""
 		if code, ok := ProblemCodeOf(parseErr); ok {
 			actualCode = string(code)
@@ -246,7 +250,88 @@ func TestXLSXManifestChecksumsAndExactOutcomes(t *testing.T) {
 		if actualCode != entry.ExpectedCode || result.RowCountTotal != entry.Total || result.RowCountStaged != entry.Staged || result.RowCountError != entry.Errors {
 			t.Errorf("%s outcome = %d/%d/%d code=%q, want %d/%d/%d code=%q", entry.File, result.RowCountTotal, result.RowCountStaged, result.RowCountError, actualCode, entry.Total, entry.Staged, entry.Errors, entry.ExpectedCode)
 		}
+		if validImportKind(ImportKind(entry.Kind)) {
+			gotRows := kindRowOracle(consumer.rows)
+			if !reflect.DeepEqual(gotRows, entry.Rows) {
+				t.Errorf("%s row oracle = %#v, want %#v", entry.File, gotRows, entry.Rows)
+			}
+		}
 	}
+}
+
+func parseXLSXManifestFixture(t *testing.T, fixture []byte, kind string) (XLSXParseResult, *recordingParsedRowConsumer, error) {
+	t.Helper()
+	if !validImportKind(ImportKind(kind)) {
+		return parseXLSXFixture(t, fixture, DefaultParserLimits())
+	}
+	identity, err := NewKindParserIdentity("v2-033-xlsx-v1", HeaderDictionaryVersionV1, ImportKind(kind))
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := &recordingParsedRowConsumer{retain: true}
+	result, parseErr := ParseXLSXWithKind(context.Background(), XLSXInput{Reader: bytes.NewReader(fixture), SizeBytes: int64(len(fixture))}, ImportKind(kind), XLSXParseOptions{Identity: identity, Consumer: consumer})
+	return result, consumer, parseErr
+}
+
+func TestXLSXKindManifestMutationDeterminism(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("testdata", "xlsx", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest xlsxFixtureManifest
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	var entry xlsxFixtureManifestEntry
+	for _, candidate := range manifest.Fixtures {
+		if candidate.File == "stock_kind.xlsx" {
+			entry = candidate
+		}
+	}
+	fixture := xlsxFixtureCatalog(t)[entry.File]
+	result, consumer, err := parseXLSXManifestFixture(t, fixture, entry.Kind)
+	if err != nil || !xlsxKindManifestMatches(entry, fixture, result, consumer.rows) {
+		t.Fatalf("baseline manifest entry did not match: %v", err)
+	}
+	mutations := map[string]func(*xlsxFixtureManifestEntry){
+		"kind":             func(value *xlsxFixtureManifestEntry) { value.Kind = string(ImportKindFreshProduceSheet) },
+		"checksum":         func(value *xlsxFixtureManifestEntry) { value.SHA256 = strings.Repeat("0", 64) },
+		"row state":        func(value *xlsxFixtureManifestEntry) { value.Rows[0].RowState = RowStateStaged },
+		"safe reason":      func(value *xlsxFixtureManifestEntry) { value.Rows[0].SafeReasons[0] = ErrorReasonInvalidQuantity },
+		"row hash":         func(value *xlsxFixtureManifestEntry) { value.Rows[0].RowHash = "sha256:mutated" },
+		"candidate digest": func(value *xlsxFixtureManifestEntry) { value.Rows[0].CandidateDigest = "sha256:mutated" },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			changed := entry
+			changed.Rows = append([]csvRowOracle(nil), entry.Rows...)
+			changed.Rows[0].SafeReasons = append([]ErrorReason(nil), entry.Rows[0].SafeReasons...)
+			mutate(&changed)
+			if xlsxKindManifestMatches(changed, fixture, result, consumer.rows) {
+				t.Fatal("mutated manifest still matched")
+			}
+		})
+	}
+	mutatedBytes := append([]byte(nil), fixture...)
+	mutatedBytes[len(mutatedBytes)-1] ^= 1
+	if xlsxKindManifestMatches(entry, mutatedBytes, result, consumer.rows) {
+		t.Fatal("mutated fixture bytes still matched")
+	}
+}
+
+func xlsxKindManifestMatches(entry xlsxFixtureManifestEntry, fixture []byte, result XLSXParseResult, rows []ParsedRow) bool {
+	sum := sha256.Sum256(fixture)
+	if !validImportKind(ImportKind(entry.Kind)) || hex.EncodeToString(sum[:]) != entry.SHA256 ||
+		result.RowCountTotal != entry.Total || result.RowCountStaged != entry.Staged || result.RowCountError != entry.Errors ||
+		!reflect.DeepEqual(kindRowOracle(rows), entry.Rows) {
+		return false
+	}
+	for _, row := range rows {
+		if row.ImportKind != ImportKind(entry.Kind) {
+			return false
+		}
+	}
+	return true
 }
 
 func xlsxFixtureCatalog(t *testing.T) map[string][]byte {
@@ -256,17 +341,19 @@ func xlsxFixtureCatalog(t *testing.T) map[string][]byte {
 		sheets[index] = xlsxFixtureSheet{name: "Sheet" + fixtureColumnName(index+1), rows: [][]string{{"ItemDesc"}, {"Tea"}}}
 	}
 	return map[string][]byte{
-		"clean.xlsx":             generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Tea", "10.50", "2"}}}}}),
-		"common_headers.xlsx":    generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock List", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Chana Dal", "75.50", "12.250"}}}}}),
-		"hidden.xlsx":            generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}, {name: "Private", state: "hidden"}}}),
-		"very_hidden.xlsx":       generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}, {name: "Private", state: "veryHidden"}}}),
-		"formula.xlsx":           generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "Rate"}, {"Tea", "=1+1"}}}}}),
-		"macro.xlsx":             generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraEntries: map[string]string{"xl/vbaProject.bin": "synthetic"}, extraContentTypes: `<Override PartName="/xl/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/>`}),
-		"external.xlsx":          generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="https://example.invalid/private" TargetMode="External"/>`}),
-		"malformed.xlsx":         []byte("not-an-ooxml-package"),
-		"no_data.xlsx":           generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}}}}}),
-		"duplicate_headers.xlsx": generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"Rate", " rate "}, {"10", "20"}}}}}),
-		"sheet_limit.xlsx":       generatedXLSXFixture(t, xlsxFixtureSpec{sheets: sheets}),
-		"cell_limit.xlsx":        generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: fixtureWorksheetWithCells(1_000_001)}}}),
+		"clean.xlsx":              generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Tea", "10.50", "2"}}}}}),
+		"common_headers.xlsx":     generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock List", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Chana Dal", "75.50", "12.250"}}}}}),
+		"stock_kind.xlsx":         generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "MRP", "Rate", "Bal"}, {"Chana Dal", "80.00", "75.50", "12.250"}}}}}),
+		"fresh_produce_kind.xlsx": generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Produce", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Tomato", "20.00", "004.000"}}}}}),
+		"hidden.xlsx":             generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}, {name: "Private", state: "hidden"}}}),
+		"very_hidden.xlsx":        generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}, {name: "Private", state: "veryHidden"}}}),
+		"formula.xlsx":            generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc", "Rate"}, {"Tea", "=1+1"}}}}}),
+		"macro.xlsx":              generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraEntries: map[string]string{"xl/vbaProject.bin": "synthetic"}, extraContentTypes: `<Override PartName="/xl/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/>`}),
+		"external.xlsx":           generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock"}}, extraWorkbookRels: `<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="https://example.invalid/private" TargetMode="External"/>`}),
+		"malformed.xlsx":          []byte("not-an-ooxml-package"),
+		"no_data.xlsx":            generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}}}}}),
+		"duplicate_headers.xlsx":  generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"Rate", " rate "}, {"10", "20"}}}}}),
+		"sheet_limit.xlsx":        generatedXLSXFixture(t, xlsxFixtureSpec{sheets: sheets}),
+		"cell_limit.xlsx":         generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: fixtureWorksheetWithCells(1_000_001)}}}),
 	}
 }

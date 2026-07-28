@@ -5,6 +5,8 @@
   "fixtures": [
     {"file":"clean.xlsx","sha256":"787931e7d8a8ef4f6bd5085407e8d5b72b378d47a789ec63addfdb0008f34f10","total":1,"staged":1,"errors":0},
     {"file":"common_headers.xlsx","sha256":"47f621541327a312f4330fb143c2ba97b08047143c0c99fdf6ded4d37613c867","total":1,"staged":1,"errors":0},
+    {"kind":"stock_sheet","file":"stock_kind.xlsx","sha256":"32799fb80fc5578f0dbae5bf0a4457579ffa2ce90042e91cb17c1077e78473bb","total":1,"staged":0,"errors":1,"rows":[{"source_row":2,"row_hash":"sha256:daadfcf34036016832c99e154a39bb5719c76441293583e161ea0869dea76859","candidate_digest":"sha256:195e1044068af2e6dea6f6fc176f05ed07bfe0c67683406126c1ccc31b75dfa5","row_state":"parser_error","safe_reasons":["whole_pack_quantity_required"]}]},
+    {"kind":"fresh_produce_sheet","file":"fresh_produce_kind.xlsx","sha256":"876cd7d2a8c5ca60c66c7604db4080356ef3a7a1f72e991b615cb9c5d657cc48","total":1,"staged":1,"errors":0,"rows":[{"source_row":2,"row_hash":"sha256:5edeb876515509aa2445d311f818b6d450e0c178c3350033c9b9d5cda204344c","candidate_digest":"sha256:756e5959bcad603d3d459d9da667b1c63a40d31cce8ea704fd68d4eec700a593","row_state":"staged"}]},
     {"file":"hidden.xlsx","sha256":"ab1ef329bfecd41566b4a5a8b004305142744a2d5e8d292fd802daaa0f0e76eb","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
     {"file":"very_hidden.xlsx","sha256":"fa5fde3b176000efd95ed31364e9de0ffca99fa87ce9f1539719a9f6599c3399","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},
     {"file":"formula.xlsx","sha256":"3f6d374bf14569362526336f1fb8fd1150f0edb6efe008392c68d25a2b25bef3","total":0,"staged":0,"errors":0,"expected_code":"import_parser.unsafe_xlsx_features"},

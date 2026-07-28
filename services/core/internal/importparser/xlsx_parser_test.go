@@ -204,6 +204,31 @@ func TestXLSXNoDataAndDuplicateHeadersFailBeforeCommit(t *testing.T) {
 	}
 }
 
+func TestXLSXKindTemplateAndInvalidKind(t *testing.T) {
+	fixture := generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Produce", rows: [][]string{{"ItemDesc", "Rate", "Bal", "Unmapped Pilot Column"}, {"Tomato", "20", "12.250", " preserve exactly "}}}}})
+	identity, err := NewKindParserIdentity("v2-033-xlsx-v1", HeaderDictionaryVersionV1, ImportKindFreshProduceSheet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer := &recordingParsedRowConsumer{retain: true}
+	_, err = ParseXLSXWithKind(context.Background(), XLSXInput{Reader: bytes.NewReader(fixture), SizeBytes: int64(len(fixture))}, ImportKindFreshProduceSheet, XLSXParseOptions{Identity: identity, Consumer: consumer})
+	if err != nil || len(consumer.rows) != 1 {
+		t.Fatalf("parse rows=%#v err=%v", consumer.rows, err)
+	}
+	row := consumer.rows[0]
+	if row.MRPRequirement != MRPRequirementOptional || row.MRPCandidatePresent || row.RawValues[3] != " preserve exactly " ||
+		row.RowState != RowStateParserError || len(row.FieldErrors) != 1 || row.FieldErrors[0].SafeReason() != ErrorReasonWholePackQuantityRequired {
+		t.Fatalf("fresh row=%#v", row)
+	}
+	for _, kind := range []ImportKind{"", "unknown", "product_image", ImportKindStockSheet} {
+		rejected := &recordingParsedRowConsumer{retain: true}
+		_, parseErr := ParseXLSXWithKind(context.Background(), XLSXInput{Reader: bytes.NewReader(fixture), SizeBytes: int64(len(fixture))}, kind, XLSXParseOptions{Identity: identity, Consumer: rejected})
+		if parseErr == nil || len(rejected.rows) != 0 || rejected.committed || rejected.aborted {
+			t.Fatalf("kind=%q consumer=%#v err=%v", kind, rejected, parseErr)
+		}
+	}
+}
+
 func TestXLSXRowsAlignToHeadersBeforeHashAndNormalization(t *testing.T) {
 	parseRows := func(t *testing.T, rows [][]string) (*recordingParsedRowConsumer, error) {
 		t.Helper()

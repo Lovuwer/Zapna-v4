@@ -37,6 +37,39 @@
       ]
     },
     {
+      "kind": "stock_sheet",
+      "file": "stock_kind.csv",
+      "sha256": "e5e58354bc9caa528342428a9e3259b578ea61202beade1eb266f908ffdc808c",
+      "total": 1,
+      "staged": 0,
+      "errors": 1,
+      "rows": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:f58948bcd45cfa49d81e0d9c41dab3195aee0f066887ebbb422cde8c2883a1f1",
+          "candidate_digest": "sha256:96eb96e51961dcdcbb41dd4d4d0f577f8b878d5b91d79d5da76f6dc31f95bf33",
+          "row_state": "parser_error",
+          "safe_reasons": ["whole_pack_quantity_required"]
+        }
+      ]
+    },
+    {
+      "kind": "fresh_produce_sheet",
+      "file": "fresh_produce_kind.csv",
+      "sha256": "87b023d875eec5c5d4bd116064da59dbda2b2511f40205e3a54c90b7a0e8b2fb",
+      "total": 1,
+      "staged": 1,
+      "errors": 0,
+      "rows": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:e8ec5eeb1b54747875d701e3aff896d3353be52e0433bee0d2651ea4e36a8cdb",
+          "candidate_digest": "sha256:7a625e8cd01b43e49829cf391ddc89b0de6c2ca8868547c804592d2f99cd8b4f",
+          "row_state": "staged"
+        }
+      ]
+    },
+    {
       "file": "duplicate_rows.csv",
       "sha256": "8f9214f1becb2ee3d30765e740ae70b4a017f8c0e86e03edd31d1857c965ca60",
       "total": 2,

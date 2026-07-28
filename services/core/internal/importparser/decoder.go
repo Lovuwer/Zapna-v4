@@ -54,15 +54,18 @@ func (transaction parsedRowTransaction) commit() error {
 }
 
 type ParsedRow struct {
-	SourceSheet        string
-	SourceRow          uint64
-	SourceColumns      []string
-	RawValues          []string
-	AdvisoryCandidates []AdvisoryCandidate
-	FieldErrors        []ParsedFieldError
-	RowState           RowState
-	RowHash            EvidenceDigest
-	CandidateDigest    CandidateEvidenceDigest
+	SourceSheet         string
+	SourceRow           uint64
+	SourceColumns       []string
+	RawValues           []string
+	AdvisoryCandidates  []AdvisoryCandidate
+	FieldErrors         []ParsedFieldError
+	RowState            RowState
+	RowHash             EvidenceDigest
+	CandidateDigest     CandidateEvidenceDigest
+	ImportKind          ImportKind
+	MRPRequirement      MRPRequirement
+	MRPCandidatePresent bool
 }
 
 type ParsedFieldError struct {
@@ -281,12 +284,28 @@ func validateUTF16Pass(ctx context.Context, reader io.ReadSeeker, offset, maxByt
 }
 
 type recordAssembler struct {
-	headers    []string
-	candidates []HeaderCandidate
-	identity   ParserIdentity
+	headers             []string
+	candidates          []HeaderCandidate
+	identity            ParserIdentity
+	kind                ImportKind
+	requirement         MRPRequirement
+	mrpCandidatePresent bool
+	kindAware           bool
 }
 
 func newRecordAssembler(headers []string, identity ParserIdentity) (recordAssembler, error) {
+	return buildRecordAssembler(headers, identity, "", "", false)
+}
+
+func newKindRecordAssembler(headers []string, identity ParserIdentity, kind ImportKind) (recordAssembler, error) {
+	requirement, ok := mrpRequirementFor(kind)
+	if !ok || identity.ImportKind != kind || identity.MRPRequirement != requirement {
+		return recordAssembler{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, 0, 0, 0)
+	}
+	return buildRecordAssembler(headers, identity, kind, requirement, true)
+}
+
+func buildRecordAssembler(headers []string, identity ParserIdentity, kind ImportKind, requirement MRPRequirement, kindAware bool) (recordAssembler, error) {
 	if identity.Version == "" || identity.Fingerprint == "" {
 		return recordAssembler{}, newCSVError(CSVErrorParserContract, ErrorReasonCSVParserContract, 0, 0, 0)
 	}
@@ -304,7 +323,17 @@ func newRecordAssembler(headers []string, identity ParserIdentity) (recordAssemb
 	if err != nil {
 		return recordAssembler{}, err
 	}
-	return recordAssembler{headers: slices.Clone(headers), candidates: analysis.Candidates, identity: identity}, nil
+	mrpCandidatePresent := false
+	for _, header := range analysis.Candidates {
+		if slices.Contains(header.Candidates, CandidateMRPPaise) {
+			mrpCandidatePresent = true
+			break
+		}
+	}
+	return recordAssembler{
+		headers: slices.Clone(headers), candidates: analysis.Candidates, identity: identity,
+		kind: kind, requirement: requirement, mrpCandidatePresent: mrpCandidatePresent, kindAware: kindAware,
+	}, nil
 }
 
 func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawValues []string) (ParsedRow, error) {
@@ -318,6 +347,11 @@ func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawVal
 		RawValues:     slices.Clone(rawValues),
 		RowState:      RowStateStaged,
 	}
+	if assembler.kindAware {
+		row.ImportKind = assembler.kind
+		row.MRPRequirement = assembler.requirement
+		row.MRPCandidatePresent = assembler.mrpCandidatePresent
+	}
 	for index, header := range assembler.candidates {
 		for _, candidateKey := range header.Candidates {
 			candidate, err := NormalizeCandidate(candidateKey, header.SourceHeader, rawValues[index])
@@ -330,6 +364,9 @@ func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawVal
 				continue
 			}
 			row.AdvisoryCandidates = append(row.AdvisoryCandidates, candidate)
+			if assembler.kindAware && candidateKey == CandidateStockQuantity && candidate.NormalizedValue != nil && quantityHasFraction(*candidate.NormalizedValue) {
+				row.FieldErrors = append(row.FieldErrors, newParsedFieldError(index, ErrorReasonWholePackQuantityRequired))
+			}
 		}
 	}
 	if len(row.FieldErrors) > 0 {
@@ -339,11 +376,22 @@ func (assembler recordAssembler) assemble(sheet string, sourceRow uint64, rawVal
 }
 
 func (assembler recordAssembler) ignoredBlank(sheet string, sourceRow uint64) (ParsedRow, error) {
-	return assembler.finishRow(ParsedRow{
+	row := ParsedRow{
 		SourceSheet: sheet, SourceRow: sourceRow,
 		SourceColumns: slices.Clone(assembler.headers), RawValues: make([]string, len(assembler.headers)),
 		RowState: RowStateIgnoredBlank,
-	})
+	}
+	if assembler.kindAware {
+		row.ImportKind = assembler.kind
+		row.MRPRequirement = assembler.requirement
+		row.MRPCandidatePresent = assembler.mrpCandidatePresent
+	}
+	return assembler.finishRow(row)
+}
+
+func quantityHasFraction(value string) bool {
+	dot := strings.LastIndexByte(value, '.')
+	return dot >= 0 && value[dot+1:] != "000"
 }
 
 func (assembler recordAssembler) finishRow(row ParsedRow) (ParsedRow, error) {

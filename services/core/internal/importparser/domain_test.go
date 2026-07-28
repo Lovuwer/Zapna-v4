@@ -307,6 +307,47 @@ func TestDomainParserIdentityAndSafeFieldErrors(t *testing.T) {
 	}
 }
 
+func TestImportKindRegistryAndCandidateDigest(t *testing.T) {
+	want := []ImportKind{ImportKindStockSheet, ImportKindFreshProduceSheet}
+	got := ImportKinds()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ImportKinds() = %#v, want %#v", got, want)
+	}
+	got[0] = "mutated"
+	if !reflect.DeepEqual(ImportKinds(), want) {
+		t.Fatal("ImportKinds() returned mutable registry storage")
+	}
+	for _, kind := range []ImportKind{"", "unknown", "product_image"} {
+		if _, err := NewKindParserIdentity("v2-033-parser-v1", HeaderDictionaryVersionV1, kind); err == nil {
+			t.Fatalf("NewKindParserIdentity accepted %q", kind)
+		}
+	}
+	stock, err := NewKindParserIdentity("v2-033-parser-v1", HeaderDictionaryVersionV1, ImportKindStockSheet)
+	if err != nil {
+		t.Fatalf("stock identity: %v", err)
+	}
+	fresh, err := NewKindParserIdentity("v2-033-parser-v1", HeaderDictionaryVersionV1, ImportKindFreshProduceSheet)
+	if err != nil {
+		t.Fatalf("fresh identity: %v", err)
+	}
+	if stock.ImportKind != ImportKindStockSheet || stock.MRPRequirement != MRPRequirementConditional ||
+		fresh.ImportKind != ImportKindFreshProduceSheet || fresh.MRPRequirement != MRPRequirementOptional {
+		t.Fatalf("kind identity metadata stock=%#v fresh=%#v", stock, fresh)
+	}
+	candidates := []AdvisoryCandidate{{Candidate: CandidateDisplayName, SourceHeader: "ItemDesc", NormalizedValue: ptr("Tea"), ReasonCode: ReasonTextV1}}
+	stockDigest, _ := CandidateDigest(stock, candidates)
+	freshDigest, _ := CandidateDigest(fresh, candidates)
+	if stockDigest == freshDigest {
+		t.Fatal("candidate digest did not bind import kind")
+	}
+	evidence := RowEvidence{SourceSheet: "csv", SourceRow: 2, OriginalHeaders: []string{"ItemDesc"}, RawValues: []string{"Tea"}}
+	first, _ := RowHash(evidence)
+	second, _ := RowHash(evidence)
+	if first != second {
+		t.Fatal("source row hash changed independently of source evidence")
+	}
+}
+
 func stringsOf[T ~string](values []T) []string {
 	result := make([]string, len(values))
 	for index, value := range values {
