@@ -623,6 +623,165 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 	}
 }
 
+func TestV2033PostCutoverOwnerFunctionsAreAnExactClosedSet(t *testing.T) {
+	if len(v2033CutoverFunctionSignatures) != 14 {
+		t.Fatalf("V2-033 original cutover inventory size = %d, want 14", len(v2033CutoverFunctionSignatures))
+	}
+	if len(v2033PostCutoverOwnerFunctionSignatures) != 5 {
+		t.Fatalf(
+			"V2-033 post-cutover owner-function inventory size = %d, want 5",
+			len(v2033PostCutoverOwnerFunctionSignatures),
+		)
+	}
+
+	for _, signature := range v2033PostCutoverOwnerFunctionSignatures {
+		t.Run(signature, func(t *testing.T) {
+			function := functionInventoryState{
+				Namespace:             "public",
+				Identity:              "public." + signature,
+				Owner:                 ownerRole,
+				V2033PostCutoverOwner: true,
+				SecurityDefiner:       true,
+				Kind:                  "f",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+				ACL:                   "{zapna_core_owner=X/zapna_core_owner}",
+			}
+			if signature != "enforce_stock_import_parse_run_import_kind_lineage()" {
+				function.NonOwnerACL = []functionACLState{{
+					Grantee: runtimeRole, Privilege: "EXECUTE",
+				}}
+			}
+			if err := validateV2033PostCutoverOwnerFunction(function); err != nil {
+				t.Fatalf("exact post-cutover function rejected: %v", err)
+			}
+			if !hasAcceptedSecurityDefinerSearchPath(function) {
+				t.Fatal("exact post-cutover function rejected its fixed pg_temp search path")
+			}
+		})
+	}
+
+	base := functionInventoryState{
+		Namespace:             "public",
+		Identity:              "public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)",
+		Owner:                 ownerRole,
+		V2033PostCutoverOwner: true,
+		SecurityDefiner:       true,
+		Kind:                  "f",
+		ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+		ACL:                   "{zapna_core_owner=X/zapna_core_owner,zapna_core_runtime=X/zapna_core_owner}",
+		NonOwnerACL: []functionACLState{{
+			Grantee: runtimeRole, Privilege: "EXECUTE",
+		}},
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*functionInventoryState)
+	}{
+		{"hostile overload", func(function *functionInventoryState) {
+			function.Identity = "public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid,text)"
+			function.V2033PostCutoverOwner = false
+		}},
+		{"unknown sixth identity", func(function *functionInventoryState) {
+			function.Identity = "public.resolve_import_parse_run_worker_scope_v3(uuid)"
+			function.V2033PostCutoverOwner = false
+		}},
+		{"unsafe search path", func(function *functionInventoryState) {
+			function.ConfigurationSettings = []string{"search_path=pg_catalog, pg_temp, public"}
+		}},
+		{"wrong owner", func(function *functionInventoryState) {
+			function.Owner = "zapna_it_app"
+		}},
+		{"invoker function", func(function *functionInventoryState) {
+			function.SecurityDefiner = false
+		}},
+		{"raw executor ACL", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{
+				Grantee: rawRole, Privilege: "EXECUTE",
+			}}
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			function := base
+			function.ConfigurationSettings = slices.Clone(base.ConfigurationSettings)
+			function.NonOwnerACL = slices.Clone(base.NonOwnerACL)
+			testCase.mutate(&function)
+			if err := validateV2033PostCutoverOwnerFunction(function); err == nil {
+				t.Fatal("unsafe post-cutover owner function was accepted")
+			}
+		})
+	}
+}
+
+func TestV2033PostCutoverFunctionInventoryPreservesTheOriginalHashPhase(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		hash  string
+		count int
+		want  bool
+	}{
+		{"original inventory", acceptedFunctionInventorySHA256, 0, true},
+		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 5, true},
+		{"post-cutover hash without identities", acceptedV2033PostCutoverFunctionInventorySHA256, 0, false},
+		{"original hash after post-cutover", acceptedFunctionInventorySHA256, 5, false},
+		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 4, false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := validateV2033FunctionInventorySHA256(testCase.hash, testCase.count)
+			if (err == nil) != testCase.want {
+				t.Fatalf("inventory validation error = %v, want accepted %t", err, testCase.want)
+			}
+		})
+	}
+}
+
+func TestValidateCatalogSnapshotClosesV2033PostCutoverFunctionFamilies(t *testing.T) {
+	safeGeneric := functionInventoryState{
+		Namespace:             "public",
+		Owner:                 ownerRole,
+		SecurityDefiner:       true,
+		Kind:                  "f",
+		ConfigurationSettings: []string{"search_path=pg_catalog, public"},
+		ACL:                   "{zapna_core_owner=X/zapna_core_owner,zapna_core_runtime=X/zapna_core_owner}",
+		NonOwnerACL: []functionACLState{{
+			Grantee: runtimeRole, Privilege: "EXECUTE",
+		}},
+	}
+	for _, testCase := range []struct {
+		name     string
+		identity string
+		want     bool
+	}{
+		{
+			"unknown versioned sibling",
+			"public.resolve_import_parse_run_worker_scope_v3(p_parse_run_id uuid)",
+			false,
+		},
+		{
+			"same-name lineage overload",
+			"public.enforce_stock_import_parse_run_import_kind_lineage(hostile text)",
+			false,
+		},
+		{
+			"unrelated additive function",
+			"public.v2_004_unrelated_additive(value text)",
+			true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			snapshot := validMigrationSnapshot()
+			function := safeGeneric
+			function.Identity = testCase.identity
+			function.ConfigurationSettings = slices.Clone(safeGeneric.ConfigurationSettings)
+			function.NonOwnerACL = slices.Clone(safeGeneric.NonOwnerACL)
+			snapshot.Functions = append(snapshot.Functions, function)
+			err := validateCatalogSnapshot(snapshot)
+			if (err == nil) != testCase.want {
+				t.Fatalf("catalog validation error = %v, want accepted %t", err, testCase.want)
+			}
+		})
+	}
+}
+
 func TestV2033StagedRowColumnACLRequiresExactMatrix(t *testing.T) {
 	want := expectedV2033StagedRowColumnACL()
 	if len(want) != 26 {

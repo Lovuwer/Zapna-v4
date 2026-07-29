@@ -30,9 +30,10 @@ const (
 	rawRole         = "zapna_import_parser_raw_executor"
 	maintenanceRole = "zapna_import_parser_maintenance"
 
-	acceptedFunctionInventorySHA256     = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
-	expectedStockPolicyExpression       = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
-	acceptedV2033DependencyPolicySHA256 = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
+	acceptedFunctionInventorySHA256                 = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
+	acceptedV2033PostCutoverFunctionInventorySHA256 = "ffce41ec5bcc422bc65af34697d75750fd237fd2404c7db9642f4a2416a3fb66"
+	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
+	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 )
 
 var (
@@ -68,6 +69,21 @@ var v2033CutoverFunctionSignatures = []string{
 	"reject_stock_import_staged_row_mutation()",
 	"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
 	"resolve_import_parse_run_worker_scope_v1(uuid)",
+}
+
+var v2033PostCutoverOwnerFunctionSignatures = []string{
+	"enforce_stock_import_parse_run_import_kind_lineage()",
+	"resolve_import_parse_run_worker_scope_v2(uuid)",
+	"transition_import_parse_run_v2(uuid,uuid,uuid,uuid,text,text,bigint)",
+	"claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)",
+	"finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)",
+}
+
+var v2033ClosedVersionedFunctionFamilies = []string{
+	"resolve_import_parse_run_worker_scope",
+	"transition_import_parse_run",
+	"claim_import_parse_run_for_parsing",
+	"finalize_import_parse_run",
 }
 
 type AuthorityConfig struct {
@@ -1483,6 +1499,7 @@ type functionInventoryState struct {
 	Owner                 string
 	OwnerBypassRLS        bool
 	V2033Cutover          bool
+	V2033PostCutoverOwner bool
 	SecurityDefiner       bool
 	Kind                  string
 	Definition            string
@@ -1939,9 +1956,18 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 			return fmt.Errorf("security definer %s has bypass owner", function.Identity)
 		}
 	}
+	postCutoverFunctionCount := 0
 	for _, function := range snapshot.Functions {
 		if !function.V2033Cutover && isV2033CutoverFunctionName(function.Identity) {
 			return fmt.Errorf("owner-owned overload of closed V2-033 function name: %s", function.Identity)
+		}
+		if !function.V2033PostCutoverOwner && isV2033PostCutoverOwnerFunctionName(function.Identity) {
+			return fmt.Errorf("owner-owned overload of closed V2-033 post-cutover function name: %s", function.Identity)
+		}
+		if !function.V2033Cutover &&
+			!function.V2033PostCutoverOwner &&
+			isV2033ClosedVersionedFunctionFamily(function.Identity) {
+			return fmt.Errorf("owner-owned unknown V2-033 versioned function: %s", function.Identity)
 		}
 		if function.Namespace != "public" || function.Owner != ownerRole || function.OwnerBypassRLS {
 			return fmt.Errorf("additive function contract failed for %s", function.Identity)
@@ -1954,12 +1980,21 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 				return fmt.Errorf("additive function %s has unsafe ACL", function.Identity)
 			}
 		}
+		if function.V2033PostCutoverOwner {
+			postCutoverFunctionCount++
+			if err := validateV2033PostCutoverOwnerFunction(function); err != nil {
+				return err
+			}
+		}
 		if function.SecurityDefiner && !hasAcceptedSecurityDefinerSearchPath(function) {
 			return fmt.Errorf("security definer %s has unpinned search path", function.Identity)
 		}
 	}
-	if snapshot.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
-		return fmt.Errorf("function inventory contract failed: got %s want %s", snapshot.FunctionInventorySHA256, acceptedFunctionInventorySHA256)
+	if err := validateV2033FunctionInventorySHA256(
+		snapshot.FunctionInventorySHA256,
+		postCutoverFunctionCount,
+	); err != nil {
+		return err
 	}
 	return nil
 }
@@ -2152,11 +2187,21 @@ WITH application_roles AS (
 		('public.cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)'),
 		('public.resolve_import_parse_run_worker_scope_v1(uuid)')
 	) AS expected(signature)
+), v2033_post_cutover_owner_functions AS (
+	SELECT pg_catalog.to_regprocedure(expected.signature) AS oid
+	FROM (VALUES
+		('public.enforce_stock_import_parse_run_import_kind_lineage()'),
+		('public.resolve_import_parse_run_worker_scope_v2(uuid)'),
+		('public.transition_import_parse_run_v2(uuid,uuid,uuid,uuid,text,text,bigint)'),
+		('public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)'),
+		('public.finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)')
+	) AS expected(signature)
 ), user_functions AS (
 	SELECT namespace.nspname AS namespace,
 		pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
 		owner.rolname AS owner, owner.rolbypassrls AS owner_bypass_rls, procedure.prosecdef AS security_definer,
 		procedure.oid IN (SELECT oid FROM v2033_cutover_functions) AS v2033_cutover,
+		procedure.oid IN (SELECT oid FROM v2033_post_cutover_owner_functions) AS v2033_post_cutover_owner,
 		procedure.prokind AS kind, pg_catalog.pg_get_functiondef(procedure.oid) AS definition,
 		COALESCE(procedure.proconfig::text, '') AS configuration,
 		COALESCE(pg_catalog.to_jsonb(procedure.proconfig), '[]'::jsonb) AS configuration_settings,
@@ -2305,7 +2350,8 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 	COALESCE((
 		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
 			'Namespace', namespace, 'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls,
-			'V2033Cutover', v2033_cutover, 'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
+			'V2033Cutover', v2033_cutover, 'V2033PostCutoverOwner', v2033_post_cutover_owner,
+			'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
 			'Configuration', configuration, 'ConfigurationSettings', configuration_settings,
 			'ACL', acl, 'NonOwnerACL', non_owner_acl
 		) ORDER BY identity) FROM user_functions
@@ -2557,8 +2603,74 @@ func hasAcceptedSecurityDefinerSearchPath(function functionInventoryState) bool 
 	if slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, public"}) {
 		return true
 	}
-	return function.V2033Cutover &&
+	return (function.V2033Cutover || function.V2033PostCutoverOwner) &&
 		slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, pg_temp"})
+}
+
+func validateV2033PostCutoverOwnerFunction(function functionInventoryState) error {
+	if !function.V2033PostCutoverOwner ||
+		function.Namespace != "public" ||
+		function.Owner != ownerRole ||
+		function.OwnerBypassRLS ||
+		!function.SecurityDefiner ||
+		function.Kind != "f" ||
+		!slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, pg_temp"}) ||
+		function.ACL == "" {
+		return fmt.Errorf("V2-033 post-cutover owner function contract failed for %s", function.Identity)
+	}
+	wantACL := []functionACLState{{Grantee: runtimeRole, Privilege: "EXECUTE"}}
+	if function.Identity == "public.enforce_stock_import_parse_run_import_kind_lineage()" {
+		wantACL = nil
+	}
+	if len(function.NonOwnerACL) != len(wantACL) ||
+		len(wantACL) == 1 && function.NonOwnerACL[0] != wantACL[0] {
+		return fmt.Errorf("V2-033 post-cutover owner function ACL failed for %s", function.Identity)
+	}
+	return nil
+}
+
+func validateV2033FunctionInventorySHA256(observed string, postCutoverFunctionCount int) error {
+	want := acceptedFunctionInventorySHA256
+	if postCutoverFunctionCount == len(v2033PostCutoverOwnerFunctionSignatures) {
+		want = acceptedV2033PostCutoverFunctionInventorySHA256
+	} else if postCutoverFunctionCount != 0 {
+		return fmt.Errorf(
+			"function inventory contract failed: partial V2-033 post-cutover inventory count %d",
+			postCutoverFunctionCount,
+		)
+	}
+	if observed != want {
+		return fmt.Errorf("function inventory contract failed: got %s want %s", observed, want)
+	}
+	return nil
+}
+
+func isV2033PostCutoverOwnerFunctionName(identity string) bool {
+	identityName, _, found := strings.Cut(identity, "(")
+	if !found {
+		return false
+	}
+	for _, signature := range v2033PostCutoverOwnerFunctionSignatures {
+		name, _, _ := strings.Cut(signature, "(")
+		if identityName == "public."+name {
+			return true
+		}
+	}
+	return false
+}
+
+func isV2033ClosedVersionedFunctionFamily(identity string) bool {
+	identityName, _, found := strings.Cut(identity, "(")
+	if !found {
+		return false
+	}
+	for _, family := range v2033ClosedVersionedFunctionFamilies {
+		version, matched := strings.CutPrefix(identityName, "public."+family+"_v")
+		if matched && version != "" && strings.Trim(version, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
 }
 
 func isV2033CutoverFunctionName(identity string) bool {
