@@ -62,7 +62,7 @@ func TestProductionImportParseWorkerRuntimeBuildsSharedClientAndStopsBeforeClose
 	}
 }
 
-func TestProductionImportParseRuntimePropagatesBothKindsThroughSharedV2029Authority(t *testing.T) {
+func TestProductionImportParseRuntimePropagatesImportKindThroughSharedV2029Authority(t *testing.T) {
 	ctx := context.Background()
 	migrationDir, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
