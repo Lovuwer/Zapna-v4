@@ -386,7 +386,27 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 // OpenV2033PrivilegeFixture builds the exact V2-033 login surface on one
 // cryptographically unique database allocated through OpenMigrated.
 func OpenV2033PrivilegeFixture(ctx context.Context, migrationDir string) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
-	fixture, baseCleanup, err := OpenMigrated(ctx, "", migrationDir, "v2033-privileges")
+	return openV2033PrivilegeFixture(ctx, migrationDir, false)
+}
+
+// OpenV2033PrivilegeFixtureHead builds the V2-033 login surface after applying
+// every repository migration. Historical privilege tests retain the accepted
+// baseline inventory through OpenV2033PrivilegeFixture.
+func OpenV2033PrivilegeFixtureHead(ctx context.Context, migrationDir string) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
+	return openV2033PrivilegeFixture(ctx, migrationDir, true)
+}
+
+func openV2033PrivilegeFixture(ctx context.Context, migrationDir string, repositoryHead bool) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
+	var (
+		fixture     *pgxpool.Pool
+		baseCleanup func(context.Context) error
+		err         error
+	)
+	if repositoryHead {
+		fixture, baseCleanup, err = OpenMigratedHead(ctx, migrationDir, "v2033-privileges")
+	} else {
+		fixture, baseCleanup, err = OpenMigrated(ctx, "", migrationDir, "v2033-privileges")
+	}
 	if err != nil {
 		return result, nil, err
 	}
