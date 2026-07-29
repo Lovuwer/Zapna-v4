@@ -5,8 +5,9 @@
 **Goal:** Publish the stable V2-024 compatibility fields through the existing routes, OpenAPI snapshots, compatibility classifier, and generated TypeScript client in one serialized V2-050-owned checkpoint.
 
 **Architecture:** No route is added. Persisted V2-024 state always contains the
-closed fields after Plan 11; wire-request requiredness is decided through the
-bounded V2-050 migration procedure below rather than imposed on old consumers.
+closed fields after Plan 11; the two wire-request members become required only
+through the bounded V2-050 controlled-cutover procedure below, after every old
+consumer and deployment is proved drained.
 The existing V2-050 generator/classifier remains the sole contract authority;
 any request-migration decision or required-response exception is narrow,
 evidence-bound, and independently reviewed rather than hidden by refreshing
@@ -43,7 +44,8 @@ baselines.
 - Modify: `services/core/cmd/core/upload_readiness_runtime_test.go`
 - Modify: `scripts/repo/api-gate.ts`
 - Modify: `scripts/repo/api-gate.test.mjs`
-- Modify: `docs/specs/V2-050-api-contract-and-generated-client-foundation.md`
+- Modify: `specs/V2-050-api-versioning-policy-deprecation-lifecycle-and-mobile-app-long-tail-support.md`
+- Modify: `docs/plans/V2-050/V2-050-00-plan-index.md`
 - Modify: `packages/api-contracts/openapi/core.v1.json`
 - Modify: `packages/api-contracts/openapi/core-service.v1.openapi.json`
 - Modify: `packages/api-contracts/openapi/storefront-api.v1.openapi.json`
@@ -52,6 +54,7 @@ baselines.
   `packages/api-contracts/openapi/core-service.v1.compat-baseline.json`,
   `packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json`
 - Regenerate: `packages/api-client-ts/src/generated/core.ts`
+- Modify: `packages/api-client-ts/package.json`
 - Modify: generated-client manifest/artifacts emitted by the existing
   `api:generate` command and no other client
 - Create: `packages/api-contracts/fixtures/v2-024/catalog-kind-primary-image-old-client.mjs`
@@ -78,67 +81,70 @@ baselines.
 - Examples cover ordinary packaged/pending and fresh-produce/ready cases using
   opaque UUIDs, integer paise, and fixed-scale quantity. They contain no
   object keys, signed URLs, filenames, raw rows, prompts, or customer data.
-- Generated TypeScript fields are closed unions and nonoptional wherever the
-  backend always emits them after Plan 11.
+- The storefront generated client covers only these five public response
+  records: list `product.catalog_kind`, list `primary_image_state`, detail
+  `product.catalog_kind`, detail `primary_image_state`, and visibility
+  `primary_image_state`. The service OpenAPI covers those five plus snapshot
+  `product.catalog_kind`, snapshot `primary_image_state`, and publish
+  `listing_fanout_updated_count`. Internal publish and snapshot operation IDs
+  remain absent from `core.ts`; no internal TypeScript client is introduced.
+- Bump `@zapna/api-client-ts` by one minor from the serialized pre-change
+  version (currently `1.0.0` to `1.1.0` only if no intervening release exists)
+  and bind the package and generated-manifest hashes in evidence.
+
+## Binding Terra Adjudication
+
+- Select the one-time controlled, non-emergency internal publish cutover
+  exception. Do not add a `/v2` route: the legacy operation has no safe
+  semantics for an orderable listing that omits `primary_image_state`, and
+  accepted V2-025 evidence does not bind `catalog_kind`.
+- Amend FR-050-003 with exactly two literal, non-reusable exceptions:
+  `v2_024_catalog_compatibility_required_response_addition_v1` and
+  `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`.
+- The response exception is the atomic 13-record cross-artifact inventory:
+  the five storefront records and the eight service records named above.
+  It covers only those response members and their closed enum schemas; it
+  covers no request, parameter, cursor, job, row, route, or unrelated response.
+- The request exception covers only
+  `POST /v1/internal/catalog/publish`,
+  `X-Internal-API-Version: 1`,
+  `CatalogPublishProductInput.catalog_kind`, and
+  `CatalogPublishListingInput.primary_image_state`. It is unusable until
+  authoritative staging and production deployment/service-identity inventory
+  proves every caller known and cut over, route telemetry spans the longest
+  retry/queue-retention window, and Plan 13 proves zero old instances,
+  connections, and queued/in-flight publish work.
+- Repository search is not consumer inventory. Missing, unverifiable, or
+  unknown deployed callers block the request-wire cutover and route
+  re-enablement, but do not block the review-clean Plan 12A V2-050 source and
+  classifier foundation described below.
 
 ## Compatibility Rule
 
 - Run ordinary V2-050 compatibility classification before editing any
   exception registry or baseline.
-- Inventory every repository, generated-client, configured staging, and known
-  deployment consumer of the existing publish operation. Bind path/version,
-  owner, source SHA, request shape, and cutover status in the consumer fixture.
-  An unknown consumer or unverifiable deployment blocks an in-place breaking
-  request change.
-- The only allowed backward-compatible omission behavior is:
-  - omitted `primary_image_state` resolves to `pending` only when
-    `is_orderable=false`; omission with `is_orderable=true` fails before
-    storage, and an explicit blank/unknown value always fails;
-  - omitted `catalog_kind` resolves to `packaged` only when accepted V2-025
-    approval/provenance evidence cryptographically binds that ordinary
-    packaged classification. Never infer it from upload/import kind, MRP,
-    name, columns, or row contents. Without that proof, reject omission;
-  - the normalized resolved values are included in request/idempotency hashes
-    and stored-response replay exactly as explicit values are. Plan 12 owns the
-    publish route's `idempotency.MiddlewareConfig.CanonicalizeBody`: it parses
-    with the same strict request model, applies only the accepted omission
-    rules, emits deterministic canonical JSON, and runs before
-    `CanonicalRequestHash`.
-- If both omission rules are proved safe, retain optional wire members for the
-  old operation while current generated clients emit them. Do not later flip
-  them to required without a new migration and consumer proof.
-- If either omission cannot be safe, Terra must adjudicate exactly one path:
-  - a controlled V2-050 in-place request exception with key
-    `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`,
-    bound only to the exact existing POST operation and these two fields,
-    after every inventoried consumer is updated and old instances are drained
-    to zero; mutation tests must prove unrelated request changes still fail; or
-  - a versioned-route plan that preserves the old operation and blocks this
-    plan until separately accepted.
-  The controlled exception is not an emergency bypass and does not make an old
-  request semantically safe before consumer cutover.
-- If required response additions are accepted by the current classifier, keep
-  the ordinary result and add no exception.
-- If the current classifier rejects them, reuse the existing narrow
-  required-response exception mechanism with exact key
-  `v2_024_catalog_compatibility_required_response_addition_v1`. Bind it only
-  to the named catalog-kind/primary-image-state fields on their existing
-  V2-024 operations and exactly
-  `POST /v1/internal/catalog/publish`
-  `response.data.listing_fanout_updated_count`; request, route, parameter,
-  cursor, row, job, and unrelated response changes remain ordinary
-  compatibility failures.
+- Inventory repository consumers for diagnostic completeness, but authorize
+  the in-place required request change only from the external deployment,
+  service-identity, telemetry, and drain evidence specified above.
+- Omitted, blank, or unknown `catalog_kind` or `primary_image_state` fails
+  before storage and before idempotency begins. Do not infer either field,
+  normalize an omission, or add a canonicalizer that makes an old request
+  appear equivalent to the new required shape.
+- Exercise the exact response exception through a Git-bound synthetic
+  pre-change projection. Its live subset remains `not_applicable` before the
+  fields are published and becomes applicable only for the exact 13 records
+  after Plan 12B.
+- Exercise the exact request exception through a synthetic projection in Plan
+  12A. Its live subset remains `not_applicable` until the two required request
+  members are published after the external cutover preflight passes.
 - Never refresh or edit frozen compatibility baselines to manufacture a pass.
-  Baseline files change only if the current V2-050 procedure explicitly
-  requires a reviewed additive snapshot; otherwise they remain byte-identical.
+  They remain byte-identical throughout this checkpoint.
 - Execute the committed old generated client against representative new JSON
-  responses and prove it ignores additive response members. Current generated
-  request types must exactly reflect the independently adjudicated wire
-  requiredness: optional when the proved omission-normalization path is
-  retained, required only when the controlled request exception path is
-  selected. Response types require the backend-emitted catalog/image fields
-  and publish `listing_fanout_updated_count`. No dynamic validator or parallel
-  client is introduced.
+  responses for the three public operations and prove it ignores additive
+  response members. Current public response types require the backend-emitted
+  catalog/image fields. Internal publish/snapshot schemas are proved in the
+  service contract and remain absent from the public client. No dynamic
+  validator or parallel client is introduced.
 
 ## Tasks
 
@@ -148,32 +154,46 @@ require a failure caused by the absent field/classification. After the minimum
 source change or generated output, rerun it and require exit `0`; retain both
 artifacts.
 
-### Task 1: RED schema and generated-client tests
+### Task 1: Plan 12A — authorize and test the bounded V2-050 rules
+
+- [ ] Amend the active V2-050 spec and Plan 00 index with the two exact named
+  exceptions above; do not create a generic exception registry or emergency
+  bypass.
+- [ ] Add a Git-derived synthetic pre-change projection and mutation tests for
+  the exact 13 response records and two request members. Frozen compatibility
+  baselines remain byte-identical.
+- [ ] Keep both live exception subsets `not_applicable`, with empty IDs and
+  changes, until the corresponding wire members exist. Independently review
+  this foundation commit before consuming it.
+
+### Task 2: RED schema and generated-client tests
 
 - [ ] Require exact enums on publish, list, detail, snapshot, and visibility
   schemas; require response fields, then set request requiredness only to the
   independently adjudicated migration outcome.
 - [ ] Require both fields in safe examples and generated TypeScript unions.
-- [ ] Require `listing_fanout_updated_count` in the publish response schema,
-  generated response type, and ordinary/fan-out examples; prove zero is
+- [ ] Require `listing_fanout_updated_count` in the service publish response
+  schema and ordinary/fan-out examples; prove zero is
   emitted when no non-input sibling changes and a positive value counts each
   changed non-input sibling once.
-- [ ] When request members remain optional, prove the current client can omit
-  them only through the server's accepted fail-closed normalization rules and
-  that its generated request properties are optional. When the controlled
-  request exception path is selected, prove the generated request properties
-  are required instead.
+- [ ] Prove internal publish and snapshot operation IDs and their internal
+  response types remain absent from the storefront `core.ts`.
+- [ ] After the controlled-cutover preflight passes, prove both publish request
+  members are required in the service schema and omission fails before storage
+  and idempotency. They are internal and do not enter the storefront client.
 - [ ] Prove unknown values cannot enter generated current-client request types
   or pass server contract validation.
 
-### Task 2: RED compatibility and old-client tests
+### Task 3: RED compatibility and old-client tests
 
 - [ ] Capture the pre-change V2-024 projection and byte-identical old client
   under the two fixture files above with SHA-256 stamps.
-- [ ] Prove the byte-identical old client parses new
-  list/detail/snapshot/visibility and publish JSON with
-  `listing_fanout_updated_count` at both zero and positive values, safely
-  ignores every additive member, and exposes no secret/raw field.
+- [ ] Prove the byte-identical old public client parses new
+  list/detail/visibility JSON, safely ignores every additive member, and
+  exposes no secret/raw field. Prove snapshot and publish response additions,
+  including zero and positive `listing_fanout_updated_count`, through the
+  full-service OpenAPI/Huma compatibility fixtures rather than an invented
+  public client surface.
 - [ ] Prove removal, enum widening, wrong operation, request-field omission,
   wrong-path fan-out count, or any unrelated required response addition still
   fails compatibility.
@@ -181,24 +201,20 @@ artifacts.
   ID-free, and cannot classify any surface outside the exact field/operation
   allowlist.
 
-### Task 3: Decide and prove publish-request migration
+### Task 4: Collect external publish-cutover evidence
 
-- [ ] Commit the complete consumer inventory and reproduce ordinary
-  `api:compat` classification before selecting a path.
-- [ ] Prove the fail-closed omission/default rules and normalized
-  idempotency/request hashes, or prove every consumer cut over and old
-  deployment drained before using the exact V2-050 exception.
-- [ ] Have Terra record the selected path and evidence. Never refresh a
-  baseline, use an emergency exception, or claim a pass while any consumer is
-  unknown.
-- [ ] If optional omission is selected, bind the publish operation to one
-  strict normalized-body canonicalizer through the existing V2-004
-  middleware. Prove omitted/defaulted and explicit-equivalent requests produce
-  the same canonical request hash and stored replay; a conflicting explicit
-  value, malformed/unknown member, unsafe omission, tenant, actor, path, or
-  scope change produces a different hash or fails before idempotency begins.
+- [ ] Treat `catalog-publish-consumer-inventory.json` and
+  `catalog-publish-request-migration.json` as external-evidence inputs. Record
+  inventory source, environment, owner, deployed SHA, collection time,
+  telemetry window, request shape, queue/worker producer, and cutover status.
+- [ ] Require platform/deployment-owner attestation that unregistered callers
+  are impossible or are listed. An unknown or unverifiable caller blocks Plan
+  12B.
+- [ ] Reproduce ordinary `api:compat` classification. Never refresh a baseline,
+  use an emergency exception, substitute repository search for deployment
+  evidence, or claim a pass while any consumer is unknown.
 
-### Task 4: Update Huma schemas and route inventory
+### Task 5: Plan 12B — update Huma schemas and route inventory
 
 - [ ] Add the fields and closed enums to existing V2-024 API types and examples.
 - [ ] Keep route paths, operation IDs, auth classes, tenant sources,
@@ -207,7 +223,7 @@ artifacts.
 - [ ] Assert every route still delegates to the Plan 11 deep module and no
   screen/client-local authority exists.
 
-### Task 5: Wire the existing V2-029 readiness authority
+### Task 6: Wire the existing V2-029 readiness authority
 
 - [ ] Supply Plan 11's deep readiness/guard interface from the existing
   V2-029 caller-transaction resolver prerequisite and guard snapshot. Invoke
@@ -227,16 +243,18 @@ artifacts.
   exact response, catalog/stock writes, ledger, audit, and idempotency record
   share one `coredb.Tx`; do not add a second completion or recovery authority.
 
-### Task 6: Generate once from stable combined contract
+### Task 7: Generate once from stable combined contract
 
 - [ ] Run `api:generate` once after source schemas and classifier tests are
   stable.
 - [ ] Accept only expected OpenAPI snapshots, V2-050 artifacts, and
   `packages/api-client-ts/src/generated/core.ts`.
+- [ ] Bump and verify the public client package minor version and generated
+  manifest; prove internal operation IDs remain absent.
 - [ ] Prove generated output is deterministic by rerunning drift, not by hand
   editing generated files.
 
-### Task 7: Focused verification, commit, and review
+### Task 8: Focused verification, commit, and review
 
 - [ ] Run the exact commands below through `zapna-cloud-worker`, record all
   evidence, and run local `git diff --check`.
@@ -269,13 +287,13 @@ git diff --check
 
 - [ ] Existing V2-024 operations publish exact closed fields through one
   generated-client authority.
-- [ ] Publish-request requiredness/defaulting follows the recorded V2-050
-  migration decision, with a complete consumer inventory and no silent break.
-- [ ] Old-client executable proof passes; current generated request types
-  exactly match the recorded optional-or-required migration decision, current
-  response types require the backend-emitted catalog/image fields and
-  `listing_fanout_updated_count`, and any optional omission passes only through
-  the accepted normalization/default tests.
+- [ ] Publish-request requiredness follows the recorded V2-050 controlled
+  cutover, with complete external consumer/deployment/telemetry/drain evidence
+  and no silent break or omission default.
+- [ ] Old public-client executable proof passes; current public response types
+  require the storefront catalog/image fields, internal publish/snapshot facts
+  are proved by the service contract while remaining absent from `core.ts`,
+  and omission of either new internal publish request member fails closed.
 - [ ] Any compatibility exception is exact, bounded, non-emergency, mutation
   tested, independently reviewed, and cannot mask unrelated changes.
 - [ ] Route/security/idempotency/runtime metadata is unchanged.
