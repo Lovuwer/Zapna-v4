@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { parseDocument } from "yaml";
 
 const sqlcImage = "sqlc/sqlc:1.29.0@sha256:0de3f476fb9c11192b4dd5413c531512e9fc5b3ec3cce075b7d7b4709a0c3e58";
@@ -23,6 +24,7 @@ const dedicatedConfig = "sqlc.v2_024.yaml";
 const generatedRelative = "internal/db/v2024sqlc";
 const adapterRelative = "internal/db/queries_v2_024.go";
 const catalogPublishAdapterRelative = "internal/catalog/postgres_store.go";
+const evidenceRelative = "docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json";
 
 export function normalizeGeneratedText(value) {
   return value.replace(/\r\n?/g, "\n");
@@ -121,6 +123,27 @@ export async function verifyV2024SQLCArchitecture(coreRoot) {
   return { owner: owners[0], adapterPath };
 }
 
+async function sha256(path) {
+  return createHash("sha256").update(await readFile(path)).digest("hex");
+}
+
+export async function verifyV2024SQLCEvidence(root, expectedSourceHead) {
+  assert.match(expectedSourceHead ?? "", /^[0-9a-f]{40}$/, "V2024_SOURCE_HEAD must be the exact reviewed commit");
+  const evidence = JSON.parse(await readFile(join(root, evidenceRelative), "utf8"));
+  assert.equal(evidence.source_head, expectedSourceHead, "SQLC evidence source_head drifted");
+  const claims = {
+    "services/core/sqlc.v2_024.yaml": evidence.sqlc?.config_sha256,
+    "services/core/internal/db/queries/v2_024_catalog.sql": evidence.sqlc?.query_sha256,
+    ...evidence.sqlc?.generated,
+    ...evidence.review_repair?.input_sha256,
+  };
+  for (const [path, expected] of Object.entries(claims)) {
+    assert.match(expected ?? "", /^[0-9a-f]{64}$/, `${path} must have a SHA-256 evidence claim`);
+    assert.equal(await sha256(join(root, path)), expected, `${path} evidence hash drifted`);
+  }
+  return Object.keys(claims).length;
+}
+
 function dockerUserArgs() {
   return typeof process.getuid === "function" && typeof process.getgid === "function"
     ? ["--user", `${process.getuid()}:${process.getgid()}`]
@@ -170,6 +193,10 @@ async function main() {
   await verifyV2024SQLCArchitecture(defaultCoreRoot);
   const generated = await verifyPinnedGeneration(defaultCoreRoot);
   process.stdout.write(`V2-024 sqlc generation verified (${sqlcImage}, ${generated} files)\n`);
+  if (process.argv.includes("--evidence")) {
+    const claims = await verifyV2024SQLCEvidence(repositoryRoot, process.env.V2024_SOURCE_HEAD);
+    process.stdout.write(`V2-024 sqlc evidence verified (${claims} source hashes)\n`);
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
