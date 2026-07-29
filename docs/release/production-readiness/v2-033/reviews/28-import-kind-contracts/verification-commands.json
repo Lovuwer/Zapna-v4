@@ -1,0 +1,111 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-29",
+  "execution_policy": "zapna-cloud-worker-only",
+  "worker": "zapna-v2-029-test",
+  "reviewed_base": "5a42f407aa281d22c914e46f8b55d76b27d48456",
+  "verified_source_sha": "0bdc0783fd9014177ff8dba735a9bf8f5e1351d3",
+  "implementation_commit": {
+    "sha": "0bdc0783fd9014177ff8dba735a9bf8f5e1351d3",
+    "subject": "feat(v2-033): publish immutable import kind contracts"
+  },
+  "red_evidence": {
+    "source_head": "5a42f407aa281d22c914e46f8b55d76b27d48456",
+    "go_exit_code": 1,
+    "node_exit_code": 1,
+    "summary": "Go failed on the five missing response schemas and examples. Node reported 44 tests with 33 passed and 11 failed for the absent generated union, unguarded hostile mutations, not-applicable live exception state, and missing ordinary-set authority.",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan28-red-5a42f40.log"
+  },
+  "final_checkpoint": {
+    "patch_sha256": "eae5b12af2845b0b7beaf1871f373a873f8fa0fbb7edfb4db9c5f064ab9153c2",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-033-plan28-final2-5a42f40",
+    "summary_artifact": "/home/jtkongogle25_gmail_com/v2-033-plan28-final2-5a42f40.log",
+    "artifact_directory": "/var/tmp/v2-033-plan28",
+    "exit_code": 0,
+    "duration_ms": 47448,
+    "commands": [
+      {
+        "command": "go test ./internal/api ./internal/apiversioning -run \"Test.*V2033.*(ImportKind|OpenAPI|Route)|Test.*ImportParse.*Contract\" -count=1",
+        "working_directory": "services/core",
+        "exit_code": 0,
+        "summary": "internal/api passed in 0.833s; internal/apiversioning passed in 0.014s."
+      },
+      {
+        "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033|import_kind\" scripts/repo/api-gate.test.mjs packages/api-client-ts/src/client.test.mjs",
+        "exit_code": 0,
+        "summary": "44 passed, 0 failed; duration 4789.20206ms."
+      },
+      {
+        "command": "corepack pnpm api:generate --report json --spec V2-033",
+        "exit_code": 0,
+        "summary": "1 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-033-plan28/api-generate-v2-033.json",
+        "sha256": "36986d7ae9552781305bf3f6f25d7fcf55b4e1b8c8358b6fde87ead9c72d1654"
+      },
+      {
+        "command": "corepack pnpm api:lint --report json --spec V2-033",
+        "exit_code": 0,
+        "summary": "1236 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-033-plan28/api-lint-v2-033.json",
+        "sha256": "5c14a3cf526e3961d47d519de9ba50f7141ecf008445483013d00e564c5547c6"
+      },
+      {
+        "command": "corepack pnpm api:check-drift --report json --spec V2-033",
+        "exit_code": 0,
+        "summary": "10 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-033-plan28/api-check-drift-v2-033.json",
+        "sha256": "f557df4cd10445341bbd77d868b45e0083be99aa9b26251b693684e569f8e7c9"
+      },
+      {
+        "command": "corepack pnpm api:compat --report json --spec V2-050",
+        "exit_code": 0,
+        "artifact": "/var/tmp/v2-033-plan28/api-compat-v2-050.json",
+        "sha256": "68cd48faf5f0a594d2188785a087ba45b723c6de5f50627d332da1f1bff5e77c"
+      },
+      {
+        "command": "corepack pnpm api:compat --report json --spec V2-033",
+        "exit_code": 0,
+        "artifact": "/var/tmp/v2-033-plan28/api-compat-v2-033.json",
+        "sha256": "a9ae1983bec63335293c6e70d58c5f1abfa39ef7d1a5edf6f78c6625d1e54f56"
+      }
+    ]
+  },
+  "compatibility_assertions": {
+    "v2_050": {
+      "required_response_exception_state": "applicable",
+      "required_response_exception_ids": [
+        "v2_033_import_kind_required_response_addition_v1"
+      ],
+      "required_response_exception_change_count": 8,
+      "ordinary_compatibility_change_count": 58,
+      "ordinary_compatibility_changes_sha256": "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d"
+    },
+    "v2_033": {
+      "required_response_exception_state": "applicable",
+      "required_response_exception_ids": [
+        "v2_033_import_kind_required_response_addition_v1"
+      ],
+      "required_response_exception_change_count": 8,
+      "ordinary_compatibility_change_count": 58,
+      "ordinary_compatibility_changes_sha256": "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d"
+    }
+  },
+  "superseded_attempts": [
+    {
+      "artifact_directory": "/var/tmp/v2-033-plan28-failed-test-panic-5a42f40",
+      "reason": "The first final attempt exposed a test-only unsafe assertion when a forbidden schema was absent. The test was repaired to treat absence as safe and validate any present schema without weakening product gates."
+    }
+  ],
+  "local_checks": [
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git status --short",
+      "exit_code": 0,
+      "summary": "Clean after the Plan 28 implementation commit."
+    }
+  ]
+}
