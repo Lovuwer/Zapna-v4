@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,10 +26,39 @@ import (
 )
 
 const baselineVersion int64 = 202607190050
+const authorityFixtureLeaseKey int64 = 20040001
 
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var ErrFixtureRollbackBoundary = errors.New("integrationdb: fixture is not at the exact rollback boundary")
+
+func acquireAuthorityFixtureLease(ctx context.Context, clusterConfig *pgx.ConnConfig) (func(context.Context) error, error) {
+	lease, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return nil, fmt.Errorf("integrationdb: connect authority fixture lease: %w", err)
+	}
+	if _, err := lease.Exec(ctx, `SELECT pg_advisory_lock($1)`, authorityFixtureLeaseKey); err != nil {
+		_ = lease.Close(ctx)
+		return nil, fmt.Errorf("integrationdb: acquire authority fixture lease: %w", err)
+	}
+	var once sync.Once
+	var releaseResult error
+	return func(releaseContext context.Context) error {
+		once.Do(func() {
+			boundedContext, cancel := context.WithTimeout(context.WithoutCancel(releaseContext), 5*time.Second)
+			defer cancel()
+			var releaseErrors []error
+			if _, err := lease.Exec(boundedContext, `SELECT pg_advisory_unlock($1)`, authorityFixtureLeaseKey); err != nil {
+				releaseErrors = append(releaseErrors, fmt.Errorf("release authority fixture lease: %w", err))
+			}
+			if err := lease.Close(boundedContext); err != nil {
+				releaseErrors = append(releaseErrors, fmt.Errorf("close authority fixture lease: %w", err))
+			}
+			releaseResult = errors.Join(releaseErrors...)
+		})
+		return releaseResult
+	}, nil
+}
 
 type migrationApplyMode uint8
 
@@ -203,6 +234,16 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	if err != nil {
 		return nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
 	}
+	releaseLease, err := acquireAuthorityFixtureLease(ctx, clusterConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	leaseReturned := false
+	defer func() {
+		if !leaseReturned {
+			resultErr = errors.Join(resultErr, releaseLease(context.Background()))
+		}
+	}()
 	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
@@ -331,10 +372,11 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		return nil, nil, err
 	}
 	setupFailed = false
+	leaseReturned = true
 	cleanup := func(cleanupContext context.Context) error {
 		pool.Close()
 		_ = os.RemoveAll(evidenceDir)
-		return cleanupDatabase(cleanupContext)
+		return errors.Join(cleanupDatabase(cleanupContext), releaseLease(cleanupContext))
 	}
 	return pool, cleanup, nil
 }
