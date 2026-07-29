@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
@@ -48,6 +49,7 @@ var (
 	publishSafeActorRefPattern            = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	errPublishApprovalRejected            = errors.New("catalog publish approval rejected")
 	errPublishApprovalEvidenceUnavailable = errors.New("catalog publish approval evidence unavailable")
+	errPublishImageNotReady               = errors.New("catalog publish image not ready")
 )
 
 type PublishApplyScopeResolver func(*http.Request) (PublishApplyScope, error)
@@ -206,7 +208,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	_, params, result := h.prepareApplyRows(request, scope)
+	fixtures, params, result := h.prepareApplyRows(request, scope)
 	if !result.OK() {
 		h.writeRejectedAudit(w, r, scope, request, publishApplyValidationIssue(firstValidationIssue(result)), "validation_failed")
 		return
@@ -241,6 +243,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	appliedAt := h.config.Now().UTC()
 	var beforeHash string
 	var afterHash string
+	var responseBody []byte
 	mutationCounts := PublishMutationCounts{}
 	err = h.config.DataSource.WithTenant(r.Context(), publishTenantContext(scope), func(ctx context.Context, queries PublishApplyQueries) error {
 		catalogScope := CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}
@@ -254,6 +257,26 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		beforeHash, err = queries.ReadCatalogPublishStateHash(ctx, catalogScope)
 		if err != nil {
 			return err
+		}
+		for index, fixture := range fixtures {
+			if fixture.Listing.PrimaryImageState != PrimaryImageStateReady {
+				continue
+			}
+			readiness, err := queries.ResolveProductImageReadiness(
+				ctx,
+				catalogScope,
+				fixture.Product.ImageUploadID,
+				ImageReadinessPurposeCatalogPublish,
+			)
+			if err != nil {
+				return err
+			}
+			if result := ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+				Fixture:        fixture,
+				ImageReadiness: readiness,
+			}); !result.OK() {
+				return fmt.Errorf("%w: row %d", errPublishImageNotReady, index)
+			}
 		}
 		for _, category := range params.categories {
 			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityCategory, category.CategoryID)
@@ -303,7 +326,37 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return err
 		}
-		return queries.AppendAudit(ctx, h.acceptedAuditEntry(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash))
+		if err := queries.AppendAudit(ctx, h.acceptedAuditEntry(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash)); err != nil {
+			return err
+		}
+		envelope := PublishApplyEnvelope{
+			Data: PublishApplyResponse{
+				PublishLedgerID:           ledgerID,
+				SourceImportRunID:         request.SourceImportRunID,
+				Classification:            classification,
+				BeforeHash:                beforeHash,
+				AfterHash:                 afterHash,
+				RowCounts:                 rowCounts,
+				MutationCounts:            mutationCounts,
+				ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdated,
+				Warnings:                  warnings,
+				AppliedAt:                 appliedAt.Format(time.RFC3339),
+			},
+			Meta: catalogResponseMeta(w, r, appliedAt),
+		}
+		responseBody, err = json.Marshal(envelope)
+		if err != nil {
+			return err
+		}
+		responseBody = append(responseBody, '\n')
+		completion, ok := idempotency.StoredResponseCompletionFromContext(ctx, http.StatusAccepted, responseBody)
+		if !ok {
+			return idempotency.ErrStoredResponseCompletionMismatch
+		}
+		if err := queries.CompleteStoredResponse(ctx, completion); err != nil {
+			return err
+		}
+		return idempotency.PrepareStoredResponseCompletion(ctx, completion)
 	})
 	if errors.Is(err, errPublishApprovalRejected) {
 		h.writeRejectedAudit(w, r, scope, request, ValidationIssue{
@@ -317,36 +370,31 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "catalog_publish_approval_evidence_unavailable"})
 		return
 	}
+	if errors.Is(err, errPublishImageNotReady) {
+		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		return
+	}
 	if err != nil {
-		repairParams := publishLedgerParams(scope, request, ledgerID, PublishClassificationRepairRequired, rowCounts, mutationCounts, beforeHash, afterHash)
-		repairErr := h.config.DataSource.RecordRepairRequired(r.Context(), publishTenantContext(scope), CatalogScope{
-			TenantID: scope.TenantID,
-			StoreID:  scope.StoreID,
-			OutletID: scope.OutletID,
-		}, repairParams, func(ledger coredb.CatalogPublishLedger) audit.Entry {
-			return h.repairRequiredAuditEntry(scope, request, ledger.PublishLedgerID, rowCounts, mutationCounts, ledger.BeforeHash, ledger.AfterHash)
-		})
-		if repairErr != nil {
-			_ = h.writeRepairRequiredAudit(r.Context(), scope, request, ledgerID, rowCounts, mutationCounts, beforeHash, afterHash)
-		}
 		writeCatalogDBProblem(w, r, err)
 		return
 	}
 
-	writeCatalogJSON(w, r, http.StatusAccepted, PublishApplyEnvelope{
-		Data: PublishApplyResponse{
-			PublishLedgerID:   ledgerID,
-			SourceImportRunID: request.SourceImportRunID,
-			Classification:    classification,
-			BeforeHash:        beforeHash,
-			AfterHash:         afterHash,
-			RowCounts:         rowCounts,
-			MutationCounts:    mutationCounts,
-			Warnings:          warnings,
-			AppliedAt:         appliedAt.Format(time.RFC3339),
-		},
-		Meta: catalogResponseMeta(w, r, appliedAt),
+	if err := idempotency.CommitStoredResponseCompletion(r.Context()); err != nil {
+		writeCatalogProblem(w, r, "system.internal", nil, nil)
+		return
+	}
+	writeCatalogJSONBytes(w, r, http.StatusAccepted, responseBody)
+}
+
+func writeCatalogJSONBytes(w http.ResponseWriter, r *http.Request, status int, body []byte) {
+	requestID := catalogRequestID(w, r)
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID:     requestID,
+		APIVersion:    apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
 	})
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 func (h publishApplyHTTPHandler) decodeRequest(w http.ResponseWriter, r *http.Request) (PublishApplyRequest, bool) {
@@ -555,9 +603,11 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				Status:     CategoryStatus(row.Category.Status),
 			},
 			Product: CatalogProduct{
-				Scope:     catalogScope,
-				ProductID: row.Product.ProductID,
-				Status:    ProductStatus(row.Product.Status),
+				Scope:         catalogScope,
+				ProductID:     row.Product.ProductID,
+				ImageUploadID: row.Product.ImageUploadID,
+				CatalogKind:   row.Product.CatalogKind,
+				Status:        ProductStatus(row.Product.Status),
 			},
 			Listing: CatalogListing{
 				Scope:             catalogScope,
@@ -567,6 +617,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				MRPpaise:          mrp,
 				SellingPricePaise: selling,
 				IsOrderable:       row.Listing.IsOrderable,
+				PrimaryImageState: row.Listing.PrimaryImageState,
 				Status:            ListingStatus(row.Listing.Status),
 				SourceImportRunID: request.SourceImportRunID,
 				Version:           row.Listing.Version,
@@ -607,6 +658,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			Barcode:       nullableStringParam(row.Product.Barcode),
 			LocalSKU:      nullableStringParam(row.Product.LocalSKU),
 			ImageUploadID: nullableUUID(row.Product.ImageUploadID),
+			CatalogKind:   string(row.Product.CatalogKind),
 			Status:        row.Product.Status,
 		})
 		params.listings = append(params.listings, coredb.UpsertCatalogListingParams{
@@ -619,6 +671,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			MRPpaise:          nullablePaiseInt32(mrp),
 			SellingPricePaise: nullablePaiseInt32(selling),
 			IsOrderable:       row.Listing.IsOrderable,
+			PrimaryImageState: string(row.Listing.PrimaryImageState),
 			Status:            row.Listing.Status,
 			SourceImportRunID: request.SourceImportRunID,
 			Version:           row.Listing.Version,
@@ -763,30 +816,32 @@ func (h publishApplyHTTPHandler) repairRequiredAuditEntry(scope PublishApplyScop
 
 func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
-		TenantID:             scope.TenantID,
-		StoreID:              scope.StoreID,
-		OutletID:             scope.OutletID,
-		PublishLedgerID:      ledgerID,
-		SourceImportRunID:    request.SourceImportRunID,
-		ActorID:              scope.ActorID,
-		ApprovedByActorID:    request.ApprovedByActorID,
-		ApprovedAt:           request.ApprovedAt.UTC(),
-		Classification:       classification,
-		BeforeHash:           publishLedgerHashOrFallback(beforeHash, "before:"+ledgerID),
-		AfterHash:            publishLedgerHashOrFallback(afterHash, "after:"+ledgerID),
-		CategoryRowCount:     rowCounts.Category,
-		ProductRowCount:      rowCounts.Product,
-		ListingRowCount:      rowCounts.Listing,
-		StockRowCount:        rowCounts.Stock,
-		CategoryCreatedCount: mutationCounts.Created.Category,
-		CategoryUpdatedCount: mutationCounts.Updated.Category,
-		ProductCreatedCount:  mutationCounts.Created.Product,
-		ProductUpdatedCount:  mutationCounts.Updated.Product,
-		ListingCreatedCount:  mutationCounts.Created.Listing,
-		ListingUpdatedCount:  mutationCounts.Updated.Listing,
-		StockCreatedCount:    mutationCounts.Created.Stock,
-		StockUpdatedCount:    mutationCounts.Updated.Stock,
-		IdempotencyKeyHash:   request.IdempotencyKeyHash,
+		TenantID:                  scope.TenantID,
+		StoreID:                   scope.StoreID,
+		OutletID:                  scope.OutletID,
+		PublishLedgerID:           ledgerID,
+		SourceImportRunID:         request.SourceImportRunID,
+		ActorID:                   scope.ActorID,
+		ApprovedByActorID:         request.ApprovedByActorID,
+		ApprovedAt:                request.ApprovedAt.UTC(),
+		Classification:            classification,
+		BeforeHash:                publishLedgerHashOrFallback(beforeHash, "before:"+ledgerID),
+		AfterHash:                 publishLedgerHashOrFallback(afterHash, "after:"+ledgerID),
+		CategoryRowCount:          rowCounts.Category,
+		ProductRowCount:           rowCounts.Product,
+		ListingRowCount:           rowCounts.Listing,
+		StockRowCount:             rowCounts.Stock,
+		CategoryCreatedCount:      mutationCounts.Created.Category,
+		CategoryUpdatedCount:      mutationCounts.Updated.Category,
+		ProductCreatedCount:       mutationCounts.Created.Product,
+		ProductUpdatedCount:       mutationCounts.Updated.Product,
+		ListingCreatedCount:       mutationCounts.Created.Listing,
+		ListingUpdatedCount:       mutationCounts.Updated.Listing,
+		ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdated,
+		StockCreatedCount:         mutationCounts.Created.Stock,
+		StockUpdatedCount:         mutationCounts.Updated.Stock,
+		ApprovedRowCount:          publishRowCount(len(request.Rows)),
+		IdempotencyKeyHash:        request.IdempotencyKeyHash,
 	}
 }
 
@@ -800,26 +855,27 @@ func publishLedgerHashOrFallback(value string, material string) string {
 
 func publishAuditFacts(request PublishApplyRequest, beforeHash string, afterHash string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts) map[string]any {
 	return map[string]any{
-		"source_import_run_id":   request.SourceImportRunID,
-		"approved_evidence_ref":  request.ApprovedEvidenceRef,
-		"approved_evidence_hash": request.ApprovedEvidenceHash,
-		"approved_by_actor_id":   request.ApprovedByActorID,
-		"classification":         classification,
-		"before_hash":            beforeHash,
-		"after_hash":             afterHash,
-		"approved_row_count":     len(request.Rows),
-		"category_row_count":     rowCounts.Category,
-		"product_row_count":      rowCounts.Product,
-		"listing_row_count":      rowCounts.Listing,
-		"stock_row_count":        rowCounts.Stock,
-		"category_created_count": mutationCounts.Created.Category,
-		"category_updated_count": mutationCounts.Updated.Category,
-		"product_created_count":  mutationCounts.Created.Product,
-		"product_updated_count":  mutationCounts.Updated.Product,
-		"listing_created_count":  mutationCounts.Created.Listing,
-		"listing_updated_count":  mutationCounts.Updated.Listing,
-		"stock_created_count":    mutationCounts.Created.Stock,
-		"stock_updated_count":    mutationCounts.Updated.Stock,
+		"source_import_run_id":         request.SourceImportRunID,
+		"approved_evidence_ref":        request.ApprovedEvidenceRef,
+		"approved_evidence_hash":       request.ApprovedEvidenceHash,
+		"approved_by_actor_id":         request.ApprovedByActorID,
+		"classification":               classification,
+		"before_hash":                  beforeHash,
+		"after_hash":                   afterHash,
+		"approved_row_count":           len(request.Rows),
+		"category_row_count":           rowCounts.Category,
+		"product_row_count":            rowCounts.Product,
+		"listing_row_count":            rowCounts.Listing,
+		"stock_row_count":              rowCounts.Stock,
+		"category_created_count":       mutationCounts.Created.Category,
+		"category_updated_count":       mutationCounts.Updated.Category,
+		"product_created_count":        mutationCounts.Created.Product,
+		"product_updated_count":        mutationCounts.Updated.Product,
+		"listing_created_count":        mutationCounts.Created.Listing,
+		"listing_updated_count":        mutationCounts.Updated.Listing,
+		"listing_fanout_updated_count": mutationCounts.ListingFanoutUpdated,
+		"stock_created_count":          mutationCounts.Created.Stock,
+		"stock_updated_count":          mutationCounts.Updated.Stock,
 	}
 }
 
@@ -1384,6 +1440,7 @@ func (q *memoryPublishApplyQueries) UpsertCatalogProduct(_ context.Context, arg 
 		Barcode:       arg.Barcode,
 		LocalSKU:      arg.LocalSKU,
 		ImageUploadID: arg.ImageUploadID,
+		CatalogKind:   arg.CatalogKind,
 		Status:        arg.Status,
 	}, nil
 }
@@ -1401,6 +1458,7 @@ func (q *memoryPublishApplyQueries) UpsertCatalogListing(_ context.Context, arg 
 		MRPpaise:          arg.MRPpaise,
 		SellingPricePaise: arg.SellingPricePaise,
 		IsOrderable:       arg.IsOrderable,
+		PrimaryImageState: arg.PrimaryImageState,
 		Status:            arg.Status,
 		SourceImportRunID: arg.SourceImportRunID,
 		Version:           arg.Version,
@@ -1426,30 +1484,32 @@ func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg c
 
 func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {
 	ledger := coredb.CatalogPublishLedger{
-		TenantID:             arg.TenantID,
-		StoreID:              arg.StoreID,
-		OutletID:             arg.OutletID,
-		PublishLedgerID:      arg.PublishLedgerID,
-		SourceImportRunID:    arg.SourceImportRunID,
-		ActorID:              arg.ActorID,
-		ApprovedByActorID:    arg.ApprovedByActorID,
-		ApprovedAt:           arg.ApprovedAt,
-		Classification:       arg.Classification,
-		BeforeHash:           arg.BeforeHash,
-		AfterHash:            arg.AfterHash,
-		CategoryRowCount:     arg.CategoryRowCount,
-		ProductRowCount:      arg.ProductRowCount,
-		ListingRowCount:      arg.ListingRowCount,
-		StockRowCount:        arg.StockRowCount,
-		CategoryCreatedCount: arg.CategoryCreatedCount,
-		CategoryUpdatedCount: arg.CategoryUpdatedCount,
-		ProductCreatedCount:  arg.ProductCreatedCount,
-		ProductUpdatedCount:  arg.ProductUpdatedCount,
-		ListingCreatedCount:  arg.ListingCreatedCount,
-		ListingUpdatedCount:  arg.ListingUpdatedCount,
-		StockCreatedCount:    arg.StockCreatedCount,
-		StockUpdatedCount:    arg.StockUpdatedCount,
-		IdempotencyKeyHash:   arg.IdempotencyKeyHash,
+		TenantID:                  arg.TenantID,
+		StoreID:                   arg.StoreID,
+		OutletID:                  arg.OutletID,
+		PublishLedgerID:           arg.PublishLedgerID,
+		SourceImportRunID:         arg.SourceImportRunID,
+		ActorID:                   arg.ActorID,
+		ApprovedByActorID:         arg.ApprovedByActorID,
+		ApprovedAt:                arg.ApprovedAt,
+		Classification:            arg.Classification,
+		BeforeHash:                arg.BeforeHash,
+		AfterHash:                 arg.AfterHash,
+		CategoryRowCount:          arg.CategoryRowCount,
+		ProductRowCount:           arg.ProductRowCount,
+		ListingRowCount:           arg.ListingRowCount,
+		StockRowCount:             arg.StockRowCount,
+		CategoryCreatedCount:      arg.CategoryCreatedCount,
+		CategoryUpdatedCount:      arg.CategoryUpdatedCount,
+		ProductCreatedCount:       arg.ProductCreatedCount,
+		ProductUpdatedCount:       arg.ProductUpdatedCount,
+		ListingCreatedCount:       arg.ListingCreatedCount,
+		ListingUpdatedCount:       arg.ListingUpdatedCount,
+		ListingFanoutUpdatedCount: arg.ListingFanoutUpdatedCount,
+		StockCreatedCount:         arg.StockCreatedCount,
+		StockUpdatedCount:         arg.StockUpdatedCount,
+		ApprovedRowCount:          arg.ApprovedRowCount,
+		IdempotencyKeyHash:        arg.IdempotencyKeyHash,
 	}
 	q.ledgers = append(q.ledgers, ledger)
 	return ledger, nil
@@ -1460,6 +1520,25 @@ func (q *memoryPublishApplyQueries) AppendAudit(_ context.Context, entry audit.E
 		return err
 	}
 	q.audits = append(q.audits, entry)
+	return nil
+}
+
+func (q *memoryPublishApplyQueries) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	uploadID string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if !api.IsUUID(uploadID) {
+		return ImageReadiness{Reason: ImageReadinessNotFound}, nil
+	}
+	return ImageReadiness{Ready: true, Reason: ImageReadinessReady}, nil
+}
+
+func (q *memoryPublishApplyQueries) CompleteStoredResponse(
+	_ context.Context,
+	_ idempotency.StoredResponseCompletion,
+) error {
 	return nil
 }
 

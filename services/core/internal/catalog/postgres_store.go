@@ -7,6 +7,7 @@ import (
 
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 type PublishApplyDataSource interface {
@@ -25,19 +26,35 @@ type PublishApplyQueries interface {
 	UpsertStockSnapshot(context.Context, coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error)
 	InsertCatalogPublishLedger(context.Context, coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error)
 	AppendAudit(context.Context, audit.Entry) error
+	ResolveProductImageReadiness(context.Context, CatalogScope, string, ImageReadinessPurpose) (ImageReadiness, error)
+	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
 }
 
-func NewPublishApplyPostgresDataSource(beginner any) PublishApplyDataSource {
-	return publishApplyPostgresDataSource{beginner: beginner}
+type PublishStoredResponseCompleter interface {
+	CompleteStoredResponseTx(context.Context, coredb.Tx, idempotency.StoredResponseCompletion) error
+}
+
+type PublishApplyPostgresRuntime struct {
+	ImageReadinessResolver  TransactionalImageReadinessResolver
+	StoredResponseCompleter PublishStoredResponseCompleter
+}
+
+func NewPublishApplyPostgresDataSource(beginner any, runtime ...PublishApplyPostgresRuntime) PublishApplyDataSource {
+	var dependencies PublishApplyPostgresRuntime
+	if len(runtime) == 1 {
+		dependencies = runtime[0]
+	}
+	return publishApplyPostgresDataSource{beginner: beginner, runtime: dependencies}
 }
 
 type publishApplyPostgresDataSource struct {
 	beginner any
+	runtime  PublishApplyPostgresRuntime
 }
 
 func (s publishApplyPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishApplyQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, newPublishApplyPostgresQueries(tx))
+		return fn(ctx, newPublishApplyPostgresQueries(tx, s.runtime))
 	})
 }
 
@@ -84,7 +101,7 @@ func (s publishApplyPostgresDataSource) RecordRepairRequired(ctx context.Context
 	}
 	var ledger coredb.CatalogPublishLedger
 	if err := coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := newPublishApplyPostgresQueries(tx)
+		queries := newPublishApplyPostgresQueries(tx, s.runtime)
 		if err := queries.LockCatalogPublishScope(ctx, scope); err != nil {
 			return err
 		}
@@ -105,7 +122,7 @@ func (s publishApplyPostgresDataSource) RecordRepairRequired(ctx context.Context
 		return err
 	}
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := newPublishApplyPostgresQueries(tx)
+		queries := newPublishApplyPostgresQueries(tx, s.runtime)
 		return queries.AppendAudit(ctx, auditEntry(ledger))
 	})
 }
@@ -114,13 +131,19 @@ type publishApplyPostgresQueries struct {
 	tx      coredb.Tx
 	catalog *coredb.V2024Queries
 	shared  *coredb.Queries
+	runtime PublishApplyPostgresRuntime
 }
 
-func newPublishApplyPostgresQueries(tx coredb.Tx) publishApplyPostgresQueries {
+func newPublishApplyPostgresQueries(tx coredb.Tx, runtime ...PublishApplyPostgresRuntime) publishApplyPostgresQueries {
+	var dependencies PublishApplyPostgresRuntime
+	if len(runtime) == 1 {
+		dependencies = runtime[0]
+	}
 	return publishApplyPostgresQueries{
 		tx:      tx,
 		catalog: coredb.NewV2024Queries(tx),
 		shared:  coredb.New(tx),
+		runtime: dependencies,
 	}
 }
 
@@ -261,6 +284,28 @@ func (q publishApplyPostgresQueries) AppendAudit(ctx context.Context, entry audi
 		RetentionClass:   entry.RetentionClass,
 		CreatedAt:        entry.CreatedAt,
 	})
+}
+
+func (q publishApplyPostgresQueries) ResolveProductImageReadiness(
+	ctx context.Context,
+	scope CatalogScope,
+	uploadID string,
+	purpose ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if q.runtime.ImageReadinessResolver == nil {
+		return ImageReadiness{}, ErrImageReadinessUnavailable
+	}
+	return q.runtime.ImageReadinessResolver.Resolve(ctx, q.tx, scope, uploadID, purpose)
+}
+
+func (q publishApplyPostgresQueries) CompleteStoredResponse(
+	ctx context.Context,
+	completion idempotency.StoredResponseCompletion,
+) error {
+	if q.runtime.StoredResponseCompleter == nil {
+		return idempotency.ErrStoreUnavailable
+	}
+	return q.runtime.StoredResponseCompleter.CompleteStoredResponseTx(ctx, q.tx, completion)
 }
 
 func jsonOrNilBytes(value map[string]any) ([]byte, error) {

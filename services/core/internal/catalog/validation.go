@@ -159,6 +159,9 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 	if result := validateCatalogStateValues(input); !result.OK() {
 		return result
 	}
+	if result := validateStaticCompatibility(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, input.Listing.Status == ListingStatusPublished); !result.OK() {
 		return result
 	}
