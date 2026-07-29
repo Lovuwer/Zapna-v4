@@ -114,7 +114,7 @@ export async function verifyV2024SQLCArchitecture(coreRoot) {
       throw new Error(`only queries_v2_024.go may import the generated V2-024 package: ${relative(coreRoot, path)}`);
     }
   }
-  const catalogTableSQL = /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:category|product|listing|stock_snapshot|catalog_publish_ledger|outlet)\b/i;
+  const catalogTableSQL = /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:(?:"?[a-z_][a-z0-9_]*"?\s*\.\s*)?)"?(?:category|product|listing|stock_snapshot|catalog_publish_ledger|outlet)"?\b/i;
   for (const path of await walkGo(join(coreRoot, "internal/catalog"))) {
     if (path.endsWith("_test.go")) continue;
     if (catalogTableSQL.test(await readFile(path, "utf8"))) {

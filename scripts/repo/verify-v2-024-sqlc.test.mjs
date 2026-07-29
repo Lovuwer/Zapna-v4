@@ -100,6 +100,18 @@ test("rejects catalog-table SQL from any production catalog adapter", async () =
   );
 });
 
+test("rejects schema-qualified catalog-table SQL", async () => {
+  const root = await fixture({ "sqlc.v2_024.yaml": valid });
+  await writeFile(
+    join(root, "internal/catalog/read_handlers.go"),
+    'package catalog\nconst query = `SELECT count(*) FROM "public"."listing"`\n',
+  );
+  await assert.rejects(
+    verifyV2024SQLCArchitecture(root),
+    /duplicates generated V2-024 catalog SQL/,
+  );
+});
+
 test("evidence binding rejects source drift", async () => {
   const root = await mkdtemp(join(tmpdir(), "v2-024-sqlc-evidence-test-"));
   const sourceHead = "a".repeat(40);
