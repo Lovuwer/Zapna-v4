@@ -1,0 +1,32 @@
+{
+  "schema_version": "v2-033.plan-25-finding-resolution.v1",
+  "reviewed_head": "d450175c810bd2637e90f032868b143a1740856f",
+  "reviewer_edits": false,
+  "findings": [
+    {
+      "id": "V2-033-25-FAIL-CLOSED-LIVE-CONTRACT",
+      "severity": "P1",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Removed the temporary DSN-missing skip, restored the historical fail-closed test byte-for-byte, and recorded seven matched tests passed with zero skips."
+    },
+    {
+      "id": "V2-033-25-DB-GATE-SPEC-ARGUMENT",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Distinguished selector absence from malformed presence and rejected missing, blank, option-valued, duplicate, invalid, and unknown spec values."
+    },
+    {
+      "id": "V2-033-25-OWNERSHIP-EXPANSION",
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "resolution": "Documented the exact test-only migrate_test.go allowlist tuple and recorded the repaired temporary RLS-test expansion with zero final diff."
+    }
+  ],
+  "p0_p2_finding_count": 0,
+  "plan_spec_alignment_verdict": "APPROVE_PLAN_SPEC_ALIGNMENT",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

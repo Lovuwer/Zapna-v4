@@ -1,0 +1,25 @@
+{
+  "schema_version": "v2-033.plan-25-live-contract-review.v1",
+  "reviewed_head": "d450175c810bd2637e90f032868b143a1740856f",
+  "implementation_report": "docs/release/production-readiness/v2-033/reviews/24-import-kind-persistence/live-contract-report.json",
+  "reviewer_rerun": false,
+  "reviewed_results": {
+    "focused_go_matched": 7,
+    "focused_go_passed": 7,
+    "focused_go_failed": 0,
+    "focused_go_skipped": 0,
+    "sql_contract_passed": 33,
+    "sql_contract_mutations": 51664,
+    "sql_contract_mutations_rejected_by_owner": 51664,
+    "db_gate_scoped_passed": 6,
+    "live_postgresql_16_8": "passed",
+    "repository_head_reapply": "passed",
+    "expand_only_down": "passed",
+    "fixture_databases_remaining": 0,
+    "fixture_roles_remaining": 0,
+    "fixture_containers_remaining": 0
+  },
+  "privacy_review": "passed",
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}
