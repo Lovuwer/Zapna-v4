@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -136,6 +137,93 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 			postgresDatabaseExists,
 			runtimeRoleExists,
 		)
+	}
+}
+
+func TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first, cleanupFirst, err := OpenMigrated(ctx, "", migrationDirectory, "lease-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	type allocation struct {
+		pool    *pgxpool.Pool
+		cleanup func(context.Context) error
+		err     error
+	}
+	secondResult := make(chan allocation, 1)
+	go func() {
+		pool, cleanup, err := OpenMigrated(ctx, "", migrationDirectory, "lease-second")
+		secondResult <- allocation{pool: pool, cleanup: cleanup, err: err}
+	}()
+	select {
+	case result := <-secondResult:
+		if result.pool != nil {
+			result.pool.Close()
+		}
+		if result.cleanup != nil {
+			_ = result.cleanup(context.Background())
+		}
+		t.Fatalf("second authority fixture completed before first cleanup: %v", result.err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := cleanupFirst(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-secondResult:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		result.pool.Close()
+		if err := result.cleanup(ctx); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("second authority fixture did not acquire the released lease")
+	}
+}
+
+func TestAuthorityFixtureLeaseReleasesWithCanceledCleanupContext(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	config, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := acquireAuthorityFixtureLease(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := release(canceled); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := pgx.ConnectConfig(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close(context.Background()) //nolint:errcheck -- assertion result is authoritative
+	var acquired bool
+	if err := probe.QueryRow(context.Background(), `SELECT pg_try_advisory_lock($1)`, authorityFixtureLeaseKey).Scan(&acquired); err != nil {
+		t.Fatal(err)
+	}
+	if !acquired {
+		t.Fatal("canceled cleanup leaked the authority fixture lease")
+	}
+	if _, err := probe.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, authorityFixtureLeaseKey); err != nil {
+		t.Fatal(err)
 	}
 }
 
