@@ -77,20 +77,31 @@ func (transaction postgresParseRunStartTransaction) GuardSnapshot(ctx context.Co
 	return snapshot, nil
 }
 
-func (transaction postgresParseRunStartTransaction) CreateParseRun(ctx context.Context, record ParseRunRecord) error {
+func (transaction postgresParseRunStartTransaction) CreateParseRun(ctx context.Context, record ParseRunRecord) (ImportKind, error) {
+	if !validImportKind(record.ImportKind) {
+		return "", errors.New("parse-run import kind is invalid")
+	}
 	uploadSHA256, err := storedParseRunUploadSHA256(record.UploadSHA256)
 	if err != nil {
-		return err
+		return "", err
 	}
-	createdID, err := transaction.queries.CreateImportParseRun(ctx, transaction.tx, coredb.CreateImportParseRunParams{
+	created, err := transaction.queries.CreateImportParseRunV2(ctx, transaction.tx, coredb.CreateImportParseRunV2Params{
 		TenantID: parseRunUUID(record.Scope.TenantID), StoreID: parseRunUUID(record.Scope.StoreID), OutletID: parseRunUUID(record.Scope.OutletID),
 		ParseRunID: parseRunUUID(record.ParseRunID), UploadID: parseRunUUID(record.UploadID), UploadSha256: uploadSHA256,
-		ParserVersion: record.ParserVersion, SourceFormat: string(record.SourceFormat), StartedByActorID: record.StartedByActorID,
+		ParserVersion: record.ParserVersion, SourceFormat: string(record.SourceFormat), ImportKind: string(record.ImportKind),
+		StartedByActorID: record.StartedByActorID,
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	return requireParseRunUUID(createdID, record.ParseRunID)
+	if err := requireParseRunUUID(created.ParseRunID, record.ParseRunID); err != nil {
+		return "", err
+	}
+	persistedKind := ImportKind(created.ImportKind)
+	if !validImportKind(persistedKind) {
+		return "", errors.New("parse-run insert returned invalid import kind")
+	}
+	return persistedKind, nil
 }
 
 func storedParseRunUploadSHA256(value string) (string, error) {

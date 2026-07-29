@@ -1,0 +1,66 @@
+{
+  "schema_version": "v2-004.migration-authority-v2-033-repair-verification.v1",
+  "candidate_sha": "8d6460a88b644fd1fa24fa44282d24057a0264c0",
+  "base_candidate_sha": "54485890cb21555b5b64280b4662cfd2ce6cb194",
+  "generated_at": "2026-07-29T02:50:48Z",
+  "result": "passed",
+  "snapshot": {
+    "cwd": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a",
+    "archive_sha256": "25cc93ae03c651c2cb1bfd3902894f4c7fab469b76c3895f6530bb3baa3b415a",
+    "source_diff_sha256": "e206b2dc4c8f752fd00dd90e5c68494a6ae478f989a522f38207587f406d581a",
+    "foundation_only": true
+  },
+  "commands": [
+    {
+      "id": "exact_candidate_unit",
+      "cwd": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/services/core",
+      "command": "go test ./internal/databasemigrate -count=1",
+      "exit_code": 0,
+      "duration_ms": 728,
+      "result": "passed",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/unit.log",
+      "artifact_sha256": "7e92cf9f9c4a6a4c07bc4c8c5d2da99846d7c7b731335e701a89f310901aea32"
+    },
+    {
+      "id": "exact_candidate_commands",
+      "cwd": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/services/core",
+      "command": "go test ./cmd/core-db-authority ./cmd/core-migrate -count=1",
+      "exit_code": 0,
+      "duration_ms": 14,
+      "result": "passed",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/cmd.log",
+      "artifact_sha256": "0b4c84903b3417008f4e69da0aba4a4c1fd0283ca5c0a2a59ca27c45f05b2545"
+    },
+    {
+      "id": "exact_candidate_live_matrix",
+      "cwd": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/services/core",
+      "command": "go test -tags=integration ./internal/databasemigrate -run 'V2033|ConsumerOwnership|Cutover' -count=1 -p=1",
+      "exit_code": 0,
+      "duration_ms": 142842,
+      "result": "passed",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/live.log",
+      "artifact_sha256": "7180d70d0dbc79e93e336312ac9541021ea5ca253cd6d2d30dfc2f883e614974"
+    },
+    {
+      "id": "exact_candidate_database_gate",
+      "cwd": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a",
+      "command": "corepack pnpm db:migration:check --report json --spec V2-004",
+      "exit_code": 0,
+      "duration_ms": null,
+      "result": "passed",
+      "artifact_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/db-migration-check.log",
+      "artifact_sha256": "0109bd56f76de7049c0c965b296e0d1c6a965e32e960a26d336c349862743392"
+    },
+    {
+      "id": "disposable_postgres_cleanup",
+      "cwd": "/home/jtkongogle25_gmail_com",
+      "command": "docker rm -f v2-004-repair-pg; verify exact container name absent from docker ps -a",
+      "exit_code": 0,
+      "duration_ms": null,
+      "result": "removed_and_absent",
+      "artifact_path": null,
+      "artifact_sha256": null
+    }
+  ],
+  "source_changes_after_candidate_verification": false
+}

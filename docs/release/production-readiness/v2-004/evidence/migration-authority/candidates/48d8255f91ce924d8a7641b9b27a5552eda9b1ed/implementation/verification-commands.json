@@ -1,0 +1,159 @@
+{
+  "schema_version": "v2-004.migration-authority-v2-033-repair-verification.v3",
+  "candidate_sha": "48d8255f91ce924d8a7641b9b27a5552eda9b1ed",
+  "generated_at": "2026-07-29T04:21:40Z",
+  "result": "passed",
+  "required_scope_count": 9,
+  "required_scope_commands": [
+    {
+      "id": "authority_default_acl",
+      "cwd": "candidate/services/core",
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/databasemigrate -run '^(TestMigrationAuthorityRejectsNonPublicAdditiveRelation|TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema|TestCutoverRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsRuntimeDefaultACL|TestMigrationAuthorityRejectsTemporarySchemaShadowing|TestMigrationAuthorityRejectsOwnerAuthorityOnNonPublicSchema|TestMigrationAuthorityRejectsUnsafeEffectiveOwnerDefaults|TestCutoverAcceptsLegacyMissingOwnerDefaults|TestCutoverAcceptsSafeOwnerDefaultsIdempotently|TestCutoverRejectsHostileDefaultACLBeforeMutation)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 32095,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "10 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "goose_entrypoints",
+      "cwd": "candidate/services/core",
+      "command": "go test -p=1 ./internal/databasemigrate -run '^(TestGooseEntrypointsUseMigrationAuthority|TestBoundedFixtureRollbackGateRequiresExactCallerAndLiteralHead)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 2821,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "2 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "storepayments",
+      "cwd": "candidate/services/core",
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/storepayments -run '^(TestPostgresRLSAndConcurrentLogicalAttempt|TestPostgresConfigRotationStoreScopeAndAttemptCAS|TestPostgresReconciliationLeaseRecovery|TestPostgresFactOutcomeIdentityAndLeaseFencing|TestPostgresDownRefusesDurableEvidence|TestV2012ExactHeadFixtureRejectsRuntimeSetRoleReachability)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 16519,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "6 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "upload_preflight",
+      "cwd": "candidate",
+      "command": "node --experimental-strip-types --test scripts/v2-029/upload-rc-preflight.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 397,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "11 tests passed, 0 skipped"
+    },
+    {
+      "id": "fulfilment",
+      "cwd": "candidate/services/core",
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -v -tags=integration -p=1 ./internal/fulfilmentwindows -run '^(TestV2071MigrationUpDownUpAndTenantIsolation|TestV2071MigrationFixtureIsBounded|TestV2071FixtureRejectsRuntimeSetRoleReachability)$' -count=1",
+      "exit_code": 0,
+      "duration_ms": 10704,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "3 selected tests passed, 0 skipped"
+    },
+    {
+      "id": "migration_authority_runner_test",
+      "cwd": "candidate",
+      "command": "node --experimental-strip-types --test scripts/v2-004/migration-authority-integration.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 784,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "15 tests passed, 0 skipped"
+    },
+    {
+      "id": "repo_spec",
+      "cwd": "candidate",
+      "command": "corepack pnpm repo:spec",
+      "exit_code": 0,
+      "duration_ms": 580,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "repo:spec blocking gate passed"
+    },
+    {
+      "id": "repo_docs",
+      "cwd": "candidate",
+      "command": "corepack pnpm repo:docs",
+      "exit_code": 0,
+      "duration_ms": 586,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "repo:docs blocking gate passed"
+    },
+    {
+      "id": "foundation_integration",
+      "cwd": "candidate",
+      "command": "node scripts/v2-004/migration-authority-integration.mjs --suite foundation --report docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/48d8255f91ce924d8a7641b9b27a5552eda9b1ed/implementation/integration.json",
+      "exit_code": 0,
+      "duration_ms": 375237,
+      "result": "passed",
+      "failure_class": null,
+      "summary": "7 foundation commands passed, 0 failed",
+      "invocation_count": 1
+    }
+  ],
+  "engine_versions": {
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "pnpm": "10.12.1",
+    "postgres": "16.8",
+    "postgres_image": "postgres:16.8-alpine@sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1"
+  },
+  "source_sha256": {
+    "package.json": "bbb7e9453b2c8cb987c9a89d793cf0ea87f06179b76400fb042d0587487f7be5",
+    "pnpm-lock.yaml": "9bfa719f0966ce64a411599f8d57c30991553d9f46f89e59a5508f4a6396d53c"
+  },
+  "upload_synthetic_input_sha256": {
+    "scripts/v2-029/upload-rc-synthetic.test.mjs": "3e3b7d6b9aafd8b13e028d427c99ddecef3ba07ef146c4155b8041b61a6f9467",
+    "scripts/v2-029/upload-rc-synthetic.ts": "439488edb28e0c523f8ab5e5c5e44b9d1fea4e01e5b99e724e85dc84df6de7bc",
+    "scripts/v2-029/upload-rc-synthetic-compose.ts": "6231c82f5d5e368127aeb68ed663865fc99f8c9a3391a3795b3339aaf3f5f82d",
+    "scripts/v2-029/upload-rc-synthetic-authority.ts": "ff65dd37b8b8d5bcafc333988fd5da211fca3567b7a445a3ad2fdec1daceb790",
+    "infra/v2-029-upload-evidence/compose.yaml": "403b8bf58e5287c7ce43853059cb1076d6dc38a6e937cd6a1e8d78217b32461d",
+    "infra/v2-029-upload-evidence/compose.test.yaml": "a4f371bc05c60ab5260aceaf8c54b4f6844546f8b0eacf023b209baa5ac284f0",
+    "scripts/v2-029/upload-rc-stack.ts": "d76c1f86ecb2bd2489ab13e370800708e15b58fdf4a941494edb7ea58d7f8c80"
+  },
+  "changed_input_ledger_binding": {
+    "path": "docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/fca16fe1750b9cd845fe445565ae967424cfc5a8/implementation/verification-commands.json",
+    "sha256": "4270b9546b730c2f188db5836945c6a4d952d2319d49f03937888c0308ed8442",
+    "reused": true,
+    "reason": "Package, lockfile, and every upload synthetic input hash are byte-identical to the fca16fe changed-input gate, which passed 23 tests with zero failures or skips. No synthetic input was changed by this repair."
+  },
+  "dependency_security_contract": {
+    "application_owner": "attested",
+    "row_level_security": "enabled_and_forced",
+    "normalized_policy_count": 2,
+    "normalized_policy_sha256": "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d",
+    "hostile_cases": [
+      "unexpected_owner",
+      "rls_disabled",
+      "force_rls_disabled",
+      "policy_dropped",
+      "permissive_policy_added",
+      "policy_predicate_altered"
+    ],
+    "restored_retry": "passed"
+  },
+  "ownership_phase_order": [
+    "legacy",
+    "registry_adoption",
+    "v2_033_adoption",
+    "registry_readoption",
+    "complete"
+  ],
+  "artifact_sha256": {
+    "authority.json": "51591a9bff44eebcb51f0586eaa3d257a1c47d95d86a9fc3cfbf00089427f580",
+    "migration.json": "930a715598d2aa164b2021b84a4880344f3774cdfbcbaf2eb870bd3b7d6f861e",
+    "integration.json": "7a01d5680975274dc2b7818329262444e64ade537ba7c3d1ae808916af65bba9"
+  },
+  "cleanup": {
+    "strict_fixture": "removed_and_absent",
+    "foundation_fixture": "runner_teardown_passed",
+    "remaining_postgres_16_8_container_count_for_candidate": 0
+  }
+}

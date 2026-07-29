@@ -54,6 +54,42 @@
           "decision_reference": "coordinator_instruction_sha256:12f12e9cc4b6c072fbe67ce875adda88da791d6a6569330e7f59d2bf9eeb1e2d"
         }
       ]
+    },
+    {
+      "amendment_sha256": "863ac1115ce1e1e2b376ce85ce58dde219afd4200267e74bb50f334302c64b96",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-29T02:13:04Z",
+          "decision_reference": "queue_authorization:v2-033-plan24-bounded-v2-004-foundation-prerequisite-2026-07-29"
+        }
+      ]
+    },
+    {
+      "amendment_sha256": "591083f8ff344a9133b18d6c2e04177a7aca4fb7641e48211a5ffb3d181ec325",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-29T03:25:07Z",
+          "decision_reference": "queue_authorization:v2-033-v2-004-exact-security-definer-dependency-closure-2026-07-29"
+        }
+      ]
+    },
+    {
+      "amendment_sha256": "a66fb21d1ef3d857e9443016df9895f11f98c36af2683a3ec7efd264ec0314aa",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-29T04:05:53Z",
+          "decision_reference": "queue_authorization:v2-033-v2-004-exact-dependency-security-inventory-2026-07-29"
+        }
+      ]
     }
   ]
 }

@@ -107,6 +107,23 @@ func prepareHistoricalRegistryAuthority(t *testing.T, harness *authorityIntegrat
 	`)
 }
 
+func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	statements := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures)+1)
+	for _, relation := range v2033CutoverRelations {
+		statements = append(statements,
+			"ALTER TABLE public."+relation+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
+		)
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		statements = append(statements,
+			"ALTER FUNCTION public."+signature+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
+		)
+	}
+	statements = append(statements, "REVOKE ALL ON TABLE public.auth_actor_capability FROM zapna_core_owner;")
+	execAuthorityAdmin(t, harness, strings.Join(statements, "\n"))
+}
+
 func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 	harness := newAuthorityIntegrationHarness(t, false)
 	invokeV2033 := func() bool {
@@ -127,6 +144,18 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
 		t.Fatalf("cut over authority: %v", err)
 	}
+	authorityDatabase, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authorityDatabase.Close()
+	if err := validateV2033ImportParserAuthority(
+		context.Background(),
+		authorityDatabase,
+		ownerRole,
+	); err != nil {
+		t.Fatalf("V2-033 ownership adoption: %v", err)
+	}
 	if !invokeV2033() {
 		t.Fatal("V2-033 validation function changed behavior after cutover")
 	}
@@ -135,11 +164,28 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 	for _, mutationClass := range []string{
 		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "default_acl", "relation_acl",
+		"v2_033_ownership",
 	} {
 		t.Run(mutationClass, func(t *testing.T) {
 			harness := newAuthorityIntegrationHarness(t, false)
 			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
 				t.Fatalf("establish rollback credential baseline: %v", err)
+			}
+			if mutationClass == "v2_033_ownership" {
+				prepareV2033AdoptionAuthority(t, harness)
+				database, err := sql.Open("pgx", harness.adminTargetURL())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := validateV2033ImportParserAuthority(
+					context.Background(),
+					database,
+					harness.applicationRole,
+				); err != nil {
+					_ = database.Close()
+					t.Fatalf("establish exact V2-033-adoption phase: %v", err)
+				}
+				_ = database.Close()
 			}
 			before := authorityStateFingerprint(t, harness)
 			oldPassword := harness.migratorPassword
@@ -202,6 +248,14 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object OWNER TO postgres`)
 			return func() {}
 		}},
+		{"v2_033_relation_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_import_parse_run OWNER TO postgres`)
+			return func() {}
+		}},
+		{"v2_033_function_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.import_parser_errors_are_safe(jsonb) OWNER TO postgres`)
+			return func() {}
+		}},
 		{"source_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_snapshot TO PUBLIC`)
 			return func() {}
@@ -216,6 +270,22 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		}},
 		{"upload_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
+		{"v2_033_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_import_staged_row NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
+		{"v2_033_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_import_parse_run TO PUBLIC`)
+			return func() {}
+		}},
+		{"v2_033_missing_select_column_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE SELECT (tenant_id) ON public.stock_import_staged_row FROM zapna_core_runtime`)
+			return func() {}
+		}},
+		{"v2_033_missing_insert_column_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE INSERT (raw_values_json) ON public.stock_import_staged_row FROM zapna_core_runtime`)
 			return func() {}
 		}},
 		{"source_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
@@ -583,6 +653,161 @@ func TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority(t *testing.
 			}
 			if after := authorityStateFingerprint(t, harness); after != before {
 				t.Fatal("migration preflight rejection mutated catalog state")
+			}
+		})
+	}
+}
+
+func TestMigrationAuthorityRejectsOwnerOwnedV2033NameOverloadBeforeMutation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		CREATE FUNCTION public.import_parser_errors_are_safe(value text)
+		RETURNS boolean
+		LANGUAGE sql
+		IMMUTABLE
+		AS 'SELECT true';
+		ALTER FUNCTION public.import_parser_errors_are_safe(text) OWNER TO zapna_core_owner;
+		REVOKE ALL ON FUNCTION public.import_parser_errors_are_safe(text) FROM PUBLIC;
+	`)
+	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestAuthorityCutoverRejectsV2033DependencyACLDriftWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		statement string
+	}{
+		{"missing", `REVOKE SELECT ON TABLE public.auth_actor_capability FROM zapna_core_owner`},
+		{"excess", `GRANT UPDATE ON TABLE public.auth_actor_capability TO zapna_core_owner`},
+		{"grant_option", `GRANT SELECT ON TABLE public.auth_actor_capability TO zapna_core_owner WITH GRANT OPTION`},
+		{"runtime_direct", `GRANT SELECT ON TABLE public.auth_actor_capability TO zapna_core_runtime`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish cut-over fixture: %v", err)
+			}
+			database, err := sql.Open("pgx", harness.adminTargetURL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var runtimeSelect, rlsEnabled, rlsForced bool
+			if err := database.QueryRowContext(context.Background(), `
+				SELECT
+					pg_catalog.has_table_privilege('zapna_core_runtime', 'public.auth_actor_capability', 'SELECT'),
+					relrowsecurity,
+					relforcerowsecurity
+				FROM pg_catalog.pg_class
+				WHERE oid = 'public.auth_actor_capability'::pg_catalog.regclass
+			`).Scan(&runtimeSelect, &rlsEnabled, &rlsForced); err != nil {
+				_ = database.Close()
+				t.Fatal(err)
+			}
+			_ = database.Close()
+			if runtimeSelect || !rlsEnabled || !rlsForced {
+				t.Fatal("V2-033 dependency widened runtime access or weakened forced RLS")
+			}
+			execAuthorityAdmin(t, harness, test.statement)
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+		})
+	}
+}
+
+func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
+	const tenantPolicyPredicate = `
+		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+		OR (
+			tenant_id IS NULL
+			AND NULLIF(current_setting('app.tenant_id', true), '')::uuid =
+				'00000000-0000-0000-0000-000000000000'::uuid
+		)
+	`
+	for _, test := range []struct {
+		name    string
+		mutate  func(*testing.T, *authorityIntegrationHarness)
+		restore func(*testing.T, *authorityIntegrationHarness)
+	}{
+		{
+			name: "unexpected_owner",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability OWNER TO `+rawRole)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability OWNER TO `+quoteIdentifier(harness.applicationRole))
+			},
+		},
+		{
+			name: "rls_disabled",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability DISABLE ROW LEVEL SECURITY`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability ENABLE ROW LEVEL SECURITY`)
+			},
+		},
+		{
+			name: "force_rls_disabled",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability NO FORCE ROW LEVEL SECURITY`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability FORCE ROW LEVEL SECURITY`)
+			},
+		},
+		{
+			name: "policy_dropped",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `DROP POLICY auth_actor_capability_tenant_isolation ON public.auth_actor_capability`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					CREATE POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability
+					USING (`+tenantPolicyPredicate+`)
+					WITH CHECK (`+tenantPolicyPredicate+`)
+				`)
+			},
+		},
+		{
+			name: "permissive_policy_added",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					CREATE POLICY auth_actor_capability_hostile_permissive
+					ON public.auth_actor_capability USING (true)
+				`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `DROP POLICY auth_actor_capability_hostile_permissive ON public.auth_actor_capability`)
+			},
+		},
+		{
+			name: "policy_predicate_altered",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					ALTER POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability USING (true) WITH CHECK (true)
+				`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					ALTER POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability
+					USING (`+tenantPolicyPredicate+`)
+					WITH CHECK (`+tenantPolicyPredicate+`)
+				`)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			test.mutate(t, harness)
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+			test.restore(t, harness)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("retry after restoring exact V2-033 dependency security: %v", err)
 			}
 		})
 	}
@@ -1497,6 +1722,9 @@ func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationH
 	if err := validateManagedUploadAuthority(ctx, database); err != nil {
 		t.Fatalf("managed upload authority contract: %v", err)
 	}
+	if err := validateV2033ImportParserAuthority(ctx, database, ownerRole); err != nil {
+		t.Fatalf("managed V2-033 authority contract: %v", err)
+	}
 	if _, err := database.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
 		t.Fatalf("assume owner for Goose version assertion: %v", err)
 	}
@@ -1589,7 +1817,8 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 			),
 			'relations', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
-					namespace.nspname, class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner), COALESCE(class.relacl::text, '')
+					namespace.nspname, class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner),
+					class.relrowsecurity, class.relforcerowsecurity, COALESCE(class.relacl::text, '')
 				) ORDER BY namespace.nspname, class.relname, class.relkind), '[]'::jsonb)
 				FROM pg_catalog.pg_class AS class
 				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
@@ -1597,6 +1826,40 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 					AND namespace.nspname <> 'information_schema'
 					AND namespace.nspname !~ '^pg_toast'
 					AND namespace.nspname !~ '^pg_temp_'
+			),
+			'columns', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					namespace.nspname, class.relname, attribute.attname, COALESCE(attribute.attacl::text, '')
+				) ORDER BY namespace.nspname, class.relname, attribute.attnum), '[]'::jsonb)
+				FROM pg_catalog.pg_attribute AS attribute
+				JOIN pg_catalog.pg_class AS class ON class.oid = attribute.attrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public'
+					AND attribute.attnum > 0
+					AND NOT attribute.attisdropped
+			),
+			'policies', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					class.relname, policy.polname, policy.polcmd, policy.polpermissive,
+					policy.polroles::text,
+					COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+					COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+				) ORDER BY class.relname, policy.polname), '[]'::jsonb)
+				FROM pg_catalog.pg_policy AS policy
+				JOIN pg_catalog.pg_class AS class ON class.oid = policy.polrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public'
+			),
+			'triggers', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					class.relname, trigger.tgname, trigger.tgenabled,
+					pg_catalog.pg_get_triggerdef(trigger.oid, true),
+					trigger.tgfoid::pg_catalog.regprocedure::text
+				) ORDER BY class.relname, trigger.tgname), '[]'::jsonb)
+				FROM pg_catalog.pg_trigger AS trigger
+				JOIN pg_catalog.pg_class AS class ON class.oid = trigger.tgrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public' AND NOT trigger.tgisinternal
 			),
 			'functions', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(

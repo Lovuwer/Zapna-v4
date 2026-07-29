@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,10 +26,39 @@ import (
 )
 
 const baselineVersion int64 = 202607190050
+const authorityFixtureLeaseKey int64 = 20040001
 
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var ErrFixtureRollbackBoundary = errors.New("integrationdb: fixture is not at the exact rollback boundary")
+
+func acquireAuthorityFixtureLease(ctx context.Context, clusterConfig *pgx.ConnConfig) (func(context.Context) error, error) {
+	lease, err := pgx.ConnectConfig(ctx, clusterConfig)
+	if err != nil {
+		return nil, fmt.Errorf("integrationdb: connect authority fixture lease: %w", err)
+	}
+	if _, err := lease.Exec(ctx, `SELECT pg_advisory_lock($1)`, authorityFixtureLeaseKey); err != nil {
+		_ = lease.Close(ctx)
+		return nil, fmt.Errorf("integrationdb: acquire authority fixture lease: %w", err)
+	}
+	var once sync.Once
+	var releaseResult error
+	return func(releaseContext context.Context) error {
+		once.Do(func() {
+			boundedContext, cancel := context.WithTimeout(context.WithoutCancel(releaseContext), 5*time.Second)
+			defer cancel()
+			var releaseErrors []error
+			if _, err := lease.Exec(boundedContext, `SELECT pg_advisory_unlock($1)`, authorityFixtureLeaseKey); err != nil {
+				releaseErrors = append(releaseErrors, fmt.Errorf("release authority fixture lease: %w", err))
+			}
+			if err := lease.Close(boundedContext); err != nil {
+				releaseErrors = append(releaseErrors, fmt.Errorf("close authority fixture lease: %w", err))
+			}
+			releaseResult = errors.Join(releaseErrors...)
+		})
+		return releaseResult
+	}, nil
+}
 
 type migrationApplyMode uint8
 
@@ -203,6 +234,16 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	if err != nil {
 		return nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
 	}
+	releaseLease, err := acquireAuthorityFixtureLease(ctx, clusterConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	leaseReturned := false
+	defer func() {
+		if !leaseReturned {
+			resultErr = errors.Join(resultErr, releaseLease(context.Background()))
+		}
+	}()
 	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
 	if err != nil {
 		return nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
@@ -331,10 +372,13 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		return nil, nil, err
 	}
 	setupFailed = false
+	leaseReturned = true
 	cleanup := func(cleanupContext context.Context) error {
+		boundedContext, cancel := context.WithTimeout(context.WithoutCancel(cleanupContext), 30*time.Second)
+		defer cancel()
 		pool.Close()
 		_ = os.RemoveAll(evidenceDir)
-		return cleanupDatabase(cleanupContext)
+		return errors.Join(cleanupDatabase(boundedContext), releaseLease(boundedContext))
 	}
 	return pool, cleanup, nil
 }
@@ -342,7 +386,27 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 // OpenV2033PrivilegeFixture builds the exact V2-033 login surface on one
 // cryptographically unique database allocated through OpenMigrated.
 func OpenV2033PrivilegeFixture(ctx context.Context, migrationDir string) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
-	fixture, baseCleanup, err := OpenMigrated(ctx, "", migrationDir, "v2033-privileges")
+	return openV2033PrivilegeFixture(ctx, migrationDir, false)
+}
+
+// OpenV2033PrivilegeFixtureHead builds the V2-033 login surface after applying
+// every repository migration. Historical privilege tests retain the accepted
+// baseline inventory through OpenV2033PrivilegeFixture.
+func OpenV2033PrivilegeFixtureHead(ctx context.Context, migrationDir string) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
+	return openV2033PrivilegeFixture(ctx, migrationDir, true)
+}
+
+func openV2033PrivilegeFixture(ctx context.Context, migrationDir string, repositoryHead bool) (result V2033PrivilegeFixture, cleanupFn func(context.Context) error, resultErr error) {
+	var (
+		fixture     *pgxpool.Pool
+		baseCleanup func(context.Context) error
+		err         error
+	)
+	if repositoryHead {
+		fixture, baseCleanup, err = OpenMigratedHead(ctx, migrationDir, "v2033-privileges")
+	} else {
+		fixture, baseCleanup, err = OpenMigrated(ctx, "", migrationDir, "v2033-privileges")
+	}
 	if err != nil {
 		return result, nil, err
 	}
@@ -373,28 +437,53 @@ func OpenV2033PrivilegeFixture(ctx context.Context, migrationDir string) (result
 	}
 
 	cleanup := func(cleanupContext context.Context) error {
+		boundedContext, cancel := context.WithTimeout(context.WithoutCancel(cleanupContext), 30*time.Second)
+		defer cancel()
 		for _, pool := range []*pgxpool.Pool{result.Runtime, result.Raw, result.Maintenance} {
 			if pool != nil {
 				pool.Close()
 			}
 		}
 		var cleanupErrors []error
-		if err := baseCleanup(cleanupContext); err != nil {
-			cleanupErrors = append(cleanupErrors, err)
-		}
-		admin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
+		admin, connectErr := pgx.ConnectConfig(boundedContext, clusterConfig)
 		if connectErr != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 cleanup: %w", connectErr))
-			return errors.Join(cleanupErrors...)
+		} else {
+			targetConfig := clusterConfig.Copy()
+			targetConfig.Database = databaseName
+			targetAdmin, targetConnectErr := pgx.ConnectConfig(boundedContext, targetConfig)
+			if targetConnectErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 target cleanup: %w", targetConnectErr))
+			}
+			for _, login := range logins {
+				if targetAdmin != nil {
+					if _, revokeErr := targetAdmin.Exec(boundedContext, "REVOKE ALL PRIVILEGES ON SCHEMA public FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+						cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 schema login: %w", revokeErr))
+					}
+				}
+				if _, revokeErr := admin.Exec(boundedContext, "REVOKE CONNECT ON DATABASE "+quoteIdentifier(databaseName)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 database login: %w", revokeErr))
+				}
+				if _, revokeErr := admin.Exec(boundedContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
+				}
+				if _, dropErr := admin.Exec(boundedContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
+				}
+			}
+			if targetAdmin != nil {
+				if closeErr := targetAdmin.Close(boundedContext); closeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: close V2-033 target cleanup: %w", closeErr))
+				}
+			}
+			if closeErr := admin.Close(boundedContext); closeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: close V2-033 cleanup: %w", closeErr))
+			}
 		}
-		defer admin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
-		for _, login := range logins {
-			if _, revokeErr := admin.Exec(cleanupContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
-			}
-			if _, dropErr := admin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
-			}
+		// baseCleanup drops the database/application role and releases the
+		// shared advisory lease, so it must remain outermost.
+		if err := baseCleanup(boundedContext); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
 		}
 		return errors.Join(cleanupErrors...)
 	}

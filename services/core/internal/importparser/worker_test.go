@@ -3,6 +3,8 @@ package importparser
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -149,7 +151,7 @@ func TestImportParseWorkerReloadsExactAuthorityAndStagesCSVOrXLSX(t *testing.T) 
 	}
 }
 
-func TestImportParseWorkerRejectsExactRunAndReadinessDrift(t *testing.T) {
+func TestImportParseWorkerImportKindRejectsExactRunAndReadinessDrift(t *testing.T) {
 	authority := workerTestAuthority(SourceFormatCSV)
 	for _, test := range []struct {
 		name      string
@@ -168,6 +170,11 @@ func TestImportParseWorkerRejectsExactRunAndReadinessDrift(t *testing.T) {
 			value.DetectedContentType = "application/pdf"
 			return value
 		}()},
+		{name: "readiness kind", terminal: RunStateFailedUploadNotReady, readiness: func() uploads.StockSheetReadiness {
+			value := workerTestReadiness(authority)
+			value.Kind = uploads.KindFreshProduceSheet
+			return value
+		}()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tx := &parseWorkerTxStub{authority: authority, guards: GuardSnapshot{}, begin: idempotency.BeginResult{Outcome: idempotency.BeginStarted}}
@@ -182,6 +189,50 @@ func TestImportParseWorkerRejectsExactRunAndReadinessDrift(t *testing.T) {
 				t.Fatalf("error/tx = %v / %#v", err, tx)
 			}
 		})
+	}
+}
+
+func TestImportParseWorkerImportKindRejectsOpenedSourceKindDrift(t *testing.T) {
+	authority := workerTestAuthority(SourceFormatCSV)
+	readiness := workerTestReadiness(authority)
+	opened := readiness
+	opened.Kind = uploads.KindFreshProduceSheet
+	tx := &parseWorkerTxStub{authority: authority, guards: GuardSnapshot{}, begin: idempotency.BeginResult{Outcome: idempotency.BeginStarted}}
+	store := &parseWorkerStoreStub{authority: authority, tx: tx}
+	worker := NewParseRunWorker(ParseRunWorkerConfig{
+		Store: store, Readiness: &parseWorkerReadinessStub{readiness: readiness},
+		Source: &parseWorkerSourceStub{source: uploads.ReadyStockSheetSource{
+			Readiness: opened, Body: &trackingReadCloser{Reader: strings.NewReader("ItemDesc,Rate\nTea,10\n")},
+		}}, TempRoot: t.TempDir(),
+	})
+	err := worker.Run(context.Background(), ParseRunWorkerJob{
+		ParseRunID: authority.ParseRunID, RequestRef: "r", IdempotencyRef: "i", Attempt: 1, MaxAttempts: 3,
+	})
+	if err != nil || len(store.terminals) != 1 || store.terminals[0] != RunStateFailedUploadNotReady ||
+		len(tx.rows) != 0 || tx.completed {
+		t.Fatalf("opened-source kind drift err=%v terminals=%v rows=%d completed=%t", err, store.terminals, len(tx.rows), tx.completed)
+	}
+}
+
+func TestImportParseWorkerImportKindSeparatesIdentityAndIdempotency(t *testing.T) {
+	stock := workerTestAuthority(SourceFormatCSV)
+	fresh := stock
+	fresh.ImportKind = ImportKindFreshProduceSheet
+	if stock.sameIdentity(fresh) {
+		t.Fatal("cross-kind authorities alias")
+	}
+	if parseRunWorkerIdempotencyKey(stock) == parseRunWorkerIdempotencyKey(fresh) {
+		t.Fatal("cross-kind worker idempotency keys alias")
+	}
+	legacyStockIdentity := stock.ParseRunID + "\x00" + stock.ParserVersion + "\x00" + stock.UploadSHA256
+	legacyStockKey := sha256.Sum256([]byte(legacyStockIdentity))
+	if parseRunWorkerIdempotencyKey(stock) != hex.EncodeToString(legacyStockKey[:]) {
+		t.Fatal("stock-sheet rollout abandoned the deployed worker idempotency fence")
+	}
+	invalid := stock
+	invalid.ImportKind = ""
+	if invalid.validFor(invalid.ParseRunID) {
+		t.Fatal("empty import kind accepted")
 	}
 }
 
@@ -428,7 +479,7 @@ func workerTestAuthority(format SourceFormat) ParseRunWorkerAuthority {
 			StoreID:  "00000000-0000-4000-8000-000000000013", OutletID: "00000000-0000-4000-8000-000000000014",
 		},
 		UploadID: "00000000-0000-4000-8000-000000000015", UploadSHA256: strings.Repeat("a", 64),
-		ParserVersion: "v2-033-worker-v1", SourceFormat: format, State: RunStateCreated, Version: 1,
+		ImportKind: ImportKindStockSheet, ParserVersion: "v2-033-worker-v1", SourceFormat: format, State: RunStateCreated, Version: 1,
 	}
 }
 
@@ -437,8 +488,12 @@ func workerTestReadiness(authority ParseRunWorkerAuthority) uploads.StockSheetRe
 	if authority.SourceFormat == SourceFormatXLSX {
 		contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 	}
+	kind := uploads.KindStockSheet
+	if authority.ImportKind == ImportKindFreshProduceSheet {
+		kind = uploads.KindFreshProduceSheet
+	}
 	return uploads.StockSheetReadiness{
-		UploadID: authority.UploadID, Scope: authority.Scope, Kind: uploads.KindStockSheet, State: uploads.StateReady,
+		UploadID: authority.UploadID, Scope: authority.Scope, Kind: kind, State: uploads.StateReady,
 		ContentSHA256: authority.UploadSHA256, DetectedContentType: contentType, FinalSizeBytes: 1, ReadyAt: time.Unix(1_700_000_000, 0).UTC(),
 	}
 }

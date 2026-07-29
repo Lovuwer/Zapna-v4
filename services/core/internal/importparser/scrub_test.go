@@ -9,7 +9,7 @@ import (
 func TestParseRunScrubRemovesSensitiveContentWithoutHashingRemovedBytes(t *testing.T) {
 	lineage := ParseRunDownstreamLineage{
 		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, RowCountStaged: 1, RowRefCount: 1,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet, RowCountStaged: 1, RowRefCount: 1,
 	}
 	input := ParseRunSampleInput{
 		StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
@@ -48,7 +48,7 @@ func TestParseRunScrubRemovesSensitiveContentWithoutHashingRemovedBytes(t *testi
 }
 
 func TestParseRunScrubIsDeterministicAndRejectsOversizedOrFormulaCandidates(t *testing.T) {
-	lineage := ParseRunDownstreamLineage{ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256, ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, RowCountStaged: 1, RowRefCount: 1}
+	lineage := ParseRunDownstreamLineage{ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256, ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet, RowCountStaged: 1, RowRefCount: 1}
 	input := ParseRunSampleInput{
 		StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
 		SourceColumns: []string{"Item"}, NormalizedValues: map[string]*string{
@@ -73,10 +73,53 @@ func TestParseRunScrubIsDeterministicAndRejectsOversizedOrFormulaCandidates(t *t
 	}
 }
 
+func TestParseRunDownstreamImportKindSeparatesHashesWithoutChangingRowEvidence(t *testing.T) {
+	lineage := ParseRunDownstreamLineage{
+		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256, ParserVersion: "v2-033-test.1",
+		SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet, RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
+	}
+	rowHash := "sha256:" + strings.Repeat("a", 64)
+	sampleInput := []ParseRunSampleInput{{
+		StagedRowID: "66666666-6666-4666-8666-666666666661", SourceSheetName: "csv", SourceRowNumber: 2,
+		SourceColumns: []string{"Item"}, RowHash: rowHash, RowState: RowStateStaged,
+	}}
+	handoffInput := []ParseRunHandoffInput{{
+		StagedRowID: "66666666-6666-4666-8666-666666666661", RowHash: rowHash, RowState: RowStateStaged,
+	}}
+	stockSample, err := buildScrubbedSample(lineage, sampleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stockHandoff, err := buildStagedHandoff(lineage, handoffInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lineage.ImportKind = ImportKindFreshProduceSheet
+	freshSample, err := buildScrubbedSample(lineage, sampleInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshHandoff, err := buildStagedHandoff(lineage, handoffInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stockSample.ImportKind != ImportKindStockSheet || freshSample.ImportKind != ImportKindFreshProduceSheet ||
+		stockHandoff.ImportKind != ImportKindStockSheet || freshHandoff.ImportKind != ImportKindFreshProduceSheet {
+		t.Fatalf("downstream kinds = %q/%q/%q/%q", stockSample.ImportKind, freshSample.ImportKind, stockHandoff.ImportKind, freshHandoff.ImportKind)
+	}
+	if stockSample.SampleHash == freshSample.SampleHash || stockSample.InputSnapshotHash == freshSample.InputSnapshotHash ||
+		stockHandoff.HandoffHash == freshHandoff.HandoffHash {
+		t.Fatal("cross-kind downstream hashes alias")
+	}
+	if stockSample.Rows[0].RowHash != freshSample.Rows[0].RowHash || stockHandoff.Rows[0].StagedRowRef != freshHandoff.Rows[0].StagedRowRef {
+		t.Fatal("kind changed immutable row evidence")
+	}
+}
+
 func TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff(t *testing.T) {
 	lineage := ParseRunDownstreamLineage{
 		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
 		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
 	}
 	rowHash := "sha256:" + strings.Repeat("b", 64)
@@ -156,7 +199,7 @@ func TestParseRunScrubFailClosedBoundaryProtectsSampleAndHandoff(t *testing.T) {
 func TestParseRunScrubRejectsStructuralReferencesAddressesAndOpaqueTokens(t *testing.T) {
 	lineage := ParseRunDownstreamLineage{
 		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
 		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
 	}
 	for _, unsafe := range []string{
@@ -205,7 +248,7 @@ func TestParseRunScrubRejectsStructuralReferencesAddressesAndOpaqueTokens(t *tes
 func TestParseRunScrubBarcodeAllowlistPreservesRetailIdentifiers(t *testing.T) {
 	lineage := ParseRunDownstreamLineage{
 		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV,
+		ParserVersion: "v2-033-test.1", SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
 		RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
 	}
 	for _, test := range []struct {

@@ -1,0 +1,18 @@
+{
+  "schema_version": "v2-004.migration-authority.v1",
+  "candidate_sha": "48d8255f91ce924d8a7641b9b27a5552eda9b1ed",
+  "release_id": "v2-004-foundation-evidence",
+  "command_kind": "authority_cutover",
+  "started_at": "2026-07-29T04:18:11.971953177Z",
+  "ended_at": "2026-07-29T04:18:12.322085987Z",
+  "duration_ms": 350,
+  "prior_goose_version": 202607190050,
+  "final_goose_version": 202607190050,
+  "endpoint_sha256": "b42c258a7177f200b8473a064db2d7d06ab4dd9715f83a8db1f31762ecd4b4c5",
+  "role_contract": "passed",
+  "connection_boundary_contract": "failed",
+  "owner_acl_contract": "passed",
+  "security_definer_contract": "passed",
+  "exit_code": 0,
+  "error_class": null
+}

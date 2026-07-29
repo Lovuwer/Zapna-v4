@@ -1,0 +1,263 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-24",
+  "foundation_checkpoint": "cfc17362035f0895f8c32d512c6b364f5fdce35c",
+  "execution_policy": "cloud-only",
+  "ownership": {
+    "minimal_expansion": {
+      "path": "services/core/internal/databasemigrate/migrate_test.go",
+      "reason": "The bounded fixture rollback AST allowlist admits only TestV2033ImportKindCompatibility at exact head 202607280033 so expand-only Down can be proven to reject before mutation.",
+      "production_rollback_authority_added": false
+    },
+    "repaired_temporary_expansion": {
+      "path": "services/core/internal/db/rls_integration_test.go",
+      "temporary_change": "A DSN-missing skip was introduced while assembling Plan 24 evidence.",
+      "repair": "The skip was removed and the original fail-closed prerequisite contract restored.",
+      "final_diff_from_plan24_base": "zero",
+      "owned_by_plan24": false
+    }
+  },
+  "commands": [
+    {
+      "phase": "red",
+      "command": "node --test --test-name-pattern=\"V2-033.*ordered migration|V2-033.*import kind|current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "duration_ms": 866,
+      "summary": "The ordered-source parser API was absent."
+    },
+    {
+      "phase": "red",
+      "command": "node --test --test-name-pattern=\"V2-033 ordered migration duplicate attribution stays with its owning source\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 1,
+      "duration_ms": 187,
+      "summary": "A duplicate unit in the second migration was attributed to the identical first-migration unit."
+    },
+    {
+      "phase": "green",
+      "command": "node --test --test-name-pattern=\"V2-033 ordered migration duplicate attribution stays with its owning source\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 196,
+      "summary": "Duplicate matching is bound to its owning migration index."
+    },
+    {
+      "phase": "final",
+      "command": "node --test --test-name-pattern=\"V2-033.*ordered migration|V2-033.*import kind|current V2-033 manifest inventory and exhaustive reparsing\" tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 228059,
+      "summary": "Five focused tests passed; 51,664 real-source mutations failed their owning stable code; four workers joined and zero remained active.",
+      "artifact_id": "cloud-worker:plan24:sql-contract-focused-final"
+    },
+    {
+      "phase": "final",
+      "command": "node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 244277,
+      "summary": "All 33 SQL-contract tests passed with the same 51,664-of-51,664 exhaustive attribution result and clean worker shutdown.",
+      "artifact_id": "cloud-worker:plan24:sql-contract-full-final"
+    },
+    {
+      "phase": "setup",
+      "command": "corepack pnpm install --frozen-lockfile",
+      "exit_code": 0,
+      "duration_ms": 3715,
+      "summary": "Installed the locked workspace dependencies after the first Node run reported the missing yaml package."
+    },
+    {
+      "phase": "review-red",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"database gate spec argument\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 1,
+      "duration_ms": 464,
+      "summary": "The review contract failed because explicit --spec presence was not represented separately from absence."
+    },
+    {
+      "phase": "review-green",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"database gate spec argument\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 469,
+      "summary": "One focused test passed: absent --spec preserves all checks; one exact case-insensitive supported value filters; trailing, empty, option-valued, duplicate, malformed, and unknown selectors fail closed."
+    },
+    {
+      "phase": "diagnostic",
+      "command": "node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern \"V2-033\"",
+      "exit_code": 1,
+      "duration_ms": 549964,
+      "summary": "Node ignored the trailing test option, ran 170 tests, passed all five V2-033 tests, and failed two unrelated V2-029 checks. Plans 24 and 25 now carry the effective option order."
+    },
+    {
+      "phase": "final",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 397826,
+      "summary": "All six scoped V2-033 database-gate tests passed, including the spec-profile isolation test.",
+      "artifact_id": "cloud-worker:plan24:db-gate-tests-final"
+    },
+    {
+      "phase": "review-diagnostic",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": null,
+      "summary": "Both observed matched subtests passed, but the SSH timeout broke the pipeline before TAP completion and no terminal exit record was written; this run was not accepted as evidence."
+    },
+    {
+      "phase": "review-final",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 390724,
+      "summary": "The durable rerun completed all six scoped tests: six passed, zero failed, zero cancelled, and zero skipped.",
+      "pass_count": 6,
+      "fail_count": 0,
+      "skip_count": 0,
+      "artifact_id": "cloud-worker:plan25-repair:db-gate-tests-final"
+    },
+    {
+      "phase": "red",
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 1,
+      "duration_ms": 390009,
+      "summary": "The CLI ignored --spec and included an unrelated V2-029 failure."
+    },
+    {
+      "phase": "green",
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 database gate spec profile\" scripts/repo/db-gate.test.mjs",
+      "exit_code": 0,
+      "duration_ms": 467,
+      "summary": "The spec selector retains only exact V2-033 stable-code checks and rejects empty/unknown profiles."
+    },
+    {
+      "phase": "final",
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 0,
+      "duration_ms": 391018,
+      "summary": "The exact V2-033 migration profile passed with unrelated product checks excluded.",
+      "artifact_id": "cloud-worker:plan24:migration-check-final"
+    },
+    {
+      "phase": "review-final",
+      "command": "corepack pnpm db:migration:check --report json --spec V2-033",
+      "exit_code": 0,
+      "duration_ms": 391314,
+      "summary": "The repaired exact V2-033 selector passed; the JSON report assigned the scoped migration/query/manifest paths to Data with no action required.",
+      "artifact_id": "cloud-worker:plan25-repair:migration-check-final"
+    },
+    {
+      "phase": "diagnostic",
+      "command": "go test ./internal/db -run \"TestV2033.*(ImportKind|Queries|Contract)\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "duration_ms": 2559,
+      "summary": "Historical pre-review run: six tests passed and TestV2033ImportParserFullReturnContract skipped because its required DSNs were absent; this result was invalidated by Plan 25 review.",
+      "pass_count": 6,
+      "fail_count": 0,
+      "skip_count": 1
+    },
+    {
+      "phase": "review-final",
+      "command": "go test ./internal/db -run \"TestV2033.*(ImportKind|Queries|Contract)\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "duration_ms": 1212,
+      "summary": "The exact Gate 5 command passed against dedicated PostgreSQL 16.8 baseline/runtime identities after restoring the test's fail-closed DSN prerequisite.",
+      "artifact_id": "cloud-worker:plan25-repair:gate5-exact"
+    },
+    {
+      "phase": "review-evidence",
+      "command": "go test -json ./internal/db -run \"TestV2033.*(ImportKind|Queries|Contract)\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "summary": "The companion event stream enumerated all seven matched tests, including TestV2033ImportParserFullReturnContract.",
+      "pass_count": 7,
+      "fail_count": 0,
+      "skip_count": 0,
+      "artifact_id": "cloud-worker:plan25-repair:gate5-events"
+    },
+    {
+      "phase": "generation",
+      "command": "go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.29.0 generate --file <ephemeral-config>/sqlc.yaml",
+      "exit_code": 0,
+      "duration_ms": 3280,
+      "summary": "Isolated SQLC generation used the real migrations, only the V2-033 query source, pgx/v5, and emit_methods_with_db_argument; the temporary directory was removed.",
+      "source_sha256": "cb18bea326af592354b634be974910400e53d906c21c74a77b0993f2bb81c951",
+      "generated_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443",
+      "tracked_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443"
+    },
+    {
+      "phase": "foundation",
+      "command": "go test ./internal/databasemigrate -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "duration_ms": 2937,
+      "summary": "The reviewed V2-004 extension keeps the original 14-function/hash phase closed and admits only the exact five Plan 24 post-cutover OIDs; independent re-review found no P0-P3 findings."
+    },
+    {
+      "phase": "final",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportKindCompatibility\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "duration_ms": 9706,
+      "summary": "The final live PostgreSQL 16.8 run passed exact upgrade, post-cutover authority, RLS/scope, retry/concurrency, second repository-head Up, expand-only Down, and cleanup assertions.",
+      "artifact_id": "cloud-worker:plan24:live-reapply-final"
+    },
+    {
+      "phase": "review-diagnostic",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportKindCompatibility\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 1,
+      "duration_ms": 7550,
+      "summary": "The disposable fixture correctly rejected a pre-created zapna_core_migrator role whose legacy attributes had drifted; no source repair was required."
+    },
+    {
+      "phase": "review-diagnostic",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportKindCompatibility\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 1,
+      "duration_ms": 6357,
+      "summary": "The disposable fixture correctly rejected the target migrator connection because a temporary pg_hba database regex had a trailing delimiter; only the fixture rule was corrected."
+    },
+    {
+      "phase": "review-final",
+      "command": "go test -tags=integration ./internal/db -run \"TestV2033ImportKindCompatibility\" -count=1",
+      "cwd": "services/core",
+      "exit_code": 0,
+      "duration_ms": 7356,
+      "summary": "The fresh PostgreSQL 16.8 rerun passed exact upgrade, authority and sibling-connection boundary, RLS/scope, retry/concurrency, repository-head reapply, expand-only Down, and cleanup assertions.",
+      "artifact_id": "cloud-worker:plan25-repair:live-final"
+    },
+    {
+      "phase": "review-cleanup",
+      "command": "assert zero disposable fixture databases and roles; remove the exact labeled PostgreSQL container; assert zero labeled containers",
+      "exit_code": 0,
+      "summary": "Zero fixture databases, zero fixture roles, and zero labeled containers remained."
+    },
+    {
+      "phase": "review-evidence",
+      "command": "parse both Plan 24 JSON artifacts; reject database URLs and fixture credentials; verify migration/query/generated/manifest SHA-256; verify predecessor and repaired temporary-expansion zero diffs",
+      "exit_code": 0,
+      "summary": "Both JSON artifacts parsed, privacy scan passed, all four recorded hashes matched, predecessor migration diff was zero, and rls_integration_test.go was byte-identical to the Plan 24 base."
+    },
+    {
+      "phase": "local",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    },
+    {
+      "phase": "local",
+      "command": "git diff -- services/core/migrations/202607110033_v2_033_import_parser.sql services/core/migrations/202607160033_v2_033_parse_worker.sql",
+      "exit_code": 0,
+      "summary": "No predecessor migration diff was printed."
+    }
+  ],
+  "source_provenance": {
+    "migration_sha256": "2f540212004455fe6c60e50afab78b81c2773a241c81e373e71d50022d71d4b9",
+    "query_sha256": "cb18bea326af592354b634be974910400e53d906c21c74a77b0993f2bb81c951",
+    "generated_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443",
+    "contract_manifest_sha256": "2b842269723af8b02fd6beba526084716979474c3f5299e83565e3bd15e376c2"
+  },
+  "cleanup": {
+    "sqlc_ephemeral_directory_removed": true,
+    "postgres_fixture_removed": true,
+    "fixture_databases_remaining": 0,
+    "fixture_roles_remaining": 0,
+    "exhaustive_workers_remaining": 0
+  }
+}

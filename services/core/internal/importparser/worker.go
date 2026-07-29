@@ -44,6 +44,7 @@ type ParseRunWorkerAuthority struct {
 	Scope         uploads.Scope
 	UploadID      string
 	UploadSHA256  string
+	ImportKind    ImportKind
 	ParserVersion string
 	SourceFormat  SourceFormat
 	State         RunState
@@ -122,7 +123,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	if !authority.validFor(job.ParseRunID) {
 		return ErrParseRunWorkerAuthority
 	}
-	identity, err := NewParserIdentity(authority.ParserVersion, HeaderDictionaryVersionV1)
+	identity, err := NewKindParserIdentity(authority.ParserVersion, HeaderDictionaryVersionV1, authority.ImportKind)
 	if err != nil {
 		return ErrParseRunWorkerAuthority
 	}
@@ -297,10 +298,10 @@ func (worker *ParseRunWorker) checkpoint(ctx context.Context, tx ParseRunWorkerT
 func (worker *ParseRunWorker) parse(ctx context.Context, spool *seekableSpool, size int64, identity ParserIdentity, format SourceFormat, consumer ParsedRowConsumer) (parserRowCounts, error) {
 	switch format {
 	case SourceFormatCSV:
-		result, err := ParseCSV(ctx, CSVInput{Reader: spool, SizeBytes: size}, CSVParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
+		result, err := ParseCSVWithKind(ctx, CSVInput{Reader: spool, SizeBytes: size}, identity.ImportKind, CSVParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
 		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	case SourceFormatXLSX:
-		result, err := ParseXLSX(ctx, XLSXInput{Reader: spool, SizeBytes: size}, XLSXParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
+		result, err := ParseXLSXWithKind(ctx, XLSXInput{Reader: spool, SizeBytes: size}, identity.ImportKind, XLSXParseOptions{Identity: identity, Limits: worker.limits, Consumer: consumer})
 		return parserRowCounts{Physical: result.RowCountTotal, Staged: result.RowCountStaged, Error: result.RowCountError}, err
 	default:
 		return parserRowCounts{}, ProblemUnsupportedFileType
@@ -338,11 +339,11 @@ func transitionParseRunToParsing(ctx context.Context, tx ParseRunWorkerTransacti
 }
 
 func validateWorkerReadiness(readiness uploads.StockSheetReadiness, request uploads.UploadRequestContext, authority ParseRunWorkerAuthority) error {
-	format, err := validatedSourceFormat(readiness, request, authority.UploadID)
+	importKind, format, err := validatedImportSource(readiness, request, authority.UploadID)
 	if err != nil {
 		return err
 	}
-	if format != authority.SourceFormat {
+	if importKind != authority.ImportKind || format != authority.SourceFormat {
 		return ProblemUploadNotReady
 	}
 	if readiness.ContentSHA256 != authority.UploadSHA256 {
@@ -390,7 +391,14 @@ func parserExecutionError(err error) bool {
 }
 
 func parseRunWorkerIdempotencyKey(authority ParseRunWorkerAuthority) string {
-	sum := sha256.Sum256([]byte(authority.ParseRunID + "\x00" + authority.ParserVersion + "\x00" + authority.UploadSHA256))
+	identity := authority.ParseRunID + "\x00" + authority.ParserVersion + "\x00" + authority.UploadSHA256
+	// Stock-sheet runs predate import_kind. Preserve their deployed key so a
+	// retry crossing the rollout still observes the original in-progress or
+	// completed fence. Fresh-produce runs use a distinct kind-bound identity.
+	if authority.ImportKind != ImportKindStockSheet {
+		identity += "\x00" + string(authority.ImportKind)
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -409,7 +417,7 @@ func parseRunWorkerAudit(authority, finalized ParseRunWorkerAuthority, requestID
 		Capability: authz.CapabilityImportParserWorkerParse, Action: parseRunWorkerAuditEvent,
 		TargetType: "stock_import_parse_run", TargetID: authority.ParseRunID, Decision: "allow", Reason: string(finalized.State),
 		IdempotencyScope: ParseRunWorkerIdempotencyScope, IdempotencyKey: audit.SafeIdempotencyReference(idempotencyKey),
-		SafeDiff:       map[string]any{"row_count_total": total, "upload_sha256": "sha256:" + authority.UploadSHA256},
+		SafeDiff:       map[string]any{"row_count_total": total, "upload_sha256": "sha256:" + authority.UploadSHA256, "import_kind": string(authority.ImportKind)},
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: now, OperationID: ParseRunRiverJobKind, HighRiskAbortable: true,
 	}
 }
@@ -420,7 +428,7 @@ func parseRunWorkerTerminalAudit(authority ParseRunWorkerAuthority, terminal Run
 		Capability: authz.CapabilityImportParserWorkerParse, Action: "import.parser.worker.terminal",
 		TargetType: "stock_import_parse_run", TargetID: authority.ParseRunID, Decision: "allow", Reason: string(terminal),
 		IdempotencyScope: ParseRunWorkerIdempotencyScope, IdempotencyKey: audit.SafeIdempotencyReference(idempotencyKey),
-		SafeDiff:       map[string]any{"terminal_state": string(terminal), "upload_sha256": "sha256:" + authority.UploadSHA256},
+		SafeDiff:       map[string]any{"terminal_state": string(terminal), "upload_sha256": "sha256:" + authority.UploadSHA256, "import_kind": string(authority.ImportKind)},
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: now.UTC(), OperationID: ParseRunRiverJobKind, HighRiskAbortable: true,
 	}
 }
@@ -429,12 +437,13 @@ func (authority ParseRunWorkerAuthority) validFor(parseRunID string) bool {
 	return authority.ParseRunID == parseRunID && canonicalWorkerUUID(authority.ParseRunID) &&
 		canonicalWorkerUUID(authority.Scope.TenantID) && canonicalWorkerUUID(authority.Scope.StoreID) && canonicalWorkerUUID(authority.Scope.OutletID) &&
 		canonicalWorkerUUID(authority.UploadID) && readinessSHA256Pattern.MatchString(authority.UploadSHA256) &&
-		(authority.SourceFormat == SourceFormatCSV || authority.SourceFormat == SourceFormatXLSX) && authority.Version > 0
+		validImportKind(authority.ImportKind) && (authority.SourceFormat == SourceFormatCSV || authority.SourceFormat == SourceFormatXLSX) && authority.Version > 0
 }
 
 func (authority ParseRunWorkerAuthority) sameIdentity(expected ParseRunWorkerAuthority) bool {
 	return authority.ParseRunID == expected.ParseRunID && authority.Scope == expected.Scope && authority.UploadID == expected.UploadID &&
-		authority.UploadSHA256 == expected.UploadSHA256 && authority.ParserVersion == expected.ParserVersion && authority.SourceFormat == expected.SourceFormat && authority.Version > 0
+		authority.UploadSHA256 == expected.UploadSHA256 && authority.ParserVersion == expected.ParserVersion &&
+		authority.SourceFormat == expected.SourceFormat && authority.ImportKind == expected.ImportKind && authority.Version > 0
 }
 
 func canonicalWorkerUUID(value string) bool {

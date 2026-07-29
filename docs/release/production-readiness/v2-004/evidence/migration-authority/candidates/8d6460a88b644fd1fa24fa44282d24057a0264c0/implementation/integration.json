@@ -1,0 +1,53 @@
+{
+  "schema_version": "v2-004.migration-authority-v2-033-repair-integration.v1",
+  "candidate_sha": "8d6460a88b644fd1fa24fa44282d24057a0264c0",
+  "base_candidate_sha": "54485890cb21555b5b64280b4662cfd2ce6cb194",
+  "generated_at": "2026-07-29T02:50:48Z",
+  "result": "passed",
+  "environment": {
+    "worker": "zapna-v2-029-test",
+    "node": "v22.16.0",
+    "go": "go version go1.26.4 linux/amd64",
+    "pnpm": "10.12.1",
+    "docker": "Docker version 29.6.2, build dfc4efb",
+    "postgres": "16.8",
+    "postgres_image": "postgres@sha256:3b057e1c2c6dfee60a30950096f3fab33be141dbb0fdd7af3d477083de94166c"
+  },
+  "live_matrix": {
+    "command": "go test -tags=integration ./internal/databasemigrate -run 'V2033|ConsumerOwnership|Cutover' -count=1 -p=1",
+    "exit_code": 0,
+    "duration_ms": 142842,
+    "result": "passed",
+    "log_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/live.log",
+    "log_sha256": "7180d70d0dbc79e93e336312ac9541021ea5ca253cd6d2d30dfc2f883e614974"
+  },
+  "verified_surfaces": {
+    "ownership_phases": [
+      "legacy",
+      "registry_adoption",
+      "registry_readoption",
+      "v2_033_adoption",
+      "complete"
+    ],
+    "relation_inventory_count": 3,
+    "regprocedure_inventory_count": 14,
+    "staged_row_select_column_count": 13,
+    "staged_row_insert_column_count": 13,
+    "all_relation_rls_enabled": true,
+    "all_relation_rls_forced": true,
+    "grant_options_present": false,
+    "future_overload_accepted": false,
+    "rollback_retry_passed": true,
+    "rollback_security_fingerprint_restored": true,
+    "missing_select_column_acl_rejected_without_mutation": true,
+    "missing_insert_column_acl_rejected_without_mutation": true
+  },
+  "disposable_postgres_cleanup": {
+    "container_name": "v2-004-repair-pg",
+    "remove_command": "docker rm -f v2-004-repair-pg",
+    "verification": "docker ps -a --format '{{.Names}}' did not contain v2-004-repair-pg",
+    "result": "removed_and_absent",
+    "recoverable": false,
+    "reason": "ephemeral verification database only"
+  }
+}

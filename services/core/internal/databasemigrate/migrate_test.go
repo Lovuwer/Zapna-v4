@@ -529,6 +529,7 @@ func boundedFixtureRollbackAllowed(path, function string, args []ast.Expr) bool 
 		{"internal/storepayments/store_postgres_test.go", "TestPostgresDownRefusesDurableEvidence", 39, "private V2-012 exact-head rollback fixture"},
 		{"internal/db/v2_029_upload_integration_test.go", "TestV2029FreshProduceDownMigrationCompatibility", 202607260029, "exact V2-029 fresh-kind rollback compatibility fixture"},
 		{"internal/db/v2_029_fresh_route_registry_integration_test.go", "TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts", 202607260030, "exact V2-029 expand-only route rollback/reapply fixture"},
+		{"internal/db/v2_033_import_kind_integration_test.go", "TestV2033ImportKindCompatibility", 202607280033, "exact V2-033 import-kind expand-only rollback fixture"},
 	} {
 		if allowed.path == path && allowed.function == function && allowed.reason != "" && allowed.maximumVersion > 0 {
 			if exactGooseVersion(args, allowed.maximumVersion) {

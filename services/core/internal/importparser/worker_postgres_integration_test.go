@@ -5,6 +5,7 @@ package importparser
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -12,39 +13,23 @@ import (
 
 	"github.com/google/uuid"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/uploads"
 )
 
-func TestImportParseWorkerPostgresExactResolverRuntimeRole(t *testing.T) {
-	ctx, pool := openParseRunIntegrationPool(t)
-	migratorPool := openParseRunIntegrationMigratorPool(t, ctx)
-	var currentUser string
-	var superuser, bypassRLS bool
-	var memberships []string
-	if err := pool.QueryRow(ctx, `
-		SELECT current_user, login.rolsuper, login.rolbypassrls,
-		  ARRAY(SELECT granted.rolname
-		    FROM pg_auth_members AS membership
-		    JOIN pg_roles AS member ON member.oid = membership.member
-		    JOIN pg_roles AS granted ON granted.oid = membership.roleid
-		    WHERE member.rolname = current_user ORDER BY granted.rolname)
-		FROM pg_roles AS login WHERE login.rolname = current_user
-	`).Scan(&currentUser, &superuser, &bypassRLS, &memberships); err != nil {
-		t.Fatalf("inspect runtime login: %v", err)
-	}
-	if currentUser != "zapna_runtime_test" || superuser || bypassRLS || len(memberships) != 1 || memberships[0] != "zapna_core_runtime" {
-		t.Fatalf("runtime authority = %s super=%t bypass=%t memberships=%v", currentUser, superuser, bypassRLS, memberships)
-	}
+func TestImportParseWorkerImportKindPostgresExactResolverRuntimeRole(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	assertParseRunFixtureLogin(t, ctx, pools.Runtime, "zapna_core_runtime")
 
-	fixture := seedParseRunIntegrationFixture(t, ctx, migratorPool)
-	authority := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC())
-	store := NewPostgresParseRunWorkerStore(pool)
+	fixture := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	authority := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC())
+	store := NewPostgresParseRunWorkerStore(pools.Runtime)
 	resolved, err := store.ResolveParseRun(ctx, authority.ParseRunID, uuid.NewString(), ParseRunWorkerActor)
 	if err != nil || !resolved.sameIdentity(authority) {
 		t.Fatalf("exact runtime resolver = %#v / %v", resolved, err)
 	}
 
-	directErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+	directErr := coredb.WithTenant(ctx, pools.Runtime, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE stock_import_parse_run SET state = 'cancelled' WHERE parse_run_id = $1::uuid`, authority.ParseRunID)
@@ -52,7 +37,7 @@ func TestImportParseWorkerPostgresExactResolverRuntimeRole(t *testing.T) {
 	})
 	assertImportParseWorkerPermissionDenied(t, directErr, "runtime direct update")
 
-	tenantResolverErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+	tenantResolverErr := coredb.WithTenant(ctx, pools.Runtime, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		return tx.QueryRow(ctx, `SELECT result_parse_run_id FROM public.resolve_import_parse_run_worker_scope_v1($1::uuid)`, authority.ParseRunID).Scan(new(string))
@@ -60,7 +45,7 @@ func TestImportParseWorkerPostgresExactResolverRuntimeRole(t *testing.T) {
 	assertImportParseWorkerPermissionDenied(t, tenantResolverErr, "tenant resolver call")
 
 	wrongID := uuid.NewString()
-	wrongExactErr := coredb.WithPlatformGlobal(ctx, pool, coredb.PlatformContext{
+	wrongExactErr := coredb.WithPlatformGlobal(ctx, pools.Runtime, coredb.PlatformContext{
 		TenantID: coredb.PlatformTenantID, Action: parseRunWorkerResolveAction, RequestID: uuid.NewString(), ActorID: ParseRunWorkerActor,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.New(tx)
@@ -72,13 +57,12 @@ func TestImportParseWorkerPostgresExactResolverRuntimeRole(t *testing.T) {
 	assertImportParseWorkerPermissionDenied(t, wrongExactErr, "mismatched exact resolver")
 }
 
-func TestImportParseWorkerPostgresConcurrentSameUploadSupersession(t *testing.T) {
-	ctx, pool := openParseRunIntegrationPool(t)
-	migratorPool := openParseRunIntegrationMigratorPool(t, ctx)
-	fixture := seedParseRunIntegrationFixture(t, ctx, migratorPool)
-	older := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC().Add(-time.Minute))
-	latest := seedImportParseWorkerRun(t, ctx, migratorPool, fixture, time.Now().UTC())
-	base := NewPostgresParseRunWorkerStore(pool)
+func TestImportParseWorkerImportKindPostgresConcurrentSameUploadSupersession(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	fixture := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	older := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC().Add(-time.Minute))
+	latest := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC())
+	base := NewPostgresParseRunWorkerStore(pools.Runtime)
 	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
 	store := &barrierParseRunWorkerStore{PostgresParseRunWorkerStore: base, arrived: arrived, release: release}
@@ -117,18 +101,18 @@ func TestImportParseWorkerPostgresConcurrentSameUploadSupersession(t *testing.T)
 			t.Fatalf("concurrent worker: %v", err)
 		}
 	}
-	assertImportParseWorkerState(t, ctx, pool, older, RunStateSuperseded, 3, 2, 0, 1)
-	assertImportParseWorkerState(t, ctx, pool, latest, RunStateStaged, 3, 2, 0, 1)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, older, RunStateSuperseded, 3, 2, 0, 1)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, latest, RunStateStaged, 3, 2, 0, 1)
 }
 
-func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureState(t *testing.T) {
-	ctx, pool := openParseRunIntegrationPool(t)
-	first := seedParseRunIntegrationFixture(t, ctx, pool)
-	second := seedParseRunIntegrationFixture(t, ctx, pool)
-	firstRun := seedImportParseWorkerRun(t, ctx, pool, first, time.Now().UTC().Add(-time.Minute))
-	secondRun := seedImportParseWorkerRun(t, ctx, pool, first, time.Now().UTC())
-	otherRun := seedImportParseWorkerRun(t, ctx, pool, second, time.Now().UTC())
-	store := NewPostgresParseRunWorkerStore(pool)
+func TestImportParseWorkerImportKindPostgresAtomicRetryTenantExactRunSupersessionFailureState(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	first := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	second := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	firstRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, first, time.Now().UTC().Add(-time.Minute))
+	secondRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, first, time.Now().UTC())
+	otherRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, second, time.Now().UTC())
+	store := NewPostgresParseRunWorkerStore(pools.Runtime)
 
 	resolved, err := store.ResolveParseRun(ctx, firstRun.ParseRunID, uuid.NewString(), ParseRunWorkerActor)
 	if err != nil || !resolved.sameIdentity(firstRun) {
@@ -140,11 +124,11 @@ func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureSt
 
 	runSuccessfulImportParseWorker(t, ctx, store, firstRun)
 	runSuccessfulImportParseWorker(t, ctx, store, secondRun)
-	assertImportParseWorkerState(t, ctx, pool, firstRun, RunStateSuperseded, 3, 2, 0, 1)
-	assertImportParseWorkerState(t, ctx, pool, secondRun, RunStateStaged, 3, 2, 0, 1)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, firstRun, RunStateSuperseded, 3, 2, 0, 1)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, secondRun, RunStateStaged, 3, 2, 0, 1)
 
 	var crossTenantRows int
-	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+	err = coredb.WithTenant(ctx, pools.Runtime, coredb.TenantContext{
 		TenantID: first.scope.TenantID, RequestID: uuid.NewString(), ActorID: first.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM stock_import_parse_run WHERE parse_run_id = $1::uuid`, otherRun.ParseRunID).Scan(&crossTenantRows)
@@ -153,7 +137,7 @@ func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureSt
 		t.Fatalf("cross-tenant parse rows = %d / %v", crossTenantRows, err)
 	}
 
-	failingRun := seedImportParseWorkerRun(t, ctx, pool, second, time.Now().UTC().Add(time.Minute))
+	failingRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, second, time.Now().UTC().Add(time.Minute))
 	readiness := workerTestReadiness(failingRun)
 	worker := NewParseRunWorker(ParseRunWorkerConfig{
 		Store: store, Readiness: &parseWorkerReadinessStub{readiness: readiness},
@@ -165,8 +149,8 @@ func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureSt
 	if err := worker.Run(ctx, job); err == nil {
 		t.Fatal("retryable parser failure unexpectedly succeeded")
 	}
-	assertImportParseWorkerState(t, ctx, pool, failingRun, RunStateCreated, 0, 0, 0, 0)
-	assertImportParseWorkerNoIdempotency(t, ctx, pool, failingRun)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, failingRun, RunStateCreated, 0, 0, 0, 0)
+	assertImportParseWorkerNoIdempotency(t, ctx, pools.Fixture, failingRun)
 
 	worker = NewParseRunWorker(ParseRunWorkerConfig{
 		Store: store, Readiness: &parseWorkerReadinessStub{readiness: readiness},
@@ -178,8 +162,77 @@ func TestImportParseWorkerPostgresAtomicRetryTenantExactRunSupersessionFailureSt
 	if err := worker.Run(ctx, job); err != nil {
 		t.Fatalf("exhausted parser failure terminal recovery: %v", err)
 	}
-	assertImportParseWorkerState(t, ctx, pool, failingRun, RunStateFailedParserError, 0, 0, 0, 0)
-	assertImportParseWorkerTerminalEvidence(t, ctx, pool, failingRun)
+	assertImportParseWorkerState(t, ctx, pools.Fixture, failingRun, RunStateFailedParserError, 0, 0, 0, 0)
+	assertImportParseWorkerTerminalEvidence(t, ctx, pools.Fixture, failingRun)
+}
+
+func TestImportParseWorkerImportKindPostgresLegacyIdempotencyFenceAcrossRollout(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	fixture := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	completedRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC())
+	inProgressRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC().Add(time.Second))
+	idempotencyStore := idempotency.NewPostgresStore(pools.Runtime)
+
+	seed := func(authority ParseRunWorkerAuthority, complete bool) {
+		t.Helper()
+		requestID := uuid.NewString()
+		record := parseRunWorkerIdempotencyRecord(authority, requestID, time.Now().UTC())
+		begin, err := idempotencyStore.Begin(ctx, record)
+		if err != nil || begin.Outcome != idempotency.BeginStarted {
+			t.Fatalf("seed legacy worker fence = %#v / %v", begin, err)
+		}
+		if complete {
+			if err := idempotencyStore.CompleteInProgress(
+				ctx,
+				authority.Scope.TenantID,
+				ParseRunWorkerIdempotencyScope,
+				record.Key,
+				http.StatusOK,
+				[]byte(`{"worker_processed":true}`),
+			); err != nil {
+				t.Fatalf("complete legacy worker fence: %v", err)
+			}
+		}
+	}
+	seed(completedRun, true)
+	seed(inProgressRun, false)
+
+	worker := NewParseRunWorker(ParseRunWorkerConfig{
+		Store:     NewPostgresParseRunWorkerStore(pools.Runtime),
+		Readiness: &parseWorkerReadinessStub{err: errors.New("must not read source after durable fence")},
+		Source:    &parseWorkerSourceStub{},
+		TempRoot:  t.TempDir(),
+	})
+	job := func(authority ParseRunWorkerAuthority) ParseRunWorkerJob {
+		return ParseRunWorkerJob{
+			ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref",
+			Attempt: 1, MaxAttempts: 3,
+		}
+	}
+	if err := worker.Run(ctx, job(completedRun)); err != nil {
+		t.Fatalf("completed legacy fence did not replay: %v", err)
+	}
+	if err := worker.Run(ctx, job(inProgressRun)); !errors.Is(err, errParseRunWorkerInProgress) {
+		t.Fatalf("in-progress legacy fence = %v, want %v", err, errParseRunWorkerInProgress)
+	}
+	for _, authority := range []ParseRunWorkerAuthority{completedRun, inProgressRun} {
+		var state string
+		err := coredb.WithTenant(ctx, pools.Runtime, coredb.TenantContext{
+			TenantID: authority.Scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT state
+				FROM stock_import_parse_run
+				WHERE parse_run_id = $1::uuid
+			`, authority.ParseRunID).Scan(&state)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state != string(RunStateCreated) {
+			t.Fatalf("legacy fence changed run %s to %s", authority.ParseRunID, state)
+		}
+	}
 }
 
 func assertImportParseWorkerNoIdempotency(t *testing.T, ctx context.Context, pool coredb.Beginner, authority ParseRunWorkerAuthority) {
@@ -205,7 +258,7 @@ func seedImportParseWorkerRun(t *testing.T, ctx context.Context, pool coredb.Beg
 	t.Helper()
 	authority := ParseRunWorkerAuthority{
 		ParseRunID: uuid.NewString(), Scope: fixture.scope, UploadID: fixture.uploadID, UploadSHA256: fixture.uploadSHA256,
-		ParserVersion: "v2-033-worker.1", SourceFormat: SourceFormatCSV, State: RunStateCreated, Version: 1,
+		ImportKind: parseRunFixtureImportKind(fixture), ParserVersion: "v2-033-worker.1", SourceFormat: SourceFormatCSV, State: RunStateCreated, Version: 1,
 	}
 	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
@@ -223,6 +276,13 @@ func seedImportParseWorkerRun(t *testing.T, ctx context.Context, pool coredb.Beg
 		t.Fatalf("seed worker parse run: %v", err)
 	}
 	return authority
+}
+
+func parseRunFixtureImportKind(fixture parseRunIntegrationFixture) ImportKind {
+	if fixture.kind == uploads.KindFreshProduceSheet {
+		return ImportKindFreshProduceSheet
+	}
+	return ImportKindStockSheet
 }
 
 func runSuccessfulImportParseWorker(t *testing.T, ctx context.Context, store *PostgresParseRunWorkerStore, authority ParseRunWorkerAuthority) {

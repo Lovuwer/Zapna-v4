@@ -4,7 +4,7 @@ contract_status: accepted_by_project_owner_for_exact_hash
 production_enablement_status: BLOCKED_PENDING_ACCEPTANCE_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 base_spec: specs/V2-004-storefront-api-base-scaffold.md
 proposal_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
-updated_at: 2026-07-27
+updated_at: 2026-07-29
 
 # V2-004 Dedicated Migration Authority Amendment Proposal
 
@@ -50,7 +50,7 @@ observability, rollback, and one-supermarket Phase 1 rule remains unchanged.
 
 | Principal | Exact attributes | Membership and authority |
 | --- | --- | --- |
-| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, V2-029 upload tables, the V2-050 namespace and route registries, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. |
+| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, V2-029 upload tables, the V2-050 namespace and route registries, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. Its sole non-reference privilege on an application-owned dependency is the exact non-grantable `SELECT` on `public.auth_actor_capability` required by the closed V2-033 raw-value function. |
 | `zapna_core_migrator` | `LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Has only `zapna_core_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`. It is an authenticated one-shot deployment identity, never an object or function owner. |
 | `zapna_core_runtime` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Existing runtime ACL group. It is not a member of owner or migrator. |
 | Application login | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT` | Inherits only `zapna_core_runtime WITH ADMIN FALSE, INHERIT TRUE, SET FALSE`; it cannot assume runtime, owner, or migrator. |
@@ -151,25 +151,112 @@ consumer that touches another legacy object must publish its exact ownership,
 reference, runtime ACL, and live compatibility contract. Blanket or default
 grants are forbidden.
 
-The reviewed V2-029 adoption extends that same focused cutover without creating
-a second authority. Cutover accepts exactly three ownership phases:
+The reviewed V2-029 and V2-033 adoptions extend that same focused cutover
+without creating a second authority. The V2-033 extension is closed to exactly
+these three relations:
 
-1. the complete legacy phase, where every focused object is application-owned;
+- `stock_import_parse_run`;
+- `stock_import_staged_row`; and
+- `import_parser_guard_policy`.
+
+It is also closed to exactly these fourteen `public` regprocedure identities;
+matching by function-name prefix, accepting another overload, or converting an
+unnamed future function is forbidden:
+
+1. `import_parser_jsonb_string_array(jsonb)`
+2. `import_parser_jsonb_string_object(jsonb)`
+3. `import_parser_errors_are_safe(jsonb)`
+4. `seed_import_parser_guards_for_outlet()`
+5. `enforce_stock_import_parse_run_initial_state()`
+6. `protect_stock_import_parse_run_immutable_fields()`
+7. `lock_stock_import_staged_row_parent()`
+8. `transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)`
+9. `claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)`
+10. `finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)`
+11. `list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)`
+12. `reject_stock_import_staged_row_mutation()`
+13. `cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)`
+14. `resolve_import_parse_run_worker_scope_v1(uuid)`
+
+Cutover accepts exactly five ownership phases:
+
+1. the complete legacy phase, where every focused object, both registries, and
+   the closed V2-033 inventory are application-owned;
 2. the registry-adoption phase, where the database, `public`,
    `goose_db_version`, its sequence, `stock_snapshot`, `upload_object`, and
-   `upload_guard_policy` are already `zapna_core_owner`-owned while exactly
-   `api_namespace_registry` and `api_route_version` remain application-owned;
-3. the complete phase, where every named object is `zapna_core_owner`-owned.
+   `upload_guard_policy` are `zapna_core_owner`-owned while both registries and
+   the complete closed V2-033 inventory remain application-owned;
+3. the V2-033-adoption phase, where the focused foundation and both registries
+   are `zapna_core_owner`-owned while all three V2-033 relations and all
+   fourteen exact regprocedures remain application-owned;
+4. the registry-readoption phase, where the focused foundation and the complete
+   closed V2-033 inventory are `zapna_core_owner`-owned while exactly both
+   registries remain application-owned, and the exact dependency privilege
+   described below is present; and
+5. the complete phase, where every named object and exact regprocedure is
+   `zapna_core_owner`-owned and the exact dependency privilege is present.
 
-Every other mixed or unknown owner state fails before mutation. The adoption
-phase requires both registries to have zero non-owner ACLs. Cutover transfers
-only those two registries, grants runtime exactly `SELECT,INSERT` on
+Legacy, registry-adoption, V2-033-adoption, and registry-readoption are exact
+preflight states that converge transactionally to complete. Every other
+partial, mixed, missing, overloaded, or unknown owner state fails before
+mutation. The registry adoption/readoption phases require both registries to
+have zero non-owner ACLs before transfer. Cutover transfers only those two
+registries, grants runtime exactly `SELECT,INSERT` on
 `api_namespace_registry` and exactly `SELECT,INSERT,UPDATE` on
 `api_route_version`, and revokes all registry authority from `PUBLIC`, the
-application login, and the permanent migrator. Complete-phase preflight and
-postflight require those exact owners and ACLs, including zero grant options or
-unknown-role grants. Existing registry rows, constraints, triggers, functions,
-and route lifecycle history remain unchanged.
+application login, and the permanent migrator.
+
+The V2-033 adoption transfers only the three relations and fourteen exact
+regprocedures above. It preserves relation rows, forced-RLS settings, policies,
+triggers, function bodies, security mode, configuration (including the
+accepted pinned search path), and all ACLs. The legacy, registry-adoption, and
+V2-033-adoption phases require no `zapna_core_owner` privilege on
+`public.auth_actor_capability`. Transferring the closed V2-033 inventory
+atomically grants `zapna_core_owner` exactly non-grantable `SELECT` on that
+table because
+`list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)`
+is a security definer that reads it. No other transferred V2-033 function has
+an application-owned relation dependency. The dependency table remains owned
+by the exact application role with RLS enabled and forced. Preflight,
+postflight, and every migration snapshot attest the complete normalized policy
+inventory: exactly the permissive, `PUBLIC`
+`auth_actor_capability_tenant_isolation` policy for all commands with its
+accepted tenant/platform predicate as both `USING` and `WITH CHECK`, plus the
+permissive, `PUBLIC`, SELECT-only
+`auth_actor_capability_v2029_upload_lifecycle_select` policy with its accepted
+support-case lifecycle predicate and no `WITH CHECK`. The security fingerprint
+includes the dependency owner, RLS/FORCE-RLS flags, and both normalized policy
+definitions. An unexpected owner, disabled or unforced RLS, missing or excess
+policy, altered permissiveness/roles/command, or altered predicate fails before
+mutation and remains covered by postflight preservation. The owner remains
+`NOBYPASSRLS`, so the function's tenant, actor, request, and capability checks
+continue to constrain access. `PUBLIC`, runtime, the application login, the
+permanent migrator, raw executor, and maintenance receive no direct privilege
+on this dependency, and the owner receives no grant option or other privilege.
+Missing, excess, or grantable dependency authority fails preflight and
+postflight. Its exact runtime grant matrix is:
+
+- `stock_import_parse_run`: relation-level `SELECT,INSERT`, non-grantable;
+- `stock_import_staged_row`: no relation-level grant; column-level
+  non-grantable `SELECT` on `tenant_id`, `store_id`, `outlet_id`,
+  `parse_run_id`, `staged_row_id`, `source_sheet_name`, `source_row_number`,
+  `source_columns_json`, `normalized_values_json`, `parser_errors_json`,
+  `row_hash`, `row_state`, and `created_at`; column-level non-grantable
+  `INSERT` on the same identity/source/normalized/error/hash/state columns plus
+  `raw_values_json`, but not `created_at`;
+- `import_parser_guard_policy`: relation-level `SELECT,INSERT,UPDATE`,
+  non-grantable; and
+- no grant to `PUBLIC`, the application login, the permanent migrator, an
+  unknown role, or any unlisted relation/column/function privilege. The
+  owner-only dependency privilege above is not a runtime grant.
+
+All three relations remain forced-RLS. Complete-phase preflight and postflight
+require the exact owners, relation ACLs, per-column ACLs, RLS/policy/trigger
+fingerprints, and exact-regprocedure function inventory. Existing registry and
+V2-033 rows, constraints, triggers, function behavior, and lifecycle history
+remain unchanged. This is not blanket legacy ownership conversion and grants
+no authority over another existing or future object other than the single
+closed, non-grantable owner dependency privilege above.
 
 Fresh databases apply the accepted pre-cutover baseline through
 `202607190050` with the existing non-bypass application owner before runtime

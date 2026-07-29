@@ -81,6 +81,11 @@ functions, idempotency, or failure behavior.
 - Regenerate: `services/core/internal/db/queries_v2_033.go`
 - Modify: `services/core/internal/db/v2_033_import_parser_queries_test.go`
 - Create: `services/core/internal/db/v2_033_import_kind_integration_test.go`
+- Modify: `services/core/internal/databasemigrate/migrate_test.go` — extend the
+  bounded fixture rollback AST allowlist only for
+  `TestV2033ImportKindCompatibility` at exact head `202607280033`, so the test
+  can prove the expand-only `Down` rejects before mutation; this adds no
+  production rollback authority.
 - Modify: `scripts/repo/contracts/v2-033-db-contract.v2.json`
 - Modify: `tools/gate-runner/src/sql-contract/document.mjs`
 - Modify: `tools/gate-runner/src/sql-contract/contracts.mjs`
@@ -173,7 +178,7 @@ Run only through `scripts/worker.ps1 run -RemoteCommand`:
 ```powershell
 node --test --test-name-pattern="V2-033.*ordered migration|V2-033.*import kind|current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs
-node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
+node --experimental-strip-types --test --test-name-pattern "V2-033" scripts/repo/db-gate.test.mjs
 corepack pnpm db:migration:check --report json --spec V2-033
 Push-Location services/core; go test ./internal/db -run "TestV2033.*(ImportKind|Queries|Contract)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 $env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'

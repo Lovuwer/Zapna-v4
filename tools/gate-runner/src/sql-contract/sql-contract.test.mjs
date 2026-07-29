@@ -4,7 +4,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { tokenizePostgres } from "./lexer.mjs";
-import { parseSqlContractDocument } from "./document.mjs";
+import {
+  parseSqlContractDocument,
+  reparseSqlContractDocument,
+} from "./document.mjs";
 import {
   canonicalizeContractUnit,
   snapshotSqlContractManifest,
@@ -91,6 +94,176 @@ test("parseSqlContractDocument recognizes Goose and SQLC structure", () => {
   assert.equal(document.units.some((unit) => unit.text.includes("DROP INDEX")), false);
   assert.equal(document.units.at(-1).cardinality, "one");
   assert.ok(document.units.at(-1).tokens.some((token) => token.value === "@actor_id"));
+});
+
+test("V2-033 ordered migration sources retain independent Goose ownership", () => {
+  const replacementMigration = fixtureMigration.replace(
+    "RETURN p_value || '/*not a comment*/' || '--still a string';",
+    "RETURN lower(p_value);",
+  );
+  const document = parseSqlContractDocument({
+    migrationSources: [fixtureMigration, replacementMigration],
+    querySource: fixtureQueries,
+  });
+
+  assert.deepEqual(document.units.filter((unit) => unit.sourceKind === "migration").map((unit) => [
+    unit.id,
+    unit.migrationIndex,
+  ]), [
+    ["migration.function.public.sample_contract", 0],
+    ["migration.index.sample_contract_idx", 0],
+    ["migration.function.public.sample_contract.2", 1],
+    ["migration.index.sample_contract_idx.2", 1],
+  ]);
+  assert.equal(document.structure.goose.migrations.length, 2);
+  assert.deepEqual(
+    document.structure.goose.migrations.map((migration) => migration.statement_blocks.length),
+    [1, 1],
+  );
+
+  const manifest = snapshotSqlContractManifest(document, {
+    schema_version: 2,
+    contract_id: "fixture.ordered.v2",
+    sources: {
+      migrations: ["fixture.sql", "fixture-replacement.sql"],
+      query: "fixture-queries.sql",
+    },
+    stable_codes: Object.fromEntries(document.units.map((unit) => [
+      unit.id,
+      unit.migrationIndex === 1 ? "DRIFT-ORDERED-REPLACEMENT" : "DRIFT-FIXTURE",
+    ])),
+  });
+  assert.deepEqual(manifest.sources.migrations, ["fixture.sql", "fixture-replacement.sql"]);
+  assert.equal(verifySqlContractManifest(document, manifest).ok, true);
+
+  const replacement = document.units.find((unit) => unit.id === "migration.function.public.sample_contract.2");
+  const changed = mutateContractUnit(document, replacement.id, {
+    kind: "replace",
+    tokenIndex: 0,
+    expectedCode: "DRIFT-ORDERED-REPLACEMENT",
+  });
+  assert.equal(changed.migrationSources[0], fixtureMigration);
+  assert.notEqual(changed.migrationSources[1], replacementMigration);
+  const drift = verifySqlContractManifest(parseSqlContractDocument(changed), manifest);
+  assert.equal(drift.ok, false);
+  assert.ok(drift.failures.some((failure) => failure.code === "DRIFT-ORDERED-REPLACEMENT"));
+
+  const orderMutation = generateExecutableTokenMutations(document, manifest).find(
+    (entry) => entry.mutation.kind === "migration-source-reorder",
+  );
+  assert.ok(orderMutation);
+  const reordered = mutateContractUnit(document, orderMutation.unitId, orderMutation.mutation);
+  const reorderedDrift = verifySqlContractManifest(parseSqlContractDocument(reordered), manifest);
+  assert.equal(reorderedDrift.ok, false);
+  assert.ok(reorderedDrift.failures.some((failure) => failure.code === orderMutation.expectedCode));
+});
+
+test("V2-033 ordered migration duplicate attribution stays with its owning source", () => {
+  const grant = "\nGRANT EXECUTE ON FUNCTION public.sample_contract(text) TO fixture_runtime;";
+  const firstMigration = fixtureMigration.replace("-- +goose Down", `${grant}\n-- +goose Down`);
+  const secondMigration = firstMigration.replace(
+    "RETURN p_value || '/*not a comment*/' || '--still a string';",
+    "RETURN lower(p_value);",
+  );
+  const document = parseSqlContractDocument({
+    migrationSources: [firstMigration, secondMigration],
+    querySource: fixtureQueries,
+  });
+  const stableCodes = Object.fromEntries(document.units.map((unit) => [
+    unit.id,
+    unit.id.endsWith(".2") ? "DRIFT-SECOND-MIGRATION" : "DRIFT-FIRST-MIGRATION",
+  ]));
+  const manifest = snapshotSqlContractManifest(document, {
+    schema_version: 2,
+    contract_id: "fixture.ordered-duplicate-attribution.v2",
+    sources: {
+      migrations: ["fixture.sql", "fixture-replacement.sql"],
+      query: "fixture-queries.sql",
+    },
+    stable_codes: stableCodes,
+  });
+  const target = document.units.find(
+    (unit) => unit.id === "migration.grant.public.sample_contract.2",
+  );
+  const changed = mutateContractUnit(document, target.id, {
+    kind: "unit-duplicate",
+    expectedCode: stableCodes[target.id],
+  });
+  const drift = verifySqlContractManifest(parseSqlContractDocument(changed), manifest);
+
+  assert.equal(drift.ok, false);
+  assert.ok(drift.failures.some((failure) =>
+    failure.kind === "duplicate_unit"
+    && failure.unitId === target.id
+    && failure.code === "DRIFT-SECOND-MIGRATION"));
+});
+
+test("V2-033 incremental ordered migration reparsing matches full parsing", () => {
+  const replacementMigration = fixtureMigration.replace(
+    "RETURN p_value || '/*not a comment*/' || '--still a string';",
+    "RETURN lower(p_value);",
+  );
+  const document = parseSqlContractDocument({
+    migrationSources: [fixtureMigration, replacementMigration],
+    querySource: fixtureQueries,
+  });
+  const target = document.units.find(
+    (unit) => unit.id === "migration.function.public.sample_contract.2",
+  );
+  const changed = mutateContractUnit(document, target.id, {
+    kind: "replace",
+    tokenIndex: 0,
+    expectedCode: "DRIFT-ORDERED-REPLACEMENT",
+  });
+
+  assert.deepEqual(
+    reparseSqlContractDocument(document, changed),
+    parseSqlContractDocument(changed),
+  );
+
+  const firstTarget = document.units.find(
+    (unit) => unit.id === "migration.function.public.sample_contract",
+  );
+  const changedFirst = mutateContractUnit(document, firstTarget.id, {
+    kind: "replace",
+    tokenIndex: 0,
+    expectedCode: "DRIFT-FIXTURE",
+  });
+  assert.deepEqual(
+    reparseSqlContractDocument(document, changedFirst),
+    parseSqlContractDocument(changedFirst),
+  );
+});
+
+test("V2-033 import kind expand-only Down block is structurally owned", () => {
+  const migrationSource = `-- +goose Up
+ALTER TABLE public.sample_table ADD COLUMN import_kind text;
+-- +goose Down
+-- +goose StatementBegin
+DO $migration$
+BEGIN
+  RAISE EXCEPTION 'v2_033_import_kind_expand_only';
+END
+$migration$;
+-- +goose StatementEnd
+`;
+  const document = parseSqlContractDocument({ migrationSource, querySource: fixtureQueries });
+  assert.deepEqual(document.structure.goose.statement_blocks.map((block) => [
+    block.section,
+    block.unit_ids,
+  ]), [["down", []]]);
+  const manifest = snapshotSqlContractManifest(document, fixtureDefinition(document, "fixture.down.v2"));
+  assert.equal(verifySqlContractManifest(document, manifest).ok, true);
+  const boundaryMutation = generateExecutableTokenMutations(document, manifest).find(
+    (entry) =>
+      entry.mutation.kind === "goose-boundary-remove"
+      && entry.mutation.boundaryIndex === 0,
+  );
+  assert.ok(boundaryMutation);
+  const changed = mutateContractUnit(document, boundaryMutation.unitId, boundaryMutation.mutation);
+  const drift = verifySqlContractManifest(parseChangedSources(changed), manifest);
+  assert.equal(drift.ok, false);
+  assert.ok(drift.failures.some((failure) => failure.code === boundaryMutation.expectedCode));
 });
 
 test("canonicalization accepts only benign source transforms", () => {
@@ -386,16 +559,17 @@ test("valid optional Goose annotations parse but drift the ordered manifest inve
 });
 
 test("Goose boundary mutations cover add remove move duplicate all-pairs and table wrapping", async () => {
-  const [migrationSource, querySource, manifestText] = await Promise.all([
-    readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
-    readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
-    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
-  ]);
-  const document = parseSqlContractDocument({ migrationSource, querySource });
-  const manifest = JSON.parse(manifestText);
+  const { document, manifest } = await loadCurrentSqlContract();
   assert.deepEqual(
-    document.structure.goose.statement_blocks.map((block) => ({ unit_ids: block.unit_ids })),
-    manifest.structure.goose.statement_blocks,
+    document.structure.goose.migrations.map((migration) => ({
+      statement_blocks: migration.statement_blocks.map((block) => ({
+        section: block.section,
+        unit_ids: block.unit_ids,
+      })),
+    })),
+    manifest.structure.goose.migrations.map((migration) => ({
+      statement_blocks: migration.statement_blocks,
+    })),
   );
 
   const mutations = generateExecutableTokenMutations(document, manifest);
@@ -408,21 +582,25 @@ test("Goose boundary mutations cover add remove move duplicate all-pairs and tab
     "goose-boundary-remove-all",
     "goose-boundary-wrap-table-ddl",
   ]) assert.ok(kinds.has(kind), kind);
-  for (const [boundaryIndex] of manifest.structure.goose.statement_blocks.entries()) {
-    const blockMutations = mutations.filter((entry) => entry.mutation.boundaryIndex === boundaryIndex);
-    for (const side of ["begin", "end"]) {
-      for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
-        assert.ok(
-          blockMutations.some((entry) =>
-            entry.mutation.kind === kind && entry.mutation.boundarySide === side),
-          `Goose block ${boundaryIndex} ${side} ${kind}`,
-        );
+  for (const [migrationIndex, migration] of manifest.structure.goose.migrations.entries()) {
+    for (const [boundaryIndex] of migration.statement_blocks.entries()) {
+      const blockMutations = mutations.filter((entry) =>
+        entry.mutation.boundaryIndex === boundaryIndex
+        && document.units.find((unit) => unit.id === entry.unitId)?.migrationIndex === migrationIndex);
+      for (const side of ["begin", "end"]) {
+        for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
+          assert.ok(
+            blockMutations.some((entry) =>
+              entry.mutation.kind === kind && entry.mutation.boundarySide === side),
+            `Goose migration ${migrationIndex} block ${boundaryIndex} ${side} ${kind}`,
+          );
+        }
       }
+      assert.ok(
+        blockMutations.some((entry) => entry.mutation.kind === "goose-boundary-add"),
+        `Goose migration ${migrationIndex} block ${boundaryIndex} goose-boundary-add`,
+      );
     }
-    assert.ok(
-      blockMutations.some((entry) => entry.mutation.kind === "goose-boundary-add"),
-      `Goose block ${boundaryIndex} goose-boundary-add`,
-    );
   }
 });
 
@@ -516,13 +694,7 @@ test("canonicalization has exactly five benign case and layout families", () => 
 });
 
 test("every applicable V2-033 unit reparses five benign transform families", async (context) => {
-  const [migrationSource, querySource, manifestText] = await Promise.all([
-    readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
-    readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
-    readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
-  ]);
-  const document = parseSqlContractDocument({ migrationSource, querySource });
-  const manifest = JSON.parse(manifestText);
+  const { document, manifest } = await loadCurrentSqlContract();
   const familyCounts = Object.fromEntries([
     "benign-whitespace",
     "benign-comment",
@@ -733,12 +905,12 @@ test("structured exhaustive shard results fail closed on incomplete coverage", (
 
 test("locked current inventory rejects Goose block drift", async () => {
   const { inventory } = await loadCurrentSqlContract();
-  assert.equal(inventory.goose_statement_blocks, 11);
+  assert.equal(inventory.goose_statement_blocks, 22);
   assert.doesNotThrow(() => validateLockedCurrentInventory(inventory));
   assert.throws(
     () => validateLockedCurrentInventory({
       ...inventory,
-      goose_statement_blocks: 12,
+      goose_statement_blocks: 23,
     }),
     (error) => error.code === "SQL_CONTRACT_EXHAUSTIVE_INVENTORY",
   );
@@ -749,19 +921,19 @@ test("current V2-033 manifest inventory and exhaustive reparsing", { timeout: 24
   context.diagnostic(JSON.stringify(result));
 
   assert.deepEqual(result.inventory, {
-    manifest_units: 89,
-    executable_tokens: 6939,
-    goose_statement_blocks: 11,
-    goose_annotations: 24,
-    source_changing_mutations: 28254,
+    manifest_units: 135,
+    executable_tokens: 12712,
+    goose_statement_blocks: 22,
+    goose_annotations: 50,
+    source_changing_mutations: 51664,
   });
   assert.equal(result.manifest_inventory.goose_statement_blocks, result.inventory.goose_statement_blocks);
-  assert.deepEqual(result.shard_totals, [7064, 7064, 7063, 7063]);
-  assert.equal(result.real_parse_attempts, 28254);
-  assert.equal(result.owning_code_failures, 28254);
+  assert.deepEqual(result.shard_totals, [12916, 12916, 12916, 12916]);
+  assert.equal(result.real_parse_attempts, 51664);
+  assert.equal(result.owning_code_failures, 51664);
   assert.equal(result.synthetic_document_attempts, 0);
-  assert.equal(Object.values(result.mutation_family_totals).reduce((sum, count) => sum + count, 0), 28254);
-  assert.equal(Object.values(result.stable_code_totals).reduce((sum, count) => sum + count, 0), 28254);
+  assert.equal(Object.values(result.mutation_family_totals).reduce((sum, count) => sum + count, 0), 51664);
+  assert.equal(Object.values(result.stable_code_totals).reduce((sum, count) => sum + count, 0), 51664);
   assert.ok(result.elapsed_ms < 240_000);
   assert.deepEqual(result.cleanup, {
     workers_started: 4,

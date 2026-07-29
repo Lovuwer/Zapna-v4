@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -281,6 +282,16 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 		{"reference acl", func(s *migrationSnapshot) {
 			s.ReferenceACL["listing"] = append(s.ReferenceACL["listing"], aclState{Grantee: ownerRole, Privilege: "UPDATE"})
 		}},
+		{"missing V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL = nil }},
+		{"excess V2-033 dependency acl", func(s *migrationSnapshot) {
+			s.V2033DependencyACL = append(s.V2033DependencyACL, aclState{Grantee: ownerRole, Privilege: "UPDATE"})
+		}},
+		{"grantable V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL[0].Grantable = true }},
+		{"V2-033 dependency owner", func(s *migrationSnapshot) { s.V2033DependencySecurity.Owner = "hostile" }},
+		{"V2-033 dependency RLS disabled", func(s *migrationSnapshot) { s.V2033DependencySecurity.RLSEnabled = false }},
+		{"V2-033 dependency FORCE RLS disabled", func(s *migrationSnapshot) { s.V2033DependencySecurity.RLSForced = false }},
+		{"V2-033 dependency policy missing", func(s *migrationSnapshot) { s.V2033DependencySecurity.PolicyCount = 1 }},
+		{"V2-033 dependency policy altered", func(s *migrationSnapshot) { s.V2033DependencySecurity.PolicySHA256 = strings.Repeat("f", 64) }},
 		{"source acl", func(s *migrationSnapshot) {
 			s.StockACL = append(s.StockACL, aclState{Grantee: runtimeRole, Privilege: "DELETE"})
 		}},
@@ -416,29 +427,46 @@ func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t
 }
 
 func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
-	legacy := map[string]string{
+	if !(cutoverOwnershipLegacy < cutoverOwnershipRegistryAdoption &&
+		cutoverOwnershipRegistryAdoption < cutoverOwnershipV2033Adoption &&
+		cutoverOwnershipV2033Adoption < cutoverOwnershipRegistryReadoption &&
+		cutoverOwnershipRegistryReadoption < cutoverOwnershipComplete) {
+		t.Fatal("cutover ownership phases are not ordered legacy -> registry adoption -> V2-033 adoption -> registry readoption -> complete")
+	}
+	legacy := withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
 		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
 		"table:api_namespace_registry": "application", "table:api_route_version": "application",
-	}
+	}, "application")
 	if phase, err := validateCutoverOwners(legacy, "application"); err != nil || phase != cutoverOwnershipLegacy {
 		t.Fatalf("legacy owner set rejected: %v", err)
 	}
-	cutover := map[string]string{
+	cutover := withV2033CutoverOwner(map[string]string{
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
 		"table:api_namespace_registry": ownerRole, "table:api_route_version": ownerRole,
-	}
+	}, ownerRole)
 	if phase, err := validateCutoverOwners(cutover, "application"); err != nil || phase != cutoverOwnershipComplete {
 		t.Fatalf("idempotent owner set rejected: %v", err)
 	}
 	registryAdoption := mapsClone(cutover)
 	registryAdoption["table:api_namespace_registry"] = "application"
 	registryAdoption["table:api_route_version"] = "application"
+	registryAdoption = withV2033CutoverOwner(registryAdoption, "application")
 	if phase, err := validateCutoverOwners(registryAdoption, "application"); err != nil || phase != cutoverOwnershipRegistryAdoption {
 		t.Fatalf("exact registry-adoption owner set rejected: %v", err)
+	}
+	registryReadoption := mapsClone(cutover)
+	registryReadoption["table:api_namespace_registry"] = "application"
+	registryReadoption["table:api_route_version"] = "application"
+	if phase, err := validateCutoverOwners(registryReadoption, "application"); err != nil || phase != cutoverOwnershipRegistryReadoption {
+		t.Fatalf("exact registry-readoption owner set rejected: %v", err)
+	}
+	v2033Adoption := withV2033CutoverOwner(mapsClone(cutover), "application")
+	if phase, err := validateCutoverOwners(v2033Adoption, "application"); err != nil || phase != cutoverOwnershipV2033Adoption {
+		t.Fatalf("exact V2-033-adoption owner set rejected: %v", err)
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
@@ -450,11 +478,390 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	if _, err := validateCutoverOwners(partialRegistryAdoption, "application"); err == nil {
 		t.Fatal("partial registry-adoption owner state was accepted")
 	}
+	partialV2033Adoption := mapsClone(v2033Adoption)
+	partialV2033Adoption["table:stock_import_parse_run"] = ownerRole
+	if _, err := validateCutoverOwners(partialV2033Adoption, "application"); err == nil {
+		t.Fatal("partial V2-033-adoption owner state was accepted")
+	}
 	unknown := mapsClone(legacy)
 	unknown["database"] = "hostile"
 	if _, err := validateCutoverOwners(unknown, "application"); err == nil {
 		t.Fatal("unknown owner was accepted")
 	}
+}
+
+func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
+	if len(v2033CutoverFunctionSignatures) != 14 {
+		t.Fatalf("V2-033 cutover function count = %d, want 14", len(v2033CutoverFunctionSignatures))
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		if count := strings.Count(migrationSnapshotQuery, "'public."+signature+"'"); count != 1 {
+			t.Fatalf("snapshot query exact regprocedure %s count = %d, want 1", signature, count)
+		}
+	}
+	if strings.Contains(migrationSnapshotQuery, "'public.import_parser_errors_are_safe(text)'") {
+		t.Fatal("snapshot query accepted a future V2-033 overload")
+	}
+	for _, signature := range []string{
+		"import_parser_jsonb_string_array(jsonb)",
+		"import_parser_jsonb_string_object(jsonb)",
+		"import_parser_errors_are_safe(jsonb)",
+		"seed_import_parser_guards_for_outlet()",
+		"enforce_stock_import_parse_run_initial_state()",
+		"protect_stock_import_parse_run_immutable_fields()",
+		"lock_stock_import_staged_row_parent()",
+		"transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+		"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+		"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+		"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+		"reject_stock_import_staged_row_mutation()",
+		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+		"resolve_import_parse_run_worker_scope_v1(uuid)",
+	} {
+		if !slices.Contains(v2033CutoverFunctionSignatures, signature) {
+			t.Fatalf("V2-033 cutover function inventory omits %s", signature)
+		}
+	}
+
+	legacy := []functionInventoryState{{
+		Identity:     "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:        "application",
+		V2033Cutover: true,
+		Kind:         "f",
+		ACL:          "{zapna_core_runtime=X/application}",
+	}}
+	adopted := []functionInventoryState{{
+		Identity:     "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:        ownerRole,
+		V2033Cutover: true,
+		Kind:         "f",
+		ACL:          "{zapna_core_runtime=X/zapna_core_owner}",
+	}}
+	if before, after := hashFunctionInventory(legacy, "application"), hashFunctionInventory(adopted, "application"); before != after {
+		t.Fatalf("V2-033 owner-only transition changed normalized function inventory: %s != %s", before, after)
+	}
+	futureOverloadLegacy := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
+		Owner:    "application",
+		Kind:     "f",
+		ACL:      "{zapna_core_runtime=X/application}",
+	}}
+	futureOverloadAdopted := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
+		Owner:    ownerRole,
+		Kind:     "f",
+		ACL:      "{zapna_core_runtime=X/zapna_core_owner}",
+	}}
+	if before, after := hashFunctionInventory(futureOverloadLegacy, "application"), hashFunctionInventory(futureOverloadAdopted, "application"); before == after {
+		t.Fatal("future overload was normalized as an accepted V2-033 regprocedure")
+	}
+	ownerOverload := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
+		Owner:    ownerRole,
+		Kind:     "f",
+		ACL:      "{zapna_core_owner=X/zapna_core_owner}",
+	}}
+	if baseline, hostile := hashFunctionInventory(nil, "application"), hashFunctionInventory(ownerOverload, "application"); baseline == hostile {
+		t.Fatal("owner-owned overload of a closed V2-033 function name was skipped from the inventory")
+	}
+	snapshot := validMigrationSnapshot()
+	snapshot.Functions = append(snapshot.Functions, functionInventoryState{
+		Namespace: "public",
+		Identity:  "public.import_parser_errors_are_safe(value text)",
+		Owner:     ownerRole,
+		Kind:      "f",
+		ACL:       "{zapna_core_owner=X/zapna_core_owner}",
+	})
+	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err == nil {
+		t.Fatal("migration validation accepted an owner-owned overload of a closed V2-033 function name")
+	}
+
+	for _, testCase := range []struct {
+		name     string
+		function functionInventoryState
+		want     bool
+	}{
+		{
+			name: "existing owner function",
+			function: functionInventoryState{
+				Identity:              "public.existing_function()",
+				ConfigurationSettings: []string{"search_path=pg_catalog, public"},
+			},
+			want: true,
+		},
+		{
+			name: "V2-033 preserved pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.claim_import_parse_run_for_parsing_v1(p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid)",
+				V2033Cutover:          true,
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: true,
+		},
+		{
+			name: "unrelated pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.unrelated_function()",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: false,
+		},
+		{
+			name: "future overload pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.import_parser_errors_are_safe(value text)",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: false,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := hasAcceptedSecurityDefinerSearchPath(testCase.function); got != testCase.want {
+				t.Fatalf("hasAcceptedSecurityDefinerSearchPath() = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestV2033PostCutoverOwnerFunctionsAreAnExactClosedSet(t *testing.T) {
+	if len(v2033CutoverFunctionSignatures) != 14 {
+		t.Fatalf("V2-033 original cutover inventory size = %d, want 14", len(v2033CutoverFunctionSignatures))
+	}
+	if len(v2033PostCutoverOwnerFunctionSignatures) != 5 {
+		t.Fatalf(
+			"V2-033 post-cutover owner-function inventory size = %d, want 5",
+			len(v2033PostCutoverOwnerFunctionSignatures),
+		)
+	}
+
+	for _, signature := range v2033PostCutoverOwnerFunctionSignatures {
+		t.Run(signature, func(t *testing.T) {
+			function := functionInventoryState{
+				Namespace:             "public",
+				Identity:              "public." + signature,
+				Owner:                 ownerRole,
+				V2033PostCutoverOwner: true,
+				SecurityDefiner:       true,
+				Kind:                  "f",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+				ACL:                   "{zapna_core_owner=X/zapna_core_owner}",
+			}
+			if signature != "enforce_stock_import_parse_run_import_kind_lineage()" {
+				function.NonOwnerACL = []functionACLState{{
+					Grantee: runtimeRole, Privilege: "EXECUTE",
+				}}
+			}
+			if err := validateV2033PostCutoverOwnerFunction(function); err != nil {
+				t.Fatalf("exact post-cutover function rejected: %v", err)
+			}
+			if !hasAcceptedSecurityDefinerSearchPath(function) {
+				t.Fatal("exact post-cutover function rejected its fixed pg_temp search path")
+			}
+		})
+	}
+
+	base := functionInventoryState{
+		Namespace:             "public",
+		Identity:              "public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)",
+		Owner:                 ownerRole,
+		V2033PostCutoverOwner: true,
+		SecurityDefiner:       true,
+		Kind:                  "f",
+		ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+		ACL:                   "{zapna_core_owner=X/zapna_core_owner,zapna_core_runtime=X/zapna_core_owner}",
+		NonOwnerACL: []functionACLState{{
+			Grantee: runtimeRole, Privilege: "EXECUTE",
+		}},
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*functionInventoryState)
+	}{
+		{"hostile overload", func(function *functionInventoryState) {
+			function.Identity = "public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid,text)"
+			function.V2033PostCutoverOwner = false
+		}},
+		{"unknown sixth identity", func(function *functionInventoryState) {
+			function.Identity = "public.resolve_import_parse_run_worker_scope_v3(uuid)"
+			function.V2033PostCutoverOwner = false
+		}},
+		{"unsafe search path", func(function *functionInventoryState) {
+			function.ConfigurationSettings = []string{"search_path=pg_catalog, pg_temp, public"}
+		}},
+		{"wrong owner", func(function *functionInventoryState) {
+			function.Owner = "zapna_it_app"
+		}},
+		{"invoker function", func(function *functionInventoryState) {
+			function.SecurityDefiner = false
+		}},
+		{"raw executor ACL", func(function *functionInventoryState) {
+			function.NonOwnerACL = []functionACLState{{
+				Grantee: rawRole, Privilege: "EXECUTE",
+			}}
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			function := base
+			function.ConfigurationSettings = slices.Clone(base.ConfigurationSettings)
+			function.NonOwnerACL = slices.Clone(base.NonOwnerACL)
+			testCase.mutate(&function)
+			if err := validateV2033PostCutoverOwnerFunction(function); err == nil {
+				t.Fatal("unsafe post-cutover owner function was accepted")
+			}
+		})
+	}
+}
+
+func TestV2033PostCutoverFunctionInventoryPreservesTheOriginalHashPhase(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		hash  string
+		count int
+		want  bool
+	}{
+		{"original inventory", acceptedFunctionInventorySHA256, 0, true},
+		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 5, true},
+		{"post-cutover hash without identities", acceptedV2033PostCutoverFunctionInventorySHA256, 0, false},
+		{"original hash after post-cutover", acceptedFunctionInventorySHA256, 5, false},
+		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 4, false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := validateV2033FunctionInventorySHA256(testCase.hash, testCase.count)
+			if (err == nil) != testCase.want {
+				t.Fatalf("inventory validation error = %v, want accepted %t", err, testCase.want)
+			}
+		})
+	}
+}
+
+func TestValidateCatalogSnapshotClosesV2033PostCutoverFunctionFamilies(t *testing.T) {
+	safeGeneric := functionInventoryState{
+		Namespace:             "public",
+		Owner:                 ownerRole,
+		SecurityDefiner:       true,
+		Kind:                  "f",
+		ConfigurationSettings: []string{"search_path=pg_catalog, public"},
+		ACL:                   "{zapna_core_owner=X/zapna_core_owner,zapna_core_runtime=X/zapna_core_owner}",
+		NonOwnerACL: []functionACLState{{
+			Grantee: runtimeRole, Privilege: "EXECUTE",
+		}},
+	}
+	for _, testCase := range []struct {
+		name     string
+		identity string
+		want     bool
+	}{
+		{
+			"unknown versioned sibling",
+			"public.resolve_import_parse_run_worker_scope_v3(p_parse_run_id uuid)",
+			false,
+		},
+		{
+			"same-name lineage overload",
+			"public.enforce_stock_import_parse_run_import_kind_lineage(hostile text)",
+			false,
+		},
+		{
+			"unrelated additive function",
+			"public.v2_004_unrelated_additive(value text)",
+			true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			snapshot := validMigrationSnapshot()
+			function := safeGeneric
+			function.Identity = testCase.identity
+			function.ConfigurationSettings = slices.Clone(safeGeneric.ConfigurationSettings)
+			function.NonOwnerACL = slices.Clone(safeGeneric.NonOwnerACL)
+			snapshot.Functions = append(snapshot.Functions, function)
+			err := validateCatalogSnapshot(snapshot)
+			if (err == nil) != testCase.want {
+				t.Fatalf("catalog validation error = %v, want accepted %t", err, testCase.want)
+			}
+		})
+	}
+}
+
+func TestV2033StagedRowColumnACLRequiresExactMatrix(t *testing.T) {
+	want := expectedV2033StagedRowColumnACL()
+	if len(want) != 26 {
+		t.Fatalf("V2-033 staged-row column ACL count = %d, want 26", len(want))
+	}
+	if !sameColumnACL(want, want) {
+		t.Fatal("exact V2-033 staged-row column ACL matrix was rejected")
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func([]columnACLState) []columnACLState
+	}{
+		{
+			name: "missing SELECT",
+			mutate: func(values []columnACLState) []columnACLState {
+				return slices.DeleteFunc(values, func(value columnACLState) bool {
+					return value.Column == "tenant_id" && value.Privilege == "SELECT"
+				})
+			},
+		},
+		{
+			name: "missing INSERT",
+			mutate: func(values []columnACLState) []columnACLState {
+				return slices.DeleteFunc(values, func(value columnACLState) bool {
+					return value.Column == "raw_values_json" && value.Privilege == "INSERT"
+				})
+			},
+		},
+		{
+			name: "grant option",
+			mutate: func(values []columnACLState) []columnACLState {
+				values[0].Grantable = true
+				return values
+			},
+		},
+		{
+			name: "extra privilege",
+			mutate: func(values []columnACLState) []columnACLState {
+				return append(values, columnACLState{
+					Column: "raw_values_json", Grantee: runtimeRole, Privilege: "SELECT",
+				})
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := testCase.mutate(slices.Clone(want))
+			if sameColumnACL(got, want) {
+				t.Fatal("inexact V2-033 staged-row column ACL matrix was accepted")
+			}
+		})
+	}
+}
+
+func withV2033CutoverOwner(owners map[string]string, owner string) map[string]string {
+	for _, relation := range []string{
+		"stock_import_parse_run",
+		"stock_import_staged_row",
+		"import_parser_guard_policy",
+	} {
+		owners["table:"+relation] = owner
+	}
+	for _, signature := range []string{
+		"import_parser_jsonb_string_array(jsonb)",
+		"import_parser_jsonb_string_object(jsonb)",
+		"import_parser_errors_are_safe(jsonb)",
+		"seed_import_parser_guards_for_outlet()",
+		"enforce_stock_import_parse_run_initial_state()",
+		"protect_stock_import_parse_run_immutable_fields()",
+		"lock_stock_import_staged_row_parent()",
+		"transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+		"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+		"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+		"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+		"reject_stock_import_staged_row_mutation()",
+		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+		"resolve_import_parse_run_worker_scope_v1(uuid)",
+	} {
+		owners["function:"+signature] = owner
+	}
+	return owners
 }
 
 func mapsClone(source map[string]string) map[string]string {
@@ -815,6 +1222,8 @@ func validMigrationSnapshot() migrationSnapshot {
 		ReferenceACL: map[string][]aclState{
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},
+		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
+		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
 		Schemas:                 validSchemaAuthority(),
 		DefaultACL:              defaults,

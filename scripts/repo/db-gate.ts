@@ -559,7 +559,11 @@ const v2024CatalogTables = [
   "catalog_publish_ledger",
   "catalog_publish_approval_evidence",
 ];
-const v2033ImportParserMigrationPath = `${migrationDir}/202607110033_v2_033_import_parser.sql`;
+const v2033ImportParserMigrationPaths = [
+  `${migrationDir}/202607110033_v2_033_import_parser.sql`,
+  `${migrationDir}/202607160033_v2_033_parse_worker.sql`,
+  `${migrationDir}/202607280033_v2_033_import_kind.sql`,
+];
 const v2033ImportParserQueryPath =
   "services/core/internal/db/queries/v2_033_import_parser.sql";
 const v2033ImportParserContractPath =
@@ -786,9 +790,8 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     root,
     v2033ImportParserQueryPath,
   );
-  const v2033ImportParserMigration = await readTextIfExists(
-    root,
-    v2033ImportParserMigrationPath,
+  const v2033ImportParserMigrations = await Promise.all(
+    v2033ImportParserMigrationPaths.map((path) => readTextIfExists(root, path)),
   );
   const v2033ImportParserContract = await readTextIfExists(
     root,
@@ -2451,7 +2454,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   );
   checks.push(...v2024CatalogChecks(sql));
   checks.push(...v2033SqlContractChecks(
-    v2033ImportParserMigration,
+    v2033ImportParserMigrations,
     v2033ImportParserQueries,
     v2033ImportParserContract,
   ));
@@ -6309,15 +6312,20 @@ const v2033ContractCodes = [
   "DRIFT-DB-V2-033-PAGINATION",
   "DRIFT-DB-V2-033-DOWNSTREAM",
   "DRIFT-DB-V2-033-RAW-PROJECTION",
+  "DRIFT-DB-V2-033-MIGRATION-INVENTORY",
+  "DRIFT-DB-V2-033-IMPORT-KIND",
+  "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+  "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+  "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
 ];
 
-function v2033SqlContractChecks(migrationSource, querySource, manifestSource) {
+function v2033SqlContractChecks(migrationSources, querySource, manifestSource) {
   let verification;
   try {
     const manifest = JSON.parse(manifestSource);
     let document;
     try {
-      document = parseSqlContractDocument({ migrationSource, querySource });
+      document = parseSqlContractDocument({ migrationSources, querySource });
     } catch (error) {
       document = error;
     }
@@ -6344,7 +6352,7 @@ function v2033SqlContractChecks(migrationSource, querySource, manifestSource) {
         ? `Restore the exact V2-033 SQL contract or intentionally snapshot and review a new manifest: ${detail}`
         : "Restore the exact V2-033 SQL contract or intentionally snapshot and review a new manifest.",
       [
-        v2033ImportParserMigrationPath,
+        ...v2033ImportParserMigrationPaths,
         v2033ImportParserQueryPath,
         v2033ImportParserContractPath,
       ],
@@ -7702,8 +7710,47 @@ function check(condition, code, passMessage, failAction, paths) {
   };
 }
 
+export function selectDatabaseMigrationChecks(checks, requestedSpec) {
+  if (requestedSpec === undefined) {
+    return checks;
+  }
+  const spec = requestedSpec.toUpperCase();
+  if (!/^V2-\d{3}$/.test(spec)) {
+    throw new TypeError(`invalid database migration spec ${requestedSpec}`);
+  }
+  const marker = `-${spec}-`;
+  const selected = checks.filter((entry) => entry.code.includes(marker));
+  if (selected.length === 0) {
+    throw new TypeError(`database migration spec ${spec} has no checks`);
+  }
+  return selected;
+}
+
+export function requestedDatabaseMigrationSpec(args) {
+  const indexes = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--spec") {
+      indexes.push(index);
+    }
+  }
+  if (indexes.length === 0) {
+    return undefined;
+  }
+  if (indexes.length !== 1) {
+    throw new TypeError("--spec must be provided at most once");
+  }
+  const value = args[indexes[0] + 1];
+  if (typeof value !== "string" || value.trim() === "" || value.startsWith("-")) {
+    throw new TypeError("--spec requires one exact profile value");
+  }
+  return value;
+}
+
 async function main() {
-  const checks = await collectDatabaseMigrationChecks(process.cwd());
+  const checks = selectDatabaseMigrationChecks(
+    await collectDatabaseMigrationChecks(process.cwd()),
+    requestedDatabaseMigrationSpec(process.argv.slice(2)),
+  );
   const output = formatGateOutput("db:migration:check", checks, {
     owner: "Data",
   });

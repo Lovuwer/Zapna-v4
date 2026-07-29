@@ -12,7 +12,7 @@
 
 ## Required Review Surface
 
-- `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`; `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` with exactly the three accepted `project_owner` hash entries and its coordinator-authorized sole-owner deviation; the unchanged base spec at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6`; Plans 00/01/06/07/08/09; and the foundation/model guides. The old `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE` and `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70` acceptances remain historical and valid for those bytes. Do not restore or demand separate Commerce Platform, Security, or SRE acceptances. A missing/malformed entry, duplicate decision, conditional decision, current hash mismatch, or acceptance-path mismatch blocks review.
+- `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `A66FB21D1EF3D857E9443016DF9895F11F98C36AF2683A3EC7EFD264EC0314AA`; `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` with exactly six accepted `project_owner` hash entries and its coordinator-authorized sole-owner deviation; the unchanged base spec at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6`; Plans 00/01/06/07/08/09; and the foundation/model guides. The five prior acceptances for `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`, `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`, `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`, `863AC1115CE1E1E2B376CE85CE58DDE219AFD4200267E74BB50F334302C64B96`, and `591083F8FF344A9133B18D6C2E04177A7ACA4FB7641E48211A5FFB3D181EC325` remain historical and valid only for those bytes. Do not restore or demand separate Commerce Platform, Security, or SRE acceptances. A missing/malformed entry, duplicate decision, conditional decision, current hash mismatch, acceptance-path mismatch, or acceptance count other than six blocks review.
 - `docs/release/production-readiness/v2-004/evidence/migration-authority/supersession/56768a6d9f083856ebf7c8268f8af26c46a4cd1b.json`, with the eight fixed historical implementation/review artifacts byte-identical to their recorded hashes and treated only as invalidated history.
 - Exact owner decisions: V2-029 Plan 11 commit `839ed91f099ffa81237d63fbb729a995b6b0d2cc`; V2-071 Plans 03–04 source `1c5df2f2e2c15e985be4b636f7f5d5365fe67fb0` and decision `9bc9d99733186b78646ba84d9faad1e5d49f2523`; V2-012 Plan 01 repair/ownership `5027a1722e384c5857fabd835956e14a250b617d`; and V2-004 Plan 11 authority repair `f1210f72187086696440653ac548f049973fbd6b`.
 - `databasemigrate`, `core-migrate`, `core-db-authority`, Testcontainers runner, role/init/compose/runbook files, and complete reviewed-base-to-head diff.
@@ -23,6 +23,31 @@
 - Plan 15 first creates immutable `NEW_SOURCE_CANDIDATE`, then runs all final verification from its clean detached worker checkout and creates `NEW_IMPLEMENTATION_EVIDENCE` containing only `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/implementation/{authority.json,migration.json,integration.json,verification-commands.json}`. Reject any non-evidence path changed by that commit or any artifact whose embedded candidate differs from `NEW_SOURCE_CANDIDATE`.
 - The independent Plan 09 reviewers create and commit only `docs/release/production-readiness/v2-004/evidence/migration-authority/candidates/<NEW_SOURCE_CANDIDATE>/review/{review.md,finding-resolution.json,verification-commands.json,integration.json}`. Review `verification-commands.json` binds both `NEW_SOURCE_CANDIDATE` and `NEW_IMPLEMENTATION_EVIDENCE`, hashes all four implementation artifacts and the other three review artifacts, and excludes its own self-hash. Exact-schema validation rejects unknown fields. All artifacts exclude credentials, URLs, database/tenant identifiers, row/SQL/provider payloads, salts, and per-tenant counts.
 - Reviewers reuse the fresh final ledger and do not rerun `--suite foundation` for confidence. Review `integration.json` is a byte-identical copy of implementation `integration.json`, retaining its candidate-only schema; it is not edited to add a second binding. A suspected material finding may be reproduced only with the smallest focused worker command. A valid source P0–P2 invalidates the candidate, implementation evidence, and review artifacts; batch repairs, repeat pre-candidate review, create a replacement candidate, and generate its evidence once.
+
+- The implementation ledger contains exactly Plan 08's nine required scopes:
+  (1) the ten-test `internal/databasemigrate` PostgreSQL authority/default-ACL
+  selector; (2) the two Goose-entrypoint/bounded-fixture contract tests;
+  (3) the six V2-012 store-payment tests; (4) the V2-029 upload preflight
+  test; (5) the three V2-071 fulfilment tests; (6) the migration-authority
+  runner unit test; (7) `repo:spec`; (8) `repo:docs`; and (9) exactly one
+  foundation runner invocation writing the candidate-addressed
+  `integration.json`. Every scope must record its literal command, opaque cwd,
+  duration, exit, and pass/fail/skip summary. Package, lockfile, input, reused
+  ledger, and artifact hashes must be exact. A focused synthetic ledger may be
+  reused only when every bound input plus package and lockfile hash is
+  byte-identical; otherwise the exact focused synthetic test runs once and is
+  recorded separately. A stale five-scope ledger, duplicate foundation run,
+  placeholder path, worker identity, or unbound reused ledger blocks review.
+- Review the replacement candidate produced after this Plan 09 synchronization,
+  not superseded candidate `48d8255f91ce924d8a7641b9b27a5552eda9b1ed`
+  or its evidence commit `8389c16969fc64b0e63e3a7c9d889aad7256ef34`, and not
+  infrastructure-interrupted candidate
+  `410cfb83f9c99c8c37c5ea07231c02199bcaa069`, whose sole foundation
+  invocation was terminated with its worker before producing a status or
+  artifact.
+  The replacement source commit must precede one evidence-only commit containing
+  exactly the four candidate-addressed implementation artifacts; no source,
+  plan, test, or config byte may change between those commits.
 
 ## Review Tasks
 
@@ -57,8 +82,8 @@ Allowed slice verdicts are `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`; product
 ## Acceptance
 
 No valid P0-P2 remains; the reviewed implementation matches the current
-hash-specific sole-project-owner acceptance and supersession record; all five
-affected scopes, runner contract, spec/docs gates, candidate/hash/schema
+hash-specific sole-project-owner acceptance and supersession record; all nine
+required affected scopes, runner contract, spec/docs gates, candidate/hash/schema
 validators, and the one final foundation run exit `0`; existing/fresh cutover,
 complete schema/relation/default-ACL inventory, exact
 `pg_catalog, public, pg_temp`, identities/memberships/ACLs, security-definer

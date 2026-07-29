@@ -1,0 +1,115 @@
+{
+  "schema_version": "v2-004.migration-authority-v2-033-repair.v1",
+  "candidate_sha": "8d6460a88b644fd1fa24fa44282d24057a0264c0",
+  "base_candidate_sha": "54485890cb21555b5b64280b4662cfd2ce6cb194",
+  "generated_at": "2026-07-29T02:50:48Z",
+  "result": "passed",
+  "accepted_amendment": {
+    "path": "docs/specs/V2-004-dedicated-migration-authority-amendment.md",
+    "sha256": "863ac1115ce1e1e2b376ce85ce58dde219afd4200267e74bb50f334302c64b96",
+    "decision": "ACCEPT",
+    "owner_role": "project_owner"
+  },
+  "accepted_ownership_phases": [
+    "legacy",
+    "registry_adoption",
+    "registry_readoption",
+    "v2_033_adoption",
+    "complete"
+  ],
+  "v2_033_relations": [
+    {
+      "identity": "public.stock_import_parse_run",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_relation_acl": [
+        "SELECT",
+        "INSERT"
+      ],
+      "runtime_column_acl": []
+    },
+    {
+      "identity": "public.stock_import_staged_row",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_relation_acl": [],
+      "runtime_select_columns": [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "parse_run_id",
+        "staged_row_id",
+        "source_sheet_name",
+        "source_row_number",
+        "source_columns_json",
+        "normalized_values_json",
+        "parser_errors_json",
+        "row_hash",
+        "row_state",
+        "created_at"
+      ],
+      "runtime_insert_columns": [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "parse_run_id",
+        "staged_row_id",
+        "source_sheet_name",
+        "source_row_number",
+        "source_columns_json",
+        "raw_values_json",
+        "normalized_values_json",
+        "parser_errors_json",
+        "row_hash",
+        "row_state"
+      ],
+      "grantable": false
+    },
+    {
+      "identity": "public.import_parser_guard_policy",
+      "rls_enabled": true,
+      "rls_forced": true,
+      "runtime_relation_acl": [
+        "SELECT",
+        "INSERT",
+        "UPDATE"
+      ],
+      "runtime_column_acl": []
+    }
+  ],
+  "v2_033_regprocedures": [
+    "public.import_parser_jsonb_string_array(jsonb)",
+    "public.import_parser_jsonb_string_object(jsonb)",
+    "public.import_parser_errors_are_safe(jsonb)",
+    "public.seed_import_parser_guards_for_outlet()",
+    "public.enforce_stock_import_parse_run_initial_state()",
+    "public.protect_stock_import_parse_run_immutable_fields()",
+    "public.lock_stock_import_staged_row_parent()",
+    "public.transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+    "public.claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+    "public.finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+    "public.list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+    "public.reject_stock_import_staged_row_mutation()",
+    "public.cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+    "public.resolve_import_parse_run_worker_scope_v1(uuid)"
+  ],
+  "identity_contract": {
+    "matching": "exact PostgreSQL regprocedure OID membership",
+    "prefix_matching": false,
+    "future_overload_rejected": "public.import_parser_errors_are_safe(text)"
+  },
+  "preservation_contract": {
+    "rollback_fingerprint_includes": [
+      "relation owners",
+      "relation ACLs",
+      "column ACLs",
+      "RLS enabled and forced flags",
+      "policies",
+      "triggers",
+      "function owners, bodies, security mode, configuration, and ACLs"
+    ],
+    "rollback_retry_test": "TestAuthorityCutoverRollsBackEveryMutationClassAndRetries/v2_033_ownership",
+    "missing_select_test": "TestAuthorityCutoverRejectsHostilePreflightWithoutMutation/v2_033_missing_select_column_acl",
+    "missing_insert_test": "TestAuthorityCutoverRejectsHostilePreflightWithoutMutation/v2_033_missing_insert_column_acl"
+  }
+}

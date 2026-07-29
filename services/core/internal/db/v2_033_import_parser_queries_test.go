@@ -28,6 +28,34 @@ func TestV2033GeneratedProjectionTypesSeparateRawEvidence(t *testing.T) {
 	}
 }
 
+func TestV2033GeneratedImportKindV2ProjectionsAreAdditive(t *testing.T) {
+	for name, value := range map[string]any{
+		"CreateImportParseRunV2Row":             CreateImportParseRunV2Row{},
+		"GetImportParseRunV2Row":                GetImportParseRunV2Row{},
+		"ResolveImportParseRunWorkerScopeV2Row": ResolveImportParseRunWorkerScopeV2Row{},
+		"TransitionImportParseRunV2Row":         TransitionImportParseRunV2Row{},
+		"ClaimImportParseRunForParsingV2Row":    ClaimImportParseRunForParsingV2Row{},
+		"FinalizeImportParseRunCountsV2Row":     FinalizeImportParseRunCountsV2Row{},
+		"GetImportParserHandoffCountsV2Row":     GetImportParserHandoffCountsV2Row{},
+	} {
+		if _, ok := reflect.TypeOf(value).FieldByName("ImportKind"); !ok {
+			t.Errorf("%s does not expose ImportKind", name)
+		}
+	}
+	for name, value := range map[string]any{
+		"GetImportParseRunRow":                GetImportParseRunRow{},
+		"ResolveImportParseRunWorkerScopeRow": ResolveImportParseRunWorkerScopeRow{},
+		"TransitionImportParseRunRow":         TransitionImportParseRunRow{},
+		"ClaimImportParseRunForParsingRow":    ClaimImportParseRunForParsingRow{},
+		"FinalizeImportParseRunCountsRow":     FinalizeImportParseRunCountsRow{},
+		"GetImportParserHandoffCountsRow":     GetImportParserHandoffCountsRow{},
+	} {
+		if _, changed := reflect.TypeOf(value).FieldByName("ImportKind"); changed {
+			t.Errorf("legacy generated projection %s changed to expose ImportKind", name)
+		}
+	}
+}
+
 func TestV2033RawEvidenceQueriesUseFixedPrivilegeBoundary(t *testing.T) {
 	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
 	if err != nil {
@@ -301,6 +329,109 @@ func TestV2033MigrationDeclaresRuntimeMutationACLAndInsertInvariant(t *testing.T
 	} {
 		if !strings.Contains(sql, required) {
 			t.Errorf("V2-033 migration missing runtime mutation invariant %q", required)
+		}
+	}
+}
+
+func TestV2033ImportKindMigrationContract(t *testing.T) {
+	content, err := os.ReadFile("../../migrations/202607280033_v2_033_import_kind.sql")
+	if err != nil {
+		t.Fatalf("read V2-033 import-kind migration: %v", err)
+	}
+	sql := string(content)
+
+	for _, required := range []string{
+		"ALTER TABLE public.stock_import_parse_run",
+		"ADD COLUMN import_kind text",
+		"CREATE FUNCTION public.enforce_stock_import_parse_run_import_kind_lineage()",
+		"RETURNS trigger",
+		"SECURITY DEFINER",
+		"SET search_path = pg_catalog, pg_temp",
+		"BEFORE INSERT ON public.stock_import_parse_run",
+		"upload.tenant_id = NEW.tenant_id",
+		"upload.store_id = NEW.store_id",
+		"upload.outlet_id = NEW.outlet_id",
+		"upload.upload_id = NEW.upload_id",
+		"'sha256:' || encode(upload.content_sha256, 'hex')",
+		"NEW.import_kind IS DISTINCT FROM matched_import_kind",
+		"ALTER COLUMN import_kind SET NOT NULL",
+		"CHECK (import_kind IN ('stock_sheet', 'fresh_produce_sheet'))",
+		"CREATE OR REPLACE FUNCTION public.protect_stock_import_parse_run_immutable_fields()",
+		"NEW.import_kind IS DISTINCT FROM OLD.import_kind",
+		"CREATE FUNCTION public.resolve_import_parse_run_worker_scope_v2(",
+		"CREATE FUNCTION public.transition_import_parse_run_v2(",
+		"CREATE FUNCTION public.claim_import_parse_run_for_parsing_v2(",
+		"CREATE FUNCTION public.finalize_import_parse_run_v2(",
+		"REVOKE ALL ON FUNCTION public.resolve_import_parse_run_worker_scope_v2(",
+		"GRANT EXECUTE ON FUNCTION public.resolve_import_parse_run_worker_scope_v2(",
+		"v2_033_import_kind_expand_only",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("V2-033 import-kind migration missing invariant %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"ADD COLUMN import_kind text DEFAULT",
+		"CREATE OR REPLACE FUNCTION public.resolve_import_parse_run_worker_scope_v1(",
+		"CREATE OR REPLACE FUNCTION public.transition_import_parse_run_v1(",
+		"CREATE OR REPLACE FUNCTION public.claim_import_parse_run_for_parsing_v1(",
+		"CREATE OR REPLACE FUNCTION public.finalize_import_parse_run_v1(",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Errorf("V2-033 import-kind migration contains forbidden fragment %q", forbidden)
+		}
+	}
+}
+
+func TestV2033ImportKindV2QuerySurfaceIsAdditive(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	sql := string(content)
+
+	for queryName, required := range map[string]string{
+		"CreateImportParseRunV2":             "import_kind",
+		"GetImportParseRunV2":                "import_kind",
+		"ResolveImportParseRunWorkerScopeV2": "public.resolve_import_parse_run_worker_scope_v2(",
+		"TransitionImportParseRunV2":         "public.transition_import_parse_run_v2(",
+		"ClaimImportParseRunForParsingV2":    "public.claim_import_parse_run_for_parsing_v2(",
+		"FinalizeImportParseRunCountsV2":     "public.finalize_import_parse_run_v2(",
+		"GetImportParserHandoffCountsV2":     "import_kind",
+	} {
+		statement := queryStatement(t, sql, queryName)
+		if !strings.Contains(statement, required) {
+			t.Errorf("%s missing import-kind v2 fragment %q", queryName, required)
+		}
+	}
+	for _, forbidden := range []string{
+		"SELECT *",
+		"RETURNING *",
+		"created.*",
+		"parse_record.*",
+		"resolved.*",
+		"transitioned.*",
+		"claimed.*",
+		"finalized.*",
+		"client_import_kind",
+		"stock_import_parse_run_v2",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Errorf("V2-033 query source contains forbidden additive surface %q", forbidden)
+		}
+	}
+
+	for _, queryName := range []string{
+		"CreateImportParseRun",
+		"GetImportParseRun",
+		"ResolveImportParseRunWorkerScope",
+		"TransitionImportParseRun",
+		"ClaimImportParseRunForParsing",
+		"FinalizeImportParseRunCounts",
+		"GetImportParserHandoffCounts",
+	} {
+		if strings.Contains(queryStatement(t, sql, queryName), "import_kind") {
+			t.Errorf("legacy query %s changed to expose import_kind", queryName)
 		}
 	}
 }
