@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,14 +51,16 @@ func (stub *parseStartReadinessStub) ReadyForParse(_ context.Context, _ uploads.
 }
 
 type parseStartStoreStub struct {
-	guards     GuardSnapshot
-	created    []ParseRunRecord
-	jobs       []ParseRunJob
-	audits     []audit.Entry
-	completion []idempotency.StoredResponseCompletion
-	enqueueErr error
-	auditErr   error
-	idem       idempotency.Store
+	guards      GuardSnapshot
+	created     []ParseRunRecord
+	jobs        []ParseRunJob
+	audits      []audit.Entry
+	completion  []idempotency.StoredResponseCompletion
+	createdKind ImportKind
+	createErr   error
+	enqueueErr  error
+	auditErr    error
+	idem        idempotency.Store
 }
 
 type parseStartTxStub struct {
@@ -83,9 +87,15 @@ func (tx *parseStartTxStub) GuardSnapshot(context.Context, uploads.Scope) (Guard
 	return tx.store.guards, nil
 }
 
-func (tx *parseStartTxStub) CreateParseRun(_ context.Context, record ParseRunRecord) error {
+func (tx *parseStartTxStub) CreateParseRun(_ context.Context, record ParseRunRecord) (ImportKind, error) {
+	if tx.store.createErr != nil {
+		return "", tx.store.createErr
+	}
 	tx.created = append(tx.created, record)
-	return nil
+	if tx.store.createdKind != "" {
+		return tx.store.createdKind, nil
+	}
+	return record.ImportKind, nil
 }
 
 func (tx *parseStartTxStub) EnqueueParseRun(_ context.Context, job ParseRunJob) error {
@@ -130,7 +140,8 @@ func TestParseRunStartCreatesOneOpaqueJobFromReadyUpload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if result.ParseRunID != parseTestRunID || result.UploadID != parseTestUploadID || result.State != RunStateCreated || result.SourceFormat != SourceFormatCSV {
+	if result.ParseRunID != parseTestRunID || result.UploadID != parseTestUploadID || result.State != RunStateCreated ||
+		result.SourceFormat != SourceFormatCSV || result.ImportKind != ImportKindStockSheet {
 		t.Fatalf("result = %#v", result)
 	}
 	if readiness.calls != 1 || len(store.created) != 1 || len(store.jobs) != 1 || len(store.audits) != 1 || len(store.completion) != 1 {
@@ -140,7 +151,8 @@ func TestParseRunStartCreatesOneOpaqueJobFromReadyUpload(t *testing.T) {
 	if job.ParseRunID != parseTestRunID || job.RequestRef == "" || job.IdempotencyRef == "" {
 		t.Fatalf("job = %#v", job)
 	}
-	if store.created[0].UploadSHA256 != parseTestSHA256 || store.created[0].ParserVersion != "v2-033-test.1" {
+	if store.created[0].UploadSHA256 != parseTestSHA256 || store.created[0].ParserVersion != "v2-033-test.1" ||
+		store.created[0].ImportKind != ImportKindStockSheet {
 		t.Fatalf("created = %#v", store.created[0])
 	}
 	if store.audits[0].Action != ParseRunCreatedAuditEvent || store.audits[0].TargetID != parseTestRunID {
@@ -148,6 +160,99 @@ func TestParseRunStartCreatesOneOpaqueJobFromReadyUpload(t *testing.T) {
 	}
 	if _, ok := idempotency.CommittedStoredResponseFromContext(ctx); !ok {
 		t.Fatal("stored response was not committed with the transaction")
+	}
+}
+
+func TestParseRunStartUsesOnlyV2029ReadinessImportKind(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		uploadKind uploads.UploadKind
+		wantKind   ImportKind
+	}{
+		{name: "stock", uploadKind: uploads.KindStockSheet, wantKind: ImportKindStockSheet},
+		{name: "fresh produce", uploadKind: uploads.KindFreshProduceSheet, wantKind: ImportKindFreshProduceSheet},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			readiness := withReadiness(readyCSVUpload(), func(value *uploads.StockSheetReadiness) {
+				value.Kind = test.uploadKind
+			})
+			store := &parseStartStoreStub{guards: enabledParseGuards()}
+			result, err := testParseRunStarter(&parseStartReadinessStub{readiness: readiness}, store).Start(
+				idempotency.ContextWithStoredResponseExecution(
+					context.Background(), parseTestTenantID, ParseRunCreateIdempotencyScope, "kind-authority",
+				),
+				ParseRunStartCommand{
+					Request: parseStartRequestContext(),
+					Input: ParseRunCreateInput{
+						UploadID: parseTestUploadID, StoreID: parseTestStoreID, OutletID: parseTestOutletID,
+					},
+				},
+			)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if result.ImportKind != test.wantKind || len(store.created) != 1 || store.created[0].ImportKind != test.wantKind {
+				t.Fatalf("result/record = %#v/%#v, want %s", result, store.created, test.wantKind)
+			}
+			if got := store.audits[0].SafeNew["import_kind"]; got != string(test.wantKind) {
+				t.Fatalf("audit import_kind = %#v, want %s", got, test.wantKind)
+			}
+			if store.jobs[0] != (ParseRunJob{
+				ParseRunID: parseTestRunID,
+				RequestRef: store.jobs[0].RequestRef, IdempotencyRef: store.jobs[0].IdempotencyRef,
+			}) {
+				t.Fatalf("job gained source authority: %#v", store.jobs[0])
+			}
+		})
+	}
+}
+
+func TestParseRunStartRejectsDatabaseKindMismatchBeforeSideEffects(t *testing.T) {
+	store := &parseStartStoreStub{guards: enabledParseGuards(), createdKind: ImportKindFreshProduceSheet}
+	_, err := testParseRunStarter(&parseStartReadinessStub{readiness: readyCSVUpload()}, store).Start(
+		idempotency.ContextWithStoredResponseExecution(
+			context.Background(), parseTestTenantID, ParseRunCreateIdempotencyScope, "kind-mismatch",
+		),
+		ParseRunStartCommand{
+			Request: parseStartRequestContext(),
+			Input: ParseRunCreateInput{
+				UploadID: parseTestUploadID, StoreID: parseTestStoreID, OutletID: parseTestOutletID,
+			},
+		},
+	)
+	if !errors.Is(err, ErrParseRunDependency) {
+		t.Fatalf("Start error = %v, want ErrParseRunDependency", err)
+	}
+	if len(store.created)+len(store.jobs)+len(store.audits)+len(store.completion) != 0 {
+		t.Fatalf("kind mismatch committed side effects: %#v", store)
+	}
+}
+
+func TestParseRunCreateRejectsClientImportKind(t *testing.T) {
+	handler, store := parseRunIdempotencyHarness(t, &parseStartReadinessStub{readiness: readyCSVUpload()})
+	body := []byte(`{"upload_id":"` + parseTestUploadID + `","store_id":"` + parseTestStoreID +
+		`","outlet_id":"` + parseTestOutletID + `","import_kind":"fresh_produce_sheet"}`)
+	response := serveParseRunRequest(handler, "client-kind", body)
+	if response.Code != http.StatusBadRequest ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`"code":"request.validation_failed"`)) {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+	if len(store.created)+len(store.jobs)+len(store.audits)+len(store.completion) != 0 {
+		t.Fatalf("client kind committed side effects: %#v", store)
+	}
+}
+
+func TestParseRunStartStoreUsesPlan24V2Creation(t *testing.T) {
+	source, err := os.ReadFile("enqueue.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if !strings.Contains(text, "transaction.queries.CreateImportParseRunV2(") {
+		t.Fatal("parse start does not use the Plan 24 v2 create projection")
+	}
+	if strings.Contains(text, "transaction.queries.CreateImportParseRun(") {
+		t.Fatal("parse start still has a production v1 create caller")
 	}
 }
 
@@ -162,6 +267,7 @@ func TestParseRunStartRejectsInvalidReadinessBeforeSideEffects(t *testing.T) {
 		{name: "quarantined", readErr: uploads.ProblemQuarantined, wantProblem: ProblemUploadNotReady},
 		{name: "deleted", readErr: uploads.ProblemDeleted, wantProblem: ProblemUploadNotReady},
 		{name: "wrong kind", readiness: withReadiness(readyCSVUpload(), func(r *uploads.StockSheetReadiness) { r.Kind = uploads.KindProductImage }), wantProblem: ProblemUploadNotReady},
+		{name: "unknown kind", readiness: withReadiness(readyCSVUpload(), func(r *uploads.StockSheetReadiness) { r.Kind = uploads.UploadKind("unknown") }), wantProblem: ProblemUploadNotReady},
 		{name: "wrong scope", readiness: withReadiness(readyCSVUpload(), func(r *uploads.StockSheetReadiness) { r.Scope.OutletID = "88888888-8888-4888-8888-888888888888" }), wantProblem: ProblemWrongStoreOrOutlet},
 		{name: "unsupported type", readiness: withReadiness(readyCSVUpload(), func(r *uploads.StockSheetReadiness) { r.DetectedContentType = "application/pdf" }), wantProblem: ProblemUnsupportedFileType},
 		{name: "oversize", readiness: withReadiness(readyCSVUpload(), func(r *uploads.StockSheetReadiness) { r.FinalSizeBytes = DefaultParserLimits().MaxFileBytes + 1 }), wantProblem: ProblemFileTooLarge},

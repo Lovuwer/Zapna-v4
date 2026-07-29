@@ -41,6 +41,12 @@ func TestImportParseWorkerPersistsDeterministicSafeRowAndTerminalMetadata(t *tes
 	if err := audit.ValidateEntry(entry); err != nil {
 		t.Fatalf("terminal audit is unsafe: %v", err)
 	}
+	success := parseRunWorkerAudit(authority, authority, record.RequestID, record.Key, 1, now)
+	for name, candidate := range map[string]audit.Entry{"success": success, "terminal": entry} {
+		if candidate.SafeDiff["import_kind"] != string(authority.ImportKind) {
+			t.Fatalf("%s audit import_kind = %#v", name, candidate.SafeDiff["import_kind"])
+		}
+	}
 }
 
 const workerSHA256A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

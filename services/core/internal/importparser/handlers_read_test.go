@@ -68,7 +68,7 @@ func TestParseRunSummaryEveryStateIsSafe(t *testing.T) {
 	for _, state := range RunStates() {
 		t.Run(string(state), func(t *testing.T) {
 			store := &parseRunReadStoreStub{summary: readSummary(state)}
-			handler, _ := parseRunReadHarness(store, []string{authz.CapabilityImportParserParseRead})
+			handler, audits := parseRunReadHarness(store, []string{authz.CapabilityImportParserParseRead})
 			response := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID, "")
 			if response.Code != http.StatusOK {
 				t.Fatalf("status/body = %d/%s", response.Code, response.Body.String())
@@ -79,10 +79,30 @@ func TestParseRunSummaryEveryStateIsSafe(t *testing.T) {
 					t.Fatalf("summary leaked %q: %s", forbidden, body)
 				}
 			}
-			if !strings.Contains(body, `"state":"`+string(state)+`"`) || !strings.Contains(body, `"upload_sha256":"sha256:`) {
+			if !strings.Contains(body, `"state":"`+string(state)+`"`) || !strings.Contains(body, `"upload_sha256":"sha256:`) ||
+				!strings.Contains(body, `"import_kind":"stock_sheet"`) {
 				t.Fatalf("summary missing safe evidence: %s", body)
 			}
+			if len(audits.Entries) != 1 || audits.Entries[0].SafeDiff["import_kind"] != string(ImportKindStockSheet) {
+				t.Fatalf("summary audits = %#v", audits.Entries)
+			}
 		})
+	}
+}
+
+func TestParseRunReadsRejectInvalidImportKindBeforeRowsOrAudit(t *testing.T) {
+	summary := readSummary(RunStateStaged)
+	summary.ImportKind = "unknown"
+	store := &parseRunReadStoreStub{summary: summary}
+	handler, audits := parseRunReadHarness(store, []string{authz.CapabilityImportParserParseRead})
+	if response := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID, ""); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid summary kind status/body = %d/%s", response.Code, response.Body.String())
+	}
+	if response := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID+"/rows", ""); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid rows kind status/body = %d/%s", response.Code, response.Body.String())
+	}
+	if store.safeCalls != 0 || store.rawCalls != 0 || len(audits.Entries) != 0 {
+		t.Fatalf("invalid kind caused side effects: safe=%d raw=%d audits=%#v", store.safeCalls, store.rawCalls, audits.Entries)
 	}
 }
 
@@ -109,13 +129,17 @@ func TestParseRunRowsDefaultOmitRawAndUseSignedBoundCursor(t *testing.T) {
 	if !body.Data.Page.HasMore || body.Data.Page.NextCursor == "" || len(body.Data.Rows) != 1 {
 		t.Fatalf("page = %#v", body.Data.Page)
 	}
+	if body.Data.ImportKind != ImportKindStockSheet {
+		t.Fatalf("rows import kind = %q", body.Data.ImportKind)
+	}
 
 	store.rows = []ParseRunReadRow{readRow("66666666-6666-4666-8666-666666666662", 2, nil)}
 	second := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID+"/rows?limit=1&cursor="+body.Data.Page.NextCursor, "")
 	if second.Code != http.StatusOK || store.lastAfter.StagedRowID != "66666666-6666-4666-8666-666666666661" {
 		t.Fatalf("second status/cursor = %d/%#v: %s", second.Code, store.lastAfter, second.Body.String())
 	}
-	if len(audits.Entries) != 2 || audits.Entries[0].SafeDiff["include_raw"] != false {
+	if len(audits.Entries) != 2 || audits.Entries[0].SafeDiff["include_raw"] != false ||
+		audits.Entries[0].SafeDiff["import_kind"] != string(ImportKindStockSheet) {
 		t.Fatalf("audits = %#v", audits.Entries)
 	}
 
@@ -202,7 +226,7 @@ func readSummary(state RunState) ParseRunSummary {
 	created := time.Date(2026, 7, 16, 11, 0, 0, 0, time.UTC)
 	return ParseRunSummary{
 		ParseRunID: parseTestRunID, UploadID: parseTestUploadID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", State: state, SourceFormat: SourceFormatCSV,
+		ParserVersion: "v2-033-test.1", State: state, SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
 		RowCountTotal: 2, RowCountStaged: 1, RowCountError: 1, CreatedAt: created, UpdatedAt: created,
 	}
 }

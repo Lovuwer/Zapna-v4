@@ -33,30 +33,71 @@ func TestParseRunPostgresAtomicRiverAndTenantIsolation(t *testing.T) {
 		assertParseRunIntegrationCounts(t, ctx, pool, fixture, 0, 0, idempotency.StateInProgress)
 	})
 
+	t.Run("rolling v1 bridge derives the same kind consumed by v2", func(t *testing.T) {
+		fixture := seedParseRunIntegrationFixtureWithKind(t, ctx, pool, uploads.KindFreshProduceSheet)
+		runID := uuid.NewString()
+		err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			queries := coredb.New(tx)
+			createdID, err := queries.CreateImportParseRun(ctx, tx, coredb.CreateImportParseRunParams{
+				TenantID: parseRunUUID(fixture.scope.TenantID), StoreID: parseRunUUID(fixture.scope.StoreID),
+				OutletID: parseRunUUID(fixture.scope.OutletID), ParseRunID: parseRunUUID(runID), UploadID: parseRunUUID(fixture.uploadID),
+				UploadSha256: "sha256:" + fixture.uploadSHA256, ParserVersion: "v2-033-rolling-v1",
+				SourceFormat: "csv", StartedByActorID: fixture.actorID,
+			})
+			if err != nil {
+				return err
+			}
+			if err := requireParseRunUUID(createdID, runID); err != nil {
+				return err
+			}
+			current, err := queries.GetImportParseRunV2(ctx, tx, coredb.GetImportParseRunV2Params{
+				TenantID: parseRunUUID(fixture.scope.TenantID), StoreID: parseRunUUID(fixture.scope.StoreID),
+				OutletID: parseRunUUID(fixture.scope.OutletID), ParseRunID: parseRunUUID(runID),
+			})
+			if err != nil {
+				return err
+			}
+			if current.ImportKind != string(ImportKindFreshProduceSheet) || current.UploadSha256 != "sha256:"+fixture.uploadSHA256 {
+				return fmt.Errorf("rolling bridge kind/checksum = %q/%q", current.ImportKind, current.UploadSha256)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("exercise rolling v1 bridge: %v", err)
+		}
+	})
+
 	t.Run("real readiness and River preserve checksum and tenant isolation", func(t *testing.T) {
 		enqueuer, err := NewRiverParseRunEnqueuer()
 		if err != nil {
 			t.Fatalf("construct River enqueuer: %v", err)
 		}
-		first := seedParseRunIntegrationFixture(t, ctx, pool)
-		second := seedParseRunIntegrationFixture(t, ctx, pool)
+		first := seedParseRunIntegrationFixtureWithKind(t, ctx, pool, uploads.KindStockSheet)
+		second := seedParseRunIntegrationFixtureWithKind(t, ctx, pool, uploads.KindFreshProduceSheet)
 		firstRunID := uuid.NewString()
 		secondRunID := uuid.NewString()
 		firstStarter := integrationParseRunStarter(t, pool, first, enqueuer, firstRunID)
 		secondStarter := integrationParseRunStarter(t, pool, second, enqueuer, secondRunID)
-		if _, err := startParseRunIntegration(t, ctx, pool, firstStarter, first, "same-parse-key"); err != nil {
+		firstResult, err := startParseRunIntegration(t, ctx, pool, firstStarter, first, "same-parse-key")
+		if err != nil {
 			t.Fatalf("start first tenant: %v", err)
 		}
-		if _, err := startParseRunIntegration(t, ctx, pool, secondStarter, second, "same-parse-key"); err != nil {
+		secondResult, err := startParseRunIntegration(t, ctx, pool, secondStarter, second, "same-parse-key")
+		if err != nil {
 			t.Fatalf("start second tenant: %v", err)
+		}
+		if firstResult.ImportKind != ImportKindStockSheet || secondResult.ImportKind != ImportKindFreshProduceSheet {
+			t.Fatalf("created import kinds = %q/%q", firstResult.ImportKind, secondResult.ImportKind)
 		}
 
 		assertParseRunIntegrationCounts(t, ctx, pool, first, 1, 1, idempotency.StateCompleted)
 		assertParseRunIntegrationCounts(t, ctx, pool, second, 1, 1, idempotency.StateCompleted)
-		var storedChecksum string
+		var storedChecksum, storedKind string
 		var crossTenantRows int
 		err = coredb.WithTenant(ctx, pool, coredb.TenantContext{TenantID: first.scope.TenantID, RequestID: uuid.NewString(), ActorID: first.actorID}, func(ctx context.Context, tx coredb.Tx) error {
-			if err := tx.QueryRow(ctx, `SELECT upload_sha256 FROM stock_import_parse_run WHERE parse_run_id = $1::uuid`, firstRunID).Scan(&storedChecksum); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT upload_sha256, import_kind::text FROM stock_import_parse_run WHERE parse_run_id = $1::uuid`, firstRunID).Scan(&storedChecksum, &storedKind); err != nil {
 				return err
 			}
 			return tx.QueryRow(ctx, `SELECT count(*) FROM stock_import_parse_run WHERE parse_run_id = $1::uuid`, secondRunID).Scan(&crossTenantRows)
@@ -64,8 +105,8 @@ func TestParseRunPostgresAtomicRiverAndTenantIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read tenant-isolated parse runs: %v", err)
 		}
-		if storedChecksum != "sha256:"+first.uploadSHA256 || crossTenantRows != 0 {
-			t.Fatalf("stored checksum/cross-tenant rows = %q/%d", storedChecksum, crossTenantRows)
+		if storedChecksum != "sha256:"+first.uploadSHA256 || storedKind != string(ImportKindStockSheet) || crossTenantRows != 0 {
+			t.Fatalf("stored checksum/kind/cross-tenant rows = %q/%q/%d", storedChecksum, storedKind, crossTenantRows)
 		}
 		var jobs int
 		var unsafePayloads int
@@ -88,6 +129,7 @@ type parseRunIntegrationFixture struct {
 	requestID    string
 	uploadID     string
 	uploadSHA256 string
+	kind         uploads.UploadKind
 }
 
 type failingParseRunEnqueuer struct{}
@@ -103,7 +145,7 @@ func openParseRunIntegrationPool(t *testing.T) (context.Context, *pgxpool.Pool) 
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "import-parser")
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, migrationDir, "import-parser")
 	if err != nil {
 		t.Fatalf("allocate parse-run integration database: %v", err)
 	}
@@ -133,10 +175,17 @@ func openParseRunIntegrationMigratorPool(t *testing.T, ctx context.Context) *pgx
 }
 
 func seedParseRunIntegrationFixture(t *testing.T, ctx context.Context, pool *pgxpool.Pool) parseRunIntegrationFixture {
+	return seedParseRunIntegrationFixtureWithKind(t, ctx, pool, uploads.KindStockSheet)
+}
+
+func seedParseRunIntegrationFixtureWithKind(t *testing.T, ctx context.Context, pool *pgxpool.Pool, kind uploads.UploadKind) parseRunIntegrationFixture {
 	t.Helper()
+	if kind != uploads.KindStockSheet && kind != uploads.KindFreshProduceSheet {
+		t.Fatalf("unsupported integration upload kind %q", kind)
+	}
 	fixture := parseRunIntegrationFixture{
 		scope:   uploads.Scope{TenantID: uuid.NewString(), StoreID: uuid.NewString(), OutletID: uuid.NewString()},
-		actorID: uuid.NewString(), requestID: uuid.NewString(), uploadID: uuid.NewString(),
+		actorID: uuid.NewString(), requestID: uuid.NewString(), uploadID: uuid.NewString(), kind: kind,
 	}
 	digest := sha256.Sum256([]byte("parse-upload:" + fixture.uploadID))
 	fixture.uploadSHA256 = fmt.Sprintf("%x", digest[:])
@@ -151,7 +200,11 @@ func seedParseRunIntegrationFixture(t *testing.T, ctx context.Context, pool *pgx
 		if _, err := tx.Exec(ctx, `INSERT INTO outlet (tenant_id, store_id, outlet_id, name, status) VALUES ($1::uuid, $2::uuid, $3::uuid, 'parse outlet', 'active')`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE upload_guard_policy SET enabled = CASE WHEN guard_key = 'uploads.stock_sheet.enabled' THEN true ELSE enabled END, updated_by_actor_id = $4::uuid WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, fixture.actorID); err != nil {
+		guardKey := "uploads.stock_sheet.enabled"
+		if fixture.kind == uploads.KindFreshProduceSheet {
+			guardKey = "uploads.fresh_produce_sheet.enabled"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE upload_guard_policy SET enabled = CASE WHEN guard_key = $5 THEN true ELSE enabled END, updated_by_actor_id = $4::uuid WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, fixture.actorID, guardKey); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE import_parser_guard_policy SET enabled = CASE WHEN guard_key = 'import.parser.enabled' THEN true WHEN guard_key = 'import.parser.emergency_stop' THEN false ELSE enabled END, updated_by_actor_id = $4 WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, fixture.actorID); err != nil {
@@ -159,8 +212,8 @@ func seedParseRunIntegrationFixture(t *testing.T, ctx context.Context, pool *pgx
 		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO upload_object (tenant_id, store_id, outlet_id, upload_id, kind, state, original_filename, declared_content_type, detected_content_type, final_size_bytes, content_sha256, storage_reference_envelope, scan_state, processing_state, uploaded_by_actor_id, finalized_at, ready_at)
-			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'stock_sheet', 'ready', 'inventory.csv', 'text/csv', 'text/csv', 128, decode($5, 'hex'), $6::bytea, 'clean', 'complete', $7::uuid, now(), now())
-		`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, fixture.uploadID, fixture.uploadSHA256, []byte("sealed:test-only"), fixture.actorID)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, 'ready', 'inventory.csv', 'text/csv', 'text/csv', 128, decode($6, 'hex'), $7::bytea, 'clean', 'complete', $8::uuid, now(), now())
+		`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, fixture.uploadID, string(fixture.kind), fixture.uploadSHA256, []byte("sealed:test-only"), fixture.actorID)
 		return err
 	})
 	if err != nil {

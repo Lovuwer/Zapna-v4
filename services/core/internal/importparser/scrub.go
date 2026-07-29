@@ -45,6 +45,7 @@ type ParseRunDownstreamLineage struct {
 	UploadSHA256   string
 	ParserVersion  string
 	SourceFormat   SourceFormat
+	ImportKind     ImportKind
 	RowCountTotal  int32
 	RowCountStaged int32
 	RowCountError  int32
@@ -90,6 +91,7 @@ type ParseRunSample struct {
 	UploadSHA256      string              `json:"upload_sha256"`
 	ParserVersion     string              `json:"parser_version"`
 	SourceFormat      SourceFormat        `json:"source_format"`
+	ImportKind        ImportKind          `json:"import_kind"`
 	RowCountStaged    int32               `json:"row_count_staged"`
 	Rows              []ScrubbedSampleRow `json:"rows"`
 	SampleHash        string              `json:"sample_hash"`
@@ -109,6 +111,7 @@ type ParseRunHandoff struct {
 	UploadSHA256   string               `json:"upload_sha256"`
 	ParserVersion  string               `json:"parser_version"`
 	SourceFormat   SourceFormat         `json:"source_format"`
+	ImportKind     ImportKind           `json:"import_kind"`
 	RowCountTotal  int32                `json:"row_count_total"`
 	RowCountStaged int32                `json:"row_count_staged"`
 	RowCountError  int32                `json:"row_count_error"`
@@ -149,17 +152,21 @@ func buildScrubbedSample(lineage ParseRunDownstreamLineage, inputs []ParseRunSam
 	}
 	sample := ParseRunSample{
 		ParseRunID: lineage.ParseRunID, UploadSHA256: lineage.UploadSHA256, ParserVersion: lineage.ParserVersion,
-		SourceFormat: lineage.SourceFormat, RowCountStaged: lineage.RowCountStaged, Rows: rows,
+		SourceFormat: lineage.SourceFormat, ImportKind: lineage.ImportKind, RowCountStaged: lineage.RowCountStaged, Rows: rows,
 	}
-	sample.SampleHash = canonicalDownstreamHash(rows)
+	sample.SampleHash = canonicalDownstreamHash(struct {
+		ImportKind ImportKind          `json:"import_kind"`
+		Rows       []ScrubbedSampleRow `json:"rows"`
+	}{sample.ImportKind, rows})
 	sample.InputSnapshotHash = canonicalDownstreamHash(struct {
 		ParseRunID     string              `json:"parse_run_id"`
 		UploadSHA256   string              `json:"upload_sha256"`
 		ParserVersion  string              `json:"parser_version"`
 		SourceFormat   SourceFormat        `json:"source_format"`
+		ImportKind     ImportKind          `json:"import_kind"`
 		RowCountStaged int32               `json:"row_count_staged"`
 		Rows           []ScrubbedSampleRow `json:"rows"`
-	}{sample.ParseRunID, sample.UploadSHA256, sample.ParserVersion, sample.SourceFormat, sample.RowCountStaged, sample.Rows})
+	}{sample.ParseRunID, sample.UploadSHA256, sample.ParserVersion, sample.SourceFormat, sample.ImportKind, sample.RowCountStaged, sample.Rows})
 	return sample, nil
 }
 
@@ -181,7 +188,7 @@ func buildStagedHandoff(lineage ParseRunDownstreamLineage, inputs []ParseRunHand
 	}
 	handoff := ParseRunHandoff{
 		ParseRunID: lineage.ParseRunID, UploadSHA256: lineage.UploadSHA256, ParserVersion: lineage.ParserVersion,
-		SourceFormat: lineage.SourceFormat, RowCountTotal: lineage.RowCountTotal, RowCountStaged: lineage.RowCountStaged,
+		SourceFormat: lineage.SourceFormat, ImportKind: lineage.ImportKind, RowCountTotal: lineage.RowCountTotal, RowCountStaged: lineage.RowCountStaged,
 		RowCountError: lineage.RowCountError, Rows: rows,
 	}
 	handoff.HandoffHash = canonicalDownstreamHash(struct {
@@ -189,11 +196,12 @@ func buildStagedHandoff(lineage ParseRunDownstreamLineage, inputs []ParseRunHand
 		UploadSHA256   string               `json:"upload_sha256"`
 		ParserVersion  string               `json:"parser_version"`
 		SourceFormat   SourceFormat         `json:"source_format"`
+		ImportKind     ImportKind           `json:"import_kind"`
 		RowCountTotal  int32                `json:"row_count_total"`
 		RowCountStaged int32                `json:"row_count_staged"`
 		RowCountError  int32                `json:"row_count_error"`
 		Rows           []ParseRunHandoffRow `json:"rows"`
-	}{handoff.ParseRunID, handoff.UploadSHA256, handoff.ParserVersion, handoff.SourceFormat, handoff.RowCountTotal, handoff.RowCountStaged, handoff.RowCountError, handoff.Rows})
+	}{handoff.ParseRunID, handoff.UploadSHA256, handoff.ParserVersion, handoff.SourceFormat, handoff.ImportKind, handoff.RowCountTotal, handoff.RowCountStaged, handoff.RowCountError, handoff.Rows})
 	return handoff, nil
 }
 
@@ -438,7 +446,7 @@ func safeParserErrorCodes(values []SafeParserError) []string {
 
 func validDownstreamLineage(lineage ParseRunDownstreamLineage) bool {
 	return lineage.ParseRunID != "" && strings.HasPrefix(lineage.UploadSHA256, "sha256:") && len(lineage.UploadSHA256) == 71 &&
-		lineage.ParserVersion != "" && slices.Contains(SourceFormats(), lineage.SourceFormat) && lineage.RowCountTotal >= 0 &&
+		lineage.ParserVersion != "" && slices.Contains(SourceFormats(), lineage.SourceFormat) && validImportKind(lineage.ImportKind) && lineage.RowCountTotal >= 0 &&
 		lineage.RowCountStaged >= 0 && lineage.RowCountError >= 0 && lineage.RowRefCount >= 0
 }
 

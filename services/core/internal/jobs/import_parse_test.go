@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -24,6 +25,13 @@ func TestImportParseWorkerMapsOpaqueRiverPayloadAndAttempts(t *testing.T) {
 	want := (importparser.ParseRunWorkerJob{ParseRunID: "parse-run", RequestRef: "request-ref", IdempotencyRef: "idempotency-ref", Attempt: 2, MaxAttempts: 3})
 	if runner.job != want {
 		t.Fatalf("worker job = %#v, want %#v", runner.job, want)
+	}
+	payload, err := json.Marshal(job.Args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != `{"parse_run_id":"parse-run","request_ref":"request-ref","idempotency_ref":"idempotency-ref"}` {
+		t.Fatalf("River job JSON authority drifted: %s", payload)
 	}
 }
 

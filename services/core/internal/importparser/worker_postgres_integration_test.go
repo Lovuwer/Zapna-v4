@@ -205,7 +205,7 @@ func seedImportParseWorkerRun(t *testing.T, ctx context.Context, pool coredb.Beg
 	t.Helper()
 	authority := ParseRunWorkerAuthority{
 		ParseRunID: uuid.NewString(), Scope: fixture.scope, UploadID: fixture.uploadID, UploadSHA256: fixture.uploadSHA256,
-		ParserVersion: "v2-033-worker.1", SourceFormat: SourceFormatCSV, State: RunStateCreated, Version: 1,
+		ImportKind: parseRunFixtureImportKind(fixture), ParserVersion: "v2-033-worker.1", SourceFormat: SourceFormatCSV, State: RunStateCreated, Version: 1,
 	}
 	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
@@ -223,6 +223,13 @@ func seedImportParseWorkerRun(t *testing.T, ctx context.Context, pool coredb.Beg
 		t.Fatalf("seed worker parse run: %v", err)
 	}
 	return authority
+}
+
+func parseRunFixtureImportKind(fixture parseRunIntegrationFixture) ImportKind {
+	if fixture.kind == uploads.KindFreshProduceSheet {
+		return ImportKindFreshProduceSheet
+	}
+	return ImportKindStockSheet
 }
 
 func runSuccessfulImportParseWorker(t *testing.T, ctx context.Context, store *PostgresParseRunWorkerStore, authority ParseRunWorkerAuthority) {

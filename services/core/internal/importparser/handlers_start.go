@@ -48,6 +48,7 @@ type ParseRunStartCommand struct {
 type ParseRunCreateResult struct {
 	ParseRunID    string       `json:"parse_run_id"`
 	UploadID      string       `json:"upload_id"`
+	ImportKind    ImportKind   `json:"import_kind"`
 	State         RunState     `json:"state"`
 	SourceFormat  SourceFormat `json:"source_format"`
 	ParserVersion string       `json:"parser_version"`
@@ -59,6 +60,7 @@ type ParseRunRecord struct {
 	ParseRunID       string
 	UploadID         string
 	UploadSHA256     string
+	ImportKind       ImportKind
 	ParserVersion    string
 	State            RunState
 	SourceFormat     SourceFormat
@@ -79,7 +81,7 @@ type ParseRunStartStore interface {
 
 type ParseRunStartTransaction interface {
 	GuardSnapshot(context.Context, uploads.Scope) (GuardSnapshot, error)
-	CreateParseRun(context.Context, ParseRunRecord) error
+	CreateParseRun(context.Context, ParseRunRecord) (ImportKind, error)
 	EnqueueParseRun(context.Context, ParseRunJob) error
 	WriteAudit(context.Context, audit.Entry) error
 	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
@@ -233,7 +235,7 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 		}
 		return ParseRunCreateResult{}, fmt.Errorf("%w: readiness", ErrParseRunDependency)
 	}
-	sourceFormat, err := validatedSourceFormat(readiness, command.Request, command.Input.UploadID)
+	importKind, sourceFormat, err := validatedImportSource(readiness, command.Request, command.Input.UploadID)
 	if err != nil {
 		return ParseRunCreateResult{}, err
 	}
@@ -243,7 +245,7 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 	}
 	result := ParseRunCreateResult{
 		ParseRunID: parseRunID, UploadID: readiness.UploadID, State: RunStateCreated,
-		SourceFormat: sourceFormat, ParserVersion: starter.parserVersion,
+		ImportKind: importKind, SourceFormat: sourceFormat, ParserVersion: starter.parserVersion,
 	}
 	result.responseBody, err = encodeParseRunResponse(result, command.Request.RequestID, starter.now().UTC())
 	if err != nil {
@@ -265,12 +267,16 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 		}
 		record := ParseRunRecord{
 			Scope: command.Request.Scope, ParseRunID: result.ParseRunID, UploadID: readiness.UploadID,
-			UploadSHA256: readiness.ContentSHA256, ParserVersion: starter.parserVersion,
+			UploadSHA256: readiness.ContentSHA256, ImportKind: importKind, ParserVersion: starter.parserVersion,
 			State: RunStateCreated, SourceFormat: sourceFormat, StartedByActorID: command.Request.ActorID,
 		}
-		if err := tx.CreateParseRun(ctx, record); err != nil {
+		persistedKind, err := tx.CreateParseRun(ctx, record)
+		if err != nil {
 			transactionErr = err
 			return fmt.Errorf("%w: create", ErrParseRunDependency)
+		}
+		if !validImportKind(persistedKind) || persistedKind != importKind {
+			return fmt.Errorf("%w: persisted import kind mismatch", ErrParseRunDependency)
 		}
 		job := ParseRunJob{
 			ParseRunID:     result.ParseRunID,
@@ -360,7 +366,7 @@ func parseRunCreatedAudit(request uploads.UploadRequestContext, record ParseRunR
 		Capability: authz.CapabilityImportParserParseStart, Action: ParseRunCreatedAuditEvent,
 		TargetType: parseRunTargetType, TargetID: record.ParseRunID, Decision: "allow", Reason: string(RunStateCreated),
 		IdempotencyScope: ParseRunCreateIdempotencyScope, IdempotencyKey: audit.SafeIdempotencyReference(idempotencyKey),
-		SafeNew:        map[string]any{"state": string(record.State), "source_format": string(record.SourceFormat), "parser_version": record.ParserVersion},
+		SafeNew:        map[string]any{"state": string(record.State), "source_format": string(record.SourceFormat), "import_kind": string(record.ImportKind), "parser_version": record.ParserVersion},
 		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: createdAt,
 		OperationID: parseRunCreateOperationID, HighRiskAbortable: true,
 	}

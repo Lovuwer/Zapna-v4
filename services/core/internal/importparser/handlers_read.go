@@ -54,6 +54,7 @@ type ParseRunSummary struct {
 	UploadID       string       `json:"upload_id"`
 	UploadSHA256   string       `json:"upload_sha256"`
 	ParserVersion  string       `json:"parser_version"`
+	ImportKind     ImportKind   `json:"import_kind"`
 	State          RunState     `json:"state"`
 	SourceFormat   SourceFormat `json:"source_format"`
 	RowCountTotal  int32        `json:"row_count_total"`
@@ -113,8 +114,9 @@ type ParseRunRowsOptions struct {
 }
 
 type ParseRunRowsResult struct {
-	Rows []ParseRunReadRow
-	Page api.PageMetadata
+	ImportKind ImportKind
+	Rows       []ParseRunReadRow
+	Page       api.PageMetadata
 }
 
 func NewParseRunReadService(config ParseRunReadServiceConfig) *ParseRunReadService {
@@ -133,7 +135,10 @@ func (service *ParseRunReadService) Summary(ctx context.Context, request ParseRu
 		recordParserSecurityError(err)
 		return ParseRunSummary{}, err
 	}
-	if err := service.writeAudit(ctx, request, parseRunID, parseRunSummaryOperationID, authz.CapabilityImportParserParseRead, "import.parse_run.summary.read", map[string]any{"state": string(summary.State)}); err != nil {
+	if !validImportKind(summary.ImportKind) {
+		return ParseRunSummary{}, ErrParseRunReadDependency
+	}
+	if err := service.writeAudit(ctx, request, parseRunID, parseRunSummaryOperationID, authz.CapabilityImportParserParseRead, "import.parse_run.summary.read", map[string]any{"state": string(summary.State), "import_kind": string(summary.ImportKind)}); err != nil {
 		recordParserSecurityError(err)
 		return ParseRunSummary{}, err
 	}
@@ -154,6 +159,9 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 	}
 	if summary.State != RunStateStaged {
 		return ParseRunRowsResult{}, ErrParseRunReadNotFound
+	}
+	if !validImportKind(summary.ImportKind) {
+		return ParseRunRowsResult{}, ErrParseRunReadDependency
 	}
 	if options.IncludeRaw {
 		guards, err := service.config.Store.GuardSnapshot(ctx, request)
@@ -203,11 +211,11 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 		capability = authz.CapabilityImportParserRawValuesRead
 		action = "import.parse_run.raw_values.read"
 	}
-	if err := service.writeAudit(ctx, request, parseRunID, parseRunRowsOperationID, capability, action, map[string]any{"include_raw": options.IncludeRaw, "returned_count": len(rows)}); err != nil {
+	if err := service.writeAudit(ctx, request, parseRunID, parseRunRowsOperationID, capability, action, map[string]any{"include_raw": options.IncludeRaw, "returned_count": len(rows), "import_kind": string(summary.ImportKind)}); err != nil {
 		recordParserSecurityError(err)
 		return ParseRunRowsResult{}, err
 	}
-	return ParseRunRowsResult{Rows: rows, Page: api.PageMetadata{Limit: limit, NextCursor: nextCursor, HasMore: hasMore, Sort: "source_sheet_name,source_row_number,staged_row_id"}}, nil
+	return ParseRunRowsResult{ImportKind: summary.ImportKind, Rows: rows, Page: api.PageMetadata{Limit: limit, NextCursor: nextCursor, HasMore: hasMore, Sort: "source_sheet_name,source_row_number,staged_row_id"}}, nil
 }
 
 func (service *ParseRunReadService) validate(request ParseRunReadRequest, parseRunID string) error {
@@ -316,8 +324,9 @@ type ParseRunSummaryEnvelope struct {
 }
 
 type ParseRunRowsData struct {
-	Rows []ParseRunReadRow `json:"rows"`
-	Page api.PageMetadata  `json:"page"`
+	ImportKind ImportKind        `json:"import_kind"`
+	Rows       []ParseRunReadRow `json:"rows"`
+	Page       api.PageMetadata  `json:"page"`
 }
 
 type ParseRunRowsEnvelope struct {
@@ -360,7 +369,7 @@ func (handlers *ParseRunReadHTTPHandlers) Rows(w http.ResponseWriter, r *http.Re
 		writeParseRunReadError(w, request.RequestID, err)
 		return
 	}
-	writeParseRunReadJSON(w, ParseRunRowsEnvelope{Data: ParseRunRowsData{Rows: result.Rows, Page: result.Page}, Meta: parseRunReadMeta(request.RequestID, handlers.config.Service.config.Now())})
+	writeParseRunReadJSON(w, ParseRunRowsEnvelope{Data: ParseRunRowsData{ImportKind: result.ImportKind, Rows: result.Rows, Page: result.Page}, Meta: parseRunReadMeta(request.RequestID, handlers.config.Service.config.Now())})
 }
 
 func (handlers *ParseRunReadHTTPHandlers) request(w http.ResponseWriter, r *http.Request) (ParseRunReadRequest, bool) {

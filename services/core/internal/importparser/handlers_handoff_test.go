@@ -136,7 +136,7 @@ func downstreamStoreFixture() *parseRunDownstreamStoreStub {
 	rowHash := "sha256:" + strings.Repeat("a", 64)
 	lineage := ParseRunDownstreamLineage{
 		ParseRunID: parseTestRunID, UploadSHA256: "sha256:" + parseTestSHA256, ParserVersion: "v2-033-test.1",
-		SourceFormat: SourceFormatCSV, RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
+		SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet, RowCountTotal: 1, RowCountStaged: 1, RowRefCount: 1,
 	}
 	return &parseRunDownstreamStoreStub{
 		lineage: lineage,

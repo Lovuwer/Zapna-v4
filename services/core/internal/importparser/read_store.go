@@ -27,7 +27,7 @@ func NewPostgresParseRunReadStore(runtime, raw coredb.Beginner) *PostgresParseRu
 
 func (store *PostgresParseRunReadStore) Summary(ctx context.Context, request ParseRunReadRequest, parseRunID string) (summary ParseRunSummary, err error) {
 	err = store.withTenant(ctx, store.runtime, request, func(ctx context.Context, tx coredb.Tx) error {
-		row, err := coredb.New(tx).GetImportParseRun(ctx, tx, coredb.GetImportParseRunParams{
+		row, err := coredb.New(tx).GetImportParseRunV2(ctx, tx, coredb.GetImportParseRunV2Params{
 			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID),
 			OutletID: parseRunUUID(request.Scope.OutletID), ParseRunID: parseRunUUID(parseRunID),
 		})
@@ -122,7 +122,7 @@ func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request
 	}
 	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.New(tx)
-		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
+		lineageRow, err := queries.GetImportParserHandoffCountsV2(ctx, tx, downstreamCountsParams(request, parseRunID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrParseRunReadNotFound
 		}
@@ -170,7 +170,7 @@ func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, reques
 	}
 	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
 		queries := coredb.New(tx)
-		lineageRow, err := queries.GetImportParserHandoffCounts(ctx, tx, downstreamCountsParams(request, parseRunID))
+		lineageRow, err := queries.GetImportParserHandoffCountsV2(ctx, tx, downstreamCountsParams(request, parseRunID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrParseRunReadNotFound
 		}
@@ -227,20 +227,20 @@ func (store *PostgresParseRunReadStore) withTenantAudit(ctx context.Context, req
 	})
 }
 
-func downstreamCountsParams(request ParseRunReadRequest, parseRunID string) coredb.GetImportParserHandoffCountsParams {
-	return coredb.GetImportParserHandoffCountsParams{
+func downstreamCountsParams(request ParseRunReadRequest, parseRunID string) coredb.GetImportParserHandoffCountsV2Params {
+	return coredb.GetImportParserHandoffCountsV2Params{
 		TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID),
 		OutletID: parseRunUUID(request.Scope.OutletID), ParseRunID: parseRunUUID(parseRunID),
 	}
 }
 
-func parseRunDownstreamLineageFromDB(row coredb.GetImportParserHandoffCountsRow) (ParseRunDownstreamLineage, error) {
+func parseRunDownstreamLineageFromDB(row coredb.GetImportParserHandoffCountsV2Row) (ParseRunDownstreamLineage, error) {
 	parseRunID, ok := readUUID(row.ParseRunID)
 	if !ok {
 		return ParseRunDownstreamLineage{}, ErrParseRunReadDependency
 	}
 	lineage := ParseRunDownstreamLineage{
-		ParseRunID: parseRunID, UploadSHA256: row.UploadSha256, ParserVersion: row.ParserVersion, SourceFormat: SourceFormat(row.SourceFormat),
+		ParseRunID: parseRunID, UploadSHA256: row.UploadSha256, ParserVersion: row.ParserVersion, SourceFormat: SourceFormat(row.SourceFormat), ImportKind: ImportKind(row.ImportKind),
 		RowCountTotal: row.RowCountTotal, RowCountStaged: row.RowCountStaged, RowCountError: row.RowCountError, RowRefCount: row.RowRefCount,
 	}
 	if !validDownstreamLineage(lineage) {
@@ -288,13 +288,14 @@ func (store *PostgresParseRunReadStore) withTenant(ctx context.Context, beginner
 	}, fn)
 }
 
-func parseRunSummaryFromDB(row coredb.GetImportParseRunRow) (ParseRunSummary, error) {
+func parseRunSummaryFromDB(row coredb.GetImportParseRunV2Row) (ParseRunSummary, error) {
 	parseRunID, ok := readUUID(row.ResultParseRunID)
 	if !ok {
 		return ParseRunSummary{}, ErrParseRunReadDependency
 	}
 	uploadID, ok := readUUID(row.UploadID)
-	if !ok || !slices.Contains(RunStates(), RunState(row.State)) || !slices.Contains(SourceFormats(), SourceFormat(row.SourceFormat)) || !strings.HasPrefix(row.UploadSha256, "sha256:") {
+	if !ok || !slices.Contains(RunStates(), RunState(row.State)) || !slices.Contains(SourceFormats(), SourceFormat(row.SourceFormat)) ||
+		!validImportKind(ImportKind(row.ImportKind)) || !strings.HasPrefix(row.UploadSha256, "sha256:") {
 		return ParseRunSummary{}, ErrParseRunReadDependency
 	}
 	createdAt, ok := readTime(row.CreatedAt)
@@ -307,7 +308,7 @@ func parseRunSummaryFromDB(row coredb.GetImportParseRunRow) (ParseRunSummary, er
 	}
 	return ParseRunSummary{
 		ParseRunID: parseRunID, UploadID: uploadID, UploadSHA256: row.UploadSha256, ParserVersion: row.ParserVersion,
-		State: RunState(row.State), SourceFormat: SourceFormat(row.SourceFormat), RowCountTotal: row.RowCountTotal,
+		State: RunState(row.State), SourceFormat: SourceFormat(row.SourceFormat), ImportKind: ImportKind(row.ImportKind), RowCountTotal: row.RowCountTotal,
 		RowCountStaged: row.RowCountStaged, RowCountError: row.RowCountError,
 		StartedAt: readOptionalTime(row.StartedAt), CompletedAt: readOptionalTime(row.CompletedAt), CreatedAt: createdAt, UpdatedAt: updatedAt,
 	}, nil

@@ -44,7 +44,7 @@ func (store *PostgresParseRunWorkerStore) ResolveParseRun(ctx context.Context, p
 		if err := queries.SetImportParseRunWorkerContext(ctx, tx, parseRunID); err != nil {
 			return err
 		}
-		row, err := queries.ResolveImportParseRunWorkerScope(ctx, tx, parseRunUUID(parseRunID))
+		row, err := queries.ResolveImportParseRunWorkerScopeV2(ctx, tx, parseRunUUID(parseRunID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrParseRunWorkerAuthority
 		}
@@ -53,7 +53,7 @@ func (store *PostgresParseRunWorkerStore) ResolveParseRun(ctx context.Context, p
 		}
 		authority, err = workerAuthority(
 			row.TenantID, row.StoreID, row.OutletID, row.ResultParseRunID, row.UploadID,
-			row.UploadSha256, row.ParserVersion, row.SourceFormat, row.State, row.Version,
+			row.UploadSha256, row.ParserVersion, row.SourceFormat, row.ImportKind, row.State, row.Version,
 		)
 		return err
 	})
@@ -151,7 +151,7 @@ type postgresParseRunWorkerTransaction struct {
 }
 
 func (transaction postgresParseRunWorkerTransaction) ReloadParseRun(ctx context.Context, expected ParseRunWorkerAuthority) (ParseRunWorkerAuthority, error) {
-	row, err := transaction.queries.GetImportParseRun(ctx, transaction.tx, coredb.GetImportParseRunParams{
+	row, err := transaction.queries.GetImportParseRunV2(ctx, transaction.tx, coredb.GetImportParseRunV2Params{
 		TenantID: parseRunUUID(expected.Scope.TenantID), StoreID: parseRunUUID(expected.Scope.StoreID),
 		OutletID: parseRunUUID(expected.Scope.OutletID), ParseRunID: parseRunUUID(expected.ParseRunID),
 	})
@@ -163,7 +163,7 @@ func (transaction postgresParseRunWorkerTransaction) ReloadParseRun(ctx context.
 	}
 	return workerAuthority(
 		row.TenantID, row.StoreID, row.OutletID, row.ResultParseRunID, row.UploadID,
-		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.State, row.Version,
+		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.ImportKind, row.State, row.Version,
 	)
 }
 
@@ -189,7 +189,7 @@ func (transaction postgresParseRunWorkerTransaction) Transition(ctx context.Cont
 	if !CanTransition(current.State, to) {
 		return ParseRunWorkerAuthority{}, ErrParseRunWorkerAuthority
 	}
-	row, err := transaction.queries.TransitionImportParseRun(ctx, transaction.tx, coredb.TransitionImportParseRunParams{
+	row, err := transaction.queries.TransitionImportParseRunV2(ctx, transaction.tx, coredb.TransitionImportParseRunV2Params{
 		TenantID: parseRunUUID(current.Scope.TenantID), StoreID: parseRunUUID(current.Scope.StoreID),
 		OutletID: parseRunUUID(current.Scope.OutletID), ParseRunID: parseRunUUID(current.ParseRunID),
 		FromState: string(current.State), ToState: string(to), ExpectedVersion: current.Version,
@@ -199,7 +199,7 @@ func (transaction postgresParseRunWorkerTransaction) Transition(ctx context.Cont
 	}
 	return workerAuthority(
 		row.TenantID, row.StoreID, row.OutletID, row.ResultParseRunID, row.UploadID,
-		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.State, row.Version,
+		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.ImportKind, row.State, row.Version,
 	)
 }
 
@@ -229,7 +229,7 @@ func (transaction postgresParseRunWorkerTransaction) Finalize(ctx context.Contex
 	if total < 0 || total > int(^uint32(0)>>1) {
 		return ParseRunWorkerAuthority{}, ErrParseRunWorkerAuthority
 	}
-	row, err := transaction.queries.FinalizeImportParseRunCounts(ctx, transaction.tx, coredb.FinalizeImportParseRunCountsParams{
+	row, err := transaction.queries.FinalizeImportParseRunCountsV2(ctx, transaction.tx, coredb.FinalizeImportParseRunCountsV2Params{
 		TenantID: parseRunUUID(current.Scope.TenantID), StoreID: parseRunUUID(current.Scope.StoreID),
 		OutletID: parseRunUUID(current.Scope.OutletID), ParseRunID: parseRunUUID(current.ParseRunID),
 		ExpectedVersion: current.Version, RowCountTotal: int32(total),
@@ -239,7 +239,7 @@ func (transaction postgresParseRunWorkerTransaction) Finalize(ctx context.Contex
 	}
 	return workerAuthority(
 		row.TenantID, row.StoreID, row.OutletID, row.ResultParseRunID, row.UploadID,
-		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.State, row.Version,
+		row.UploadSha256, row.ParserVersion, row.SourceFormat, row.ImportKind, row.State, row.Version,
 	)
 }
 
@@ -251,7 +251,7 @@ func (transaction postgresParseRunWorkerTransaction) WriteAudit(ctx context.Cont
 	return audit.RequiredWriteTx(ctx, transaction.audit, transaction.tx, entry)
 }
 
-func workerAuthority(tenantID, storeID, outletID, parseRunID, uploadID pgtype.UUID, checksum, parserVersion, format, state string, version int64) (ParseRunWorkerAuthority, error) {
+func workerAuthority(tenantID, storeID, outletID, parseRunID, uploadID pgtype.UUID, checksum, parserVersion, format, importKind, state string, version int64) (ParseRunWorkerAuthority, error) {
 	values := []pgtype.UUID{tenantID, storeID, outletID, parseRunID, uploadID}
 	ids := make([]string, len(values))
 	for index, value := range values {
@@ -266,7 +266,7 @@ func workerAuthority(tenantID, storeID, outletID, parseRunID, uploadID pgtype.UU
 	}
 	authority := ParseRunWorkerAuthority{
 		ParseRunID: ids[3], Scope: uploads.Scope{TenantID: ids[0], StoreID: ids[1], OutletID: ids[2]}, UploadID: ids[4],
-		UploadSHA256: checksum, ParserVersion: parserVersion, SourceFormat: SourceFormat(format), State: RunState(state), Version: version,
+		UploadSHA256: checksum, ParserVersion: parserVersion, SourceFormat: SourceFormat(format), ImportKind: ImportKind(importKind), State: RunState(state), Version: version,
 	}
 	if !authority.validFor(authority.ParseRunID) {
 		return ParseRunWorkerAuthority{}, ErrParseRunWorkerAuthority
