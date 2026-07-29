@@ -137,8 +137,8 @@ material compatibility defect requires a focused reproduction.
   downstream review without changing row state.
 - Fixed-pack quantity candidates must be whole-pack values represented at scale
   three (`N.000`). A resolved non-whole quantity is safe row-level parser
-  evidence, not an authorization to discard raw evidence or mutate canonical
-  stock.
+  evidence, not an authorization to discard raw evidence, and leaves all
+  canonical data unchanged.
 - Actual pilot-template certification remains blocked until scrubbed
   representative ordinary and fresh CSV/XLSX fixtures, checksums, and accepted
   header inventories are supplied through the existing external-evidence

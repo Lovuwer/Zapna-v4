@@ -43,7 +43,7 @@
   23/25/27/29/31 in their exact review groups, reads Plan 32 rather than stale
   Plan 21, preserves the default historical production mode, and treats every
   non-allowlisted code as a slice blocker.
-- [ ] Search the entire compatibility diff for V2-048, live ERP/POS, adapter registry/certification, local agent, writeback, object-store access, AI direct publish, or canonical catalog/stock writes.
+- [ ] Confirm the entire compatibility diff contains no V2-048 dependency, no live ERP/POS scope, no adapter registry or certification, no local agent, no writeback, no object-store access, no AI direct publish, and no canonical catalog or stock writes.
 - [ ] Report findings first. Reproduce or prove each P0-P2; route confirmed repairs to the owning implementation plan, rerun only affected focused verification plus the final combined checkpoint, and obtain fresh independent reviews.
 - [ ] After both reviewers return, the coordinator transcribes their immutable
   outputs and the evidence ledger into the named artifacts without changing

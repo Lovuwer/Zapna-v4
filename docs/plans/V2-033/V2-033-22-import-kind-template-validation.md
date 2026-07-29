@@ -27,7 +27,7 @@ than guessed here.
 - Foundation owner for auth/capability/audit: V2-026.
 - Foundation owner for upload kind/readiness: V2-029.
 - Foundation owner for OpenAPI/generated clients: V2-050.
-- Forbidden/deferred specs considered: V2-048 and live ERP/POS adapter scope.
+- Forbidden or deferred dependencies: V2-048 and live ERP/POS adapter scope.
 - Existing files/routes/gates extended: existing `internal/importparser` domain, CSV/XLSX readers, and fixture manifests only.
 - New foundation introduced: No.
 
@@ -127,7 +127,7 @@ than guessed here.
 ### Task 5: Focused cloud verification and commit
 
 - [ ] Run the exact commands below through `zapna-cloud-worker`, record command, exit code, summary, duration, and artifact path, then run local `git diff --check`.
-- [ ] Inspect the scoped diff for any route, client, database, worker, upload, mapping, catalog, stock, V2-048, or adapter-platform change; any such change is out of scope.
+- [ ] Confirm the scoped diff does not add any route, client, database, worker, upload, mapping, catalog, or stock change and does not depend on V2-048 or adapter-platform changes.
 - [ ] Commit the reviewable product slice as `feat(v2-033): validate import templates by kind`.
 
 ## Verification
