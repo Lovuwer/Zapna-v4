@@ -12,7 +12,6 @@ import (
 
 type PublishApplyDataSource interface {
 	WithTenant(context.Context, coredb.TenantContext, func(context.Context, PublishApplyQueries) error) error
-	RecordRepairRequired(context.Context, coredb.TenantContext, CatalogScope, coredb.InsertCatalogPublishLedgerParams, func(coredb.CatalogPublishLedger) audit.Entry) error
 }
 
 type PublishApplyQueries interface {
@@ -29,6 +28,10 @@ type PublishApplyQueries interface {
 	UpdateCatalogSiblingListingsForProductCompatibility(context.Context, coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams) ([]coredb.CatalogListing, error)
 	UpsertStockSnapshot(context.Context, coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error)
 	InsertCatalogPublishLedger(context.Context, coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error)
+	GetCatalogPublishLedgerForRecovery(context.Context, coredb.GetCatalogPublishLedgerForRecoveryParams) (coredb.CatalogPublishLedger, error)
+	ReclassifyCatalogPublishLedgerRepairRequired(context.Context, coredb.ReclassifyCatalogPublishLedgerRepairRequiredParams) (coredb.CatalogPublishLedger, error)
+	RecoverCatalogPublishLedgerApplied(context.Context, coredb.RecoverCatalogPublishLedgerAppliedParams) (coredb.CatalogPublishLedger, error)
+	LoadStoredReplay(context.Context, string, string, string, string) (idempotency.Record, error)
 	AppendAudit(context.Context, audit.Entry) error
 	ResolveProductImageReadiness(context.Context, CatalogScope, string, ImageReadinessPurpose) (ImageReadiness, error)
 	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
@@ -38,9 +41,14 @@ type PublishStoredResponseCompleter interface {
 	CompleteStoredResponseTx(context.Context, coredb.Tx, idempotency.StoredResponseCompletion) error
 }
 
+type PublishStoredResponseVerifier interface {
+	LoadStoredReplayTx(context.Context, coredb.Tx, string, string, string, string) (idempotency.Record, error)
+}
+
 type PublishApplyPostgresRuntime struct {
 	ImageReadinessResolver  TransactionalImageReadinessResolver
 	StoredResponseCompleter PublishStoredResponseCompleter
+	StoredResponseVerifier  PublishStoredResponseVerifier
 }
 
 func NewPublishApplyPostgresDataSource(beginner any, runtime ...PublishApplyPostgresRuntime) PublishApplyDataSource {
@@ -97,38 +105,6 @@ func (s publishApplyPostgresDataSource) ReadApprovedPublish(ctx context.Context,
 		)
 	})
 	return record, err
-}
-
-func (s publishApplyPostgresDataSource) RecordRepairRequired(ctx context.Context, tenant coredb.TenantContext, scope CatalogScope, arg coredb.InsertCatalogPublishLedgerParams, auditEntry func(coredb.CatalogPublishLedger) audit.Entry) error {
-	if auditEntry == nil {
-		return errors.New("catalog publish repair audit entry builder unavailable")
-	}
-	var ledger coredb.CatalogPublishLedger
-	if err := coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := newPublishApplyPostgresQueries(tx, s.runtime)
-		if err := queries.LockCatalogPublishScope(ctx, scope); err != nil {
-			return err
-		}
-		stateHash, err := queries.ReadCatalogPublishStateHash(ctx, scope)
-		if err != nil {
-			return err
-		}
-		arg.BeforeHash = stateHash
-		arg.AfterHash = stateHash
-		arg.Classification = PublishClassificationRepairRequired
-		insertedLedger, insertErr := queries.InsertCatalogPublishLedger(ctx, arg)
-		if insertErr != nil {
-			return insertErr
-		}
-		ledger = insertedLedger
-		return nil
-	}); err != nil {
-		return err
-	}
-	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := newPublishApplyPostgresQueries(tx, s.runtime)
-		return queries.AppendAudit(ctx, auditEntry(ledger))
-	})
 }
 
 type publishApplyPostgresQueries struct {
@@ -274,6 +250,40 @@ func (q publishApplyPostgresQueries) UpsertStockSnapshot(ctx context.Context, ar
 
 func (q publishApplyPostgresQueries) InsertCatalogPublishLedger(ctx context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {
 	return q.catalog.InsertCatalogPublishLedger(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) GetCatalogPublishLedgerForRecovery(
+	ctx context.Context,
+	arg coredb.GetCatalogPublishLedgerForRecoveryParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.catalog.GetCatalogPublishLedgerForRecovery(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) ReclassifyCatalogPublishLedgerRepairRequired(
+	ctx context.Context,
+	arg coredb.ReclassifyCatalogPublishLedgerRepairRequiredParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.catalog.ReclassifyCatalogPublishLedgerRepairRequired(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) RecoverCatalogPublishLedgerApplied(
+	ctx context.Context,
+	arg coredb.RecoverCatalogPublishLedgerAppliedParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.catalog.RecoverCatalogPublishLedgerApplied(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) LoadStoredReplay(
+	ctx context.Context,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	if q.runtime.StoredResponseVerifier == nil {
+		return idempotency.Record{}, idempotency.ErrStoreUnavailable
+	}
+	return q.runtime.StoredResponseVerifier.LoadStoredReplayTx(ctx, q.tx, tenantID, scope, key, requestHash)
 }
 
 func (q publishApplyPostgresQueries) AppendAudit(ctx context.Context, entry audit.Entry) error {

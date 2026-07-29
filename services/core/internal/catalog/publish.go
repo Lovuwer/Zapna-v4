@@ -872,32 +872,6 @@ func (h publishApplyHTTPHandler) acceptedAuditEntry(scope PublishApplyScope, req
 	}
 }
 
-func (h publishApplyHTTPHandler) writeRepairRequiredAudit(ctx context.Context, scope PublishApplyScope, request PublishApplyRequest, ledgerID string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) error {
-	return audit.RequiredWrite(ctx, h.config.AuditWriter, h.repairRequiredAuditEntry(scope, request, ledgerID, rowCounts, mutationCounts, beforeHash, afterHash))
-}
-
-func (h publishApplyHTTPHandler) repairRequiredAuditEntry(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) audit.Entry {
-	return audit.Entry{
-		TenantID:          scope.TenantID,
-		RequestID:         scope.RequestID,
-		ActorType:         "service",
-		ActorID:           scope.ActorID,
-		Capability:        publishApplyCapability,
-		Action:            "catalog.publish.repair_required",
-		TargetType:        publishApplyAuditTarget,
-		TargetID:          ledgerID,
-		Decision:          "system",
-		Reason:            "transaction_failed",
-		IdempotencyScope:  "catalog.publish.apply.v1",
-		IdempotencyKey:    request.IdempotencyKeyHash,
-		SafeNew:           publishAuditFacts(request, beforeHash, afterHash, PublishClassificationRepairRequired, rowCounts, mutationCounts),
-		RetentionClass:    audit.RetentionClassOperationalAudit,
-		CreatedAt:         h.config.Now().UTC(),
-		OperationID:       publishApplyOperationID,
-		HighRiskAbortable: false,
-	}
-}
-
 func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
 		TenantID:                  scope.TenantID,
@@ -1296,14 +1270,16 @@ type MemoryPublishApplyDataSource struct {
 	stockSeq         map[string]int64
 	scopeLocks       []CatalogScope
 	transactionTrace []string
+	storedReplays    map[string]idempotency.Record
 	err              error
 }
 
 func NewMemoryPublishApplyDataSource() *MemoryPublishApplyDataSource {
 	return &MemoryPublishApplyDataSource{
-		approvals:  map[string]PublishApprovedApplyRecord{},
-		listingSeq: map[string]int64{},
-		stockSeq:   map[string]int64{},
+		approvals:     map[string]PublishApprovedApplyRecord{},
+		listingSeq:    map[string]int64{},
+		stockSeq:      map[string]int64{},
+		storedReplays: map[string]idempotency.Record{},
 	}
 }
 
@@ -1317,9 +1293,11 @@ func (s *MemoryPublishApplyDataSource) WithTenant(ctx context.Context, _ coredb.
 		return s.err
 	}
 	tx := &memoryPublishApplyQueries{
-		parent:     s,
-		listingSeq: cloneInt64Map(s.listingSeq),
-		stockSeq:   cloneInt64Map(s.stockSeq),
+		parent:                s,
+		listingSeq:            cloneInt64Map(s.listingSeq),
+		stockSeq:              cloneInt64Map(s.stockSeq),
+		ledgerClassifications: map[string]string{},
+		storedReplays:         map[string]idempotency.Record{},
 	}
 	if err := fn(ctx, tx); err != nil {
 		return err
@@ -1329,47 +1307,21 @@ func (s *MemoryPublishApplyDataSource) WithTenant(ctx context.Context, _ coredb.
 	s.listings = append(s.listings, tx.listings...)
 	s.stocks = append(s.stocks, tx.stocks...)
 	s.ledgers = append(s.ledgers, tx.ledgers...)
+	for ledgerID, classification := range tx.ledgerClassifications {
+		for index := range s.ledgers {
+			if s.ledgers[index].PublishLedgerID == ledgerID {
+				s.ledgers[index].Classification = classification
+			}
+		}
+	}
 	s.audits = append(s.audits, tx.audits...)
 	s.listingSeq = tx.listingSeq
 	s.stockSeq = tx.stockSeq
 	s.transactionTrace = append(s.transactionTrace, tx.transactionTrace...)
+	for key, replay := range tx.storedReplays {
+		s.storedReplays[key] = replay
+	}
 	s.applyCount++
-	return nil
-}
-
-func (s *MemoryPublishApplyDataSource) RecordRepairRequired(ctx context.Context, _ coredb.TenantContext, scope CatalogScope, arg coredb.InsertCatalogPublishLedgerParams, auditEntry func(coredb.CatalogPublishLedger) audit.Entry) error {
-	if s == nil {
-		return errors.New("catalog publish memory datasource is nil")
-	}
-	if auditEntry == nil {
-		return errors.New("catalog publish repair audit entry builder unavailable")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	query := &memoryPublishApplyQueries{
-		parent:     s,
-		listingSeq: cloneInt64Map(s.listingSeq),
-		stockSeq:   cloneInt64Map(s.stockSeq),
-	}
-	if err := query.LockCatalogPublishScope(ctx, scope); err != nil {
-		return err
-	}
-	stateHash, err := query.ReadCatalogPublishStateHash(ctx, scope)
-	if err != nil {
-		return err
-	}
-	arg.BeforeHash = stateHash
-	arg.AfterHash = stateHash
-	arg.Classification = PublishClassificationRepairRequired
-	ledger, err := query.InsertCatalogPublishLedger(ctx, arg)
-	if err != nil {
-		return err
-	}
-	s.ledgers = append(s.ledgers, query.ledgers...)
-	if err := query.AppendAudit(ctx, auditEntry(ledger)); err != nil {
-		return err
-	}
-	s.audits = append(s.audits, query.audits...)
 	return nil
 }
 
@@ -1426,18 +1378,20 @@ func (s *MemoryPublishApplyDataSource) AuditEntries() []audit.Entry {
 }
 
 type memoryPublishApplyQueries struct {
-	parent           *MemoryPublishApplyDataSource
-	categories       []coredb.UpsertCatalogCategoryParams
-	products         []coredb.UpsertCatalogProductParams
-	listings         []coredb.UpsertCatalogListingParams
-	stocks           []coredb.UpsertStockSnapshotParams
-	ledgers          []coredb.CatalogPublishLedger
-	audits           []audit.Entry
-	listingSeq       map[string]int64
-	stockSeq         map[string]int64
-	scopeLocked      bool
-	stateHashReads   int
-	transactionTrace []string
+	parent                *MemoryPublishApplyDataSource
+	categories            []coredb.UpsertCatalogCategoryParams
+	products              []coredb.UpsertCatalogProductParams
+	listings              []coredb.UpsertCatalogListingParams
+	stocks                []coredb.UpsertStockSnapshotParams
+	ledgers               []coredb.CatalogPublishLedger
+	audits                []audit.Entry
+	listingSeq            map[string]int64
+	stockSeq              map[string]int64
+	scopeLocked           bool
+	stateHashReads        int
+	transactionTrace      []string
+	ledgerClassifications map[string]string
+	storedReplays         map[string]idempotency.Record
 }
 
 func (q *memoryPublishApplyQueries) LockCatalogPublishScope(_ context.Context, scope CatalogScope) error {
@@ -1735,6 +1689,56 @@ func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context
 	return ledger, nil
 }
 
+func (q *memoryPublishApplyQueries) GetCatalogPublishLedgerForRecovery(
+	_ context.Context,
+	arg coredb.GetCatalogPublishLedgerForRecoveryParams,
+) (coredb.CatalogPublishLedger, error) {
+	for index := len(q.ledgers) - 1; index >= 0; index-- {
+		ledger := q.ledgers[index]
+		if publishRecoveryLedgerMatchesScope(ledger, arg.TenantID, arg.StoreID, arg.OutletID, arg.PublishLedgerID) {
+			return q.effectivePublishLedger(ledger), nil
+		}
+	}
+	for index := len(q.parent.ledgers) - 1; index >= 0; index-- {
+		ledger := q.parent.ledgers[index]
+		if publishRecoveryLedgerMatchesScope(ledger, arg.TenantID, arg.StoreID, arg.OutletID, arg.PublishLedgerID) {
+			return q.effectivePublishLedger(ledger), nil
+		}
+	}
+	return coredb.CatalogPublishLedger{}, sql.ErrNoRows
+}
+
+func (q *memoryPublishApplyQueries) ReclassifyCatalogPublishLedgerRepairRequired(
+	ctx context.Context,
+	arg coredb.ReclassifyCatalogPublishLedgerRepairRequiredParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.transitionPublishLedger(ctx, arg, PublishClassificationApplied, PublishClassificationRepairRequired)
+}
+
+func (q *memoryPublishApplyQueries) RecoverCatalogPublishLedgerApplied(
+	ctx context.Context,
+	arg coredb.RecoverCatalogPublishLedgerAppliedParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.transitionPublishLedger(ctx, arg, PublishClassificationRepairRequired, PublishClassificationApplied)
+}
+
+func (q *memoryPublishApplyQueries) LoadStoredReplay(
+	_ context.Context,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	replayKey := publishStoredReplayKey(tenantID, scope, key, requestHash)
+	if replay, ok := q.storedReplays[replayKey]; ok {
+		return replay, nil
+	}
+	if replay, ok := q.parent.storedReplays[replayKey]; ok {
+		return replay, nil
+	}
+	return idempotency.Record{}, idempotency.ErrRecordNotFound
+}
+
 func (q *memoryPublishApplyQueries) AppendAudit(_ context.Context, entry audit.Entry) error {
 	if err := audit.ValidateEntry(entry); err != nil {
 		return err
@@ -1759,10 +1763,77 @@ func (q *memoryPublishApplyQueries) ResolveProductImageReadiness(
 
 func (q *memoryPublishApplyQueries) CompleteStoredResponse(
 	_ context.Context,
-	_ idempotency.StoredResponseCompletion,
+	completion idempotency.StoredResponseCompletion,
 ) error {
 	q.transactionTrace = append(q.transactionTrace, "stored_response")
+	q.storedReplays[publishStoredReplayKey(
+		completion.TenantID,
+		completion.Scope,
+		completion.Key,
+		completion.RequestHash,
+	)] = idempotency.Record{
+		TenantID:       completion.TenantID,
+		Scope:          completion.Scope,
+		Key:            completion.Key,
+		RequestHash:    completion.RequestHash,
+		ResponseStatus: completion.ResponseStatus,
+		ResponseBody:   append([]byte(nil), completion.ResponseBody...),
+		State:          idempotency.StateCompleted,
+	}
 	return nil
+}
+
+func (q *memoryPublishApplyQueries) transitionPublishLedger(
+	ctx context.Context,
+	arg coredb.CatalogPublishLedgerTransitionParams,
+	from string,
+	to string,
+) (coredb.CatalogPublishLedger, error) {
+	ledger, err := q.GetCatalogPublishLedgerForRecovery(ctx, coredb.GetCatalogPublishLedgerForRecoveryParams{
+		TenantID:        arg.TenantID,
+		StoreID:         arg.StoreID,
+		OutletID:        arg.OutletID,
+		PublishLedgerID: arg.PublishLedgerID,
+	})
+	if err != nil {
+		return coredb.CatalogPublishLedger{}, err
+	}
+	if ledger.Classification != from ||
+		ledger.SourceImportRunID != arg.SourceImportRunID ||
+		ledger.IdempotencyKeyHash != arg.IdempotencyKeyHash ||
+		ledger.BeforeHash != arg.BeforeHash ||
+		ledger.AfterHash != arg.AfterHash ||
+		ledger.ApprovedRowCount != arg.ApprovedRowCount ||
+		ledger.ListingFanoutUpdatedCount != arg.ListingFanoutUpdatedCount {
+		return coredb.CatalogPublishLedger{}, sql.ErrNoRows
+	}
+	q.ledgerClassifications[ledger.PublishLedgerID] = to
+	ledger.Classification = to
+	return ledger, nil
+}
+
+func (q *memoryPublishApplyQueries) effectivePublishLedger(ledger coredb.CatalogPublishLedger) coredb.CatalogPublishLedger {
+	if classification, ok := q.ledgerClassifications[ledger.PublishLedgerID]; ok {
+		ledger.Classification = classification
+	}
+	return ledger
+}
+
+func publishRecoveryLedgerMatchesScope(
+	ledger coredb.CatalogPublishLedger,
+	tenantID string,
+	storeID string,
+	outletID string,
+	ledgerID string,
+) bool {
+	return ledger.TenantID == tenantID &&
+		ledger.StoreID == storeID &&
+		ledger.OutletID == outletID &&
+		ledger.PublishLedgerID == ledgerID
+}
+
+func publishStoredReplayKey(tenantID string, scope string, key string, requestHash string) string {
+	return tenantID + "\x00" + scope + "\x00" + key + "\x00" + requestHash
 }
 
 func latestPublishProducts(rows []coredb.UpsertCatalogProductParams) map[string]coredb.UpsertCatalogProductParams {

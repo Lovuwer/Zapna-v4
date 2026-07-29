@@ -15,9 +15,11 @@ func TestPublishPostgresRuntimePassesSameCallerTransactionToReadinessAndCompleti
 	tx := &catalogRuntimeTestTx{}
 	resolver := &catalogRuntimeReadinessRecorder{}
 	completer := &catalogRuntimeCompletionRecorder{}
+	verifier := &catalogRuntimeReplayRecorder{}
 	queries := newPublishApplyPostgresQueries(tx, PublishApplyPostgresRuntime{
 		ImageReadinessResolver:  resolver,
 		StoredResponseCompleter: completer,
+		StoredResponseVerifier:  verifier,
 	})
 
 	if _, err := queries.ResolveProductImageReadiness(
@@ -39,14 +41,26 @@ func TestPublishPostgresRuntimePassesSameCallerTransactionToReadinessAndCompleti
 	if err := queries.CompleteStoredResponse(context.Background(), completion); err != nil {
 		t.Fatalf("complete stored response: %v", err)
 	}
+	if _, err := queries.LoadStoredReplay(
+		context.Background(),
+		completion.TenantID,
+		completion.Scope,
+		completion.Key,
+		completion.RequestHash,
+	); err != nil {
+		t.Fatalf("load stored replay: %v", err)
+	}
 	if resolver.tx != tx {
 		t.Fatalf("readiness transaction = %p, want exact caller transaction %p", resolver.tx, tx)
 	}
 	if completer.tx != tx {
 		t.Fatalf("completion transaction = %p, want exact caller transaction %p", completer.tx, tx)
 	}
-	if resolver.calls != 1 || completer.calls != 1 {
-		t.Fatalf("runtime calls readiness=%d completion=%d, want 1/1", resolver.calls, completer.calls)
+	if verifier.tx != tx {
+		t.Fatalf("replay verification transaction = %p, want exact caller transaction %p", verifier.tx, tx)
+	}
+	if resolver.calls != 1 || completer.calls != 1 || verifier.calls != 1 {
+		t.Fatalf("runtime calls readiness=%d completion=%d replay=%d, want 1/1/1", resolver.calls, completer.calls, verifier.calls)
 	}
 }
 
@@ -86,6 +100,30 @@ func (r *catalogRuntimeReadinessRecorder) ResolveBatch(
 type catalogRuntimeCompletionRecorder struct {
 	tx    coredb.Tx
 	calls int
+}
+
+type catalogRuntimeReplayRecorder struct {
+	tx    coredb.Tx
+	calls int
+}
+
+func (r *catalogRuntimeReplayRecorder) LoadStoredReplayTx(
+	_ context.Context,
+	tx coredb.Tx,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	r.tx = tx
+	r.calls++
+	return idempotency.Record{
+		TenantID:    tenantID,
+		Scope:       scope,
+		Key:         key,
+		RequestHash: requestHash,
+		State:       idempotency.StateCompleted,
+	}, nil
 }
 
 func (r *catalogRuntimeCompletionRecorder) CompleteStoredResponseTx(

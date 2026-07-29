@@ -814,53 +814,6 @@ func TestCatalogPublishOrdinaryTransactionFailureRollsBackWithoutRepairAuthority
 	}
 }
 
-func TestCatalogPublishRepairLedgerSurvivesRepairAuditFailure(t *testing.T) {
-	store := NewMemoryPublishApplyDataSource()
-	request := validCatalogPublishRequest()
-	request.IdempotencyKeyHash = publishIdempotencyRef
-	scope, err := testPublishScopeResolver(nil)
-	if err != nil {
-		t.Fatalf("scope resolver: %v", err)
-	}
-	rowCounts := PublishApplyRowCounts{Category: 1, Product: 1, Listing: 1, Stock: 1}
-	params := publishLedgerParams(scope, request, publishLedgerID, PublishClassificationRepairRequired, rowCounts, PublishMutationCounts{}, "", "")
-
-	err = store.RecordRepairRequired(context.Background(), coredb.TenantContext{}, CatalogScope{
-		TenantID: publishTenantID,
-		StoreID:  publishStoreID,
-		OutletID: publishOutletID,
-	}, params, func(coredb.CatalogPublishLedger) audit.Entry {
-		return audit.Entry{
-			TenantID:          publishTenantID,
-			RequestID:         publishRequestID,
-			ActorType:         "service",
-			ActorID:           publishActorID,
-			Capability:        publishApplyCapability,
-			Action:            "catalog.publish.repair_required",
-			TargetType:        publishApplyAuditTarget,
-			TargetID:          publishLedgerID,
-			Decision:          "system",
-			Reason:            "transaction_failed",
-			SafeNew:           map[string]any{"unsafe": "Bearer secret-token"},
-			RetentionClass:    audit.RetentionClassOperationalAudit,
-			CreatedAt:         fixedPublishNow(),
-			OperationID:       publishApplyOperationID,
-			HighRiskAbortable: false,
-		}
-	})
-
-	if err == nil {
-		t.Fatalf("repair audit failure returned nil")
-	}
-	ledgers := store.Ledgers()
-	if len(ledgers) != 1 || ledgers[0].Classification != PublishClassificationRepairRequired {
-		t.Fatalf("repair ledger must survive audit failure, got %#v", ledgers)
-	}
-	if len(store.AuditEntries()) != 0 {
-		t.Fatalf("invalid repair audit must not be persisted: %#v", store.AuditEntries())
-	}
-}
-
 func serveCatalogPublish(t *testing.T, handler http.Handler, request PublishApplyRequest) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(request)
