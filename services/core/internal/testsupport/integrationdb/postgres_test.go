@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
@@ -100,8 +101,9 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 		!regexp.MustCompile(`^zapna_it_app_[a-f0-9]{24}$`).MatchString(applicationRole) {
 		t.Fatalf("head fixture database=%q application role=%q", databaseName, applicationRole)
 	}
-	if migrationHead != 202607280033 {
-		t.Fatalf("OpenMigratedHead head = %d, want 202607280033", migrationHead)
+	expectedHead := repositoryMigrationHead(t, migrationDirectory)
+	if migrationHead != expectedHead {
+		t.Fatalf("OpenMigratedHead head = %d, want %d", migrationHead, expectedHead)
 	}
 
 	if err := cleanup(ctx); err != nil {
@@ -138,6 +140,80 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 			runtimeRoleExists,
 		)
 	}
+}
+
+func TestV2033PrivilegeFixtureHeadPreservesBaselineAndReachesRepositoryHead(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	baseline, cleanupBaseline, err := OpenV2033PrivilegeFixture(ctx, migrationDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotBaseline int64
+	if err := baseline.Fixture.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&gotBaseline); err != nil {
+		t.Fatal(err)
+	}
+	if gotBaseline != baselineVersion {
+		t.Fatalf("baseline privilege fixture head = %d, want %d", gotBaseline, baselineVersion)
+	}
+	if err := cleanupBaseline(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	head, cleanupHead, err := OpenV2033PrivilegeFixtureHead(ctx, migrationDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanupHead(context.Background()) })
+	var gotHead int64
+	if err := head.Fixture.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&gotHead); err != nil {
+		t.Fatal(err)
+	}
+	expectedHead := repositoryMigrationHead(t, migrationDirectory)
+	if gotHead != expectedHead {
+		t.Fatalf("head privilege fixture migration = %d, want %d", gotHead, expectedHead)
+	}
+}
+
+func repositoryMigrationHead(t *testing.T, migrationDirectory string) int64 {
+	t.Helper()
+	entries, err := os.ReadDir(migrationDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(`^([0-9]+)_[a-z0-9_]+\.sql$`)
+	var head int64
+	seen := map[int64]string{}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".sql" {
+			continue
+		}
+		matches := pattern.FindStringSubmatch(entry.Name())
+		if matches == nil {
+			t.Fatalf("invalid migration filename %q", entry.Name())
+		}
+		version, err := strconv.ParseInt(matches[1], 10, 64)
+		if err != nil || version <= 0 {
+			t.Fatalf("invalid migration version %q: %v", entry.Name(), err)
+		}
+		if prior, duplicate := seen[version]; duplicate {
+			t.Fatalf("duplicate migration version %d in %q and %q", version, prior, entry.Name())
+		}
+		seen[version] = entry.Name()
+		if version > head {
+			head = version
+		}
+	}
+	if head == 0 {
+		t.Fatal("repository migration inventory is empty")
+	}
+	return head
 }
 
 func TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup(t *testing.T) {
