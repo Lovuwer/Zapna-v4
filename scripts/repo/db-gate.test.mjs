@@ -59,6 +59,49 @@ test("V2-033 database gate spec profile excludes unrelated product checks", () =
   );
 });
 
+test("database gate spec argument fails closed when present without one exact value", () => {
+  const checks = [
+    { code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE", status: "fail" },
+    { code: "DRIFT-DB-V2-033-IMPORT-KIND", status: "pass" },
+  ];
+
+  assert.equal(dbGate.requestedDatabaseMigrationSpec([]), undefined);
+  assert.strictEqual(
+    dbGate.selectDatabaseMigrationChecks(checks, dbGate.requestedDatabaseMigrationSpec([])),
+    checks,
+  );
+  assert.equal(
+    dbGate.requestedDatabaseMigrationSpec(["--report", "json", "--spec", "v2-033"]),
+    "v2-033",
+  );
+  assert.deepEqual(
+    dbGate.selectDatabaseMigrationChecks(checks, "v2-033"),
+    [checks[1]],
+  );
+
+  for (const args of [
+    ["--spec"],
+    ["--spec", ""],
+    ["--spec", "   "],
+    ["--spec", "--report", "json"],
+    ["--spec", "V2-033", "--spec", "V2-033"],
+  ]) {
+    assert.throws(
+      () => dbGate.requestedDatabaseMigrationSpec(args),
+      /--spec/i,
+      JSON.stringify(args),
+    );
+  }
+  assert.throws(
+    () => dbGate.selectDatabaseMigrationChecks(checks, "V2-33"),
+    /invalid/i,
+  );
+  assert.throws(
+    () => dbGate.selectDatabaseMigrationChecks(checks, "V2-999"),
+    /no checks/i,
+  );
+});
+
 test("V2-033 database gate accepts the parser staging boundary", async () => {
   const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
   const v2033Checks = checks.filter((check) => check.code.startsWith("DRIFT-DB-V2-033-"));

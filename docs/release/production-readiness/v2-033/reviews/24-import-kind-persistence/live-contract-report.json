@@ -12,6 +12,21 @@
     "unknown_versioned_siblings_rejected": true,
     "independent_review": "APPROVE_FOUNDATION_EXTENSION"
   },
+  "ownership": {
+    "minimal_expansion": {
+      "path": "services/core/internal/databasemigrate/migrate_test.go",
+      "scope": "Exact-head fixture rollback AST allowlist for TestV2033ImportKindCompatibility only.",
+      "expand_only_down_rejection_only": true,
+      "production_rollback_authority_added": false
+    },
+    "repaired_temporary_expansion": {
+      "path": "services/core/internal/db/rls_integration_test.go",
+      "invalid_change": "DSN-missing skip",
+      "final_diff_from_plan24_base": "zero",
+      "fail_closed_contract_restored": true,
+      "owned_by_plan24": false
+    }
+  },
   "database": {
     "engine": "PostgreSQL",
     "version": "16.8",
@@ -115,6 +130,36 @@
     "tracked_output_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443",
     "native_output_copied_without_hand_edits": true,
     "ephemeral_config_removed": true
+  },
+  "plan_25_repair": {
+    "gate_3": {
+      "duration_ms": 390724,
+      "pass_count": 6,
+      "fail_count": 0,
+      "skip_count": 0
+    },
+    "gate_4": {
+      "duration_ms": 391314,
+      "status": "passed"
+    },
+    "gate_5": {
+      "duration_ms": 1212,
+      "matched_test_count": 7,
+      "pass_count": 7,
+      "fail_count": 0,
+      "skip_count": 0,
+      "full_return_contract_executed": true
+    },
+    "live_gate": {
+      "database_version": "16.8",
+      "duration_ms": 7356,
+      "status": "passed"
+    },
+    "fixture_cleanup": {
+      "databases_remaining": 0,
+      "roles_remaining": 0,
+      "containers_remaining": 0
+    }
   },
   "privacy": {
     "contains_credentials": false,

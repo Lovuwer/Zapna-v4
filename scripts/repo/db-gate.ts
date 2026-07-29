@@ -7726,15 +7726,30 @@ export function selectDatabaseMigrationChecks(checks, requestedSpec) {
   return selected;
 }
 
-function valueAfter(flag) {
-  const index = process.argv.indexOf(flag);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+export function requestedDatabaseMigrationSpec(args) {
+  const indexes = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "--spec") {
+      indexes.push(index);
+    }
+  }
+  if (indexes.length === 0) {
+    return undefined;
+  }
+  if (indexes.length !== 1) {
+    throw new TypeError("--spec must be provided at most once");
+  }
+  const value = args[indexes[0] + 1];
+  if (typeof value !== "string" || value.trim() === "" || value.startsWith("-")) {
+    throw new TypeError("--spec requires one exact profile value");
+  }
+  return value;
 }
 
 async function main() {
   const checks = selectDatabaseMigrationChecks(
     await collectDatabaseMigrationChecks(process.cwd()),
-    valueAfter("--spec"),
+    requestedDatabaseMigrationSpec(process.argv.slice(2)),
   );
   const output = formatGateOutput("db:migration:check", checks, {
     owner: "Data",

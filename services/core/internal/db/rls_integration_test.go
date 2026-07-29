@@ -1515,10 +1515,6 @@ func TestV2033ImportParserRuntimeMutations(t *testing.T) {
 }
 
 func TestV2033ImportParserFullReturnContract(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("ZAPNA_TEST_NOBYPASS_BASELINE_DATABASE_URL")) == "" ||
-		strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL")) == "" {
-		t.Skip("V2-033 full-return live contract requires migrator and runtime DSNs")
-	}
 	migratorDSN, runtimeDSN := requireV2033Plan01ADSNS(t)
 	ctx := context.Background()
 	runMigrations(t, migratorDSN)

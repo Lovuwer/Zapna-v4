@@ -81,6 +81,11 @@ functions, idempotency, or failure behavior.
 - Regenerate: `services/core/internal/db/queries_v2_033.go`
 - Modify: `services/core/internal/db/v2_033_import_parser_queries_test.go`
 - Create: `services/core/internal/db/v2_033_import_kind_integration_test.go`
+- Modify: `services/core/internal/databasemigrate/migrate_test.go` — extend the
+  bounded fixture rollback AST allowlist only for
+  `TestV2033ImportKindCompatibility` at exact head `202607280033`, so the test
+  can prove the expand-only `Down` rejects before mutation; this adds no
+  production rollback authority.
 - Modify: `scripts/repo/contracts/v2-033-db-contract.v2.json`
 - Modify: `tools/gate-runner/src/sql-contract/document.mjs`
 - Modify: `tools/gate-runner/src/sql-contract/contracts.mjs`
