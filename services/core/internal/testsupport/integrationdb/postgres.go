@@ -449,12 +449,31 @@ func openV2033PrivilegeFixture(ctx context.Context, migrationDir string, reposit
 		if connectErr != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 cleanup: %w", connectErr))
 		} else {
+			targetConfig := clusterConfig.Copy()
+			targetConfig.Database = databaseName
+			targetAdmin, targetConnectErr := pgx.ConnectConfig(boundedContext, targetConfig)
+			if targetConnectErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 target cleanup: %w", targetConnectErr))
+			}
 			for _, login := range logins {
+				if targetAdmin != nil {
+					if _, revokeErr := targetAdmin.Exec(boundedContext, "REVOKE ALL PRIVILEGES ON SCHEMA public FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+						cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 schema login: %w", revokeErr))
+					}
+				}
+				if _, revokeErr := admin.Exec(boundedContext, "REVOKE CONNECT ON DATABASE "+quoteIdentifier(databaseName)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 database login: %w", revokeErr))
+				}
 				if _, revokeErr := admin.Exec(boundedContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
 					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
 				}
 				if _, dropErr := admin.Exec(boundedContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
 					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
+				}
+			}
+			if targetAdmin != nil {
+				if closeErr := targetAdmin.Close(boundedContext); closeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: close V2-033 target cleanup: %w", closeErr))
 				}
 			}
 			if closeErr := admin.Close(boundedContext); closeErr != nil {
