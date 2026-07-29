@@ -12,6 +12,7 @@ const (
 	testListingID      = "listing-001"
 	testStockSnapshot  = "stock-001"
 	testSourceImportID = "77777777-7777-4777-8777-777777777777"
+	testImageUploadID  = "upload-image-001"
 )
 
 func primaryScope() CatalogScope {
@@ -33,9 +34,11 @@ func publishedFixture() CatalogFixture {
 			Status:     CategoryStatusActive,
 		},
 		Product: CatalogProduct{
-			Scope:     scope,
-			ProductID: testProductID,
-			Status:    ProductStatusPublished,
+			Scope:         scope,
+			ProductID:     testProductID,
+			CatalogKind:   CatalogKindPackaged,
+			ImageUploadID: testImageUploadID,
+			Status:        ProductStatusPublished,
 		},
 		Listing: CatalogListing{
 			Scope:             scope,
@@ -45,6 +48,7 @@ func publishedFixture() CatalogFixture {
 			MRPpaise:          &mrp,
 			SellingPricePaise: &selling,
 			IsOrderable:       true,
+			PrimaryImageState: PrimaryImageStateReady,
 			Status:            ListingStatusPublished,
 			SourceImportRunID: testSourceImportID,
 			Version:           42,

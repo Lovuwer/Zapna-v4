@@ -166,6 +166,103 @@ func TestValidationPublishedListingRequirements(t *testing.T) {
 	}
 }
 
+func TestValidationPublishCompatibility(t *testing.T) {
+	tests := []struct {
+		name      string
+		mutate    func(*CatalogPublicationEligibilityInput)
+		wantValid bool
+	}{
+		{name: "ready image", wantValid: true},
+		{name: "fresh produce ready image", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Product.CatalogKind = CatalogKindFreshProduce
+			input.Fixture.Listing.MRPpaise = nil
+		}, wantValid: true},
+		{name: "pending non-orderable", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = PrimaryImageStatePending
+			input.Fixture.Listing.IsOrderable = false
+			input.ImageReadiness = ImageReadiness{
+				Ready:  false,
+				Reason: ImageReadinessProcessingIncomplete,
+			}
+		}, wantValid: true},
+		{name: "blocked non-orderable", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = PrimaryImageStateBlocked
+			input.Fixture.Listing.IsOrderable = false
+			input.ImageReadiness = ImageReadiness{
+				Ready:  false,
+				Reason: ImageReadinessQuarantined,
+			}
+		}, wantValid: true},
+		{name: "blank catalog kind", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Product.CatalogKind = ""
+		}},
+		{name: "invalid catalog kind", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Product.CatalogKind = CatalogKind("fresh_produce_sheet")
+		}},
+		{name: "blank image state", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = ""
+		}},
+		{name: "invalid image state", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = PrimaryImageState("clean")
+		}},
+		{name: "pending orderable", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = PrimaryImageStatePending
+		}},
+		{name: "blocked orderable", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Listing.PrimaryImageState = PrimaryImageStateBlocked
+		}},
+		{name: "ready missing upload", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.Fixture.Product.ImageUploadID = ""
+		}},
+		{name: "ready without server readiness", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.ImageReadiness = ImageReadiness{
+				Ready:  false,
+				Reason: ImageReadinessVariantMissing,
+			}
+		}},
+		{name: "contradictory ready reason", mutate: func(input *CatalogPublicationEligibilityInput) {
+			input.ImageReadiness = ImageReadiness{
+				Ready:  true,
+				Reason: ImageReadinessNotFound,
+			}
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			input := readyEligibilityInput(publishedFixture())
+			if tt.mutate != nil {
+				tt.mutate(&input)
+			}
+			result := ValidatePublishCompatibility(input)
+			if result.OK() != tt.wantValid {
+				t.Fatalf("ValidatePublishCompatibility() = %#v, want valid=%t", result, tt.wantValid)
+			}
+		})
+	}
+}
+
+func TestValidationCheckoutCompatibilityFailsClosedBeforeStockAndVersion(t *testing.T) {
+	fixture := publishedFixture()
+	fixture.Listing.PrimaryImageState = PrimaryImageStateBlocked
+	fixture.Listing.IsOrderable = false
+	fixture.Stock.StockState = StockStateUnknown
+
+	result := ValidateCheckoutCompatibility(CatalogPublicationEligibilityInput{
+		Fixture: fixture,
+		ImageReadiness: ImageReadiness{
+			Ready:  false,
+			Reason: ImageReadinessQuarantined,
+		},
+	})
+	assertProblem(t, result, ProblemListingNotPublished)
+	if len(result.Issues) != 1 ||
+		result.Issues[0].Field != "primary_image_state" ||
+		result.Issues[0].ReasonCode != "primary_image_not_ready" {
+		t.Fatalf("checkout compatibility issue = %#v, want bounded image rejection", result.Issues)
+	}
+}
+
 func TestValidationRejectsMissingPublishedLineageForReadsAndCheckout(t *testing.T) {
 	tests := []struct {
 		name            string
