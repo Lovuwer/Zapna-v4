@@ -93,6 +93,15 @@
   The request migration remains unusable without authoritative deployed-caller,
   telemetry-window, and drain evidence. Repository search does not satisfy
   that evidence gate.
+- [ ] The V2-024 request migration validator consumes only the two closed
+  schemas under `packages/api-contracts/fixtures/v2-024/` and RFC 8785
+  canonical external evidence bound to the candidate source SHA and service
+  OpenAPI Git blob. Missing, stale, expired, unknown-caller, short-window, or
+  nonzero Plan 13 drain evidence blocks applicability with no exception ID.
+- [ ] `publishCatalog` must first declare the exact required closed
+  `X-Internal-API-Version: 1` OpenAPI header under ordinary V2-050 authority.
+  The classifier audits that precondition separately and never counts it as
+  the request migration's third mutation.
 
 ## Spec Coverage Matrix
 

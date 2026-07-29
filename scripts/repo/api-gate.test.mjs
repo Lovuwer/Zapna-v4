@@ -2196,25 +2196,135 @@ test("V2-024 required response exception classifies exactly thirteen catalog kin
   }
 });
 
-test("V2-024 catalog kind primary image request migration classifies exactly two body members", async () => {
+test("V2-024 catalog kind primary image request mutation contains exactly two body members", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const candidate = apiGate.createV2024PublishRequestCandidate(authority.requestProjection);
+  const result = await apiGate.classifyV2024PublishRequestMutation(process.cwd(), candidate);
+
+  assert.equal(result.change_class, "breaking");
+  assert.equal(result.publish_request_mutation_state, "exact");
+  assert.equal(result.publish_request_mutation_changes.length, 2);
+  assert.equal(result.ordinary_compatibility_changes.length, 0);
+  for (const change of result.publish_request_mutation_changes) {
+    assert.equal(change.change_class, "breaking");
+  }
+});
+
+test("V2-024 catalog kind primary image request migration blocks exact mutation without live evidence", async () => {
   const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
   const candidate = apiGate.createV2024PublishRequestCandidate(authority.requestProjection);
   const result = await apiGate.classifyV2024PublishRequestMigration(process.cwd(), candidate);
 
   assert.equal(result.change_class, "breaking");
-  assert.equal(result.publish_request_migration_state, "applicable");
-  assert.deepEqual(result.publish_request_migration_ids, [
-    "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
-  ]);
-  assert.equal(result.publish_request_migration_changes.length, 2);
-  assert.equal(result.ordinary_compatibility_changes.length, 0);
-  for (const change of result.publish_request_migration_changes) {
-    assert.equal(change.change_class, "breaking");
-    assert.equal(
-      change.publish_request_migration_id,
-      "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
-    );
+  assert.equal(result.publish_request_migration_state, "blocked");
+  assert.deepEqual(result.publish_request_migration_ids, []);
+  assert.deepEqual(result.publish_request_migration_changes, []);
+  assert.match(result.blocking_reason, /evidence|X-Internal-API-Version/i);
+});
+
+test("V2-024 catalog kind primary image request migration requires canonical current evidence and header", async () => {
+  const inventorySchema = JSON.parse(await readFile(
+    join(process.cwd(), "packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.schema.json"),
+    "utf8",
+  ));
+  const migrationSchema = JSON.parse(await readFile(
+    join(process.cwd(), "packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.schema.json"),
+    "utf8",
+  ));
+  assert.equal(inventorySchema.additionalProperties, false);
+  assert.equal(migrationSchema.additionalProperties, false);
+  assert.equal(
+    inventorySchema.properties.schema_version.const,
+    "v2-024-catalog-publish-consumer-inventory.v1",
+  );
+  assert.equal(
+    migrationSchema.properties.schema_version.const,
+    "v2-024-catalog-publish-request-migration.v1",
+  );
+
+  const fixture = await v2024CutoverFixtureRoot();
+  const valid = await apiGate.validateV2024CatalogPublishCutover(fixture.root);
+  assert.deepEqual(valid, {
+    valid: true,
+    inventory_sha256: fixture.migration.inventory_sha256,
+    service_openapi_git_blob: fixture.migration.service_openapi_git_blob,
+  });
+  const authority = await apiGate.loadV2024CompatibilityAuthority(fixture.root);
+  const candidate = apiGate.createV2024PublishRequestCandidate(authority.requestProjection);
+  const applicable = await apiGate.classifyV2024PublishRequestMigration(fixture.root, candidate);
+  assert.equal(applicable.publish_request_migration_state, "applicable");
+  assert.equal(applicable.publish_request_migration_changes.length, 2);
+
+  const cases = [
+    ["missing header", async ({ service }) => {
+      service.paths["/v1/internal/catalog/publish"].post.parameters =
+        service.paths["/v1/internal/catalog/publish"].post.parameters
+          .filter((parameter) => parameter.name !== "X-Internal-API-Version");
+    }, /X-Internal-API-Version/i],
+    ["wrong header version", async ({ service }) => {
+      service.paths["/v1/internal/catalog/publish"].post.parameters
+        .find((parameter) => parameter.name === "X-Internal-API-Version").schema.enum = ["2"];
+    }, /X-Internal-API-Version/i],
+    ["unknown caller", async ({ inventory, migration }) => {
+      inventory.environments[1].unregistered_callers_impossible = false;
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /caller|inventory/i],
+    ["short telemetry", async ({ migration }) => {
+      migration.telemetry.observed_duration_seconds = 60;
+    }, /telemetry|retention/i],
+    ["stale telemetry", async ({ migration }) => {
+      migration.telemetry.window_started_at = new Date(Date.now() - 172_800_000).toISOString();
+      migration.telemetry.window_ended_at = new Date(Date.now() - 169_200_000).toISOString();
+      migration.telemetry.observed_duration_seconds = 3_600;
+    }, /telemetry|stale/i],
+    ["expired evidence", async ({ migration }) => {
+      migration.expires_at = new Date(Date.now() - 60_000).toISOString();
+    }, /expired/i],
+    ["missing Plan 13 drain", async ({ migration }) => {
+      migration.plan_13_drain.old_instances = 1;
+    }, /Plan 13|drain|instances/i],
+    ["wrong candidate SHA", async ({ inventory, migration }) => {
+      inventory.candidate_source_sha = "0".repeat(40);
+      migration.candidate_source_sha = "0".repeat(40);
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /Git|source|SHA/i],
+    ["wrong service OpenAPI blob", async ({ inventory, migration }) => {
+      inventory.service_openapi_git_blob = "0".repeat(40);
+      migration.service_openapi_git_blob = "0".repeat(40);
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /Git|OpenAPI|blob/i],
+  ];
+
+  for (const [name, mutate, reason] of cases) {
+    const value = {
+      service: structuredClone(fixture.service),
+      inventory: structuredClone(fixture.inventory),
+      migration: structuredClone(fixture.migration),
+    };
+    await mutate(value);
+    await writeV2024CutoverFixture(fixture.root, value);
+    const result = await apiGate.validateV2024CatalogPublishCutover(fixture.root);
+    assert.equal(result.valid, false, name);
+    assert.match(result.reason, reason, name);
   }
+
+  await writeV2024CutoverFixture(fixture.root, {
+    service: fixture.service,
+    inventory: fixture.inventory,
+    migration: fixture.migration,
+  });
+  await writeFile(
+    join(fixture.root, "packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.json"),
+    `${JSON.stringify(fixture.migration, null, 2)}\n`,
+  );
+  const noncanonical = await apiGate.validateV2024CatalogPublishCutover(fixture.root);
+  assert.equal(noncanonical.valid, false);
+  assert.match(noncanonical.reason, /canonical JSON/i);
+
+  await rm(join(fixture.root, "packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.json"));
+  const missing = await apiGate.validateV2024CatalogPublishCutover(fixture.root);
+  assert.equal(missing.valid, false);
+  assert.match(missing.reason, /missing.*evidence/i);
 });
 
 test("V2-024 catalog kind primary image required response exception rejects partial and broad mutations", async () => {
@@ -2313,10 +2423,10 @@ test("V2-024 catalog kind primary image request migration rejects every mutation
   for (const [name, mutate] of cases) {
     const candidate = structuredClone(exact);
     mutate(candidate);
-    const result = await apiGate.classifyV2024PublishRequestMigration(process.cwd(), candidate);
+    const result = await apiGate.classifyV2024PublishRequestMutation(process.cwd(), candidate);
     assert.equal(result.change_class, "breaking", name);
-    assert.equal(result.publish_request_migration_state, "blocked", name);
-    assert.deepEqual(result.publish_request_migration_ids, [], name);
+    assert.equal(result.publish_request_mutation_state, "blocked", name);
+    assert.deepEqual(result.publish_request_mutation_changes, [], name);
   }
 });
 
@@ -3752,6 +3862,138 @@ function canonicalTestJSON(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalTestJSON).join(",")}]`;
   return `{${Object.keys(value).sort().map((key) =>
     `${JSON.stringify(key)}:${canonicalTestJSON(value[key])}`).join(",")}}`;
+}
+
+async function v2024CutoverFixtureRoot() {
+  const root = join(tmpdir(), `zapna-v2-024-cutover-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const cloned = spawnSync("git", ["clone", "-q", "--shared", process.cwd(), root], { encoding: "utf8" });
+  assert.equal(cloned.status, 0, cloned.stderr);
+
+  const servicePath = "packages/api-contracts/openapi/core-service.v1.openapi.json";
+  const service = JSON.parse(await readFile(join(root, servicePath), "utf8"));
+  service.paths["/v1/internal/catalog/publish"].post.parameters.push({
+    description: "Closed internal catalog-publish contract version.",
+    in: "header",
+    name: "X-Internal-API-Version",
+    required: true,
+    schema: {
+      description: "Closed internal catalog-publish contract version.",
+      enum: ["1"],
+      type: "string",
+      "x-zapna-enum-mode": "closed",
+    },
+  });
+  await writeFile(join(root, servicePath), `${JSON.stringify(service, null, 2)}\n`);
+
+  git(root, ["add", servicePath]);
+  git(root, [
+    "-c",
+    "user.name=CI",
+    "-c",
+    "user.email=ci@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "test: declare publish version header",
+  ]);
+  const candidateSourceSha = git(root, ["rev-parse", "HEAD"]);
+  const serviceOpenapiGitBlob = git(root, ["rev-parse", `HEAD:${servicePath}`]);
+  const now = Date.now();
+  const approvedAt = new Date(now - 30_000).toISOString();
+  const inventory = {
+    attestation: {
+      approved_at: approvedAt,
+      complete: true,
+      platform_deployment_owner_ref: "owner:platform-deployment",
+    },
+    candidate_source_sha: candidateSourceSha,
+    collected_at: new Date(now - 180_000).toISOString(),
+    environments: ["staging", "production"].map((environment) => ({
+      callers: [{
+        cutover_status: "cut_over",
+        deployed_sha: candidateSourceSha,
+        owner_ref: `owner:imports-${environment}`,
+        request_shape: "catalog_kind_primary_image_state_required.v1",
+        service_identity: `service:import-publisher-${environment}`,
+      }],
+      cutover_status: "cut_over",
+      environment,
+      inventory_source: "deployment-control-plane",
+      inventory_evidence_ref: `evidence:deployment-inventory-${environment}`,
+      inventory_evidence_sha256: `sha256:${(environment === "staging" ? "1" : "2").repeat(64)}`,
+      owner_ref: `owner:${environment}-platform`,
+      queue_worker_producers: [`worker:import-publisher-${environment}`],
+      unregistered_callers_impossible: true,
+    })),
+    exception_id: "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
+    no_request_or_response_bodies: true,
+    schema_version: "v2-024-catalog-publish-consumer-inventory.v1",
+    service_openapi_git_blob: serviceOpenapiGitBlob,
+    spec_id: "V2-024",
+  };
+  const migration = {
+    approved_at: approvedAt,
+    approvals: {
+      api_platform_owner: {
+        approved: true,
+        approved_at: approvedAt,
+        owner_ref: "owner:api-platform",
+      },
+      deployment_owner: {
+        approved: true,
+        approved_at: approvedAt,
+        owner_ref: "owner:deployment",
+      },
+    },
+    candidate_source_sha: candidateSourceSha,
+    exception_id: "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
+    expires_at: new Date(now + 3_600_000).toISOString(),
+    inventory_sha256: sha256Test(canonicalTestJSON(inventory)),
+    no_request_or_response_bodies: true,
+    plan_13_drain: {
+      evidence_ref: "evidence:v2-024-plan13-drain-test",
+      evidence_sha256: `sha256:${"4".repeat(64)}`,
+      observed_at: new Date(now - 60_000).toISOString(),
+      old_connections: 0,
+      old_instances: 0,
+      queued_in_flight_publish_work: 0,
+    },
+    schema_version: "v2-024-catalog-publish-request-migration.v1",
+    service_openapi_git_blob: serviceOpenapiGitBlob,
+    spec_id: "V2-024",
+    telemetry: {
+      all_callers_emit_required_shape: true,
+      evidence_ref: "evidence:catalog-publish-telemetry",
+      evidence_sha256: `sha256:${"3".repeat(64)}`,
+      longest_retry_queue_retention_seconds: 3_600,
+      observed_duration_seconds: 7_140,
+      source: "catalog-publish-route-telemetry",
+      unknown_caller_count: 0,
+      window_ended_at: new Date(now - 60_000).toISOString(),
+      window_started_at: new Date(now - 7_200_000).toISOString(),
+    },
+  };
+  await writeV2024CutoverFixture(root, { service, inventory, migration });
+  return { root, service, inventory, migration };
+}
+
+async function writeV2024CutoverFixture(root, { service, inventory, migration }) {
+  const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const evidenceRoot = join(root, "packages/api-contracts/fixtures/v2-024");
+  await mkdir(evidenceRoot, { recursive: true });
+  await writeFile(servicePath, `${JSON.stringify(service, null, 2)}\n`);
+  await writeFile(
+    join(evidenceRoot, "catalog-publish-consumer-inventory.json"),
+    `${canonicalTestJSON(inventory)}\n`,
+  );
+  await writeFile(
+    join(evidenceRoot, "catalog-publish-request-migration.json"),
+    `${canonicalTestJSON(migration)}\n`,
+  );
+}
+
+function sha256Test(value) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
 }
 
 function restoreEnv(name, value) {

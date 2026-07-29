@@ -363,6 +363,29 @@ Missing, unknown, or unverifiable callers block the wire cutover. Before both
 body members exist, the live migration subset is `not_applicable`, empty, and
 contains no exception ID.
 
+The external inputs have two closed schemas:
+`packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.schema.json`
+and
+`packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.schema.json`.
+At a cutover checkpoint, the deployment authority supplies RFC 8785 canonical
+JSON at the corresponding paths without the `.schema` suffix. Those evidence
+documents bind to the candidate source SHA, the current service OpenAPI Git
+blob, and each other by SHA-256; expire within 24 hours; contain no request or
+response bodies; and prove exact staging and production identities, queue
+producers, a telemetry window at least as long as the longest retained retry,
+zero unknown callers, two explicit owner approvals, and Plan 13 zero-drain
+evidence. They are external cutover facts, not example fixtures and not
+repository-generated claims.
+
+The live classifier remains `blocked`, empty, and ID-free when either evidence
+document is missing or noncanonical, a Git binding differs, a caller is unknown,
+telemetry is short or stale, evidence is expired, Plan 13 drain is nonzero, or
+the exact `publishCatalog` OpenAPI operation does not already declare one
+required closed `X-Internal-API-Version` header with value `1`. The header is
+validated separately and removed from the two-member comparison projection; its
+declaration must land under ordinary V2-050 contract authority before this
+migration can apply.
+
 Any different route, method, operation ID, header/version, request member,
 request type, enum, parameter, response, route metadata, emergency evidence,
 or partial/extra application fails `api:compat`. Frozen compatibility

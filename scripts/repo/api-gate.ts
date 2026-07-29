@@ -41,6 +41,21 @@ const V2_024_COMPATIBILITY_FIXTURE_SCHEMA = "v2-024-catalog-compatibility-precha
 const V2_024_COMPATIBILITY_SOURCE_HEAD = "e83d210b4ab63aeb74098a44a9f7de4b0bfc2662";
 const V2_024_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_024_catalog_compatibility_required_response_addition_v1";
 const V2_024_PUBLISH_REQUEST_MIGRATION_ID = "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1";
+const V2_024_PUBLISH_CONSUMER_INVENTORY_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.json";
+const V2_024_PUBLISH_REQUEST_MIGRATION_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.json";
+const V2_024_PUBLISH_CONSUMER_INVENTORY_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.schema.json";
+const V2_024_PUBLISH_REQUEST_MIGRATION_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.schema.json";
+const V2_024_PUBLISH_CONSUMER_INVENTORY_SCHEMA =
+  "v2-024-catalog-publish-consumer-inventory.v1";
+const V2_024_PUBLISH_REQUEST_MIGRATION_SCHEMA =
+  "v2-024-catalog-publish-request-migration.v1";
+const V2_024_REQUIRED_PUBLISH_REQUEST_SHAPE =
+  "catalog_kind_primary_image_state_required.v1";
+const V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const V2_024_COMPATIBILITY_SOURCE_PATHS = {
   service: SERVICE_OPENAPI_PATH,
   storefront: OPENAPI_PATH,
@@ -956,6 +971,10 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     V2_033_REQUIRED_RESPONSE_ADAPTER_PATH,
     V2_033_SEALED_OLD_CLIENT_PATH,
     V2_024_COMPATIBILITY_FIXTURE_PATH,
+    V2_024_PUBLISH_CONSUMER_INVENTORY_SCHEMA_PATH,
+    V2_024_PUBLISH_REQUEST_MIGRATION_SCHEMA_PATH,
+    V2_024_PUBLISH_CONSUMER_INVENTORY_PATH,
+    V2_024_PUBLISH_REQUEST_MIGRATION_PATH,
   ];
   if (emergencyAllowed.allowed) {
     compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
@@ -1082,7 +1101,7 @@ async function classifyLiveV2024Compatibility(root, documents) {
   } else if (requestPresent === V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length) {
     try {
       const candidate = {
-        service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_REQUEST_OPERATIONS.service),
+        service: projectV2024PublishRequestOpenAPI(documents.service),
       };
       request = await classifyV2024PublishRequestMigration(root, candidate);
     } catch (error) {
@@ -1347,7 +1366,7 @@ export async function deriveV2024CompatibilityProjections(root) {
     storefront: projectV2024CompatibilityOpenAPI(documents.storefront, "storefront", V2_024_RESPONSE_OPERATIONS.storefront),
   };
   const requestProjection = {
-    service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_REQUEST_OPERATIONS.service),
+    service: projectV2024PublishRequestOpenAPI(documents.service),
   };
   assertNoV2024CompatibilityPlacements(responseProjection, requestProjection);
   return {
@@ -1503,31 +1522,419 @@ export async function classifyV2024RequiredResponseException(root, candidate) {
   };
 }
 
-export async function classifyV2024PublishRequestMigration(root, candidate) {
+export async function classifyV2024PublishRequestMutation(root, candidate) {
   let authority;
   try {
     authority = await loadV2024CompatibilityAuthority(root);
   } catch (error) {
-    return blockedV2024PublishRequest(error.message);
+    return blockedV2024PublishRequestMutation(error.message);
   }
   const expected = createV2024PublishRequestCandidate(authority.requestProjection);
   if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
-    return blockedV2024PublishRequest("candidate differs from the exact two-member V2-024 publish request migration");
+    return blockedV2024PublishRequestMutation(
+      "candidate differs from the exact two-member V2-024 publish request mutation",
+    );
   }
   const ordinary = classifyV2024ProjectionChanges(authority.requestProjection, candidate);
   if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
       canonicalJSONString(V2_024_PUBLISH_REQUEST_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
-    return blockedV2024PublishRequest("ordinary comparator did not produce the exact two publish request records", ordinary);
+    return blockedV2024PublishRequestMutation(
+      "ordinary comparator did not produce the exact two publish request records",
+      ordinary,
+    );
+  }
+  return {
+    change_class: "breaking",
+    publish_request_mutation_state: "exact",
+    publish_request_mutation_changes: ordinary,
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishRequestMigration(root, candidate) {
+  const mutation = await classifyV2024PublishRequestMutation(root, candidate);
+  if (mutation.publish_request_mutation_state !== "exact") {
+    return blockedV2024PublishRequest(
+      mutation.blocking_reason,
+      mutation.ordinary_compatibility_changes,
+    );
+  }
+  const cutover = await validateV2024CatalogPublishCutover(root);
+  if (!cutover.valid) {
+    return blockedV2024PublishRequest(
+      cutover.reason,
+      mutation.publish_request_mutation_changes,
+    );
   }
   return {
     change_class: "breaking",
     publish_request_migration_state: "applicable",
     publish_request_migration_ids: [V2_024_PUBLISH_REQUEST_MIGRATION_ID],
-    publish_request_migration_changes: ordinary.map((change) => ({
+    publish_request_migration_changes: mutation.publish_request_mutation_changes.map((change) => ({
       ...change,
       publish_request_migration_id: V2_024_PUBLISH_REQUEST_MIGRATION_ID,
     })),
     ordinary_compatibility_changes: [],
+  };
+}
+
+export async function validateV2024CatalogPublishCutover(root) {
+  try {
+    const serviceText = await readFile(join(root, SERVICE_OPENAPI_PATH), "utf8");
+    const service = parseIJSON(serviceText, SERVICE_OPENAPI_PATH);
+    validateV2024PublishVersionHeader(service);
+
+    const inventory = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_CONSUMER_INVENTORY_PATH,
+    );
+    const migration = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_REQUEST_MIGRATION_PATH,
+    );
+    const sourceHead = gitV2024EvidenceObject(root, ["rev-parse", "HEAD"], "candidate source SHA");
+    const serviceOpenapiGitBlob = gitV2024EvidenceObject(
+      root,
+      ["rev-parse", `HEAD:${SERVICE_OPENAPI_PATH}`],
+      "service OpenAPI Git blob",
+    );
+    const worktreeServiceOpenapiGitBlob = gitV2024EvidenceObject(
+      root,
+      ["hash-object", SERVICE_OPENAPI_PATH],
+      "worktree service OpenAPI Git blob",
+    );
+    if (worktreeServiceOpenapiGitBlob !== serviceOpenapiGitBlob) {
+      throw new Error("V2-024 publish cutover service OpenAPI differs from the candidate Git object");
+    }
+    const now = Date.now();
+
+    validateV2024ConsumerInventory(
+      inventory,
+      sourceHead,
+      serviceOpenapiGitBlob,
+      now,
+    );
+    validateV2024RequestMigrationEvidence(
+      migration,
+      inventory,
+      sourceHead,
+      serviceOpenapiGitBlob,
+      now,
+    );
+    return {
+      valid: true,
+      inventory_sha256: migration.inventory_sha256,
+      service_openapi_git_blob: serviceOpenapiGitBlob,
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function validateV2024PublishVersionHeader(service) {
+  const operation = service?.paths?.["/v1/internal/catalog/publish"]?.post;
+  if (operation?.operationId !== "publishCatalog") {
+    throw new Error("V2-024 publish cutover lacks the exact publishCatalog operation");
+  }
+  const parameters = Array.isArray(operation.parameters) ? operation.parameters : [];
+  const headers = parameters.filter((parameter) =>
+    parameter?.in === "header" && parameter?.name === "X-Internal-API-Version");
+  const header = headers[0];
+  if (headers.length !== 1 ||
+      header.required !== true ||
+      header.schema?.type !== "string" ||
+      canonicalJSONString(header.schema?.enum) !== canonicalJSONString(["1"]) ||
+      header.schema?.["x-zapna-enum-mode"] !== "closed") {
+    throw new Error(
+      "V2-024 publish cutover requires exactly one audited X-Internal-API-Version: 1 header contract",
+    );
+  }
+}
+
+async function readCanonicalV2024CutoverEvidence(root, path) {
+  let text;
+  try {
+    text = await readFile(join(root, path), "utf8");
+  } catch {
+    throw new Error(`V2-024 publish cutover is missing external evidence ${path}`);
+  }
+  const value = parseIJSON(text, path);
+  if (`${canonicalJSONString(value)}\n` !== text) {
+    throw new Error(`${path} must be RFC 8785 canonical JSON`);
+  }
+  return value;
+}
+
+function gitV2024EvidenceObject(root, args, label) {
+  const result = spawnSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const value = result.stdout?.trim();
+  if (result.status !== 0 || !/^[0-9a-f]{40}$/.test(value ?? "")) {
+    throw new Error(`V2-024 publish cutover cannot resolve ${label}`);
+  }
+  return value;
+}
+
+function validateV2024ConsumerInventory(inventory, sourceHead, serviceOpenapiGitBlob, now) {
+  assertV2024EvidenceKeys(inventory, [
+    "attestation",
+    "candidate_source_sha",
+    "collected_at",
+    "environments",
+    "exception_id",
+    "no_request_or_response_bodies",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+  ], "consumer inventory");
+  if (inventory.schema_version !== V2_024_PUBLISH_CONSUMER_INVENTORY_SCHEMA ||
+      inventory.spec_id !== "V2-024" ||
+      inventory.exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID ||
+      inventory.candidate_source_sha !== sourceHead ||
+      inventory.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      inventory.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 consumer inventory identity or Git binding is invalid");
+  }
+  assertV2024CurrentTime(inventory.collected_at, now, "consumer inventory collected_at");
+  assertV2024EvidenceKeys(
+    inventory.attestation,
+    ["approved_at", "complete", "platform_deployment_owner_ref"],
+    "consumer inventory attestation",
+  );
+  if (inventory.attestation.complete !== true ||
+      !nonEmptyString(inventory.attestation.platform_deployment_owner_ref)) {
+    throw new Error("V2-024 consumer inventory requires complete deployment-owner attestation");
+  }
+  assertV2024CurrentTime(
+    inventory.attestation.approved_at,
+    now,
+    "consumer inventory attestation approved_at",
+  );
+  if (!Array.isArray(inventory.environments) || inventory.environments.length !== 2) {
+    throw new Error("V2-024 consumer inventory must contain staging and production");
+  }
+  const environments = new Set();
+  const callerIdentities = new Set();
+  for (const environment of inventory.environments) {
+    assertV2024EvidenceKeys(environment, [
+      "callers",
+      "cutover_status",
+      "environment",
+      "inventory_evidence_ref",
+      "inventory_evidence_sha256",
+      "inventory_source",
+      "owner_ref",
+      "queue_worker_producers",
+      "unregistered_callers_impossible",
+    ], "consumer inventory environment");
+    if (!["staging", "production"].includes(environment.environment) ||
+        environments.has(environment.environment)) {
+      throw new Error("V2-024 consumer inventory environments are invalid");
+    }
+    environments.add(environment.environment);
+    if (environment.inventory_source !== "deployment-control-plane" ||
+        !/^evidence:[A-Za-z0-9._:-]+$/.test(environment.inventory_evidence_ref ?? "") ||
+        !/^sha256:[0-9a-f]{64}$/.test(environment.inventory_evidence_sha256 ?? "") ||
+        !nonEmptyString(environment.owner_ref) ||
+        environment.cutover_status !== "cut_over" ||
+        environment.unregistered_callers_impossible !== true) {
+      throw new Error(
+        `V2-024 ${environment.environment} consumer inventory cannot exclude unknown callers`,
+      );
+    }
+    if (!Array.isArray(environment.queue_worker_producers) ||
+        environment.queue_worker_producers.length === 0 ||
+        environment.queue_worker_producers.some((producer) => !nonEmptyString(producer))) {
+      throw new Error(`V2-024 ${environment.environment} queue-worker inventory is incomplete`);
+    }
+    if (!Array.isArray(environment.callers) || environment.callers.length === 0) {
+      throw new Error(`V2-024 ${environment.environment} caller inventory is empty`);
+    }
+    for (const caller of environment.callers) {
+      assertV2024EvidenceKeys(caller, [
+        "cutover_status",
+        "deployed_sha",
+        "owner_ref",
+        "request_shape",
+        "service_identity",
+      ], "consumer inventory caller");
+      if (!nonEmptyString(caller.service_identity) ||
+          callerIdentities.has(caller.service_identity) ||
+          !nonEmptyString(caller.owner_ref) ||
+          !/^[0-9a-f]{40}$/.test(caller.deployed_sha ?? "") ||
+          caller.request_shape !== V2_024_REQUIRED_PUBLISH_REQUEST_SHAPE ||
+          caller.cutover_status !== "cut_over") {
+        throw new Error(`V2-024 ${environment.environment} caller inventory is invalid`);
+      }
+      callerIdentities.add(caller.service_identity);
+    }
+  }
+  if (!environments.has("staging") || !environments.has("production")) {
+    throw new Error("V2-024 consumer inventory must prove staging and production");
+  }
+}
+
+function validateV2024RequestMigrationEvidence(
+  migration,
+  inventory,
+  sourceHead,
+  serviceOpenapiGitBlob,
+  now,
+) {
+  assertV2024EvidenceKeys(migration, [
+    "approved_at",
+    "approvals",
+    "candidate_source_sha",
+    "exception_id",
+    "expires_at",
+    "inventory_sha256",
+    "no_request_or_response_bodies",
+    "plan_13_drain",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+    "telemetry",
+  ], "request migration evidence");
+  const inventorySha256 = sha256(canonicalJSONString(inventory));
+  if (migration.schema_version !== V2_024_PUBLISH_REQUEST_MIGRATION_SCHEMA ||
+      migration.spec_id !== "V2-024" ||
+      migration.exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID ||
+      migration.candidate_source_sha !== sourceHead ||
+      migration.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      migration.inventory_sha256 !== inventorySha256 ||
+      migration.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 request migration evidence identity or Git binding is invalid");
+  }
+  const approvedAt = assertV2024CurrentTime(migration.approved_at, now, "request migration approved_at");
+  const collectedAt = Date.parse(inventory.collected_at);
+  const inventoryApprovedAt = Date.parse(inventory.attestation.approved_at);
+  const expiresAt = Date.parse(migration.expires_at);
+  if (!isValidDateTime(migration.expires_at) ||
+      expiresAt <= now ||
+      expiresAt - approvedAt > V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS) {
+    throw new Error("V2-024 request migration evidence is expired or has an invalid validity window");
+  }
+
+  assertV2024EvidenceKeys(migration.telemetry, [
+    "all_callers_emit_required_shape",
+    "evidence_ref",
+    "evidence_sha256",
+    "longest_retry_queue_retention_seconds",
+    "observed_duration_seconds",
+    "source",
+    "unknown_caller_count",
+    "window_ended_at",
+    "window_started_at",
+  ], "request migration telemetry");
+  const windowStartedAt = assertV2024CurrentTime(
+    migration.telemetry.window_started_at,
+    now,
+    "telemetry window_started_at",
+  );
+  const windowEndedAt = assertV2024CurrentTime(
+    migration.telemetry.window_ended_at,
+    now,
+    "telemetry window_ended_at",
+  );
+  const retention = migration.telemetry.longest_retry_queue_retention_seconds;
+  const observed = migration.telemetry.observed_duration_seconds;
+  const windowDuration = Math.floor((windowEndedAt - windowStartedAt) / 1000);
+  if (migration.telemetry.source !== "catalog-publish-route-telemetry" ||
+      !/^evidence:[A-Za-z0-9._:-]+$/.test(migration.telemetry.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.telemetry.evidence_sha256 ?? "") ||
+      !Number.isInteger(retention) || retention <= 0 ||
+      !Number.isInteger(observed) ||
+      observed < retention ||
+      observed > windowDuration + 1 ||
+      windowDuration < retention ||
+      windowEndedAt > approvedAt ||
+      collectedAt > inventoryApprovedAt ||
+      inventoryApprovedAt > approvedAt ||
+      migration.telemetry.unknown_caller_count !== 0 ||
+      migration.telemetry.all_callers_emit_required_shape !== true) {
+    throw new Error(
+      "V2-024 request migration telemetry must cover retry retention with zero unknown callers",
+    );
+  }
+
+  assertV2024EvidenceKeys(migration.plan_13_drain, [
+    "evidence_ref",
+    "evidence_sha256",
+    "observed_at",
+    "old_connections",
+    "old_instances",
+    "queued_in_flight_publish_work",
+  ], "Plan 13 drain evidence");
+  const drainObservedAt = assertV2024CurrentTime(
+    migration.plan_13_drain.observed_at,
+    now,
+    "Plan 13 drain observed_at",
+  );
+  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.plan_13_drain.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.plan_13_drain.evidence_sha256 ?? "") ||
+      drainObservedAt > approvedAt ||
+      migration.plan_13_drain.old_connections !== 0 ||
+      migration.plan_13_drain.old_instances !== 0 ||
+      migration.plan_13_drain.queued_in_flight_publish_work !== 0) {
+    throw new Error("V2-024 Plan 13 drain evidence must prove zero old work and instances");
+  }
+
+  assertV2024EvidenceKeys(
+    migration.approvals,
+    ["api_platform_owner", "deployment_owner"],
+    "request migration approvals",
+  );
+  for (const [role, approval] of Object.entries(migration.approvals)) {
+    assertV2024EvidenceKeys(
+      approval,
+      ["approved", "approved_at", "owner_ref"],
+      `${role} approval`,
+    );
+    if (approval.approved !== true || !nonEmptyString(approval.owner_ref)) {
+      throw new Error(`V2-024 request migration ${role} approval is invalid`);
+    }
+    const roleApprovedAt = assertV2024CurrentTime(
+      approval.approved_at,
+      now,
+      `${role} approved_at`,
+    );
+    if (roleApprovedAt > approvedAt) {
+      throw new Error(`V2-024 request migration ${role} approval is newer than the cutover approval`);
+    }
+  }
+}
+
+function assertV2024EvidenceKeys(value, keys, label) {
+  if (value === null ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      canonicalJSONString(Object.keys(value).sort()) !== canonicalJSONString([...keys].sort())) {
+    throw new Error(`V2-024 ${label} has missing or extra fields`);
+  }
+}
+
+function assertV2024CurrentTime(value, now, label) {
+  const timestamp = Date.parse(value);
+  if (!isValidDateTime(value) ||
+      timestamp > now ||
+      now - timestamp > V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS) {
+    throw new Error(`V2-024 ${label} is stale or invalid`);
+  }
+  return timestamp;
+}
+
+function blockedV2024PublishRequestMutation(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_request_mutation_state: "blocked",
+    publish_request_mutation_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
   };
 }
 
@@ -1760,6 +2167,11 @@ function projectV2024CompatibilityOpenAPI(openapi, surface, inventory) {
     }
     paths[path][method] = structuredClone(operation);
   }
+  const publishOperation = paths["/v1/internal/catalog/publish"]?.post;
+  if (Array.isArray(publishOperation?.parameters)) {
+    publishOperation.parameters = publishOperation.parameters.filter((parameter) =>
+      parameter?.in !== "header" || parameter?.name !== "X-Internal-API-Version");
+  }
   const projection = {
     openapi: openapi.openapi,
     info: structuredClone(openapi.info),
@@ -1771,6 +2183,14 @@ function projectV2024CompatibilityOpenAPI(openapi, surface, inventory) {
   }
   includeV2033ReferenceClosure(openapi, projection);
   return projection;
+}
+
+function projectV2024PublishRequestOpenAPI(openapi) {
+  return projectV2024CompatibilityOpenAPI(
+    openapi,
+    "service",
+    V2_024_REQUEST_OPERATIONS.service,
+  );
 }
 
 function assertNoV2024CompatibilityPlacements(responseProjection, requestProjection) {
