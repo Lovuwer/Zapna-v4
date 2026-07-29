@@ -25,6 +25,33 @@ const LEGACY_OPENAPI_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.json";
 const LEGACY_COMPAT_ALIAS_PATH = "packages/api-contracts/openapi/core.v1.compat-baseline.json";
 const OLD_CLIENT_COMPAT_FIXTURE_PATH = "packages/api-contracts/fixtures/old-client-compatibility.v1.json";
 const OLD_CLIENT_PARSER_PREFIX = "packages/api-contracts/fixtures/old-clients/";
+const V2_033_SEALED_OLD_CLIENT_PATH = "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs";
+const V2_033_SEALED_OLD_CLIENT_SHA256 = "sha256:7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a";
+const V2_033_SEALED_GENERATED_CORE_SHA256 = "sha256:81a2df961a24fe624a9a6561019fea8212cdb2657bd2c62b6e5692eb47c61b2b";
+const V2_033_REQUIRED_RESPONSE_FIXTURE_PATH = "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json";
+const V2_033_PLAN_27_VERDICT_PATH = "docs/release/production-readiness/v2-033/reviews/26-import-kind-runtime/finding-resolution.json";
+const V2_033_REQUIRED_RESPONSE_ADAPTER_PATH = "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs";
+const V2_033_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_033_import_kind_required_response_addition_v1";
+const V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA = "v2-033-import-kind-required-response-prechange.v1";
+const V2_033_APPROVED_PLAN_27_HEAD = "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e";
+const V2_033_REQUIRED_RESPONSE_SOURCE_PATHS = {
+  service: SERVICE_OPENAPI_PATH,
+  storefront: OPENAPI_PATH,
+};
+const V2_033_REQUIRED_RESPONSE_INVENTORY = {
+  service: [
+    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "ImportParseRunSample", "source_format"],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "ImportParseRunHandoff", "source_format"],
+  ],
+  storefront: [
+    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null],
+  ],
+};
 const OLD_GENERATED_CLIENT_PACKAGE = "@zapna/api-client-ts";
 const REQUIRED_OLD_GENERATED_CLIENT_EXPORTS = [
   "API_CLIENT_VERSION",
@@ -766,11 +793,24 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   const serviceClassification = serviceBaselinePresent
     ? classifyOpenAPIChange(await readJson(join(root, SERVICE_COMPAT_BASELINE_PATH)), serviceCurrent, spec)
     : { change_class: "none", changes: [] };
+  const requiredResponseException = await classifyLiveV2033RequiredResponseException(root, {
+    service: serviceCurrent,
+    storefront: current,
+  });
+  const requiredResponseEvidenceKeys = new Set(
+    requiredResponseException.required_response_exception_changes.map(v2033RequiredResponseEvidenceKey),
+  );
   const emergencyAllowed = await emergencyExceptionAllowed(root);
   const trailerBreakingAllowed = emergencyAllowed.allowed || introducesHigherAPIMajor(baseline, current);
   const enumViolations = findOpenAPIEnumModeViolations(current);
-  const blockingChanges = classification.changes.filter((change) => change.change_class === "breaking" && !change.compatibility_exempt);
-  const blockingServiceChanges = serviceClassification.changes.filter((change) => change.change_class === "breaking" && !change.compatibility_exempt);
+  const blockingChanges = classification.changes.filter((change) =>
+    change.change_class === "breaking" &&
+    !change.compatibility_exempt &&
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "storefront", ...change })));
+  const blockingServiceChanges = serviceClassification.changes.filter((change) =>
+    change.change_class === "breaking" &&
+    !change.compatibility_exempt &&
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "service", ...change })));
   const failures = [];
   if (serviceArtifactPresent && sha256(baselineText) !== FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256) {
     failures.push("the frozen V2-050 storefront compatibility baseline was refreshed");
@@ -790,29 +830,110 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   if (blockingServiceChanges.length > 0 && !emergencyAllowed.allowed) {
     failures.push(...blockingServiceChanges.map((change) => `full service: ${change.message}`));
   }
+  if (requiredResponseException.required_response_exception_state === "blocked") {
+    failures.push(`V2-033 required-response exception: ${requiredResponseException.blocking_reason}`);
+  }
 
-  const compatPaths = [OPENAPI_PATH, COMPAT_BASELINE_PATH, SERVICE_OPENAPI_PATH, SERVICE_COMPAT_BASELINE_PATH];
+  const compatPaths = [
+    OPENAPI_PATH,
+    COMPAT_BASELINE_PATH,
+    SERVICE_OPENAPI_PATH,
+    SERVICE_COMPAT_BASELINE_PATH,
+    V2_033_REQUIRED_RESPONSE_FIXTURE_PATH,
+    V2_033_PLAN_27_VERDICT_PATH,
+    OLD_CLIENT_COMPAT_FIXTURE_PATH,
+    V2_033_REQUIRED_RESPONSE_ADAPTER_PATH,
+    V2_033_SEALED_OLD_CLIENT_PATH,
+  ];
   if (emergencyAllowed.allowed) {
     compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
   }
+  const ordinaryCompatibilityChanges = [
+    ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
+    ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
+  ]
+    .filter((item) => !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)))
+    .sort((left, right) => compareUnicodeCodePoints(canonicalJSONString(left), canonicalJSONString(right)));
+  const effectiveChangeClass = [
+    ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
+    ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
+  ]
+    .filter((item) => !item.compatibility_exempt)
+    .reduce((detected, item) => {
+      const changeClass = requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item))
+        ? "additive"
+        : item.change_class;
+      return CHANGE_RANK[changeClass] > CHANGE_RANK[detected] ? changeClass : detected;
+    }, "none");
   const compatCheck = {
     code: "DRIFT-API-COMPAT",
     status: failures.length === 0 ? "pass" : "fail",
-    message: failures.length === 0 ? `OpenAPI compatibility classified as ${classification.change_class}.` : failures.join("; "),
+    message: failures.length === 0 ? `OpenAPI compatibility classified as ${effectiveChangeClass}.` : failures.join("; "),
     owner: "Backend",
-    action: failures.length === 0 ? "No action required." : "Restore same-major compatibility or attach approved V2-050 emergency exception evidence.",
+    action: failures.length === 0
+      ? "No action required."
+      : requiredResponseException.required_response_exception_state === "blocked"
+        ? "Restore the exact Git-bound V2-033 eight-member response candidate and sealed old-client proof; emergency evidence cannot authorize this exception."
+        : "Restore same-major compatibility or attach approved V2-050 emergency exception evidence.",
     paths: compatPaths,
-    detected_change_class: classification.change_class,
+    detected_change_class: effectiveChangeClass,
     breaking_change_allowed_by: emergencyAllowed.reason,
     changes: classification.changes,
     service_changes: serviceClassification.changes,
+    ordinary_compatibility_changes: ordinaryCompatibilityChanges,
+    ordinary_compatibility_changes_sha256: sha256(canonicalJSONString(ordinaryCompatibilityChanges)),
+    required_response_exception_state: requiredResponseException.required_response_exception_state,
+    required_response_exception_ids: requiredResponseException.required_response_exception_ids,
+    required_response_exception_changes: requiredResponseException.required_response_exception_changes,
   };
-  const trailerCheck = apiChangeTrailerCheck(root, classification.change_class, trailerBreakingAllowed);
+  const trailerCheck = apiChangeTrailerCheck(root, effectiveChangeClass, trailerBreakingAllowed);
   const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
   const v2033Checks = spec === "V2-033"
     ? await collectV2033ImportParserContractChecks(root, current)
     : [];
   return [compatCheck, trailerCheck, oldClientCheck, ...v2033Checks];
+}
+
+async function classifyLiveV2033RequiredResponseException(root, documents) {
+  const present = Object.entries(V2_033_REQUIRED_RESPONSE_INVENTORY).flatMap(([surface, inventory]) =>
+    inventory.filter(([method, path, operationId]) =>
+      documents?.[surface]?.paths?.[path]?.[method]?.operationId === operationId));
+  const expectedCount = Object.values(V2_033_REQUIRED_RESPONSE_INVENTORY).flat().length;
+  if (present.length === 0) {
+    return {
+      change_class: "none",
+      required_response_exception_state: "not_applicable",
+      required_response_exception_ids: [],
+      required_response_exception_changes: [],
+      ordinary_compatibility_changes: [],
+    };
+  }
+  if (present.length !== expectedCount) {
+    return blockedV2033RequiredResponse(
+      `current OpenAPI exposes ${present.length} of ${expectedCount} exact V2-033 operations`,
+    );
+  }
+  let authority;
+  let candidate;
+  try {
+    authority = await loadV2033RequiredResponseAuthority(root);
+    candidate = {
+      service: projectV2033RequiredResponseOpenAPI(documents.service, "service"),
+      storefront: projectV2033RequiredResponseOpenAPI(documents.storefront, "storefront"),
+    };
+  } catch (error) {
+    return blockedV2033RequiredResponse(error.message);
+  }
+  if (canonicalJSONString(candidate) === authority.canonicalProjection) {
+    return {
+      change_class: "none",
+      required_response_exception_state: "not_applicable",
+      required_response_exception_ids: [],
+      required_response_exception_changes: [],
+      ordinary_compatibility_changes: [],
+    };
+  }
+  return classifyV2033RequiredResponseException(root, candidate);
 }
 
 async function emitOpenAPIToTemp(root) {
@@ -922,6 +1043,289 @@ export function classifyOpenAPIChange(baseline, current, spec = "", options = {}
       .reduce((max, item) => CHANGE_RANK[item.change_class] > CHANGE_RANK[max] ? item.change_class : max, "none"),
     changes,
   };
+}
+
+export async function loadV2033RequiredResponseAuthority(root) {
+  const authority = await deriveV2033RequiredResponseProjection(root);
+  const { projection, reviewedHead } = authority;
+  const fixturePath = join(root, V2_033_REQUIRED_RESPONSE_FIXTURE_PATH);
+  const fixtureText = await readFile(fixturePath, "utf8");
+  const fixture = parseIJSON(fixtureText, V2_033_REQUIRED_RESPONSE_FIXTURE_PATH);
+  const expectedKeys = ["exception_id", "plan_27_reviewed_head", "projection_sha256", "schema_version", "service", "storefront"];
+  if (canonicalJSONString(Object.keys(fixture).sort()) !== canonicalJSONString(expectedKeys)) {
+    throw new Error("V2-033 required-response fixture has missing or extra top-level fields");
+  }
+  if (fixture.schema_version !== V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA ||
+      fixture.exception_id !== V2_033_REQUIRED_RESPONSE_EXCEPTION_ID ||
+      fixture.plan_27_reviewed_head !== reviewedHead) {
+    throw new Error("V2-033 required-response fixture identity or reviewed-head binding is invalid");
+  }
+  const canonicalProjection = authority.canonicalProjection;
+  const digest = sha256(canonicalProjection);
+  if (fixture.projection_sha256 !== digest ||
+      canonicalJSONString({ service: fixture.service, storefront: fixture.storefront }) !== canonicalProjection) {
+    throw new Error("V2-033 required-response fixture projection or digest diverges from the approved Git objects");
+  }
+  if (`${canonicalJSONString(fixture)}\n` !== fixtureText) {
+    throw new Error("V2-033 required-response fixture bytes are not RFC 8785 canonical JSON");
+  }
+  return { fixture, projection, reviewedHead, canonicalProjection };
+}
+
+export async function deriveV2033RequiredResponseProjection(root) {
+  const verdictText = await readFile(join(root, V2_033_PLAN_27_VERDICT_PATH), "utf8");
+  const verdict = parseIJSON(verdictText, V2_033_PLAN_27_VERDICT_PATH);
+  const reviewedHead = verdict?.reviewed_head;
+  const approved = verdict?.aggregate_verdict?.slice_scope_verdict === "APPROVE_SLICE_SCOPE"
+    && verdict?.reviewers?.some((reviewer) => reviewer?.slice_scope_verdict === "APPROVE_SLICE_SCOPE");
+  if (!/^[0-9a-f]{40}$/.test(reviewedHead ?? "") ||
+      reviewedHead !== V2_033_APPROVED_PLAN_27_HEAD ||
+      !approved) {
+    throw new Error("V2-033 Plan 27 verdict must record a canonical reviewed_head and APPROVE_SLICE_SCOPE");
+  }
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", reviewedHead, "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (ancestor.status !== 0) {
+    throw new Error(`V2-033 Plan 27 reviewed head ${reviewedHead} is not an ancestor of this checkout`);
+  }
+
+  const projection = {};
+  for (const surface of ["service", "storefront"]) {
+    const sourcePath = V2_033_REQUIRED_RESPONSE_SOURCE_PATHS[surface];
+    const blob = spawnSync("git", ["show", `${reviewedHead}:${sourcePath}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (blob.status !== 0) {
+      throw new Error(`cannot read approved V2-033 Git object ${reviewedHead}:${sourcePath}`);
+    }
+    projection[surface] = projectV2033RequiredResponseOpenAPI(
+      parseIJSON(blob.stdout, `${reviewedHead}:${sourcePath}`),
+      surface,
+    );
+  }
+  assertNoImportKindPlacement(projection);
+  const canonicalProjection = canonicalJSONString(projection);
+  return {
+    projection,
+    reviewedHead,
+    canonicalProjection,
+    projectionSha256: sha256(canonicalProjection),
+  };
+}
+
+export async function renderV2033RequiredResponseFixture(root) {
+  const authority = await deriveV2033RequiredResponseProjection(root);
+  return `${canonicalJSONString({
+    schema_version: V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA,
+    exception_id: V2_033_REQUIRED_RESPONSE_EXCEPTION_ID,
+    plan_27_reviewed_head: authority.reviewedHead,
+    projection_sha256: authority.projectionSha256,
+    service: authority.projection.service,
+    storefront: authority.projection.storefront,
+  })}\n`;
+}
+
+export function createV2033ImportKindCandidate(projection) {
+  const candidate = structuredClone(projection);
+  for (const [surface, inventory] of Object.entries(V2_033_REQUIRED_RESPONSE_INVENTORY)) {
+    for (const [, , , schemaName, requiredAfter] of inventory) {
+      const schema = candidate?.[surface]?.components?.schemas?.[schemaName];
+      if (!schema || schema.type !== "object" || !Array.isArray(schema.required) || !schema.properties) {
+        throw new Error(`V2-033 required-response target schema ${surface}/${schemaName} is invalid`);
+      }
+      schema.properties.import_kind = {
+        type: "string",
+        enum: ["stock_sheet", "fresh_produce_sheet"],
+        "x-zapna-enum-mode": "closed",
+      };
+      const index = requiredAfter === null ? -1 : schema.required.indexOf(requiredAfter);
+      if (requiredAfter !== null && index < 0) {
+        throw new Error(`V2-033 required-response target ${surface}/${schemaName} lacks ${requiredAfter}`);
+      }
+      schema.required.splice(index + 1, 0, "import_kind");
+    }
+  }
+  return candidate;
+}
+
+export async function classifyV2033RequiredResponseException(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2033RequiredResponseAuthority(root);
+  } catch (error) {
+    return blockedV2033RequiredResponse(error.message);
+  }
+  const expected = createV2033ImportKindCandidate(authority.projection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2033RequiredResponse("candidate differs from the exact eight-member V2-033 required-response addition");
+  }
+
+  const ordinary = [];
+  for (const surface of ["service", "storefront"]) {
+    const classification = classifyOpenAPIChange(
+      authority.projection[surface],
+      candidate[surface],
+      "V2-050",
+    );
+    ordinary.push(...classification.changes.map((item) => ({ surface, ...item })));
+  }
+  const expectedEvidence = v2033RequiredResponseExpectedEvidence();
+  const actualEvidence = ordinary.map(v2033RequiredResponseEvidenceKey).sort(compareUnicodeCodePoints);
+  if (canonicalJSONString(actualEvidence) !== canonicalJSONString(expectedEvidence)) {
+    return blockedV2033RequiredResponse("ordinary comparator did not produce the exact eight required-response records", ordinary);
+  }
+  const exceptionChanges = ordinary.map((item) => ({
+    ...item,
+    change_class: "additive",
+    required_response_exception_id: V2_033_REQUIRED_RESPONSE_EXCEPTION_ID,
+  }));
+  return {
+    change_class: "additive",
+    required_response_exception_state: "applicable",
+    required_response_exception_ids: [V2_033_REQUIRED_RESPONSE_EXCEPTION_ID],
+    required_response_exception_changes: exceptionChanges,
+    ordinary_compatibility_changes: [],
+  };
+}
+
+function blockedV2033RequiredResponse(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    required_response_exception_state: "blocked",
+    required_response_exception_ids: [],
+    required_response_exception_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function v2033RequiredResponseExpectedEvidence() {
+  const projection = {};
+  for (const surface of ["service", "storefront"]) {
+    projection[surface] = V2_033_REQUIRED_RESPONSE_INVENTORY[surface].map(([method, path]) =>
+      `${surface}\u0000${method} ${path} response.data.import_kind was added as required\u0000${method} ${path} response.data\u0000false`);
+  }
+  return [...projection.service, ...projection.storefront].sort(compareUnicodeCodePoints);
+}
+
+function v2033RequiredResponseEvidenceKey(item) {
+  return `${item.surface}\u0000${item.message}\u0000${item.path}\u0000${item.compatibility_exempt}`;
+}
+
+function projectV2033RequiredResponseOpenAPI(openapi, surface) {
+  const inventory = V2_033_REQUIRED_RESPONSE_INVENTORY[surface];
+  const paths = {};
+  for (const [method, path, operationId] of inventory) {
+    const sourcePathItem = openapi?.paths?.[path];
+    const operation = sourcePathItem?.[method];
+    if (!operation || operation.operationId !== operationId) {
+      throw new Error(`approved ${surface} OpenAPI lacks exact ${method.toUpperCase()} ${path} ${operationId}`);
+    }
+    if (!paths[path]) {
+      paths[path] = Object.fromEntries(
+        Object.entries(sourcePathItem)
+          .filter(([key]) => !isHTTPMethod(key))
+          .map(([key, value]) => [key, structuredClone(value)]),
+      );
+    }
+    paths[path][method] = structuredClone(operation);
+  }
+  const projection = {
+    openapi: openapi.openapi,
+    info: structuredClone(openapi.info),
+    paths,
+    components: {},
+  };
+  for (const key of ["jsonSchemaDialect", "servers", "tags", "externalDocs"]) {
+    if (openapi[key] !== undefined) projection[key] = structuredClone(openapi[key]);
+  }
+  includeV2033ReferenceClosure(openapi, projection);
+  return projection;
+}
+
+function includeV2033ReferenceClosure(source, projection) {
+  const pending = [];
+  walkJSON(projection.paths, (value, key) => {
+    if (key === "$ref") pending.push(value);
+  });
+  walkJSON(projection.paths, (value, key) => {
+    if (key !== "security" || !Array.isArray(value)) return;
+    for (const requirement of value) {
+      for (const name of Object.keys(requirement ?? {})) {
+        pending.push(`#/components/securitySchemes/${escapeJSONPointer(name)}`);
+      }
+    }
+  });
+  const included = new Set();
+  while (pending.length > 0) {
+    const ref = pending.shift();
+    if (typeof ref !== "string" || !ref.startsWith("#/components/")) {
+      throw new Error(`V2-033 projection rejects external or non-component reference ${String(ref)}`);
+    }
+    const segments = ref.slice(2).split("/").map(unescapeJSONPointer);
+    if (segments.length < 3 || segments[0] !== "components") {
+      throw new Error(`V2-033 projection rejects malformed reference ${ref}`);
+    }
+    const [, section, name] = segments;
+    const componentRef = `#/components/${escapeJSONPointer(section)}/${escapeJSONPointer(name)}`;
+    if (!resolveJSONPointer(source, ref)) {
+      throw new Error(`V2-033 projection has dangling reference ${ref}`);
+    }
+    if (included.has(componentRef)) continue;
+    const component = source?.components?.[section]?.[name];
+    if (component === undefined) {
+      throw new Error(`V2-033 projection has ambiguous component reference ${ref}`);
+    }
+    included.add(componentRef);
+    projection.components[section] ??= {};
+    projection.components[section][name] = structuredClone(component);
+    walkJSON(component, (value, key) => {
+      if (key === "$ref") pending.push(value);
+    });
+  }
+}
+
+function assertNoImportKindPlacement(projection) {
+  const placements = [];
+  walkJSON(projection, (_value, key, path) => {
+    if (key === "import_kind") placements.push(path);
+  });
+  if (placements.length > 0) {
+    throw new Error(`approved V2-033 pre-change projection already contains import_kind: ${placements.join(", ")}`);
+  }
+}
+
+function walkJSON(value, visit, path = "$") {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => walkJSON(item, visit, `${path}[${index}]`));
+    return;
+  }
+  for (const [key, item] of Object.entries(value)) {
+    visit(item, key, `${path}.${key}`);
+    walkJSON(item, visit, `${path}.${key}`);
+  }
+}
+
+function resolveJSONPointer(value, ref) {
+  let current = value;
+  for (const segment of ref.slice(2).split("/").map(unescapeJSONPointer)) {
+    if (!current || typeof current !== "object" || !Object.hasOwn(current, segment)) return undefined;
+    current = current[segment];
+  }
+  return current;
+}
+
+function escapeJSONPointer(value) {
+  return String(value).replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+function unescapeJSONPointer(value) {
+  return value.replaceAll("~1", "/").replaceAll("~0", "~");
 }
 
 function canonicalizeParameters(parameters, openapi) {
@@ -1207,6 +1611,7 @@ export async function checkOldClientCompatibilityFixtures(root) {
   }
 
   await validateSupportedOldClientParsers(root, fixture, failures);
+  await validateV2033OldClientResponses(root, fixture, failures);
 
   return {
     code: "DRIFT-OLD-CLIENT-COMPAT-FIXTURES",
@@ -1214,8 +1619,97 @@ export async function checkOldClientCompatibilityFixtures(root) {
     message: failures.length === 0 ? "Old-client compatibility fixtures passed." : failures.join("; "),
     owner: "Client Platform",
     action: failures.length === 0 ? "No action required." : "Fix old-client compatibility fixtures or current response behavior.",
-    paths: [OLD_CLIENT_COMPAT_FIXTURE_PATH],
+    paths: [
+      OLD_CLIENT_COMPAT_FIXTURE_PATH,
+      V2_033_REQUIRED_RESPONSE_ADAPTER_PATH,
+      V2_033_SEALED_OLD_CLIENT_PATH,
+    ],
   };
+}
+
+async function validateV2033OldClientResponses(root, fixture, failures) {
+  const adapter = fixture.v2_033_response_adapter;
+  if (adapter?.adapter_module !== V2_033_REQUIRED_RESPONSE_ADAPTER_PATH ||
+      adapter?.client_module !== V2_033_SEALED_OLD_CLIENT_PATH ||
+      adapter?.sealed_client_sha256 !== V2_033_SEALED_OLD_CLIENT_SHA256) {
+    failures.push("V2-033 response adapter metadata must use the literal adapter, sealed client, and fixed hash");
+    return;
+  }
+  const cases = fixture.v2_033_required_response_additions;
+  const expectedOperations = ["createImportParseRun", "getImportParseRun", "listImportParseRunRows"];
+  const actualOperations = Array.isArray(cases)
+    ? cases.map((item) => item?.operation_id).sort(compareUnicodeCodePoints)
+    : [];
+  if (canonicalJSONString(actualOperations) !== canonicalJSONString([...expectedOperations].sort(compareUnicodeCodePoints))) {
+    failures.push("v2_033_required_response_additions must equal the exact three public operation IDs");
+    return;
+  }
+  const clientBytes = await readFile(join(root, V2_033_SEALED_OLD_CLIENT_PATH));
+  if (sha256(clientBytes) !== V2_033_SEALED_OLD_CLIENT_SHA256) {
+    failures.push("V2-033 sealed old generated client bytes changed");
+    return;
+  }
+
+  let clientModule;
+  let adapterModule;
+  try {
+    clientModule = await import(pathToFileURL(join(root, V2_033_SEALED_OLD_CLIENT_PATH)).href);
+    adapterModule = await import(pathToFileURL(join(root, V2_033_REQUIRED_RESPONSE_ADAPTER_PATH)).href);
+  } catch (error) {
+    failures.push(`V2-033 old-client adapter could not be imported: ${error.message}`);
+    return;
+  }
+  const manifest = clientModule.OLD_GENERATED_CLIENT_SNAPSHOT;
+  if (!frozenOldGeneratedClientManifestValid(manifest, "1.0.0") ||
+      manifest.generated_core_sha256 !== V2_033_SEALED_GENERATED_CORE_SHA256 ||
+      typeof adapterModule.executeV2033OldClientResponseCase !== "function") {
+    failures.push("V2-033 old-client adapter or sealed generated-client manifest is invalid");
+    return;
+  }
+  const adapterSource = await readFile(join(root, V2_033_REQUIRED_RESPONSE_ADAPTER_PATH), "utf8");
+  if (adapterSource.includes("import_kind") || adapterSource.includes("JSON.parse")) {
+    failures.push("V2-033 response adapter must not read the new member or replace the sealed parser");
+  }
+
+  for (const item of cases) {
+    const kind = item?.current_response?.data?.import_kind;
+    if (!["stock_sheet", "fresh_produce_sheet"].includes(kind)) {
+      failures.push(`${item.name} must include a valid closed import_kind response value`);
+      continue;
+    }
+    for (const forbidden of ["raw_values", "original_filename", "object_key", "signed_url", "publish_instruction"]) {
+      if (jsonHasKey(item.current_response, forbidden)) {
+        failures.push(`${item.name} contains forbidden response evidence field ${forbidden}`);
+      }
+    }
+    try {
+      const result = await adapterModule.executeV2033OldClientResponseCase(clientModule, item);
+      if (canonicalJSONString(result.observation) !== canonicalJSONString(item.expected_old_client_observation)) {
+        failures.push(`${item.name} old-client observation drifted`);
+      }
+      if (jsonHasKey(result.observation, "import_kind")) {
+        failures.push(`${item.name} made import_kind required old-client knowledge`);
+      }
+      if (!Array.isArray(result.requests) || result.requests.length !== 1 ||
+          result.requests[0].method !== item.method || result.requests[0].path !== item.path) {
+        failures.push(`${item.name} old-client request method or path drifted`);
+      }
+      const requestBody = result.requests?.[0]?.body
+        ? parseIJSON(result.requests[0].body, `${item.name} old-client request`)
+        : undefined;
+      if (jsonHasKey(requestBody, "import_kind")) {
+        failures.push(`${item.name} old-client request unexpectedly sent import_kind`);
+      }
+    } catch (error) {
+      failures.push(`${item.name} sealed old-client execution failed: ${error.message}`);
+    }
+  }
+}
+
+function jsonHasKey(value, expected) {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some((item) => jsonHasKey(item, expected));
+  return Object.entries(value).some(([key, item]) => key === expected || jsonHasKey(item, expected));
 }
 
 async function validateSupportedOldClientParsers(root, fixture, failures) {
@@ -4087,6 +4581,134 @@ function stableStringify(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+}
+
+function parseIJSON(text, label) {
+  let index = 0;
+  const fail = (message) => {
+    throw new Error(`${label}: ${message} at byte ${index}`);
+  };
+  const whitespace = () => {
+    while (index < text.length && /\s/.test(text[index])) index += 1;
+  };
+  const stringToken = () => {
+    if (text[index] !== "\"") fail("expected string");
+    const start = index++;
+    while (index < text.length) {
+      if (text[index] === "\\") {
+        index += 2;
+        continue;
+      }
+      if (text[index++] === "\"") {
+        try {
+          return JSON.parse(text.slice(start, index));
+        } catch {
+          fail("invalid string");
+        }
+      }
+    }
+    fail("unterminated string");
+  };
+  const value = () => {
+    whitespace();
+    if (text[index] === "{") {
+      index += 1;
+      whitespace();
+      const keys = new Set();
+      if (text[index] === "}") {
+        index += 1;
+        return;
+      }
+      while (index < text.length) {
+        const key = stringToken();
+        if (keys.has(key)) fail(`duplicate object key ${key}`);
+        keys.add(key);
+        whitespace();
+        if (text[index++] !== ":") fail("expected colon");
+        value();
+        whitespace();
+        if (text[index] === "}") {
+          index += 1;
+          return;
+        }
+        if (text[index++] !== ",") fail("expected comma");
+        whitespace();
+      }
+      fail("unterminated object");
+    }
+    if (text[index] === "[") {
+      index += 1;
+      whitespace();
+      if (text[index] === "]") {
+        index += 1;
+        return;
+      }
+      while (index < text.length) {
+        value();
+        whitespace();
+        if (text[index] === "]") {
+          index += 1;
+          return;
+        }
+        if (text[index++] !== ",") fail("expected comma");
+      }
+      fail("unterminated array");
+    }
+    if (text[index] === "\"") {
+      stringToken();
+      return;
+    }
+    const match = text.slice(index).match(/^(?:-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/);
+    if (!match) fail("invalid value");
+    index += match[0].length;
+  };
+  value();
+  whitespace();
+  if (index !== text.length) fail("trailing content");
+  const parsed = JSON.parse(text);
+  canonicalJSONString(parsed);
+  return parsed;
+}
+
+function canonicalJSONString(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("RFC 8785 rejects non-finite numbers");
+    return JSON.stringify(value);
+  }
+  if (typeof value === "string") {
+    assertIJSONString(value);
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJSONString).join(",")}]`;
+  if (!value || typeof value !== "object") throw new Error(`RFC 8785 rejects ${typeof value}`);
+  return `{${Object.keys(value)
+    .sort(compareUnicodeCodePoints)
+    .map((key) => `${canonicalJSONString(key)}:${canonicalJSONString(value[key])}`)
+    .join(",")}}`;
+}
+
+function assertIJSONString(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) throw new Error("I-JSON rejects lone high surrogate");
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new Error("I-JSON rejects lone low surrogate");
+    }
+  }
+}
+
+function compareUnicodeCodePoints(left, right) {
+  const a = [...left].map((item) => item.codePointAt(0));
+  const b = [...right].map((item) => item.codePointAt(0));
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return a.length - b.length;
 }
 
 function escapeRegExp(value) {
