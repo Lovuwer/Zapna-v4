@@ -197,6 +197,9 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 	if result := validateCatalogStateValues(input); !result.OK() {
 		return result
 	}
+	if result := validateStaticCompatibility(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, true); !result.OK() {
 		return result
 	}
@@ -252,6 +255,9 @@ func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) Valida
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
 	}
 	if result := validateCatalogStateValues(request.Context); !result.OK() {
+		return result
+	}
+	if result := validateStaticCompatibility(request.Context); !result.OK() {
 		return result
 	}
 	if result := validateListingLinks(request.Context, true); !result.OK() {

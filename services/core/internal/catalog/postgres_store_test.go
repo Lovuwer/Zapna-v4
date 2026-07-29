@@ -64,6 +64,68 @@ func TestPublishPostgresRuntimePassesSameCallerTransactionToReadinessAndCompleti
 	}
 }
 
+func TestCatalogReadRuntimesPassExactCallerTransactionAndRejectNilResolver(t *testing.T) {
+	tx := &catalogRuntimeTestTx{}
+	resolver := &catalogRuntimeReadinessRecorder{}
+	scope := CatalogScope{TenantID: publishTenantID, StoreID: publishStoreID, OutletID: publishOutletID}
+
+	readQueries := postgresPublishedReadQueries{
+		tx:      tx,
+		runtime: PublishedReadPostgresRuntime{ImageReadinessResolver: resolver},
+	}
+	if _, err := readQueries.ResolveProductImageReadinessBatch(
+		context.Background(), scope, []string{publishImageUploadID}, ImageReadinessPurposeCustomerList,
+	); err != nil {
+		t.Fatalf("resolve list image readiness: %v", err)
+	}
+	if _, err := readQueries.ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeCustomerDetail,
+	); err != nil {
+		t.Fatalf("resolve detail image readiness: %v", err)
+	}
+	snapshotQueries := postgresSnapshotQueries{
+		tx:      tx,
+		runtime: SnapshotPostgresRuntime{ImageReadinessResolver: resolver},
+	}
+	if _, err := snapshotQueries.ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeCheckoutSnapshot,
+	); err != nil {
+		t.Fatalf("resolve snapshot image readiness: %v", err)
+	}
+	visibilityQueries := postgresVisibilityQueries{
+		tx:      tx,
+		runtime: VisibilityPostgresRuntime{ImageReadinessResolver: resolver},
+	}
+	if _, err := visibilityQueries.ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeVisibility,
+	); err != nil {
+		t.Fatalf("resolve visibility image readiness: %v", err)
+	}
+
+	if resolver.tx != tx {
+		t.Fatalf("readiness transaction = %p, want exact caller transaction %p", resolver.tx, tx)
+	}
+	if resolver.calls != 4 {
+		t.Fatalf("readiness runtime calls = %d, want list/detail/snapshot/visibility", resolver.calls)
+	}
+
+	if _, err := (postgresPublishedReadQueries{tx: tx}).ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeCustomerDetail,
+	); !errors.Is(err, ErrImageReadinessUnavailable) {
+		t.Fatalf("nil detail resolver error = %v, want %v", err, ErrImageReadinessUnavailable)
+	}
+	if _, err := (postgresSnapshotQueries{tx: tx}).ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeCheckoutSnapshot,
+	); !errors.Is(err, ErrImageReadinessUnavailable) {
+		t.Fatalf("nil snapshot resolver error = %v, want %v", err, ErrImageReadinessUnavailable)
+	}
+	if _, err := (postgresVisibilityQueries{tx: tx}).ResolveProductImageReadiness(
+		context.Background(), scope, publishImageUploadID, ImageReadinessPurposeVisibility,
+	); !errors.Is(err, ErrImageReadinessUnavailable) {
+		t.Fatalf("nil visibility resolver error = %v, want %v", err, ErrImageReadinessUnavailable)
+	}
+}
+
 type catalogRuntimeReadinessRecorder struct {
 	tx    coredb.Tx
 	calls int

@@ -96,6 +96,7 @@ type VisibilityListingState struct {
 	Listing                coredb.CatalogListing
 	ProductStatus          ProductStatus
 	CategoryStatus         CategoryStatus
+	ProductCatalogKind     CatalogKind
 	ProductImageUploadID   string
 	StockQuantity          string
 	StockSourceImportRunID string

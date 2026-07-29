@@ -297,6 +297,40 @@ func TestSnapshotHTTPHandlerFailsClosedWhenSourceUnavailable(t *testing.T) {
 	assertSnapshotProblem(t, response, http.StatusInternalServerError, "system.internal")
 }
 
+func TestSnapshotHTTPHandlerReadinessDenialReturnsUniformNotFound(t *testing.T) {
+	row := snapshotRowFixture()
+	tests := []struct {
+		name      string
+		readiness ImageReadiness
+		err       error
+	}{
+		{name: "denied", readiness: ImageReadiness{Reason: ImageReadinessNotFound}},
+		{name: "malformed", readiness: ImageReadiness{Ready: true, Reason: ImageReadinessNotFound}},
+		{name: "unavailable", err: ErrImageReadinessUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := NewMemorySnapshotDataSource()
+			store.SetSnapshot(row)
+			store.SetImageReadiness(tt.readiness, tt.err)
+			handler := NewSnapshotHTTPHandler(SnapshotHTTPConfig{
+				DataSource:    store,
+				GuardSnapshot: snapshotGuardForTest(),
+				ScopeResolver: snapshotScopeResolverForTest(),
+				AuditWriter:   &audit.MemoryWriter{},
+				Now:           fixedSnapshotNow,
+			})
+
+			response := serveSnapshot(t, handler, row.ListingID, snapshotRequestFixture(row))
+
+			assertSnapshotProblem(t, response, http.StatusNotFound, string(ProblemListingNotFound))
+			if store.ReadinessCount() != 1 {
+				t.Fatalf("snapshot readiness calls = %d, want one inside the tenant transaction", store.ReadinessCount())
+			}
+		})
+	}
+}
+
 func TestSnapshotHTTPHandlerFailsClosedWhenAuditUnavailable(t *testing.T) {
 	row := snapshotRowFixture()
 	store := NewMemorySnapshotDataSource()
@@ -332,12 +366,14 @@ func snapshotRowFixture() coredb.CheckoutListingSnapshot {
 		Barcode:                  sql.NullString{String: "8901234567890", Valid: true},
 		LocalSKU:                 sql.NullString{String: "RICE-001", Valid: true},
 		ImageUploadID:            sql.NullString{String: "66666666-6666-4666-8666-666666666666", Valid: true},
+		CatalogKind:              string(CatalogKindPackaged),
 		CategoryID:               "77777777-7777-4777-8777-777777777777",
 		CategoryDisplayName:      "Staples",
 		CategorySortOrder:        10,
 		MRPpaise:                 sql.NullInt32{Int32: 12000, Valid: true},
 		SellingPricePaise:        sql.NullInt32{Int32: 9900, Valid: true},
 		IsOrderable:              true,
+		PrimaryImageState:        string(PrimaryImageStateReady),
 		ListingStatus:            string(ListingStatusPublished),
 		ListingVersion:           42,
 		ListingSourceImportRunID: "88888888-8888-4888-8888-888888888888",

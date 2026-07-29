@@ -37,6 +37,7 @@ type SnapshotDataSource interface {
 type SnapshotQueries interface {
 	ReadCheckoutListingSnapshot(context.Context, coredb.ReadCheckoutListingSnapshotParams) (coredb.CheckoutListingSnapshot, error)
 	ClassifyCheckoutSnapshotMiss(context.Context, coredb.ReadCheckoutListingSnapshotParams) (SnapshotMissReason, error)
+	ResolveProductImageReadiness(context.Context, CatalogScope, string, ImageReadinessPurpose) (ImageReadiness, error)
 }
 
 type SnapshotScopeResolver func(*http.Request) (SnapshotScope, error)
@@ -59,8 +60,16 @@ func NewSnapshotHTTPHandler(config SnapshotHTTPConfig) http.Handler {
 	return snapshotHTTPHandler{config: config}
 }
 
-func NewSnapshotPostgresDataSource(beginner any) SnapshotDataSource {
-	return snapshotPostgresDataSource{beginner: beginner}
+type SnapshotPostgresRuntime struct {
+	ImageReadinessResolver TransactionalImageReadinessResolver
+}
+
+func NewSnapshotPostgresDataSource(beginner any, runtime ...SnapshotPostgresRuntime) SnapshotDataSource {
+	var resolved SnapshotPostgresRuntime
+	if len(runtime) > 0 {
+		resolved = runtime[0]
+	}
+	return snapshotPostgresDataSource{beginner: beginner, runtime: resolved}
 }
 
 type snapshotHTTPHandler struct {
@@ -132,6 +141,8 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 	}
 	var row coredb.CheckoutListingSnapshot
 	var missReason SnapshotMissReason
+	var validation ValidationResult
+	readinessDenied := false
 	err = h.config.DataSource.WithTenant(r.Context(), snapshotTenantContext(scope), func(ctx context.Context, queries SnapshotQueries) error {
 		var err error
 		row, err = queries.ReadCheckoutListingSnapshot(ctx, params)
@@ -139,7 +150,34 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 			missReason, err = queries.ClassifyCheckoutSnapshotMiss(ctx, params)
 			return err
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if !snapshotRowInScope(row, scope, listingID) {
+			readinessDenied = true
+			return nil
+		}
+		fixture := catalogFixtureFromSnapshotRow(row)
+		readiness, resolveErr := queries.ResolveProductImageReadiness(
+			ctx,
+			fixture.Listing.Scope,
+			fixture.Product.ImageUploadID,
+			ImageReadinessPurposeCheckoutSnapshot,
+		)
+		if resolveErr != nil || !ValidateCheckoutCompatibility(CatalogPublicationEligibilityInput{
+			Fixture:        fixture,
+			ImageReadiness: readiness,
+		}).OK() {
+			readinessDenied = true
+			return nil
+		}
+		validation = ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+			Context:                fixture,
+			RequestedQuantity:      request.RequestedQuantity,
+			ExpectedListingVersion: request.ExpectedListingVersion,
+			ExpectedStockVersion:   request.ExpectedStockVersion,
+		})
+		return nil
 	})
 	if err != nil {
 		recordCatalogSnapshotMetric("error", "datasource_error")
@@ -156,6 +194,14 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 		writeCatalogProblem(w, r, code, nil, nil)
 		return
 	}
+	if readinessDenied {
+		recordCatalogSnapshotMetric("rejected", "listing_not_found")
+		if !h.writeSnapshotRejectedAudit(w, r, scope, request, string(ProblemListingNotFound), "listing_not_found") {
+			return
+		}
+		writeCatalogProblem(w, r, string(ProblemListingNotFound), nil, nil)
+		return
+	}
 	if !snapshotRowInScope(row, scope, listingID) {
 		recordCatalogSnapshotMetric("rejected", "wrong_store_or_outlet")
 		if !h.writeSnapshotRejectedAudit(w, r, scope, request, string(ProblemWrongStoreOrOutlet), "wrong_store_or_outlet") {
@@ -164,13 +210,6 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 		writeCatalogProblem(w, r, string(ProblemWrongStoreOrOutlet), nil, nil)
 		return
 	}
-	fixture := catalogFixtureFromSnapshotRow(row)
-	validation := ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
-		Context:                fixture,
-		RequestedQuantity:      request.RequestedQuantity,
-		ExpectedListingVersion: request.ExpectedListingVersion,
-		ExpectedStockVersion:   request.ExpectedStockVersion,
-	})
 	if !validation.OK() {
 		h.writeSnapshotValidationProblem(w, r, scope, request, validation)
 		return
@@ -434,6 +473,10 @@ func snapshotRequestAuditFacts(request SnapshotRequest) map[string]any {
 
 func catalogFixtureFromSnapshotRow(row coredb.CheckoutListingSnapshot) CatalogFixture {
 	scope := CatalogScope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID}
+	imageUploadID := ""
+	if row.ImageUploadID.Valid {
+		imageUploadID = strings.TrimSpace(row.ImageUploadID.String)
+	}
 	mrp := paiseFromNullInt32(row.MRPpaise)
 	selling := paiseFromNullInt32(row.SellingPricePaise)
 	stockState := StockStateUnknown
@@ -459,9 +502,11 @@ func catalogFixtureFromSnapshotRow(row coredb.CheckoutListingSnapshot) CatalogFi
 			Status:     CategoryStatusActive,
 		},
 		Product: CatalogProduct{
-			Scope:     scope,
-			ProductID: row.ProductID,
-			Status:    ProductStatusPublished,
+			Scope:         scope,
+			ProductID:     row.ProductID,
+			CatalogKind:   CatalogKind(row.CatalogKind),
+			ImageUploadID: imageUploadID,
+			Status:        ProductStatusPublished,
 		},
 		Listing: CatalogListing{
 			Scope:             scope,
@@ -471,6 +516,7 @@ func catalogFixtureFromSnapshotRow(row coredb.CheckoutListingSnapshot) CatalogFi
 			MRPpaise:          mrp,
 			SellingPricePaise: selling,
 			IsOrderable:       row.IsOrderable,
+			PrimaryImageState: PrimaryImageState(row.PrimaryImageState),
 			Status:            ListingStatus(row.ListingStatus),
 			SourceImportRunID: strings.TrimSpace(row.ListingSourceImportRunID),
 			Version:           row.ListingVersion,
@@ -622,17 +668,31 @@ func snapshotListingSafeRef(listingID string) string {
 
 type snapshotPostgresDataSource struct {
 	beginner any
+	runtime  SnapshotPostgresRuntime
 }
 
 func (s snapshotPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, SnapshotQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresSnapshotQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx})
+		return fn(ctx, postgresSnapshotQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx, runtime: s.runtime})
 	})
 }
 
 type postgresSnapshotQueries struct {
 	*coredb.V2024Queries
-	tx coredb.Tx
+	tx      coredb.Tx
+	runtime SnapshotPostgresRuntime
+}
+
+func (q postgresSnapshotQueries) ResolveProductImageReadiness(
+	ctx context.Context,
+	scope CatalogScope,
+	uploadID string,
+	purpose ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if q.runtime.ImageReadinessResolver == nil {
+		return ImageReadiness{}, ErrImageReadinessUnavailable
+	}
+	return q.runtime.ImageReadinessResolver.Resolve(ctx, q.tx, scope, uploadID, purpose)
 }
 
 func (q postgresSnapshotQueries) ClassifyCheckoutSnapshotMiss(ctx context.Context, arg coredb.ReadCheckoutListingSnapshotParams) (SnapshotMissReason, error) {
@@ -666,14 +726,20 @@ func (q postgresSnapshotQueries) ClassifyCheckoutSnapshotMiss(ctx context.Contex
 }
 
 type MemorySnapshotDataSource struct {
-	mu        sync.Mutex
-	rows      map[string]coredb.CheckoutListingSnapshot
-	err       error
-	readCount int
+	mu             sync.Mutex
+	rows           map[string]coredb.CheckoutListingSnapshot
+	err            error
+	readiness      ImageReadiness
+	readinessErr   error
+	readCount      int
+	readinessCount int
 }
 
 func NewMemorySnapshotDataSource() *MemorySnapshotDataSource {
-	return &MemorySnapshotDataSource{rows: map[string]coredb.CheckoutListingSnapshot{}}
+	return &MemorySnapshotDataSource{
+		rows:      map[string]coredb.CheckoutListingSnapshot{},
+		readiness: ImageReadiness{Ready: true, Reason: ImageReadinessReady},
+	}
 }
 
 func (s *MemorySnapshotDataSource) WithTenant(ctx context.Context, _ coredb.TenantContext, fn func(context.Context, SnapshotQueries) error) error {
@@ -710,6 +776,19 @@ func (s *MemorySnapshotDataSource) ReadCount() int {
 	return s.readCount
 }
 
+func (s *MemorySnapshotDataSource) SetImageReadiness(readiness ImageReadiness, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readiness = readiness
+	s.readinessErr = err
+}
+
+func (s *MemorySnapshotDataSource) ReadinessCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readinessCount
+}
+
 type memorySnapshotQueries struct {
 	parent *MemorySnapshotDataSource
 }
@@ -741,4 +820,19 @@ func (q *memorySnapshotQueries) ClassifyCheckoutSnapshotMiss(_ context.Context, 
 		}
 	}
 	return SnapshotMissNotFound, nil
+}
+
+func (q *memorySnapshotQueries) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	_ string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if q == nil || q.parent == nil {
+		return ImageReadiness{}, ErrImageReadinessUnavailable
+	}
+	q.parent.mu.Lock()
+	defer q.parent.mu.Unlock()
+	q.parent.readinessCount++
+	return q.parent.readiness, q.parent.readinessErr
 }
