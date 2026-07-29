@@ -3,7 +3,7 @@
   "spec_id": "V2-033",
   "plan_id": "V2-033-26",
   "foundation_checkpoint": "32ed0913c6456ada6cde8661a779b14300cd80d8",
-  "verified_source_sha": "e2bf4e329fa4df6041f4ed0ab7b9f87e245adbee",
+  "verified_source_sha": "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
   "execution_policy": "cloud-only",
   "source_commits": [
     {
@@ -21,6 +21,14 @@
     {
       "sha": "9b61f0ff271f54c339bf5048a2d21bc1a0f06a15",
       "subject": "test(v2-033): include runtime kind regressions"
+    },
+    {
+      "sha": "acd277be1a9c3e12436d3ff87ce9cb01e3862e07",
+      "subject": "fix(v2-033): preserve worker rollout fence"
+    },
+    {
+      "sha": "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
+      "subject": "test(v2-033): read rollout state with tenant context"
     }
   ],
   "foundation_usage": {
@@ -37,10 +45,12 @@
         "55f45b2fdfdb2dc24c0a64b08f46ca3f52277e9e",
         "eb885796fdcfa0b3659b8c8fa980a19e8b60bc33",
         "12f25059d5171732c384d22bc74fe72e5a3eab13",
-        "f62bc5438b848ab41efb4a2a667ce60caca24fed"
+        "f62bc5438b848ab41efb4a2a667ce60caca24fed",
+        "22896d912d112ecb49c1763b363c36bca2b4a22b",
+        "af510b1a84cac966c66357f8e889892f084b8150"
       ],
-      "merge_head": "e2bf4e329fa4df6041f4ed0ab7b9f87e245adbee",
-      "reason": "The exact multi-package integration command runs package binaries concurrently, while the dedicated authority allocator mutates fixed cluster roles. A central PostgreSQL advisory lease serializes that shared test authority. The additive head privilege allocator preserves the historical accepted-baseline API while providing isolated fixture, runtime, raw, and maintenance pools at repository head.",
+      "merge_head": "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
+      "reason": "The exact multi-package integration command runs package binaries concurrently, while the dedicated authority allocator mutates fixed cluster roles. A central PostgreSQL advisory lease serializes that shared test authority. The additive head privilege allocator preserves the historical accepted-baseline API while providing isolated fixture, runtime, raw, and maintenance pools at repository head. Review repair keeps the lease outermost until cancellation-resistant cleanup has revoked database, schema, and group grants and dropped all temporary logins.",
       "production_behavior_changed": false
     }
   },
@@ -132,6 +142,26 @@
         "summary": "The unchanged selectors now discover every repaired test; the isolated head fixture uses random bounded runtime/raw logins and live summary, sample, and handoff reads preserve import_kind.",
         "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-repair-e2bf4e3-matched-tests.log"
       }
+    },
+    {
+      "task": "Plan 27 material finding repair",
+      "initial_review": {
+        "p2_count": 2,
+        "summary": "Independent review proved that Plan 26 changed the deployed stock-sheet worker fence and that the V2-033 privilege wrapper released its global lease before removing shared-role memberships."
+      },
+      "first_repair_run": {
+        "exit_code": 1,
+        "summary": "The new worker regression reached replay and in-progress outcomes, then exposed an RLS-unsafe test assertion and incomplete temporary-login privilege cleanup. No product mutation escaped.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-acd277b-worker-integration.log"
+      },
+      "green": {
+        "exit_code": 0,
+        "summary": "Stock-sheet runs retain the exact deployed key while fresh-produce runs use the kind-bound key. Live completed and in-progress legacy records fence duplicate delivery. Canceled privilege cleanup removes schema, database, and group grants before dropping logins and releasing the lease.",
+        "artifacts": [
+          "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b-worker-integration.log",
+          "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b-fixture-cleanup.log"
+        ]
+      }
     }
   ],
   "superseded_or_invalid_runs": [
@@ -160,24 +190,24 @@
     {
       "command": "go test ./internal/importparser ./internal/jobs ./cmd/core -run \"Test.*ImportKind|Test.*ParseRun.*(Start|Create|Worker|Summary|Rows|Sample|Handoff|Runtime|Replay|Retry)\" -count=1",
       "exit_code": 0,
-      "duration_ms": 6344,
-      "summary": "importparser passed in 0.062s; jobs passed in 0.031s; cmd/core passed in 0.047s. The jobs opaque-payload regression executed under the unchanged selector.",
-      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-repair-e2bf4e3-unit.log"
+      "duration_ms": 12124,
+      "summary": "importparser passed in 0.075s; jobs passed in 0.036s; cmd/core passed in 0.047s. The rollout key regression and jobs opaque-payload regression executed under the unchanged selector.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b-unit-final.log"
     },
     {
       "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -tags=integration ./internal/importparser ./cmd/core -run \"Test.*ImportKind|Test.*ParseRun.*(Postgres|Atomic|Retry|Tenant|ExactRun|Summary|Sample|Handoff|Runtime)\" -count=1",
       "environment": "ZAPNA_TEST_DATABASE_URL and ZAPNA_AUTHORITY_TEST_CLUSTER_URL used the same disposable PostgreSQL 16.8 /postgres control database.",
       "exit_code": 0,
-      "duration_ms": 39594,
-      "summary": "importparser passed in 20.828s; cmd/core passed in 5.849s, including all three worker Postgres regressions, live read-store RLS with summary/sample/handoff kind assertions, and production runtime propagation.",
-      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-repair-e2bf4e3-integration-postgres.log"
+      "duration_ms": 24050,
+      "summary": "importparser passed in 22.021s; cmd/core passed in 3.752s, including legacy completed/in-progress worker fencing, the prior worker Postgres regressions, live read-store RLS, and production runtime propagation.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b-integration-final.log"
     },
     {
-      "command": "go test -tags=integration ./internal/testsupport/integrationdb -run \"TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture|TestV2033PrivilegeFixtureHeadPreservesBaselineAndReachesRepositoryHead|TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup|TestAuthorityFixtureLeaseReleasesWithCanceledCleanupContext|TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture\" -count=1",
+      "command": "go test -tags=integration ./internal/testsupport/integrationdb -run \"TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture|TestV2033PrivilegeFixtureHeadPreservesBaselineAndReachesRepositoryHead|TestV2033PrivilegeFixtureCanceledCleanupRestoresRolesBeforeNextFixture|TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup|TestAuthorityFixtureLeaseReleasesWithCanceledCleanupContext|TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture\" -count=1",
       "exit_code": 0,
-      "duration_ms": 16606,
-      "summary": "The V2-004 fixture passed repository-head derivation, accepted-baseline preservation, head privilege allocation, deterministic waiter, canceled release, stale-authority cleanup, and subsequent-allocation checks; package time was 14.756s.",
-      "artifact": "/home/jtkongogle25_gmail_com/v2-004-authority-fixture-head-e2bf4e3.log"
+      "duration_ms": 20482,
+      "summary": "The V2-004 fixture passed repository-head derivation, accepted-baseline preservation, head privilege allocation, deterministic waiter, canceled release, canceled V2-033 login cleanup, stale-authority cleanup, and subsequent-allocation checks; package time was 19.727s.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b-foundation-final.log"
     },
     {
       "command": "go test -list with the unchanged unit and integration selectors",
@@ -199,10 +229,10 @@
   },
   "cloud_fixture": {
     "worker": "zapna-v2-029-test",
-    "snapshot": "/home/jtkongogle25_gmail_com/v2-033-plan26-repair-e2bf4e3",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-033-plan27-repair-b39431b",
     "snapshot_clean": true,
     "postgres_image": "postgres:16.8-alpine",
-    "container_name": "v2-033-plan26-repair-pg-20260729",
+    "container_name": "v2-033-plan27-repair-pg-acd277b",
     "published_endpoint": "127.0.0.1:55439",
     "pre_cleanup": {
       "fixture_databases": 0,

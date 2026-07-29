@@ -1,0 +1,70 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-27",
+  "review_round": "repair-rereview",
+  "reviewed_head": "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
+  "review_base": "77b5894c82a6ff29599edeac58cb01cac8301ad2",
+  "reviewer_edits": false,
+  "findings": [
+    {
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "Plan 26 changed the deployed stock-sheet worker idempotency key and broke completed/in-progress rollout fencing.",
+      "repair_commits": [
+        "acd277be1a9c3e12436d3ff87ce9cb01e3862e07",
+        "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e"
+      ],
+      "resolution": "Stock-sheet runs retain the exact deployed key; fresh-produce runs use a distinct closed-kind key. Live PostgreSQL coverage seeds completed and in-progress legacy fences and proves no source read or state mutation."
+    },
+    {
+      "severity": "P2",
+      "classification": "slice_owned",
+      "status": "resolved",
+      "summary": "The V2-033 privilege wrapper released the shared authority lease before removing disposable login memberships and used a cancelable context.",
+      "repair_commits": [
+        "22896d912d112ecb49c1763b363c36bca2b4a22b",
+        "af510b1a84cac966c66357f8e889892f084b8150"
+      ],
+      "resolution": "Cancellation-resistant cleanup now revokes schema, database, and group grants and drops disposable logins before base cleanup releases the lease. A live canceled-cleanup test proves zero leaked roles and successful subsequent allocation."
+    }
+  ],
+  "unresolved_p0_p2_finding_count": 0,
+  "reviewers": [
+    {
+      "model": "codex-auto-review",
+      "role": "independent forensic, security, concurrency, failure-path, authority, and evidence repair re-review",
+      "reasoning_effort": "xhigh",
+      "independent": true,
+      "read_only": true,
+      "repository_edits": false,
+      "p0_p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+    }
+  ],
+  "residual_gates": [
+    {
+      "classification": "future_full_spec_gate",
+      "owner": "V2-033 Plans 28-32 and V2-050 Plans 09-10",
+      "condition": "Required-response exception, shared contract/runtime integration, consolidated evidence, and final review remain."
+    },
+    {
+      "classification": "external_evidence",
+      "owner": "pilot and staging operators",
+      "condition": "Representative pilot sheets and trusted staging, guard, rollback, and operational evidence remain unavailable."
+    },
+    {
+      "classification": "inherited_global",
+      "owner": "V2-004",
+      "condition": "Full production migration-authority readiness remains outside this bounded compatibility review."
+    }
+  ],
+  "aggregate_verdict": {
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_plan": "V2-033-28"
+  }
+}
