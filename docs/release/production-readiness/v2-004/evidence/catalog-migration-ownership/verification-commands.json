@@ -6,9 +6,9 @@
     "instance": "zapna-v2-029-test",
     "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677",
     "source_hashes_matched_local_and_remote": {
-      "services/core/internal/databasemigrate/authority.go": "ad945ee46c43088ffc7636b9903154698bb79a3bd60d5fced09cfe56f386821c",
-      "services/core/internal/databasemigrate/authority_test.go": "fe4e35c29b46c9fec9071064c3c83eace685a3d49bbfd9e4de925d2e22c4506e",
-      "services/core/internal/databasemigrate/authority_integration_test.go": "a89566e5a036f3cef65eeffe45679c7b3f8f0b569718bce1918ef96c5e78a762"
+      "services/core/internal/databasemigrate/authority.go": "f1acc869baee4e4a9ae783350716d9841dd4dfcb0fa378e28c9aede8ad54a7f7",
+      "services/core/internal/databasemigrate/authority_test.go": "16f7f5a8f0ead1e1f884cda3ab86a46085ca7b8eedb4a727c0b0e790dbe3fe6f",
+      "services/core/internal/databasemigrate/authority_integration_test.go": "6bd1da461c6d300889e0c354b392420eae9337dcf3424cd037a5dc024d5e4b37"
     }
   },
   "red_reproduction": {
@@ -41,8 +41,40 @@
       "exit_code": 0,
       "summary": "ok github.com/zapna/core/internal/databasemigrate 4.864s",
       "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-ownership-failure-paths.log"
+    },
+    {
+      "command": "go test ./internal/databasemigrate -count=1",
+      "exit_code": 0,
+      "summary": "column-ACL repair: ok github.com/zapna/core/internal/databasemigrate 0.779s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-column-acl-unit.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutover(RejectsCatalogColumnACLAndRetries|AdoptsHistoricalCatalogMigrationOwnership)$\" -count=1",
+      "exit_code": 0,
+      "summary": "column-ACL repair: ok github.com/zapna/core/internal/databasemigrate 4.956s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-column-acl-live.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutover(UpgradesHostileBaselineAndIsIdempotent|AdoptsHistoricalCatalogMigrationOwnership|RejectsCatalogColumnACLAndRetries|AdoptsExactHistoricalRegistryAuthority|PreservesLiveV2033FunctionInvocation)$\" -count=1",
+      "exit_code": 0,
+      "summary": "column-ACL repair: ok github.com/zapna/core/internal/databasemigrate 13.804s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-column-acl-live-final.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutover(RollsBackEveryMutationClassAndRetries|RejectsHostilePreflightWithoutMutation)$/^(catalog_migration_ownership|catalog_mixed_owner)$\" -count=1",
+      "exit_code": 0,
+      "summary": "column-ACL repair: ok github.com/zapna/core/internal/databasemigrate 4.609s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-column-acl-failure-paths.log"
     }
   ],
+  "review_repair": {
+    "severity": "P2",
+    "finding": "catalog relation ownership adoption did not inventory PostgreSQL per-column ACLs",
+    "resolution": "require an empty pg_attribute.attacl inventory before and after adoption, include canonical column ACL state in the preserved security digest, and reject stale grants without mutation",
+    "hostile_stale_role_grant_rejected": true,
+    "cleaned_retry_passed": true,
+    "idempotent_retry_passed": true
+  },
   "disposable_test_resource": {
     "container": "v2-024-plan11-pg-1351677",
     "image": "postgres:16.8-alpine",
@@ -67,7 +99,8 @@
       "UPDATE"
     ],
     "migrator_permanent_privileges": [],
-    "rls_policy_hash_preserved": true,
+    "rls_policy_and_column_acl_hash_preserved": true,
+    "column_acl_inventory_empty": true,
     "historical_transition_supported": true,
     "partial_or_hostile_owner_state_rejected": true,
     "transactional_rollback_and_retry_proved": true

@@ -766,6 +766,13 @@ func validateCatalogMigrationAuthority(ctx context.Context, database catalogQuer
 		if err != nil {
 			return err
 		}
+		columnACL, err := loadColumnACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if err := validateCatalogMigrationColumnACL(relation, columnACL); err != nil {
+			return err
+		}
 		if wantOwner == ownerRole {
 			if !sameACL(acl, wantACL) {
 				return fmt.Errorf("catalog migration relation %s ACL contract failed", relation)
@@ -783,9 +790,33 @@ func validateCatalogMigrationAuthority(ctx context.Context, database catalogQuer
 	return nil
 }
 
+func validateCatalogMigrationColumnACL(relation string, acl []columnACLState) error {
+	if !slices.Contains(catalogMigrationCutoverRelations, relation) || len(acl) != 0 {
+		return fmt.Errorf("catalog migration relation %s column ACL contract failed", relation)
+	}
+	return nil
+}
+
 func loadCatalogMigrationSecuritySHA256(ctx context.Context, database catalogQuerier) (string, error) {
 	rows, err := database.QueryContext(ctx, `
 		SELECT class.relname, class.relrowsecurity, class.relforcerowsecurity,
+			COALESCE((
+				SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+					'column', attribute.attname,
+					'grantee', CASE WHEN acl.grantee = 0
+						THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+					'privilege', acl.privilege_type,
+					'grantable', acl.is_grantable
+				) ORDER BY attribute.attnum,
+					CASE WHEN acl.grantee = 0
+						THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+					acl.privilege_type, acl.is_grantable)
+				FROM pg_catalog.pg_attribute AS attribute
+				CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS acl
+				WHERE attribute.attrelid = class.oid
+					AND attribute.attnum > 0
+					AND NOT attribute.attisdropped
+			), '[]'::jsonb)::text,
 			COALESCE((
 				SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
 					'name', policy.polname,
@@ -818,17 +849,24 @@ func loadCatalogMigrationSecuritySHA256(ctx context.Context, database catalogQue
 	hash := sha256.New()
 	count := 0
 	for rows.Next() {
-		var relation, policies string
+		var relation, columnACL, policies string
 		var rlsEnabled, rlsForced bool
-		if err := rows.Scan(&relation, &rlsEnabled, &rlsForced, &policies); err != nil {
+		if err := rows.Scan(
+			&relation,
+			&rlsEnabled,
+			&rlsForced,
+			&columnACL,
+			&policies,
+		); err != nil {
 			return "", err
 		}
 		_, _ = fmt.Fprintf(
 			hash,
-			"%s\x1f%t\x1f%t\x1f%s\x1e",
+			"%s\x1f%t\x1f%t\x1f%s\x1f%s\x1e",
 			relation,
 			rlsEnabled,
 			rlsForced,
+			columnACL,
 			policies,
 		)
 		count++

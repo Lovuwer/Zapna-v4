@@ -846,6 +846,24 @@ func TestV2033StagedRowColumnACLRequiresExactMatrix(t *testing.T) {
 	}
 }
 
+func TestCatalogMigrationColumnACLRequiresEmptyInventory(t *testing.T) {
+	for _, relation := range catalogMigrationCutoverRelations {
+		if err := validateCatalogMigrationColumnACL(relation, nil); err != nil {
+			t.Fatalf("empty %s column ACL inventory rejected: %v", relation, err)
+		}
+		hostile := []columnACLState{{
+			Column: "tenant_id", Grantee: "zapna_stale_catalog_reader",
+			Privilege: "SELECT",
+		}}
+		if err := validateCatalogMigrationColumnACL(relation, hostile); err == nil {
+			t.Fatalf("hostile %s column ACL inventory accepted", relation)
+		}
+	}
+	if err := validateCatalogMigrationColumnACL("unmanaged_relation", nil); err == nil {
+		t.Fatal("unmanaged relation accepted by catalog column ACL validator")
+	}
+}
+
 func withV2033CutoverOwner(owners map[string]string, owner string) map[string]string {
 	for _, relation := range []string{
 		"stock_import_parse_run",
