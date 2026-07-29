@@ -59,9 +59,9 @@ change, and Plan 13 captures final evidence and independent review.
 | Order | Plan | Owned result | Dependency |
 |---:|---|---|---|
 | 1 | `V2-024-10-catalog-kind-primary-image-domain.md` | Closed types, shared validation/eligibility decisions, hashes, and pure tests. | Review-clean Plan 09. |
-| 2 | `V2-024-11-catalog-kind-primary-image-persistence-runtime.md` | V2-029-owned transactional readiness prerequisite, pre-DDL drain, expand-only migration, SQLC, publication/read/snapshot/visibility behavior, DB gates. | Review-clean Plan 10 and merged V2-033. |
+| 2 | `V2-024-11-catalog-kind-primary-image-persistence-runtime.md` | V2-029-owned transactional readiness prerequisite, expand-only migration, SQLC, publication/read/snapshot/visibility behavior, injected live deep-module proof. | Review-clean Plan 10 and merged V2-033. |
 | 3 | `V2-024-12-catalog-kind-primary-image-v2-050-integration.md` | V2-050-owned request-migration decision plus one serialized response/OpenAPI/generated-client/runtime checkpoint. | Review-clean Plan 11. |
-| 4 | `V2-024-13-catalog-kind-primary-image-evidence-review.md` | Combined evidence, rollback proof, independent forensic and authority/readiness verdicts. | Review-clean Plan 12. |
+| 4 | `V2-024-13-catalog-kind-primary-image-evidence-review.md` | Combined disabled deployment, startup, drain, migration, re-enable, mixed-version/rollback evidence, gate inventory, and independent verdicts. | Review-clean Plan 12. |
 
 ## Execution And Merge Order
 
@@ -116,12 +116,19 @@ change, and Plan 13 captures final evidence and independent review.
   from unavailable references.
 - Existing idempotency records and stored responses remain the sole replay
   authority. The new fields are part of the request digest and stored response;
-  conflicting replay fails closed.
-- The compatibility migration cannot run while an old catalog instance can
-  serve or mutate. Disable every V2-024 route guard, prove route-level guard
-  denials, drain old instances to zero, migrate, deploy the new runtime and
-  Plan 12 contract while disabled, then re-enable only in Plan 11's recorded
-  dependency order.
+  conflicting replay fails closed. The exact publish response is completed
+  through V2-004 `CompleteStoredResponseTx` in the same `coredb.Tx` as every
+  catalog, stock, ledger, and audit write; ordinary completion failure rolls
+  the complete transaction back.
+- `listing_fanout_updated_count` is the required durable count of unique
+  non-input sibling listings updated by product-level compatibility changes.
+  Input listing counts retain their existing row-count equation, and no
+  listing appears in both counts.
+- Plan 13 owns the combined rollout after Plans 11-12 are review-clean:
+  disable every old V2-024 route guard, prove route-level denials, drain old
+  instances to zero, migrate, deploy the complete runtime/contract while
+  disabled, then re-enable in its recorded dependency order. No earlier plan
+  may claim this proof or expose stale rows/raw database errors.
 
 ## Migration Reservation
 

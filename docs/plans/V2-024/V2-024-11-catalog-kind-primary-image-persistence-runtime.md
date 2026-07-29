@@ -7,9 +7,10 @@
 **Architecture:** A small V2-029-owned prerequisite first extracts its existing
 pure readiness evaluation into a caller-transaction resolver. One expand-only
 migration then amends `product` and `listing`, and existing SQLC/catalog
-adapters consume that resolver without duplicating variant rules. Deployment
-is disable/drain/migrate/deploy/re-enable; no old binary may touch the expanded
-schema.
+adapters consume that resolver without duplicating variant rules. This plan
+proves the injected deep module against disposable live PostgreSQL only; Plan
+13 owns combined disabled deployment, drain, migration, startup,
+mixed-version, and re-enable proof after Plan 12 stabilizes the wire.
 
 **Tech Stack:** PostgreSQL 16.8, Goose v3, pgx v5, sqlc v1.29.0, Go 1.26.4.
 
@@ -75,8 +76,6 @@ schema.
 - Modify: `services/core/internal/catalog/visibility_models.go`
 - Modify: `services/core/internal/httpserver/catalog_read_route_inventory_test.go` only for the existing V2-024 publish fixture
 - Modify: `services/core/internal/uploads/readiness_postgres_integration_test.go` only to consume the shared `testsupport/uploadfixture` builder
-- Modify: `scripts/repo/db-gate.ts`
-- Modify: `scripts/repo/db-gate.test.mjs`
 - Evidence: `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/verification-commands.json`
 - Evidence: `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/live-postgres-report.json`
 
@@ -93,14 +92,16 @@ schema.
 - Preserve table ownership, forced RLS, policies, grants, indexes, foreign
   keys, source lineage, and all fixed-scale/paise constraints.
 - `Down` raises stable error `v2_024_catalog_compatibility_expand_only` before
-  mutation. Operational rollback redeploys the old binary behind disabled
-  catalog guards while retaining additive columns and conservative backfill.
+  mutation. Plan 13 owns operational rollback proof; this plan only proves the
+  additive columns and conservative backfill remain intact.
 
 ## V2-029 Prerequisite Contract
 
 - Land a separate V2-029-owned prerequisite commit before the V2-024 migration
   commit. It exposes one narrow resolver that accepts the caller's existing
-  `pgx.Tx`, exact tenant/store/outlet scope, upload ID, and bounded purpose.
+  established `coredb.Tx` abstraction (or a smaller interface containing only
+  the query methods it needs), exact tenant/store/outlet scope, upload ID, and
+  bounded purpose. Do not couple this domain seam to concrete `pgx.Tx`.
 - Refactor, do not copy, `safeReadinessFromRecord`,
   `canonicalImageReadinessVariants`, guard evaluation, exact
   `thumbnail|listing|detail` ordering, dimension/reference checks, and safe
@@ -126,8 +127,10 @@ schema.
 
 ## Runtime Contract
 
-- Publish input requires explicit `catalog_kind` and
-  `primary_image_state`. Missing/unknown values fail before writes.
+- Before persistence, the deep domain always receives resolved, explicit
+  `catalog_kind` and `primary_image_state`; unknown/blank resolved values fail
+  before writes. This is a domain/store invariant and does not prejudge whether
+  Plan 12 makes the wire members required or safely normalizes omission.
 - Every row with state `ready` must have an image upload ID and pass the exact
   same-scope V2-029 safe-readiness predicate: `product_image`, upload state
   `ready`, scan state `clean`, processing state `complete`, and exactly the
@@ -136,7 +139,8 @@ schema.
 - Pending/blocked inputs force non-orderable. A conflicting orderable request
   fails validation rather than silently publishing.
 - Product/listing upserts, mutation counts, before/after hashes, audit facts,
-  idempotency request digest, and stored response include both fields.
+  deep request facts, and stored response include both resolved fields. Plan 12
+  owns route-level normalized-body idempotency canonicalization.
 - Listing version increments for catalog-kind, primary-image-state,
   image-reference, or derived-orderability changes and remains stable for
   identical replay. Add one explicit `force_visible_version_bump` input to the
@@ -150,10 +154,25 @@ schema.
   visible-change decision per sibling. The input listing and non-input siblings
   each increment at most once even when their own listing/image-state fields
   also change.
-- Publication before/after hashes, audit facts, ledger listing counts, mutation
-  counts, and stored response include every uniquely affected sibling. The
-  approval row count remains the number of approved input rows; it is not
-  conflated with fan-out mutation counts.
+- Acquire the existing same-scope publish serialization lock, then lock unique
+  product IDs and listing IDs in ascending order before reading `beforeHash`,
+  versions, or deltas. Visibility uses the same scope/product/listing lock
+  order; if its established seam cannot share it, prove it cannot interleave
+  between observation and fan-out. Never derive `beforeHash` from an unlocked
+  observation.
+- `approved_row_count` remains exactly the number of approved input rows.
+  Existing per-entity `row_counts` describe unique normalized input entities
+  and retain `created + updated = row_count` for each entity. Record sibling
+  fan-out unconditionally as `listing_fanout_updated_count`: the number of
+  unique non-input sibling listings updated by the product-level compatibility
+  delta. The input listing is counted only in `listing_updated_count`; a
+  non-input sibling is counted only in `listing_fanout_updated_count`, so total
+  unique updated listings equals their sum with no double count. Add this fact
+  to the ledger migration, SQL/generated models, response, safe audit,
+  canonical hashes, and stored response; this creates no generic metrics owner.
+- Publication before/after hashes and safe audit facts bind every unique input
+  and sibling-visible change. Stored responses expose approved input counts
+  and the separate sibling fan-out count deterministically.
 - Existing listing version in publish input is an expected version for an
   existing row. Any stale target or sibling observation aborts the whole batch
   before product/listing/stock/ledger/audit/idempotent completion.
@@ -175,6 +194,25 @@ schema.
 - Visibility unhide can make a listing orderable only after rechecking
   the same readiness predicate. Hide/pause preserves catalog kind, image state,
   image reference, price, stock, and source lineage.
+- Build the exact publish response inside the catalog transaction. Obtain
+  V2-004 completion material through `StoredResponseCompletionFromContext`,
+  call `CompleteStoredResponseTx` on the same `coredb.Tx`, and prepare/commit
+  the V2-004 completion context only with transaction success. Product,
+  listing, stock, applied ledger, audit, and exact stored response therefore
+  commit or roll back together. Pre-write validation, approval rejection,
+  stale-version rejection, ordinary stored-response completion failure, and
+  any transaction that fully rolls back leave zero `catalog_publish_ledger`
+  rows and zero catalog mutation/audit completion.
+- `repair_required` is reserved only for a genuinely ambiguous commit
+  acknowledgement or post-commit evidence failure after reconnect proves the
+  atomic transaction committed. It is an idempotent compare-and-swap
+  reclassification of that same existing `applied` ledger row, never a second
+  insert with the same identity. It preserves committed hashes/counts,
+  records one safe repair audit and deterministic recovery identity, and
+  transitions back to the single terminal `applied` state only after bounded
+  recovery proves the V2-004 stored response and catalog state agree. Never
+  classify ordinary completion failure or a fully rolled-back attempt as
+  repair-required.
 
 ## Tasks
 
@@ -198,18 +236,14 @@ require exit `0`; retain both artifacts.
   `refactor(v2-029): expose transactional image readiness`, then obtain
   `codex-auto-review`/Terra `xhigh` approval before proceeding.
 
-### Task 2: RED pre-DDL guard and drain proof
+### Task 2: RED resolved domain and transaction-seam proof
 
-- [ ] Against the old binary and old schema, disable
-  `catalog.published_reads.enabled`, `catalog.publish_apply.enabled`,
-  `catalog.ordering.enabled`, and `catalog.operator_visibility.enabled`; enable
-  `catalog.emergency_pause_new_orders`.
-- [ ] Exercise categories, listing list/detail, publish, snapshot, and
-  visibility routes and require their established guard-denial problem/status.
-  No route may return a stale row, SQL/column error, or partial success.
-- [ ] Drain old catalog instances and prove zero old source SHAs/active
-  connections before DDL. If zero-drain proof is unavailable, migration is
-  blocked.
+- [ ] Require the store seam to reject blank/unknown resolved compatibility
+  facts and accept only closed explicit domain values, without asserting wire
+  requiredness or omission behavior.
+- [ ] Prove the V2-029 resolver accepts `coredb.Tx` or the accepted minimal
+  query interface, opens no nested transaction, and remains mockable without a
+  concrete pgx transaction.
 
 ### Task 3: RED migration/source-contract tests
 
@@ -247,12 +281,16 @@ require exit `0`; retain both artifacts.
   identical replay does not.
 - [ ] Add deterministic sibling discovery/locking in ascending listing ID and
   one fan-out version update driven by the combined per-product/per-listing
-  delta. Include all unique affected siblings in ledger/hash/audit counts.
+  delta. Lock products/listings before `beforeHash`; share the lock order with
+  visibility. Preserve input row-count equations and add the unconditional
+  `listing_fanout_updated_count` fact for unique non-input siblings across the
+  migration, ledger SQL/models, response, audit, canonical hashes, and stored
+  response.
 - [ ] Regenerate `queries_v2_024.go` through the repository's isolated sqlc
   v1.29.0 procedure; record source/generated SHA-256 provenance and do not
   hand-edit generated Go.
-- [ ] Extend the V2-024 DB gate for column type/null/default/check/backfill,
-  orderability implication, predecessor immutability, and readiness predicate.
+- [ ] Record the exact column/check/backfill/readiness facts Plan 13 must bind
+  into stable DB-gate codes; do not edit the shared DB gate in this checkpoint.
 
 ### Task 6: RED publish/idempotency/hash/fan-out tests
 
@@ -268,6 +306,17 @@ require exit `0`; retain both artifacts.
   multiple batch rows do not double bump, cross-scope siblings remain
   untouched, stale expected versions abort all work, crash/rollback leaves no
   bump/hash/audit/mutation, and stored replay adds no second bump.
+- [ ] Prove the exact response uses
+  `StoredResponseCompletionFromContext`/`CompleteStoredResponseTx` in the same
+  `coredb.Tx`; ordinary completion failure and fully atomic rollback create
+  zero ledger/domain mutation. Simulate only a genuinely ambiguous
+  commit-acknowledgement/post-commit evidence failure, then prove reconnect
+  verification CAS-reclassifies the same applied ledger exactly once,
+  preserves hashes/counts, records one safe repair audit, and bounded recovery
+  returns it to the single applied terminal state without a second mutation.
+- [ ] Race publish fan-out against visibility hide/unhide and prove the shared
+  deterministic lock order yields one serial result, no deadlock, no lost
+  version, and hashes matching the committed serialization.
 
 ### Task 7: Implement deep runtime adapters
 
@@ -284,28 +333,16 @@ require exit `0`; retain both artifacts.
   needed for new non-null fields. Document each ownership expansion in review
   evidence; do not open another repair lane.
 
-### Task 8: Deploy disabled, mixed-version, and rollback proof
+### Task 8: Injected live deep-module proof
 
-- [ ] In a disposable offline compatibility fixture only, prove the old
-  deployment artifact against the old schema and then disconnect it. After
-  disabled-guard denials and zero old-instance/connection proof, apply the
-  migration with no old binary connected. Prove the old artifact cannot serve
-  or mutate against the expanded database; no live mixed-version execution is
-  permitted.
-- [ ] Run the new binary against the expanded schema and prove both kinds and
-  all three image states.
-- [ ] Deploy Plan 11 plus Plan 12 runtime while all V2-024 guards remain
-  disabled. Prove new runtime health and guarded-route denials before any
-  re-enable.
-- [ ] Re-enable only after the V2-029 resolver/guards are healthy, in order:
-  catalog published reads, operator visibility, publish apply after its V2-050
-  request-consumer cutover proof, and ordering last. Verify each gate before
-  advancing.
-- [ ] Disable existing catalog guards and prove new publication, customer
-  reads, checkout snapshots, and visibility mutations stop while rows, ledger,
-  audit, and idempotency evidence remain.
-- [ ] Prove `Down` fails before mutation and old-binary redeploy does not erase
-  compatibility facts.
+- [ ] Against disposable migrated PostgreSQL, construct the Plan 11 deep
+  publish/read/snapshot/visibility modules with the review-clean transactional
+  readiness resolver injected directly; do not require Plan 12 routes,
+  OpenAPI, generated client, or production startup wiring.
+- [ ] Prove both kinds, all states, RLS denial, failure-ledger split, sibling
+  fan-out, publish-versus-visibility locking, and expand-only `Down`.
+- [ ] Record the complete Plan 11 source SHA and live report. Plan 13 owns
+  disabled deployment/startup/drain/re-enable/mixed-version proof.
 
 ### Task 9: Focused verification, commit, and review
 
@@ -314,7 +351,7 @@ require exit `0`; retain both artifacts.
 - [ ] Commit as `feat(v2-024): persist catalog image compatibility`.
 - [ ] Run `codex-auto-review` at `xhigh` for migration/RLS/idempotency/
   concurrency/failure paths and Terra at `xhigh` for V2-024/V2-029/V2-025
-  authority and mixed-version safety. Repair proved P0-P2 findings and repeat.
+  authority and transaction semantics. Repair proved P0-P2 findings and repeat.
 
 ## Verification
 
@@ -329,7 +366,6 @@ $env:ZAPNA_TEST_DATABASE_URL='postgres://zapna_test_runtime:zapna_test_runtime@1
 $env:ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL='postgres://zapna_test_raw_executor:zapna_test_raw_executor@127.0.0.1:5432/zapna_test?sslmode=disable'
 $env:ZAPNA_TEST_MAINTENANCE_DATABASE_URL='postgres://zapna_test_maintenance:zapna_test_maintenance@127.0.0.1:5432/zapna_test?sslmode=disable'
 Push-Location services/core; go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run "Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-node --experimental-strip-types --test --test-name-pattern "V2-024.*(catalog kind|primary image|compatibility)" scripts/repo/db-gate.test.mjs
 corepack pnpm db:migration:check --report json --spec V2-024
 ```
 

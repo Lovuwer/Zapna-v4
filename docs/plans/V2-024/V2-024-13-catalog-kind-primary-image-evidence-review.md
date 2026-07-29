@@ -17,7 +17,9 @@ separately and do not invalidate a safe bounded-slice merge.
 ## Prerequisites And Candidate Binding
 
 - Plans 10-12 are committed in order and independently review-clean.
-- The exact combined source head is immutable for this evidence cycle.
+- Their exact combined head is the base for the Plan 13 gate checkpoint. After
+  Task 2 commits and independently reviews that checkpoint, freeze the resulting
+  source head as the immutable evidence candidate.
 - The migration identifier has been rescanned immediately before the run and
   is collision-free/unapplied outside the disposable test database.
 - All builds, tests, migrations, generation, and diagnostics run through
@@ -26,6 +28,13 @@ separately and do not invalidate a safe bounded-slice merge.
 
 ## Owned Evidence Paths
 
+- Modify: `scripts/repo/db-gate.ts` for the exact new V2-024 checks/codes
+- Modify: `scripts/repo/db-gate.test.mjs`
+- Modify: `scripts/repo/production-readiness-evidence.ts` for the expected
+  V2-024 inventory and required-command constant
+- Modify: `scripts/repo/production-readiness-gate.ts` for the exact required
+  V2-024 gate/check-code inventory
+- Modify: `scripts/repo/production-readiness.test.mjs`
 - Modify: `docs/release/production-readiness/v2-024/evidence/verification-commands.json`
 - Modify: `docs/release/production-readiness/v2-024/reviewer-packet.md`
 - Create: `docs/release/production-readiness/v2-024/reviews/13-catalog-kind-primary-image-final/review.md`
@@ -44,11 +53,17 @@ separately and do not invalidate a safe bounded-slice merge.
 - Product behavior: both kinds, all image states, optional fresh MRP, pending/
   blocked non-orderability, current readiness on publish/read/snapshot/unhide.
 - Idempotency/failure: identical stored-response replay, conflicting replay,
-  batch rollback, crash/retry, no partial ledger/catalog state, stable versions.
+  normalized omission/explicit-equivalent replay, batch rollback, crash/retry,
+  exact-response completion in the same `coredb.Tx`, zero ledger for
+  pre-write/ordinary-completion/rolled-back failure, and idempotent CAS
+  reclassification of the same applied ledger only for a proved ambiguous
+  commit/post-commit evidence failure, with bounded recovery to the single
+  applied terminal state and stable versions.
 - Hashes/audit/privacy: new facts bind request/publication/snapshot hashes and
   audit; no raw uploads, variants, object keys, signed URLs, prompts, PII, or
   secrets.
-- Contracts: exact existing operations, closed enums, required fields,
+- Contracts: exact existing operations, closed enums, required persisted and
+  response facts, independently adjudicated request requiredness,
   deterministic generated client, old-client proof, consumer inventory,
   publish-request migration/defaulting proof, compatibility classification.
 - Rollout: all old catalog routes deny before DDL, every old instance drains
@@ -73,7 +88,62 @@ separately and do not invalidate a safe bounded-slice merge.
 - [ ] Apply the full migration head with the one-shot migrator and run
   application checks with `NOBYPASSRLS` runtime/raw/maintenance identities.
 
-### Task 2: Run one combined final checkpoint
+### Task 2: Bind final gates and freeze the candidate
+
+- [ ] Extend `db-gate.ts` and its mutation tests with stable codes
+  `DRIFT-DB-V2-024-CATALOG-KIND`,
+  `DRIFT-DB-V2-024-PRIMARY-IMAGE-STATE`,
+  `DRIFT-DB-V2-024-ORDERABILITY-IMPLICATION`,
+  `DRIFT-DB-V2-024-CONSERVATIVE-BACKFILL`,
+  `DRIFT-DB-V2-024-COMPATIBILITY-MIGRATION-INVENTORY`,
+  `DRIFT-DB-V2-024-PREDECESSOR-IMMUTABLE`,
+  `DRIFT-DB-V2-024-LEDGER-FANOUT-COUNT`, and
+  `DRIFT-DB-V2-024-EXPAND-ONLY-DOWN`. Give each code one
+  passing real-source assertion and source-changing negative mutations for its
+  exact column/check/backfill/count/Down contract.
+- [ ] Update the exact required V2-024 gate/check-code inventory in
+  `production-readiness-gate.ts`, its fixture inventory in
+  `production-readiness.test.mjs`, and
+  `REQUIRED_V2_024_VERIFICATION_COMMANDS` in
+  `production-readiness-evidence.ts`; add tests that fail for a missing,
+  duplicate, reordered, misspelled, or unexpected V2-024 command/check code.
+  The command list below mirrors that accepted source and is not a second
+  editable authority.
+- [ ] Run focused DB-gate and production-readiness tests, commit as
+  `test(v2-024): bind compatibility readiness gates`, and obtain independent
+  `codex-auto-review`/Terra review. Repair valid P0-P2 findings before freezing
+  this commit as the immutable evidence candidate.
+
+### Task 3: Disabled rollout, rollback, and mixed-version drill
+
+- [ ] Recreate a pre-compatibility test DB and start the old deployment only
+  against that old schema. Disable every catalog/ordering guard and prove the
+  established denial on category/list/detail/publish/snapshot/visibility
+  before DDL; stale rows, SQL errors, and partial success are failures.
+- [ ] Drain the old deployment to zero instances and zero active connections,
+  bind proof to its source SHA, then apply the additive migration with no old
+  binary connected. Prove conservative pending/non-orderable backfill; never
+  serve or mutate through the old artifact after DDL.
+- [ ] Deploy the combined Plan 11+12 binary against the expanded schema while
+  every guard remains disabled. Prove startup fails closed without the V2-029
+  resolver, the V2-004 same-transaction stored-response completion authority,
+  or the normalized-body canonicalizer required by the selected wire path;
+  then prove healthy injection and guarded-route denials.
+- [ ] Re-enable in order: published reads, operator visibility, publish apply
+  only after consumer-cutover/default proof, and ordering last. At each step
+  prove health, bounded errors, current readiness, and no stale row.
+- [ ] Publish packaged/fresh rows, then disable catalog guards and prove
+  safe-stop with preserved rows, ledgers, audit, idempotency, and repair state.
+- [ ] Invoke migration Down and prove exact
+  `v2_024_catalog_compatibility_expand_only` before mutation.
+- [ ] Re-enable only inside the disposable environment and prove recovery does
+  not infer ready or change versions/hashes on identical replay.
+- [ ] Race publish with visibility mutation and prove the shared lock order
+  serializes before-hash observation and sibling fan-out without deadlock or
+  lost update. Prove approved input counts remain distinct from unique sibling
+  fan-out counts.
+
+### Task 4: Run one combined final checkpoint
 
 - [ ] Read `REQUIRED_V2_024_VERIFICATION_COMMANDS` directly from
   `scripts/repo/production-readiness-evidence.ts` at the candidate SHA and run
@@ -86,22 +156,7 @@ separately and do not invalidate a safe bounded-slice merge.
 - [ ] Do not run unrelated full repository suites or repeat an expensive gate
   merely for formatting.
 
-### Task 3: Rollback and mixed-version drill
-
-- [ ] Recreate a pre-compatibility test DB and exercise the old deployment
-  artifact only against that old schema in an offline compatibility fixture.
-  Disconnect it, prove zero old instances/connections, then apply the additive
-  migration with no old binary connected and prove conservative
-  pending/non-orderable backfill. Do not serve or mutate through the old
-  artifact after DDL.
-- [ ] Run the new binary, publish packaged/fresh rows, then disable existing
-  catalog guards and prove safe-stop/preserved evidence.
-- [ ] Invoke migration Down and prove exact
-  `v2_024_catalog_compatibility_expand_only` before mutation.
-- [ ] Re-enable only inside the disposable environment and prove recovery does
-  not infer ready or change versions/hashes on identical replay.
-
-### Task 4: Produce packet and independent reviews
+### Task 5: Produce packet and independent reviews
 
 - [ ] Generate the V2-024 packet from the exact candidate and bind every
   artifact by SHA-256.
@@ -114,7 +169,7 @@ separately and do not invalidate a safe bounded-slice merge.
 - [ ] Reviewers list findings before conclusions and cannot edit or approve
   their own work.
 
-### Task 5: Repair loop and verdict
+### Task 6: Repair loop and verdict
 
 - [ ] Reproduce or prove each proposed P0-P2 before repair. Record rejected
   findings with evidence.
@@ -129,7 +184,7 @@ separately and do not invalidate a safe bounded-slice merge.
   full readiness verdict blocked while the bounded compatibility slice is
   approved and mergeable.
 
-### Task 6: Commit evidence and clean resources
+### Task 7: Commit evidence and clean resources
 
 - [ ] Commit evidence/reviews as
   `docs(v2-024): record catalog image compatibility review`.

@@ -69,6 +69,10 @@ baselines.
   below and never by silently breaking old requests.
 - Existing catalog list/detail/snapshot product output requires
   `catalog_kind`; listing output requires `primary_image_state`.
+- Existing `POST /v1/internal/catalog/publish` response data requires
+  `listing_fanout_updated_count`, the Plan 11 backend fact counting unique
+  updated non-input sibling listings. It is a nonnegative integer and is
+  always emitted, including zero.
 - Existing visibility response includes `primary_image_state` so operators
   observe backend state but cannot set it through the visibility route.
 - Examples cover ordinary packaged/pending and fresh-produce/ready cases using
@@ -95,7 +99,11 @@ baselines.
     packaged classification. Never infer it from upload/import kind, MRP,
     name, columns, or row contents. Without that proof, reject omission;
   - the normalized resolved values are included in request/idempotency hashes
-    and stored-response replay exactly as explicit values are.
+    and stored-response replay exactly as explicit values are. Plan 12 owns the
+    publish route's `idempotency.MiddlewareConfig.CanonicalizeBody`: it parses
+    with the same strict request model, applies only the accepted omission
+    rules, emits deterministic canonical JSON, and runs before
+    `CanonicalRequestHash`.
 - If both omission rules are proved safe, retain optional wire members for the
   old operation while current generated clients emit them. Do not later flip
   them to required without a new migration and consumer proof.
@@ -113,10 +121,13 @@ baselines.
   the ordinary result and add no exception.
 - If the current classifier rejects them, reuse the existing narrow
   required-response exception mechanism with exact key
-  `v2_024_catalog_kind_primary_image_state_required_response_addition_v1`.
-  Bind it only to the named fields and existing V2-024 operations; request,
-  route, parameter, cursor, row, job, and unrelated response changes remain
-  ordinary compatibility failures.
+  `v2_024_catalog_compatibility_required_response_addition_v1`. Bind it only
+  to the named catalog-kind/primary-image-state fields on their existing
+  V2-024 operations and exactly
+  `POST /v1/internal/catalog/publish`
+  `response.data.listing_fanout_updated_count`; request, route, parameter,
+  cursor, row, job, and unrelated response changes remain ordinary
+  compatibility failures.
 - Never refresh or edit frozen compatibility baselines to manufacture a pass.
   Baseline files change only if the current V2-050 procedure explicitly
   requires a reviewed additive snapshot; otherwise they remain byte-identical.
@@ -125,8 +136,9 @@ baselines.
   request types must exactly reflect the independently adjudicated wire
   requiredness: optional when the proved omission-normalization path is
   retained, required only when the controlled request exception path is
-  selected. Response types require both backend-emitted fields. No dynamic
-  validator or parallel client is introduced.
+  selected. Response types require the backend-emitted catalog/image fields
+  and publish `listing_fanout_updated_count`. No dynamic validator or parallel
+  client is introduced.
 
 ## Tasks
 
@@ -142,6 +154,10 @@ artifacts.
   schemas; require response fields, then set request requiredness only to the
   independently adjudicated migration outcome.
 - [ ] Require both fields in safe examples and generated TypeScript unions.
+- [ ] Require `listing_fanout_updated_count` in the publish response schema,
+  generated response type, and ordinary/fan-out examples; prove zero is
+  emitted when no non-input sibling changes and a positive value counts each
+  changed non-input sibling once.
 - [ ] When request members remain optional, prove the current client can omit
   them only through the server's accepted fail-closed normalization rules and
   that its generated request properties are optional. When the controlled
@@ -154,10 +170,13 @@ artifacts.
 
 - [ ] Capture the pre-change V2-024 projection and byte-identical old client
   under the two fixture files above with SHA-256 stamps.
-- [ ] Prove the old client parses new list/detail/snapshot/visibility JSON and
-  no secret/raw field is exposed.
+- [ ] Prove the byte-identical old client parses new
+  list/detail/snapshot/visibility and publish JSON with
+  `listing_fanout_updated_count` at both zero and positive values, safely
+  ignores every additive member, and exposes no secret/raw field.
 - [ ] Prove removal, enum widening, wrong operation, request-field omission,
-  or any unrelated required response addition still fails compatibility.
+  wrong-path fan-out count, or any unrelated required response addition still
+  fails compatibility.
 - [ ] If the named exception is needed, prove it is atomic, non-emergency,
   ID-free, and cannot classify any surface outside the exact field/operation
   allowlist.
@@ -172,6 +191,12 @@ artifacts.
 - [ ] Have Terra record the selected path and evidence. Never refresh a
   baseline, use an emergency exception, or claim a pass while any consumer is
   unknown.
+- [ ] If optional omission is selected, bind the publish operation to one
+  strict normalized-body canonicalizer through the existing V2-004
+  middleware. Prove omitted/defaulted and explicit-equivalent requests produce
+  the same canonical request hash and stored replay; a conflicting explicit
+  value, malformed/unknown member, unsafe omission, tenant, actor, path, or
+  scope change produces a different hash or fails before idempotency begins.
 
 ### Task 4: Update Huma schemas and route inventory
 
@@ -196,6 +221,11 @@ artifacts.
 - [ ] Prove unavailable/malformed V2-029 guard snapshots, disabled public
   variants, emergency-safe states, wrong scope, and readiness query failures
   deny visibility/orderability with bounded errors and no existence leak.
+- [ ] Inject the established V2-004 stored-response completion authority used
+  by `StoredResponseCompletionFromContext` and `CompleteStoredResponseTx`.
+  Fail startup for an enabled publish path when it is absent, and prove the
+  exact response, catalog/stock writes, ledger, audit, and idempotency record
+  share one `coredb.Tx`; do not add a second completion or recovery authority.
 
 ### Task 6: Generate once from stable combined contract
 
@@ -243,8 +273,9 @@ git diff --check
   migration decision, with a complete consumer inventory and no silent break.
 - [ ] Old-client executable proof passes; current generated request types
   exactly match the recorded optional-or-required migration decision, current
-  response types require the backend-emitted fields, and any optional omission
-  passes only through the accepted normalization/default tests.
+  response types require the backend-emitted catalog/image fields and
+  `listing_fanout_updated_count`, and any optional omission passes only through
+  the accepted normalization/default tests.
 - [ ] Any compatibility exception is exact, bounded, non-emergency, mutation
   tested, independently reviewed, and cannot mask unrelated changes.
 - [ ] Route/security/idempotency/runtime metadata is unchanged.
