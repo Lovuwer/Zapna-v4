@@ -247,6 +247,73 @@ SELECT EXISTS (
     AND listing_id = @entity_id
 );
 
+-- name: ReadCatalogListingPublicationState :one
+SELECT l.status AS listing_status, p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.listing_id = @listing_id
+LIMIT 1;
+
+-- name: ReadCatalogCheckoutClassificationState :one
+SELECT l.status AS listing_status, l.is_orderable, l.version AS listing_version,
+  p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.listing_id = @listing_id
+LIMIT 1;
+
+-- name: ReadCatalogListingVisibilityState :one
+SELECT l.tenant_id, l.store_id, l.outlet_id, l.listing_id,
+  l.product_id, l.category_id, l.mrp_paise, l.selling_price_paise,
+  l.is_orderable, l.primary_image_state, l.status, l.source_import_run_id,
+  l.version, l.created_at, l.updated_at,
+  p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = @tenant_id
+  AND l.store_id = @store_id
+  AND l.outlet_id = @outlet_id
+  AND l.listing_id = @listing_id;
+
+-- name: CountTenantCatalogListingByID :one
+SELECT count(*)
+FROM listing
+WHERE tenant_id = @tenant_id
+  AND listing_id = @listing_id;
+
 -- name: LockCatalogProducts :many
 SELECT tenant_id, store_id, outlet_id, product_id, display_name, brand,
   pack_size, unit_of_measure, barcode, local_sku, image_upload_id,

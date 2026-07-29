@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
-import { verifyV2024SQLCArchitecture } from "./verify-v2-024-sqlc.mjs";
+import {
+  verifyV2024SQLCArchitecture,
+  verifyV2024SQLCEvidence,
+} from "./verify-v2-024-sqlc.mjs";
 
 async function fixture(configs, adapter = "package db\n") {
   const root = await mkdtemp(join(tmpdir(), "v2-024-sqlc-test-"));
@@ -82,4 +86,55 @@ test("rejects a duplicate handwritten publish-scope lock", async () => {
     verifyV2024SQLCArchitecture(root),
     /duplicates generated V2-024 catalog SQL/,
   );
+});
+
+test("rejects catalog-table SQL from any production catalog adapter", async () => {
+  const root = await fixture({ "sqlc.v2_024.yaml": valid });
+  await writeFile(
+    join(root, "internal/catalog/read_handlers.go"),
+    "package catalog\nconst query = `SELECT count(*) FROM listing`\n",
+  );
+  await assert.rejects(
+    verifyV2024SQLCArchitecture(root),
+    /internal[/\\]catalog[/\\]read_handlers.go duplicates generated V2-024 catalog SQL/,
+  );
+});
+
+test("evidence binding rejects source drift", async () => {
+  const root = await mkdtemp(join(tmpdir(), "v2-024-sqlc-evidence-test-"));
+  const sourceHead = "a".repeat(40);
+  const files = {
+    "services/core/sqlc.v2_024.yaml": "config\n",
+    "services/core/internal/db/queries/v2_024_catalog.sql": "query\n",
+    "services/core/internal/db/v2024sqlc/db.go": "db\n",
+    "services/core/internal/db/v2024sqlc/models.go": "models\n",
+    "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "queries\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  const digest = (value) => createHash("sha256").update(value).digest("hex");
+  const evidence = {
+    source_head: sourceHead,
+    sqlc: {
+      config_sha256: digest(files["services/core/sqlc.v2_024.yaml"]),
+      query_sha256: digest(files["services/core/internal/db/queries/v2_024_catalog.sql"]),
+      generated: Object.fromEntries(
+        Object.entries(files)
+          .filter(([path]) => path.includes("/v2024sqlc/"))
+          .map(([path, content]) => [path, digest(content)]),
+      ),
+    },
+    review_repair: { input_sha256: {} },
+  };
+  const evidencePath = join(
+    root,
+    "docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json",
+  );
+  await mkdir(dirname(evidencePath), { recursive: true });
+  await writeFile(evidencePath, `${JSON.stringify(evidence)}\n`);
+  assert.equal(await verifyV2024SQLCEvidence(root, sourceHead), 5);
+  await writeFile(join(root, "services/core/internal/db/queries/v2_024_catalog.sql"), "drift\n");
+  await assert.rejects(verifyV2024SQLCEvidence(root, sourceHead), /evidence hash drifted/);
 });

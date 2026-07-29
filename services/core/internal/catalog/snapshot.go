@@ -636,36 +636,15 @@ type postgresSnapshotQueries struct {
 }
 
 func (q postgresSnapshotQueries) ClassifyCheckoutSnapshotMiss(ctx context.Context, arg coredb.ReadCheckoutListingSnapshotParams) (SnapshotMissReason, error) {
-	var listingStatus string
-	var isOrderable bool
-	var listingVersion int64
-	var productStatus sql.NullString
-	var categoryStatus sql.NullString
-	err := q.tx.QueryRow(ctx, `
-		SELECT l.status, l.is_orderable, l.version, p.status, c.status
-		FROM listing l
-		LEFT JOIN product p
-		  ON p.tenant_id = l.tenant_id
-		  AND p.store_id = l.store_id
-		  AND p.outlet_id = l.outlet_id
-		  AND p.product_id = l.product_id
-		LEFT JOIN category c
-		  ON c.tenant_id = l.tenant_id
-		  AND c.store_id = l.store_id
-		  AND c.outlet_id = l.outlet_id
-		  AND c.category_id = l.category_id
-		WHERE l.tenant_id = $1::uuid
-		  AND l.store_id = $2::uuid
-		  AND l.outlet_id = $3::uuid
-		  AND l.listing_id = $4::uuid
-		LIMIT 1
-	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID).Scan(&listingStatus, &isOrderable, &listingVersion, &productStatus, &categoryStatus)
+	state, err := q.ReadCatalogCheckoutClassificationState(ctx, coredb.CatalogListingLookupParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID, ListingID: arg.ListingID,
+	})
 	if err == nil {
-		if listingStatus != "published" || !isOrderable || !productStatus.Valid || productStatus.String != "published" ||
-			!categoryStatus.Valid || categoryStatus.String != "active" {
+		if state.ListingStatus != "published" || !state.IsOrderable || !state.ProductStatus.Valid || state.ProductStatus.String != "published" ||
+			!state.CategoryStatus.Valid || state.CategoryStatus.String != "active" {
 			return SnapshotMissNotPublished, nil
 		}
-		if arg.ExpectedListingVersion != 0 && listingVersion != arg.ExpectedListingVersion {
+		if arg.ExpectedListingVersion != 0 && state.ListingVersion != arg.ExpectedListingVersion {
 			return SnapshotMissStaleVersion, nil
 		}
 		return SnapshotMissNotFound, nil
@@ -674,13 +653,9 @@ func (q postgresSnapshotQueries) ClassifyCheckoutSnapshotMiss(ctx context.Contex
 		return "", err
 	}
 
-	var count int
-	err = q.tx.QueryRow(ctx, `
-		SELECT count(*)
-		FROM listing
-		WHERE tenant_id = $1::uuid
-		  AND listing_id = $2::uuid
-	`, arg.TenantID, arg.ListingID).Scan(&count)
+	count, err := q.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
+		TenantID: arg.TenantID, ListingID: arg.ListingID,
+	})
 	if err != nil {
 		return "", err
 	}

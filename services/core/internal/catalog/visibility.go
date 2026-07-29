@@ -572,32 +572,16 @@ func writeVisibilityAudit(ctx context.Context, queries VisibilityQueries, writer
 }
 
 func (q postgresVisibilityQueries) ReadListingVisibility(ctx context.Context, arg VisibilityLookupParams) (VisibilityListingState, error) {
-	var state VisibilityListingState
-	var productStatus sql.NullString
-	var categoryStatus sql.NullString
-	err := q.tx.QueryRow(ctx, `
-		SELECT l.tenant_id::text, l.store_id::text, l.outlet_id::text, l.listing_id::text,
-		       l.product_id::text, l.category_id::text, l.mrp_paise, l.selling_price_paise,
-		       l.is_orderable, l.status, l.source_import_run_id::text, l.version, l.created_at, l.updated_at,
-		       p.status, c.status
-		FROM listing l
-		LEFT JOIN product p ON p.tenant_id = l.tenant_id AND p.store_id = l.store_id AND p.outlet_id = l.outlet_id AND p.product_id = l.product_id
-		LEFT JOIN category c ON c.tenant_id = l.tenant_id AND c.store_id = l.store_id AND c.outlet_id = l.outlet_id AND c.category_id = l.category_id
-		WHERE l.tenant_id = $1::uuid AND l.store_id = $2::uuid AND l.outlet_id = $3::uuid AND l.listing_id = $4::uuid
-	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID).Scan(
-		&state.Listing.TenantID, &state.Listing.StoreID, &state.Listing.OutletID, &state.Listing.ListingID,
-		&state.Listing.ProductID, &state.Listing.CategoryID, &state.Listing.MRPpaise, &state.Listing.SellingPricePaise,
-		&state.Listing.IsOrderable, &state.Listing.Status, &state.Listing.SourceImportRunID, &state.Listing.Version, &state.Listing.CreatedAt, &state.Listing.UpdatedAt,
-		&productStatus, &categoryStatus,
-	)
+	row, err := q.V2024Queries.ReadCatalogListingVisibilityState(ctx, coredb.CatalogListingLookupParams(arg))
 	if err != nil {
 		return VisibilityListingState{}, err
 	}
-	if productStatus.Valid {
-		state.ProductStatus = ProductStatus(strings.TrimSpace(productStatus.String))
+	state := VisibilityListingState{Listing: row.Listing}
+	if row.ProductStatus.Valid {
+		state.ProductStatus = ProductStatus(strings.TrimSpace(row.ProductStatus.String))
 	}
-	if categoryStatus.Valid {
-		state.CategoryStatus = CategoryStatus(strings.TrimSpace(categoryStatus.String))
+	if row.CategoryStatus.Valid {
+		state.CategoryStatus = CategoryStatus(strings.TrimSpace(row.CategoryStatus.String))
 	}
 	return state, nil
 }
@@ -610,8 +594,9 @@ func (q postgresVisibilityQueries) ClassifyVisibilityMiss(ctx context.Context, i
 	if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var count int
-	err = q.tx.QueryRow(ctx, `SELECT count(*) FROM listing WHERE tenant_id = $1::uuid AND listing_id = $2::uuid`, input.Lookup.TenantID, input.Lookup.ListingID).Scan(&count)
+	count, err := q.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
+		TenantID: input.Lookup.TenantID, ListingID: input.Lookup.ListingID,
+	})
 	if err != nil {
 		return "", err
 	}

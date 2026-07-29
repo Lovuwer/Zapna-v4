@@ -131,6 +131,25 @@ func (q *Queries) CatalogStockSnapshotExists(ctx context.Context, db DBTX, arg C
 	return exists, err
 }
 
+const countTenantCatalogListingByID = `-- name: CountTenantCatalogListingByID :one
+SELECT count(*)
+FROM listing
+WHERE tenant_id = $1
+  AND listing_id = $2
+`
+
+type CountTenantCatalogListingByIDParams struct {
+	TenantID  string
+	ListingID string
+}
+
+func (q *Queries) CountTenantCatalogListingByID(ctx context.Context, db DBTX, arg CountTenantCatalogListingByIDParams) (int64, error) {
+	row := db.QueryRow(ctx, countTenantCatalogListingByID, arg.TenantID, arg.ListingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getCatalogPublishLedgerForRecovery = `-- name: GetCatalogPublishLedgerForRecovery :one
 SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -1053,6 +1072,185 @@ func (q *Queries) LockCatalogPublishScope(ctx context.Context, db DBTX, arg Lock
 	var outlet_id string
 	err := row.Scan(&outlet_id)
 	return outlet_id, err
+}
+
+const readCatalogCheckoutClassificationState = `-- name: ReadCatalogCheckoutClassificationState :one
+SELECT l.status AS listing_status, l.is_orderable, l.version AS listing_version,
+  p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = $1
+  AND l.store_id = $2
+  AND l.outlet_id = $3
+  AND l.listing_id = $4
+LIMIT 1
+`
+
+type ReadCatalogCheckoutClassificationStateParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
+}
+
+type ReadCatalogCheckoutClassificationStateRow struct {
+	ListingStatus  string
+	IsOrderable    bool
+	ListingVersion int64
+	ProductStatus  sql.NullString
+	CategoryStatus sql.NullString
+}
+
+func (q *Queries) ReadCatalogCheckoutClassificationState(ctx context.Context, db DBTX, arg ReadCatalogCheckoutClassificationStateParams) (ReadCatalogCheckoutClassificationStateRow, error) {
+	row := db.QueryRow(ctx, readCatalogCheckoutClassificationState,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i ReadCatalogCheckoutClassificationStateRow
+	err := row.Scan(
+		&i.ListingStatus,
+		&i.IsOrderable,
+		&i.ListingVersion,
+		&i.ProductStatus,
+		&i.CategoryStatus,
+	)
+	return i, err
+}
+
+const readCatalogListingPublicationState = `-- name: ReadCatalogListingPublicationState :one
+SELECT l.status AS listing_status, p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = $1
+  AND l.store_id = $2
+  AND l.outlet_id = $3
+  AND l.listing_id = $4
+LIMIT 1
+`
+
+type ReadCatalogListingPublicationStateParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
+}
+
+type ReadCatalogListingPublicationStateRow struct {
+	ListingStatus  string
+	ProductStatus  sql.NullString
+	CategoryStatus sql.NullString
+}
+
+func (q *Queries) ReadCatalogListingPublicationState(ctx context.Context, db DBTX, arg ReadCatalogListingPublicationStateParams) (ReadCatalogListingPublicationStateRow, error) {
+	row := db.QueryRow(ctx, readCatalogListingPublicationState,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i ReadCatalogListingPublicationStateRow
+	err := row.Scan(&i.ListingStatus, &i.ProductStatus, &i.CategoryStatus)
+	return i, err
+}
+
+const readCatalogListingVisibilityState = `-- name: ReadCatalogListingVisibilityState :one
+SELECT l.tenant_id, l.store_id, l.outlet_id, l.listing_id,
+  l.product_id, l.category_id, l.mrp_paise, l.selling_price_paise,
+  l.is_orderable, l.primary_image_state, l.status, l.source_import_run_id,
+  l.version, l.created_at, l.updated_at,
+  p.status AS product_status, c.status AS category_status
+FROM listing l
+LEFT JOIN product p
+  ON p.tenant_id = l.tenant_id
+  AND p.store_id = l.store_id
+  AND p.outlet_id = l.outlet_id
+  AND p.product_id = l.product_id
+LEFT JOIN category c
+  ON c.tenant_id = l.tenant_id
+  AND c.store_id = l.store_id
+  AND c.outlet_id = l.outlet_id
+  AND c.category_id = l.category_id
+WHERE l.tenant_id = $1
+  AND l.store_id = $2
+  AND l.outlet_id = $3
+  AND l.listing_id = $4
+`
+
+type ReadCatalogListingVisibilityStateParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
+}
+
+type ReadCatalogListingVisibilityStateRow struct {
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	ListingID         string
+	ProductID         string
+	CategoryID        string
+	MrpPaise          sql.NullInt32
+	SellingPricePaise sql.NullInt32
+	IsOrderable       bool
+	PrimaryImageState string
+	Status            string
+	SourceImportRunID string
+	Version           int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	ProductStatus     sql.NullString
+	CategoryStatus    sql.NullString
+}
+
+func (q *Queries) ReadCatalogListingVisibilityState(ctx context.Context, db DBTX, arg ReadCatalogListingVisibilityStateParams) (ReadCatalogListingVisibilityStateRow, error) {
+	row := db.QueryRow(ctx, readCatalogListingVisibilityState,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i ReadCatalogListingVisibilityStateRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ListingID,
+		&i.ProductID,
+		&i.CategoryID,
+		&i.MrpPaise,
+		&i.SellingPricePaise,
+		&i.IsOrderable,
+		&i.PrimaryImageState,
+		&i.Status,
+		&i.SourceImportRunID,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ProductStatus,
+		&i.CategoryStatus,
+	)
+	return i, err
 }
 
 const readCatalogPublishStateItems = `-- name: ReadCatalogPublishStateItems :many

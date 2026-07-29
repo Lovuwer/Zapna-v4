@@ -197,6 +197,38 @@ type CatalogPublishEntityExistsParams struct {
 	EntityID string
 }
 
+type CatalogListingLookupParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
+}
+
+type CatalogListingPublicationState struct {
+	ListingStatus  string
+	ProductStatus  sql.NullString
+	CategoryStatus sql.NullString
+}
+
+type CatalogCheckoutClassificationState struct {
+	ListingStatus  string
+	IsOrderable    bool
+	ListingVersion int64
+	ProductStatus  sql.NullString
+	CategoryStatus sql.NullString
+}
+
+type CatalogListingVisibilityState struct {
+	Listing        CatalogListing
+	ProductStatus  sql.NullString
+	CategoryStatus sql.NullString
+}
+
+type CountTenantCatalogListingByIDParams struct {
+	TenantID  string
+	ListingID string
+}
+
 type StockSnapshot struct {
 	TenantID          string
 	StoreID           string
@@ -599,6 +631,37 @@ func (q *V2024Queries) CatalogListingExists(ctx context.Context, arg CatalogPubl
 
 func (q *V2024Queries) CatalogStockSnapshotExists(ctx context.Context, arg CatalogPublishEntityExistsParams) (bool, error) {
 	return q.queries.CatalogStockSnapshotExists(ctx, q.tx, v2024sqlc.CatalogStockSnapshotExistsParams(arg))
+}
+
+func (q *V2024Queries) ReadCatalogListingPublicationState(ctx context.Context, arg CatalogListingLookupParams) (CatalogListingPublicationState, error) {
+	row, err := q.queries.ReadCatalogListingPublicationState(ctx, q.tx, v2024sqlc.ReadCatalogListingPublicationStateParams(arg))
+	return CatalogListingPublicationState{
+		ListingStatus: row.ListingStatus, ProductStatus: row.ProductStatus, CategoryStatus: row.CategoryStatus,
+	}, err
+}
+
+func (q *V2024Queries) ReadCatalogCheckoutClassificationState(ctx context.Context, arg CatalogListingLookupParams) (CatalogCheckoutClassificationState, error) {
+	row, err := q.queries.ReadCatalogCheckoutClassificationState(ctx, q.tx, v2024sqlc.ReadCatalogCheckoutClassificationStateParams(arg))
+	return CatalogCheckoutClassificationState{
+		ListingStatus: row.ListingStatus, IsOrderable: row.IsOrderable, ListingVersion: row.ListingVersion,
+		ProductStatus: row.ProductStatus, CategoryStatus: row.CategoryStatus,
+	}, err
+}
+
+func (q *V2024Queries) ReadCatalogListingVisibilityState(ctx context.Context, arg CatalogListingLookupParams) (CatalogListingVisibilityState, error) {
+	row, err := q.queries.ReadCatalogListingVisibilityState(ctx, q.tx, v2024sqlc.ReadCatalogListingVisibilityStateParams(arg))
+	return CatalogListingVisibilityState{
+		Listing: catalogListing(
+			row.TenantID, row.StoreID, row.OutletID, row.ListingID, row.ProductID, row.CategoryID,
+			row.MrpPaise, row.SellingPricePaise, row.IsOrderable, row.PrimaryImageState,
+			row.Status, row.SourceImportRunID, row.Version, row.CreatedAt, row.UpdatedAt,
+		),
+		ProductStatus: row.ProductStatus, CategoryStatus: row.CategoryStatus,
+	}, err
+}
+
+func (q *V2024Queries) CountTenantCatalogListingByID(ctx context.Context, arg CountTenantCatalogListingByIDParams) (int64, error) {
+	return q.queries.CountTenantCatalogListingByID(ctx, q.tx, v2024sqlc.CountTenantCatalogListingByIDParams(arg))
 }
 
 func (q *V2024Queries) InsertCatalogPublishLedger(ctx context.Context, arg InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error) {

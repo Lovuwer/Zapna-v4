@@ -23,7 +23,6 @@ const canonicalQueryRelative = "internal/db/queries/v2_024_catalog.sql";
 const dedicatedConfig = "sqlc.v2_024.yaml";
 const generatedRelative = "internal/db/v2024sqlc";
 const adapterRelative = "internal/db/queries_v2_024.go";
-const catalogPublishAdapterRelative = "internal/catalog/postgres_store.go";
 const evidenceRelative = "docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json";
 
 export function normalizeGeneratedText(value) {
@@ -115,10 +114,12 @@ export async function verifyV2024SQLCArchitecture(coreRoot) {
       throw new Error(`only queries_v2_024.go may import the generated V2-024 package: ${relative(coreRoot, path)}`);
     }
   }
-  const publishAdapter = await readFile(join(coreRoot, catalogPublishAdapterRelative), "utf8");
   const catalogTableSQL = /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:category|product|listing|stock_snapshot|catalog_publish_ledger|outlet)\b/i;
-  if (catalogTableSQL.test(publishAdapter)) {
-    throw new Error(`${catalogPublishAdapterRelative} duplicates generated V2-024 catalog SQL`);
+  for (const path of await walkGo(join(coreRoot, "internal/catalog"))) {
+    if (path.endsWith("_test.go")) continue;
+    if (catalogTableSQL.test(await readFile(path, "utf8"))) {
+      throw new Error(`${relative(coreRoot, path)} duplicates generated V2-024 catalog SQL`);
+    }
   }
   return { owner: owners[0], adapterPath };
 }
