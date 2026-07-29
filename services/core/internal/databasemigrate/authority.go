@@ -686,6 +686,17 @@ func validateV2033ImportParserAuthority(ctx context.Context, database catalogQue
 			return fmt.Errorf("V2-033 relation %s ACL contract failed", relation)
 		}
 	}
+	wantDependencyACL := []aclState(nil)
+	if wantOwner == ownerRole {
+		wantDependencyACL = []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}
+	}
+	dependencyACL, err := loadRelationACL(ctx, database, "auth_actor_capability")
+	if err != nil {
+		return err
+	}
+	if !sameACL(dependencyACL, wantDependencyACL) {
+		return errors.New("V2-033 auth_actor_capability owner dependency ACL contract failed")
+	}
 	for _, signature := range v2033CutoverFunctionSignatures {
 		var owner string
 		if err := database.QueryRowContext(ctx, `
@@ -895,6 +906,7 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type = 'SELECT' AND NOT acl.is_grantable)
 						)
 				)
 			)
@@ -1088,7 +1100,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
-				'import_parser_guard_policy', 'store', 'outlet', 'listing'
+				'import_parser_guard_policy', 'store', 'outlet', 'listing', 'auth_actor_capability'
 			))
 		ORDER BY 1
 	`)
@@ -1281,6 +1293,12 @@ func applyV2033ImportParserOwnership(ctx context.Context, transaction *sql.Tx, c
 			return err
 		}
 	}
+	if _, err := transaction.ExecContext(
+		ctx,
+		"GRANT SELECT ON TABLE public.auth_actor_capability TO "+ownerRole,
+	); err != nil {
+		return err
+	}
 	return afterAuthorityMutation(config, "v2_033_ownership")
 }
 
@@ -1431,6 +1449,7 @@ type migrationSnapshot struct {
 	StockACL                  []aclState
 	GooseACL                  []aclState
 	ReferenceACL              map[string][]aclState
+	V2033DependencyACL        []aclState
 	StockRLSEnabled           bool
 	StockRLSForced            bool
 	StockPolicy               policyState
@@ -1471,6 +1490,7 @@ func (s migrationSnapshot) clone() migrationSnapshot {
 	for key, value := range s.ReferenceACL {
 		clone.ReferenceACL[key] = slices.Clone(value)
 	}
+	clone.V2033DependencyACL = slices.Clone(s.V2033DependencyACL)
 	clone.SecurityDefiners = slices.Clone(s.SecurityDefiners)
 	clone.Functions = slices.Clone(s.Functions)
 	for index := range clone.Functions {
@@ -1823,6 +1843,9 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 			return fmt.Errorf("owner reference ACL contract failed for %s", relation)
 		}
 	}
+	if !sameACL(snapshot.V2033DependencyACL, []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}) {
+		return errors.New("V2-033 auth_actor_capability owner dependency ACL contract failed")
+	}
 	for _, function := range snapshot.SecurityDefiners {
 		if function.OwnerBypassRLS {
 			return fmt.Errorf("security definer %s has bypass owner", function.Identity)
@@ -2168,6 +2191,12 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(relation.relacl, pg_catalog.acldefault('r', relation.relowner))) AS acl
 		WHERE relation.relname = 'listing' AND relation.relkind IN ('r', 'p') AND acl.grantee = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'zapna_core_owner')
 	), '[]'::jsonb)::text,
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('Grantee', pg_catalog.pg_get_userbyid(acl.grantee), 'Privilege', acl.privilege_type, 'Grantable', acl.is_grantable) ORDER BY 1)
+		FROM public_relations AS relation
+		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(relation.relacl, pg_catalog.acldefault('r', relation.relowner))) AS acl
+		WHERE relation.relname = 'auth_actor_capability' AND relation.relkind IN ('r', 'p') AND acl.grantee <> relation.relowner
+	), '[]'::jsonb)::text,
 	(SELECT relrowsecurity FROM public_relations WHERE relname = 'stock_snapshot' AND relkind IN ('r', 'p')),
 	(SELECT relforcerowsecurity FROM public_relations WHERE relname = 'stock_snapshot' AND relkind IN ('r', 'p')),
 	COALESCE((
@@ -2269,14 +2298,14 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	var snapshot migrationSnapshot
 	var applicationJSON, rolesJSON, settingsJSON, membershipsJSON string
 	var databaseACLJSON, schemaACLJSON, stockACLJSON, gooseACLJSON string
-	var storeACLJSON, outletACLJSON, listingACLJSON, functionsJSON, securityDefinersJSON string
+	var storeACLJSON, outletACLJSON, listingACLJSON, v2033DependencyACLJSON, functionsJSON, securityDefinersJSON string
 	var relationOwnersJSON, schemasJSON, defaultACLJSON, effectiveOwnerDefaultsJSON, stockPoliciesJSON string
 	var databaseOwner, schemaOwner, gooseOwner, gooseSequenceOwner, stockOwner string
 	err := database.QueryRowContext(ctx, migrationSnapshotQuery).Scan(
 		&snapshot.BackendPID, &snapshot.SessionUser, &snapshot.CurrentUser, &snapshot.SearchPath, &snapshot.RowSecurity, &snapshot.TransactionIsolation,
 		&applicationJSON, &rolesJSON, &settingsJSON, &membershipsJSON,
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
-		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON,
+		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON, &v2033DependencyACLJSON,
 		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON,
 		&relationOwnersJSON, &schemasJSON, &defaultACLJSON, &effectiveOwnerDefaultsJSON,
 		&stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount, &snapshot.MigratorPermanentACLCount,
@@ -2322,6 +2351,9 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 			return snapshot, err
 		}
 		snapshot.ReferenceACL[relation] = acl
+	}
+	if err := decodeCatalogJSON(v2033DependencyACLJSON, &snapshot.V2033DependencyACL); err != nil {
+		return snapshot, err
 	}
 	var functions []functionInventoryState
 	if err := decodeCatalogJSON(functionsJSON, &functions); err != nil {

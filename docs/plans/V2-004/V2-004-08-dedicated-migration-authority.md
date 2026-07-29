@@ -13,7 +13,7 @@
 ## Source Authority And Blocking Prerequisite
 
 - V2-004 owns Postgres, RLS, migrations, and the migration runner. Existing FR-005 forbids `BYPASSRLS` in request/admin pools but does not explicitly authorize a deployment principal.
-- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `863AC1115CE1E1E2B376CE85CE58DDE219AFD4200267E74BB50F334302C64B96`.
+- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `591083F8FF344A9133B18D6C2E04177A7ACA4FB7641E48211A5FFB3D181EC325`.
 - `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is the authority record. Its coordinator-authorized sole-owner deviation replaces the obsolete three-organizational-owner gate with one hash-specific `project_owner` decision by Joel. It preserves accepted history for SHA-256 values `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`, `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`, and `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`; the current bounded V2-033 adoption decision is bound to the amended hash above. No agent may restore or fabricate separate Commerce Platform, Security, or SRE identities.
 - A changed amendment hash requires plan synchronization and a fresh hash-specific project-owner decision. This plan does not create foundation authority by itself.
 - Current code has no migrator role, tenant registry, signed complete tenant manifest, or maintenance function. `core-migrate` uses the runtime URL and performs no role preflight.
@@ -121,6 +121,16 @@ The bounded existing-database cutover, in one admin transaction behind advisory 
   `stock_import_staged_row`, `import_parser_guard_policy`, and the fourteen
   amendment-listed `public` regprocedure identities; reject prefix/name
   matches, future overloads, and a partial relation or function group;
+- preserve the exact phase order `legacy`, `registry_adoption`,
+  `v2_033_adoption`, `registry_readoption`, `complete`; require no owner
+  dependency privilege through `v2_033_adoption`, then grant and require
+  exactly non-grantable `SELECT` on `public.auth_actor_capability` to
+  `zapna_core_owner` in `registry_readoption` and `complete`, solely for the
+  closed security-definer
+  `list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)`;
+  preserve the dependency table's existing owner and forced-RLS settings, grant
+  no direct dependency privilege to runtime/application/migrator/raw/maintenance,
+  and reject a missing, excess, or grantable owner dependency ACL;
 - preserve the closed V2-033 inventory's forced RLS, policies, triggers,
   function bodies/security/configuration, exact function ACLs, exact relation
   ACLs, and the staged-row per-column matrix: runtime-only non-grantable
@@ -136,7 +146,7 @@ The bounded existing-database cutover, in one admin transaction behind advisory 
   registry ACLs before and after adoption;
 - revoke database `CONNECT,TEMPORARY` from `PUBLIC`; grant migrator direct `CONNECT`; grant runtime group `CONNECT,TEMPORARY` so the application inherits them; revoke all schema privileges from `PUBLIC`, runtime, migrator, and the application login, then grant exactly `USAGE` on `public` to runtime and migrator. `PUBLIC` schema `USAGE` is deliberately not retained, nobody except the schema owner has `CREATE`, and every unexpected schema grantee fails cutover;
 - require the deployment authentication policy (`pg_hba.conf` role-plus-database rules or a managed-service equivalent) to allow `zapna_core_migrator` to authenticate to exactly the target database and reject it for `postgres`, every template-connectable database, and every sibling database even when that database still grants `PUBLIC CONNECT`. The deployment adapter must fail closed if it cannot attest this target-only rule; a platform without equivalent per-database authentication isolation must use a dedicated single-application cluster. Production unprivileged/sibling roles receive no target connection, while the dedicated test cluster grants its negative-test login direct target `CONNECT` only;
-- preserve all other legacy relation/function owners and ACLs. This focused cutover removes application ownership only from the exact named database/schema/Goose/stock/upload/registry objects; it does not break a legacy security-definer's relation privilege closure or silently redesign unrelated product privileges.
+- preserve all other legacy relation/function owners and ACLs. This focused cutover removes application ownership only from the exact named database/schema/Goose/stock/upload/registry objects; its sole application-owned dependency ACL change is the exact V2-033 owner `SELECT` above, and it does not silently redesign unrelated product privileges.
 
 The application login may therefore remain owner of unrelated pre-cutover relations/functions. That inherited foundation debt is not widened or called production-ready here; it is recorded for the V2-004 readiness owner. For this scope, the login loses ownership of the exact database/schema/Goose/stock/upload/registry inventory and the closed three-relation/fourteen-regprocedure V2-033 inventory, and cannot alter any owner-created post-cutover object. A broader legacy-object owner/ACL conversion requires each owning product plan's exact privilege matrix and is deliberately not guessed in this focused follow-up.
 

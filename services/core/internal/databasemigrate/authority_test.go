@@ -282,6 +282,11 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 		{"reference acl", func(s *migrationSnapshot) {
 			s.ReferenceACL["listing"] = append(s.ReferenceACL["listing"], aclState{Grantee: ownerRole, Privilege: "UPDATE"})
 		}},
+		{"missing V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL = nil }},
+		{"excess V2-033 dependency acl", func(s *migrationSnapshot) {
+			s.V2033DependencyACL = append(s.V2033DependencyACL, aclState{Grantee: ownerRole, Privilege: "UPDATE"})
+		}},
+		{"grantable V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL[0].Grantable = true }},
 		{"source acl", func(s *migrationSnapshot) {
 			s.StockACL = append(s.StockACL, aclState{Grantee: runtimeRole, Privilege: "DELETE"})
 		}},
@@ -1053,6 +1058,7 @@ func validMigrationSnapshot() migrationSnapshot {
 		ReferenceACL: map[string][]aclState{
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},
+		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
 		Schemas:                 validSchemaAuthority(),
 		DefaultACL:              defaults,

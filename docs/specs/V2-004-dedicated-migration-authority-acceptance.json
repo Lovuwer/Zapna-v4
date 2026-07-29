@@ -66,6 +66,18 @@
           "decision_reference": "queue_authorization:v2-033-plan24-bounded-v2-004-foundation-prerequisite-2026-07-29"
         }
       ]
+    },
+    {
+      "amendment_sha256": "591083f8ff344a9133b18d6c2e04177a7aca4fb7641e48211a5ffb3d181ec325",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-29T03:25:07Z",
+          "decision_reference": "queue_authorization:v2-033-v2-004-exact-security-definer-dependency-closure-2026-07-29"
+        }
+      ]
     }
   ]
 }

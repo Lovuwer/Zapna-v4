@@ -109,7 +109,7 @@ func prepareHistoricalRegistryAuthority(t *testing.T, harness *authorityIntegrat
 
 func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHarness) {
 	t.Helper()
-	statements := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures))
+	statements := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures)+1)
 	for _, relation := range v2033CutoverRelations {
 		statements = append(statements,
 			"ALTER TABLE public."+relation+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
@@ -120,6 +120,7 @@ func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHa
 			"ALTER FUNCTION public."+signature+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
 		)
 	}
+	statements = append(statements, "REVOKE ALL ON TABLE public.auth_actor_capability FROM zapna_core_owner;")
 	execAuthorityAdmin(t, harness, strings.Join(statements, "\n"))
 }
 
@@ -672,6 +673,47 @@ func TestMigrationAuthorityRejectsOwnerOwnedV2033NameOverloadBeforeMutation(t *t
 		REVOKE ALL ON FUNCTION public.import_parser_errors_are_safe(text) FROM PUBLIC;
 	`)
 	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
+func TestAuthorityCutoverRejectsV2033DependencyACLDriftWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		statement string
+	}{
+		{"missing", `REVOKE SELECT ON TABLE public.auth_actor_capability FROM zapna_core_owner`},
+		{"excess", `GRANT UPDATE ON TABLE public.auth_actor_capability TO zapna_core_owner`},
+		{"grant_option", `GRANT SELECT ON TABLE public.auth_actor_capability TO zapna_core_owner WITH GRANT OPTION`},
+		{"runtime_direct", `GRANT SELECT ON TABLE public.auth_actor_capability TO zapna_core_runtime`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish cut-over fixture: %v", err)
+			}
+			database, err := sql.Open("pgx", harness.adminTargetURL())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var runtimeSelect, rlsEnabled, rlsForced bool
+			if err := database.QueryRowContext(context.Background(), `
+				SELECT
+					pg_catalog.has_table_privilege('zapna_core_runtime', 'public.auth_actor_capability', 'SELECT'),
+					relrowsecurity,
+					relforcerowsecurity
+				FROM pg_catalog.pg_class
+				WHERE oid = 'public.auth_actor_capability'::pg_catalog.regclass
+			`).Scan(&runtimeSelect, &rlsEnabled, &rlsForced); err != nil {
+				_ = database.Close()
+				t.Fatal(err)
+			}
+			_ = database.Close()
+			if runtimeSelect || !rlsEnabled || !rlsForced {
+				t.Fatal("V2-033 dependency widened runtime access or weakened forced RLS")
+			}
+			execAuthorityAdmin(t, harness, test.statement)
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+		})
+	}
 }
 
 func TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation(t *testing.T) {

@@ -195,6 +195,7 @@ function foundationCommands() {
     "TestAuthorityCutoverRollsBackEveryMutationClassAndRetries",
     "TestAuthorityCutoverRejectsHostilePreflightWithoutMutation",
     "TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation",
+    "TestAuthorityCutoverRejectsV2033DependencyACLDriftWithoutMutation",
     "TestAuthorityCutoverPreservesLiveV2033FunctionInvocation",
     "TestMigrationAuthoritySerializesConcurrentJobs",
     "TestMigrationAuthorityEvidenceArtifacts",
