@@ -217,11 +217,16 @@ func TestImportParseWorkerImportKindPostgresLegacyIdempotencyFenceAcrossRollout(
 	}
 	for _, authority := range []ParseRunWorkerAuthority{completedRun, inProgressRun} {
 		var state string
-		if err := pools.Fixture.QueryRow(ctx, `
-			SELECT state
-			FROM stock_import_parse_run
-			WHERE parse_run_id = $1::uuid
-		`, authority.ParseRunID).Scan(&state); err != nil {
+		err := coredb.WithTenant(ctx, pools.Runtime, coredb.TenantContext{
+			TenantID: authority.Scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT state
+				FROM stock_import_parse_run
+				WHERE parse_run_id = $1::uuid
+			`, authority.ParseRunID).Scan(&state)
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
 		if state != string(RunStateCreated) {
