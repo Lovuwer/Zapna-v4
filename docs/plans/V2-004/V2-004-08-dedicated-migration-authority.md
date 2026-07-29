@@ -13,7 +13,7 @@
 ## Source Authority And Blocking Prerequisite
 
 - V2-004 owns Postgres, RLS, migrations, and the migration runner. Existing FR-005 forbids `BYPASSRLS` in request/admin pools but does not explicitly authorize a deployment principal.
-- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `591083F8FF344A9133B18D6C2E04177A7ACA4FB7641E48211A5FFB3D181EC325`.
+- Source specs are `specs/V2-004-storefront-api-base-scaffold.md` at SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6` and `docs/specs/V2-004-dedicated-migration-authority-amendment.md` at current accepted SHA-256 `A66FB21D1EF3D857E9443016DF9895F11F98C36AF2683A3EC7EFD264EC0314AA`.
 - `docs/specs/V2-004-dedicated-migration-authority-acceptance.json` is the authority record. Its coordinator-authorized sole-owner deviation replaces the obsolete three-organizational-owner gate with one hash-specific `project_owner` decision by Joel. It preserves accepted history for SHA-256 values `5B8E281E8B5E30D1C14392CB3AD3897C2D411D95ADBC46BCAFD37AA74C52E3BE`, `76813DE345A787E6637AA928B41AECD1D5EFB933ED5E09C38B2DBF564DACEE70`, and `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`; the current bounded V2-033 adoption decision is bound to the amended hash above. No agent may restore or fabricate separate Commerce Platform, Security, or SRE identities.
 - A changed amendment hash requires plan synchronization and a fresh hash-specific project-owner decision. This plan does not create foundation authority by itself.
 - Current code has no migrator role, tenant registry, signed complete tenant manifest, or maintenance function. `core-migrate` uses the runtime URL and performs no role preflight.
@@ -128,7 +128,13 @@ The bounded existing-database cutover, in one admin transaction behind advisory 
   `zapna_core_owner` in `registry_readoption` and `complete`, solely for the
   closed security-definer
   `list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)`;
-  preserve the dependency table's existing owner and forced-RLS settings, grant
+  require the dependency table to remain application-owned with RLS enabled
+  and forced, and attest the complete normalized two-policy inventory
+  (`auth_actor_capability_tenant_isolation` plus
+  `auth_actor_capability_v2029_upload_lifecycle_select`) before cutover, after
+  cutover, and in every migration snapshot; reject owner, RLS, policy count,
+  policy mode/role/command, or predicate drift before mutation and prove a
+  restored retry succeeds; grant
   no direct dependency privilege to runtime/application/migrator/raw/maintenance,
   and reject a missing, excess, or grantable owner dependency ACL;
 - preserve the closed V2-033 inventory's forced RLS, policies, triggers,

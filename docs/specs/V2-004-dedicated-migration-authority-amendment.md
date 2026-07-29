@@ -217,7 +217,18 @@ table because
 `list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)`
 is a security definer that reads it. No other transferred V2-033 function has
 an application-owned relation dependency. The dependency table remains owned
-by its existing owner with forced RLS enabled and forced; the owner remains
+by the exact application role with RLS enabled and forced. Preflight,
+postflight, and every migration snapshot attest the complete normalized policy
+inventory: exactly the permissive, `PUBLIC`
+`auth_actor_capability_tenant_isolation` policy for all commands with its
+accepted tenant/platform predicate as both `USING` and `WITH CHECK`, plus the
+permissive, `PUBLIC`, SELECT-only
+`auth_actor_capability_v2029_upload_lifecycle_select` policy with its accepted
+support-case lifecycle predicate and no `WITH CHECK`. The security fingerprint
+includes the dependency owner, RLS/FORCE-RLS flags, and both normalized policy
+definitions. An unexpected owner, disabled or unforced RLS, missing or excess
+policy, altered permissiveness/roles/command, or altered predicate fails before
+mutation and remains covered by postflight preservation. The owner remains
 `NOBYPASSRLS`, so the function's tenant, actor, request, and capability checks
 continue to constrain access. `PUBLIC`, runtime, the application login, the
 permanent migrator, raw executor, and maintenance receive no direct privilege

@@ -287,6 +287,11 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 			s.V2033DependencyACL = append(s.V2033DependencyACL, aclState{Grantee: ownerRole, Privilege: "UPDATE"})
 		}},
 		{"grantable V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL[0].Grantable = true }},
+		{"V2-033 dependency owner", func(s *migrationSnapshot) { s.V2033DependencySecurity.Owner = "hostile" }},
+		{"V2-033 dependency RLS disabled", func(s *migrationSnapshot) { s.V2033DependencySecurity.RLSEnabled = false }},
+		{"V2-033 dependency FORCE RLS disabled", func(s *migrationSnapshot) { s.V2033DependencySecurity.RLSForced = false }},
+		{"V2-033 dependency policy missing", func(s *migrationSnapshot) { s.V2033DependencySecurity.PolicyCount = 1 }},
+		{"V2-033 dependency policy altered", func(s *migrationSnapshot) { s.V2033DependencySecurity.PolicySHA256 = strings.Repeat("f", 64) }},
 		{"source acl", func(s *migrationSnapshot) {
 			s.StockACL = append(s.StockACL, aclState{Grantee: runtimeRole, Privilege: "DELETE"})
 		}},
@@ -1059,6 +1064,7 @@ func validMigrationSnapshot() migrationSnapshot {
 			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
 		},
 		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
+		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
 		Schemas:                 validSchemaAuthority(),
 		DefaultACL:              defaults,

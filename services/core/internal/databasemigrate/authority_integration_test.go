@@ -716,6 +716,103 @@ func TestAuthorityCutoverRejectsV2033DependencyACLDriftWithoutMutation(t *testin
 	}
 }
 
+func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
+	const tenantPolicyPredicate = `
+		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+		OR (
+			tenant_id IS NULL
+			AND NULLIF(current_setting('app.tenant_id', true), '')::uuid =
+				'00000000-0000-0000-0000-000000000000'::uuid
+		)
+	`
+	for _, test := range []struct {
+		name    string
+		mutate  func(*testing.T, *authorityIntegrationHarness)
+		restore func(*testing.T, *authorityIntegrationHarness)
+	}{
+		{
+			name: "unexpected_owner",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability OWNER TO `+rawRole)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability OWNER TO `+quoteIdentifier(harness.applicationRole))
+			},
+		},
+		{
+			name: "rls_disabled",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability DISABLE ROW LEVEL SECURITY`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability ENABLE ROW LEVEL SECURITY`)
+			},
+		},
+		{
+			name: "force_rls_disabled",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability NO FORCE ROW LEVEL SECURITY`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `ALTER TABLE public.auth_actor_capability FORCE ROW LEVEL SECURITY`)
+			},
+		},
+		{
+			name: "policy_dropped",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `DROP POLICY auth_actor_capability_tenant_isolation ON public.auth_actor_capability`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					CREATE POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability
+					USING (`+tenantPolicyPredicate+`)
+					WITH CHECK (`+tenantPolicyPredicate+`)
+				`)
+			},
+		},
+		{
+			name: "permissive_policy_added",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					CREATE POLICY auth_actor_capability_hostile_permissive
+					ON public.auth_actor_capability USING (true)
+				`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `DROP POLICY auth_actor_capability_hostile_permissive ON public.auth_actor_capability`)
+			},
+		},
+		{
+			name: "policy_predicate_altered",
+			mutate: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					ALTER POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability USING (true) WITH CHECK (true)
+				`)
+			},
+			restore: func(t *testing.T, harness *authorityIntegrationHarness) {
+				execAuthorityAdmin(t, harness, `
+					ALTER POLICY auth_actor_capability_tenant_isolation
+					ON public.auth_actor_capability
+					USING (`+tenantPolicyPredicate+`)
+					WITH CHECK (`+tenantPolicyPredicate+`)
+				`)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			test.mutate(t, harness)
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+			test.restore(t, harness)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("retry after restoring exact V2-033 dependency security: %v", err)
+			}
+		})
+	}
+}
+
 func TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation(t *testing.T) {
 	for _, test := range []struct {
 		name   string

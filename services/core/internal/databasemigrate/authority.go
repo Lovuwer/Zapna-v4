@@ -30,8 +30,9 @@ const (
 	rawRole         = "zapna_import_parser_raw_executor"
 	maintenanceRole = "zapna_import_parser_maintenance"
 
-	acceptedFunctionInventorySHA256 = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
-	expectedStockPolicyExpression   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
+	acceptedFunctionInventorySHA256     = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
+	expectedStockPolicyExpression       = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
+	acceptedV2033DependencyPolicySHA256 = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 )
 
 var (
@@ -340,6 +341,7 @@ type cutoverPreflight struct {
 	Schemas                 []schemaAuthorityState
 	DefaultACL              []defaultACLState
 	EffectiveOwnerDefaults  []defaultACLState
+	V2033DependencySecurity v2033DependencySecurityState
 }
 
 func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationRole string) (cutoverPreflight, error) {
@@ -404,6 +406,13 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 	}
 	result.V2033SecuritySHA256, err = loadV2033SecuritySHA256(ctx, transaction, applicationRole)
 	if err != nil {
+		return result, err
+	}
+	result.V2033DependencySecurity, err = loadV2033DependencySecurity(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
+	if err := validateV2033DependencySecurity(result.V2033DependencySecurity, applicationRole); err != nil {
 		return result, err
 	}
 	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction)
@@ -757,12 +766,14 @@ func loadV2033SecuritySHA256(ctx context.Context, database catalogQuerier, appli
 		SELECT kind, identity, payload
 		FROM (
 			SELECT 'relation'::text AS kind, relation.relname AS identity,
-				pg_catalog.concat_ws('|', relation.relrowsecurity::text, relation.relforcerowsecurity::text,
-					COALESCE(relation.relacl::text, '')) AS payload
+				pg_catalog.concat_ws('|', pg_catalog.pg_get_userbyid(relation.relowner),
+					relation.relrowsecurity::text, relation.relforcerowsecurity::text,
+					CASE WHEN relation.relname = 'auth_actor_capability'
+						THEN '' ELSE COALESCE(relation.relacl::text, '') END) AS payload
 			FROM pg_catalog.pg_class AS relation
 			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 			WHERE namespace.nspname = 'public'
-			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy', 'auth_actor_capability')
 			UNION ALL
 			SELECT 'column', relation.relname || '.' || attribute.attname,
 				COALESCE(attribute.attacl::text, '')
@@ -770,7 +781,7 @@ func loadV2033SecuritySHA256(ctx context.Context, database catalogQuerier, appli
 			JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
 			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
 			WHERE namespace.nspname = 'public'
-			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy', 'auth_actor_capability')
 			  AND attribute.attnum > 0
 			  AND NOT attribute.attisdropped
 			UNION ALL
@@ -823,6 +834,68 @@ func loadV2033SecuritySHA256(ctx context.Context, database catalogQuerier, appli
 		return "", err
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil)), nil
+}
+
+type v2033DependencySecurityState struct {
+	Owner        string
+	RLSEnabled   bool
+	RLSForced    bool
+	PolicyCount  int
+	PolicySHA256 string
+}
+
+func loadV2033DependencySecurity(ctx context.Context, database catalogQuerier) (v2033DependencySecurityState, error) {
+	var state v2033DependencySecurityState
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity
+		FROM pg_catalog.pg_class
+		WHERE oid = 'public.auth_actor_capability'::pg_catalog.regclass
+	`).Scan(&state.Owner, &state.RLSEnabled, &state.RLSForced); err != nil {
+		return state, fmt.Errorf("inspect V2-033 dependency relation security: %w", err)
+	}
+	rows, err := database.QueryContext(ctx, `
+		SELECT policy.polname, policy.polcmd, policy.polpermissive,
+			policy.polroles = ARRAY[0::oid],
+			COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+			COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+		FROM pg_catalog.pg_policy AS policy
+		WHERE policy.polrelid = 'public.auth_actor_capability'::pg_catalog.regclass
+		ORDER BY policy.polname
+	`)
+	if err != nil {
+		return state, fmt.Errorf("inspect V2-033 dependency policy inventory: %w", err)
+	}
+	defer rows.Close()
+	digest := sha256.New()
+	for rows.Next() {
+		var name, command, using, withCheck string
+		var permissive, publicOnly bool
+		if err := rows.Scan(&name, &command, &permissive, &publicOnly, &using, &withCheck); err != nil {
+			return state, err
+		}
+		_, _ = fmt.Fprintf(
+			digest,
+			"%s\x1f%s\x1f%t\x1f%t\x1f%s\x1f%s\x1e",
+			name, command, permissive, publicOnly, using, withCheck,
+		)
+		state.PolicyCount++
+	}
+	if err := rows.Err(); err != nil {
+		return state, err
+	}
+	state.PolicySHA256 = fmt.Sprintf("%x", digest.Sum(nil))
+	return state, nil
+}
+
+func validateV2033DependencySecurity(state v2033DependencySecurityState, applicationRole string) error {
+	if state.Owner != applicationRole || !state.RLSEnabled || !state.RLSForced ||
+		state.PolicyCount != 2 || state.PolicySHA256 != acceptedV2033DependencyPolicySHA256 {
+		return fmt.Errorf(
+			"V2-033 auth_actor_capability owner, forced-RLS, or policy contract failed: policy_sha256=%s",
+			state.PolicySHA256,
+		)
+	}
+	return nil
 }
 
 func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQuerier) error {
@@ -1450,6 +1523,7 @@ type migrationSnapshot struct {
 	GooseACL                  []aclState
 	ReferenceACL              map[string][]aclState
 	V2033DependencyACL        []aclState
+	V2033DependencySecurity   v2033DependencySecurityState
 	StockRLSEnabled           bool
 	StockRLSForced            bool
 	StockPolicy               policyState
@@ -1845,6 +1919,9 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 	}
 	if !sameACL(snapshot.V2033DependencyACL, []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}) {
 		return errors.New("V2-033 auth_actor_capability owner dependency ACL contract failed")
+	}
+	if err := validateV2033DependencySecurity(snapshot.V2033DependencySecurity, snapshot.ApplicationRole); err != nil {
+		return err
 	}
 	for _, function := range snapshot.SecurityDefiners {
 		if function.OwnerBypassRLS {
@@ -2353,6 +2430,10 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 		snapshot.ReferenceACL[relation] = acl
 	}
 	if err := decodeCatalogJSON(v2033DependencyACLJSON, &snapshot.V2033DependencyACL); err != nil {
+		return snapshot, err
+	}
+	snapshot.V2033DependencySecurity, err = loadV2033DependencySecurity(ctx, database)
+	if err != nil {
 		return snapshot, err
 	}
 	var functions []functionInventoryState
