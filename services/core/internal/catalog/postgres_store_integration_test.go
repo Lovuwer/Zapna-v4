@@ -105,6 +105,58 @@ func TestCatalogImageReadinessPublishPostgresAdapterAppliesThroughModuleInterfac
 				categories, products, listings, stocks, ledgers, audits,
 			)
 		}
+		var (
+			productCatalogKind       string
+			productImageUploadID     string
+			listingPrimaryImageState string
+			listingOrderable         bool
+			listingProductID         string
+			listingCategoryID        string
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT
+			  p.catalog_kind,
+			  p.image_upload_id::text,
+			  l.primary_image_state,
+			  l.is_orderable,
+			  l.product_id::text,
+			  l.category_id::text
+			FROM listing l
+			JOIN product p
+			  ON p.tenant_id = l.tenant_id
+			  AND p.store_id = l.store_id
+			  AND p.outlet_id = l.outlet_id
+			  AND p.product_id = l.product_id
+			WHERE l.tenant_id = $1::uuid
+			  AND l.store_id = $2::uuid
+			  AND l.outlet_id = $3::uuid
+			  AND l.listing_id = $4::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID, request.Rows[0].Listing.ListingID).Scan(
+			&productCatalogKind,
+			&productImageUploadID,
+			&listingPrimaryImageState,
+			&listingOrderable,
+			&listingProductID,
+			&listingCategoryID,
+		); err != nil {
+			return err
+		}
+		if productCatalogKind != string(request.Rows[0].Product.CatalogKind) ||
+			productImageUploadID != request.Rows[0].Product.ImageUploadID ||
+			listingPrimaryImageState != string(request.Rows[0].Listing.PrimaryImageState) ||
+			!listingOrderable ||
+			listingProductID != request.Rows[0].Product.ProductID ||
+			listingCategoryID != request.Rows[0].Category.CategoryID {
+			t.Fatalf(
+				"published product/listing facts kind=%q image=%q image_state=%q orderable=%t product=%q category=%q",
+				productCatalogKind,
+				productImageUploadID,
+				listingPrimaryImageState,
+				listingOrderable,
+				listingProductID,
+				listingCategoryID,
+			)
+		}
 		queries := coredb.NewV2024Queries(tx)
 		lookup := coredb.CatalogListingLookupParams{
 			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
