@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"time"
 
 	"github.com/zapna/core/internal/api"
@@ -36,10 +37,37 @@ type PublishApplyRequest struct {
 }
 
 type PublishApplyRow struct {
-	Category PublishCategoryInput `json:"category"`
-	Product  PublishProductInput  `json:"product"`
-	Listing  PublishListingInput  `json:"listing"`
-	Stock    PublishStockInput    `json:"stock"`
+	Category      PublishCategoryInput           `json:"category"`
+	Product       PublishProductInput            `json:"product"`
+	Listing       PublishListingInput            `json:"listing"`
+	Stock         PublishStockInput              `json:"stock"`
+	Compatibility PublishApplyCompatibilityFacts `json:"-"`
+}
+
+// PublishApplyCompatibilityFacts are resolved by the deep catalog command
+// seam. Plan 12 owns making these facts part of the versioned HTTP contract.
+type PublishApplyCompatibilityFacts struct {
+	CatalogKind       CatalogKind
+	PrimaryImageState PrimaryImageState
+}
+
+// PublishApplyCommand is the deep, non-wire input consumed by catalog apply.
+// Plan 12 supplies a resolver only after its versioned contract cutover.
+type PublishApplyCommand struct {
+	Compatibility []PublishApplyCompatibilityFacts
+}
+
+type PublishApplyCommandResolver interface {
+	ResolvePublishApplyCommand(context.Context, PublishApplyRequest) (PublishApplyCommand, error)
+}
+
+type PublishApplyCommandResolverFunc func(context.Context, PublishApplyRequest) (PublishApplyCommand, error)
+
+func (f PublishApplyCommandResolverFunc) ResolvePublishApplyCommand(
+	ctx context.Context,
+	request PublishApplyRequest,
+) (PublishApplyCommand, error) {
+	return f(ctx, request)
 }
 
 type PublishCategoryInput struct {
@@ -51,28 +79,26 @@ type PublishCategoryInput struct {
 }
 
 type PublishProductInput struct {
-	ProductID     string      `json:"product_id"`
-	DisplayName   string      `json:"display_name"`
-	Brand         string      `json:"brand,omitempty"`
-	PackSize      string      `json:"pack_size"`
-	UnitOfMeasure string      `json:"unit_of_measure"`
-	Barcode       string      `json:"barcode,omitempty"`
-	LocalSKU      string      `json:"local_sku,omitempty"`
-	ImageUploadID string      `json:"image_upload_id,omitempty"`
-	CatalogKind   CatalogKind `json:"catalog_kind"`
-	Status        string      `json:"status"`
+	ProductID     string `json:"product_id"`
+	DisplayName   string `json:"display_name"`
+	Brand         string `json:"brand,omitempty"`
+	PackSize      string `json:"pack_size"`
+	UnitOfMeasure string `json:"unit_of_measure"`
+	Barcode       string `json:"barcode,omitempty"`
+	LocalSKU      string `json:"local_sku,omitempty"`
+	ImageUploadID string `json:"image_upload_id,omitempty"`
+	Status        string `json:"status"`
 }
 
 type PublishListingInput struct {
-	ListingID         string            `json:"listing_id"`
-	ProductID         string            `json:"product_id"`
-	CategoryID        string            `json:"category_id"`
-	MRPPaise          *int64            `json:"mrp_paise,omitempty"`
-	SellingPricePaise *int64            `json:"selling_price_paise,omitempty"`
-	IsOrderable       bool              `json:"is_orderable"`
-	PrimaryImageState PrimaryImageState `json:"primary_image_state"`
-	Status            string            `json:"status"`
-	Version           int64             `json:"version"`
+	ListingID         string `json:"listing_id"`
+	ProductID         string `json:"product_id"`
+	CategoryID        string `json:"category_id"`
+	MRPPaise          *int64 `json:"mrp_paise,omitempty"`
+	SellingPricePaise *int64 `json:"selling_price_paise,omitempty"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Status            string `json:"status"`
+	Version           int64  `json:"version"`
 }
 
 type PublishStockInput struct {
@@ -90,22 +116,25 @@ type PublishApplyEnvelope struct {
 }
 
 type PublishApplyResponse struct {
-	PublishLedgerID           string                `json:"publish_ledger_id"`
-	SourceImportRunID         string                `json:"source_import_run_id"`
-	Classification            string                `json:"classification"`
-	BeforeHash                string                `json:"before_hash"`
-	AfterHash                 string                `json:"after_hash"`
-	RowCounts                 PublishApplyRowCounts `json:"row_counts"`
-	MutationCounts            PublishMutationCounts `json:"mutation_counts"`
-	ListingFanoutUpdatedCount int32                 `json:"listing_fanout_updated_count"`
-	Warnings                  []PublishApplyWarning `json:"warnings"`
-	AppliedAt                 string                `json:"applied_at"`
+	PublishLedgerID   string                `json:"publish_ledger_id"`
+	SourceImportRunID string                `json:"source_import_run_id"`
+	Classification    string                `json:"classification"`
+	BeforeHash        string                `json:"before_hash"`
+	AfterHash         string                `json:"after_hash"`
+	RowCounts         PublishApplyRowCounts `json:"row_counts"`
+	MutationCounts    PublishMutationCounts `json:"mutation_counts"`
+	Warnings          []PublishApplyWarning `json:"warnings"`
+	AppliedAt         string                `json:"applied_at"`
 }
 
 type PublishMutationCounts struct {
 	Created              PublishApplyRowCounts `json:"created"`
 	Updated              PublishApplyRowCounts `json:"updated"`
-	ListingFanoutUpdated int32                 `json:"listing_fanout_updated"`
+	listingFanoutUpdated int32
+}
+
+func (c PublishMutationCounts) ListingFanoutUpdatedCount() int32 {
+	return c.listingFanoutUpdated
 }
 
 type PublishApplyRowCounts struct {

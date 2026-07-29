@@ -434,7 +434,7 @@ func TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs(t *tes
 	}{
 		{name: "not found", reason: ListingReadMissNotFound, wantCode: string(ProblemListingNotFound), wantStatus: http.StatusNotFound},
 		{name: "not published", reason: ListingReadMissNotPublished, wantCode: string(ProblemListingNotPublished), wantStatus: http.StatusNotFound},
-		{name: "wrong outlet", reason: ListingReadMissWrongStoreOrOutlet, wantCode: string(ProblemWrongStoreOrOutlet), wantStatus: http.StatusNotFound},
+		{name: "wrong outlet", reason: ListingReadMissWrongStoreOrOutlet, wantCode: string(ProblemListingNotFound), wantStatus: http.StatusNotFound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublishedReadStore{detailErr: pgx.ErrNoRows, missReason: test.reason}

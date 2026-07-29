@@ -65,9 +65,18 @@ type publishApplyPostgresDataSource struct {
 }
 
 func (s publishApplyPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishApplyQueries) error) error {
-	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, newPublishApplyPostgresQueries(tx, s.runtime))
+	workCompleted := false
+	err := coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
+		if err := fn(ctx, newPublishApplyPostgresQueries(tx, s.runtime)); err != nil {
+			return err
+		}
+		workCompleted = true
+		return nil
 	})
+	if err != nil && workCompleted {
+		return newPublishCommitAcknowledgementError(err)
+	}
+	return err
 }
 
 func (s publishApplyPostgresDataSource) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {

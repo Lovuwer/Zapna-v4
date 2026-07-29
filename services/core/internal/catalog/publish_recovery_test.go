@@ -40,7 +40,7 @@ func TestPublishAmbiguousCommitRecoveryCASPreservesSingleLedgerAndMutations(t *t
 	initialProductRows := len(store.products)
 	initialListingRows := len(store.listings)
 	initialStockRows := len(store.stocks)
-	evidence := PublishRecoveryEvidence{
+	unprovenEvidence := PublishRecoveryEvidence{
 		Scope: PublishApplyScope{
 			TenantID:  publishTenantID,
 			StoreID:   publishStoreID,
@@ -57,6 +57,15 @@ func TestPublishAmbiguousCommitRecoveryCASPreservesSingleLedgerAndMutations(t *t
 			ResponseStatus: http.StatusAccepted,
 			ResponseBody:   response.Body.Bytes(),
 		},
+	}
+	evidence, ok := publishRecoveryEvidenceFromFailure(
+		unprovenEvidence.Scope,
+		unprovenEvidence.PublishLedgerID,
+		unprovenEvidence.StoredResponse,
+		newPublishCommitAcknowledgementError(errors.New("commit acknowledgement lost")),
+	)
+	if !ok {
+		t.Fatal("commit acknowledgement failure did not mint recovery evidence")
 	}
 	recovery := NewPublishRecoveryService(store, fixedPublishNow)
 

@@ -141,9 +141,9 @@ func TestCatalogImageReadinessPublishPostgresAdapterAppliesThroughModuleInterfac
 		); err != nil {
 			return err
 		}
-		if productCatalogKind != string(request.Rows[0].Product.CatalogKind) ||
+		if productCatalogKind != string(request.Rows[0].Compatibility.CatalogKind) ||
 			productImageUploadID != request.Rows[0].Product.ImageUploadID ||
-			listingPrimaryImageState != string(request.Rows[0].Listing.PrimaryImageState) ||
+			listingPrimaryImageState != string(request.Rows[0].Compatibility.PrimaryImageState) ||
 			!listingOrderable ||
 			listingProductID != request.Rows[0].Product.ProductID ||
 			listingCategoryID != request.Rows[0].Category.CategoryID {
@@ -212,6 +212,62 @@ func TestCatalogImageReadinessPublishPostgresAdapterAppliesThroughModuleInterfac
 		return nil
 	}); err != nil {
 		t.Fatalf("verify catalog publish tenant isolation: %v", err)
+	}
+
+	wrongStoreID := uuid.NewString()
+	absentListingID := uuid.NewString()
+	tenant = coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}
+	readSource := NewPublishedReadPostgresDataSource(pool, PublishedReadPostgresRuntime{
+		ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
+	})
+	if err := readSource.WithTenant(ctx, tenant, func(ctx context.Context, queries PublishedReadQueries) error {
+		crossScope, err := queries.ClassifyListingReadMiss(ctx, coredb.GetPublishedListingDetailParams{
+			TenantID: scope.TenantID, StoreID: wrongStoreID, OutletID: scope.OutletID,
+			ListingID: request.Rows[0].Listing.ListingID,
+		})
+		if err != nil {
+			return err
+		}
+		absent, err := queries.ClassifyListingReadMiss(ctx, coredb.GetPublishedListingDetailParams{
+			TenantID: scope.TenantID, StoreID: wrongStoreID, OutletID: scope.OutletID,
+			ListingID: absentListingID,
+		})
+		if err != nil {
+			return err
+		}
+		if crossScope != ListingReadMissNotFound || crossScope != absent {
+			t.Fatalf("live detail cross-scope=%q absent=%q", crossScope, absent)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("prove live detail miss equivalence: %v", err)
+	}
+	snapshotSource := NewSnapshotPostgresDataSource(pool, SnapshotPostgresRuntime{
+		ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
+	})
+	if err := snapshotSource.WithTenant(ctx, tenant, func(ctx context.Context, queries SnapshotQueries) error {
+		crossScope, err := queries.ClassifyCheckoutSnapshotMiss(ctx, coredb.ReadCheckoutListingSnapshotParams{
+			TenantID: scope.TenantID, StoreID: wrongStoreID, OutletID: scope.OutletID,
+			ListingID: request.Rows[0].Listing.ListingID,
+		})
+		if err != nil {
+			return err
+		}
+		absent, err := queries.ClassifyCheckoutSnapshotMiss(ctx, coredb.ReadCheckoutListingSnapshotParams{
+			TenantID: scope.TenantID, StoreID: wrongStoreID, OutletID: scope.OutletID,
+			ListingID: absentListingID,
+		})
+		if err != nil {
+			return err
+		}
+		if crossScope != SnapshotMissNotFound || crossScope != absent {
+			t.Fatalf("live snapshot cross-scope=%q absent=%q", crossScope, absent)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("prove live snapshot miss equivalence: %v", err)
 	}
 }
 
@@ -585,6 +641,7 @@ func serveCatalogPublishPostgres(
 		record.RequestHash,
 		record.RequestID,
 	))
+	httpRequest = httpRequest.WithContext(contextWithPublishApplyCompatibility(httpRequest.Context(), request))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httpRequest)
 	return response

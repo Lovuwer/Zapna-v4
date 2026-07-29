@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -670,10 +671,9 @@ func TestCatalogPublishLocksBeforeHashAndFansOutUniqueNonInputSiblings(t *testin
 	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 		t.Fatalf("publish response is not JSON: %v", err)
 	}
-	if envelope.Data.ListingFanoutUpdatedCount != 1 ||
-		envelope.Data.MutationCounts.ListingFanoutUpdated != 1 ||
+	if strings.Contains(response.Body.String(), "listing_fanout_updated") ||
 		envelope.Data.MutationCounts.Updated.Listing != 1 {
-		t.Fatalf("publish fanout response = %#v, want one input update plus one unique non-input sibling", envelope.Data)
+		t.Fatalf("publish v1 response changed before Plan 12 cutover: %s", response.Body.String())
 	}
 	ledgers := store.Ledgers()
 	if len(ledgers) != 1 || ledgers[0].ListingFanoutUpdatedCount != 1 {
@@ -831,6 +831,7 @@ func serveCatalogPublish(t *testing.T, handler http.Handler, request PublishAppl
 		request.ApprovedEvidenceHash,
 		publishRequestID,
 	))
+	httpRequest = httpRequest.WithContext(contextWithPublishApplyCompatibility(httpRequest.Context(), request))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httpRequest)
 	return response
@@ -863,7 +864,6 @@ func validCatalogPublishRequest() PublishApplyRequest {
 				Barcode:       "8901234567890",
 				LocalSKU:      "RICE-001",
 				ImageUploadID: publishImageUploadID,
-				CatalogKind:   CatalogKindPackaged,
 				Status:        string(ProductStatusPublished),
 			},
 			Listing: PublishListingInput{
@@ -873,7 +873,6 @@ func validCatalogPublishRequest() PublishApplyRequest {
 				MRPPaise:          &mrp,
 				SellingPricePaise: &selling,
 				IsOrderable:       true,
-				PrimaryImageState: PrimaryImageStateReady,
 				Status:            string(ListingStatusPublished),
 				Version:           1,
 			},
@@ -884,6 +883,10 @@ func validCatalogPublishRequest() PublishApplyRequest {
 				StockState:        string(StockStateInStock),
 				FreshnessAt:       fixedPublishNow().Add(-2 * time.Minute),
 				Version:           1,
+			},
+			Compatibility: PublishApplyCompatibilityFacts{
+				CatalogKind:       CatalogKindPackaged,
+				PrimaryImageState: PrimaryImageStateReady,
 			},
 		}},
 	}

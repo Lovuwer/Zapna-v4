@@ -311,7 +311,7 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		return
 	}
 	if !listingRowPublishedInScope(listing, scope) {
-		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		writeCatalogProblem(w, r, string(ProblemListingNotFound), nil, nil)
 		return
 	}
 	response := CatalogListingDetailEnvelope{
@@ -799,7 +799,7 @@ func catalogTenantHash(scope PublishedReadScope) string {
 func problemForMissReason(reason ListingReadMissReason) string {
 	switch reason {
 	case ListingReadMissWrongStoreOrOutlet:
-		return string(ProblemWrongStoreOrOutlet)
+		return string(ProblemListingNotFound)
 	case ListingReadMissNotPublished:
 		return string(ProblemListingNotPublished)
 	default:
@@ -1004,14 +1004,5 @@ func (q postgresPublishedReadQueries) ClassifyListingReadMiss(ctx context.Contex
 		return "", err
 	}
 
-	count, err := q.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
-		TenantID: arg.TenantID, ListingID: arg.ListingID,
-	})
-	if err != nil {
-		return "", err
-	}
-	if count > 0 {
-		return ListingReadMissWrongStoreOrOutlet, nil
-	}
 	return ListingReadMissNotFound, nil
 }

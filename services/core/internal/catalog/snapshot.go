@@ -210,11 +210,11 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !snapshotRowInScope(row, scope, listingID) {
-		recordCatalogSnapshotMetric("rejected", "wrong_store_or_outlet")
-		if !h.writeSnapshotRejectedAudit(w, r, scope, request, string(ProblemWrongStoreOrOutlet), "wrong_store_or_outlet") {
+		recordCatalogSnapshotMetric("rejected", "listing_not_found")
+		if !h.writeSnapshotRejectedAudit(w, r, scope, request, string(ProblemListingNotFound), "listing_not_found") {
 			return
 		}
-		writeCatalogProblem(w, r, string(ProblemWrongStoreOrOutlet), nil, nil)
+		writeCatalogProblem(w, r, string(ProblemListingNotFound), nil, nil)
 		return
 	}
 	if !validation.OK() {
@@ -595,7 +595,7 @@ func snapshotRowInScope(row coredb.CheckoutListingSnapshot, scope SnapshotScope,
 func problemForSnapshotMissReason(reason SnapshotMissReason) string {
 	switch reason {
 	case SnapshotMissWrongStoreOrOutlet:
-		return string(ProblemWrongStoreOrOutlet)
+		return string(ProblemListingNotFound)
 	case SnapshotMissNotPublished:
 		return string(ProblemListingNotPublished)
 	case SnapshotMissStaleVersion:
@@ -720,15 +720,6 @@ func (q postgresSnapshotQueries) ClassifyCheckoutSnapshotMiss(ctx context.Contex
 		return "", err
 	}
 
-	count, err := q.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
-		TenantID: arg.TenantID, ListingID: arg.ListingID,
-	})
-	if err != nil {
-		return "", err
-	}
-	if count > 0 {
-		return SnapshotMissWrongStoreOrOutlet, nil
-	}
 	return SnapshotMissNotFound, nil
 }
 
@@ -814,18 +805,12 @@ func (q *memorySnapshotQueries) ReadCheckoutListingSnapshot(_ context.Context, a
 	return row, nil
 }
 
-func (q *memorySnapshotQueries) ClassifyCheckoutSnapshotMiss(_ context.Context, arg coredb.ReadCheckoutListingSnapshotParams) (SnapshotMissReason, error) {
+func (q *memorySnapshotQueries) ClassifyCheckoutSnapshotMiss(_ context.Context, _ coredb.ReadCheckoutListingSnapshotParams) (SnapshotMissReason, error) {
 	if q == nil || q.parent == nil {
 		return "", errors.New("catalog snapshot memory datasource is nil")
 	}
 	q.parent.mu.Lock()
 	defer q.parent.mu.Unlock()
-	for _, row := range q.parent.rows {
-		if row.TenantID == arg.TenantID && row.ListingID == arg.ListingID &&
-			(row.StoreID != arg.StoreID || row.OutletID != arg.OutletID) {
-			return SnapshotMissWrongStoreOrOutlet, nil
-		}
-	}
 	return SnapshotMissNotFound, nil
 }
 

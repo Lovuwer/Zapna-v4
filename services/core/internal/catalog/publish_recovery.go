@@ -24,6 +24,75 @@ type PublishRecoveryEvidence struct {
 	Scope           PublishApplyScope
 	PublishLedgerID string
 	StoredResponse  idempotency.StoredResponseCompletion
+	proof           publishAmbiguousOutcomeProof
+}
+
+type publishAmbiguousOutcomeKind uint8
+
+const (
+	publishAmbiguousCommitAcknowledgement publishAmbiguousOutcomeKind = iota + 1
+	publishAmbiguousPostCommitEvidence
+	publishAmbiguousOutcomeMarker = "v2-024:ambiguous-publish-outcome"
+)
+
+type publishAmbiguousOutcomeProof struct {
+	kind    publishAmbiguousOutcomeKind
+	binding string
+}
+
+type publishAmbiguousOutcomeError struct {
+	cause error
+	kind  publishAmbiguousOutcomeKind
+}
+
+func (e publishAmbiguousOutcomeError) Error() string {
+	return e.cause.Error()
+}
+
+func (e publishAmbiguousOutcomeError) Unwrap() error {
+	return e.cause
+}
+
+func newPublishCommitAcknowledgementError(cause error) error {
+	return publishAmbiguousOutcomeError{cause: cause, kind: publishAmbiguousCommitAcknowledgement}
+}
+
+func newPublishPostCommitEvidenceError(cause error) error {
+	return publishAmbiguousOutcomeError{cause: cause, kind: publishAmbiguousPostCommitEvidence}
+}
+
+func publishRecoveryEvidenceFromFailure(
+	scope PublishApplyScope,
+	publishLedgerID string,
+	completion idempotency.StoredResponseCompletion,
+	failure error,
+) (PublishRecoveryEvidence, bool) {
+	var outcome publishAmbiguousOutcomeError
+	if !errors.As(failure, &outcome) ||
+		(outcome.kind != publishAmbiguousCommitAcknowledgement && outcome.kind != publishAmbiguousPostCommitEvidence) {
+		return PublishRecoveryEvidence{}, false
+	}
+	evidence := PublishRecoveryEvidence{
+		Scope:           scope,
+		PublishLedgerID: publishLedgerID,
+		StoredResponse:  completion,
+	}
+	evidence.proof = publishAmbiguousOutcomeProof{
+		kind:    outcome.kind,
+		binding: publishRecoveryProofBinding(evidence),
+	}
+	return evidence, true
+}
+
+func publishRecoveryProofBinding(evidence PublishRecoveryEvidence) string {
+	return publishSafeHash(
+		publishAmbiguousOutcomeMarker + ":" +
+			strings.TrimSpace(evidence.Scope.TenantID) + ":" +
+			strings.TrimSpace(evidence.Scope.StoreID) + ":" +
+			strings.TrimSpace(evidence.Scope.OutletID) + ":" +
+			strings.TrimSpace(evidence.PublishLedgerID) + ":" +
+			strings.TrimSpace(evidence.StoredResponse.RequestHash),
+	)
 }
 
 type PublishRecoveryService struct {
@@ -154,7 +223,10 @@ func (s PublishRecoveryService) Recover(
 
 func validatePublishRecoveryEvidence(evidence PublishRecoveryEvidence) error {
 	if _, code := validatePublishApplyScope(evidence.Scope); code != "" ||
-		!api.IsUUID(strings.TrimSpace(evidence.PublishLedgerID)) {
+		!api.IsUUID(strings.TrimSpace(evidence.PublishLedgerID)) ||
+		(evidence.proof.kind != publishAmbiguousCommitAcknowledgement &&
+			evidence.proof.kind != publishAmbiguousPostCommitEvidence) ||
+		evidence.proof.binding != publishRecoveryProofBinding(evidence) {
 		return ErrPublishRecoveryEvidenceInvalid
 	}
 	completion := evidence.StoredResponse

@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -51,12 +52,63 @@ var (
 	errPublishApprovalEvidenceUnavailable = errors.New("catalog publish approval evidence unavailable")
 	errPublishImageNotReady               = errors.New("catalog publish image not ready")
 	errPublishStaleVersion                = errors.New("catalog publish stale version")
+	errPublishCompatibilityUnavailable    = errors.New("catalog publish compatibility facts unavailable")
 )
+
+type publishApplyCompatibilityContextKey struct{}
+
+type publishApplyCompatibilityContext struct {
+	rowsHash string
+	command  PublishApplyCommand
+}
+
+func contextWithPublishApplyCompatibility(ctx context.Context, request PublishApplyRequest) context.Context {
+	facts := make([]PublishApplyCompatibilityFacts, len(request.Rows))
+	for index := range request.Rows {
+		facts[index] = request.Rows[index].Compatibility
+	}
+	return context.WithValue(ctx, publishApplyCompatibilityContextKey{}, publishApplyCompatibilityContext{
+		rowsHash: computePublishWireRowsHash(request.Rows),
+		command:  PublishApplyCommand{Compatibility: facts},
+	})
+}
+
+func resolvePublishApplyCompatibility(
+	ctx context.Context,
+	request PublishApplyRequest,
+	resolver PublishApplyCommandResolver,
+) (PublishApplyRequest, error) {
+	var command PublishApplyCommand
+	if resolver != nil {
+		var err error
+		command, err = resolver.ResolvePublishApplyCommand(ctx, request)
+		if err != nil {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+	} else {
+		resolved, ok := ctx.Value(publishApplyCompatibilityContextKey{}).(publishApplyCompatibilityContext)
+		if !ok || resolved.rowsHash != computePublishWireRowsHash(request.Rows) {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+		command = resolved.command
+	}
+	if len(command.Compatibility) != len(request.Rows) {
+		return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+	}
+	for index, facts := range command.Compatibility {
+		if !facts.CatalogKind.Valid() || !facts.PrimaryImageState.Valid() {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+		request.Rows[index].Compatibility = facts
+	}
+	return request, nil
+}
 
 type PublishApplyScopeResolver func(*http.Request) (PublishApplyScope, error)
 
 type PublishApplyHTTPConfig struct {
 	DataSource       PublishApplyDataSource
+	CommandResolver  PublishApplyCommandResolver
 	GuardSnapshot    CatalogGuardSnapshot
 	ScopeResolver    PublishApplyScopeResolver
 	ApprovalVerifier PublishApprovalVerifier
@@ -208,6 +260,11 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		h.writeRejectedAudit(w, r, scope, request, publishApplyValidationIssue(firstValidationIssue(result)), "validation_failed")
 		return
 	}
+	request, err = resolvePublishApplyCompatibility(r.Context(), request, h.config.CommandResolver)
+	if err != nil {
+		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "catalog_publish_compatibility_unavailable"})
+		return
+	}
 
 	fixtures, params, result := h.prepareApplyRows(request, scope)
 	if !result.OK() {
@@ -232,7 +289,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		writeCatalogProblem(w, r, "system.internal", nil, map[string]any{"reason_code": "publish_ledger_id_invalid"})
 		return
 	}
-	warnings := publishApplyWarnings(request.Rows)
+	warnings := publishApplyWarnings(params.products)
 	classification := PublishClassificationApplied
 	rowCounts := PublishApplyRowCounts{
 		Category: publishRowCount(len(params.categories)),
@@ -386,7 +443,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 			if len(updated) != len(siblingIDs) {
 				return errPublishStaleVersion
 			}
-			mutationCounts.ListingFanoutUpdated += int32(len(updated))
+			mutationCounts.listingFanoutUpdated += int32(len(updated))
 		}
 		for _, stock := range params.stocks {
 			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityStock, stock.ListingID)
@@ -411,16 +468,15 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		}
 		envelope := PublishApplyEnvelope{
 			Data: PublishApplyResponse{
-				PublishLedgerID:           ledgerID,
-				SourceImportRunID:         request.SourceImportRunID,
-				Classification:            classification,
-				BeforeHash:                beforeHash,
-				AfterHash:                 afterHash,
-				RowCounts:                 rowCounts,
-				MutationCounts:            mutationCounts,
-				ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdated,
-				Warnings:                  warnings,
-				AppliedAt:                 appliedAt.Format(time.RFC3339),
+				PublishLedgerID:   ledgerID,
+				SourceImportRunID: request.SourceImportRunID,
+				Classification:    classification,
+				BeforeHash:        beforeHash,
+				AfterHash:         afterHash,
+				RowCounts:         rowCounts,
+				MutationCounts:    mutationCounts,
+				Warnings:          warnings,
+				AppliedAt:         appliedAt.Format(time.RFC3339),
 			},
 			Meta: catalogResponseMeta(w, r, appliedAt),
 		}
@@ -690,7 +746,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				Scope:         catalogScope,
 				ProductID:     row.Product.ProductID,
 				ImageUploadID: row.Product.ImageUploadID,
-				CatalogKind:   row.Product.CatalogKind,
+				CatalogKind:   row.Compatibility.CatalogKind,
 				Status:        ProductStatus(row.Product.Status),
 			},
 			Listing: CatalogListing{
@@ -701,7 +757,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				MRPpaise:          mrp,
 				SellingPricePaise: selling,
 				IsOrderable:       row.Listing.IsOrderable,
-				PrimaryImageState: row.Listing.PrimaryImageState,
+				PrimaryImageState: row.Compatibility.PrimaryImageState,
 				Status:            ListingStatus(row.Listing.Status),
 				SourceImportRunID: request.SourceImportRunID,
 				Version:           row.Listing.Version,
@@ -742,7 +798,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			Barcode:       nullableStringParam(row.Product.Barcode),
 			LocalSKU:      nullableStringParam(row.Product.LocalSKU),
 			ImageUploadID: nullableUUID(row.Product.ImageUploadID),
-			CatalogKind:   string(row.Product.CatalogKind),
+			CatalogKind:   string(row.Compatibility.CatalogKind),
 			Status:        row.Product.Status,
 		})
 		params.listings = append(params.listings, coredb.UpsertCatalogListingParams{
@@ -755,7 +811,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			MRPpaise:          nullablePaiseInt32(mrp),
 			SellingPricePaise: nullablePaiseInt32(selling),
 			IsOrderable:       row.Listing.IsOrderable,
-			PrimaryImageState: string(row.Listing.PrimaryImageState),
+			PrimaryImageState: string(row.Compatibility.PrimaryImageState),
 			Status:            row.Listing.Status,
 			SourceImportRunID: request.SourceImportRunID,
 			Version:           row.Listing.Version,
@@ -773,7 +829,70 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			Version:           row.Stock.Version,
 		})
 	}
+	var conflict string
+	if params.categories, conflict = normalizePublishEntities(params.categories, func(value coredb.UpsertCatalogCategoryParams) string {
+		return value.CategoryID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("category")
+	}
+	if params.products, conflict = normalizePublishEntities(params.products, func(value coredb.UpsertCatalogProductParams) string {
+		return value.ProductID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("product")
+	}
+	if params.listings, conflict = normalizePublishEntities(params.listings, func(value coredb.UpsertCatalogListingParams) string {
+		return value.ListingID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("listing")
+	}
+	if params.stocks, conflict = normalizePublishEntities(params.stocks, func(value coredb.UpsertStockSnapshotParams) string {
+		return value.StockSnapshotID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("stock")
+	}
+	if conflictingStockListing(params.stocks) {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("stock_listing")
+	}
+	if fixtures, conflict = normalizePublishEntities(fixtures, func(value CatalogFixture) string {
+		return value.Listing.ListingID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("row")
+	}
 	return fixtures, params, okResult()
+}
+
+func normalizePublishEntities[T any](values []T, entityID func(T) string) ([]T, string) {
+	byID := make(map[string]T, len(values))
+	for _, value := range values {
+		id := entityID(value)
+		if prior, exists := byID[id]; exists && !reflect.DeepEqual(prior, value) {
+			return nil, id
+		}
+		byID[id] = value
+	}
+	normalized := make([]T, 0, len(byID))
+	for _, value := range byID {
+		normalized = append(normalized, value)
+	}
+	sort.Slice(normalized, func(left int, right int) bool {
+		return entityID(normalized[left]) < entityID(normalized[right])
+	})
+	return normalized, ""
+}
+
+func conflictingStockListing(stocks []coredb.UpsertStockSnapshotParams) bool {
+	byListing := make(map[string]string, len(stocks))
+	for _, stock := range stocks {
+		if prior, exists := byListing[stock.ListingID]; exists && prior != stock.StockSnapshotID {
+			return true
+		}
+		byListing[stock.ListingID] = stock.StockSnapshotID
+	}
+	return false
+}
+
+func duplicatePublishEntityProblem(kind string) ValidationResult {
+	return problem(ProblemCode("request.validation_failed"), "rows", "conflicting_duplicate_"+kind)
 }
 
 func validatePublishRowShape(row PublishApplyRow) ValidationResult {
@@ -895,7 +1014,7 @@ func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, l
 		ProductUpdatedCount:       mutationCounts.Updated.Product,
 		ListingCreatedCount:       mutationCounts.Created.Listing,
 		ListingUpdatedCount:       mutationCounts.Updated.Listing,
-		ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdated,
+		ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdatedCount(),
 		StockCreatedCount:         mutationCounts.Created.Stock,
 		StockUpdatedCount:         mutationCounts.Updated.Stock,
 		ApprovedRowCount:          publishRowCount(len(request.Rows)),
@@ -931,7 +1050,7 @@ func publishAuditFacts(request PublishApplyRequest, beforeHash string, afterHash
 		"product_updated_count":        mutationCounts.Updated.Product,
 		"listing_created_count":        mutationCounts.Created.Listing,
 		"listing_updated_count":        mutationCounts.Updated.Listing,
-		"listing_fanout_updated_count": mutationCounts.ListingFanoutUpdated,
+		"listing_fanout_updated_count": mutationCounts.ListingFanoutUpdatedCount(),
 		"stock_created_count":          mutationCounts.Created.Stock,
 		"stock_updated_count":          mutationCounts.Updated.Stock,
 	}
@@ -1170,6 +1289,57 @@ func publishStateHash(items []publishStateItem) string {
 }
 
 func ComputePublishApprovedRowsHash(rows []PublishApplyRow) string {
+	type approvedProduct struct {
+		Product     PublishProductInput
+		CatalogKind CatalogKind
+	}
+	type approvedListing struct {
+		Listing           PublishListingInput
+		PrimaryImageState PrimaryImageState
+	}
+	categories := make([]PublishCategoryInput, 0, len(rows))
+	products := make([]approvedProduct, 0, len(rows))
+	listings := make([]approvedListing, 0, len(rows))
+	stocks := make([]PublishStockInput, 0, len(rows))
+	for _, row := range rows {
+		categories = append(categories, row.Category)
+		products = append(products, approvedProduct{Product: row.Product, CatalogKind: row.Compatibility.CatalogKind})
+		listings = append(listings, approvedListing{Listing: row.Listing, PrimaryImageState: row.Compatibility.PrimaryImageState})
+		stocks = append(stocks, row.Stock)
+	}
+	var conflict string
+	categories, conflict = normalizePublishEntities(categories, func(value PublishCategoryInput) string { return value.CategoryID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-category:" + conflict)
+	}
+	products, conflict = normalizePublishEntities(products, func(value approvedProduct) string { return value.Product.ProductID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-product:" + conflict)
+	}
+	listings, conflict = normalizePublishEntities(listings, func(value approvedListing) string { return value.Listing.ListingID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-listing:" + conflict)
+	}
+	stocks, conflict = normalizePublishEntities(stocks, func(value PublishStockInput) string { return value.StockSnapshotID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-stock:" + conflict)
+	}
+	data, _ := json.Marshal(struct {
+		Categories []PublishCategoryInput
+		Products   []approvedProduct
+		Listings   []approvedListing
+		Stocks     []PublishStockInput
+	}{
+		Categories: categories,
+		Products:   products,
+		Listings:   listings,
+		Stocks:     stocks,
+	})
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func computePublishWireRowsHash(rows []PublishApplyRow) string {
 	data, _ := json.Marshal(rows)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -1215,22 +1385,22 @@ func sourceImportRunSafeRef(sourceImportRunID string) string {
 	return "import_run:run_" + firstSegment
 }
 
-func publishApplyWarnings(rows []PublishApplyRow) []PublishApplyWarning {
+func publishApplyWarnings(products []coredb.UpsertCatalogProductParams) []PublishApplyWarning {
 	warnings := []PublishApplyWarning{}
 	barcodeSeen := map[string]struct{}{}
 	localSKUSeen := map[string]struct{}{}
 	var duplicateBarcode int
 	var duplicateLocalSKU int
-	for _, row := range rows {
-		if row.Product.Barcode != "" {
-			key := strings.ToLower(row.Product.Barcode)
+	for _, product := range products {
+		if product.Barcode.Valid {
+			key := strings.ToLower(product.Barcode.String)
 			if _, exists := barcodeSeen[key]; exists {
 				duplicateBarcode++
 			}
 			barcodeSeen[key] = struct{}{}
 		}
-		if row.Product.LocalSKU != "" {
-			key := strings.ToLower(row.Product.LocalSKU)
+		if product.LocalSKU.Valid {
+			key := strings.ToLower(product.LocalSKU.String)
 			if _, exists := localSKUSeen[key]; exists {
 				duplicateLocalSKU++
 			}
