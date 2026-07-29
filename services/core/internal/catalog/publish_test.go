@@ -29,6 +29,8 @@ const (
 	publishListingID     = "88888888-8888-4888-8888-888888888888"
 	publishStockSnapshot = "99999999-9999-4999-8999-999999999999"
 	publishImageUploadID = "12121212-1212-4121-8121-121212121212"
+	publishOldImageID    = "13131313-1313-4131-8131-131313131313"
+	publishSiblingID     = "18181818-1818-4181-8181-181818181818"
 	publishLedgerID      = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	publishRequestID     = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	publishApprovalRef   = "approval:approval-001"
@@ -579,6 +581,106 @@ func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
 	}
 }
 
+func TestCatalogPublishLocksBeforeHashAndFansOutUniqueNonInputSiblings(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	store.products = append(store.products, coredb.UpsertCatalogProductParams{
+		TenantID:      publishTenantID,
+		StoreID:       publishStoreID,
+		OutletID:      publishOutletID,
+		ProductID:     publishProductID,
+		DisplayName:   "Basmati Rice",
+		PackSize:      "1 kg",
+		UnitOfMeasure: "kg",
+		ImageUploadID: nullableUUID(publishOldImageID),
+		CatalogKind:   string(CatalogKindFreshProduce),
+		Status:        string(ProductStatusPublished),
+	})
+	store.listings = append(store.listings,
+		coredb.UpsertCatalogListingParams{
+			TenantID:          publishTenantID,
+			StoreID:           publishStoreID,
+			OutletID:          publishOutletID,
+			ListingID:         publishListingID,
+			ProductID:         publishProductID,
+			CategoryID:        publishCategoryID,
+			IsOrderable:       true,
+			PrimaryImageState: string(PrimaryImageStateReady),
+			Status:            string(ListingStatusPublished),
+			SourceImportRunID: publishImportRunID,
+			Version:           7,
+		},
+		coredb.UpsertCatalogListingParams{
+			TenantID:          publishTenantID,
+			StoreID:           publishStoreID,
+			OutletID:          publishOutletID,
+			ListingID:         publishSiblingID,
+			ProductID:         publishProductID,
+			CategoryID:        publishCategoryID,
+			IsOrderable:       true,
+			PrimaryImageState: string(PrimaryImageStateReady),
+			Status:            string(ListingStatusPublished),
+			SourceImportRunID: publishImportRunID,
+			Version:           3,
+		},
+	)
+	store.listingSeq[publishListingID] = 7
+	store.listingSeq[publishSiblingID] = 3
+	request := validCatalogPublishRequest()
+	request.Rows[0].Listing.Version = 7
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now:              fixedPublishNow,
+		NewLedgerID:      func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("publish status = %d, want 202: %s", response.Code, response.Body.String())
+	}
+	wantTrace := []string{
+		"scope_lock",
+		"product_locks:" + publishProductID,
+		"sibling_discovery:" + publishProductID,
+		"listing_locks:" + publishSiblingID + "," + publishListingID,
+		"before_hash",
+		"image_readiness:" + publishImageUploadID,
+		"upsert_product:" + publishProductID,
+		"upsert_listing:" + publishListingID,
+		"fanout:" + publishProductID + ":" + publishSiblingID,
+		"after_hash",
+		"ledger",
+		"audit",
+		"stored_response",
+	}
+	if got := store.transactionTrace; !sameStringSequence(got, wantTrace) {
+		t.Fatalf("publish transaction trace = %#v, want %#v", got, wantTrace)
+	}
+	var envelope PublishApplyEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("publish response is not JSON: %v", err)
+	}
+	if envelope.Data.ListingFanoutUpdatedCount != 1 ||
+		envelope.Data.MutationCounts.ListingFanoutUpdated != 1 ||
+		envelope.Data.MutationCounts.Updated.Listing != 1 {
+		t.Fatalf("publish fanout response = %#v, want one input update plus one unique non-input sibling", envelope.Data)
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 1 || ledgers[0].ListingFanoutUpdatedCount != 1 {
+		t.Fatalf("publish ledger fanout = %#v, want one unique non-input sibling", ledgers)
+	}
+}
+
 func TestCatalogPublishSecondApplyRecordsUpdatedMutationCounts(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	first := validCatalogPublishRequest()
@@ -934,4 +1036,16 @@ func assertPublishProblem(t *testing.T, response *httptest.ResponseRecorder, sta
 	if problem.Code != code {
 		t.Fatalf("problem code = %q, want %q; body=%s", problem.Code, code, response.Body.String())
 	}
+}
+
+func sameStringSequence(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }

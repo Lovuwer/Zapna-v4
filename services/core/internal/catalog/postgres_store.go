@@ -17,12 +17,16 @@ type PublishApplyDataSource interface {
 
 type PublishApplyQueries interface {
 	LockCatalogPublishScope(context.Context, CatalogScope) error
+	LockCatalogProducts(context.Context, coredb.LockCatalogProductsParams) ([]coredb.CatalogProduct, error)
+	ListCatalogProductSiblingListingIDs(context.Context, coredb.ListCatalogProductSiblingListingIDsParams) ([]coredb.CatalogProductSiblingListingID, error)
+	LockCatalogListings(context.Context, coredb.LockCatalogListingsParams) ([]coredb.CatalogListing, error)
 	ReadApprovedPublish(context.Context, PublishApprovalLookup) (PublishApprovedApplyRecord, error)
 	ReadCatalogPublishStateHash(context.Context, CatalogScope) (string, error)
 	CatalogPublishEntityExists(context.Context, CatalogScope, PublishEntityKind, string) (bool, error)
 	UpsertCatalogCategory(context.Context, coredb.UpsertCatalogCategoryParams) (coredb.CatalogCategory, error)
 	UpsertCatalogProduct(context.Context, coredb.UpsertCatalogProductParams) (coredb.CatalogProduct, error)
 	UpsertCatalogListing(context.Context, coredb.UpsertCatalogListingParams) (coredb.CatalogListing, error)
+	UpdateCatalogSiblingListingsForProductCompatibility(context.Context, coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams) ([]coredb.CatalogListing, error)
 	UpsertStockSnapshot(context.Context, coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error)
 	InsertCatalogPublishLedger(context.Context, coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error)
 	AppendAudit(context.Context, audit.Entry) error
@@ -156,6 +160,27 @@ func (q publishApplyPostgresQueries) LockCatalogPublishScope(ctx context.Context
 	return err
 }
 
+func (q publishApplyPostgresQueries) LockCatalogProducts(
+	ctx context.Context,
+	arg coredb.LockCatalogProductsParams,
+) ([]coredb.CatalogProduct, error) {
+	return q.catalog.LockCatalogProducts(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) ListCatalogProductSiblingListingIDs(
+	ctx context.Context,
+	arg coredb.ListCatalogProductSiblingListingIDsParams,
+) ([]coredb.CatalogProductSiblingListingID, error) {
+	return q.catalog.ListCatalogProductSiblingListingIDs(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) LockCatalogListings(
+	ctx context.Context,
+	arg coredb.LockCatalogListingsParams,
+) ([]coredb.CatalogListing, error) {
+	return q.catalog.LockCatalogListings(ctx, arg)
+}
+
 func (q publishApplyPostgresQueries) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
 	var record PublishApprovedApplyRecord
 	err := q.tx.QueryRow(ctx, `
@@ -234,6 +259,13 @@ func (q publishApplyPostgresQueries) UpsertCatalogProduct(ctx context.Context, a
 
 func (q publishApplyPostgresQueries) UpsertCatalogListing(ctx context.Context, arg coredb.UpsertCatalogListingParams) (coredb.CatalogListing, error) {
 	return q.catalog.UpsertCatalogListing(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) UpdateCatalogSiblingListingsForProductCompatibility(
+	ctx context.Context,
+	arg coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams,
+) ([]coredb.CatalogListing, error) {
+	return q.catalog.UpdateCatalogSiblingListingsForProductCompatibility(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) UpsertStockSnapshot(ctx context.Context, arg coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error) {

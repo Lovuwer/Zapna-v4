@@ -50,6 +50,7 @@ var (
 	errPublishApprovalRejected            = errors.New("catalog publish approval rejected")
 	errPublishApprovalEvidenceUnavailable = errors.New("catalog publish approval evidence unavailable")
 	errPublishImageNotReady               = errors.New("catalog publish image not ready")
+	errPublishStaleVersion                = errors.New("catalog publish stale version")
 )
 
 type PublishApplyScopeResolver func(*http.Request) (PublishApplyScope, error)
@@ -254,6 +255,52 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		if err := h.verifyApprovedPublishForApply(ctx, queries, scope, request); err != nil {
 			return err
 		}
+		productIDs := publishProductIDs(params.products)
+		lockedProducts, err := queries.LockCatalogProducts(ctx, coredb.LockCatalogProductsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ProductIDs: productIDs,
+		})
+		if err != nil {
+			return err
+		}
+		productsBefore := make(map[string]coredb.CatalogProduct, len(lockedProducts))
+		for _, product := range lockedProducts {
+			productsBefore[product.ProductID] = product
+		}
+		siblings, err := queries.ListCatalogProductSiblingListingIDs(ctx, coredb.ListCatalogProductSiblingListingIDsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ProductIDs: productIDs,
+		})
+		if err != nil {
+			return err
+		}
+		inputListingIDs := make(map[string]struct{}, len(params.listings))
+		allListingIDs := make([]string, 0, len(params.listings)+len(siblings))
+		for _, listing := range params.listings {
+			inputListingIDs[listing.ListingID] = struct{}{}
+			allListingIDs = append(allListingIDs, listing.ListingID)
+		}
+		for _, sibling := range siblings {
+			allListingIDs = append(allListingIDs, sibling.ListingID)
+		}
+		allListingIDs = sortedUniqueStrings(allListingIDs)
+		lockedListings, err := queries.LockCatalogListings(ctx, coredb.LockCatalogListingsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ListingIDs: allListingIDs,
+		})
+		if err != nil {
+			return err
+		}
+		listingsBefore := make(map[string]coredb.CatalogListing, len(lockedListings))
+		for _, listing := range lockedListings {
+			listingsBefore[listing.ListingID] = listing
+		}
 		beforeHash, err = queries.ReadCatalogPublishStateHash(ctx, catalogScope)
 		if err != nil {
 			return err
@@ -288,25 +335,58 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 				return err
 			}
 		}
+		productCompatibilityChanged := make(map[string]bool, len(params.products))
 		for _, product := range params.products {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityProduct, product.ProductID)
-			if err != nil {
-				return err
-			}
+			prior, exists := productsBefore[product.ProductID]
 			mutationCounts.add(PublishEntityProduct, exists)
+			productCompatibilityChanged[product.ProductID] = exists && publishProductCompatibilityChanged(prior, product)
 			if _, err := queries.UpsertCatalogProduct(ctx, product); err != nil {
 				return err
 			}
 		}
 		for _, listing := range params.listings {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityListing, listing.ListingID)
+			_, exists := listingsBefore[listing.ListingID]
+			mutationCounts.add(PublishEntityListing, exists)
+			listing.ForceVisibleVersionBump = productCompatibilityChanged[listing.ProductID]
+			if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errPublishStaleVersion
+				}
+				return err
+			}
+		}
+		siblingsByProduct := publishNonInputSiblingsByProduct(siblings, inputListingIDs)
+		for _, productID := range productIDs {
+			if !productCompatibilityChanged[productID] {
+				continue
+			}
+			siblingIDs := siblingsByProduct[productID]
+			if len(siblingIDs) == 0 {
+				continue
+			}
+			expectedVersions := make([]int64, len(siblingIDs))
+			for index, listingID := range siblingIDs {
+				prior, ok := listingsBefore[listingID]
+				if !ok {
+					return errPublishStaleVersion
+				}
+				expectedVersions[index] = prior.Version
+			}
+			updated, err := queries.UpdateCatalogSiblingListingsForProductCompatibility(ctx, coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams{
+				ListingIDs:       siblingIDs,
+				ExpectedVersions: expectedVersions,
+				TenantID:         catalogScope.TenantID,
+				StoreID:          catalogScope.StoreID,
+				OutletID:         catalogScope.OutletID,
+				ProductID:        productID,
+			})
 			if err != nil {
 				return err
 			}
-			mutationCounts.add(PublishEntityListing, exists)
-			if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
-				return err
+			if len(updated) != len(siblingIDs) {
+				return errPublishStaleVersion
 			}
+			mutationCounts.ListingFanoutUpdated += int32(len(updated))
 		}
 		for _, stock := range params.stocks {
 			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityStock, stock.ListingID)
@@ -372,6 +452,10 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	}
 	if errors.Is(err, errPublishImageNotReady) {
 		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		return
+	}
+	if errors.Is(err, errPublishStaleVersion) {
+		writeCatalogProblem(w, r, string(ProblemStaleVersion), nil, nil)
 		return
 	}
 	if err != nil {
@@ -1027,6 +1111,55 @@ func publishRowCount(value int) int32 {
 	return int32(value) // #nosec G115 -- validated request rows and each derived entity slice are capped at 1,000.
 }
 
+func publishProductIDs(products []coredb.UpsertCatalogProductParams) []string {
+	productIDs := make([]string, len(products))
+	for index, product := range products {
+		productIDs[index] = product.ProductID
+	}
+	return sortedUniqueStrings(productIDs)
+}
+
+func sortedUniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	sorted := append([]string(nil), values...)
+	sort.Strings(sorted)
+	unique := sorted[:0]
+	for _, value := range sorted {
+		if len(unique) == 0 || unique[len(unique)-1] != value {
+			unique = append(unique, value)
+		}
+	}
+	return unique
+}
+
+func publishNonInputSiblingsByProduct(
+	siblings []coredb.CatalogProductSiblingListingID,
+	inputListingIDs map[string]struct{},
+) map[string][]string {
+	byProduct := make(map[string][]string)
+	for _, sibling := range siblings {
+		if _, isInput := inputListingIDs[sibling.ListingID]; isInput {
+			continue
+		}
+		byProduct[sibling.ProductID] = append(byProduct[sibling.ProductID], sibling.ListingID)
+	}
+	for productID, listingIDs := range byProduct {
+		byProduct[productID] = sortedUniqueStrings(listingIDs)
+	}
+	return byProduct
+}
+
+func publishProductCompatibilityChanged(
+	prior coredb.CatalogProduct,
+	next coredb.UpsertCatalogProductParams,
+) bool {
+	return prior.CatalogKind != next.CatalogKind ||
+		prior.ImageUploadID.Valid != next.ImageUploadID.Valid ||
+		prior.ImageUploadID.String != next.ImageUploadID.String
+}
+
 func nullableUUID(value string) sql.NullString {
 	if strings.TrimSpace(value) == "" {
 		return sql.NullString{}
@@ -1150,19 +1283,20 @@ func newPublishLedgerID() string {
 }
 
 type MemoryPublishApplyDataSource struct {
-	mu         sync.Mutex
-	applyCount int
-	categories []coredb.UpsertCatalogCategoryParams
-	products   []coredb.UpsertCatalogProductParams
-	listings   []coredb.UpsertCatalogListingParams
-	stocks     []coredb.UpsertStockSnapshotParams
-	ledgers    []coredb.CatalogPublishLedger
-	audits     []audit.Entry
-	approvals  map[string]PublishApprovedApplyRecord
-	listingSeq map[string]int64
-	stockSeq   map[string]int64
-	scopeLocks []CatalogScope
-	err        error
+	mu               sync.Mutex
+	applyCount       int
+	categories       []coredb.UpsertCatalogCategoryParams
+	products         []coredb.UpsertCatalogProductParams
+	listings         []coredb.UpsertCatalogListingParams
+	stocks           []coredb.UpsertStockSnapshotParams
+	ledgers          []coredb.CatalogPublishLedger
+	audits           []audit.Entry
+	approvals        map[string]PublishApprovedApplyRecord
+	listingSeq       map[string]int64
+	stockSeq         map[string]int64
+	scopeLocks       []CatalogScope
+	transactionTrace []string
+	err              error
 }
 
 func NewMemoryPublishApplyDataSource() *MemoryPublishApplyDataSource {
@@ -1198,6 +1332,7 @@ func (s *MemoryPublishApplyDataSource) WithTenant(ctx context.Context, _ coredb.
 	s.audits = append(s.audits, tx.audits...)
 	s.listingSeq = tx.listingSeq
 	s.stockSeq = tx.stockSeq
+	s.transactionTrace = append(s.transactionTrace, tx.transactionTrace...)
 	s.applyCount++
 	return nil
 }
@@ -1291,16 +1426,18 @@ func (s *MemoryPublishApplyDataSource) AuditEntries() []audit.Entry {
 }
 
 type memoryPublishApplyQueries struct {
-	parent      *MemoryPublishApplyDataSource
-	categories  []coredb.UpsertCatalogCategoryParams
-	products    []coredb.UpsertCatalogProductParams
-	listings    []coredb.UpsertCatalogListingParams
-	stocks      []coredb.UpsertStockSnapshotParams
-	ledgers     []coredb.CatalogPublishLedger
-	audits      []audit.Entry
-	listingSeq  map[string]int64
-	stockSeq    map[string]int64
-	scopeLocked bool
+	parent           *MemoryPublishApplyDataSource
+	categories       []coredb.UpsertCatalogCategoryParams
+	products         []coredb.UpsertCatalogProductParams
+	listings         []coredb.UpsertCatalogListingParams
+	stocks           []coredb.UpsertStockSnapshotParams
+	ledgers          []coredb.CatalogPublishLedger
+	audits           []audit.Entry
+	listingSeq       map[string]int64
+	stockSeq         map[string]int64
+	scopeLocked      bool
+	stateHashReads   int
+	transactionTrace []string
 }
 
 func (q *memoryPublishApplyQueries) LockCatalogPublishScope(_ context.Context, scope CatalogScope) error {
@@ -1309,7 +1446,66 @@ func (q *memoryPublishApplyQueries) LockCatalogPublishScope(_ context.Context, s
 	}
 	q.scopeLocked = true
 	q.parent.scopeLocks = append(q.parent.scopeLocks, scope)
+	q.transactionTrace = append(q.transactionTrace, "scope_lock")
 	return nil
+}
+
+func (q *memoryPublishApplyQueries) LockCatalogProducts(
+	_ context.Context,
+	arg coredb.LockCatalogProductsParams,
+) ([]coredb.CatalogProduct, error) {
+	q.transactionTrace = append(q.transactionTrace, "product_locks:"+strings.Join(arg.ProductIDs, ","))
+	products := latestPublishProducts(q.parent.products)
+	result := make([]coredb.CatalogProduct, 0, len(arg.ProductIDs))
+	for _, productID := range arg.ProductIDs {
+		if product, ok := products[productID]; ok {
+			result = append(result, publishProductRow(product))
+		}
+	}
+	return result, nil
+}
+
+func (q *memoryPublishApplyQueries) ListCatalogProductSiblingListingIDs(
+	_ context.Context,
+	arg coredb.ListCatalogProductSiblingListingIDsParams,
+) ([]coredb.CatalogProductSiblingListingID, error) {
+	q.transactionTrace = append(q.transactionTrace, "sibling_discovery:"+strings.Join(arg.ProductIDs, ","))
+	productIDs := make(map[string]struct{}, len(arg.ProductIDs))
+	for _, productID := range arg.ProductIDs {
+		productIDs[productID] = struct{}{}
+	}
+	listings := latestPublishListings(q.parent.listings)
+	result := make([]coredb.CatalogProductSiblingListingID, 0)
+	for _, listing := range listings {
+		if _, ok := productIDs[listing.ProductID]; ok {
+			result = append(result, coredb.CatalogProductSiblingListingID{
+				ProductID: listing.ProductID,
+				ListingID: listing.ListingID,
+			})
+		}
+	}
+	sort.Slice(result, func(left int, right int) bool {
+		if result[left].ProductID == result[right].ProductID {
+			return result[left].ListingID < result[right].ListingID
+		}
+		return result[left].ProductID < result[right].ProductID
+	})
+	return result, nil
+}
+
+func (q *memoryPublishApplyQueries) LockCatalogListings(
+	_ context.Context,
+	arg coredb.LockCatalogListingsParams,
+) ([]coredb.CatalogListing, error) {
+	q.transactionTrace = append(q.transactionTrace, "listing_locks:"+strings.Join(arg.ListingIDs, ","))
+	listings := latestPublishListings(q.parent.listings)
+	result := make([]coredb.CatalogListing, 0, len(arg.ListingIDs))
+	for _, listingID := range arg.ListingIDs {
+		if listing, ok := listings[listingID]; ok {
+			result = append(result, publishListingRow(listing))
+		}
+	}
+	return result, nil
 }
 
 func (q *memoryPublishApplyQueries) ReadApprovedPublish(_ context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
@@ -1327,6 +1523,12 @@ func (q *memoryPublishApplyQueries) ReadCatalogPublishStateHash(_ context.Contex
 	if q == nil || !q.scopeLocked {
 		return "", errors.New("catalog publish scope lock required before state hash")
 	}
+	label := "before_hash"
+	if q.stateHashReads > 0 {
+		label = "after_hash"
+	}
+	q.stateHashReads++
+	q.transactionTrace = append(q.transactionTrace, label)
 	items := []publishStateItem{}
 	if q.parent != nil {
 		for _, category := range q.parent.categories {
@@ -1427,42 +1629,59 @@ func (q *memoryPublishApplyQueries) UpsertCatalogCategory(_ context.Context, arg
 }
 
 func (q *memoryPublishApplyQueries) UpsertCatalogProduct(_ context.Context, arg coredb.UpsertCatalogProductParams) (coredb.CatalogProduct, error) {
+	q.transactionTrace = append(q.transactionTrace, "upsert_product:"+arg.ProductID)
 	q.products = append(q.products, arg)
-	return coredb.CatalogProduct{
-		TenantID:      arg.TenantID,
-		StoreID:       arg.StoreID,
-		OutletID:      arg.OutletID,
-		ProductID:     arg.ProductID,
-		DisplayName:   arg.DisplayName,
-		Brand:         arg.Brand,
-		PackSize:      arg.PackSize,
-		UnitOfMeasure: arg.UnitOfMeasure,
-		Barcode:       arg.Barcode,
-		LocalSKU:      arg.LocalSKU,
-		ImageUploadID: arg.ImageUploadID,
-		CatalogKind:   arg.CatalogKind,
-		Status:        arg.Status,
-	}, nil
+	return publishProductRow(arg), nil
 }
 
 func (q *memoryPublishApplyQueries) UpsertCatalogListing(_ context.Context, arg coredb.UpsertCatalogListingParams) (coredb.CatalogListing, error) {
-	arg.Version = q.nextListingVersion(arg.ListingID)
+	q.transactionTrace = append(q.transactionTrace, "upsert_listing:"+arg.ListingID)
+	current, exists := latestPublishListing(append(q.parent.listings, q.listings...), arg.ListingID)
+	if exists && current.Version != arg.Version {
+		return coredb.CatalogListing{}, sql.ErrNoRows
+	}
+	if !exists {
+		arg.Version = 1
+	} else if publishListingVisibleChanged(current, arg) || arg.ForceVisibleVersionBump {
+		arg.Version = current.Version + 1
+	} else {
+		arg.Version = current.Version
+	}
+	q.listingSeq[arg.ListingID] = arg.Version
 	q.listings = append(q.listings, arg)
-	return coredb.CatalogListing{
-		TenantID:          arg.TenantID,
-		StoreID:           arg.StoreID,
-		OutletID:          arg.OutletID,
-		ListingID:         arg.ListingID,
-		ProductID:         arg.ProductID,
-		CategoryID:        arg.CategoryID,
-		MRPpaise:          arg.MRPpaise,
-		SellingPricePaise: arg.SellingPricePaise,
-		IsOrderable:       arg.IsOrderable,
-		PrimaryImageState: arg.PrimaryImageState,
-		Status:            arg.Status,
-		SourceImportRunID: arg.SourceImportRunID,
-		Version:           arg.Version,
-	}, nil
+	return publishListingRow(arg), nil
+}
+
+func (q *memoryPublishApplyQueries) UpdateCatalogSiblingListingsForProductCompatibility(
+	_ context.Context,
+	arg coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams,
+) ([]coredb.CatalogListing, error) {
+	q.transactionTrace = append(q.transactionTrace, "fanout:"+arg.ProductID+":"+strings.Join(arg.ListingIDs, ","))
+	if len(arg.ListingIDs) != len(arg.ExpectedVersions) {
+		return []coredb.CatalogListing{}, nil
+	}
+	allListings := append(append([]coredb.UpsertCatalogListingParams(nil), q.parent.listings...), q.listings...)
+	updates := make([]coredb.UpsertCatalogListingParams, len(arg.ListingIDs))
+	for index, listingID := range arg.ListingIDs {
+		listing, ok := latestPublishListing(allListings, listingID)
+		if !ok ||
+			listing.TenantID != arg.TenantID ||
+			listing.StoreID != arg.StoreID ||
+			listing.OutletID != arg.OutletID ||
+			listing.ProductID != arg.ProductID ||
+			listing.Version != arg.ExpectedVersions[index] {
+			return []coredb.CatalogListing{}, nil
+		}
+		listing.Version++
+		updates[index] = listing
+	}
+	result := make([]coredb.CatalogListing, len(updates))
+	for index, update := range updates {
+		q.listings = append(q.listings, update)
+		q.listingSeq[update.ListingID] = update.Version
+		result[index] = publishListingRow(update)
+	}
+	return result, nil
 }
 
 func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error) {
@@ -1483,6 +1702,7 @@ func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg c
 }
 
 func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {
+	q.transactionTrace = append(q.transactionTrace, "ledger")
 	ledger := coredb.CatalogPublishLedger{
 		TenantID:                  arg.TenantID,
 		StoreID:                   arg.StoreID,
@@ -1520,6 +1740,7 @@ func (q *memoryPublishApplyQueries) AppendAudit(_ context.Context, entry audit.E
 		return err
 	}
 	q.audits = append(q.audits, entry)
+	q.transactionTrace = append(q.transactionTrace, "audit")
 	return nil
 }
 
@@ -1529,6 +1750,7 @@ func (q *memoryPublishApplyQueries) ResolveProductImageReadiness(
 	uploadID string,
 	_ ImageReadinessPurpose,
 ) (ImageReadiness, error) {
+	q.transactionTrace = append(q.transactionTrace, "image_readiness:"+uploadID)
 	if !api.IsUUID(uploadID) {
 		return ImageReadiness{Reason: ImageReadinessNotFound}, nil
 	}
@@ -1539,7 +1761,85 @@ func (q *memoryPublishApplyQueries) CompleteStoredResponse(
 	_ context.Context,
 	_ idempotency.StoredResponseCompletion,
 ) error {
+	q.transactionTrace = append(q.transactionTrace, "stored_response")
 	return nil
+}
+
+func latestPublishProducts(rows []coredb.UpsertCatalogProductParams) map[string]coredb.UpsertCatalogProductParams {
+	result := make(map[string]coredb.UpsertCatalogProductParams)
+	for _, row := range rows {
+		result[row.ProductID] = row
+	}
+	return result
+}
+
+func latestPublishListings(rows []coredb.UpsertCatalogListingParams) map[string]coredb.UpsertCatalogListingParams {
+	result := make(map[string]coredb.UpsertCatalogListingParams)
+	for _, row := range rows {
+		result[row.ListingID] = row
+	}
+	return result
+}
+
+func latestPublishListing(
+	rows []coredb.UpsertCatalogListingParams,
+	listingID string,
+) (coredb.UpsertCatalogListingParams, bool) {
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].ListingID == listingID {
+			return rows[index], true
+		}
+	}
+	return coredb.UpsertCatalogListingParams{}, false
+}
+
+func publishProductRow(arg coredb.UpsertCatalogProductParams) coredb.CatalogProduct {
+	return coredb.CatalogProduct{
+		TenantID:      arg.TenantID,
+		StoreID:       arg.StoreID,
+		OutletID:      arg.OutletID,
+		ProductID:     arg.ProductID,
+		DisplayName:   arg.DisplayName,
+		Brand:         arg.Brand,
+		PackSize:      arg.PackSize,
+		UnitOfMeasure: arg.UnitOfMeasure,
+		Barcode:       arg.Barcode,
+		LocalSKU:      arg.LocalSKU,
+		ImageUploadID: arg.ImageUploadID,
+		CatalogKind:   arg.CatalogKind,
+		Status:        arg.Status,
+	}
+}
+
+func publishListingRow(arg coredb.UpsertCatalogListingParams) coredb.CatalogListing {
+	return coredb.CatalogListing{
+		TenantID:          arg.TenantID,
+		StoreID:           arg.StoreID,
+		OutletID:          arg.OutletID,
+		ListingID:         arg.ListingID,
+		ProductID:         arg.ProductID,
+		CategoryID:        arg.CategoryID,
+		MRPpaise:          arg.MRPpaise,
+		SellingPricePaise: arg.SellingPricePaise,
+		IsOrderable:       arg.IsOrderable,
+		PrimaryImageState: arg.PrimaryImageState,
+		Status:            arg.Status,
+		SourceImportRunID: arg.SourceImportRunID,
+		Version:           arg.Version,
+	}
+}
+
+func publishListingVisibleChanged(
+	prior coredb.UpsertCatalogListingParams,
+	next coredb.UpsertCatalogListingParams,
+) bool {
+	return prior.ProductID != next.ProductID ||
+		prior.CategoryID != next.CategoryID ||
+		prior.MRPpaise != next.MRPpaise ||
+		prior.SellingPricePaise != next.SellingPricePaise ||
+		prior.IsOrderable != next.IsOrderable ||
+		prior.PrimaryImageState != next.PrimaryImageState ||
+		prior.Status != next.Status
 }
 
 func (q *memoryPublishApplyQueries) nextListingVersion(listingID string) int64 {
