@@ -359,6 +359,17 @@ func TestV2033ImportKindCompatibility(t *testing.T) {
 	}
 	reapplyURL.User = url.UserPassword("zapna_core_migrator", reapplyPassword)
 	reapplyURL.Path = "/" + databaseName
+	canonicalTestURL, err := url.Parse(strings.TrimSpace(os.Getenv("ZAPNA_TEST_DATABASE_URL")))
+	if err != nil {
+		t.Fatalf("parse canonical test database URL: %v", err)
+	}
+	canonicalTestDatabase := strings.Trim(canonicalTestURL.Path, "/")
+	if canonicalTestDatabase != "zapna_test" {
+		t.Fatalf("canonical test database = %q, want zapna_test", canonicalTestDatabase)
+	}
+	if err := databasemigrate.Up(ctx, reapplyURL.String(), migrationDir); err != nil {
+		t.Fatalf("reapply committed repository head: %v", err)
+	}
 	siblingRows, err := adminDB.QueryContext(ctx, `
 		SELECT datname
 		FROM pg_catalog.pg_database
@@ -368,23 +379,53 @@ func TestV2033ImportKindCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect repository-head reapply boundary: %v", err)
 	}
-	var reapplySiblings []string
+	expectedSiblings := map[string]bool{
+		"postgres":            false,
+		"template1":           false,
+		canonicalTestDatabase: false,
+	}
 	for siblingRows.Next() {
 		var sibling string
 		if err := siblingRows.Scan(&sibling); err != nil {
 			_ = siblingRows.Close()
 			t.Fatalf("scan repository-head reapply boundary: %v", err)
 		}
-		reapplySiblings = append(reapplySiblings, sibling)
+		if _, expected := expectedSiblings[sibling]; !expected {
+			_ = siblingRows.Close()
+			t.Fatalf("unexpected repository-head reapply sibling %q", sibling)
+		}
+		siblingURL := *reapplyURL
+		siblingURL.Path = "/" + sibling
+		siblingURL.RawPath = ""
+		siblingConfig, err := pgx.ParseConfig(siblingURL.String())
+		if err != nil {
+			_ = siblingRows.Close()
+			t.Fatalf("build repository-head sibling probe for %q: %v", sibling, err)
+		}
+		siblingDB := stdlib.OpenDB(*siblingConfig)
+		siblingDB.SetMaxOpenConns(1)
+		probeContext, cancel := context.WithTimeout(ctx, 3*time.Second)
+		probeErr := siblingDB.PingContext(probeContext)
+		cancel()
+		_ = siblingDB.Close()
+		var postgresErr *pgconn.PgError
+		if probeErr == nil {
+			_ = siblingRows.Close()
+			t.Fatalf("repository-head fixture migrator connected to sibling %q", sibling)
+		}
+		if !errors.As(probeErr, &postgresErr) || (postgresErr.Code != "28000" && postgresErr.Code != "28P01") {
+			_ = siblingRows.Close()
+			t.Fatalf("repository-head sibling %q rejected outside HBA/auth boundary: %v", sibling, probeErr)
+		}
+		expectedSiblings[sibling] = true
 	}
 	if err := siblingRows.Close(); err != nil {
 		t.Fatalf("close repository-head reapply boundary: %v", err)
 	}
-	if joined := strings.Join(reapplySiblings, ","); joined != "postgres,template1" {
-		t.Fatalf("repository-head reapply siblings = %s", joined)
-	}
-	if err := databasemigrate.Up(ctx, reapplyURL.String(), migrationDir); err != nil {
-		t.Fatalf("reapply committed repository head: %v", err)
+	for sibling, present := range expectedSiblings {
+		if !present {
+			t.Fatalf("required repository-head reapply sibling %q is absent", sibling)
+		}
 	}
 	v2033AssertImportKindCatalog(t, ctx, adminDB)
 	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607280033)

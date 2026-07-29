@@ -386,6 +386,172 @@ func TestAuthorityFixtureLeaseReleasesWithCanceledCleanupContext(t *testing.T) {
 	}
 }
 
+func TestCanonicalTestRuntimeMembershipSuspensionRestoresWithCanceledContext(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	config, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	release, err := acquireAuthorityFixtureLease(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = release(context.Background()) })
+	admin, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background()) //nolint:errcheck -- assertion failures remain authoritative
+
+	restore, err := suspendCanonicalTestRuntimeMembership(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore(context.Background()) //nolint:errcheck -- test assertion is authoritative
+	var suspended bool
+	if err := admin.QueryRow(ctx, `
+		SELECT NOT EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_auth_members AS membership
+			JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+			JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+			WHERE granted.rolname = 'zapna_core_runtime'
+			  AND member.rolname = $1
+		)
+	`, canonicalTestRuntimeLogin).Scan(&suspended); err != nil {
+		t.Fatal(err)
+	}
+	if !suspended {
+		t.Fatal("canonical test runtime membership remained active during suspension")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := restore(canceled); err != nil {
+		t.Fatal(err)
+	}
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
+}
+
+func TestCanonicalTestRuntimeMembershipSuspensionRejectsAdditionalMembership(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	config, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	release, err := acquireAuthorityFixtureLease(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = release(context.Background()) })
+	admin, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background()) //nolint:errcheck -- assertion failures remain authoritative
+	suffix, err := randomHex(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraRole := "zapna_it_extra_" + suffix
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+quoteIdentifier(extraRole)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = admin.Exec(context.Background(), "REVOKE "+quoteIdentifier(extraRole)+" FROM "+quoteIdentifier(canonicalTestRuntimeLogin))
+		_, _ = admin.Exec(context.Background(), "DROP ROLE IF EXISTS "+quoteIdentifier(extraRole))
+	}()
+	if _, err := admin.Exec(
+		ctx,
+		"GRANT "+quoteIdentifier(extraRole)+" TO "+quoteIdentifier(canonicalTestRuntimeLogin)+" WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := suspendCanonicalTestRuntimeMembership(ctx, admin); err == nil {
+		t.Fatal("canonical test runtime with an additional membership was mutated")
+	}
+	if _, err := admin.Exec(ctx, "REVOKE "+quoteIdentifier(extraRole)+" FROM "+quoteIdentifier(canonicalTestRuntimeLogin)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "DROP ROLE "+quoteIdentifier(extraRole)); err != nil {
+		t.Fatal(err)
+	}
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
+}
+
+func TestCanonicalTestRuntimeMembershipSuspensionRequiresMembership(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	config, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	release, err := acquireAuthorityFixtureLease(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = release(context.Background()) })
+	admin, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background()) //nolint:errcheck -- assertion failures remain authoritative
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
+	restore := func() {
+		_, _ = admin.Exec(
+			context.Background(),
+			"GRANT zapna_core_runtime TO "+quoteIdentifier(canonicalTestRuntimeLogin)+" WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+		)
+	}
+	defer restore()
+	if _, err := admin.Exec(ctx, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(canonicalTestRuntimeLogin)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := suspendCanonicalTestRuntimeMembership(ctx, admin); err == nil {
+		t.Fatal("missing canonical test runtime membership was accepted")
+	}
+	restore()
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
+}
+
+func assertCanonicalTestRuntimeMembership(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	var adminOption, inheritOption, setOption bool
+	var membershipCount int
+	if err := admin.QueryRow(ctx, `
+		SELECT membership.admin_option, membership.inherit_option, membership.set_option,
+			(SELECT count(*)
+			 FROM pg_catalog.pg_auth_members AS all_membership
+			 WHERE all_membership.member = member.oid)
+		FROM pg_catalog.pg_roles AS member
+		JOIN pg_catalog.pg_auth_members AS membership ON membership.member = member.oid
+		JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+		WHERE member.rolname = $1
+		  AND granted.rolname = 'zapna_core_runtime'
+	`, canonicalTestRuntimeLogin).Scan(&adminOption, &inheritOption, &setOption, &membershipCount); err != nil {
+		t.Fatal(err)
+	}
+	if adminOption || !inheritOption || setOption || membershipCount != 1 {
+		t.Fatalf(
+			"canonical test runtime membership admin=%t inherit=%t set=%t count=%d",
+			adminOption,
+			inheritOption,
+			setOption,
+			membershipCount,
+		)
+	}
+}
+
 func TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture(t *testing.T) {
 	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
 	if clusterURL == "" {
@@ -404,12 +570,36 @@ func TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture(t *testin
 	if err := pool.QueryRow(ctx, `SELECT current_database(), current_user`).Scan(&databaseName, &applicationRole); err != nil {
 		t.Fatal(err)
 	}
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var canonicalRuntimeSuspended bool
+	if err := admin.QueryRow(ctx, `
+		SELECT NOT EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_auth_members AS membership
+			JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+			JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+			WHERE granted.rolname = 'zapna_core_runtime'
+			  AND member.rolname = $1
+		)
+	`, canonicalTestRuntimeLogin).Scan(&canonicalRuntimeSuspended); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatal(err)
+	}
+	if err := admin.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !canonicalRuntimeSuspended {
+		t.Fatal("canonical test runtime membership was restored before fixture cleanup")
+	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := cleanup(canceled); err != nil {
 		t.Fatal(err)
 	}
-	admin, err := pgx.Connect(ctx, clusterURL)
+	admin, err = pgx.Connect(ctx, clusterURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,6 +620,7 @@ func TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture(t *testin
 		_ = admin.Close(ctx)
 		t.Fatal(err)
 	}
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
 	if err := admin.Close(ctx); err != nil {
 		t.Fatal(err)
 	}

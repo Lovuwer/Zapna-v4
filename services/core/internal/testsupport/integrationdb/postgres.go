@@ -27,6 +27,7 @@ import (
 
 const baselineVersion int64 = 202607190050
 const authorityFixtureLeaseKey int64 = 20040001
+const canonicalTestRuntimeLogin = "zapna_test_runtime"
 
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
@@ -57,6 +58,75 @@ func acquireAuthorityFixtureLease(ctx context.Context, clusterConfig *pgx.ConnCo
 			releaseResult = errors.Join(releaseErrors...)
 		})
 		return releaseResult
+	}, nil
+}
+
+func suspendCanonicalTestRuntimeMembership(ctx context.Context, admin *pgx.Conn) (func(context.Context) error, error) {
+	restoreConfig := admin.Config().Copy()
+	var roleExists bool
+	if err := admin.QueryRow(
+		ctx,
+		`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $1)`,
+		canonicalTestRuntimeLogin,
+	).Scan(&roleExists); err != nil {
+		return nil, fmt.Errorf("integrationdb: inspect canonical test runtime role: %w", err)
+	}
+	if !roleExists {
+		return func(context.Context) error { return nil }, nil
+	}
+	var (
+		canLogin, superuser, bypassRLS, createDB, createRole, replication bool
+		adminOption, inheritOption, setOption                             bool
+		membershipCount                                                   int
+	)
+	err := admin.QueryRow(ctx, `
+		SELECT member.rolcanlogin, member.rolsuper, member.rolbypassrls,
+			member.rolcreatedb, member.rolcreaterole, member.rolreplication,
+			membership.admin_option, membership.inherit_option, membership.set_option,
+			(SELECT count(*)
+			 FROM pg_catalog.pg_auth_members AS all_membership
+			 WHERE all_membership.member = member.oid)
+		FROM pg_catalog.pg_roles AS member
+		JOIN pg_catalog.pg_auth_members AS membership ON membership.member = member.oid
+		JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+		WHERE member.rolname = $1
+		  AND granted.rolname = 'zapna_core_runtime'
+	`, canonicalTestRuntimeLogin).Scan(
+		&canLogin, &superuser, &bypassRLS, &createDB, &createRole, &replication,
+		&adminOption, &inheritOption, &setOption, &membershipCount,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("integrationdb: canonical test runtime membership is required")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("integrationdb: inspect canonical test runtime membership: %w", err)
+	}
+	if !canLogin || superuser || bypassRLS || createDB || createRole || replication ||
+		adminOption || !inheritOption || setOption || membershipCount != 1 {
+		return nil, errors.New("integrationdb: canonical test runtime membership contract drifted")
+	}
+	if _, err := admin.Exec(ctx, "REVOKE zapna_core_runtime FROM "+quoteIdentifier(canonicalTestRuntimeLogin)); err != nil {
+		return nil, fmt.Errorf("integrationdb: suspend canonical test runtime membership: %w", err)
+	}
+	return func(restoreContext context.Context) error {
+		boundedContext, cancel := context.WithTimeout(context.WithoutCancel(restoreContext), 5*time.Second)
+		defer cancel()
+		restoreAdmin, err := pgx.ConnectConfig(boundedContext, restoreConfig)
+		if err != nil {
+			return fmt.Errorf("integrationdb: connect canonical test runtime restore: %w", err)
+		}
+		_, grantErr := restoreAdmin.Exec(
+			boundedContext,
+			"GRANT zapna_core_runtime TO "+quoteIdentifier(canonicalTestRuntimeLogin)+" WITH ADMIN FALSE, INHERIT TRUE, SET FALSE",
+		)
+		closeErr := restoreAdmin.Close(boundedContext)
+		if grantErr != nil {
+			grantErr = fmt.Errorf("integrationdb: restore canonical test runtime membership: %w", grantErr)
+		}
+		if closeErr != nil {
+			closeErr = fmt.Errorf("integrationdb: close canonical test runtime restore: %w", closeErr)
+		}
+		return errors.Join(grantErr, closeErr)
 	}, nil
 }
 
@@ -338,6 +408,17 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	releaseID := "integration-" + prefix
 	attemptDir := filepath.Join(implementationDir, releaseID)
 	adminTargetURL := connectionString(clusterConfig, databaseName, clusterConfig.User, clusterConfig.Password)
+	restoreCanonicalRuntime, err := suspendCanonicalTestRuntimeMembership(ctx, admin)
+	if err != nil {
+		_ = os.RemoveAll(evidenceDir)
+		return nil, nil, err
+	}
+	canonicalRuntimeSuspended := true
+	defer func() {
+		if setupFailed && canonicalRuntimeSuspended {
+			resultErr = errors.Join(resultErr, restoreCanonicalRuntime(context.Background()))
+		}
+	}()
 	if err := databasemigrate.Cutover(ctx, databasemigrate.AuthorityConfig{
 		AdminDatabaseURL: adminTargetURL, MigratorPassword: migratorPassword, ApplicationRole: applicationRole,
 		CandidateSHA: strings.Repeat("0", 40), ReleaseID: releaseID,
@@ -378,7 +459,13 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		defer cancel()
 		pool.Close()
 		_ = os.RemoveAll(evidenceDir)
-		return errors.Join(cleanupDatabase(boundedContext), releaseLease(boundedContext))
+		restoreErr := restoreCanonicalRuntime(boundedContext)
+		if restoreErr == nil {
+			canonicalRuntimeSuspended = false
+		}
+		cleanupErr := cleanupDatabase(boundedContext)
+		releaseErr := releaseLease(boundedContext)
+		return errors.Join(restoreErr, cleanupErr, releaseErr)
 	}
 	return pool, cleanup, nil
 }
