@@ -1,5 +1,5 @@
 {
-  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-request-migration.v1",
+  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-body-migration.v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -56,13 +56,16 @@
           "format": "date-time",
           "type": "string"
         },
-        "old_connections": {
+        "legacy_body_connections": {
           "const": 0
         },
-        "old_instances": {
+        "legacy_body_in_flight_publish_work": {
           "const": 0
         },
-        "queued_in_flight_publish_work": {
+        "legacy_body_instances": {
+          "const": 0
+        },
+        "legacy_body_queued_publish_work": {
           "const": 0
         }
       },
@@ -70,14 +73,15 @@
         "evidence_ref",
         "evidence_sha256",
         "observed_at",
-        "old_connections",
-        "old_instances",
-        "queued_in_flight_publish_work"
+        "legacy_body_connections",
+        "legacy_body_in_flight_publish_work",
+        "legacy_body_instances",
+        "legacy_body_queued_publish_work"
       ],
       "type": "object"
     },
     "schema_version": {
-      "const": "v2-024-catalog-publish-request-migration.v1"
+      "const": "v2-024-catalog-publish-body-migration.v1"
     },
     "service_openapi_git_blob": {
       "pattern": "^[0-9a-f]{40}$",
@@ -151,7 +155,7 @@
     "spec_id",
     "telemetry"
   ],
-  "title": "V2-024 catalog publish request migration evidence",
+  "title": "V2-024 catalog publish body migration evidence",
   "type": "object",
   "$defs": {
     "approval": {

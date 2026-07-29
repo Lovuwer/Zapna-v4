@@ -85,23 +85,29 @@
 - [ ] The three frozen compatibility baselines and their SHA constants remain immutable. Plan 09 uses a bounded synthetic pre-change fixture because the frozen baselines predate the V2-033 parse routes; neither Plan 09 nor V2-033 Plan 28 may refresh those baselines to manufacture comparison authority.
 - [ ] `v2_024_catalog_compatibility_required_response_addition_v1` is atomic
   across exactly five storefront and eight full-service operation/member
-  records. `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`
+  records.
+- [ ] `v2_024_catalog_publish_internal_api_version_header_migration_v1` is a
+  named non-emergency controlled header-parameter migration for only the exact
+  required closed `X-Internal-API-Version: 1` semantic addition on
+  `POST /v1/internal/catalog/publish`. It covers no body, response, route,
+  auth, idempotency, client, generated artifact, or baseline change.
+- [ ] `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`
   is atomic across exactly two request-body members on
-  `POST /v1/internal/catalog/publish`; `X-Internal-API-Version: 1` is its exact
-  scope precondition, not an authorized third mutation.
+  `POST /v1/internal/catalog/publish` and is executable only against the
+  separately accepted header-only baseline and evidence.
 - [ ] Neither V2-024 exception is generic, reusable, or emergency authority.
   The request migration remains unusable without authoritative deployed-caller,
   telemetry-window, and drain evidence. Repository search does not satisfy
   that evidence gate.
-- [ ] The V2-024 request migration validator consumes only the two closed
-  schemas under `packages/api-contracts/fixtures/v2-024/` and RFC 8785
+- [ ] The V2-024 header and body migration validators consume four separate
+  closed schemas under `packages/api-contracts/fixtures/v2-024/` and RFC 8785
   canonical external evidence bound to the candidate source SHA and service
   OpenAPI Git blob. Missing, stale, expired, unknown-caller, short-window, or
   nonzero Plan 13 drain evidence blocks applicability with no exception ID.
-- [ ] `publishCatalog` must first declare the exact required closed
-  `X-Internal-API-Version: 1` OpenAPI header under ordinary V2-050 authority.
-  The classifier audits that precondition separately and never counts it as
-  the request migration's third mutation.
+- [ ] Header and body comparison projections exclude each other. Neither
+  exception can classify a combined header-plus-body mutation, and the body
+  migration cannot apply until the separately accepted header evidence proves
+  zero headerless instances, connections, queued work, and in-flight work.
 
 ## Spec Coverage Matrix
 

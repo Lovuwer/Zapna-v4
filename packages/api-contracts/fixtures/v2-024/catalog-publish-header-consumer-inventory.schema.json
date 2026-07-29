@@ -1,0 +1,88 @@
+{
+  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-header-consumer-inventory.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "attestation": {
+      "additionalProperties": false,
+      "properties": {
+        "approved_at": { "format": "date-time", "type": "string" },
+        "complete": { "const": true },
+        "platform_deployment_owner_ref": { "minLength": 1, "type": "string" }
+      },
+      "required": [ "approved_at", "complete", "platform_deployment_owner_ref" ],
+      "type": "object"
+    },
+    "candidate_source_sha": { "pattern": "^[0-9a-f]{40}$", "type": "string" },
+    "collected_at": { "format": "date-time", "type": "string" },
+    "environments": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "callers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cutover_status": { "const": "cut_over" },
+                "deployed_sha": { "pattern": "^[0-9a-f]{40}$", "type": "string" },
+                "header_contract": { "const": "X-Internal-API-Version:1" },
+                "owner_ref": { "minLength": 1, "type": "string" },
+                "service_identity": { "minLength": 1, "type": "string" }
+              },
+              "required": [ "cutover_status", "deployed_sha", "header_contract", "owner_ref", "service_identity" ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "cutover_status": { "const": "cut_over" },
+          "environment": { "enum": [ "staging", "production" ] },
+          "inventory_evidence_ref": { "pattern": "^evidence:[A-Za-z0-9._:-]+$", "type": "string" },
+          "inventory_evidence_sha256": { "pattern": "^sha256:[0-9a-f]{64}$", "type": "string" },
+          "inventory_source": { "const": "deployment-control-plane" },
+          "owner_ref": { "minLength": 1, "type": "string" },
+          "queue_worker_producers": {
+            "items": { "minLength": 1, "type": "string" },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "unregistered_callers_impossible": { "const": true }
+        },
+        "required": [
+          "callers",
+          "cutover_status",
+          "environment",
+          "inventory_evidence_ref",
+          "inventory_evidence_sha256",
+          "inventory_source",
+          "owner_ref",
+          "queue_worker_producers",
+          "unregistered_callers_impossible"
+        ],
+        "type": "object"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "exception_id": { "const": "v2_024_catalog_publish_internal_api_version_header_migration_v1" },
+    "no_request_or_response_bodies": { "const": true },
+    "schema_version": { "const": "v2-024-catalog-publish-header-consumer-inventory.v1" },
+    "service_openapi_git_blob": { "pattern": "^[0-9a-f]{40}$", "type": "string" },
+    "spec_id": { "const": "V2-024" }
+  },
+  "required": [
+    "attestation",
+    "candidate_source_sha",
+    "collected_at",
+    "environments",
+    "exception_id",
+    "no_request_or_response_bodies",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id"
+  ],
+  "title": "V2-024 catalog publish header consumer inventory",
+  "type": "object"
+}

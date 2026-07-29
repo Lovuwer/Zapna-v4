@@ -64,11 +64,16 @@ separately and do not invalidate a safe bounded-slice merge.
   secrets.
 - Contracts: exact existing operations, closed enums, required persisted and
   response facts, independently adjudicated request requiredness,
-  deterministic generated client, old-client proof, consumer inventory,
-  publish-request migration/defaulting proof, compatibility classification.
-- Rollout: all old catalog routes deny before DDL, every old instance drains
-  to zero, migration runs only then, Plan 12 deploys disabled, and routes are
-  re-enabled in recorded dependency order without stale-row/DB-error exposure.
+  deterministic generated client, old-client proof, separate header/body
+  consumer inventories, header migration evidence, body-request migration/
+  defaulting proof, compatibility classification, and no combined-exception
+  bypass.
+- Rollout: all old catalog routes deny before DDL; headerless instances,
+  connections, in-flight work, and queued publish work drain to zero before
+  the header-only baseline is accepted; legacy-body work drains separately
+  before the body cutover; migration runs only then; Plan 12 deploys disabled;
+  and routes are re-enabled in recorded dependency order without stale-row/
+  DB-error exposure.
 - Rollback: guards disable new entry points; rows, ledgers, audit, idempotency,
   and additive schema remain; destructive Down is impossible.
 - Forbidden scope: no V2-035, V2-048, V2-066 production implementation, live
@@ -120,10 +125,13 @@ separately and do not invalidate a safe bounded-slice merge.
   against that old schema. Disable every catalog/ordering guard and prove the
   established denial on category/list/detail/publish/snapshot/visibility
   before DDL; stale rows, SQL errors, and partial success are failures.
-- [ ] Drain the old deployment to zero instances and zero active connections,
-  bind proof to its source SHA, then apply the additive migration with no old
-  binary connected. Prove conservative pending/non-orderable backfill; never
-  serve or mutate through the old artifact after DDL.
+- [ ] Drain the old deployment to zero headerless instances, active
+  connections, in-flight publish work, and queued publish work; bind proof to
+  the exact header-only source SHA and service OpenAPI blob. Accept the header
+  migration independently. Then drain legacy-body callers/work, apply the
+  additive migration with no old binary connected, and prove conservative
+  pending/non-orderable backfill; never serve or mutate through the old
+  artifact after DDL.
 - [ ] Deploy the combined Plan 11+12 binary against the expanded schema while
   every guard remains disabled. Prove startup fails closed without the V2-029
   resolver, the V2-004 same-transaction stored-response completion authority,

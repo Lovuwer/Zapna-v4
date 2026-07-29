@@ -1,5 +1,5 @@
 {
-  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-consumer-inventory.v1",
+  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-body-consumer-inventory.v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -133,7 +133,7 @@
       "const": true
     },
     "schema_version": {
-      "const": "v2-024-catalog-publish-consumer-inventory.v1"
+      "const": "v2-024-catalog-publish-body-consumer-inventory.v1"
     },
     "service_openapi_git_blob": {
       "pattern": "^[0-9a-f]{40}$",
@@ -154,6 +154,6 @@
     "service_openapi_git_blob",
     "spec_id"
   ],
-  "title": "V2-024 catalog publish consumer inventory",
+  "title": "V2-024 catalog publish body consumer inventory",
   "type": "object"
 }

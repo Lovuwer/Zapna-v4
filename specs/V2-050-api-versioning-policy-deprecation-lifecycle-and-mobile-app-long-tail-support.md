@@ -331,24 +331,56 @@ pre-change projection is test authority only and cannot refresh a released
 compatibility baseline. Before these wire members exist, the live exception
 subset is `not_applicable`, empty, and contains no exception ID.
 
-#### V2-024 catalog publish request migration v1
+#### V2-024 catalog publish internal API version header migration v1
+
+```text
+exception_id: v2_024_catalog_publish_internal_api_version_header_migration_v1
+exception_kind: named_non_emergency_controlled_header_parameter_migration
+owning_specs: V2-050,V2-024
+operation: POST /v1/internal/catalog/publish
+allowed_required_header: X-Internal-API-Version
+allowed_header_schema: required=true,string,enum[1],closed
+application: atomic_full_applicable_set
+emergency_exception_allowed: false
+```
+
+This one-time exception authorizes only the semantic addition of the exact
+required closed `X-Internal-API-Version: 1` header to `publishCatalog`. It
+authorizes no body, response, route, operation metadata, auth, idempotency,
+client, generated artifact, or compatibility-baseline mutation. Its classifier
+uses a projection that removes the two body migration fields; conversely the
+body classifier removes this header. Passing one classifier can never hide or
+authorize the other change.
+
+The header live state is `not_applicable`, empty, and ID-free while the header
+is absent. Once present it remains `blocked`, empty, and ID-free until canonical
+external staging and production inventory proves every caller emits version
+`1`, unregistered callers are impossible, telemetry spans the longest retry or
+queue-retention window with zero unknown callers, and Plan 13 proves zero
+headerless instances, connections, in-flight work, and queued publish work.
+The accepted header evidence binds to a header-only candidate Git ancestor and
+its service OpenAPI blob; a candidate that also adds either body member cannot
+be accepted under this exception.
+
+#### V2-024 catalog publish body request migration v1
 
 ```text
 exception_id: v2_024_catalog_kind_primary_image_state_publish_request_migration_v1
 exception_kind: named_non_emergency_controlled_request_migration
 owning_specs: V2-050,V2-024
 operation: POST /v1/internal/catalog/publish
-internal_api_version_header: X-Internal-API-Version
-internal_api_version: 1
 allowed_required_request_member: CatalogPublishProductInput.catalog_kind
 allowed_required_request_member: CatalogPublishListingInput.primary_image_state
+required_accepted_ancestor: v2_024_catalog_publish_internal_api_version_header_migration_v1
 application: atomic_full_applicable_set
 emergency_exception_allowed: false
 ```
 
 This one-time exception is not reusable and authorizes only the two named
-request-body members on the exact internal operation. The header and version
-are scope preconditions, not a third authorized mutation. `catalog_kind` uses
+request-body members on the exact internal operation. It is executable only
+after the separately accepted required-header baseline and header evidence
+remain valid; the header is never a third mutation under this exception.
+`catalog_kind` uses
 the exact closed enum `packaged | fresh_produce`; `primary_image_state` uses
 the exact closed enum `pending | ready | blocked`. Omitted, blank, optional,
 or unknown values remain invalid; this exception authorizes no default,
@@ -363,10 +395,12 @@ Missing, unknown, or unverifiable callers block the wire cutover. Before both
 body members exist, the live migration subset is `not_applicable`, empty, and
 contains no exception ID.
 
-The external inputs have two closed schemas:
-`packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.schema.json`
-and
-`packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.schema.json`.
+The header and body migrations have four separate closed schemas:
+`catalog-publish-header-consumer-inventory.schema.json`,
+`catalog-publish-header-migration.schema.json`,
+`catalog-publish-body-consumer-inventory.schema.json`, and
+`catalog-publish-body-migration.schema.json` under
+`packages/api-contracts/fixtures/v2-024/`.
 At a cutover checkpoint, the deployment authority supplies RFC 8785 canonical
 JSON at the corresponding paths without the `.schema` suffix. Those evidence
 documents bind to the candidate source SHA, the current service OpenAPI Git
@@ -377,14 +411,12 @@ zero unknown callers, two explicit owner approvals, and Plan 13 zero-drain
 evidence. They are external cutover facts, not example fixtures and not
 repository-generated claims.
 
-The live classifier remains `blocked`, empty, and ID-free when either evidence
-document is missing or noncanonical, a Git binding differs, a caller is unknown,
-telemetry is short or stale, evidence is expired, Plan 13 drain is nonzero, or
-the exact `publishCatalog` OpenAPI operation does not already declare one
-required closed `X-Internal-API-Version` header with value `1`. The header is
-validated separately and removed from the two-member comparison projection; its
-declaration must land under ordinary V2-050 contract authority before this
-migration can apply.
+Each live classifier remains `blocked`, empty, and ID-free when its own evidence
+is missing or noncanonical, a Git binding differs, a caller is unknown,
+telemetry is short or stale, evidence is expired, or its Plan 13 drain is
+nonzero. The body classifier additionally blocks unless the independently
+accepted header-only Git baseline and header evidence validate. A combined
+header-plus-body candidate cannot be classified by either single exception.
 
 Any different route, method, operation ID, header/version, request member,
 request type, enum, parameter, response, route metadata, emergency evidence,

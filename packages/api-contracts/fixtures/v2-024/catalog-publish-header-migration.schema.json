@@ -1,0 +1,101 @@
+{
+  "$id": "https://zapna.example/schemas/v2-024/catalog-publish-header-migration.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "approved_at": { "format": "date-time", "type": "string" },
+    "approvals": {
+      "additionalProperties": false,
+      "properties": {
+        "api_platform_owner": { "$ref": "#/$defs/approval" },
+        "deployment_owner": { "$ref": "#/$defs/approval" }
+      },
+      "required": [ "api_platform_owner", "deployment_owner" ],
+      "type": "object"
+    },
+    "candidate_source_sha": { "pattern": "^[0-9a-f]{40}$", "type": "string" },
+    "exception_id": { "const": "v2_024_catalog_publish_internal_api_version_header_migration_v1" },
+    "expires_at": { "format": "date-time", "type": "string" },
+    "inventory_sha256": { "pattern": "^sha256:[0-9a-f]{64}$", "type": "string" },
+    "no_request_or_response_bodies": { "const": true },
+    "plan_13_drain": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_ref": { "pattern": "^evidence:[A-Za-z0-9._:-]+$", "type": "string" },
+        "evidence_sha256": { "pattern": "^sha256:[0-9a-f]{64}$", "type": "string" },
+        "headerless_connections": { "const": 0 },
+        "headerless_in_flight_publish_work": { "const": 0 },
+        "headerless_instances": { "const": 0 },
+        "headerless_queued_publish_work": { "const": 0 },
+        "observed_at": { "format": "date-time", "type": "string" }
+      },
+      "required": [
+        "evidence_ref",
+        "evidence_sha256",
+        "headerless_connections",
+        "headerless_in_flight_publish_work",
+        "headerless_instances",
+        "headerless_queued_publish_work",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "schema_version": { "const": "v2-024-catalog-publish-header-migration.v1" },
+    "service_openapi_git_blob": { "pattern": "^[0-9a-f]{40}$", "type": "string" },
+    "spec_id": { "const": "V2-024" },
+    "telemetry": {
+      "additionalProperties": false,
+      "properties": {
+        "all_callers_emit_required_header": { "const": true },
+        "evidence_ref": { "pattern": "^evidence:[A-Za-z0-9._:-]+$", "type": "string" },
+        "evidence_sha256": { "pattern": "^sha256:[0-9a-f]{64}$", "type": "string" },
+        "longest_retry_queue_retention_seconds": { "minimum": 1, "type": "integer" },
+        "observed_duration_seconds": { "minimum": 1, "type": "integer" },
+        "source": { "const": "catalog-publish-header-telemetry" },
+        "unknown_caller_count": { "const": 0 },
+        "window_ended_at": { "format": "date-time", "type": "string" },
+        "window_started_at": { "format": "date-time", "type": "string" }
+      },
+      "required": [
+        "all_callers_emit_required_header",
+        "evidence_ref",
+        "evidence_sha256",
+        "longest_retry_queue_retention_seconds",
+        "observed_duration_seconds",
+        "source",
+        "unknown_caller_count",
+        "window_ended_at",
+        "window_started_at"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "approved_at",
+    "approvals",
+    "candidate_source_sha",
+    "exception_id",
+    "expires_at",
+    "inventory_sha256",
+    "no_request_or_response_bodies",
+    "plan_13_drain",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+    "telemetry"
+  ],
+  "title": "V2-024 catalog publish header migration evidence",
+  "type": "object",
+  "$defs": {
+    "approval": {
+      "additionalProperties": false,
+      "properties": {
+        "approved": { "const": true },
+        "approved_at": { "format": "date-time", "type": "string" },
+        "owner_ref": { "minLength": 1, "type": "string" }
+      },
+      "required": [ "approved", "approved_at", "owner_ref" ],
+      "type": "object"
+    }
+  }
+}
