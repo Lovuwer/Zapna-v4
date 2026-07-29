@@ -147,6 +147,7 @@ function splitStatements(source, sourceOffset, sourceKind, counts) {
     const baseId = migrationBaseId(current, ordinal);
     statements.push({
       id: uniquify(baseId, counts),
+      baseId,
       sourceKind,
       start,
       end,
@@ -186,8 +187,8 @@ function gooseSections(migrationSource) {
   const blocks = [];
   for (const { entry, kind } of annotations) {
     if (!["StatementBegin", "StatementEnd"].includes(kind)) continue;
-    if (entry.start <= ups[0].entry.end || entry.start >= downs[0].entry.start) {
-      throw new SyntaxError(`Goose ${kind} must be inside the Up section`);
+    if (entry.start <= ups[0].entry.end) {
+      throw new SyntaxError(`Goose ${kind} must be inside the Up or Down section`);
     }
     if (kind === "StatementBegin") {
       if (openBlock) throw new SyntaxError("nested Goose StatementBegin is forbidden");
@@ -195,8 +196,12 @@ function gooseSections(migrationSource) {
       continue;
     }
     if (!openBlock) throw new SyntaxError("Goose StatementEnd has no matching StatementBegin");
+    if ((openBlock.start < downs[0].entry.start) !== (entry.start < downs[0].entry.start)) {
+      throw new SyntaxError("Goose StatementBegin block cannot cross from Up into Down");
+    }
     blocks.push({
       index: blocks.length,
+      section: openBlock.start < downs[0].entry.start ? "up" : "down",
       depth: 1,
       begin_start: openBlock.start,
       begin_end: openBlock.end,
@@ -280,49 +285,77 @@ function parseQueries(querySource) {
   });
 }
 
+function parseMigration(migrationSource, migrationIndex, counts) {
+  const section = gooseSections(migrationSource);
+  const units = splitStatements(
+    migrationSource.slice(section.start, section.end),
+    section.start,
+    "migration",
+    counts,
+  ).map((unit) => {
+    const blocks = section.structure.statement_blocks.filter((block) =>
+      unit.start >= block.content_start && unit.end <= block.content_end);
+    const crossed = section.structure.statement_blocks.some((block) =>
+      (unit.start < block.content_start && unit.end > block.content_start)
+      || (unit.start < block.content_end && unit.end > block.content_end));
+    if (crossed || blocks.length > 1) {
+      throw new SyntaxError(`ambiguous Goose StatementBegin ownership for ${unit.id}`);
+    }
+    return {
+      ...unit,
+      migrationIndex,
+      text: migrationSource.slice(unit.start, unit.end),
+      goose_block: blocks[0]?.index ?? null,
+    };
+  });
+  const blocks = section.structure.statement_blocks.map((block) => ({
+    ...block,
+    unit_ids: block.section === "up"
+      ? units.filter((unit) => unit.goose_block === block.index).map((unit) => unit.id)
+      : [],
+  }));
+  if (blocks.some((block) => block.section === "up" && block.unit_ids.length === 0)) {
+    throw new SyntaxError("Goose StatementBegin block owns no executable unit");
+  }
+  return {
+    units,
+    structure: {
+      ...section.structure,
+      migration_index: migrationIndex,
+      statement_blocks: blocks,
+    },
+  };
+}
+
 export function parseSqlContractDocument(input) {
-  const { migrationSource, querySource } = input ?? {};
+  const { migrationSource, migrationSources, querySource } = input ?? {};
   try {
-    if (typeof migrationSource !== "string" || typeof querySource !== "string") {
-      throw new TypeError("migrationSource and querySource must be strings");
+    if (typeof querySource !== "string") {
+      throw new TypeError("querySource must be a string");
     }
-    const section = gooseSections(migrationSource);
+    const hasOrderedSources = migrationSources !== undefined;
+    if (hasOrderedSources && migrationSource !== undefined) {
+      throw new TypeError("use migrationSource or migrationSources, not both");
+    }
+    const orderedSources = hasOrderedSources ? migrationSources : [migrationSource];
+    if (!Array.isArray(orderedSources) || orderedSources.length === 0
+      || orderedSources.some((source) => typeof source !== "string")) {
+      throw new TypeError("migrationSource must be a string or migrationSources must be a non-empty string array");
+    }
     const counts = new Map();
-    const migrationUnits = splitStatements(
-      migrationSource.slice(section.start, section.end),
-      section.start,
-      "migration",
-      counts,
-    ).map((unit) => {
-      const blocks = section.structure.statement_blocks.filter((block) =>
-        unit.start >= block.content_start && unit.end <= block.content_end);
-      const crossed = section.structure.statement_blocks.some((block) =>
-        (unit.start < block.content_start && unit.end > block.content_start)
-        || (unit.start < block.content_end && unit.end > block.content_end));
-      if (crossed || blocks.length > 1) {
-        throw new SyntaxError(`ambiguous Goose StatementBegin ownership for ${unit.id}`);
-      }
-      return {
-        ...unit,
-        text: migrationSource.slice(unit.start, unit.end),
-        goose_block: blocks[0]?.index ?? null,
-      };
-    });
-    const blocks = section.structure.statement_blocks.map((block) => ({
-      ...block,
-      unit_ids: migrationUnits.filter((unit) => unit.goose_block === block.index).map((unit) => unit.id),
-    }));
-    if (blocks.some((block) => block.unit_ids.length === 0)) {
-      throw new SyntaxError("Goose StatementBegin block owns no executable unit");
-    }
+    const parsedMigrations = orderedSources.map((source, index) => parseMigration(source, index, counts));
     const queryUnits = parseQueries(querySource);
     return {
-      migrationSource,
+      ...(hasOrderedSources
+        ? { migrationSources: [...orderedSources] }
+        : { migrationSource }),
       querySource,
       ...(input?.mutationContext ? { mutationContext: input.mutationContext } : {}),
-      units: [...migrationUnits, ...queryUnits],
+      units: [...parsedMigrations.flatMap(({ units }) => units), ...queryUnits],
       structure: {
-        goose: { ...section.structure, statement_blocks: blocks },
+        goose: hasOrderedSources
+          ? { migrations: parsedMigrations.map(({ structure }) => structure) }
+          : parsedMigrations[0].structure,
         sqlc: {
           directives: queryUnits.map((unit) => ({
             unit_id: unit.id,
@@ -332,6 +365,100 @@ export function parseSqlContractDocument(input) {
             end: unit.directive.end,
           })),
         },
+      },
+    };
+  } catch (error) {
+    if (input?.mutationContext) {
+      error.mutationContext = input.mutationContext;
+      error.stableCode = input.mutationContext.stableCode;
+    }
+    throw error;
+  }
+}
+
+export function reparseSqlContractDocument(document, input) {
+  const { migrationSource, migrationSources, querySource } = input ?? {};
+  try {
+    if (!document || !Array.isArray(document.units) || !document.structure?.goose) {
+      throw new TypeError("parsed baseline SQL contract document is required");
+    }
+    if (typeof querySource !== "string") throw new TypeError("querySource must be a string");
+    const hasOrderedSources = migrationSources !== undefined;
+    if (hasOrderedSources && migrationSource !== undefined) {
+      throw new TypeError("use migrationSource or migrationSources, not both");
+    }
+    const orderedSources = hasOrderedSources ? migrationSources : [migrationSource];
+    const baselineSources = Array.isArray(document.migrationSources)
+      ? document.migrationSources
+      : [document.migrationSource];
+    if (!Array.isArray(orderedSources) || orderedSources.length === 0
+      || orderedSources.some((source) => typeof source !== "string")
+      || orderedSources.length !== baselineSources.length
+      || hasOrderedSources !== Array.isArray(document.migrationSources)) {
+      return parseSqlContractDocument(input);
+    }
+
+    const baselineGoose = Array.isArray(document.structure.goose.migrations)
+      ? document.structure.goose.migrations
+      : [document.structure.goose];
+    const counts = new Map();
+    const parsedMigrations = [];
+    for (const [index, source] of orderedSources.entries()) {
+      if (source === baselineSources[index]) {
+        const baselineUnits = document.units.filter((unit) =>
+          unit.sourceKind === "migration" && unit.migrationIndex === index);
+        const units = baselineUnits.map((unit) => {
+          if (typeof unit.baseId !== "string") {
+            throw new TypeError(`baseline migration unit ${unit.id} has no base identity`);
+          }
+          const id = uniquify(unit.baseId, counts);
+          return id === unit.id ? unit : { ...unit, id };
+        });
+        const idsUnchanged = units.every((unit, unitIndex) =>
+          unit.id === baselineUnits[unitIndex].id);
+        const structure = idsUnchanged
+          ? baselineGoose[index]
+          : {
+            ...baselineGoose[index],
+            statement_blocks: baselineGoose[index].statement_blocks.map((block) => ({
+              ...block,
+              unit_ids: block.section === "up"
+                ? units
+                  .filter((unit) => unit.goose_block === block.index)
+                  .map((unit) => unit.id)
+                : [],
+            })),
+          };
+        parsedMigrations.push({ units, structure });
+      } else {
+        parsedMigrations.push(parseMigration(source, index, counts));
+      }
+    }
+    const queryUnits = querySource === document.querySource
+      ? document.units.filter((unit) => unit.sourceKind === "query")
+      : parseQueries(querySource);
+    return {
+      ...(hasOrderedSources
+        ? { migrationSources: [...orderedSources] }
+        : { migrationSource }),
+      querySource,
+      ...(input?.mutationContext ? { mutationContext: input.mutationContext } : {}),
+      units: [...parsedMigrations.flatMap(({ units }) => units), ...queryUnits],
+      structure: {
+        goose: hasOrderedSources
+          ? { migrations: parsedMigrations.map(({ structure }) => structure) }
+          : parsedMigrations[0].structure,
+        sqlc: querySource === document.querySource
+          ? document.structure.sqlc
+          : {
+            directives: queryUnits.map((unit) => ({
+              unit_id: unit.id,
+              name: unit.name,
+              cardinality: unit.cardinality,
+              start: unit.directive.start,
+              end: unit.directive.end,
+            })),
+          },
       },
     };
   } catch (error) {

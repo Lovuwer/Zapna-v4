@@ -2,93 +2,218 @@
   "schema_version": 2,
   "contract_id": "v2-033-db-contract.v2",
   "sources": {
-    "migration": "services/core/migrations/202607110033_v2_033_import_parser.sql",
+    "migrations": [
+      "services/core/migrations/202607110033_v2_033_import_parser.sql",
+      "services/core/migrations/202607160033_v2_033_parse_worker.sql",
+      "services/core/migrations/202607280033_v2_033_import_kind.sql"
+    ],
     "query": "services/core/internal/db/queries/v2_033_import_parser.sql"
   },
   "structure": {
     "goose": {
-      "up_count": 1,
-      "down_count": 1,
-      "annotations": [
-        "Up",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "StatementBegin",
-        "StatementEnd",
-        "Down"
-      ],
-      "statement_blocks": [
+      "migrations": [
         {
-          "unit_ids": [
-            "migration.do.runtime_role_precondition"
+          "up_count": 1,
+          "down_count": 1,
+          "annotations": [
+            "Up",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "Down"
+          ],
+          "statement_blocks": [
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.do.runtime_role_precondition"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.seed_import_parser_guards_for_outlet"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.enforce_stock_import_parse_run_initial_state"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.protect_stock_import_parse_run_immutable_fields"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.lock_stock_import_staged_row_parent"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.transition_import_parse_run_v1"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.claim_import_parse_run_for_parsing_v1"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.finalize_import_parse_run_v1"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.list_import_parser_raw_values_v1"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.reject_stock_import_staged_row_mutation"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.cleanup_import_parser_staged_rows_v1"
+              ]
+            }
           ]
         },
         {
-          "unit_ids": [
-            "migration.function.seed_import_parser_guards_for_outlet"
+          "up_count": 1,
+          "down_count": 1,
+          "annotations": [
+            "Up",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "Down"
+          ],
+          "statement_blocks": [
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.resolve_import_parse_run_worker_scope_v1"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.finalize_import_parse_run_v1.2"
+              ]
+            }
           ]
         },
         {
-          "unit_ids": [
-            "migration.function.enforce_stock_import_parse_run_initial_state"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.protect_stock_import_parse_run_immutable_fields"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.lock_stock_import_staged_row_parent"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.public.transition_import_parse_run_v1"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.public.claim_import_parse_run_for_parsing_v1"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.public.finalize_import_parse_run_v1"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.public.list_import_parser_raw_values_v1"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.reject_stock_import_staged_row_mutation"
-          ]
-        },
-        {
-          "unit_ids": [
-            "migration.function.public.cleanup_import_parser_staged_rows_v1"
+          "up_count": 1,
+          "down_count": 1,
+          "annotations": [
+            "Up",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "StatementBegin",
+            "StatementEnd",
+            "Down",
+            "StatementBegin",
+            "StatementEnd"
+          ],
+          "statement_blocks": [
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.enforce_stock_import_parse_run_import_kind_lineage"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.do.runtime_role_precondition.2"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.do.runtime_role_precondition.3"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.protect_stock_import_parse_run_immutable_fields"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.resolve_import_parse_run_worker_scope_v2"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.transition_import_parse_run_v2"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.claim_import_parse_run_for_parsing_v2"
+              ]
+            },
+            {
+              "section": "up",
+              "unit_ids": [
+                "migration.function.public.finalize_import_parse_run_v2"
+              ]
+            },
+            {
+              "section": "down",
+              "unit_ids": []
+            }
           ]
         }
       ]
@@ -164,6 +289,41 @@
           "unit_id": "query.GetImportParserGuardSnapshot",
           "name": "GetImportParserGuardSnapshot",
           "cardinality": "many"
+        },
+        {
+          "unit_id": "query.CreateImportParseRunV2",
+          "name": "CreateImportParseRunV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.GetImportParseRunV2",
+          "name": "GetImportParseRunV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.ResolveImportParseRunWorkerScopeV2",
+          "name": "ResolveImportParseRunWorkerScopeV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.TransitionImportParseRunV2",
+          "name": "TransitionImportParseRunV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.ClaimImportParseRunForParsingV2",
+          "name": "ClaimImportParseRunForParsingV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.FinalizeImportParseRunCountsV2",
+          "name": "FinalizeImportParseRunCountsV2",
+          "cardinality": "one"
+        },
+        {
+          "unit_id": "query.GetImportParserHandoffCountsV2",
+          "name": "GetImportParserHandoffCountsV2",
+          "cardinality": "one"
         }
       ]
     }
@@ -174,539 +334,912 @@
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RUNTIME-ROLE",
       "token_count": 127,
-      "sha256": "489608bd3cd3fb689d121e9bad96e09e3d8a0a790e87dcaaeee26fa2ae41b62d"
+      "sha256": "489608bd3cd3fb689d121e9bad96e09e3d8a0a790e87dcaaeee26fa2ae41b62d",
+      "migration_index": 0
     },
     {
       "id": "migration.function.import_parser_jsonb_string_array",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 44,
-      "sha256": "bdacfefe3e94c545e22aaf0eca0919dbf3255a911493572c3dfd37d4bd9100c5"
+      "sha256": "bdacfefe3e94c545e22aaf0eca0919dbf3255a911493572c3dfd37d4bd9100c5",
+      "migration_index": 0
     },
     {
       "id": "migration.function.import_parser_jsonb_string_object",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 46,
-      "sha256": "58f44ceefa382cdec70b131ab0dfe3154bd78d2c634ab670d373c8ab7b1bd0e8"
+      "sha256": "58f44ceefa382cdec70b131ab0dfe3154bd78d2c634ab670d373c8ab7b1bd0e8",
+      "migration_index": 0
     },
     {
       "id": "migration.function.import_parser_errors_are_safe",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 106,
-      "sha256": "5a3372ec2c235749ae5e555e97c2e86e6a2e44f4a7d4bcc4ad2f6b9338ebce03"
+      "sha256": "5a3372ec2c235749ae5e555e97c2e86e6a2e44f4a7d4bcc4ad2f6b9338ebce03",
+      "migration_index": 0
     },
     {
       "id": "migration.table.stock_import_parse_run",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-TABLES",
       "token_count": 294,
-      "sha256": "7747bfd30afb9c3aeb9ee532e55517f65431cdf83dd93f22c9d45929e200a036"
+      "sha256": "7747bfd30afb9c3aeb9ee532e55517f65431cdf83dd93f22c9d45929e200a036",
+      "migration_index": 0
     },
     {
       "id": "migration.table.stock_import_staged_row",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 217,
-      "sha256": "1a4c04a23acfd61c0a7ca5a8f7fae1e7e1f9087f8b6199e7d88d5e1d93a15e6c"
+      "sha256": "1a4c04a23acfd61c0a7ca5a8f7fae1e7e1f9087f8b6199e7d88d5e1d93a15e6c",
+      "migration_index": 0
     },
     {
       "id": "migration.table.import_parser_guard_policy",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 143,
-      "sha256": "e7c64400cfc98f3660d82d10e4eda85656a15f2d1e164ff13b3cdf801cd09d69"
+      "sha256": "e7c64400cfc98f3660d82d10e4eda85656a15f2d1e164ff13b3cdf801cd09d69",
+      "migration_index": 0
     },
     {
       "id": "migration.insert.import_parser_guard_policy",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 73,
-      "sha256": "5e3814bcf249936811ee5fd0bc7bc322a8d131df2a59e14ffaa79ed30efbb00e"
+      "sha256": "5e3814bcf249936811ee5fd0bc7bc322a8d131df2a59e14ffaa79ed30efbb00e",
+      "migration_index": 0
     },
     {
       "id": "migration.function.seed_import_parser_guards_for_outlet",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 89,
-      "sha256": "4a03a4450d1f1d51e9bc7bdb381027dd32e600fecdf73e3ff9b8ec5928c4505d"
+      "sha256": "4a03a4450d1f1d51e9bc7bdb381027dd32e600fecdf73e3ff9b8ec5928c4505d",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_trigger.outlet_seed_import_parser_guards",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 8,
-      "sha256": "76d6aff99816edb2377e20ae72e0963c84847aa90895c36ca33b43d2bab0e521"
+      "sha256": "76d6aff99816edb2377e20ae72e0963c84847aa90895c36ca33b43d2bab0e521",
+      "migration_index": 0
     },
     {
       "id": "migration.trigger.outlet_seed_import_parser_guards",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 16,
-      "sha256": "077e3a0c28fbc440c4091d2033a10a1dfc50002d958d8b586972948d406b99d4"
+      "sha256": "077e3a0c28fbc440c4091d2033a10a1dfc50002d958d8b586972948d406b99d4",
+      "migration_index": 0
     },
     {
       "id": "migration.function.enforce_stock_import_parse_run_initial_state",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-INITIAL",
       "token_count": 75,
-      "sha256": "c58fe089b84038a204d7b84d41f003ad3b4e2164457e66c03790d0b993c4edc9"
+      "sha256": "c58fe089b84038a204d7b84d41f003ad3b4e2164457e66c03790d0b993c4edc9",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_trigger.stock_import_parse_run_initial_state",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-INITIAL",
       "token_count": 8,
-      "sha256": "4fbc23a2fa5eeb1a67d9c3b1dcbb5b17c78438efe773d40d22b3be519d33ad9f"
+      "sha256": "4fbc23a2fa5eeb1a67d9c3b1dcbb5b17c78438efe773d40d22b3be519d33ad9f",
+      "migration_index": 0
     },
     {
       "id": "migration.trigger.stock_import_parse_run_initial_state",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-INITIAL",
       "token_count": 16,
-      "sha256": "2f324c0b9e3d2b5ee0b964b7a35411a071d9d9476ffa01d3cb30f4b5efdb3e10"
+      "sha256": "2f324c0b9e3d2b5ee0b964b7a35411a071d9d9476ffa01d3cb30f4b5efdb3e10",
+      "migration_index": 0
     },
     {
       "id": "migration.function.protect_stock_import_parse_run_immutable_fields",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RUN-INVARIANTS",
       "token_count": 644,
-      "sha256": "bfbc0a5a3621c8810d9970d78f7289e4042520ab2f5880ca08c76ba53835b7c6"
+      "sha256": "bfbc0a5a3621c8810d9970d78f7289e4042520ab2f5880ca08c76ba53835b7c6",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_trigger.stock_import_parse_run_immutable_fields",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RUN-INVARIANTS",
       "token_count": 8,
-      "sha256": "39e4b2323afd82bd2c7171dfa5161dbca7bea30fa0fcc73845d4e5edc6bd29b7"
+      "sha256": "39e4b2323afd82bd2c7171dfa5161dbca7bea30fa0fcc73845d4e5edc6bd29b7",
+      "migration_index": 0
     },
     {
       "id": "migration.trigger.stock_import_parse_run_immutable_fields",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RUN-INVARIANTS",
       "token_count": 16,
-      "sha256": "8d2a6b44ee2e882cd63f14926865fde9f89e1b2741d9307ce633da12aa4d609d"
+      "sha256": "8d2a6b44ee2e882cd63f14926865fde9f89e1b2741d9307ce633da12aa4d609d",
+      "migration_index": 0
     },
     {
       "id": "migration.function.lock_stock_import_staged_row_parent",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-PARENT",
       "token_count": 97,
-      "sha256": "fbc4f45574b8d6b3c5fa2f9a4ed61cf8bb66aadc54ccfbcb24ae73c9c280159b"
+      "sha256": "fbc4f45574b8d6b3c5fa2f9a4ed61cf8bb66aadc54ccfbcb24ae73c9c280159b",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_trigger.stock_import_staged_row_parent_lock",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-PARENT",
       "token_count": 8,
-      "sha256": "e9f4070ca25276224aad420e7fb12550b30178f173f354113c1509f08fb2d323"
+      "sha256": "e9f4070ca25276224aad420e7fb12550b30178f173f354113c1509f08fb2d323",
+      "migration_index": 0
     },
     {
       "id": "migration.trigger.stock_import_staged_row_parent_lock",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-PARENT",
       "token_count": 16,
-      "sha256": "e9b72dafba19064fa43c3e5de2312cbdb4750f4aec0392a3cd18d3a54b8f935d"
+      "sha256": "e9b72dafba19064fa43c3e5de2312cbdb4750f4aec0392a3cd18d3a54b8f935d",
+      "migration_index": 0
     },
     {
       "id": "migration.function.public.transition_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STATE-TRANSITIONS",
       "token_count": 541,
-      "sha256": "f77a4e91e5c2914f0ce489a8669f63c7e0e95fb4285ec03064d9244a9d9e8fd5"
+      "sha256": "f77a4e91e5c2914f0ce489a8669f63c7e0e95fb4285ec03064d9244a9d9e8fd5",
+      "migration_index": 0
     },
     {
       "id": "migration.function.public.claim_import_parse_run_for_parsing_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
       "token_count": 377,
-      "sha256": "96f0d41de40d949cdc8d06535b35a1e85a9d73e3716218889a2c32e5f3fc2b75"
+      "sha256": "96f0d41de40d949cdc8d06535b35a1e85a9d73e3716218889a2c32e5f3fc2b75",
+      "migration_index": 0
     },
     {
       "id": "migration.function.public.finalize_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-FINALIZER",
       "token_count": 474,
-      "sha256": "5bdcdc06fe66012f949160254030d33df3837a50395a209c1f30178b44c466a1"
+      "sha256": "5bdcdc06fe66012f949160254030d33df3837a50395a209c1f30178b44c466a1",
+      "migration_index": 0
     },
     {
       "id": "migration.function.public.list_import_parser_raw_values_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RAW-PROJECTION",
       "token_count": 518,
-      "sha256": "15478a939109750013e50c9e36a70ba2cb263d8a74b1273ba7977dcb2fe1e3f9"
+      "sha256": "15478a939109750013e50c9e36a70ba2cb263d8a74b1273ba7977dcb2fe1e3f9",
+      "migration_index": 0
     },
     {
       "id": "migration.function.reject_stock_import_staged_row_mutation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 53,
-      "sha256": "70439f4d27fd73e4538505d370ad6d8d34fd7ddc60809f852b3d3399d0ac087b"
+      "sha256": "70439f4d27fd73e4538505d370ad6d8d34fd7ddc60809f852b3d3399d0ac087b",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_trigger.stock_import_staged_row_immutable",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 8,
-      "sha256": "93c819a1803f1d43e4c4e0187e834740404d2e85b14a9868629529fd3fc802ca"
+      "sha256": "93c819a1803f1d43e4c4e0187e834740404d2e85b14a9868629529fd3fc802ca",
+      "migration_index": 0
     },
     {
       "id": "migration.trigger.stock_import_staged_row_immutable",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 18,
-      "sha256": "5ac06a2ea9b09bdc3b11e76f873926e33646ad782b2c411d31f587af1f17e031"
+      "sha256": "5ac06a2ea9b09bdc3b11e76f873926e33646ad782b2c411d31f587af1f17e031",
+      "migration_index": 0
     },
     {
       "id": "migration.function.public.cleanup_import_parser_staged_rows_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 238,
-      "sha256": "7faf819fe21664563ac36d4a34780324c1811304649472d5c5687d4d535c02d7"
+      "sha256": "7faf819fe21664563ac36d4a34780324c1811304649472d5c5687d4d535c02d7",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.stock_import_staged_row",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 9,
-      "sha256": "39b5328bd723b4bafad23cfb517e13cd20b565e3db4a378cfafcfae3b3f553a8"
+      "sha256": "39b5328bd723b4bafad23cfb517e13cd20b565e3db4a378cfafcfae3b3f553a8",
+      "migration_index": 0
     },
     {
       "id": "migration.statement.030",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 7,
-      "sha256": "fb28a85f0ddc325139ba5678bea59c8ab1bfb9785095681da2192119f01a88b7"
+      "sha256": "fb28a85f0ddc325139ba5678bea59c8ab1bfb9785095681da2192119f01a88b7",
+      "migration_index": 0
     },
     {
       "id": "migration.index.stock_import_parse_run_scope_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
       "token_count": 25,
-      "sha256": "305e977b38c260a0706becee5d42949dde1ec9274d61eac8091e3bc11b6576f0"
+      "sha256": "305e977b38c260a0706becee5d42949dde1ec9274d61eac8091e3bc11b6576f0",
+      "migration_index": 0
     },
     {
       "id": "migration.index.stock_import_parse_run_upload_lineage_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
       "token_count": 28,
-      "sha256": "de348c76bcd9aaa18c7a623a9a25f2230f015a542dd7a5dd37a04fb59dbb1fdf"
+      "sha256": "de348c76bcd9aaa18c7a623a9a25f2230f015a542dd7a5dd37a04fb59dbb1fdf",
+      "migration_index": 0
     },
     {
       "id": "migration.index.stock_import_parse_run_worker_pickup_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
       "token_count": 32,
-      "sha256": "112bfedcc700165f4cc96975a195a3c75bee942a09e5125fcef9974cea229eb1"
+      "sha256": "112bfedcc700165f4cc96975a195a3c75bee942a09e5125fcef9974cea229eb1",
+      "migration_index": 0
     },
     {
       "id": "migration.index.stock_import_staged_row_page_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
       "token_count": 31,
-      "sha256": "b72cd43c6e6f4abd2fa28a5731101cc63e523cb5b3389d568c34b3de09331053"
+      "sha256": "b72cd43c6e6f4abd2fa28a5731101cc63e523cb5b3389d568c34b3de09331053",
+      "migration_index": 0
     },
     {
       "id": "migration.index.stock_import_staged_row_hash_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
       "token_count": 25,
-      "sha256": "738adccabc65edd5fac1076356b9c03f9564332653db79033fdb278be66bea75"
+      "sha256": "738adccabc65edd5fac1076356b9c03f9564332653db79033fdb278be66bea75",
+      "migration_index": 0
     },
     {
       "id": "migration.index.import_parser_guard_policy_lookup_idx",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 25,
-      "sha256": "7527ada78e084d559e3601fa981b466a597eb7e59ef97ead27bb4532a78f7d7c"
+      "sha256": "7527ada78e084d559e3601fa981b466a597eb7e59ef97ead27bb4532a78f7d7c",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.stock_import_parse_run.enable_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "0314f0084c4e7bb47f9d39808b486371ed46691802c30fe3cdd2f1f3754e643e"
+      "sha256": "0314f0084c4e7bb47f9d39808b486371ed46691802c30fe3cdd2f1f3754e643e",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.stock_import_parse_run.force_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "820c845aa575917e500842647df15b6d892fb3ff9eed97f56dcc69a92adb6254"
+      "sha256": "820c845aa575917e500842647df15b6d892fb3ff9eed97f56dcc69a92adb6254",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.stock_import_staged_row.enable_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "c2a6350d2ec1993c15e952f1fa355a6beff9acef8ad5cc583a92397b830cb441"
+      "sha256": "c2a6350d2ec1993c15e952f1fa355a6beff9acef8ad5cc583a92397b830cb441",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.stock_import_staged_row.force_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "7862360d99bccf7c64ca16eec24fd39e7bd16f4a11116119c5c39b72e668ddae"
+      "sha256": "7862360d99bccf7c64ca16eec24fd39e7bd16f4a11116119c5c39b72e668ddae",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.import_parser_guard_policy.enable_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 8,
-      "sha256": "b78257aafd9e805b76d6f8c8ffe0e7fce65437a92bc64ebdd8dc13fa81e48da2"
+      "sha256": "b78257aafd9e805b76d6f8c8ffe0e7fce65437a92bc64ebdd8dc13fa81e48da2",
+      "migration_index": 0
     },
     {
       "id": "migration.alter_table.import_parser_guard_policy.force_row_level_security",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 8,
-      "sha256": "c0e794b0533bf4f9a528ab4fd861690ea057a7cb343114cd3c7e9ddc71e49256"
+      "sha256": "c0e794b0533bf4f9a528ab4fd861690ea057a7cb343114cd3c7e9ddc71e49256",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_policy.stock_import_parse_run_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "15951b66114861db7543bfb2e32bd0ea20784fe64d6c80046e70da762871de93"
+      "sha256": "15951b66114861db7543bfb2e32bd0ea20784fe64d6c80046e70da762871de93",
+      "migration_index": 0
     },
     {
       "id": "migration.policy.stock_import_parse_run_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 45,
-      "sha256": "cc1f8b53b17eac9dbdd551a76161bd7c7ab8e0d3cda354f96ffdf2b551ecc0a9"
+      "sha256": "cc1f8b53b17eac9dbdd551a76161bd7c7ab8e0d3cda354f96ffdf2b551ecc0a9",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_policy.stock_import_staged_row_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 8,
-      "sha256": "5bbb654aa28b9bb5219dcee221c49551a235746532a04e06eb8b19acdd6788d5"
+      "sha256": "5bbb654aa28b9bb5219dcee221c49551a235746532a04e06eb8b19acdd6788d5",
+      "migration_index": 0
     },
     {
       "id": "migration.policy.stock_import_staged_row_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
       "token_count": 45,
-      "sha256": "c634757b390c10548887b535da63f4792210495a9f10eca0d3cd0b77c42e886e"
+      "sha256": "c634757b390c10548887b535da63f4792210495a9f10eca0d3cd0b77c42e886e",
+      "migration_index": 0
     },
     {
       "id": "migration.drop_policy.import_parser_guard_policy_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 8,
-      "sha256": "e83f549e01f810ecfbbf2d39804afe1c48b0601049d5521b488f8fef8a5c7860"
+      "sha256": "e83f549e01f810ecfbbf2d39804afe1c48b0601049d5521b488f8fef8a5c7860",
+      "migration_index": 0
     },
     {
       "id": "migration.policy.import_parser_guard_policy_tenant_isolation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 45,
-      "sha256": "add53cff8e587304a116c3133894ff215a6372298d38ea402b73fc5c1dde398b"
+      "sha256": "add53cff8e587304a116c3133894ff215a6372298d38ea402b73fc5c1dde398b",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.stock_import_parse_run",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
       "token_count": 15,
-      "sha256": "74cf0729097dcd6cfd18317e0b195706b33c5b6181b4e5333f3fd808612ebf1a"
+      "sha256": "74cf0729097dcd6cfd18317e0b195706b33c5b6181b4e5333f3fd808612ebf1a",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.stock_import_staged_row",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
       "token_count": 15,
-      "sha256": "4a3d84a0fbbc23e1fc852c88fe1cb5157381223f9f68ec98a8e851314888f337"
+      "sha256": "4a3d84a0fbbc23e1fc852c88fe1cb5157381223f9f68ec98a8e851314888f337",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.import_parser_guard_policy",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 15,
-      "sha256": "a16beada6412fe6fe7046a356766f695c7e14f3cb49739fbbde27a55d4d690fe"
+      "sha256": "a16beada6412fe6fe7046a356766f695c7e14f3cb49739fbbde27a55d4d690fe",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.stock_import_parse_run",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
       "token_count": 11,
-      "sha256": "0b2ce4f568a6917af1b65656781b0171b0dbc0b84af2a7d777b2511b77e10a51"
+      "sha256": "0b2ce4f568a6917af1b65656781b0171b0dbc0b84af2a7d777b2511b77e10a51",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.stock_import_staged_row",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
       "token_count": 36,
-      "sha256": "919a1585be090c254d719dbcfcd8c210e0a10b0e6bc75df0a25985325980d4b1"
+      "sha256": "919a1585be090c254d719dbcfcd8c210e0a10b0e6bc75df0a25985325980d4b1",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.stock_import_staged_row.2",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RAW-PROJECTION",
       "token_count": 36,
-      "sha256": "8b70b098d7ea5a390e529e62829cf36f7816336dd0315cb2788c4ab04f4c57e9"
+      "sha256": "8b70b098d7ea5a390e529e62829cf36f7816336dd0315cb2788c4ab04f4c57e9",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.import_parser_guard_policy",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 13,
-      "sha256": "db2e96c7ddad4883dfe3fb0b90a45c3186d85b9ee2af313b509dc030d06be045"
+      "sha256": "db2e96c7ddad4883dfe3fb0b90a45c3186d85b9ee2af313b509dc030d06be045",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.stock_import_parse_run.2",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
       "token_count": 11,
-      "sha256": "d61e841e472e41405c5402d219a70a77e268b5d87ce513a2887771c55425bf30"
+      "sha256": "d61e841e472e41405c5402d219a70a77e268b5d87ce513a2887771c55425bf30",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.import_parser_jsonb_string_array",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 19,
-      "sha256": "7d7c54e36933be561f74f215876023a10f1897bf6724edcabb179a2ca5946536"
+      "sha256": "7d7c54e36933be561f74f215876023a10f1897bf6724edcabb179a2ca5946536",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.import_parser_jsonb_string_object",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 19,
-      "sha256": "91533b2b29815d4ff4d86be77e2bdbac064e0837d7f7065aa0938e76bb0e1497"
+      "sha256": "91533b2b29815d4ff4d86be77e2bdbac064e0837d7f7065aa0938e76bb0e1497",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.import_parser_errors_are_safe",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 19,
-      "sha256": "36bfa6fc6cdaf90122c370c429b004679ea4a1f420e2754b32e2eb9b6f6fc872"
+      "sha256": "36bfa6fc6cdaf90122c370c429b004679ea4a1f420e2754b32e2eb9b6f6fc872",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.seed_import_parser_guards_for_outlet",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-GUARD-POLICY",
       "token_count": 18,
-      "sha256": "709d978b4d2d829151a1036f9ea701bdce347eb5da2a54532a5a01563ea54860"
+      "sha256": "709d978b4d2d829151a1036f9ea701bdce347eb5da2a54532a5a01563ea54860",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.enforce_stock_import_parse_run_initial_state",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-INITIAL",
       "token_count": 18,
-      "sha256": "cc56bd52e89786ede90e1a8fd4c64f7128a11de504b0532ba4a64b0442eb51e7"
+      "sha256": "cc56bd52e89786ede90e1a8fd4c64f7128a11de504b0532ba4a64b0442eb51e7",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.protect_stock_import_parse_run_immutable_fields",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RUN-INVARIANTS",
       "token_count": 18,
-      "sha256": "014fcb75f838fa558d9c8a576613576718f553247b6a494e0b02c933398f481f"
+      "sha256": "014fcb75f838fa558d9c8a576613576718f553247b6a494e0b02c933398f481f",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.lock_stock_import_staged_row_parent",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-INSERT-PARENT",
       "token_count": 18,
-      "sha256": "a304615650736d6aa19110feacf8d8e578b59e3bee831329e65e0c29c7f0b25b"
+      "sha256": "a304615650736d6aa19110feacf8d8e578b59e3bee831329e65e0c29c7f0b25b",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.reject_stock_import_staged_row_mutation",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 18,
-      "sha256": "0ea11621e99921dc6b0708442a09216165fe5d0d5e3df322ebbf348d68665fb3"
+      "sha256": "0ea11621e99921dc6b0708442a09216165fe5d0d5e3df322ebbf348d68665fb3",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.transition_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STATE-TRANSITIONS",
       "token_count": 31,
-      "sha256": "a7f23846644c3b6c7e8bc3c9dcce895edf96b029f3ef7e0ad1a4ca2bf7ee78d4"
+      "sha256": "a7f23846644c3b6c7e8bc3c9dcce895edf96b029f3ef7e0ad1a4ca2bf7ee78d4",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.claim_import_parse_run_for_parsing_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
       "token_count": 23,
-      "sha256": "fb5ff309abea61ed418d9131495202f15dae6ff421e9b3595aca737b8cc4e379"
+      "sha256": "fb5ff309abea61ed418d9131495202f15dae6ff421e9b3595aca737b8cc4e379",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.finalize_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-FINALIZER",
       "token_count": 29,
-      "sha256": "b3e67fe792a293e23bffc7db1a57ff844a15569560d8920ec6fc18aded28fa31"
+      "sha256": "b3e67fe792a293e23bffc7db1a57ff844a15569560d8920ec6fc18aded28fa31",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.list_import_parser_raw_values_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RAW-PROJECTION",
       "token_count": 37,
-      "sha256": "3453e0939e5db3925e943a69d8418336d860a7d2c3a38f304779cb814fc693a6"
+      "sha256": "3453e0939e5db3925e943a69d8418336d860a7d2c3a38f304779cb814fc693a6",
+      "migration_index": 0
     },
     {
       "id": "migration.revoke.public.cleanup_import_parser_staged_rows_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 27,
-      "sha256": "da41782e10e2b8017fb4d41cd2724940184107cf29d49befa3c5826341cd82e4"
+      "sha256": "da41782e10e2b8017fb4d41cd2724940184107cf29d49befa3c5826341cd82e4",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.import_parser_jsonb_string_array",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 13,
-      "sha256": "678482aba3c7c1c7a811e7096b05f1a4ae0509becba0fbea77fd1ea7d2c62ed9"
+      "sha256": "678482aba3c7c1c7a811e7096b05f1a4ae0509becba0fbea77fd1ea7d2c62ed9",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.import_parser_jsonb_string_object",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 13,
-      "sha256": "3493847fcd5a190cc921ca42622f63981fd44d46527c1a63ba35aa4c7584964d"
+      "sha256": "3493847fcd5a190cc921ca42622f63981fd44d46527c1a63ba35aa4c7584964d",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.import_parser_errors_are_safe",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-ROW-INVARIANTS",
       "token_count": 13,
-      "sha256": "743a0274f28ae8e314e93fc575039e5a6b74cf2af5e461c4c3840eeb321396d3"
+      "sha256": "743a0274f28ae8e314e93fc575039e5a6b74cf2af5e461c4c3840eeb321396d3",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.transition_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STATE-TRANSITIONS",
       "token_count": 25,
-      "sha256": "401f2878035b3e34fd3ded04222d47f938d725dc1181f71479621326d7d0811c"
+      "sha256": "401f2878035b3e34fd3ded04222d47f938d725dc1181f71479621326d7d0811c",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.claim_import_parse_run_for_parsing_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
       "token_count": 17,
-      "sha256": "44678e0a547fe787dab51571020bb3381882c3f8cc80390f57a8d9b03ba0b95f"
+      "sha256": "44678e0a547fe787dab51571020bb3381882c3f8cc80390f57a8d9b03ba0b95f",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.finalize_import_parse_run_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-FINALIZER",
       "token_count": 23,
-      "sha256": "102440fe91a314da8ab4968244cd28325c5d6f4c3c3235e47ddfb576cd841668"
+      "sha256": "102440fe91a314da8ab4968244cd28325c5d6f4c3c3235e47ddfb576cd841668",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.list_import_parser_raw_values_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-RAW-PROJECTION",
       "token_count": 31,
-      "sha256": "7a32e8998d641a97b0a1abec3a5e7db3d83ec525ebf6d1efbc26ea1294d64a23"
+      "sha256": "7a32e8998d641a97b0a1abec3a5e7db3d83ec525ebf6d1efbc26ea1294d64a23",
+      "migration_index": 0
     },
     {
       "id": "migration.grant.public.cleanup_import_parser_staged_rows_v1",
       "source": "migration",
       "stable_code": "DRIFT-DB-V2-033-STAGED-ROW-IMMUTABLE",
       "token_count": 21,
-      "sha256": "47b0c11495a22d003cfd487e9a034c77ba1aba56eabd33d4a4ce8c763ce27211"
+      "sha256": "47b0c11495a22d003cfd487e9a034c77ba1aba56eabd33d4a4ce8c763ce27211",
+      "migration_index": 0
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_drop_constraint_stock_import_parse_run_parser_version_check",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MIGRATION-INVENTORY",
+      "token_count": 9,
+      "sha256": "18730edca7bfd5d0180f46755342ca17aa0b625100c170cfd5e847ed22064548",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_add_constraint_stock_import_parse_run_parser_version_check_check_(_parser_version_~_'^[a-za-z0-9][a-za-z0-9._-]{0,127}$'_)",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-RUN-INVARIANTS",
+      "token_count": 15,
+      "sha256": "a5933306408f5c3330b996da0d9f42b1ea2e8d07244879c1dd57845678654c1d",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.index.stock_import_parse_run_worker_id_uidx",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-PARSER-INDEXES",
+      "token_count": 15,
+      "sha256": "579900ed92997278aac620b2e39cc3bbb45e3f64d648c402b763de1c24a9e0e3",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.drop_policy.stock_import_parse_run_platform_worker_resolve_select",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
+      "token_count": 10,
+      "sha256": "cf28ee8c4d9c92c30e435c2dc9cd3e26c31c7e3ce67582720b8c842ef8e2216f",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.policy.stock_import_parse_run_platform_worker_resolve_select",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-PARSER-RLS",
+      "token_count": 59,
+      "sha256": "d352bb5f1f92e3277f646c3fd52092e40e4dae205c0e9b2244cdc9dff1005082",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.function.public.resolve_import_parse_run_worker_scope_v1",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MUTATION-FUNCTIONS",
+      "token_count": 226,
+      "sha256": "8452a118507f1bd6926b7bbcf3e39196226865f409b70d984be0b4f8ce81b661",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.revoke.public.resolve_import_parse_run_worker_scope_v1",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
+      "token_count": 19,
+      "sha256": "d755a87b9c83ec177e2fd736778fb6dc311530a1481eb1130ffe80c5705b0181",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.grant.public.resolve_import_parse_run_worker_scope_v1",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
+      "token_count": 13,
+      "sha256": "8f541ca150ffa999232489da57a369326bd7776576028c8d035f320f3c78e5bf",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.function.public.finalize_import_parse_run_v1.2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-FINALIZER",
+      "token_count": 763,
+      "sha256": "c6f48621d42212a0d28a9587c57a6f072ea179a47ee3f50dfcf2b352dcdbf911",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.revoke.public.finalize_import_parse_run_v1.2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
+      "token_count": 29,
+      "sha256": "b3e67fe792a293e23bffc7db1a57ff844a15569560d8920ec6fc18aded28fa31",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.grant.public.finalize_import_parse_run_v1.2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-MUTATION-ACL",
+      "token_count": 23,
+      "sha256": "102440fe91a314da8ab4968244cd28325c5d6f4c3c3235e47ddfb576cd841668",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.grant.public.idempotency_record",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-RUNTIME-ROLE",
+      "token_count": 15,
+      "sha256": "8b54a0a8cd9c30d78bc8cd6e0f38725caad461c8a67518e4372ff186daa2c4ae",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.grant.public.api_audit_log",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-RUNTIME-ROLE",
+      "token_count": 9,
+      "sha256": "38fe5b544d6d8d6e7568d0a404e0285b8ce65e752ed68ec16cce2f470258faf6",
+      "migration_index": 1
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_add_column_import_kind_text",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND",
+      "token_count": 10,
+      "sha256": "84794eefb921b61612ed015af7f386abaaa4d689daf9a1280b87e8b9c8d38f1d",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.enforce_stock_import_parse_run_import_kind_lineage",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 229,
+      "sha256": "1674f5b3edac69830d1b3c1b0388827d0ac6f0472ebd13a9d66c0fc48244a111",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.revoke.public.enforce_stock_import_parse_run_import_kind_lineage",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 18,
+      "sha256": "237e7ac0d1bfa98d871a746e968f0461a5983bca3a31da25e71a5dbd5bdd4707",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.trigger.stock_import_parse_run_import_kind_lineage",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 20,
+      "sha256": "7f884277a7a2bee8c4f50f7d610d84ced9a32cc5ea2121edb1e64cd6938ade8f",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.do.runtime_role_precondition.2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 132,
+      "sha256": "c4fadefb0805afe7bef27714413c48b32f34cebd076a62860e8b8798ee5bfc73",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_disable_trigger_stock_import_parse_run_immutable_fields",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 9,
+      "sha256": "d94b800ef4f8b3cf1a304fc0dee5618e2d83a57f1df149a622a29883f42bd185",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.statement.007",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 76,
+      "sha256": "b43c6d0da7bf33e0c615d4ae0fb2d61e9db7611be3fa7bbf4e92043ed70250ee",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_enable_trigger_stock_import_parse_run_immutable_fields",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 9,
+      "sha256": "1461bde93ca2f9e0fcb280db0fffa684f6d2eeba7c021b6dbfec3b1302ad57a9",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.do.runtime_role_precondition.3",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+      "token_count": 34,
+      "sha256": "3e373dd241928cd02db8ae8889c229bd118cd96895d9d24e7ac7e54c42a64fe4",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_alter_column_import_kind_set_not_null",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND",
+      "token_count": 12,
+      "sha256": "730a74e2e428abfdf2c8c4d40ec6fe3b3e2bed84498f503edb2e2fb01858b9e3",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.alter_table.public.stock_import_parse_run.alter_table_public_._stock_import_parse_run_add_constraint_stock_import_parse_run_import_kind_check_check_(_import_kind_in_(_'stock_sheet'_,_'fresh_produce_sheet'_)_)",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND",
+      "token_count": 19,
+      "sha256": "dec701f0a41c201f2e0944f3ffda4aeede755be3f996e49fc0efdf0951b91122",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.protect_stock_import_parse_run_immutable_fields",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND",
+      "token_count": 656,
+      "sha256": "e5243726bf504f99fe33a6b440d20e3e209c726d12f729692f5df64df2b0aa1c",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.resolve_import_parse_run_worker_scope_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 231,
+      "sha256": "871e37f3a778d6a65734ae8f30ba465b0537920b848f8838a868970ed0fd09fb",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.transition_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 546,
+      "sha256": "a01ded2783f4bd5d0e07a619e61a66481240c4e61a8a4f824e4800b4bf3fe5e5",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.claim_import_parse_run_for_parsing_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 382,
+      "sha256": "d397456e36528d30963e3bb3126ff81645aba80e060771f3920401cde9e6812f",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.function.public.finalize_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 768,
+      "sha256": "06d3c73390749ef68b7b089aa2a7695da522e143533db8bc73d3a4e579bd0dee",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.revoke.public.resolve_import_parse_run_worker_scope_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 19,
+      "sha256": "415b4b3140b9f2b8be16075c7c0a2053ae4b1229251a9073c79c3fc9461947ab",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.revoke.public.transition_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 31,
+      "sha256": "40ee89af75b567233ef8294a6f189fd4461634a1c497bc32394bfc83a6afb94a",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.revoke.public.claim_import_parse_run_for_parsing_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 23,
+      "sha256": "c92ca6e00c113a21a780c52873f20ebda1ae2e1b4d286efe679954df6e478bc3",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.revoke.public.finalize_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 29,
+      "sha256": "d771b3747989f0f32fe5f38b7c2bfd5cd1117e093ade1d35306f01e0c08e131b",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.grant.public.resolve_import_parse_run_worker_scope_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 13,
+      "sha256": "28b68941cfcb0debb830f68233a303b4b7d3c78c9b0e8a6a2d4a4d6721e2951e",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.grant.public.transition_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 25,
+      "sha256": "0683194c3a7bccee4f5c5db4e7cceaa0502aab680191b3af6a2809f3b6aade51",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.grant.public.claim_import_parse_run_for_parsing_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 17,
+      "sha256": "e14a6dfde2c1c4adbbfed23ab2ec2bfd9015a087e060cad3459f180a534dc53b",
+      "migration_index": 2
+    },
+    {
+      "id": "migration.grant.public.finalize_import_parse_run_v2",
+      "source": "migration",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-FUNCTIONS",
+      "token_count": 23,
+      "sha256": "deb3a83fa28938698b447bf9dbb25b392342896310cc724d49237836f1ecaec7",
+      "migration_index": 2
     },
     {
       "id": "query.CreateImportParseRun",
@@ -833,6 +1366,69 @@
       "sha256": "adf4d14941a17ed0844ad1eef785ccb7095791cdca8bee1ea67cd0f28d48d2ca",
       "sqlc_name": "GetImportParserGuardSnapshot",
       "cardinality": "many"
+    },
+    {
+      "id": "query.CreateImportParseRunV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 89,
+      "sha256": "3bd50cc3d277324f8a49d30feaa4e87c040586cac6b030c13913240e5790f236",
+      "sqlc_name": "CreateImportParseRunV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.GetImportParseRunV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 107,
+      "sha256": "588692d3bd119edaf4b808bddfc3f3419a2485e09521240a366ad739fa37ddc5",
+      "sqlc_name": "GetImportParseRunV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.ResolveImportParseRunWorkerScopeV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 123,
+      "sha256": "47223348619b3ef09572272d2cd13ed26dd704beba1385f0fba23e55169d7fa9",
+      "sqlc_name": "ResolveImportParseRunWorkerScopeV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.TransitionImportParseRunV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 227,
+      "sha256": "30b59590be3977a250f400a4d617d1e0b2143805eb49c98a170d89696750a38b",
+      "sqlc_name": "TransitionImportParseRunV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.ClaimImportParseRunForParsingV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 211,
+      "sha256": "ba879f0f8aef10e2a534d1a7dd09ff61863272127c7f3cc10d03f51c9813964b",
+      "sqlc_name": "ClaimImportParseRunForParsingV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.FinalizeImportParseRunCountsV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 223,
+      "sha256": "e374e8c2660b67562268777a858c57ea4d865a61143ea8b7dfd3260bbf384154",
+      "sqlc_name": "FinalizeImportParseRunCountsV2",
+      "cardinality": "one"
+    },
+    {
+      "id": "query.GetImportParserHandoffCountsV2",
+      "source": "query",
+      "stable_code": "DRIFT-DB-V2-033-IMPORT-KIND-V2-QUERIES",
+      "token_count": 132,
+      "sha256": "89aab0fdacafc98f9865c65d67c3e36c555885a1034dcb10428d3f7f4c6f3fd9",
+      "sqlc_name": "GetImportParserHandoffCountsV2",
+      "cardinality": "one"
     }
   ]
 }

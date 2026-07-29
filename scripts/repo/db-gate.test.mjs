@@ -39,6 +39,26 @@ const v2029QueryFacadeSource = await readFile(
   "utf8",
 );
 
+test("V2-033 database gate spec profile excludes unrelated product checks", () => {
+  const checks = [
+    { code: "DRIFT-DB-V2-029-MIGRATION-FINAL-STATE", status: "fail" },
+    { code: "DRIFT-DB-V2-033-IMPORT-KIND", status: "pass" },
+    { code: "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE", status: "pass" },
+  ];
+
+  assert.deepEqual(
+    dbGate.selectDatabaseMigrationChecks(checks, "v2-033").map((check) => check.code),
+    [
+      "DRIFT-DB-V2-033-IMPORT-KIND",
+      "DRIFT-DB-V2-033-IMPORT-KIND-LINEAGE",
+    ],
+  );
+  assert.throws(
+    () => dbGate.selectDatabaseMigrationChecks(checks, "V2-999"),
+    /no checks/i,
+  );
+});
+
 test("V2-033 database gate accepts the parser staging boundary", async () => {
   const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
   const v2033Checks = checks.filter((check) => check.code.startsWith("DRIFT-DB-V2-033-"));
@@ -57,7 +77,7 @@ test("V2-033 database gate propagates a shared manifest mutation code", async ()
   assert.ok(mutation, "shared mutation must exist");
 
   const changed = mutateContractUnit(document, mutation.unitId, mutation.mutation);
-  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
+  const { checks } = await collectV2033Sources(changed.migrationSources, changed.querySource);
 
   assert.equal(
     checks.find((check) => check.code === mutation.expectedCode)?.status,
@@ -76,12 +96,36 @@ test("V2-033 database gate fails closed for malformed shared-module input", asyn
     tokenIndex: semicolon,
     expectedCode: manifest.units.find((entry) => entry.id === unit.id).stable_code,
   });
-  const { checks } = await collectV2033Sources(changed.migrationSource, changed.querySource);
+  const { checks } = await collectV2033Sources(changed.migrationSources, changed.querySource);
 
   assert.equal(
     checks.find((check) => check.code === "DRIFT-DB-V2-033-FINALIZER")?.status,
     "fail",
   );
+});
+
+test("V2-033 database gate binds ordered migration inventory and import kind", async () => {
+  const { document, manifest } = await readV2033Contract();
+  const mutations = generateExecutableTokenMutations(document, manifest);
+  for (const mutation of [
+    mutations.find(
+      (entry) => entry.mutation.kind === "migration-source-reorder",
+    ),
+    mutations.find(
+      (entry) =>
+        entry.unitId === "migration.function.public.enforce_stock_import_parse_run_import_kind_lineage"
+        && entry.mutation.kind === "replace",
+    ),
+  ]) {
+    assert.ok(mutation, "ordered import-kind mutation must exist");
+    const changed = mutateContractUnit(document, mutation.unitId, mutation.mutation);
+    const { checks } = await collectV2033Sources(changed.migrationSources, changed.querySource);
+    assert.equal(
+      checks.find((check) => check.code === mutation.expectedCode)?.status,
+      "fail",
+      `${mutation.unitId} ${mutation.mutation.kind}`,
+    );
+  }
 });
 
 test("V2-033 database gate owns raw authority and cleanup marker drift", async () => {
@@ -5585,29 +5629,41 @@ async function writeV2024Migration(root, sql) {
 }
 
 async function readV2033Contract() {
-  const [migrationSource, querySource, manifestSource] = await Promise.all([
+  const [baseMigration, workerMigration, kindMigration, querySource, manifestSource] = await Promise.all([
     readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
+    readFile("services/core/migrations/202607160033_v2_033_parse_worker.sql", "utf8"),
+    readFile("services/core/migrations/202607280033_v2_033_import_kind.sql", "utf8"),
     readFile("services/core/internal/db/queries/v2_033_import_parser.sql", "utf8"),
     readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
   ]);
+  const migrationSources = [baseMigration, workerMigration, kindMigration];
   return {
-    migrationSource,
+    migrationSource: baseMigration,
+    migrationSources,
     querySource,
     manifest: JSON.parse(manifestSource),
-    document: parseSqlContractDocument({ migrationSource, querySource }),
+    document: parseSqlContractDocument({ migrationSources, querySource }),
   };
 }
 
-async function collectV2033Sources(migrationSource, querySource) {
+async function collectV2033Sources(migrationSourcesOrBase, querySource) {
   const root = await fixtureRoot("zapna-db-gate-v2033");
+  const current = await readV2033Contract();
+  const migrationSources = Array.isArray(migrationSourcesOrBase)
+    ? migrationSourcesOrBase
+    : [migrationSourcesOrBase, ...current.migrationSources.slice(1)];
   const manifestSource = await readFile(
     "scripts/repo/contracts/v2-033-db-contract.v2.json",
     "utf8",
   );
-  await writeFile(
-    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
-    migrationSource,
-  );
+  await Promise.all([
+    "202607110033_v2_033_import_parser.sql",
+    "202607160033_v2_033_parse_worker.sql",
+    "202607280033_v2_033_import_kind.sql",
+  ].map((name, index) => writeFile(
+    join(root, `services/core/migrations/${name}`),
+    migrationSources[index],
+  )));
   await writeSourceFile(
     root,
     "services/core/internal/db/queries/v2_033_import_parser.sql",
@@ -5625,9 +5681,17 @@ async function collectV2033Sources(migrationSource, querySource) {
 }
 
 async function writeV2033Contract(root) {
-  const [migration, queries, manifest] = await Promise.all([
+  const [baseMigration, workerMigration, kindMigration, queries, manifest] = await Promise.all([
     readFile(
       "services/core/migrations/202607110033_v2_033_import_parser.sql",
+      "utf8",
+    ),
+    readFile(
+      "services/core/migrations/202607160033_v2_033_parse_worker.sql",
+      "utf8",
+    ),
+    readFile(
+      "services/core/migrations/202607280033_v2_033_import_kind.sql",
       "utf8",
     ),
     readFile(
@@ -5636,10 +5700,14 @@ async function writeV2033Contract(root) {
     ),
     readFile("scripts/repo/contracts/v2-033-db-contract.v2.json", "utf8"),
   ]);
-  await writeFile(
-    join(root, "services/core/migrations/202607110033_v2_033_import_parser.sql"),
-    migration,
-  );
+  await Promise.all([
+    ["202607110033_v2_033_import_parser.sql", baseMigration],
+    ["202607160033_v2_033_parse_worker.sql", workerMigration],
+    ["202607280033_v2_033_import_kind.sql", kindMigration],
+  ].map(([name, source]) => writeFile(
+    join(root, `services/core/migrations/${name}`),
+    source,
+  )));
   await writeSourceFile(
     root,
     "services/core/internal/db/queries/v2_033_import_parser.sql",

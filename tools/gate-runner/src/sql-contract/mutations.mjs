@@ -33,11 +33,16 @@ function replaceRange(source, start, end, replacement) {
 }
 
 function sourceFor(document, unit) {
-  return unit.sourceKind === "migration" ? document.migrationSource : document.querySource;
+  if (unit.sourceKind === "query") return document.querySource;
+  return Array.isArray(document.migrationSources)
+    ? document.migrationSources[unit.migrationIndex]
+    : document.migrationSource;
 }
 
 function adjacentUnit(document, unit) {
-  const peers = document.units.filter((candidate) => candidate.sourceKind === unit.sourceKind);
+  const peers = document.units.filter((candidate) =>
+    candidate.sourceKind === unit.sourceKind
+    && (unit.sourceKind !== "migration" || candidate.migrationIndex === unit.migrationIndex));
   const index = peers.findIndex((candidate) => candidate.id === unit.id);
   return peers[index + 1] ?? peers[index - 1];
 }
@@ -52,8 +57,14 @@ function adjacentTokenIndex(tokens, tokenIndex) {
 }
 
 function changedSources(document, unit, changedSource, mutation) {
+  const migrationSources = Array.isArray(document.migrationSources)
+    ? document.migrationSources.map((source, index) =>
+      unit.sourceKind === "migration" && index === unit.migrationIndex ? changedSource : source)
+    : null;
   const result = {
-    migrationSource: unit.sourceKind === "migration" ? changedSource : document.migrationSource,
+    ...(migrationSources
+      ? { migrationSources }
+      : { migrationSource: unit.sourceKind === "migration" ? changedSource : document.migrationSource }),
     querySource: unit.sourceKind === "query" ? changedSource : document.querySource,
     mutationContext: Object.freeze({
       unitId: unit.id,
@@ -62,12 +73,41 @@ function changedSources(document, unit, changedSource, mutation) {
       ...(Number.isInteger(mutation.tokenIndex) ? { tokenIndex: mutation.tokenIndex } : {}),
       ...(Number.isInteger(mutation.boundaryIndex) ? { boundaryIndex: mutation.boundaryIndex } : {}),
       ...(typeof mutation.boundarySide === "string" ? { boundarySide: mutation.boundarySide } : {}),
+      ...(Number.isInteger(mutation.sourceIndex) ? { sourceIndex: mutation.sourceIndex } : {}),
     }),
   };
-  if (result.migrationSource === document.migrationSource && result.querySource === document.querySource) {
+  const migrationsChanged = migrationSources
+    ? migrationSources.some((source, index) => source !== document.migrationSources[index])
+    : result.migrationSource !== document.migrationSource;
+  if (!migrationsChanged && result.querySource === document.querySource) {
     throw new Error("SQL contract mutation did not change source");
   }
   return result;
+}
+
+function reorderedMigrationSources(document, unit, mutation) {
+  if (!Array.isArray(document.migrationSources) || document.migrationSources.length < 2) {
+    return notApplicable(mutation.kind, unit.id);
+  }
+  const sourceIndex = mutation.sourceIndex;
+  if (!Number.isInteger(sourceIndex) || sourceIndex < 1 || sourceIndex >= document.migrationSources.length) {
+    throw new RangeError(`invalid migration source index ${sourceIndex}`);
+  }
+  const migrationSources = [...document.migrationSources];
+  [migrationSources[sourceIndex - 1], migrationSources[sourceIndex]] = [
+    migrationSources[sourceIndex],
+    migrationSources[sourceIndex - 1],
+  ];
+  return {
+    migrationSources,
+    querySource: document.querySource,
+    mutationContext: Object.freeze({
+      unitId: unit.id,
+      stableCode: mutation.expectedCode,
+      kind: mutation.kind,
+      sourceIndex,
+    }),
+  };
 }
 
 function notApplicable(kind, unitId) {
@@ -153,8 +193,11 @@ function boundarySpan(block, side) {
 
 function mutateGooseBoundary(document, unit, mutation) {
   if (unit.sourceKind !== "migration") throw new TypeError(`${mutation.kind} requires a migration unit`);
-  const source = document.migrationSource;
-  const blocks = document.structure.goose.statement_blocks;
+  const source = sourceFor(document, unit);
+  const goose = Array.isArray(document.structure.goose.migrations)
+    ? document.structure.goose.migrations[unit.migrationIndex]
+    : document.structure.goose;
+  const blocks = goose.statement_blocks;
   if (mutation.kind === "goose-boundary-remove-all") {
     const ranges = blocks.flatMap((block) => [
       [block.begin_start, block.begin_end],
@@ -195,6 +238,9 @@ function mutateGooseBoundary(document, unit, mutation) {
 
 export function mutateContractUnit(document, unitId, mutation) {
   const unit = findUnit(document, unitId);
+  if (mutation.kind === "migration-source-reorder") {
+    return reorderedMigrationSources(document, unit, mutation);
+  }
   const source = sourceFor(document, unit);
   const tokens = unit.tokens.filter((token) => token.executable);
   let changed;
@@ -304,31 +350,65 @@ export function generateExecutableTokenMutations(document, manifest) {
     }
   }
 
-  const blocks = document.structure.goose.statement_blocks;
-  for (const block of blocks) {
-    const unit = findUnit(document, block.unit_ids[0]);
-    const expected = manifestById.get(unit.id);
-    for (const side of ["begin", "end"]) {
-      for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
-        mutations.push(mutationEntry(unit, expected, {
-          kind,
-          boundaryIndex: block.index,
-          boundarySide: side,
+  const gooseMigrations = Array.isArray(document.structure.goose.migrations)
+    ? document.structure.goose.migrations
+    : [document.structure.goose];
+  for (const migration of gooseMigrations) {
+    const blocks = migration.statement_blocks;
+    for (const block of blocks) {
+      const unit = block.unit_ids.length > 0
+        ? findUnit(document, block.unit_ids[0])
+        : document.units.findLast((candidate) =>
+          candidate.sourceKind === "migration"
+          && candidate.migrationIndex === migration.migration_index);
+      if (!unit) throw new Error(`Goose block ${block.index} has no migration owner`);
+      const expected = manifestById.get(unit.id);
+      for (const side of ["begin", "end"]) {
+        for (const kind of ["goose-boundary-remove", "goose-boundary-duplicate", "goose-boundary-move"]) {
+          mutations.push(mutationEntry(unit, expected, {
+            kind,
+            boundaryIndex: block.index,
+            boundarySide: side,
+          }));
+        }
+      }
+      mutations.push(mutationEntry(unit, expected, {
+        kind: "goose-boundary-add",
+        boundaryIndex: block.index,
+        boundarySide: "begin",
+      }));
+    }
+    if (blocks.length > 0) {
+      const unit = document.units.find((candidate) =>
+        candidate.sourceKind === "migration"
+        && candidate.migrationIndex === migration.migration_index);
+      if (!unit) throw new Error("Goose migration has no contract unit");
+      const expected = manifestById.get(unit.id);
+      mutations.push(mutationEntry(unit, expected, { kind: "goose-boundary-remove-all" }));
+    }
+    const table = document.units.find((unit) =>
+      unit.sourceKind === "migration"
+      && unit.migrationIndex === migration.migration_index
+      && unit.id.startsWith("migration.table."));
+    if (table) {
+      mutations.push(mutationEntry(
+        table,
+        manifestById.get(table.id),
+        { kind: "goose-boundary-wrap-table-ddl" },
+      ));
+    }
+  }
+  if (Array.isArray(document.migrationSources)) {
+    for (let sourceIndex = 1; sourceIndex < document.migrationSources.length; sourceIndex += 1) {
+      const unit = document.units.find((candidate) =>
+        candidate.sourceKind === "migration" && candidate.migrationIndex === sourceIndex);
+      if (unit) {
+        mutations.push(mutationEntry(unit, manifestById.get(unit.id), {
+          kind: "migration-source-reorder",
+          sourceIndex,
         }));
       }
     }
-    mutations.push(mutationEntry(unit, expected, {
-      kind: "goose-boundary-add",
-      boundaryIndex: block.index,
-      boundarySide: "begin",
-    }));
   }
-  if (blocks.length > 0) {
-    const unit = findUnit(document, blocks[0].unit_ids[0]);
-    const expected = manifestById.get(unit.id);
-    mutations.push(mutationEntry(unit, expected, { kind: "goose-boundary-remove-all" }));
-  }
-  const table = document.units.find((unit) => unit.sourceKind === "migration" && unit.id.startsWith("migration.table."));
-  if (table) mutations.push(mutationEntry(table, manifestById.get(table.id), { kind: "goose-boundary-wrap-table-ddl" }));
   return mutations;
 }

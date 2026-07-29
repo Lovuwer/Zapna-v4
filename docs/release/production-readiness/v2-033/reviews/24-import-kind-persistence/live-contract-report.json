@@ -1,0 +1,125 @@
+{
+  "schema_version": "v2-033.import-kind-live-contract.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-24",
+  "status": "passed",
+  "foundation": {
+    "owner": "V2-004",
+    "checkpoint": "cfc17362035f0895f8c32d512c6b364f5fdce35c",
+    "cutover_applied_before_goose": true,
+    "original_cutover_function_count": 14,
+    "post_cutover_exact_oid_count": 5,
+    "unknown_versioned_siblings_rejected": true,
+    "independent_review": "APPROVE_FOUNDATION_EXTENSION"
+  },
+  "database": {
+    "engine": "PostgreSQL",
+    "version": "16.8",
+    "image_digest": "sha256:b0193ab17e40d8292932955de12d15f065ac9520ac382f6e661a52068e4c27b1",
+    "pre_compatibility_head": 202607260030,
+    "final_head": 202607280033,
+    "repository_head_reapplied": true,
+    "reapply_changed_schema": false,
+    "fixture_removed": true
+  },
+  "migration": {
+    "path": "services/core/migrations/202607280033_v2_033_import_kind.sql",
+    "sha256": "2f540212004455fe6c60e50afab78b81c2773a241c81e373e71d50022d71d4b9",
+    "collision_scan": "one identical current-worktree reservation and no conflicting bytes",
+    "predecessor_migrations_unchanged": true,
+    "expand_only": true,
+    "down_error_code": "55000",
+    "down_error_message": "v2_033_import_kind_expand_only",
+    "down_mutated_catalog_or_rows": false
+  },
+  "catalog": {
+    "column": {
+      "relation": "public.stock_import_parse_run",
+      "name": "import_kind",
+      "type": "text",
+      "nullable": false,
+      "default": null,
+      "check": "import_kind IN ('stock_sheet', 'fresh_produce_sheet')"
+    },
+    "lineage_trigger": {
+      "name": "stock_import_parse_run_import_kind_lineage",
+      "timing": "BEFORE INSERT",
+      "count": 1,
+      "function": "public.enforce_stock_import_parse_run_import_kind_lineage()",
+      "owner": "zapna_core_owner",
+      "security_definer": true,
+      "search_path": "pg_catalog, pg_temp",
+      "callable_by_public_or_application_roles": false
+    },
+    "v2_definers": {
+      "count": 4,
+      "names": [
+        "resolve_import_parse_run_worker_scope_v2(uuid)",
+        "transition_import_parse_run_v2(uuid,uuid,uuid,uuid,text,text,bigint)",
+        "claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)",
+        "finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)"
+      ],
+      "owner": "zapna_core_owner",
+      "security_definer": true,
+      "search_path": "pg_catalog, pg_temp",
+      "runtime_execute": true,
+      "public_execute": false,
+      "raw_executor_execute": false,
+      "maintenance_execute": false,
+      "import_kind_position": "after source_format"
+    },
+    "rls": {
+      "enabled": true,
+      "forced": true,
+      "policy": "stock_import_parse_run_tenant_isolation",
+      "tenant_expression_unchanged": true,
+      "kind_used_as_authorization_input": false
+    },
+    "legacy_v1_functions_preserved": true,
+    "raw_reader_and_cleanup_contracts_unchanged": true
+  },
+  "upgrade": {
+    "stock_sheet_backfilled": true,
+    "fresh_produce_sheet_backfilled": true,
+    "exact_tenant_store_outlet_upload_join": true,
+    "missing_upload_rejected_atomically": true,
+    "cross_tenant_upload_rejected_atomically": true,
+    "cross_store_or_outlet_upload_rejected_atomically": true,
+    "duplicate_lineage_rejected_atomically": true,
+    "product_image_rejected_atomically": true,
+    "checksum_mismatch_rejected_atomically": true
+  },
+  "runtime": {
+    "old_shape_insert_derives_exact_kind": true,
+    "v2_insert_accepts_exact_lowercase_sha256_lineage": true,
+    "bare_checksum_rejected": true,
+    "uppercase_checksum_rejected": true,
+    "blank_unknown_or_product_kind_rejected": true,
+    "runtime_direct_update_denied_sqlstate": "42501",
+    "owner_direct_update_rejected_by_immutability_trigger": true,
+    "same_id_conflicting_retry_preserves_accepted_row": true,
+    "concurrent_conflicting_inserts_success_count": 1,
+    "concurrent_conflicting_inserts_row_count": 1,
+    "both_kind_lifecycles_passed": true,
+    "worker_resolve_passed": true,
+    "transition_passed": true,
+    "claim_passed": true,
+    "finalize_passed": true,
+    "get_and_handoff_passed": true,
+    "cross_tenant_store_outlet_access_denied": true
+  },
+  "generation": {
+    "sqlc_version": "v1.29.0",
+    "source_sha256": "cb18bea326af592354b634be974910400e53d906c21c74a77b0993f2bb81c951",
+    "native_output_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443",
+    "tracked_output_sha256": "e304dc9a3a31700ecc4c34170509b3c12d03e98710e519e68f7ef97678cb5443",
+    "native_output_copied_without_hand_edits": true,
+    "ephemeral_config_removed": true
+  },
+  "privacy": {
+    "contains_credentials": false,
+    "contains_database_urls": false,
+    "contains_fixture_identifiers": false,
+    "contains_remote_host_identity": false
+  }
+}

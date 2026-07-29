@@ -1,12 +1,13 @@
 import { parentPort, workerData } from "node:worker_threads";
 
 import { verifySqlContractManifest } from "./contracts.mjs";
-import { parseSqlContractDocument } from "./document.mjs";
+import { reparseSqlContractDocument } from "./document.mjs";
 import {
   mutateContractUnit,
 } from "./mutations.mjs";
 import {
   FIXED_EXHAUSTIVE_SHARD_COUNT,
+  gooseInventory,
   isSameExhaustiveRecord,
   loadCurrentSqlContract,
   selectFixedModuloShard,
@@ -62,7 +63,7 @@ async function runShard() {
       }
       let reparsed;
       try {
-        reparsed = parseSqlContractDocument(changed);
+        reparsed = reparseSqlContractDocument(document, changed);
       } catch (error) {
         reparsed = error;
       }
@@ -97,10 +98,7 @@ async function runShard() {
     synthetic_document_attempts: syntheticDocumentAttempts,
     mutation_family_totals: mutationFamilyTotals,
     stable_code_totals: stableCodeTotals,
-    goose_coverage: {
-      statement_blocks: manifest.structure.goose.statement_blocks.length,
-      annotations: manifest.structure.goose.annotations.length,
-    },
+    goose_coverage: gooseInventory(manifest.structure.goose),
   };
 }
 

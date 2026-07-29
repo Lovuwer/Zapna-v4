@@ -31,8 +31,22 @@ function unitSnapshot(unit, stableCode) {
   if (unit.sourceKind === "query") {
     snapshot.sqlc_name = unit.name;
     snapshot.cardinality = unit.cardinality;
+  } else if (Number.isInteger(unit.migrationIndex)) {
+    snapshot.migration_index = unit.migrationIndex;
   }
   return snapshot;
+}
+
+function gooseStructureSnapshot(goose) {
+  return {
+    up_count: goose.up_count,
+    down_count: goose.down_count,
+    annotations: goose.annotations.map((annotation) => annotation.kind),
+    statement_blocks: goose.statement_blocks.map((block) => ({
+      section: block.section,
+      unit_ids: [...block.unit_ids],
+    })),
+  };
 }
 
 function structureSnapshot(document) {
@@ -40,14 +54,9 @@ function structureSnapshot(document) {
   const sqlc = document.structure?.sqlc;
   if (!goose || !sqlc) throw new TypeError("parsed SQL contract structure is required");
   return {
-    goose: {
-      up_count: goose.up_count,
-      down_count: goose.down_count,
-      annotations: goose.annotations.map((annotation) => annotation.kind),
-      statement_blocks: goose.statement_blocks.map((block) => ({
-        unit_ids: [...block.unit_ids],
-      })),
-    },
+    goose: Array.isArray(goose.migrations)
+      ? { migrations: goose.migrations.map(gooseStructureSnapshot) }
+      : gooseStructureSnapshot(goose),
     sqlc: {
       directives: sqlc.directives.map((directive) => ({
         unit_id: directive.unit_id,
@@ -66,7 +75,12 @@ function validateManifest(manifest) {
   if (typeof manifest.contract_id !== "string" || manifest.contract_id === "") {
     throw new TypeError("SQL contract manifest contract_id is required");
   }
-  if (!manifest.sources || typeof manifest.sources.migration !== "string" || typeof manifest.sources.query !== "string") {
+  const singleMigration = typeof manifest.sources?.migration === "string";
+  const orderedMigrations = Array.isArray(manifest.sources?.migrations)
+    && manifest.sources.migrations.length > 0
+    && manifest.sources.migrations.every((source) => typeof source === "string" && source !== "");
+  if (!manifest.sources || singleMigration === orderedMigrations
+    || typeof manifest.sources.query !== "string") {
     throw new TypeError("SQL contract manifest sources are required");
   }
   if (!Array.isArray(manifest.units) || manifest.units.length === 0) {
@@ -76,8 +90,12 @@ function validateManifest(manifest) {
     throw new TypeError("SQL contract manifest structure is required");
   }
   const goose = manifest.structure.goose;
-  if (goose.up_count !== 1 || goose.down_count !== 1
-    || !Array.isArray(goose.annotations) || !Array.isArray(goose.statement_blocks)) {
+  const gooseMigrations = orderedMigrations ? goose.migrations : [goose];
+  if (!Array.isArray(gooseMigrations)
+    || gooseMigrations.length !== (orderedMigrations ? manifest.sources.migrations.length : 1)
+    || gooseMigrations.some((migration) =>
+      migration?.up_count !== 1 || migration?.down_count !== 1
+      || !Array.isArray(migration.annotations) || !Array.isArray(migration.statement_blocks))) {
     throw new TypeError("invalid Goose structure in SQL contract manifest");
   }
   if (!Array.isArray(manifest.structure.sqlc.directives)) {
@@ -100,8 +118,15 @@ function validateManifest(manifest) {
       if (!isSqlcCardinality(unit.cardinality)) {
         throw new TypeError(`invalid SQLC cardinality for ${unit.id}`);
       }
+      if (Object.hasOwn(unit, "migration_index")) {
+        throw new TypeError(`query unit ${unit.id} must not declare migration ownership`);
+      }
     } else if (Object.hasOwn(unit, "sqlc_name") || Object.hasOwn(unit, "cardinality")) {
       throw new TypeError(`migration unit ${unit.id} must not declare SQLC metadata`);
+    } else if (!Number.isInteger(unit.migration_index)
+      || unit.migration_index < 0
+      || unit.migration_index >= gooseMigrations.length) {
+      throw new TypeError(`invalid migration ownership for ${unit.id}`);
     }
   }
   const queryUnits = manifest.units.filter((unit) => unit.source === "query");
@@ -113,10 +138,16 @@ function validateManifest(manifest) {
     throw new TypeError("manifest SQLC directive inventory does not match query units");
   }
   const migrationIds = new Set(manifest.units.filter((unit) => unit.source === "migration").map((unit) => unit.id));
-  for (const block of goose.statement_blocks) {
-    if (!Array.isArray(block.unit_ids) || block.unit_ids.length === 0
-      || block.unit_ids.some((id) => !migrationIds.has(id))) {
-      throw new TypeError("invalid Goose StatementBegin ownership in SQL contract manifest");
+  for (const [migrationIndex, migration] of gooseMigrations.entries()) {
+    for (const block of migration.statement_blocks) {
+      if (!["up", "down"].includes(block.section)
+        || !Array.isArray(block.unit_ids)
+        || (block.section === "up" && block.unit_ids.length === 0)
+        || (block.section === "down" && block.unit_ids.length !== 0)
+        || block.unit_ids.some((id) => !migrationIds.has(id)
+          || manifest.units.find((unit) => unit.id === id)?.migration_index !== migrationIndex)) {
+        throw new TypeError("invalid Goose StatementBegin ownership in SQL contract manifest");
+      }
     }
   }
 }
@@ -143,7 +174,9 @@ export function snapshotSqlContractManifest(document, definition) {
     schema_version: definition.schema_version,
     contract_id: definition.contract_id,
     sources: {
-      migration: definition.sources?.migration,
+      ...(Array.isArray(definition.sources?.migrations)
+        ? { migrations: [...definition.sources.migrations] }
+        : { migration: definition.sources?.migration }),
       query: definition.sources?.query,
     },
     structure: structureSnapshot(document),
@@ -205,6 +238,8 @@ export function verifySqlContractManifest(document, manifest) {
     const actualSnapshot = unitSnapshot(actual, "");
     const duplicateOf = manifest.units.find((unit) =>
       unit.source === actual.sourceKind
+      && (unit.source !== "migration"
+        || unit.migration_index === actualSnapshot.migration_index)
       && unit.token_count === actualSnapshot.token_count
       && unit.sha256 === actualSnapshot.sha256);
     if (duplicateOf) {

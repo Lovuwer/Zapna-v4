@@ -173,7 +173,7 @@ Run only through `scripts/worker.ps1 run -RemoteCommand`:
 ```powershell
 node --test --test-name-pattern="V2-033.*ordered migration|V2-033.*import kind|current V2-033 manifest inventory and exhaustive reparsing" tools/gate-runner/src/sql-contract/sql-contract.test.mjs
 node --test --test-concurrency=1 tools/gate-runner/src/sql-contract/sql-contract.test.mjs
-node --experimental-strip-types --test scripts/repo/db-gate.test.mjs --test-name-pattern "V2-033"
+node --experimental-strip-types --test --test-name-pattern "V2-033" scripts/repo/db-gate.test.mjs
 corepack pnpm db:migration:check --report json --spec V2-033
 Push-Location services/core; go test ./internal/db -run "TestV2033.*(ImportKind|Queries|Contract)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 $env:ZAPNA_TEST_MIGRATOR_DATABASE_URL='postgres://zapna_test_migrator:zapna_test_migrator@127.0.0.1:5432/zapna_test?sslmode=disable'

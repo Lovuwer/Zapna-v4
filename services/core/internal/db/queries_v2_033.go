@@ -93,6 +93,91 @@ func (q *Queries) ClaimImportParseRunForParsing(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const claimImportParseRunForParsingV2 = `-- name: ClaimImportParseRunForParsingV2 :one
+SELECT claimed.tenant_id::uuid AS tenant_id,
+  claimed.store_id::uuid AS store_id,
+  claimed.outlet_id::uuid AS outlet_id,
+  claimed.result_parse_run_id::uuid AS result_parse_run_id,
+  claimed.upload_id::uuid AS upload_id,
+  claimed.upload_sha256::text AS upload_sha256,
+  claimed.parser_version::text AS parser_version,
+  claimed.state::text AS state,
+  claimed.source_format::text AS source_format,
+  claimed.import_kind::text AS import_kind,
+  claimed.row_count_total::integer AS row_count_total,
+  claimed.row_count_staged::integer AS row_count_staged,
+  claimed.row_count_error::integer AS row_count_error,
+  claimed.started_by_actor_id::text AS started_by_actor_id,
+  claimed.started_at::timestamptz AS started_at,
+  claimed.completed_at::timestamptz AS completed_at,
+  claimed.version::bigint AS version,
+  claimed.created_at::timestamptz AS created_at,
+  claimed.updated_at::timestamptz AS updated_at
+FROM public.claim_import_parse_run_for_parsing_v2(
+  $1::uuid, $2::uuid, $3::uuid
+) AS claimed(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, import_kind,
+  row_count_total, row_count_staged, row_count_error, started_by_actor_id,
+  started_at, completed_at, version, created_at, updated_at
+)
+`
+
+type ClaimImportParseRunForParsingV2Params struct {
+	TenantID pgtype.UUID
+	StoreID  pgtype.UUID
+	OutletID pgtype.UUID
+}
+
+type ClaimImportParseRunForParsingV2Row struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	ImportKind       string
+	RowCountTotal    int32
+	RowCountStaged   int32
+	RowCountError    int32
+	StartedByActorID string
+	StartedAt        pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) ClaimImportParseRunForParsingV2(ctx context.Context, db DBTX, arg ClaimImportParseRunForParsingV2Params) (ClaimImportParseRunForParsingV2Row, error) {
+	row := db.QueryRow(ctx, claimImportParseRunForParsingV2, arg.TenantID, arg.StoreID, arg.OutletID)
+	var i ClaimImportParseRunForParsingV2Row
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.ImportKind,
+		&i.RowCountTotal,
+		&i.RowCountStaged,
+		&i.RowCountError,
+		&i.StartedByActorID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createImportParseRun = `-- name: CreateImportParseRun :one
 INSERT INTO stock_import_parse_run AS created (
   tenant_id, store_id, outlet_id, parse_run_id, upload_id, upload_sha256,
@@ -135,6 +220,57 @@ func (q *Queries) CreateImportParseRun(ctx context.Context, db DBTX, arg CreateI
 	var parse_run_id pgtype.UUID
 	err := row.Scan(&parse_run_id)
 	return parse_run_id, err
+}
+
+const createImportParseRunV2 = `-- name: CreateImportParseRunV2 :one
+INSERT INTO stock_import_parse_run AS created (
+  tenant_id, store_id, outlet_id, parse_run_id, upload_id, upload_sha256,
+  parser_version, state, source_format, import_kind, started_by_actor_id,
+  row_count_total, row_count_staged, row_count_error,
+  version, created_at, updated_at
+)
+VALUES (
+  $1, $2, $3, $4, $5, $6,
+  $7, 'created', $8, $9, $10,
+  0, 0, 0, 1, now(), now()
+)
+RETURNING created.parse_run_id, created.import_kind
+`
+
+type CreateImportParseRunV2Params struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ParseRunID       pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	SourceFormat     string
+	ImportKind       string
+	StartedByActorID string
+}
+
+type CreateImportParseRunV2Row struct {
+	ParseRunID pgtype.UUID
+	ImportKind string
+}
+
+func (q *Queries) CreateImportParseRunV2(ctx context.Context, db DBTX, arg CreateImportParseRunV2Params) (CreateImportParseRunV2Row, error) {
+	row := db.QueryRow(ctx, createImportParseRunV2,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+		arg.UploadID,
+		arg.UploadSha256,
+		arg.ParserVersion,
+		arg.SourceFormat,
+		arg.ImportKind,
+		arg.StartedByActorID,
+	)
+	var i CreateImportParseRunV2Row
+	err := row.Scan(&i.ParseRunID, &i.ImportKind)
+	return i, err
 }
 
 const finalizeImportParseRunCounts = `-- name: FinalizeImportParseRunCounts :one
@@ -230,6 +366,102 @@ func (q *Queries) FinalizeImportParseRunCounts(ctx context.Context, db DBTX, arg
 	return i, err
 }
 
+const finalizeImportParseRunCountsV2 = `-- name: FinalizeImportParseRunCountsV2 :one
+SELECT finalized.tenant_id::uuid AS tenant_id,
+  finalized.store_id::uuid AS store_id,
+  finalized.outlet_id::uuid AS outlet_id,
+  finalized.result_parse_run_id::uuid AS result_parse_run_id,
+  finalized.upload_id::uuid AS upload_id,
+  finalized.upload_sha256::text AS upload_sha256,
+  finalized.parser_version::text AS parser_version,
+  finalized.state::text AS state,
+  finalized.source_format::text AS source_format,
+  finalized.import_kind::text AS import_kind,
+  finalized.row_count_total::integer AS row_count_total,
+  finalized.row_count_staged::integer AS row_count_staged,
+  finalized.row_count_error::integer AS row_count_error,
+  finalized.started_by_actor_id::text AS started_by_actor_id,
+  finalized.started_at::timestamptz AS started_at,
+  finalized.completed_at::timestamptz AS completed_at,
+  finalized.version::bigint AS version,
+  finalized.created_at::timestamptz AS created_at,
+  finalized.updated_at::timestamptz AS updated_at
+FROM public.finalize_import_parse_run_v2(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::bigint, $6::integer
+) AS finalized(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, import_kind,
+  row_count_total, row_count_staged, row_count_error, started_by_actor_id,
+  started_at, completed_at, version, created_at, updated_at
+)
+`
+
+type FinalizeImportParseRunCountsV2Params struct {
+	TenantID        pgtype.UUID
+	StoreID         pgtype.UUID
+	OutletID        pgtype.UUID
+	ParseRunID      pgtype.UUID
+	ExpectedVersion int64
+	RowCountTotal   int32
+}
+
+type FinalizeImportParseRunCountsV2Row struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	ImportKind       string
+	RowCountTotal    int32
+	RowCountStaged   int32
+	RowCountError    int32
+	StartedByActorID string
+	StartedAt        pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) FinalizeImportParseRunCountsV2(ctx context.Context, db DBTX, arg FinalizeImportParseRunCountsV2Params) (FinalizeImportParseRunCountsV2Row, error) {
+	row := db.QueryRow(ctx, finalizeImportParseRunCountsV2,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+		arg.ExpectedVersion,
+		arg.RowCountTotal,
+	)
+	var i FinalizeImportParseRunCountsV2Row
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.ImportKind,
+		&i.RowCountTotal,
+		&i.RowCountStaged,
+		&i.RowCountError,
+		&i.StartedByActorID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getImportParseRun = `-- name: GetImportParseRun :one
 SELECT parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
   parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id, parse_record.upload_sha256,
@@ -291,6 +523,83 @@ func (q *Queries) GetImportParseRun(ctx context.Context, db DBTX, arg GetImportP
 		&i.ParserVersion,
 		&i.State,
 		&i.SourceFormat,
+		&i.RowCountTotal,
+		&i.RowCountStaged,
+		&i.RowCountError,
+		&i.StartedByActorID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getImportParseRunV2 = `-- name: GetImportParseRunV2 :one
+SELECT parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,
+  parse_record.parse_run_id AS result_parse_run_id, parse_record.upload_id,
+  parse_record.upload_sha256, parse_record.parser_version, parse_record.state,
+  parse_record.source_format, parse_record.import_kind,
+  parse_record.row_count_total, parse_record.row_count_staged,
+  parse_record.row_count_error, parse_record.started_by_actor_id,
+  parse_record.started_at, parse_record.completed_at, parse_record.version,
+  parse_record.created_at, parse_record.updated_at
+FROM stock_import_parse_run AS parse_record
+WHERE parse_record.tenant_id = $1
+  AND parse_record.store_id = $2
+  AND parse_record.outlet_id = $3
+  AND parse_record.parse_run_id = $4
+`
+
+type GetImportParseRunV2Params struct {
+	TenantID   pgtype.UUID
+	StoreID    pgtype.UUID
+	OutletID   pgtype.UUID
+	ParseRunID pgtype.UUID
+}
+
+type GetImportParseRunV2Row struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	ImportKind       string
+	RowCountTotal    int32
+	RowCountStaged   int32
+	RowCountError    int32
+	StartedByActorID string
+	StartedAt        pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) GetImportParseRunV2(ctx context.Context, db DBTX, arg GetImportParseRunV2Params) (GetImportParseRunV2Row, error) {
+	row := db.QueryRow(ctx, getImportParseRunV2,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+	)
+	var i GetImportParseRunV2Row
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.ImportKind,
 		&i.RowCountTotal,
 		&i.RowCountStaged,
 		&i.RowCountError,
@@ -412,6 +721,68 @@ func (q *Queries) GetImportParserHandoffCounts(ctx context.Context, db DBTX, arg
 		&i.UploadSha256,
 		&i.ParserVersion,
 		&i.SourceFormat,
+		&i.RowCountTotal,
+		&i.RowCountStaged,
+		&i.RowCountError,
+		&i.RowRefCount,
+	)
+	return i, err
+}
+
+const getImportParserHandoffCountsV2 = `-- name: GetImportParserHandoffCountsV2 :one
+SELECT parse_record.parse_run_id, parse_record.upload_sha256,
+  parse_record.parser_version, parse_record.source_format,
+  parse_record.import_kind, parse_record.row_count_total,
+  parse_record.row_count_staged, parse_record.row_count_error,
+  count(row.staged_row_id)::integer AS row_ref_count
+FROM stock_import_parse_run AS parse_record
+LEFT JOIN stock_import_staged_row AS row
+  ON row.tenant_id = parse_record.tenant_id
+  AND row.store_id = parse_record.store_id
+  AND row.outlet_id = parse_record.outlet_id
+  AND row.parse_run_id = parse_record.parse_run_id
+WHERE parse_record.tenant_id = $1
+  AND parse_record.store_id = $2
+  AND parse_record.outlet_id = $3
+  AND parse_record.parse_run_id = $4
+  AND parse_record.state = 'staged'
+GROUP BY parse_record.tenant_id, parse_record.store_id,
+  parse_record.outlet_id, parse_record.parse_run_id
+`
+
+type GetImportParserHandoffCountsV2Params struct {
+	TenantID   pgtype.UUID
+	StoreID    pgtype.UUID
+	OutletID   pgtype.UUID
+	ParseRunID pgtype.UUID
+}
+
+type GetImportParserHandoffCountsV2Row struct {
+	ParseRunID     pgtype.UUID
+	UploadSha256   string
+	ParserVersion  string
+	SourceFormat   string
+	ImportKind     string
+	RowCountTotal  int32
+	RowCountStaged int32
+	RowCountError  int32
+	RowRefCount    int32
+}
+
+func (q *Queries) GetImportParserHandoffCountsV2(ctx context.Context, db DBTX, arg GetImportParserHandoffCountsV2Params) (GetImportParserHandoffCountsV2Row, error) {
+	row := db.QueryRow(ctx, getImportParserHandoffCountsV2,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+	)
+	var i GetImportParserHandoffCountsV2Row
+	err := row.Scan(
+		&i.ParseRunID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.SourceFormat,
+		&i.ImportKind,
 		&i.RowCountTotal,
 		&i.RowCountStaged,
 		&i.RowCountError,
@@ -893,6 +1264,59 @@ func (q *Queries) ResolveImportParseRunWorkerScope(ctx context.Context, db DBTX,
 	return i, err
 }
 
+const resolveImportParseRunWorkerScopeV2 = `-- name: ResolveImportParseRunWorkerScopeV2 :one
+SELECT resolved.tenant_id::uuid AS tenant_id,
+  resolved.store_id::uuid AS store_id,
+  resolved.outlet_id::uuid AS outlet_id,
+  resolved.result_parse_run_id::uuid AS result_parse_run_id,
+  resolved.upload_id::uuid AS upload_id,
+  resolved.upload_sha256::text AS upload_sha256,
+  resolved.parser_version::text AS parser_version,
+  resolved.state::text AS state,
+  resolved.source_format::text AS source_format,
+  resolved.import_kind::text AS import_kind,
+  resolved.version::bigint AS version
+FROM public.resolve_import_parse_run_worker_scope_v2(
+  $1::uuid
+) AS resolved(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, import_kind, version
+)
+`
+
+type ResolveImportParseRunWorkerScopeV2Row struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	ImportKind       string
+	Version          int64
+}
+
+func (q *Queries) ResolveImportParseRunWorkerScopeV2(ctx context.Context, db DBTX, parseRunID pgtype.UUID) (ResolveImportParseRunWorkerScopeV2Row, error) {
+	row := db.QueryRow(ctx, resolveImportParseRunWorkerScopeV2, parseRunID)
+	var i ResolveImportParseRunWorkerScopeV2Row
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.ImportKind,
+		&i.Version,
+	)
+	return i, err
+}
+
 const setImportParseRunWorkerContext = `-- name: SetImportParseRunWorkerContext :exec
 SELECT set_config('app.import_parse_run_id', $1::text, true)
 `
@@ -984,6 +1408,104 @@ func (q *Queries) TransitionImportParseRun(ctx context.Context, db DBTX, arg Tra
 		&i.ParserVersion,
 		&i.State,
 		&i.SourceFormat,
+		&i.RowCountTotal,
+		&i.RowCountStaged,
+		&i.RowCountError,
+		&i.StartedByActorID,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const transitionImportParseRunV2 = `-- name: TransitionImportParseRunV2 :one
+SELECT transitioned.tenant_id::uuid AS tenant_id,
+  transitioned.store_id::uuid AS store_id,
+  transitioned.outlet_id::uuid AS outlet_id,
+  transitioned.result_parse_run_id::uuid AS result_parse_run_id,
+  transitioned.upload_id::uuid AS upload_id,
+  transitioned.upload_sha256::text AS upload_sha256,
+  transitioned.parser_version::text AS parser_version,
+  transitioned.state::text AS state,
+  transitioned.source_format::text AS source_format,
+  transitioned.import_kind::text AS import_kind,
+  transitioned.row_count_total::integer AS row_count_total,
+  transitioned.row_count_staged::integer AS row_count_staged,
+  transitioned.row_count_error::integer AS row_count_error,
+  transitioned.started_by_actor_id::text AS started_by_actor_id,
+  transitioned.started_at::timestamptz AS started_at,
+  transitioned.completed_at::timestamptz AS completed_at,
+  transitioned.version::bigint AS version,
+  transitioned.created_at::timestamptz AS created_at,
+  transitioned.updated_at::timestamptz AS updated_at
+FROM public.transition_import_parse_run_v2(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::text, $6::text, $7::bigint
+) AS transitioned(
+  tenant_id, store_id, outlet_id, result_parse_run_id, upload_id,
+  upload_sha256, parser_version, state, source_format, import_kind,
+  row_count_total, row_count_staged, row_count_error, started_by_actor_id,
+  started_at, completed_at, version, created_at, updated_at
+)
+`
+
+type TransitionImportParseRunV2Params struct {
+	TenantID        pgtype.UUID
+	StoreID         pgtype.UUID
+	OutletID        pgtype.UUID
+	ParseRunID      pgtype.UUID
+	FromState       string
+	ToState         string
+	ExpectedVersion int64
+}
+
+type TransitionImportParseRunV2Row struct {
+	TenantID         pgtype.UUID
+	StoreID          pgtype.UUID
+	OutletID         pgtype.UUID
+	ResultParseRunID pgtype.UUID
+	UploadID         pgtype.UUID
+	UploadSha256     string
+	ParserVersion    string
+	State            string
+	SourceFormat     string
+	ImportKind       string
+	RowCountTotal    int32
+	RowCountStaged   int32
+	RowCountError    int32
+	StartedByActorID string
+	StartedAt        pgtype.Timestamptz
+	CompletedAt      pgtype.Timestamptz
+	Version          int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) TransitionImportParseRunV2(ctx context.Context, db DBTX, arg TransitionImportParseRunV2Params) (TransitionImportParseRunV2Row, error) {
+	row := db.QueryRow(ctx, transitionImportParseRunV2,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+		arg.FromState,
+		arg.ToState,
+		arg.ExpectedVersion,
+	)
+	var i TransitionImportParseRunV2Row
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.ResultParseRunID,
+		&i.UploadID,
+		&i.UploadSha256,
+		&i.ParserVersion,
+		&i.State,
+		&i.SourceFormat,
+		&i.ImportKind,
 		&i.RowCountTotal,
 		&i.RowCountStaged,
 		&i.RowCountError,

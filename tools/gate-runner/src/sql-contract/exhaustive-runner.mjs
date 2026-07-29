@@ -13,18 +13,16 @@ const DEFAULT_WATCHDOG_MS = 235_000;
 const MAXIMUM_RESULT_MS = 240_000;
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CURRENT_SOURCE_PATHS = Object.freeze({
-  migration: "services/core/migrations/202607110033_v2_033_import_parser.sql",
-  query: "services/core/internal/db/queries/v2_033_import_parser.sql",
   manifest: "scripts/repo/contracts/v2-033-db-contract.v2.json",
 });
 const LOCKED_CURRENT_INVENTORY = Object.freeze({
-  manifest_units: 89,
-  executable_tokens: 6939,
-  goose_statement_blocks: 11,
-  goose_annotations: 24,
-  source_changing_mutations: 28254,
+  manifest_units: 135,
+  executable_tokens: 12712,
+  goose_statement_blocks: 22,
+  goose_annotations: 50,
+  source_changing_mutations: 51664,
 });
-const LOCKED_SHARD_TOTALS = Object.freeze([7064, 7064, 7063, 7063]);
+const LOCKED_SHARD_TOTALS = Object.freeze([12916, 12916, 12916, 12916]);
 
 function exhaustiveError(code, message, details) {
   const error = new Error(message);
@@ -44,12 +42,27 @@ function countExecutableTokens(document) {
   );
 }
 
+export function gooseInventory(goose) {
+  const migrations = Array.isArray(goose.migrations) ? goose.migrations : [goose];
+  return {
+    statement_blocks: migrations.reduce(
+      (total, migration) => total + migration.statement_blocks.length,
+      0,
+    ),
+    annotations: migrations.reduce(
+      (total, migration) => total + migration.annotations.length,
+      0,
+    ),
+  };
+}
+
 function inventoryFrom(document, manifest, mutations) {
+  const goose = gooseInventory(manifest.structure.goose);
   return {
     manifest_units: manifest.units.length,
     executable_tokens: countExecutableTokens(document),
-    goose_statement_blocks: manifest.structure.goose.statement_blocks.length,
-    goose_annotations: manifest.structure.goose.annotations.length,
+    goose_statement_blocks: goose.statement_blocks,
+    goose_annotations: goose.annotations,
     source_changing_mutations: mutations.length,
   };
 }
@@ -152,13 +165,23 @@ export async function loadCurrentSqlContract(repositoryRoot = REPOSITORY_ROOT) {
   if (typeof repositoryRoot !== "string" || repositoryRoot === "") {
     throw new TypeError("repository root must be a non-empty string");
   }
-  const [migrationSource, querySource, manifestText] = await Promise.all([
-    readFile(resolve(repositoryRoot, CURRENT_SOURCE_PATHS.migration), "utf8"),
-    readFile(resolve(repositoryRoot, CURRENT_SOURCE_PATHS.query), "utf8"),
-    readFile(resolve(repositoryRoot, CURRENT_SOURCE_PATHS.manifest), "utf8"),
-  ]);
+  const manifestText = await readFile(resolve(repositoryRoot, CURRENT_SOURCE_PATHS.manifest), "utf8");
   const manifest = JSON.parse(manifestText);
-  const document = parseSqlContractDocument({ migrationSource, querySource });
+  const migrationPaths = manifest.sources?.migrations
+    ?? (typeof manifest.sources?.migration === "string" ? [manifest.sources.migration] : []);
+  if (migrationPaths.length === 0 || typeof manifest.sources?.query !== "string") {
+    throw exhaustiveError(
+      "SQL_CONTRACT_EXHAUSTIVE_SOURCES",
+      "current V2-033 manifest has no valid source inventory",
+    );
+  }
+  const [migrationSources, querySource] = await Promise.all([
+    Promise.all(migrationPaths.map((path) => readFile(resolve(repositoryRoot, path), "utf8"))),
+    readFile(resolve(repositoryRoot, manifest.sources.query), "utf8"),
+  ]);
+  const document = parseSqlContractDocument(manifest.sources.migrations
+    ? { migrationSources, querySource }
+    : { migrationSource: migrationSources[0], querySource });
   const verification = verifySqlContractManifest(document, manifest);
   if (!verification.ok) {
     throw exhaustiveError(
@@ -222,11 +245,14 @@ export async function runCurrentSourceExhaustiveVerification(options = {}) {
   const startedAt = performance.now();
   const { document, inventory, mutations } = await loadCurrentSqlContract();
   validateLockedCurrentInventory(inventory);
-  if (document.structure.goose.statement_blocks.length !== inventory.goose_statement_blocks) {
+  if (gooseInventory(document.structure.goose).statement_blocks !== inventory.goose_statement_blocks) {
     throw exhaustiveError(
       "SQL_CONTRACT_EXHAUSTIVE_INVENTORY",
       "parsed Goose block ownership does not match the manifest-derived inventory",
-      { inventory, parsed_goose_statement_blocks: document.structure.goose.statement_blocks.length },
+      {
+        inventory,
+        parsed_goose_statement_blocks: gooseInventory(document.structure.goose).statement_blocks,
+      },
     );
   }
   const shardTotals = Array.from(
