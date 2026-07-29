@@ -1,0 +1,32 @@
+{
+  "schema_version": "v2-004.migration-authority-v2-033-repair-migration.v1",
+  "candidate_sha": "8d6460a88b644fd1fa24fa44282d24057a0264c0",
+  "base_candidate_sha": "54485890cb21555b5b64280b4662cfd2ce6cb194",
+  "generated_at": "2026-07-29T02:50:48Z",
+  "result": "passed",
+  "source_diff": {
+    "algorithm": "sha256",
+    "sha256": "e206b2dc4c8f752fd00dd90e5c68494a6ae478f989a522f38207587f406d581a",
+    "command": "git diff --binary 54485890cb21555b5b64280b4662cfd2ce6cb194 8d6460a88b644fd1fa24fa44282d24057a0264c0 -- <seven foundation source paths>",
+    "bytes": 43189
+  },
+  "candidate_snapshot": {
+    "remote_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a",
+    "archive_sha256": "25cc93ae03c651c2cb1bfd3902894f4c7fab469b76c3895f6530bb3baa3b415a",
+    "plan24_worktree_changes_included": false
+  },
+  "source_sha256": {
+    "services/core/internal/databasemigrate/authority.go": "9caab989c9b1d8337cd626ce8c58ee22cb09d403c4cea7d1c926613e6b3e76d9",
+    "services/core/internal/databasemigrate/authority_test.go": "f4cb033c934a4ff88d4636d93c898497b525e16f323a743c43df54387033a648",
+    "services/core/internal/databasemigrate/authority_integration_test.go": "4cd735acc31cfd5bc4876a862045f77939cb7c0df6ac555238ac96ac3d00a355",
+    "docs/specs/V2-004-dedicated-migration-authority-amendment.md": "863ac1115ce1e1e2b376ce85ce58dde219afd4200267e74bb50f334302c64b96"
+  },
+  "migration_files_changed": [],
+  "database_gate": {
+    "command": "corepack pnpm db:migration:check --report json --spec V2-004",
+    "exit_code": 0,
+    "result": "passed",
+    "log_path": "/home/jtkongogle25_gmail_com/v2-004-candidate-8d6460a/.codex-evidence/v2-004-final/db-migration-check.log",
+    "log_sha256": "0109bd56f76de7049c0c965b296e0d1c6a965e32e960a26d336c349862743392"
+  }
+}
