@@ -5,30 +5,27 @@ package importparser
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authz"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/uploads"
 )
 
-func TestParseRunReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
-	ctx, runtimePool := openParseRunIntegrationPool(t)
-	migratorPool := openParseRunIntegrationMigratorPool(t, ctx)
-	rawPool := openParseRunReadRawPool(t, ctx)
-	assertParseRunReadRawIdentity(t, ctx, rawPool)
+func TestParseRunImportKindReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	assertParseRunFixtureLogin(t, ctx, pools.Runtime, "zapna_core_runtime")
+	assertParseRunFixtureLogin(t, ctx, pools.Raw, "zapna_import_parser_raw_executor")
 
-	fixture := seedParseRunIntegrationFixture(t, ctx, migratorPool)
-	authority := seedImportParseWorkerRun(t, ctx, runtimePool, fixture, time.Now().UTC())
-	runSuccessfulImportParseWorker(t, ctx, NewPostgresParseRunWorkerStore(runtimePool), authority)
-	setParseRunReadRawAccess(t, ctx, migratorPool, fixture, true, true)
+	fixture := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	authority := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC())
+	runSuccessfulImportParseWorker(t, ctx, NewPostgresParseRunWorkerStore(pools.Runtime), authority)
+	setParseRunReadRawAccess(t, ctx, pools.Fixture, fixture, true, true)
 
 	request := ParseRunReadRequest{
 		Scope: fixture.scope, ActorType: "tenant_member", ActorID: fixture.actorID,
@@ -37,9 +34,9 @@ func TestParseRunReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
 			authz.CapabilityImportParserRawValuesRead,
 		},
 	}
-	store := NewPostgresParseRunReadStore(runtimePool, rawPool)
+	store := NewPostgresParseRunReadStore(pools.Runtime, pools.Raw)
 	summary, err := store.Summary(ctx, request, authority.ParseRunID)
-	if err != nil || summary.State != RunStateStaged {
+	if err != nil || summary.State != RunStateStaged || summary.ImportKind != authority.ImportKind {
 		t.Fatalf("read staged summary = %#v, %v", summary, err)
 	}
 	safeRows, err := store.Rows(ctx, request, authority.ParseRunID, ParseRunRowsCursor{}, 100, false)
@@ -69,7 +66,7 @@ func TestParseRunReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
 	withoutRawCapability := request
 	withoutRawCapability.Capabilities = []string{authz.CapabilityImportParserParseRead}
 	service := NewParseRunReadService(ParseRunReadServiceConfig{
-		Store: store, AuditWriter: &audit.MemoryWriter{}, CursorSecret: []byte(strings.Repeat("c", 32)), Now: time.Now,
+		Store: store, AuditWriter: audit.NewPostgresWriter(pools.Runtime), CursorSecret: []byte(strings.Repeat("c", 32)), Now: time.Now,
 	})
 	if _, err := service.Rows(ctx, withoutRawCapability, authority.ParseRunID, ParseRunRowsOptions{IncludeRaw: true}); !errors.Is(err, ErrParseRunReadCapability) {
 		t.Fatalf("application raw authorization error = %v", err)
@@ -85,11 +82,26 @@ func TestParseRunReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
 		t.Fatalf("cross-object raw rows len=%d: %v", len(rows), err)
 	}
 
-	runtimeAsRaw := NewPostgresParseRunReadStore(runtimePool, runtimePool)
+	downstream := request
+	downstream.ActorType = "service"
+	downstream.RequestID = uuid.NewString()
+	downstream.Capabilities = []string{authz.CapabilityImportParserMappingSampleRead}
+	sample, err := service.Sample(ctx, downstream, authority.ParseRunID)
+	if err != nil || sample.ImportKind != authority.ImportKind {
+		t.Fatalf("live sample import kind = %q, want %q: %v", sample.ImportKind, authority.ImportKind, err)
+	}
+	downstream.RequestID = uuid.NewString()
+	downstream.Capabilities = []string{authz.CapabilityImportParserPublishHandoffRead}
+	handoff, err := service.Handoff(ctx, downstream, authority.ParseRunID)
+	if err != nil || handoff.ImportKind != authority.ImportKind {
+		t.Fatalf("live handoff import kind = %q, want %q: %v", handoff.ImportKind, authority.ImportKind, err)
+	}
+
+	runtimeAsRaw := NewPostgresParseRunReadStore(pools.Runtime, pools.Runtime)
 	if _, err := runtimeAsRaw.Rows(ctx, request, authority.ParseRunID, ParseRunRowsCursor{}, 100, true); sqlState(err) != "42501" {
 		t.Fatalf("core runtime raw error SQLSTATE = %q: %v", sqlState(err), err)
 	}
-	err = coredb.WithTenant(ctx, rawPool, coredb.TenantContext{
+	err = coredb.WithTenant(ctx, pools.Raw, coredb.TenantContext{
 		TenantID: request.Scope.TenantID, ActorID: request.ActorID, RequestID: request.RequestID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		_, err := tx.Exec(ctx, `SELECT raw_values_json FROM public.stock_import_staged_row WHERE parse_run_id=$1::uuid`, authority.ParseRunID)
@@ -99,49 +111,17 @@ func TestParseRunReadStoreRLSUsesDistinctRawAuthority(t *testing.T) {
 		t.Fatalf("raw executor direct table error SQLSTATE = %q: %v", sqlState(err), err)
 	}
 
-	setParseRunReadRawAccess(t, ctx, migratorPool, fixture, false, true)
+	setParseRunReadRawAccess(t, ctx, pools.Fixture, fixture, false, true)
 	if rows, err := store.Rows(ctx, request, authority.ParseRunID, ParseRunRowsCursor{}, 100, true); err != nil || len(rows) != 0 {
 		t.Fatalf("guard-disabled raw rows len=%d: %v", len(rows), err)
 	}
-	setParseRunReadRawAccess(t, ctx, migratorPool, fixture, true, false)
+	setParseRunReadRawAccess(t, ctx, pools.Fixture, fixture, true, false)
 	if rows, err := store.Rows(ctx, request, authority.ParseRunID, ParseRunRowsCursor{}, 100, true); err != nil || len(rows) != 0 {
 		t.Fatalf("capability-disabled raw rows len=%d: %v", len(rows), err)
 	}
 }
 
-func openParseRunReadRawPool(t *testing.T, ctx context.Context) *pgxpool.Pool {
-	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL"))
-	if dsn == "" {
-		t.Fatal("ZAPNA_TEST_RAW_EXECUTOR_DATABASE_URL is required for Plan 13 raw-read RLS evidence")
-	}
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatalf("open parse-run raw executor database: %v", err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
-func assertParseRunReadRawIdentity(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
-	t.Helper()
-	var canLogin, superuser, bypassRLS, createRole, replication bool
-	var rawMember, runtimeMember, maintenanceMember bool
-	err := pool.QueryRow(ctx, `SELECT
-		role.rolcanlogin, role.rolsuper, role.rolbypassrls, role.rolcreaterole, role.rolreplication,
-		pg_has_role(session_user, 'zapna_import_parser_raw_executor', 'MEMBER'),
-		pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER'),
-		pg_has_role(session_user, 'zapna_import_parser_maintenance', 'MEMBER')
-		FROM pg_catalog.pg_roles AS role WHERE role.rolname=current_user`).Scan(
-		&canLogin, &superuser, &bypassRLS, &createRole, &replication,
-		&rawMember, &runtimeMember, &maintenanceMember,
-	)
-	if err != nil || !canLogin || superuser || bypassRLS || createRole || replication || !rawMember || runtimeMember || maintenanceMember {
-		t.Fatalf("raw executor identity is not a least-privilege one-group login: %v", err)
-	}
-}
-
-func setParseRunReadRawAccess(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture parseRunIntegrationFixture, guard, capability bool) {
+func setParseRunReadRawAccess(t *testing.T, ctx context.Context, pool coredb.Beginner, fixture parseRunIntegrationFixture, guard, capability bool) {
 	t.Helper()
 	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, ActorID: fixture.actorID, RequestID: uuid.NewString(),

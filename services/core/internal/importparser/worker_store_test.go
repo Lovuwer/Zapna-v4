@@ -8,7 +8,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 )
 
-func TestImportParseWorkerPersistsDeterministicSafeRowAndTerminalMetadata(t *testing.T) {
+func TestImportParseWorkerImportKindPersistsDeterministicSafeRowAndTerminalMetadata(t *testing.T) {
 	value := "Tea"
 	row := ParsedRow{
 		SourceSheet: "Stock", SourceRow: 2,

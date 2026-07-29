@@ -12,7 +12,7 @@ import (
 	"github.com/zapna/core/internal/importparser"
 )
 
-func TestImportParseWorkerMapsOpaqueRiverPayloadAndAttempts(t *testing.T) {
+func TestImportParseWorkerImportKindMapsOpaqueRiverPayloadAndAttempts(t *testing.T) {
 	runner := &recordingImportParseRunner{}
 	worker := NewImportParseWorker(runner)
 	job := &river.Job[importparser.ParseRunRiverJobArgs]{

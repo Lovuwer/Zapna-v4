@@ -149,7 +149,7 @@ func TestImportParseWorkerReloadsExactAuthorityAndStagesCSVOrXLSX(t *testing.T) 
 	}
 }
 
-func TestImportParseWorkerRejectsExactRunAndReadinessDrift(t *testing.T) {
+func TestImportParseWorkerImportKindRejectsExactRunAndReadinessDrift(t *testing.T) {
 	authority := workerTestAuthority(SourceFormatCSV)
 	for _, test := range []struct {
 		name      string
@@ -190,7 +190,7 @@ func TestImportParseWorkerRejectsExactRunAndReadinessDrift(t *testing.T) {
 	}
 }
 
-func TestImportParseWorkerRejectsOpenedSourceKindDrift(t *testing.T) {
+func TestImportParseWorkerImportKindRejectsOpenedSourceKindDrift(t *testing.T) {
 	authority := workerTestAuthority(SourceFormatCSV)
 	readiness := workerTestReadiness(authority)
 	opened := readiness
@@ -212,7 +212,7 @@ func TestImportParseWorkerRejectsOpenedSourceKindDrift(t *testing.T) {
 	}
 }
 
-func TestImportParseWorkerKindSeparatesIdentityAndIdempotency(t *testing.T) {
+func TestImportParseWorkerImportKindSeparatesIdentityAndIdempotency(t *testing.T) {
 	stock := workerTestAuthority(SourceFormatCSV)
 	fresh := stock
 	fresh.ImportKind = ImportKindFreshProduceSheet
