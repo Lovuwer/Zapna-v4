@@ -238,6 +238,55 @@ Compatibility aliases may exist only as deprecated routes in `api_route_version`
 
 Every OpenAPI enum must declare `x-zapna-enum-mode: open|closed`. Missing mode fails CI. Adding a value to a closed enum is breaking.
 
+Required response additions remain breaking by default.
+
+#### V2-033 required-response addition v1
+
+```text
+exception_id: v2_033_import_kind_required_response_addition_v1
+exception_kind: named_non_emergency_additive_response
+owning_specs: V2-050,V2-033
+allowed_member: import_kind
+allowed_type: string
+allowed_enum: stock_sheet|fresh_produce_sheet
+enum_mode: closed
+application: atomic_full_applicable_set
+emergency_exception_allowed: false
+```
+
+This exception applies only to the atomic full applicable set below:
+
+| Contract | Operation ID | Required response member |
+|---|---|---|
+| Full service | `createImportParseRun` | `ImportParseRunCreated.import_kind` |
+| Full service | `getImportParseRun` | `ImportParseRunSummary.import_kind` |
+| Full service | `listImportParseRunRows` | `ImportParseRunRowsData.import_kind` |
+| Full service | `getImportParseRunSample` | `ImportParseRunSample.import_kind` |
+| Full service | `getImportParseRunHandoff` | `ImportParseRunHandoff.import_kind` |
+| Storefront | `createImportParseRun` | `ImportParseRunCreated.import_kind` |
+| Storefront | `getImportParseRun` | `ImportParseRunSummary.import_kind` |
+| Storefront | `listImportParseRunRows` | `ImportParseRunRowsData.import_kind` |
+
+Every member is a required JSON string with enum
+`stock_sheet | fresh_produce_sheet` and `x-zapna-enum-mode: closed`. The
+exception is valid only when executable proof shows the byte-identical
+`@zapna/api-client-ts` 1.0.0 fixture still parses all three storefront
+responses. It does not change the general required-response or closed-enum
+policies.
+
+Missing, partial, extra, optional, non-string, open-enum, missing-mode, or
+unknown-enum application fails `api:compat`. So does any application to a
+request, path/query/header parameter, cursor, job/River payload, row object, or
+unrelated response; absent old-client proof; metadata or reachable-schema
+drift; a generic exception; or any emergency authorization. The synthetic
+pre-change projection is test authority bound to the exact approved V2-033
+Plan 27 Git head. It cannot become or refresh a released compatibility
+baseline.
+
+This rule adds no route, request control, upload authority, catalog or stock
+authority, ERP/POS transport, V2-048 dependency, emergency action, or
+production-readiness claim.
+
 ### FR-050-004: Required headers
 
 All JSON API responses include:
@@ -1111,6 +1160,7 @@ Aggregated analytics payloads must name `app`, `platform`, SemVer buckets, route
 |---|---|---|---|
 | Controller route lacks registry row | Startup fails in non-local env; CI fails. | Add namespace/route row or mark route internal. | Registry mismatch integration test. |
 | Breaking OpenAPI diff marked additive | CI fails `api-breaking-change-check`. | Add `/v2` route or approved emergency exception. | OpenAPI removed-field fixture. |
+| V2-033 required-response exception is missing, partial, over-broad, source-divergent, or lacks sealed old-client proof | CI fails `api:compat`; emergency evidence and change trailers cannot authorize it. | Restore the exact eight-member candidate and Git-bound projection/old-client evidence, or remove the candidate. | Git-object projection, exact-set classifier, hostile mutation, and old-client adapter tests. |
 | Deprecated route misses `Sunset` header | CI/prod audit fails. | Fix interceptor/cache and replay header audit. | Deprecated route contract test. |
 | Sunset route still invokes handler | CI fails. | Move sunset check before controller dispatch. | Spy test proving handler not called. |
 | Old client omits new optional field | Server defaults field and returns compatible response. | Keep default until support window ends. | Old client fixture test. |
@@ -1328,6 +1378,16 @@ Alerts:
 - Old generated client fixtures for supported versions continue to parse responses.
 - Deprecated route fixtures include `Sunset`, `Deprecation`, `Link`, and metadata.
 - Route-sunset fixture returns RFC 7807-style problem with `successor` and `migration_doc`.
+- V2-033 required-response tests derive the five-service/three-storefront
+  pre-change projection from the exact approved Plan 27 Git object, verify its
+  canonical digest and complete reference closure, accept only the atomic
+  eight-member closed-enum response addition, and reject every partial,
+  over-broad, request/parameter/cursor/job/row, metadata, schema, generic, or
+  emergency mutation.
+- The sealed `@zapna/api-client-ts` 1.0.0 module remains byte-identical and,
+  through a response-only fake transport adapter, parses the three affected
+  storefront responses without sending, requiring, or observing
+  `import_kind`.
 
 ### Mobile/EAS tests
 

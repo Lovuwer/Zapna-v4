@@ -1,0 +1,43 @@
+{
+  "schema_version": "review-verdict.v1",
+  "spec_id": "V2-050",
+  "plan_id": "V2-050-10",
+  "reviewed_base": "5edb154a9d93973e6b43537d563f0ee3d7e7bc24",
+  "reviewed_head": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+  "reviewers": [
+    {
+      "role": "forensic",
+      "model": "codex-auto-review",
+      "reasoning_effort": "xhigh",
+      "artifact": "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/forensic-review.md",
+      "immutable_output_sha256": "c19dce4fc4422807778e043bbffb7849b0dd9e8e88b68b5ae7e98378ef98da49",
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE"
+    },
+    {
+      "role": "authority",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "artifact": "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/authority-review.md",
+      "immutable_output_sha256": "aec800618a3571a55d309fa8b295dcd7973cdea2d552c4bf1d45285381361194",
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE"
+    }
+  ],
+  "artifacts": [
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/forensic-review.md",
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/authority-review.md",
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/finding-resolution.json",
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/verification-commands.json",
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/review-verdict.json"
+  ],
+  "unresolved_findings": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 0
+  },
+  "forensic_slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "authority_slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "combined_slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "v2_033_plan_28_gate": "OPEN"
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-050",
+  "plan_id": "V2-050-10",
+  "reviewed_base": "5edb154a9d93973e6b43537d563f0ee3d7e7bc24",
+  "initial_reviewed_head": "230bd3442b852f43031e891cf1ad24f3b4faa1ef",
+  "final_reviewed_head": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+  "repair_commit": {
+    "sha": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+    "subject": "fix(v2-050): bind response examples and old-client transport"
+  },
+  "findings": [
+    {
+      "id": "V2-050-10-P1-EXAMPLE-CANDIDATE",
+      "severity": "P1",
+      "reviewer": "gpt-5.6-terra",
+      "classification": "slice_owned",
+      "status": "confirmed_repaired_freshly_approved",
+      "initial_head": "230bd3442b852f43031e891cf1ad24f3b4faa1ef",
+      "proof": "The exact candidate mutated schemas but not the generated x-zapna-example and successful response examples required by V2-033 Plan 28, so a valid example-bearing candidate was blocked.",
+      "repair": "The expected candidate now adds stock_sheet deterministically to the exact eight route and successful JSON response examples while whole-projection equality rejects divergence and comparator evidence remains exactly eight schema additions.",
+      "verification": {
+        "red_exit_code": 1,
+        "green_exit_code": 0,
+        "final_exit_code": 0
+      },
+      "fresh_review_verdict": "APPROVE_SLICE_SCOPE"
+    },
+    {
+      "id": "V2-050-10-P2-OLD-CLIENT-TUPLE",
+      "severity": "P2",
+      "reviewer": "codex-auto-review",
+      "classification": "slice_owned",
+      "status": "confirmed_repaired_freshly_approved",
+      "initial_head": "230bd3442b852f43031e891cf1ad24f3b4faa1ef",
+      "proof": "The old-client proof trusted fixture-controlled method and path values and returned status 200 for every operation, so it did not prove the canonical POST create response at status 201.",
+      "repair": "A literal three-operation method/path/status map now validates the fixture before execution; the response adapter returns the validated status and hostile method, path, and status mutations fail closed.",
+      "verification": {
+        "red_exit_code": 1,
+        "green_exit_code": 0,
+        "final_exit_code": 0
+      },
+      "fresh_review_verdict": "APPROVE_SLICE_SCOPE"
+    }
+  ],
+  "unresolved_findings": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 0
+  }
+}

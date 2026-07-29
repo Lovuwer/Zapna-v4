@@ -39,6 +39,8 @@
 - [x] Start `docs/plans/V2-050/V2-050-06-admin-audit-support-operations.md` after plans 01, 02, 04, and 05 define the state machines, mutations, and support-safe response shapes.
 - [x] Start `docs/plans/V2-050/V2-050-07-observability-telemetry-sunset-gates.md` after runtime metrics and compatibility decisions have concrete labels and after data aggregation tables exist.
 - [x] Run `docs/plans/V2-050/V2-050-08-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence and no required gate is in report-only mode without the sign-offs defined by the spec.
+- [ ] Run `docs/plans/V2-050/V2-050-09-v2-033-required-response-exception.md` only after V2-033 Plan 27 records `slice_scope_verdict: APPROVE_SLICE_SCOPE` for the exact runtime head. Plan 09 amends the active V2-050 contract and API classifier for the one named, non-emergency exception `v2_033_import_kind_required_response_addition_v1`; it must complete before V2-033 Plan 28 starts.
+- [ ] Run `docs/plans/V2-050/V2-050-10-v2-033-required-response-exception-review.md` against the exact Plan 09 commit. V2-033 Plan 28 remains gated until both independent reviewers return review-clean slice verdicts for that exact head.
 
 ## Parallel Agent Split
 
@@ -50,6 +52,8 @@
 - [x] Agent F owns admin/audit/support operations only: `services/core/internal/authz`, `services/core/internal/audit`, V2-026 step-up integration points, admin API handlers, blocked-client support endpoint, support runbook, and audit payload tests.
 - [x] Agent G owns observability and telemetry only: `services/core/internal/observability`, `services/core/internal/jobs`, `infra/observability`, `scripts/repo/observability-gate.ts`, sunset gate fixtures, dashboards, alerts, and rollback drill artifacts.
 - [x] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification artifacts, reviewer packet, and declared scope for their assigned review.
+- [ ] Agent H owns only the Plan 09 V2-050 spec amendment, API classifier/gate tests, bound canonical V2-033 pre-change projection, old-client JSON evidence fixture, and separate response-only test adapter. Agent H must keep `packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs` byte-identical and must not edit runtime schemas, current OpenAPI snapshots, generated clients, compatibility baselines, or baseline SHA constants.
+- [ ] Plan 10 dispatches two read-only reviewers concurrently: `codex-auto-review` at `xhigh` for forensic classifier/fixture/failure-path review and Terra at `xhigh` for V2-050 source authority, scope, and dependency adjudication. Neither reviewer may edit files or approve full production readiness.
 
 ## Cross-Plan Rules
 
@@ -68,6 +72,8 @@
 - [x] `sunset` routes never invoke controller handlers.
 - [x] Support operators cannot override compatibility decisions.
 - [x] Rollback must preserve route registry rows, audit events, compatibility aggregates, EAS rollout decisions, and generated-client evidence.
+- [ ] `v2_033_import_kind_required_response_addition_v1` is a named non-emergency classification exception, not a reusable policy: Plan 09 proves it with a canonical projection bound to the exact review-clean Plan 27 head and a byte-identical old client exercised through a response-only adapter; live Plan 09 exception subsets remain `not_applicable`, empty, and ID-free while ordinary baseline additions remain separately visible, and V2-033 Plans 28-29 own the first actual exception-subset assertion after the field is published. It applies atomically to the exact V2-033 response members and operations named in Plan 09, never authorizes a request/parameter/cursor/job/row field, and cannot use the V2-050 emergency-exception path.
+- [ ] The three frozen compatibility baselines and their SHA constants remain immutable. Plan 09 uses a bounded synthetic pre-change fixture because the frozen baselines predate the V2-033 parse routes; neither Plan 09 nor V2-033 Plan 28 may refresh those baselines to manufacture comparison authority.
 
 ## Spec Coverage Matrix
 
@@ -81,6 +87,8 @@
 | FR-050-013 admin API, permissions matrix, support/admin operations, audit payload contracts, blocked-client support endpoint | `V2-050-06-admin-audit-support-operations.md` |
 | Background jobs, compatibility aggregates, sunset gate formulas, metrics, logs, traces, dashboards, alerts, security/privacy telemetry rules | `V2-050-07-observability-telemetry-sunset-gates.md` |
 | Acceptance criteria, rollout plan, rollback plan, Definition of Done, production enablement, independent readiness decision | `V2-050-08-production-readiness-review.md` |
+| Named non-emergency classification exception for the atomic V2-033 `import_kind` required-response addition, synthetic pre-change authority, and executable old-client parsing proof | `V2-050-09-v2-033-required-response-exception.md` |
+| Independent forensic and source-authority review of the V2-033 required-response exception before V2-033 Plan 28 | `V2-050-10-v2-033-required-response-exception-review.md` |
 
 ## Final Verification For V2-050 Plan Set
 

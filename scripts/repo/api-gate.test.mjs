@@ -2012,6 +2012,289 @@ test("classifies additive and breaking schema changes", () => {
   assert.equal(apiGate.classifyOpenAPIChange(baseline, breaking, "V2-050").change_class, "breaking");
 });
 
+test("V2-033 import_kind required-response exception fixture is Git-bound canonical authority", async () => {
+  const authority = await apiGate.loadV2033RequiredResponseAuthority(process.cwd());
+
+  assert.deepEqual(Object.keys(authority.fixture).sort(), [
+    "exception_id",
+    "plan_27_reviewed_head",
+    "projection_sha256",
+    "schema_version",
+    "service",
+    "storefront",
+  ]);
+  assert.equal(authority.fixture.schema_version, "v2-033-import-kind-required-response-prechange.v1");
+  assert.equal(authority.fixture.exception_id, "v2_033_import_kind_required_response_addition_v1");
+  assert.equal(authority.fixture.plan_27_reviewed_head, "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e");
+  assert.match(authority.fixture.projection_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(authority.fixture.service, authority.projection.service);
+  assert.deepEqual(authority.fixture.storefront, authority.projection.storefront);
+});
+
+test("required-response exception classifies exactly eight V2-033 import_kind additions", async () => {
+  const authority = await apiGate.loadV2033RequiredResponseAuthority(process.cwd());
+  const candidate = apiGate.createV2033ImportKindCandidate(authority.projection);
+  const result = await apiGate.classifyV2033RequiredResponseException(process.cwd(), candidate);
+
+  assert.equal(result.change_class, "additive");
+  assert.equal(result.required_response_exception_state, "applicable");
+  assert.deepEqual(result.required_response_exception_ids, [
+    "v2_033_import_kind_required_response_addition_v1",
+  ]);
+  assert.equal(result.required_response_exception_changes.length, 8);
+  assert.equal(result.ordinary_compatibility_changes.length, 0);
+  for (const item of result.required_response_exception_changes) {
+    assert.equal(item.change_class, "additive");
+    assert.equal(
+      item.required_response_exception_id,
+      "v2_033_import_kind_required_response_addition_v1",
+    );
+    assert.match(item.message, /\.import_kind was added as required$/);
+    assert.equal(item.compatibility_exempt, false);
+  }
+  for (const [surface, method, path, responseStatus] of [
+    ["service", "post", "/v1/imports/parse-runs", "201"],
+    ["service", "get", "/v1/imports/parse-runs/{parse_run_id}", "200"],
+    ["service", "get", "/v1/imports/parse-runs/{parse_run_id}/rows", "200"],
+    ["service", "get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "200"],
+    ["service", "get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "200"],
+    ["storefront", "post", "/v1/imports/parse-runs", "201"],
+    ["storefront", "get", "/v1/imports/parse-runs/{parse_run_id}", "200"],
+    ["storefront", "get", "/v1/imports/parse-runs/{parse_run_id}/rows", "200"],
+  ]) {
+    const operation = candidate[surface].paths[path][method];
+    assert.equal(operation["x-zapna-example"].import_kind, "stock_sheet");
+    assert.equal(
+      operation.responses[responseStatus].content["application/json"].example.data.import_kind,
+      "stock_sheet",
+    );
+  }
+});
+
+test("required-response exception rejects partial broad hostile and metadata drift", async () => {
+  const authority = await apiGate.loadV2033RequiredResponseAuthority(process.cwd());
+  const exact = apiGate.createV2033ImportKindCandidate(authority.projection);
+  const cases = [
+    ["partial set", (value) => {
+      delete value.storefront.components.schemas.ImportParseRunCreated.properties.import_kind;
+      value.storefront.components.schemas.ImportParseRunCreated.required =
+        value.storefront.components.schemas.ImportParseRunCreated.required.filter((item) => item !== "import_kind");
+    }],
+    ["optional field", (value) => {
+      value.service.components.schemas.ImportParseRunSummary.required =
+        value.service.components.schemas.ImportParseRunSummary.required.filter((item) => item !== "import_kind");
+    }],
+    ["wrong type", (value) => {
+      value.service.components.schemas.ImportParseRunRowsData.properties.import_kind.type = "integer";
+    }],
+    ["third enum", (value) => {
+      value.service.components.schemas.ImportParseRunSample.properties.import_kind.enum.push("unknown");
+    }],
+    ["missing enum", (value) => {
+      delete value.service.components.schemas.ImportParseRunSample.properties.import_kind.enum;
+    }],
+    ["missing enum mode", (value) => {
+      delete value.storefront.components.schemas.ImportParseRunSummary.properties.import_kind["x-zapna-enum-mode"];
+    }],
+    ["open enum", (value) => {
+      value.service.components.schemas.ImportParseRunHandoff.properties.import_kind["x-zapna-enum-mode"] = "open";
+    }],
+    ["request placement", (value) => {
+      const schema = value.service.components.schemas.CreateImportParseRunRequest;
+      schema.properties.import_kind = { type: "string" };
+      schema.required.push("import_kind");
+    }],
+    ["parameter placement", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs/{parse_run_id}"].get.parameters.push({
+        name: "import_kind",
+        in: "query",
+        required: false,
+        schema: { type: "string" },
+      });
+    }],
+    ["header parameter placement", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs/{parse_run_id}"].get.parameters.push({
+        name: "X-Import-Kind",
+        in: "header",
+        required: false,
+        schema: { type: "string" },
+      });
+    }],
+    ["path parameter placement", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs/{parse_run_id}"].get.parameters.push({
+        name: "import_kind",
+        in: "path",
+        required: true,
+        schema: { type: "string" },
+      });
+    }],
+    ["cursor placement", (value) => {
+      value.storefront.components.schemas.CursorPayload = {
+        type: "object",
+        properties: { import_kind: { type: "string" } },
+      };
+    }],
+    ["job placement", (value) => {
+      value.service.components.schemas.RiverJobPayload = {
+        type: "object",
+        properties: { import_kind: { type: "string" } },
+      };
+    }],
+    ["row placement", (value) => {
+      value.service.components.schemas.ImportParseRunSampleRow.properties.import_kind = { type: "string" };
+    }],
+    ["existing property drift", (value) => {
+      value.service.components.schemas.ImportParseRunCreated.properties.parse_run_id.type = "integer";
+    }],
+    ["response status", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.responses["202"] =
+        value.service.paths["/v1/imports/parse-runs"].post.responses["201"];
+      delete value.service.paths["/v1/imports/parse-runs"].post.responses["201"];
+    }],
+    ["route example divergence", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].import_kind =
+        "fresh_produce_sheet";
+    }],
+    ["response example invalid kind", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs"].post.responses["201"]
+        .content["application/json"].example.data.import_kind = "unknown";
+    }],
+    ["operation id", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs"].post.operationId = "genericCreate";
+    }],
+    ["method removal", (value) => {
+      delete value.storefront.paths["/v1/imports/parse-runs"].post;
+    }],
+    ["path removal", (value) => {
+      delete value.service.paths["/v1/internal/imports/parse-runs/{parse_run_id}/sample"];
+    }],
+    ["security", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.security = [];
+    }],
+    ["description", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.description = "hostile";
+    }],
+    ["tags", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.tags = ["hostile"];
+    }],
+    ["deprecation", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.deprecated = true;
+    }],
+    ["operation metadata", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.summary = "hostile drift";
+    }],
+    ["request body drift", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post.requestBody.required = false;
+    }],
+    ["reachable schema drift", (value) => {
+      value.service.components.schemas.CreateImportParseRunEnvelope.description = "hostile";
+    }],
+    ["unrelated required response", (value) => {
+      const schema = value.storefront.components.schemas.ImportParseRunCreated;
+      schema.properties.unrelated = { type: "string" };
+      schema.required.push("unrelated");
+    }],
+    ["generic exception id", (value) => {
+      value.exception_id = "required_response_addition";
+    }],
+    ["emergency evidence", (value) => {
+      value.emergency_exception = { approved: true };
+      delete value.service.components.schemas.ImportParseRunHandoff.properties.import_kind;
+    }],
+  ];
+
+  for (const [name, mutate] of cases) {
+    const candidate = structuredClone(exact);
+    mutate(candidate);
+    const result = await apiGate.classifyV2033RequiredResponseException(process.cwd(), candidate);
+    assert.equal(result.change_class, "breaking", name);
+    assert.equal(result.required_response_exception_state, "blocked", name);
+    assert.deepEqual(result.required_response_exception_ids, [], name);
+    assert.equal(
+      result.required_response_exception_changes.some((item) =>
+        item.required_response_exception_id === "v2_033_import_kind_required_response_addition_v1"),
+      false,
+      name,
+    );
+  }
+});
+
+test("required-response exception rejects self-consistent source-divergent fixture authority", async () => {
+  const root = join(tmpdir(), `zapna-v2-033-authority-${Date.now()}`);
+  await rm(root, { recursive: true, force: true });
+  const cloned = spawnSync("git", ["clone", "-q", "--shared", process.cwd(), root], { encoding: "utf8" });
+  assert.equal(cloned.status, 0, cloned.stderr);
+  const fixturePath = join(root, "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json");
+  await mkdir(join(root, "scripts/repo/fixtures/v2-033"), { recursive: true });
+  await rm(fixturePath, { force: true });
+  const original = JSON.parse(await readFile(
+    join(process.cwd(), "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json"),
+    "utf8",
+  ));
+  await assert.rejects(
+    apiGate.loadV2033RequiredResponseAuthority(root),
+    /ENOENT|no such file/i,
+    "missing fixture",
+  );
+  await writeFile(fixturePath, "{");
+  await assert.rejects(
+    apiGate.loadV2033RequiredResponseAuthority(root),
+    /invalid|unterminated|expected string/i,
+    "malformed fixture",
+  );
+  await writeFile(fixturePath, "{\"schema_version\":\"a\",\"schema_version\":\"b\"}");
+  await assert.rejects(
+    apiGate.loadV2033RequiredResponseAuthority(root),
+    /duplicate object key/i,
+    "duplicate fixture key",
+  );
+  await writeFile(fixturePath, "{\"schema_version\":\"\\ud800\"}");
+  await assert.rejects(
+    apiGate.loadV2033RequiredResponseAuthority(root),
+    /I-JSON rejects lone high surrogate/i,
+    "non-I-JSON fixture",
+  );
+  const badDigest = structuredClone(original);
+  badDigest.projection_sha256 = `sha256:${"0".repeat(64)}`;
+  await writeFile(fixturePath, `${canonicalTestJSON(badDigest)}\n`);
+  await assert.rejects(
+    apiGate.loadV2033RequiredResponseAuthority(root),
+    /projection or digest/i,
+    "projection digest mismatch",
+  );
+  const cases = [
+    ["extra top-level field", (fixture) => {
+      fixture.generic_exception = true;
+    }],
+    ["self-consistent projection mutation", (fixture) => {
+      fixture.service.info.title = "source-divergent";
+    }],
+    ["incomplete reference closure", (fixture) => {
+      delete fixture.service.components.schemas.ImportParseRunCreated;
+    }],
+    ["different valid Git head", (fixture) => {
+      fixture.plan_27_reviewed_head = spawnSync("git", ["rev-parse", "HEAD"], {
+        cwd: root,
+        encoding: "utf8",
+      }).stdout.trim();
+    }],
+  ];
+
+  for (const [name, mutate] of cases) {
+    const fixture = structuredClone(original);
+    mutate(fixture);
+    fixture.projection_sha256 = `sha256:${createHash("sha256")
+      .update(canonicalTestJSON({ service: fixture.service, storefront: fixture.storefront }))
+      .digest("hex")}`;
+    await writeFile(fixturePath, `${canonicalTestJSON(fixture)}\n`);
+    await assert.rejects(
+      apiGate.loadV2033RequiredResponseAuthority(root),
+      /top-level|identity|reviewed-head|projection|digest|Git objects/i,
+      name,
+    );
+  }
+});
+
 test("classifies OpenAPI parameter additions, removals, schema changes, and requiredness changes", () => {
   const cases = [
     {
@@ -2066,6 +2349,97 @@ test("old-client fixture gate verifies required compatibility cases", async () =
   const check = await apiGate.checkOldClientCompatibilityFixtures(root);
 
   assert.equal(check.status, "pass");
+});
+
+test("old-client fixture parses all V2-033 required responses through sealed client adapter", async () => {
+  const root = process.cwd();
+  const fixture = JSON.parse(await readFile(
+    join(root, "packages/api-contracts/fixtures/old-client-compatibility.v1.json"),
+    "utf8",
+  ));
+  const operations = fixture.v2_033_required_response_additions
+    .map((item) => item.operation_id)
+    .sort();
+  assert.deepEqual(operations, [
+    "createImportParseRun",
+    "getImportParseRun",
+    "listImportParseRunRows",
+  ]);
+  assert.deepEqual(
+    fixture.v2_033_required_response_additions.map((item) => [
+      item.operation_id,
+      item.method,
+      item.path,
+      item.response_status,
+    ]),
+    [
+      ["createImportParseRun", "POST", "/v1/imports/parse-runs", 201],
+      ["getImportParseRun", "GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444", 200],
+      ["listImportParseRunRows", "GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows", 200],
+    ],
+  );
+
+  const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+  assert.equal(check.status, "pass", check.message);
+
+  const sealedBytes = await readFile(
+    join(root, "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"),
+  );
+  assert.equal(
+    createHash("sha256").update(sealedBytes).digest("hex"),
+    "7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a",
+  );
+  const adapterSource = await readFile(
+    join(root, "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs"),
+    "utf8",
+  );
+  assert.equal(adapterSource.includes("import_kind"), false);
+  assert.equal(adapterSource.includes("JSON.parse"), false);
+  assert.match(adapterSource, /status: fixture\.response_status/);
+});
+
+test("old-client fixture parses all V2-033 hostile omissions and authority attempts fail closed", async () => {
+  const sourceRoot = process.cwd();
+  const mutations = [
+    ["missing case", (fixture) => fixture.v2_033_required_response_additions.pop()],
+    ["missing kind", (fixture) => delete fixture.v2_033_required_response_additions[0].current_response.data.import_kind],
+    ["invalid kind", (fixture) => {
+      fixture.v2_033_required_response_additions[1].current_response.data.import_kind = "unknown";
+    }],
+    ["request authority", (fixture) => {
+      fixture.v2_033_required_response_additions[0].old_client_request_body.import_kind = "stock_sheet";
+    }],
+    ["observed old knowledge", (fixture) => {
+      fixture.v2_033_required_response_additions[2].expected_old_client_observation.import_kind = "stock_sheet";
+    }],
+    ["method drift", (fixture) => {
+      fixture.v2_033_required_response_additions[0].method = "GET";
+    }],
+    ["path drift", (fixture) => {
+      fixture.v2_033_required_response_additions[1].path = "/v1/imports/parse-runs/other";
+    }],
+    ["response status drift", (fixture) => {
+      fixture.v2_033_required_response_additions[0].response_status = 200;
+    }],
+  ];
+  for (const [name, mutate] of mutations) {
+    const root = join(tmpdir(), `zapna-v2-033-old-client-${name.replaceAll(" ", "-")}`);
+    await rm(root, { recursive: true, force: true });
+    await mkdir(join(root, "packages/api-contracts"), { recursive: true });
+    await cp(
+      join(sourceRoot, "packages/api-contracts/fixtures"),
+      join(root, "packages/api-contracts/fixtures"),
+      { recursive: true },
+    );
+    const fixturePath = join(root, "packages/api-contracts/fixtures/old-client-compatibility.v1.json");
+    const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
+    mutate(fixture);
+    await writeFile(fixturePath, JSON.stringify(fixture));
+
+    const check = await apiGate.checkOldClientCompatibilityFixtures(root);
+    assert.equal(check.status, "fail", name);
+    assert.match(check.message, /V2-033|v2_033|import_kind|operation IDs|observation|method|path|status/i, name);
+  }
 });
 
 test("old-client fixture gate requires executable supported old generated client parsers", async () => {
@@ -2814,8 +3188,8 @@ async function writeOldClientFixture(root, overrides = {}) {
     unknown_optional_response_fields: [
       {
         name: "unknown",
-        current_response: { data: { decision: "supported", extra: true }, meta: { schema_version: "1.1.0" } },
-        required_known_fields: ["/data/decision", "/meta/schema_version"],
+        current_response: { data: { decision: "supported", reason: "no_active_block", extra: true }, meta: { schema_version: "1.1.0" } },
+        required_known_fields: ["/data/decision", "/data/reason", "/meta/schema_version"],
       },
     ],
     new_optional_request_defaults: [
@@ -2851,6 +3225,41 @@ async function writeOldClientFixture(root, overrides = {}) {
         expected_support_until_at: "2026-07-29T00:00:00.000Z",
       },
     ],
+    v2_033_required_response_additions: [
+      {
+        name: "create",
+        operation_id: "createImportParseRun",
+        method: "POST",
+        path: "/v1/imports/parse-runs",
+        response_status: 201,
+        old_client_request_body: { upload_id: "u", store_id: "s", outlet_id: "o" },
+        current_response: { data: { parse_run_id: "r", state: "created", source_format: "csv", import_kind: "stock_sheet" } },
+        expected_old_client_observation: { parse_run_id: "r", state: "created", source_format: "csv" },
+      },
+      {
+        name: "summary",
+        operation_id: "getImportParseRun",
+        method: "GET",
+        path: "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444",
+        response_status: 200,
+        current_response: { data: { parse_run_id: "r", state: "staged", row_count_staged: 2, import_kind: "fresh_produce_sheet" } },
+        expected_old_client_observation: { parse_run_id: "r", state: "staged", row_count_staged: 2 },
+      },
+      {
+        name: "rows",
+        operation_id: "listImportParseRunRows",
+        method: "GET",
+        path: "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows",
+        response_status: 200,
+        current_response: { data: { import_kind: "stock_sheet", rows: [], page: { next_cursor: null } } },
+        expected_old_client_observation: { row_count: 0, next_cursor: null },
+      },
+    ],
+    v2_033_response_adapter: {
+      adapter_module: "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs",
+      client_module: "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+      sealed_client_sha256: "sha256:7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a",
+    },
     supported_old_clients: [
       {
         client_package_name: "@zapna/api-client-ts",
@@ -2862,7 +3271,7 @@ async function writeOldClientFixture(root, overrides = {}) {
             name: "parse-unknown-response-fields",
             source_category: "unknown_optional_response_fields",
             source_name: "unknown",
-            expected_result: { decision: "supported", schema_version: "1.1.0" },
+            expected_result: { decision: "supported", reason: "no_active_block", schema_version: "1.1.0" },
           },
           {
             name: "parse-defaulted-request-field",
@@ -2909,139 +3318,14 @@ async function writeOldClientFixture(root, overrides = {}) {
 
 async function writeOldClientParser(root) {
   await mkdir(join(root, "packages/api-contracts/fixtures/old-clients"), { recursive: true });
-  await writeFile(join(root, "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"), `export const OLD_GENERATED_CLIENT_SNAPSHOT = {
-  package_name: "@zapna/api-client-ts",
-  package_version: "1.0.0",
-  generated_client_snapshot: true,
-  api_major: 1,
-  generated_core_sha256: "sha256:test",
-  public_exports: [
-    "API_CLIENT_VERSION",
-    "createZapnaApiClient",
-    "metadataFromResponse",
-    "blockKindForStatus",
-  ],
-  exercised_behaviors: [
-    "unknown_optional_response_fields",
-    "new_optional_request_defaults",
-    "deprecated_route_headers",
-    "sunset_route_problems",
-    "blocked_client_problems",
-  ],
-};
-
-export const API_CLIENT_VERSION = "1.0.0";
-
-export function createZapnaApiClient({ baseUrl, fetch }) {
-  return {
-    GET: (path) => request({ baseUrl, fetch, method: "GET", path }),
-    POST: (path, init = {}) => request({ baseUrl, fetch, method: "POST", path, body: init.body }),
-  };
-}
-
-export function metadataFromResponse(response) {
-  const compatibilityDecision = response.headers.get("X-Zapna-Compatibility-Decision");
-  return {
-    status: response.status,
-    block_kind: blockKindForStatus(response.status, compatibilityDecision),
-    schema_version: response.headers.get("X-Zapna-Schema-Version"),
-    route_status: response.headers.get("X-Zapna-Route-Status"),
-    deprecation: response.headers.get("Deprecation"),
-    sunset: response.headers.get("Sunset"),
-    link: response.headers.get("Link"),
-  };
-}
-
-export function blockKindForStatus(status, compatibilityDecision) {
-  if (compatibilityDecision === "kill_switch_blocked") return "kill_switch";
-  if (compatibilityDecision === "force_upgrade") return "force_upgrade";
-  if (status === 410) return "route_sunset";
-  if (status === 426) return "force_upgrade";
-  if (status === 503) return "kill_switch";
-  return "none";
-}
-
-export function createOldGeneratedClientFixtureRunner() {
-  return {
-    async executeFixture(fixture) {
-      const client = createZapnaApiClient({
-        baseUrl: "https://api.zapna.invalid",
-        fetch: (request) => fixtureResponse(request, fixture),
-      });
-      switch (fixture.kind) {
-        case "unknown_optional_response_fields": {
-          const result = await client.GET("/v1/_meta/version-policy");
-          return { decision: result.data.data.decision, schema_version: result.data.meta.schema_version };
-        }
-        case "new_optional_request_defaults": {
-          const result = await client.POST("/v1/admin/api-versioning/mobile-policies", { body: fixture.old_client_request_body });
-          return { update_channel: result.data.update_channel };
-        }
-        case "deprecated_route_headers": {
-          const result = await client.GET("/v1/_meta/routes");
-          return { route_status: result.metadata.route_status };
-        }
-        case "sunset_route_problems": {
-          const result = await client.GET("/v1/retired/resource");
-          return { status: result.response.status, successor: result.error.meta.successor, migration_doc: result.error.meta.migration_doc };
-        }
-        case "blocked_client_problems": {
-          const result = await client.GET("/v1/customer/profile");
-          return { status: result.response.status, support_route: result.error.meta.support_route };
-        }
-        default:
-          throw new Error(\`unsupported old-client fixture kind \${fixture.kind}\`);
-      }
-    },
-  };
-}
-
-async function request({ baseUrl, fetch, method, path, body }) {
-  const request = new Request(new URL(path, baseUrl), {
-    method,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-  });
-  const response = await fetch(request);
-  const payload = await response.json();
-  const result = { response, metadata: metadataFromResponse(response) };
-  if (response.status >= 400) {
-    result.error = payload;
-  } else {
-    result.data = payload;
-  }
-  return result;
-}
-
-async function fixtureResponse(request, fixture) {
-  switch (fixture.kind) {
-    case "unknown_optional_response_fields":
-      return jsonResponse(fixture.current_response, 200, { "X-Zapna-Schema-Version": fixture.current_response.meta.schema_version });
-    case "new_optional_request_defaults": {
-      const requestBody = await request.json();
-      if (Object.hasOwn(requestBody, "update_channel")) {
-        throw new Error("old generated client sent new optional update_channel field");
-      }
-      return jsonResponse(fixture.server_defaulted_body);
-    }
-    case "deprecated_route_headers":
-      return jsonResponse({}, 200, fixture.headers);
-    case "sunset_route_problems":
-      return jsonResponse({ code: "api.route_sunset", meta: fixture.problem.meta }, fixture.status);
-    case "blocked_client_problems":
-      return jsonResponse({ code: "mobile.force_upgrade_required", meta: { support_route: fixture.support_route } }, fixture.status, { "X-Zapna-Compatibility-Decision": fixture.status === 503 ? "kill_switch_blocked" : "force_upgrade" });
-    default:
-      throw new Error(\`unsupported old-client fixture kind \${fixture.kind}\`);
-  }
-}
-
-function jsonResponse(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
-`);
+  await cp(
+    join(process.cwd(), "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"),
+    join(root, "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs"),
+  );
+  await cp(
+    join(process.cwd(), "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs"),
+    join(root, "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs"),
+  );
 }
 
 async function createGitFixture(prefix) {
@@ -3080,6 +3364,13 @@ function git(root, args) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   return result.stdout.trim();
+}
+
+function canonicalTestJSON(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalTestJSON).join(",")}]`;
+  return `{${Object.keys(value).sort().map((key) =>
+    `${JSON.stringify(key)}:${canonicalTestJSON(value[key])}`).join(",")}}`;
 }
 
 function restoreEnv(name, value) {

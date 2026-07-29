@@ -110,6 +110,101 @@
       "expected_support_until_at": "2026-07-29T00:00:00.000Z"
     }
   ],
+  "v2_033_required_response_additions": [
+    {
+      "name": "v2-033-create-parse-run-current-response",
+      "operation_id": "createImportParseRun",
+      "method": "POST",
+      "path": "/v1/imports/parse-runs",
+      "response_status": 201,
+      "old_client_request_body": {
+        "upload_id": "11111111-1111-4111-8111-111111111111",
+        "store_id": "22222222-2222-4222-8222-222222222222",
+        "outlet_id": "33333333-3333-4333-8333-333333333333"
+      },
+      "current_response": {
+        "data": {
+          "parse_run_id": "44444444-4444-4444-8444-444444444444",
+          "upload_id": "11111111-1111-4111-8111-111111111111",
+          "state": "created",
+          "source_format": "csv",
+          "parser_version": "v2-033-fixture.1",
+          "import_kind": "stock_sheet"
+        },
+        "meta": {
+          "request_id": "v2-033-old-client-create",
+          "schema_version": "1.0.0"
+        }
+      },
+      "expected_old_client_observation": {
+        "parse_run_id": "44444444-4444-4444-8444-444444444444",
+        "state": "created",
+        "source_format": "csv"
+      }
+    },
+    {
+      "name": "v2-033-get-parse-run-current-response",
+      "operation_id": "getImportParseRun",
+      "method": "GET",
+      "path": "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444",
+      "response_status": 200,
+      "current_response": {
+        "data": {
+          "parse_run_id": "44444444-4444-4444-8444-444444444444",
+          "upload_id": "11111111-1111-4111-8111-111111111111",
+          "upload_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "parser_version": "v2-033-fixture.1",
+          "state": "staged",
+          "source_format": "csv",
+          "import_kind": "fresh_produce_sheet",
+          "row_count_total": 2,
+          "row_count_staged": 2,
+          "row_count_error": 0,
+          "created_at": "2026-07-29T00:00:00Z",
+          "updated_at": "2026-07-29T00:00:01Z"
+        },
+        "meta": {
+          "request_id": "v2-033-old-client-summary",
+          "schema_version": "1.0.0"
+        }
+      },
+      "expected_old_client_observation": {
+        "parse_run_id": "44444444-4444-4444-8444-444444444444",
+        "state": "staged",
+        "row_count_staged": 2
+      }
+    },
+    {
+      "name": "v2-033-list-parse-run-rows-current-response",
+      "operation_id": "listImportParseRunRows",
+      "method": "GET",
+      "path": "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows",
+      "response_status": 200,
+      "current_response": {
+        "data": {
+          "import_kind": "stock_sheet",
+          "rows": [],
+          "page": {
+            "next_cursor": null,
+            "limit": 25
+          }
+        },
+        "meta": {
+          "request_id": "v2-033-old-client-rows",
+          "schema_version": "1.0.0"
+        }
+      },
+      "expected_old_client_observation": {
+        "row_count": 0,
+        "next_cursor": null
+      }
+    }
+  ],
+  "v2_033_response_adapter": {
+    "adapter_module": "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs",
+    "client_module": "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+    "sealed_client_sha256": "sha256:7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a"
+  },
   "supported_old_clients": [
     {
       "client_package_name": "@zapna/api-client-ts",
