@@ -2631,6 +2631,40 @@ test("V2-033 compatibility packet allows only the independent-review self-cycle 
   }
 });
 
+test("V2-033 compatibility packet bootstraps without only its own command while the final gate requires it", async () => {
+  const packetCommand = evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.at(-1);
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-packet-bootstrap-"));
+  const fixture = await writeV2033CompatibilityFixture(root, { omitVerificationCommand: packetCommand });
+
+  const result = await pack.buildReviewerPacket({
+    root,
+    spec: "V2-033",
+    scope: "current-spec-compatibility",
+  });
+  assert.equal(result.ok, true, result.errors.join("\n"));
+
+  const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+    packetPath: result.out,
+    currentCheckout: fixture.checkout,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-VERIFICATION")?.status, "fail");
+  assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE");
+});
+
+test("V2-033 compatibility packet rejects every omitted non-self command", async () => {
+  for (const command of evidence.REQUIRED_V2_033_COMPATIBILITY_PRE_PACKET_COMMANDS) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-packet-hostile-"));
+    await writeV2033CompatibilityFixture(root, { omitVerificationCommand: command });
+    const result = await pack.buildReviewerPacket({
+      root,
+      spec: "V2-033",
+      scope: "current-spec-compatibility",
+    });
+    assert.equal(result.ok, false, command);
+    assert.equal(result.classification.slice_blockers.includes("V2-033-COMPATIBILITY-VERIFICATION"), true, command);
+  }
+});
+
 test("V2-033 compatibility requires supplied detached attestation semantics to match Plan 32", async () => {
   const matchingRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-attestation-matching-"));
   const matchingFixture = await writeV2033CompatibilityFixture(matchingRoot);
@@ -2776,18 +2810,20 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
     schema_version: "verification-command-evidence.v1",
     spec_id: "V2-033",
     reviewed_checkout: checkout,
-    commands: readiness.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.map((command, index) => ({
-      command,
-      exit_code: 0,
-      result: "passed",
-      status: "pass",
-      summary: `${command} passed with failed=0`,
-      started_at: `2026-07-29T00:${String(index).padStart(2, "0")}:00.000Z`,
-      ended_at: `2026-07-29T00:${String(index).padStart(2, "0")}:30.000Z`,
-      actor: "codex",
-      tool: "zapna-cloud-worker",
-      artifacts: [],
-    })),
+    commands: readiness.REQUIRED_V2_033_COMPATIBILITY_COMMANDS
+      .filter((command) => command !== options.omitVerificationCommand)
+      .map((command, index) => ({
+        command,
+        exit_code: 0,
+        result: "passed",
+        status: "pass",
+        summary: `${command} passed with failed=0`,
+        started_at: `2026-07-29T00:${String(index).padStart(2, "0")}:00.000Z`,
+        ended_at: `2026-07-29T00:${String(index).padStart(2, "0")}:30.000Z`,
+        actor: "codex",
+        tool: "zapna-cloud-worker",
+        artifacts: [],
+      })),
   });
   return { checkout };
 }

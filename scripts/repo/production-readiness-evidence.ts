@@ -139,6 +139,8 @@ export const REQUIRED_V2_033_COMPATIBILITY_COMMANDS = [
   "corepack pnpm repo:docs --report json",
   "corepack pnpm production-readiness:pack -- --spec V2-033 --scope current-spec-compatibility --out docs/release/production-readiness/v2-033/reviewer-packet.md",
 ];
+export const REQUIRED_V2_033_COMPATIBILITY_PRE_PACKET_COMMANDS =
+  REQUIRED_V2_033_COMPATIBILITY_COMMANDS.slice(0, -1);
 
 export const REQUIRED_V2_029_VERIFICATION_COMMANDS = [
   'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/observability-gate.test.mjs',

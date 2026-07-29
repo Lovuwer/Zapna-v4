@@ -8,6 +8,10 @@ test("V2-033 compatibility verification registry exactly matches Plan 32", () =>
   assert.equal(evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.at(-1),
     "corepack pnpm production-readiness:pack -- --spec V2-033 --scope current-spec-compatibility --out docs/release/production-readiness/v2-033/reviewer-packet.md");
   assert.equal(new Set(evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS).size, 13);
+  assert.deepEqual(
+    evidence.REQUIRED_V2_033_COMPATIBILITY_PRE_PACKET_COMMANDS,
+    evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.slice(0, -1),
+  );
 });
 
 test("V2-029 verification command registry matches the Plan 08 gate surface", () => {

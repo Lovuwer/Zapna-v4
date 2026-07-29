@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { exactObjectKeys, verifyDetachedEd25519Manifest } from "../../tools/gate-runner/src/trusted-evidence.mjs";
 import { validateV2033ImportKindFixtureLedger } from "./observability-gate.ts";
-import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_033_COMPATIBILITY_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_033_COMPATIBILITY_COMMANDS, REQUIRED_V2_033_COMPATIBILITY_PRE_PACKET_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -1970,18 +1970,22 @@ export async function buildV2033EvidenceChecks(root, {
 
 export async function buildV2033CompatibilityEvidenceChecks(root, {
   packetPath,
+  allowMissingPacketCommand = false,
   currentCheckout,
   externalEvidenceAuthority,
   finalReviewAuthority,
 } = {}) {
   const verification = await readJsonIfExists(root, V2_033_VERIFICATION_PATH);
   const verificationEntries = Array.isArray(verification) ? verification : verification?.commands;
+  const requiredCommands = allowMissingPacketCommand
+    ? REQUIRED_V2_033_COMPATIBILITY_PRE_PACKET_COMMANDS
+    : REQUIRED_V2_033_COMPATIBILITY_COMMANDS;
   const verificationValidation = Array.isArray(verificationEntries)
     ? validateVerificationEvidence(
-      entriesForRequiredCommands(verificationEntries, REQUIRED_V2_033_COMPATIBILITY_COMMANDS),
-      REQUIRED_V2_033_COMPATIBILITY_COMMANDS,
+      entriesForRequiredCommands(verificationEntries, requiredCommands),
+      requiredCommands,
     )
-    : { ok: false, missing_commands: REQUIRED_V2_033_COMPATIBILITY_COMMANDS, invalid_entries: [] };
+    : { ok: false, missing_commands: requiredCommands, invalid_entries: [] };
   const reviews = await Promise.all(V2_033_COMPATIBILITY_REVIEW_PATHS.map((path) => readTextIfExists(root, path)));
   const findingResolutions = await Promise.all(V2_033_COMPATIBILITY_REVIEW_PATHS.map((path) =>
     readJsonIfExists(root, path.replace(/review\.md$/, "finding-resolution.json"))));
@@ -2015,7 +2019,7 @@ export async function buildV2033CompatibilityEvidenceChecks(root, {
     check(
       verificationValidation.ok,
       "V2-033-COMPATIBILITY-VERIFICATION",
-      "The compatibility ledger covers every exact Plan 32 repository command.",
+      "The compatibility ledger covers every required exact Plan 32 repository command.",
       `Compatibility verification is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`,
       [V2_033_VERIFICATION_PATH],
     ),

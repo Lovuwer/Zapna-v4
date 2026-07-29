@@ -355,6 +355,7 @@ async function writeV2033CompatibilityPacket({ root, out, evidencePath, v2033Aut
   const checks = await buildV2033CompatibilityEvidenceChecks(root, {
     packetPath: out,
     ...v2033Authority,
+    allowMissingPacketCommand: true,
   });
   const classification = classifyV2033CompatibilityChecks(checks);
   const finalReviewPath = join(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md");
