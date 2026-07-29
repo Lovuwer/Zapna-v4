@@ -104,9 +104,16 @@ artifacts.
 - [ ] Implement one publication-eligibility decision reused by later
   publish/read/snapshot/visibility adapters. Do not duplicate the matrix in
   four call sites.
-- [ ] Extend existing publish and checkout validators so invalid/blank kinds,
+- [ ] Provide one shared static compatibility validator used by the pure
+  publish and checkout compatibility decisions so invalid/blank kinds,
   invalid image states, orderable-without-ready, and ready-without-image fail
-  closed with bounded fields/reasons.
+  closed with bounded fields/reasons. Do not compose it into the existing live
+  `ValidatePublishInput` or `ValidateCheckoutSnapshotEligibility` entry points
+  in this pre-migration slice: established runtime adapters cannot yet populate
+  the new persisted facts, and defaulting zero values would violate the
+  fail-closed contract and pre-empt Plan 12's wire-migration decision. Plan 11
+  owns that composition after its migration, explicit projections, and
+  resolved domain/store models exist.
 - [ ] Add a deterministic canonical hash helper using a fixed struct and
   standard-library JSON/SHA-256; no map iteration or raw external material.
 
@@ -144,5 +151,8 @@ git diff --check
 - [ ] Fresh-produce optional MRP and packaged applicability ownership are
   preserved.
 - [ ] New facts deterministically participate in visible-change/hash decisions.
+- [ ] Pure publish/checkout compatibility decisions reject every invalid
+  static combination; Plan 11 remains explicitly responsible for composing
+  the shared validator into existing live entry points after persistence.
 - [ ] No persistence, route, generated, shared runtime, or foreign-spec
   production file changes in this slice.

@@ -322,6 +322,12 @@ require exit `0`; retain both artifacts.
 
 - [ ] Add both values to publish request/domain/store params and response
   models, then call one shared readiness/eligibility seam.
+- [ ] After every SQL projection and adapter supplies explicit resolved facts,
+  compose Plan 10's shared static compatibility validation into the existing
+  `ValidatePublishInput`, published-read, and
+  `ValidateCheckoutSnapshotEligibility` entry points. Prove blank/unknown
+  values and unsafe state/orderability/image combinations fail closed through
+  those real APIs; never introduce an implicit zero-value default.
 - [ ] Consume the review-clean V2-029 transactional scalar/batch resolver.
   Plan 12 supplies its production instance; nil, unavailable, malformed, or
   disabled resolvers deny ready visibility.
