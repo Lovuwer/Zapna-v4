@@ -85,6 +85,67 @@
       "summary": "No whitespace errors."
     }
   ],
+  "review_repair_1": {
+    "finding": "Confirmed P2: direct-source tests did not exercise NewProductImageReadinessResolver with a coredb.Tx spy, and no V2-024 catalog-side test consumed the shared ordinary fixture.",
+    "implementation_base_sha": "74f67f8ce4776b7de470d55c859ac10ccec2ad33",
+    "ownership_expansion": {
+      "path": "services/core/internal/catalog/product_image_fixture_test.go",
+      "classification": "Minimal test-only V2-024 catalog ownership expansion in the same worktree.",
+      "reason": "Proves the V2-029-owned ordinary uploadfixture is directly consumable by the planned V2-024 catalog consumer without adding a production testsupport import."
+    },
+    "red": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-red-74f67f8",
+      "command": "cd services/core && go test ./internal/uploads ./internal/catalog -run 'Test(NewProductImageReadinessResolver|V2024CatalogConsumesSharedProductImageFixture)' -count=1",
+      "exit_code": 1,
+      "duration_seconds": 1.16,
+      "summary": "Expected compile failure: the exported-constructor test named the absent coredb.Tx spy and lifecycle assertion helper; the independent catalog fixture consumer passed.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-red-74f67f8/plan11-task1-repair-red.log"
+    },
+    "tested_source": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8",
+      "local_remote_file_hashes_matched": true,
+      "files": {
+        "services/core/internal/uploads/product_image_readiness_transaction_test.go": "4f028fa50639d621e3c9ba871ce227962d0cf370aecf70d55a4e52eed430b3aa",
+        "services/core/internal/catalog/product_image_fixture_test.go": "a7ba62a2d01934a3cd4c5d46c86d8d2a6f3c97b783122269942a284f8d97c697"
+      }
+    },
+    "green": [
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/catalog -run 'Test(NewProductImageReadinessResolver|V2024CatalogConsumesSharedProductImageFixture)' -count=1",
+        "exit_code": 0,
+        "duration_seconds": 12.90,
+        "summary": "ok github.com/zapna/core/internal/uploads 0.020s; ok github.com/zapna/core/internal/catalog 0.013s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-focused.log"
+      },
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -count=1",
+        "exit_code": 0,
+        "duration_seconds": 3.51,
+        "summary": "ok github.com/zapna/core/internal/uploads 2.137s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.007s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-owned-packages.log"
+      },
+      {
+        "command": "gofmt -l services/core/internal/uploads/product_image_readiness_transaction_test.go services/core/internal/catalog/product_image_fixture_test.go",
+        "exit_code": 0,
+        "summary": "No paths reported; both repair files are formatted on the cloud worker."
+      }
+    ],
+    "transaction_ownership_proof": {
+      "success": "The exported constructor uses the supplied spy coredb.Tx for advisory lock, maintenance snapshot, guard, safe-readiness, and variant queries while Begin, Commit, and Rollback remain zero.",
+      "cancellation": "An already-cancelled context returns context.Canceled without touching the transaction or any lifecycle method.",
+      "rollback": "Only the caller invokes Rollback after cancellation, producing the single rollback call."
+    },
+    "diagnostic_attempts": [
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/catalog ./internal/testsupport/uploadfixture -count=1",
+        "classification": "non-gate diagnostic",
+        "exit_code": 1,
+        "duration_seconds": 4.65,
+        "summary": "Uploads and uploadfixture passed. Two pre-existing catalog PostgreSQL adapter tests refused to allocate because the required ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory were absent; no catalog assertion or compilation failure occurred.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-packages.log"
+      }
+    ]
+  },
   "authority": {
     "owning_foundation_spec": "V2-029",
     "consumer_spec": "V2-024",
