@@ -1,0 +1,185 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-26",
+  "foundation_checkpoint": "32ed0913c6456ada6cde8661a779b14300cd80d8",
+  "verified_source_sha": "014817677460686ed7f51f7c0feeef2b28b782f9",
+  "execution_policy": "cloud-only",
+  "source_commits": [
+    {
+      "sha": "a9b45dd744de0dd883d1ab33661babfa9ab9b37c",
+      "subject": "feat(v2-033): propagate immutable import kind"
+    },
+    {
+      "sha": "d97cee1825414d98bcc629a706c61d78f30e9a35",
+      "subject": "test(v2-033): cover runtime import kind lineage"
+    },
+    {
+      "sha": "cf7dd4b6be63d62100b5c1210285ee0c22f5f8f6",
+      "subject": "test(v2-033): select runtime kind integration"
+    }
+  ],
+  "foundation_usage": {
+    "product_owner": "V2-033 parser and staging compatibility",
+    "runtime_tenant_idempotency_jobs": "V2-004",
+    "upload_readiness_and_verified_source": "V2-029",
+    "auth_and_audit": "V2-026 unchanged",
+    "routes_and_generated_contracts": "V2-050 unchanged; Plan 28 owns additive contract exposure",
+    "forbidden_dependencies_added": [],
+    "v2_004_test_foundation_expansion": {
+      "branch": "codex/v2-004-authority-fixture-lease",
+      "worktree": "C:\\Users\\Joel\\.config\\superpowers\\worktrees\\Zapna-v3-master\\V2-004-authority-fixture-lease",
+      "commits": [
+        "a693ba2a743fd14223d0e129b3f79b1e9a742a7f",
+        "55f45b2fdfdb2dc24c0a64b08f46ca3f52277e9e"
+      ],
+      "merge_head": "014817677460686ed7f51f7c0feeef2b28b782f9",
+      "reason": "The exact multi-package integration command runs package binaries concurrently, while the dedicated authority allocator mutates fixed cluster roles. A central PostgreSQL advisory lease now serializes only that shared test authority and remains held through bounded cleanup.",
+      "production_behavior_changed": false
+    }
+  },
+  "development_evidence": [
+    {
+      "task": "parse start",
+      "red": {
+        "exit_code": 1,
+        "duration_ms": 467,
+        "summary": "Expected compile failures: create result and record lacked ImportKind and the transaction still returned error only.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-task1-red-durable.log"
+      },
+      "green": {
+        "exit_code": 0,
+        "duration_ms": 5691,
+        "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-task1-green-durable.log"
+      }
+    },
+    {
+      "task": "worker authority",
+      "note": "The first worker-focused run was green after the mechanical authority change, so it is not represented as RED evidence.",
+      "audit_red": {
+        "exit_code": 1,
+        "duration_ms": 1373,
+        "summary": "Worker success audit omitted the bounded import_kind.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-task2-audit-red-durable.log"
+      },
+      "green": {
+        "exit_code": 0,
+        "duration_ms": 3667,
+        "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-task2-audit-green-durable.log"
+      }
+    },
+    {
+      "task": "safe reads",
+      "red_exit_code": 1,
+      "red_duration_ms": 507,
+      "red_summary": "Expected missing ImportKind fields on summary and rows DTOs.",
+      "green_exit_code": 0,
+      "green_duration_ms": 3627,
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task3-red-durable.log",
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task3-green-durable.log"
+      ]
+    },
+    {
+      "task": "sample and handoff lineage",
+      "red_exit_code": 1,
+      "red_duration_ms": 492,
+      "red_summary": "Expected missing ImportKind fields on lineage, sample, and handoff.",
+      "green_exit_code": 0,
+      "green_duration_ms": 3739,
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task4-red-durable.log",
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task4-green-durable.log"
+      ]
+    },
+    {
+      "task": "runtime boundary",
+      "product_red_exit_code": 1,
+      "product_red_duration_ms": 4201,
+      "product_red_summary": "Accepted-baseline fixture lacked the reviewed Plan 24 V2 schema, so V2 create failed closed.",
+      "runtime_red_exit_code": 1,
+      "runtime_red_duration_ms": 608,
+      "runtime_red_summary": "The cmd/core both-kind runtime fixture helper was absent.",
+      "green_exit_code": 0,
+      "green_duration_ms": 6720,
+      "artifacts": [
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task5-product-red3-durable.log",
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task5-runtime-red-durable.log",
+        "/home/jtkongogle25_gmail_com/v2-033-plan26-task5-runtime-green-durable.log"
+      ]
+    }
+  ],
+  "superseded_or_invalid_runs": [
+    {
+      "duration_ms": 14022,
+      "reason": "Invalid pre-product attempt: required authority-cluster environment was absent."
+    },
+    {
+      "duration_ms": 4070,
+      "reason": "Invalid pre-product attempt: disposable cluster HBA did not yet enforce the accepted migrator sibling boundary."
+    },
+    {
+      "duration_ms": 8637,
+      "reason": "Superseded green: cmd/core runtime test name did not match the Plan 26 selector."
+    },
+    {
+      "duration_ms": 7958,
+      "reason": "Reproduced V2-004 test-foundation race: two package allocators concurrently mutated fixed authority roles."
+    },
+    {
+      "duration_ms": 11352,
+      "reason": "Superseded noncanonical green: control database was /authority rather than the accepted /postgres database used by the database-local advisory lease."
+    }
+  ],
+  "final_verification": [
+    {
+      "command": "go test ./internal/importparser ./internal/jobs ./cmd/core -run \"Test.*ImportKind|Test.*ParseRun.*(Start|Create|Worker|Summary|Rows|Sample|Handoff|Runtime|Replay|Retry)\" -count=1",
+      "exit_code": 0,
+      "duration_ms": 20399,
+      "summary": "importparser passed in 0.052s; cmd/core passed in 0.053s; jobs compiled successfully and reported no matched tests.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-0148176-final-unit.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -tags=integration ./internal/importparser ./cmd/core -run \"Test.*ImportKind|Test.*ParseRun.*(Postgres|Atomic|Retry|Tenant|ExactRun|Summary|Sample|Handoff|Runtime)\" -count=1",
+      "environment": "ZAPNA_TEST_DATABASE_URL and ZAPNA_AUTHORITY_TEST_CLUSTER_URL used the same disposable PostgreSQL 16.8 /postgres control database.",
+      "exit_code": 0,
+      "duration_ms": 7498,
+      "summary": "importparser passed in 3.032s; cmd/core passed in 5.267s, including TestProductionImportParseRuntimePropagatesImportKindThroughSharedV2029Authority.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-033-plan26-0148176-final-integration-postgres.log"
+    },
+    {
+      "command": "go test -tags=integration ./internal/testsupport/integrationdb -run 'Test(OpenMigratedSerializesSharedAuthorityMutationsUntilCleanup|AuthorityFixtureLeaseReleasesWithCanceledCleanupContext|OpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture)' -count=1",
+      "exit_code": 0,
+      "summary": "The central V2-004 authority lease passed deterministic waiter, canceled release, stale-authority cleanup, and subsequent-allocation checks.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-004-authority-lease-0148176-postgres.log"
+    }
+  ],
+  "static_boundary_checks": {
+    "production_unkinded_parser_callers": 0,
+    "production_v1_parse_run_projection_callers": 0,
+    "client_import_kind_members_accepted": 0,
+    "river_job_json_fields": [
+      "parse_run_id",
+      "request_ref",
+      "idempotency_ref"
+    ],
+    "migration_query_generated_openapi_route_edits": 0
+  },
+  "cloud_fixture": {
+    "worker": "zapna-v2-029-test",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-033-plan26-0148176-final",
+    "snapshot_clean": true,
+    "postgres_image": "postgres:16.8-alpine",
+    "container_name": "v2-033-plan26-pg-20260729",
+    "published_endpoint": "127.0.0.1:55433",
+    "pre_cleanup": {
+      "fixture_databases": 0,
+      "fixture_application_roles": 0,
+      "owner_to_migrator_grants": 0
+    },
+    "post_cleanup": {
+      "container_count": 0,
+      "port_listener_count": 0
+    }
+  }
+}
