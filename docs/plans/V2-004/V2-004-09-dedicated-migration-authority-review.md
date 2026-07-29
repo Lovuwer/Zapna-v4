@@ -40,7 +40,11 @@
   placeholder path, worker identity, or unbound reused ledger blocks review.
 - Review the replacement candidate produced after this Plan 09 synchronization,
   not superseded candidate `48d8255f91ce924d8a7641b9b27a5552eda9b1ed`
-  or its evidence commit `8389c16969fc64b0e63e3a7c9d889aad7256ef34`.
+  or its evidence commit `8389c16969fc64b0e63e3a7c9d889aad7256ef34`, and not
+  infrastructure-interrupted candidate
+  `410cfb83f9c99c8c37c5ea07231c02199bcaa069`, whose sole foundation
+  invocation was terminated with its worker before producing a status or
+  artifact.
   The replacement source commit must precede one evidence-only commit containing
   exactly the four candidate-addressed implementation artifacts; no source,
   plan, test, or config byte may change between those commits.
