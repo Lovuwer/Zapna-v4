@@ -391,7 +391,14 @@ func parserExecutionError(err error) bool {
 }
 
 func parseRunWorkerIdempotencyKey(authority ParseRunWorkerAuthority) string {
-	sum := sha256.Sum256([]byte(authority.ParseRunID + "\x00" + authority.ParserVersion + "\x00" + authority.UploadSHA256 + "\x00" + string(authority.ImportKind)))
+	identity := authority.ParseRunID + "\x00" + authority.ParserVersion + "\x00" + authority.UploadSHA256
+	// Stock-sheet runs predate import_kind. Preserve their deployed key so a
+	// retry crossing the rollout still observes the original in-progress or
+	// completed fence. Fresh-produce runs use a distinct kind-bound identity.
+	if authority.ImportKind != ImportKindStockSheet {
+		identity += "\x00" + string(authority.ImportKind)
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])
 }
 

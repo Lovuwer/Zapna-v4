@@ -5,6 +5,7 @@ package importparser
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -162,6 +164,70 @@ func TestImportParseWorkerImportKindPostgresAtomicRetryTenantExactRunSupersessio
 	}
 	assertImportParseWorkerState(t, ctx, pools.Fixture, failingRun, RunStateFailedParserError, 0, 0, 0, 0)
 	assertImportParseWorkerTerminalEvidence(t, ctx, pools.Fixture, failingRun)
+}
+
+func TestImportParseWorkerImportKindPostgresLegacyIdempotencyFenceAcrossRollout(t *testing.T) {
+	ctx, pools := openParseRunPrivilegeFixture(t)
+	fixture := seedParseRunIntegrationFixture(t, ctx, pools.Fixture)
+	completedRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC())
+	inProgressRun := seedImportParseWorkerRun(t, ctx, pools.Fixture, fixture, time.Now().UTC().Add(time.Second))
+	idempotencyStore := idempotency.NewPostgresStore(pools.Runtime)
+
+	seed := func(authority ParseRunWorkerAuthority, complete bool) {
+		t.Helper()
+		requestID := uuid.NewString()
+		record := parseRunWorkerIdempotencyRecord(authority, requestID, time.Now().UTC())
+		begin, err := idempotencyStore.Begin(ctx, record)
+		if err != nil || begin.Outcome != idempotency.BeginStarted {
+			t.Fatalf("seed legacy worker fence = %#v / %v", begin, err)
+		}
+		if complete {
+			if err := idempotencyStore.CompleteInProgress(
+				ctx,
+				authority.Scope.TenantID,
+				ParseRunWorkerIdempotencyScope,
+				record.Key,
+				http.StatusOK,
+				[]byte(`{"worker_processed":true}`),
+			); err != nil {
+				t.Fatalf("complete legacy worker fence: %v", err)
+			}
+		}
+	}
+	seed(completedRun, true)
+	seed(inProgressRun, false)
+
+	worker := NewParseRunWorker(ParseRunWorkerConfig{
+		Store:     NewPostgresParseRunWorkerStore(pools.Runtime),
+		Readiness: &parseWorkerReadinessStub{err: errors.New("must not read source after durable fence")},
+		Source:    &parseWorkerSourceStub{},
+		TempRoot:  t.TempDir(),
+	})
+	job := func(authority ParseRunWorkerAuthority) ParseRunWorkerJob {
+		return ParseRunWorkerJob{
+			ParseRunID: authority.ParseRunID, RequestRef: "request-ref", IdempotencyRef: "idempotency-ref",
+			Attempt: 1, MaxAttempts: 3,
+		}
+	}
+	if err := worker.Run(ctx, job(completedRun)); err != nil {
+		t.Fatalf("completed legacy fence did not replay: %v", err)
+	}
+	if err := worker.Run(ctx, job(inProgressRun)); !errors.Is(err, errParseRunWorkerInProgress) {
+		t.Fatalf("in-progress legacy fence = %v, want %v", err, errParseRunWorkerInProgress)
+	}
+	for _, authority := range []ParseRunWorkerAuthority{completedRun, inProgressRun} {
+		var state string
+		if err := pools.Fixture.QueryRow(ctx, `
+			SELECT state
+			FROM stock_import_parse_run
+			WHERE parse_run_id = $1::uuid
+		`, authority.ParseRunID).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		if state != string(RunStateCreated) {
+			t.Fatalf("legacy fence changed run %s to %s", authority.ParseRunID, state)
+		}
+	}
 }
 
 func assertImportParseWorkerNoIdempotency(t *testing.T, ctx context.Context, pool coredb.Beginner, authority ParseRunWorkerAuthority) {

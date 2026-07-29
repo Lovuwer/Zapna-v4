@@ -3,6 +3,8 @@ package importparser
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -221,6 +223,11 @@ func TestImportParseWorkerImportKindSeparatesIdentityAndIdempotency(t *testing.T
 	}
 	if parseRunWorkerIdempotencyKey(stock) == parseRunWorkerIdempotencyKey(fresh) {
 		t.Fatal("cross-kind worker idempotency keys alias")
+	}
+	legacyStockIdentity := stock.ParseRunID + "\x00" + stock.ParserVersion + "\x00" + stock.UploadSHA256
+	legacyStockKey := sha256.Sum256([]byte(legacyStockIdentity))
+	if parseRunWorkerIdempotencyKey(stock) != hex.EncodeToString(legacyStockKey[:]) {
+		t.Fatal("stock-sheet rollout abandoned the deployed worker idempotency fence")
 	}
 	invalid := stock
 	invalid.ImportKind = ""
