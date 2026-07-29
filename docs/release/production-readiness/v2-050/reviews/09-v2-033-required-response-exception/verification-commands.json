@@ -1,0 +1,987 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-050",
+  "plan_id": "V2-050-10",
+  "execution_policy": "zapna-cloud-worker-only",
+  "worker": "zapna-v2-029-test",
+  "reviewed_base": "5edb154a9d93973e6b43537d563f0ee3d7e7bc24",
+  "verified_source_sha": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+  "source_commits": [
+    {
+      "sha": "99795a373a92ea7e5c565d4a90ee4bded4c85979",
+      "subject": "docs(v2-050): implement required import kind response exception"
+    },
+    {
+      "sha": "230bd3442b852f43031e891cf1ad24f3b4faa1ef",
+      "subject": "test(v2-050): exercise missing exception fixture"
+    },
+    {
+      "sha": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+      "subject": "fix(v2-050): bind response examples and old-client transport"
+    }
+  ],
+  "foundation_usage": {
+    "api_lifecycle_and_compatibility": "V2-050",
+    "import_parser_runtime_source": "V2-033 Plan 27 reviewed head b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
+    "runtime_tenant_idempotency_jobs": "V2-004 unchanged",
+    "auth_and_audit": "V2-026 unchanged",
+    "forbidden_dependencies_added": []
+  },
+  "repair_evidence": [
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 import_kind|required-response exception|old-client fixture parses all V2-033\" scripts/repo/api-gate.test.mjs",
+      "phase": "red",
+      "source_head": "230bd3442b852f43031e891cf1ad24f3b4faa1ef with test-only patch",
+      "exit_code": 1,
+      "summary": "6 tests: 3 passed and 3 failed exactly for missing bound examples, missing response statuses, and path-drift false acceptance.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-050-plan10-red-230bd34.log",
+      "snapshot": "/home/jtkongogle25_gmail_com/v2-050-plan10-red-230bd34"
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 import_kind|required-response exception|old-client fixture parses all V2-033\" scripts/repo/api-gate.test.mjs",
+      "phase": "green",
+      "source_head": "230bd3442b852f43031e891cf1ad24f3b4faa1ef with complete repair patch later committed as 61e2ec6b43fad24592b604a6646ec24975bb1221",
+      "exit_code": 0,
+      "duration_ms": 9905,
+      "summary": "6 tests passed; no failures.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-050-plan10-green-230bd34.log",
+      "snapshot": "/home/jtkongogle25_gmail_com/v2-050-plan10-green-230bd34"
+    }
+  ],
+  "final_checkpoint": {
+    "source_head": "61e2ec6b43fad24592b604a6646ec24975bb1221",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-050-plan10-final-61e2ec6",
+    "artifact_directory": "/var/tmp/v2-050-plan10-final-pass-61e2ec6",
+    "summary_artifact": "/home/jtkongogle25_gmail_com/v2-050-plan10-final-pass-61e2ec6.log",
+    "exit_code": 0,
+    "duration_ms": 33521,
+    "commands": [
+      {
+        "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 import_kind|required-response exception|old-client fixture parses all V2-033\" scripts/repo/api-gate.test.mjs",
+        "exit_code": 0,
+        "summary": "6 passed, 0 failed; duration 9402.850191ms.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/focused-tests.log"
+      },
+      {
+        "command": "node --experimental-strip-types --test scripts/repo/api-gate.test.mjs",
+        "exit_code": 0,
+        "summary": "129 passed, 0 failed; duration 15625.198513ms.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/full-api-gate-tests.log"
+      },
+      {
+        "command": "corepack pnpm --silent api:compat --report json --spec V2-050",
+        "exit_code": 0,
+        "summary": "Passed; exception not_applicable and empty; ordinary set retained.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/api-compat-v2-050.json"
+      },
+      {
+        "command": "corepack pnpm --silent api:compat --report json --spec V2-033",
+        "exit_code": 0,
+        "summary": "Passed; exception not_applicable and empty; ordinary set retained.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/api-compat-v2-033.json"
+      },
+      {
+        "command": "corepack pnpm --silent api:check-drift --report json --spec V2-050",
+        "exit_code": 0,
+        "summary": "9 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/api-check-drift-v2-050.json"
+      },
+      {
+        "command": "corepack pnpm --silent repo:spec",
+        "exit_code": 0,
+        "summary": "1 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/repo-spec.json"
+      },
+      {
+        "command": "corepack pnpm --silent repo:docs",
+        "exit_code": 0,
+        "summary": "1 passed, 0 failed.",
+        "artifact": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/repo-docs.json"
+      }
+    ]
+  },
+  "compatibility_reports": [
+    {
+      "spec": "V2-050",
+      "remote_path": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/api-compat-v2-050.json",
+      "sha256": "sha256:3e5bd4070d6997a9a8085e9583c007626bb7993457bdd18b88df4bf5839fed8b",
+      "exit_code": 0,
+      "result": "passed",
+      "required_response_exception_state": "not_applicable",
+      "required_response_exception_ids": [],
+      "required_response_exception_changes": [],
+      "ordinary_compatibility_changes_sha256": "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
+      "ordinary_compatibility_changes": [
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "DELETE /v1/auth/sessions/{session_id} was added",
+          "path": "/v1/auth/sessions/{session_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/api-namespaces was added",
+          "path": "/v1/_meta/api-namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/routes was added",
+          "path": "/v1/_meta/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/support/blocked-client was added",
+          "path": "/v1/_meta/support/blocked-client",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/version-policy was added",
+          "path": "/v1/_meta/version-policy",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/web-build was added",
+          "path": "/v1/_meta/web-build",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/compatibility was added",
+          "path": "/v1/admin/api-versioning/compatibility",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/auth/.well-known/jwks.json was added",
+          "path": "/v1/auth/.well-known/jwks.json",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/auth/sessions was added",
+          "path": "/v1/auth/sessions",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/categories was added",
+          "path": "/v1/catalog/categories",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/listings was added",
+          "path": "/v1/catalog/listings",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/listings/{listing_id} was added",
+          "path": "/v1/catalog/listings/{listing_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id} was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id} was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id}/rows was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}/rows",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id}/rows was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}/rows",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff was added",
+          "path": "/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/imports/parse-runs/{parse_run_id}/sample was added",
+          "path": "/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/uploads/variant-authorize/{variant_ref} was added",
+          "path": "/v1/internal/uploads/variant-authorize/{variant_ref}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/uploads/variant-origin/{variant_ref} was added",
+          "path": "/v1/internal/uploads/variant-origin/{variant_ref}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/support/source-truth/diagnostics/{store_id}/{outlet_id} was added",
+          "path": "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/uploads/{upload_id} was added",
+          "path": "/v1/uploads/{upload_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/mobile-policies/{policy_id} was added",
+          "path": "/v1/admin/api-versioning/mobile-policies/{policy_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/routes/{route_version_id} was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision was added",
+          "path": "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock was added",
+          "path": "/v1/admin/auth-support-recovery/{case_id}/risk-unlock",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout was added",
+          "path": "/v1/auth/logout",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout-all was added",
+          "path": "/v1/auth/logout-all",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/send was added",
+          "path": "/v1/auth/otp/send",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/verify was added",
+          "path": "/v1/auth/otp/verify",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/session/context was added",
+          "path": "/v1/auth/session/context",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges was added",
+          "path": "/v1/auth/step-up/challenges",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges/{challenge_id}/verify was added",
+          "path": "/v1/auth/step-up/challenges/{challenge_id}/verify",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "POST /v1/imports/parse-runs was added",
+          "path": "/v1/imports/parse-runs",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/imports/parse-runs was added",
+          "path": "/v1/imports/parse-runs",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/operator/catalog/listings/{listing_id}/visibility was added",
+          "path": "/v1/operator/catalog/listings/{listing_id}/visibility",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/fresh-produce-sheets was added",
+          "path": "/v1/uploads/fresh-produce-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/fresh-produce-sheets was added",
+          "path": "/v1/uploads/fresh-produce-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/product-images was added",
+          "path": "/v1/uploads/product-images",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/stock-sheets was added",
+          "path": "/v1/uploads/stock-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/{upload_id}/cancel was added",
+          "path": "/v1/uploads/{upload_id}/cancel",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/{upload_id}/finalize was added",
+          "path": "/v1/uploads/{upload_id}/finalize",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "get /v1/internal/uploads/{upload_id}/ready-for-parse response.data.kind added the accepted fresh-produce kind",
+          "path": "get /v1/internal/uploads/{upload_id}/ready-for-parse response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "get /v1/uploads/{upload_id} response.data.kind added the accepted fresh-produce kind",
+          "path": "get /v1/uploads/{upload_id} response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "post /v1/uploads/{upload_id}/cancel response.data.kind added the accepted fresh-produce kind",
+          "path": "post /v1/uploads/{upload_id}/cancel response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "post /v1/uploads/{upload_id}/finalize response.data.kind added the accepted fresh-produce kind",
+          "path": "post /v1/uploads/{upload_id}/finalize response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/version is a retired V2-050 compatibility alias.",
+          "path": "/v1/version",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/version is a retired V2-050 compatibility alias.",
+          "path": "/v1/version",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /metrics (getInternalMetrics) was removed from the storefront client boundary",
+          "path": "/metrics",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /readiness (getReadiness) was removed from the storefront client boundary",
+          "path": "/readiness",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /v1/openapi.json (getOpenAPI) was removed from the storefront client boundary",
+          "path": "/v1/openapi.json",
+          "compatibility_exempt": true
+        }
+      ]
+    },
+    {
+      "spec": "V2-033",
+      "remote_path": "/var/tmp/v2-050-plan10-final-pass-61e2ec6/api-compat-v2-033.json",
+      "sha256": "sha256:6beb232ef1d208f798764f030b77fec116cf4a53cc4d919c6a6e01609f7359a4",
+      "exit_code": 0,
+      "result": "passed",
+      "required_response_exception_state": "not_applicable",
+      "required_response_exception_ids": [],
+      "required_response_exception_changes": [],
+      "ordinary_compatibility_changes_sha256": "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
+      "ordinary_compatibility_changes": [
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "DELETE /v1/auth/sessions/{session_id} was added",
+          "path": "/v1/auth/sessions/{session_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/api-namespaces was added",
+          "path": "/v1/_meta/api-namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/routes was added",
+          "path": "/v1/_meta/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/support/blocked-client was added",
+          "path": "/v1/_meta/support/blocked-client",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/version-policy was added",
+          "path": "/v1/_meta/version-policy",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/_meta/web-build was added",
+          "path": "/v1/_meta/web-build",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/compatibility was added",
+          "path": "/v1/admin/api-versioning/compatibility",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/auth/.well-known/jwks.json was added",
+          "path": "/v1/auth/.well-known/jwks.json",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/auth/sessions was added",
+          "path": "/v1/auth/sessions",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/categories was added",
+          "path": "/v1/catalog/categories",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/listings was added",
+          "path": "/v1/catalog/listings",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/catalog/listings/{listing_id} was added",
+          "path": "/v1/catalog/listings/{listing_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id} was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id} was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id}/rows was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}/rows",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/imports/parse-runs/{parse_run_id}/rows was added",
+          "path": "/v1/imports/parse-runs/{parse_run_id}/rows",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/imports/parse-runs/{parse_run_id}/handoff was added",
+          "path": "/v1/internal/imports/parse-runs/{parse_run_id}/handoff",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/imports/parse-runs/{parse_run_id}/sample was added",
+          "path": "/v1/internal/imports/parse-runs/{parse_run_id}/sample",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/uploads/variant-authorize/{variant_ref} was added",
+          "path": "/v1/internal/uploads/variant-authorize/{variant_ref}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/internal/uploads/variant-origin/{variant_ref} was added",
+          "path": "/v1/internal/uploads/variant-origin/{variant_ref}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/support/source-truth/diagnostics/{store_id}/{outlet_id} was added",
+          "path": "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/uploads/{upload_id} was added",
+          "path": "/v1/uploads/{upload_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/mobile-policies/{policy_id} was added",
+          "path": "/v1/admin/api-versioning/mobile-policies/{policy_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "PATCH /v1/admin/api-versioning/routes/{route_version_id} was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision was added",
+          "path": "/v1/admin/api-versioning/eas-rollouts/{rollout_id}/decision",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/mobile-policies was added",
+          "path": "/v1/admin/api-versioning/mobile-policies",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/namespaces was added",
+          "path": "/v1/admin/api-versioning/namespaces",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes was added",
+          "path": "/v1/admin/api-versioning/routes",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset was added",
+          "path": "/v1/admin/api-versioning/routes/{route_version_id}/emergency-sunset",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock was added",
+          "path": "/v1/admin/auth-support-recovery/{case_id}/risk-unlock",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout was added",
+          "path": "/v1/auth/logout",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/logout-all was added",
+          "path": "/v1/auth/logout-all",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/send was added",
+          "path": "/v1/auth/otp/send",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/otp/verify was added",
+          "path": "/v1/auth/otp/verify",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/session/context was added",
+          "path": "/v1/auth/session/context",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges was added",
+          "path": "/v1/auth/step-up/challenges",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/auth/step-up/challenges/{challenge_id}/verify was added",
+          "path": "/v1/auth/step-up/challenges/{challenge_id}/verify",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "POST /v1/imports/parse-runs was added",
+          "path": "/v1/imports/parse-runs",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/imports/parse-runs was added",
+          "path": "/v1/imports/parse-runs",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/operator/catalog/listings/{listing_id}/visibility was added",
+          "path": "/v1/operator/catalog/listings/{listing_id}/visibility",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/fresh-produce-sheets was added",
+          "path": "/v1/uploads/fresh-produce-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/fresh-produce-sheets was added",
+          "path": "/v1/uploads/fresh-produce-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/product-images was added",
+          "path": "/v1/uploads/product-images",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/stock-sheets was added",
+          "path": "/v1/uploads/stock-sheets",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/{upload_id}/cancel was added",
+          "path": "/v1/uploads/{upload_id}/cancel",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "POST /v1/uploads/{upload_id}/finalize was added",
+          "path": "/v1/uploads/{upload_id}/finalize",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "get /v1/internal/uploads/{upload_id}/ready-for-parse response.data.kind added the accepted fresh-produce kind",
+          "path": "get /v1/internal/uploads/{upload_id}/ready-for-parse response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "get /v1/uploads/{upload_id} response.data.kind added the accepted fresh-produce kind",
+          "path": "get /v1/uploads/{upload_id} response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "post /v1/uploads/{upload_id}/cancel response.data.kind added the accepted fresh-produce kind",
+          "path": "post /v1/uploads/{upload_id}/cancel response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "post /v1/uploads/{upload_id}/finalize response.data.kind added the accepted fresh-produce kind",
+          "path": "post /v1/uploads/{upload_id}/finalize response.data.kind",
+          "compatibility_exempt": false
+        },
+        {
+          "surface": "service",
+          "change_class": "additive",
+          "message": "GET /v1/version is a retired V2-050 compatibility alias.",
+          "path": "/v1/version",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "additive",
+          "message": "GET /v1/version is a retired V2-050 compatibility alias.",
+          "path": "/v1/version",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /metrics (getInternalMetrics) was removed from the storefront client boundary",
+          "path": "/metrics",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /readiness (getReadiness) was removed from the storefront client boundary",
+          "path": "/readiness",
+          "compatibility_exempt": true
+        },
+        {
+          "surface": "storefront",
+          "change_class": "breaking",
+          "message": "GET /v1/openapi.json (getOpenAPI) was removed from the storefront client boundary",
+          "path": "/v1/openapi.json",
+          "compatibility_exempt": true
+        }
+      ]
+    }
+  ],
+  "frozen_artifact_hashes": {
+    "sealed_old_client": {
+      "path": "packages/api-contracts/fixtures/old-clients/api-client-ts-1.0.0.mjs",
+      "sha256": "7d09fdd5109d980c526d21ab129d30626f55b446b1b80d9926903f9cbdc5304a"
+    },
+    "storefront_baseline": {
+      "path": "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json",
+      "sha256": "9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10"
+    },
+    "service_baseline": {
+      "path": "packages/api-contracts/openapi/core-service.v1.compat-baseline.json",
+      "sha256": "3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd"
+    },
+    "legacy_core_baseline": {
+      "path": "packages/api-contracts/openapi/core.v1.compat-baseline.json",
+      "sha256": "9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10"
+    }
+  },
+  "source_binding": {
+    "plan_27_reviewed_head": "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e",
+    "projection_sha256": "sha256:d8ee29dd2274408c166f0e76355c7b84872eab978d26ad2c8bcddadcc8ce9f3a",
+    "exception_id": "v2_033_import_kind_required_response_addition_v1"
+  },
+  "superseded_or_invalid_attempts": [
+    {
+      "reason": "The first post-repair combined wrapper ran all product gates successfully but its final coordinator-only Node assertion was syntactically corrupted by PowerShell interpolation; it is not completion evidence.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-050-plan10-final-61e2ec6.log"
+    },
+    {
+      "reason": "The second wrapper captured pnpm banners in nominal JSON files, so its final artifact parser rejected them; product gates passed but the wrapper is not completion evidence.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-050-plan10-final-rerun-61e2ec6.log"
+    }
+  ],
+  "local_checks": [
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    },
+    {
+      "command": "git status --short",
+      "exit_code": 0,
+      "summary": "Clean before coordinator evidence creation."
+    }
+  ]
+}
