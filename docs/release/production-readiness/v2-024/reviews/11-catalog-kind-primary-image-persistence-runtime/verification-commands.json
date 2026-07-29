@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "checkpoint": "persistence-source",
+  "base_sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+  "foundation_commits": [
+    {
+      "sha": "0fc2cf0a37444f908fa790bf8d76ed5a23af66b3",
+      "summary": "V2-004 adopted historical catalog migration ownership"
+    },
+    {
+      "sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+      "summary": "V2-004 rejected catalog per-column ACL drift before and after cutover"
+    }
+  ],
+  "tested_source": {
+    "kind": "working_tree_on_review_clean_foundation",
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677",
+    "local_remote_file_hashes_matched": true,
+    "files": {
+      "services/core/migrations/202607290024_v2_024_catalog_kind_primary_image_state.sql": "7cc361137afc5bce7ca12d908ef5f9fe0e7d133f2f99be1f87aa46166527d02f",
+      "services/core/internal/db/queries/v2_024_catalog.sql": "e4231cdc4826a0852dad34dd40fee9185810d9b5a2eb50dc143ce7f69728fd95",
+      "services/core/internal/db/v2_024_catalog_kind_image_state_test.go": "830ae86682a65a2b065f119eb1e6046da9402ac64ac3f88d4437f0ed0c050a59",
+      "services/core/internal/db/v2_024_catalog_kind_image_state_integration_test.go": "8e8dc562c27b954d23d8abfae0e83269633c1fefa18a12817a766deae45d9b76"
+    }
+  },
+  "verification": [
+    {
+      "command": "cd services/core && go test ./internal/db -run \"TestV2024Catalog(KindPrimaryImageMigrationContract|CompatibilityQuerySourceContract)$\" -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/db 0.009s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-source-final.log"
+    },
+    {
+      "environment": "ZAPNA_REQUIRE_INTEGRATION_DB=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL used the isolated loopback-only test container and is redacted",
+      "command": "cd services/core && go test -tags=integration ./internal/db -run \"TestV2024CatalogKindImageStateCompatibility$\" -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/db 4.685s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-live-final.log"
+    },
+    {
+      "command": "docker run --rm -v <review-source>:/src:ro -v /tmp/v2-024-plan11-sqlc.yaml:/sqlc.yaml:ro -v /tmp/v2-024-sqlc-3fce4f1-out:/work sqlc/sqlc:1.29.0 generate -f /sqlc.yaml",
+      "exit_code": 0,
+      "summary": "The accepted isolated V2-024 generator produced models.go and v2_024_catalog.sql.go without editing the repository source tree.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-sqlc-final.log"
+    },
+    {
+      "command": "gofmt -d services/core/internal/db/v2_024_catalog_kind_image_state_test.go services/core/internal/db/v2_024_catalog_kind_image_state_integration_test.go",
+      "exit_code": 0,
+      "summary": "No formatting diff."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-024",
+      "exit_code": 0,
+      "summary": "V2-024 database migration gate passed: 8 passed, 0 failed, 0 warnings.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-migration-check-final.log"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    },
+    {
+      "command": "git diff -- services/core/migrations/202607090024_v2_024_catalog_core.sql services/core/migrations/202607100029_v2_029_uploads.sql",
+      "exit_code": 0,
+      "summary": "No predecessor migration diff."
+    }
+  ],
+  "sqlc_provenance": {
+    "image": "sqlc/sqlc:1.29.0",
+    "configuration": "/tmp/v2-024-plan11-sqlc.yaml",
+    "configuration_scope": [
+      "services/core/migrations/202607090024_v2_024_catalog_core.sql",
+      "services/core/migrations/202607290024_v2_024_catalog_kind_primary_image_state.sql",
+      "services/core/internal/db/queries/v2_024_catalog.sql"
+    ],
+    "source_sha256": "e4231cdc4826a0852dad34dd40fee9185810d9b5a2eb50dc143ce7f69728fd95",
+    "models_sha256": "f54ec09cc71b87249c97bee1d8aa1bd15624d2d4903f3aade3ce1840c4c16ff0",
+    "query_output_sha256": "0650163ac70351d5de8ad665cb352606d93d89821502559770e92266e2061833",
+    "generated_replacement_deferred": true,
+    "deferred_owner": "serialized Plan 11 runtime integration checkpoint"
+  },
+  "migration_reservation": {
+    "version": "202607290024",
+    "repository_worktrees_scanned": true,
+    "collision_found": false,
+    "applied_mismatch_found": false,
+    "repository_head_goose_ledger_applied": true,
+    "predecessor_hashes": {
+      "services/core/migrations/202607090024_v2_024_catalog_core.sql": "8374e352d185630dde27a3febc0a78ad3cc8899903229bd42742d6fd43fa1eee",
+      "services/core/migrations/202607100029_v2_029_uploads.sql": "f7fd8a767ea289d789b672a9b2c0fcaf69cd3987bac89d894565e01b19c3eff6"
+    }
+  },
+  "diagnostics": [
+    {
+      "command": "sqlc/sqlc:1.29.0 generate -f services/core/sqlc.yaml",
+      "result": "inherited unrelated diagnostics",
+      "summary": "The repository-wide config reported pre-existing ambiguous references in V2-026 auth_step_up and V2-050 api_versioning queries. No diagnostic referenced the V2-024 source. The accepted isolated V2-024 generation succeeded."
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-024",
+      "result": "first attempt exceeded the 120-second SSH wrapper and was safely terminated after its exact orphaned process identity was verified",
+      "summary": "The required gate was immediately retried under a remote 600-second bound with its own log and exit-code record."
+    }
+  ],
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "raw_credentials_logged": false,
+    "raw_upload_or_customer_data_logged": false
+  }
+}

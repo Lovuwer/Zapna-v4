@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "checkpoint": "persistence-source",
+  "source_base_sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+  "worker": {
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677"
+  },
+  "test_resource": {
+    "name": "v2-024-plan11-pg-1351677",
+    "image": "postgres:16.8-alpine",
+    "classification": "disposable test-only PostgreSQL",
+    "labels": {
+      "zapna.test-only": "true",
+      "zapna.spec": "V2-024",
+      "zapna.plan": "11"
+    },
+    "network": "127.0.0.1:55440",
+    "data": "tmpfs",
+    "credential_logged": false,
+    "state_after_checkpoint": "running for later serialized V2-024 queue checkpoints; root coordinator owns final removal and worker termination"
+  },
+  "live_command": {
+    "environment": "ZAPNA_REQUIRE_INTEGRATION_DB=1; authority URL targeted the isolated loopback-only test resource and is redacted",
+    "command": "cd services/core && go test -tags=integration ./internal/db -run \"TestV2024CatalogKindImageStateCompatibility$\" -count=1",
+    "exit_code": 0,
+    "duration_seconds": 4.685,
+    "summary": "ok github.com/zapna/core/internal/db 4.685s",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-live-final.log"
+  },
+  "outcomes": {
+    "legacy_upgrade": {
+      "passed": true,
+      "product_catalog_kind": "packaged",
+      "listing_primary_image_state": "pending",
+      "listing_orderable": false,
+      "existing_image_reference_preserved": true,
+      "listing_version_before": 7,
+      "listing_version_after": 8
+    },
+    "catalog_contract": {
+      "passed": true,
+      "new_columns_not_null": true,
+      "new_columns_have_no_default": true,
+      "closed_value_checks_validated": true,
+      "orderable_requires_ready_check_validated": true,
+      "ledger_counts_non_negative_check_validated": true,
+      "repair_mutation_counts_check_validated": true
+    },
+    "rls": {
+      "passed": true,
+      "product_forced": true,
+      "listing_forced": true,
+      "catalog_publish_ledger_forced": true,
+      "no_context_product_count": 0,
+      "cross_tenant_product_count": 0
+    },
+    "down": {
+      "passed": true,
+      "error": "v2_024_catalog_compatibility_expand_only",
+      "mutation_after_error": false,
+      "compatibility_columns_preserved": true
+    },
+    "repository_head": {
+      "passed": true,
+      "goose_version": 202607290024,
+      "goose_is_applied": true
+    }
+  },
+  "security": {
+    "migration_authority_commit": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+    "migration_authority_independently_reviewed": true,
+    "column_acl_inventory_required_empty": true,
+    "unknown_column_grants_rejected": true,
+    "forced_rls_preserved": true
+  },
+  "scope": {
+    "production_data_touched": false,
+    "immutable_predecessor_migrations_edited": false,
+    "generated_query_replacement_committed": false,
+    "shared_route_or_openapi_touched": false,
+    "runtime_adapter_claimed_complete": false
+  }
+}
