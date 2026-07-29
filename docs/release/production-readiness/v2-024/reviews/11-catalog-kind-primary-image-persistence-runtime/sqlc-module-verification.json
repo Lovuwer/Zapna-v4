@@ -1,16 +1,16 @@
 {
   "schema_version": "v2-024-sqlc-module-verification.v1",
-  "source_head": "9c10fdb5c267b3311dac6ee080e7c59e70f4e85e",
+  "source_head": "c6def879fa1bed5ed18b6b56384ef356f165d60d",
   "worker": "zapna-v2-029-test",
-  "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-sqlc-red-1e68123",
+  "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-sqlc-repair-c6def87",
   "sqlc": {
     "image": "sqlc/sqlc:1.29.0@sha256:0de3f476fb9c11192b4dd5413c531512e9fc5b3ec3cce075b7d7b4709a0c3e58",
     "config_sha256": "f23290bbeb4575d7ffc1e3f1af75cf42470b9ca300f23c018b0c8549c68c4e21",
-    "query_sha256": "da7edb808812667ef6ac19591867decd8ea69746e918fe4e1881a0a68927990a",
+    "query_sha256": "ac7b24522841dc71a004cf565214764c7a1790b766b8acf85b59f70ee766b4f5",
     "generated": {
       "services/core/internal/db/v2024sqlc/db.go": "2e40490a5f2b09bc03c9befc05e726593ad9bf262c3c4ffca2aff05c2ef12a98",
       "services/core/internal/db/v2024sqlc/models.go": "74f3144f9d2d691a38d36fb078c70204bbbeba14bd45919f114cd4f52b9306e8",
-      "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "3309b333def7fe6f1af62c12b6e4f10a5eba3882766e21611ab0737a9675d5bb"
+      "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "0220e107d20294dea5bd94a08db6925994da5afb244118412d18f0e6100a993d"
     },
     "drift_runs": 2,
     "drift_result": "pass"
@@ -29,7 +29,7 @@
     {
       "command": "node --test scripts/repo/verify-v2-024-sqlc.test.mjs",
       "exit_code": 0,
-      "summary": "5 passed, 0 failed, including command-package generated-type containment and duplicate catalog SQL rejection"
+      "summary": "7 passed, 0 failed, including command-package containment, catalog-wide SQL authority, and evidence-drift rejection"
     },
     {
       "command": "node scripts/repo/verify-v2-024-sqlc.mjs (run twice)",
@@ -69,22 +69,26 @@
   ],
   "review_repair": {
     "repaired_findings": [
-      "The active publish adapter now delegates its outlet lock, catalog state rows, and entity-existence reads to named queries in the sole generated V2-024 module.",
+      "The publish, published-read, checkout-snapshot, and visibility adapters now delegate every V2-024 catalog-table operation to named queries in the sole generated module.",
       "Generated-package import containment now scans all Go packages under services/core, including cmd.",
       "Evidence is bound to the exact repaired source commit and the adapter, facade, verifier, tests, query, and generated outputs."
     ],
     "input_sha256": {
-      "services/core/internal/db/queries_v2_024.go": "58a389fe2b526ebcaa5ea0c600ded46164c487ef855903c3ad7d434bc54aee7a",
+      "services/core/internal/db/queries_v2_024.go": "c14be6264045dd8a5b9f39fd134b57c70a7fb1b7028dc415a707929abdd0d479",
       "services/core/internal/catalog/postgres_store.go": "b98ef7cc3d04e87a31d1d723eb0e0ae227569a3552f19f644d0187636c2a3425",
-      "services/core/internal/db/v2_024_catalog_queries_test.go": "6dc5578f15738dd88b7e6f3e60dbf83de6c0904c04ac6ef3a99abbb091ced965",
-      "scripts/repo/verify-v2-024-sqlc.mjs": "e31d239f6418a50f3bcd36afef84a613710d94b837cd89fd035ab0c11768d5e1",
-      "scripts/repo/verify-v2-024-sqlc.test.mjs": "6d5fc99718d067107f05e101a010c9576650c4ca73743ddc8a27f7a733dc3994"
+      "services/core/internal/catalog/read_handlers.go": "e09395543cebe0c7da20fdea65ddbf74d12faa575ff37fdd650855a2da2092ef",
+      "services/core/internal/catalog/snapshot.go": "d0e7db2ae21ea90f89bcf40fb44895b6fe383238ff3110abcd8fb84813dc69cf",
+      "services/core/internal/catalog/visibility.go": "1bbaf49918ddd3c692629cbe507413436270a680706a64ec289ef469df2d1de0",
+      "services/core/internal/catalog/postgres_store_integration_test.go": "a7b5564f6226592f689a7b122912d0044ba5a56bb9dd82717b8c41183f13a447",
+      "services/core/internal/db/v2_024_catalog_queries_test.go": "3c2e3f8e970097c8debcdad871e1cf058d2e47aa3672acd4e8f2fddba84d997f",
+      "scripts/repo/verify-v2-024-sqlc.mjs": "7a9bf33353bb8e370967e02cc7e464fc599325a453cc9ba07b20c9589e98e95c",
+      "scripts/repo/verify-v2-024-sqlc.test.mjs": "fb4258ffe42259cd793878b632180831164a92e20d7288415333bcbe4be3b12c"
     },
     "focused_results": [
       {
         "command": "node --test scripts/repo/verify-v2-024-sqlc.test.mjs",
         "exit_code": 0,
-        "summary": "5 passed, 0 failed"
+        "summary": "7 passed, 0 failed"
       },
       {
         "command": "node scripts/repo/verify-v2-024-sqlc.mjs",
@@ -95,9 +99,14 @@
         "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<test-only loopback URL> go test -v ./internal/catalog -run TestCatalogPublishPostgresAdapter -count=1",
         "exit_code": 0,
         "summary": "2 passed, 0 failed; apply and ordinary-failure rollback both exercised the generated module against migrated head"
+      },
+      {
+        "command": "V2024_SOURCE_HEAD=c6def879fa1bed5ed18b6b56384ef356f165d60d node scripts/repo/verify-v2-024-sqlc.mjs --evidence",
+        "exit_code": 0,
+        "summary": "Pinned generation and all 14 recorded source hashes verified from the exact repaired snapshot"
       }
     ],
-    "hash_adjudication": "A raw git-blob SHA-256 reproduction established that the original five artifact hashes matched fe996eaddd0725b43c6ffaf92f5a7fe9f00f9ba7 exactly; the forensic mismatch report was not reproduced. Both reviewers' valid provenance finding was repaired by binding this replacement artifact to 9c10fdb5c267b3311dac6ee080e7c59e70f4e85e and its remote source hashes."
+    "hash_adjudication": "A raw git-blob SHA-256 reproduction established that the original five artifact hashes matched fe996eaddd0725b43c6ffaf92f5a7fe9f00f9ba7 exactly; the forensic mismatch report was not reproduced. Both reviewers' valid provenance and catalog-wide authority findings were repaired by binding this replacement artifact to c6def879fa1bed5ed18b6b56384ef356f165d60d and all 14 remote source hashes."
   },
   "deferred_runtime_boundary": "The test-only compatibility wrapper records that HTTP request normalization, readiness/fan-out orchestration, routes, OpenAPI, generated clients, and central runtime wiring remain later V2-024 checkpoints; this conversion adds none of those production behaviors."
 }
