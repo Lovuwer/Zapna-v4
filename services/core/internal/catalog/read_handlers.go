@@ -746,12 +746,12 @@ type publishedReadPostgresDataSource struct {
 
 func (s publishedReadPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishedReadQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresPublishedReadQueries{Queries: coredb.New(tx), tx: tx})
+		return fn(ctx, postgresPublishedReadQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx})
 	})
 }
 
 type postgresPublishedReadQueries struct {
-	*coredb.Queries
+	*coredb.V2024Queries
 	tx coredb.Tx
 }
 

@@ -19,20 +19,38 @@ type v2024CatalogQuerySurface interface {
 	UpsertStockSnapshot(context.Context, UpsertStockSnapshotParams) (StockSnapshot, error)
 	ReadCheckoutListingSnapshot(context.Context, ReadCheckoutListingSnapshotParams) (CheckoutListingSnapshot, error)
 	UpdateListingVisibility(context.Context, UpdateListingVisibilityParams) (CatalogListing, error)
+	LockCatalogPublishScope(context.Context, LockCatalogPublishScopeParams) (string, error)
+	LockCatalogProducts(context.Context, LockCatalogProductsParams) ([]CatalogProduct, error)
+	ListCatalogProductSiblingListingIDs(context.Context, ListCatalogProductSiblingListingIDsParams) ([]CatalogProductSiblingListingID, error)
+	LockCatalogListings(context.Context, LockCatalogListingsParams) ([]CatalogListing, error)
+	UpdateCatalogSiblingListingsForProductCompatibility(context.Context, UpdateCatalogSiblingListingsForProductCompatibilityParams) ([]CatalogListing, error)
 	InsertCatalogPublishLedger(context.Context, InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error)
 	GetCatalogPublishLedgersBySourceImportRun(context.Context, GetCatalogPublishLedgersBySourceImportRunParams) ([]CatalogPublishLedger, error)
+	GetCatalogPublishLedgerForRecovery(context.Context, GetCatalogPublishLedgerForRecoveryParams) (CatalogPublishLedger, error)
+	ListCatalogPublishLedgersForRecovery(context.Context, ListCatalogPublishLedgersForRecoveryParams) ([]CatalogPublishLedger, error)
+	ReclassifyCatalogPublishLedgerRepairRequired(context.Context, ReclassifyCatalogPublishLedgerRepairRequiredParams) (CatalogPublishLedger, error)
+	RecoverCatalogPublishLedgerApplied(context.Context, RecoverCatalogPublishLedgerAppliedParams) (CatalogPublishLedger, error)
 }
 
-var _ v2024CatalogQuerySurface = (*Queries)(nil)
+var _ v2024CatalogQuerySurface = (*V2024Queries)(nil)
 
-func TestV2024CatalogSQLCConfigIncludesQueries(t *testing.T) {
-	content, err := os.ReadFile("../../sqlc.yaml")
+func TestV2024CatalogSQLCConfigSolelyOwnsQueries(t *testing.T) {
+	content, err := os.ReadFile("../../sqlc.v2_024.yaml")
 	if err != nil {
 		t.Fatalf("read sqlc config: %v", err)
 	}
 	if !strings.Contains(string(content), "internal/db/queries/v2_024_catalog.sql") {
-		t.Fatalf("services/core/sqlc.yaml must include internal/db/queries/v2_024_catalog.sql")
+		t.Fatalf("services/core/sqlc.v2_024.yaml must include internal/db/queries/v2_024_catalog.sql")
 	}
+}
+
+func TestNewV2024QueriesRejectsNilTransaction(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("NewV2024Queries(nil) must fail fast")
+		}
+	}()
+	NewV2024Queries(nil)
 }
 
 func TestV2024CatalogSQLCSourceMatchesPublishedReadContract(t *testing.T) {
@@ -102,6 +120,7 @@ var _ = UpsertCatalogProductParams{
 	Barcode:       sql.NullString{String: "8900000000000", Valid: true},
 	LocalSKU:      sql.NullString{String: "SKU-001", Valid: true},
 	ImageUploadID: sql.NullString{},
+	CatalogKind:   "packaged",
 	Status:        "published",
 }
 
@@ -115,6 +134,7 @@ var _ = UpsertCatalogListingParams{
 	MRPpaise:          sql.NullInt32{Int32: 12000, Valid: true},
 	SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
 	IsOrderable:       true,
+	PrimaryImageState: "ready",
 	Status:            "published",
 	SourceImportRunID: "77777777-7777-4777-8777-777777777777",
 	Version:           1,
@@ -145,20 +165,22 @@ var _ = UpdateListingVisibilityParams{
 }
 
 var _ = InsertCatalogPublishLedgerParams{
-	TenantID:           "22222222-2222-4222-8222-222222222222",
-	StoreID:            "22222222-2222-4222-8222-222222222222",
-	OutletID:           "33333333-3333-4333-8333-333333333333",
-	PublishLedgerID:    "99999999-9999-4999-8999-999999999999",
-	SourceImportRunID:  "77777777-7777-4777-8777-777777777777",
-	ActorID:            "operator:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-	ApprovedByActorID:  "owner:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-	ApprovedAt:         time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
-	Classification:     "applied",
-	BeforeHash:         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	AfterHash:          "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-	CategoryRowCount:   1,
-	ProductRowCount:    1,
-	ListingRowCount:    1,
-	StockRowCount:      1,
-	IdempotencyKeyHash: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+	TenantID:                  "22222222-2222-4222-8222-222222222222",
+	StoreID:                   "22222222-2222-4222-8222-222222222222",
+	OutletID:                  "33333333-3333-4333-8333-333333333333",
+	PublishLedgerID:           "99999999-9999-4999-8999-999999999999",
+	SourceImportRunID:         "77777777-7777-4777-8777-777777777777",
+	ActorID:                   "operator:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+	ApprovedByActorID:         "owner:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+	ApprovedAt:                time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
+	Classification:            "applied",
+	BeforeHash:                "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	AfterHash:                 "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	ApprovedRowCount:          1,
+	CategoryRowCount:          1,
+	ProductRowCount:           1,
+	ListingRowCount:           1,
+	ListingFanoutUpdatedCount: 0,
+	StockRowCount:             1,
+	IdempotencyKeyHash:        "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 }

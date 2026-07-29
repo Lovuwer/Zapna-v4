@@ -37,7 +37,7 @@ type publishApplyPostgresDataSource struct {
 
 func (s publishApplyPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishApplyQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, publishApplyPostgresQueries{tx: tx, queries: coredb.New(tx)})
+		return fn(ctx, newPublishApplyPostgresQueries(tx))
 	})
 }
 
@@ -84,7 +84,7 @@ func (s publishApplyPostgresDataSource) RecordRepairRequired(ctx context.Context
 	}
 	var ledger coredb.CatalogPublishLedger
 	if err := coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := publishApplyPostgresQueries{tx: tx, queries: coredb.New(tx)}
+		queries := newPublishApplyPostgresQueries(tx)
 		if err := queries.LockCatalogPublishScope(ctx, scope); err != nil {
 			return err
 		}
@@ -105,14 +105,23 @@ func (s publishApplyPostgresDataSource) RecordRepairRequired(ctx context.Context
 		return err
 	}
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		queries := publishApplyPostgresQueries{tx: tx, queries: coredb.New(tx)}
+		queries := newPublishApplyPostgresQueries(tx)
 		return queries.AppendAudit(ctx, auditEntry(ledger))
 	})
 }
 
 type publishApplyPostgresQueries struct {
 	tx      coredb.Tx
-	queries *coredb.Queries
+	catalog *coredb.V2024Queries
+	shared  *coredb.Queries
+}
+
+func newPublishApplyPostgresQueries(tx coredb.Tx) publishApplyPostgresQueries {
+	return publishApplyPostgresQueries{
+		tx:      tx,
+		catalog: coredb.NewV2024Queries(tx),
+		shared:  coredb.New(tx),
+	}
 }
 
 func (q publishApplyPostgresQueries) LockCatalogPublishScope(ctx context.Context, scope CatalogScope) error {
@@ -292,23 +301,23 @@ func (q publishApplyPostgresQueries) CatalogPublishEntityExists(ctx context.Cont
 }
 
 func (q publishApplyPostgresQueries) UpsertCatalogCategory(ctx context.Context, arg coredb.UpsertCatalogCategoryParams) (coredb.CatalogCategory, error) {
-	return q.queries.UpsertCatalogCategory(ctx, arg)
+	return q.catalog.UpsertCatalogCategory(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) UpsertCatalogProduct(ctx context.Context, arg coredb.UpsertCatalogProductParams) (coredb.CatalogProduct, error) {
-	return q.queries.UpsertCatalogProduct(ctx, arg)
+	return q.catalog.UpsertCatalogProduct(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) UpsertCatalogListing(ctx context.Context, arg coredb.UpsertCatalogListingParams) (coredb.CatalogListing, error) {
-	return q.queries.UpsertCatalogListing(ctx, arg)
+	return q.catalog.UpsertCatalogListing(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) UpsertStockSnapshot(ctx context.Context, arg coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error) {
-	return q.queries.UpsertStockSnapshot(ctx, arg)
+	return q.catalog.UpsertStockSnapshot(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) InsertCatalogPublishLedger(ctx context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {
-	return q.queries.InsertCatalogPublishLedger(ctx, arg)
+	return q.catalog.InsertCatalogPublishLedger(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) AppendAudit(ctx context.Context, entry audit.Entry) error {
@@ -327,7 +336,7 @@ func (q publishApplyPostgresQueries) AppendAudit(ctx context.Context, entry audi
 	if err != nil {
 		return err
 	}
-	return q.queries.AppendAPIAuditLog(ctx, coredb.AppendAPIAuditLogParams{
+	return q.shared.AppendAPIAuditLog(ctx, coredb.AppendAPIAuditLogParams{
 		ID:               newPublishLedgerID(),
 		TenantID:         entry.TenantID,
 		RequestID:        entry.RequestID,

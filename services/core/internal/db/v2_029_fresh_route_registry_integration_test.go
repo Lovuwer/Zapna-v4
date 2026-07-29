@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
@@ -19,7 +20,7 @@ func TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts(
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, migrationDir, "v2029-fresh-route")
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "v2029-fresh-route")
 	if err != nil {
 		t.Fatalf("open fresh-route migration fixture: %v", err)
 	}
@@ -40,6 +41,15 @@ func TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts(
 	adminConfig.Database = databaseName
 	adminDB := stdlib.OpenDB(*adminConfig)
 	t.Cleanup(func() { _ = adminDB.Close() })
+	ownerMigrationDir := v2029OwnerMigrationInventory(
+		t,
+		migrationDir,
+		"202607260029_v2_029_fresh_produce_sheet.sql",
+		"202607260030_v2_029_fresh_produce_route_registry.sql",
+	)
+	if err := goose.UpContext(ctx, adminDB, ownerMigrationDir); err != nil {
+		t.Fatalf("apply V2-029 fresh-route owner inventory: %v", err)
+	}
 
 	var routeCount int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM api_route_version`).Scan(&routeCount); err != nil {
@@ -47,7 +57,7 @@ func TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts(
 	}
 	assertV2029FreshRouteRegistryRow(t, ctx, pool)
 
-	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, func() error {
+	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, ownerMigrationDir, func() error {
 		assertV2029FreshRouteRegistryRow(t, ctx, pool)
 		return nil
 	}, 202607260030); err != nil {
@@ -62,7 +72,7 @@ func TestV2029FreshProduceRouteRegistryMigrationIsExpandOnlyAndRejectsConflicts(
 		t.Fatalf("route count after down/up = %d, want preserved %d", reappliedRouteCount, routeCount)
 	}
 
-	err = integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, func() error {
+	err = integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, ownerMigrationDir, func() error {
 		_, err := adminDB.ExecContext(ctx, `
 			UPDATE api_route_version
 			SET auth_class = 'service'

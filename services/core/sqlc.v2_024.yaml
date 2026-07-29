@@ -1,0 +1,48 @@
+version: "2"
+sql:
+  - engine: postgresql
+    queries:
+      - internal/db/queries/v2_024_catalog.sql
+    schema: migrations
+    gen:
+      go:
+        package: v2024sqlc
+        out: internal/db/v2024sqlc
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        emit_empty_slices: true
+        omit_unused_structs: true
+        overrides:
+          - db_type: uuid
+            go_type: string
+          - db_type: uuid
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullString
+          - db_type: text
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullString
+          - db_type: pg_catalog.int4
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullInt32
+          - db_type: pg_catalog.int8
+            go_type: int64
+          - db_type: pg_catalog.int8
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullInt64
+          - db_type: timestamptz
+            go_type:
+              import: time
+              type: Time
+          - db_type: timestamptz
+            nullable: true
+            go_type:
+              import: database/sql
+              type: NullTime

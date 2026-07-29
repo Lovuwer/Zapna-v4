@@ -1,0 +1,71 @@
+{
+  "schema_version": "v2-024-sqlc-module-verification.v1",
+  "source_head": "1e6812344b677306a8f6dd3eaa3cbbc9cd806c90",
+  "worker": "zapna-v2-029-test",
+  "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-sqlc-red-1e68123",
+  "sqlc": {
+    "image": "sqlc/sqlc:1.29.0@sha256:0de3f476fb9c11192b4dd5413c531512e9fc5b3ec3cce075b7d7b4709a0c3e58",
+    "config_sha256": "f23290bbeb4575d7ffc1e3f1af75cf42470b9ca300f23c018b0c8549c68c4e21",
+    "query_sha256": "e4231cdc4826a0852dad34dd40fee9185810d9b5a2eb50dc143ce7f69728fd95",
+    "generated": {
+      "services/core/internal/db/v2024sqlc/db.go": "2e40490a5f2b09bc03c9befc05e726593ad9bf262c3c4ffca2aff05c2ef12a98",
+      "services/core/internal/db/v2024sqlc/models.go": "74f3144f9d2d691a38d36fb078c70204bbbeba14bd45919f114cd4f52b9306e8",
+      "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "7ad2f8fdf69da78eff2f7d7b64eb4892700c5ad38740893e924f9d09d9100528"
+    },
+    "drift_runs": 2,
+    "drift_result": "pass"
+  },
+  "ownership_expansion": {
+    "reason": "The reviewed conversion exposed historical integration fixtures that assumed the accepted pre-compatibility migration head or the global repository migration head.",
+    "test_only_paths": [
+      "services/core/internal/catalog/postgres_store_integration_test.go",
+      "services/core/internal/db/rls_integration_test.go",
+      "services/core/internal/db/v2_029_upload_integration_test.go",
+      "services/core/internal/db/v2_029_fresh_route_registry_integration_test.go"
+    ],
+    "resolution": "Catalog fixtures migrate through V2-024 and supply explicit compatibility columns. V2-029 destructive-boundary fixtures use owner-scoped migration inventories, so later V2-024 migrations neither become V2-029 authority nor invalidate its exact rollback invariant."
+  },
+  "commands": [
+    {
+      "command": "node --test scripts/repo/verify-v2-024-sqlc.test.mjs",
+      "exit_code": 0,
+      "summary": "3 passed, 0 failed"
+    },
+    {
+      "command": "node scripts/repo/verify-v2-024-sqlc.mjs (run twice)",
+      "exit_code": 0,
+      "summary": "Both runs reproduced the exact pinned three-file inventory with no drift"
+    },
+    {
+      "command": "go test ./internal/db -run \"TestV2024.*SQLC|TestNewV2024\"",
+      "exit_code": 0,
+      "summary": "V2-024 stable adapter/config contract passed"
+    },
+    {
+      "command": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<test-only loopback URL> go test ./internal/catalog -run \"TestCatalogPublishPostgresAdapter\" -count=1",
+      "exit_code": 0,
+      "summary": "Catalog adapter apply and rollback fixtures passed in 4.801s"
+    },
+    {
+      "command": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<test-only loopback URL> go test ./internal/db -run \"TestV2029FreshProduceDownMigrationCompatibility\" -count=1",
+      "exit_code": 0,
+      "summary": "V2-029 owner-scoped rollback invariant passed in 2.119s"
+    },
+    {
+      "command": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<test-only loopback URL> go test ./internal/db -run \"TestV2024CatalogRLS|TestV2029FreshProduce(RouteRegistryMigrationIsExpandOnlyAndRejectsConflicts|DownMigrationCompatibility)\" -count=1",
+      "exit_code": 0,
+      "summary": "V2-024 RLS and both V2-029 owner-boundary fixtures passed in 6.371s"
+    },
+    {
+      "command": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<test-only loopback URL> go test ./internal/catalog ./internal/db -run \"Test.*(CatalogKind|PrimaryImage|Compatibility|ImageReadiness|Publish|Snapshot|Visibility)\" -count=1",
+      "exit_code": 0,
+      "summary": "Affected compatibility surface passed: catalog 7.060s, db 2.284s"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors"
+    }
+  ],
+  "deferred_runtime_boundary": "The test-only compatibility wrapper records that HTTP request normalization, readiness/fan-out orchestration, routes, OpenAPI, generated clients, and central runtime wiring remain later V2-024 checkpoints; this conversion adds none of those production behaviors."
+}

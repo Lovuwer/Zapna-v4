@@ -543,12 +543,12 @@ type visibilityPostgresDataSource struct{ beginner any }
 
 func (s visibilityPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, VisibilityQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresVisibilityQueries{Queries: coredb.New(tx), tx: tx})
+		return fn(ctx, postgresVisibilityQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx})
 	})
 }
 
 type postgresVisibilityQueries struct {
-	*coredb.Queries
+	*coredb.V2024Queries
 	tx coredb.Tx
 }
 

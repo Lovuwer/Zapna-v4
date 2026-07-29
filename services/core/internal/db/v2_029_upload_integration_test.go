@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	integrationdb "github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
@@ -314,7 +315,7 @@ func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, migrationDir, "v2029-fresh-down")
+	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", migrationDir, "v2029-fresh-down")
 	if err != nil {
 		t.Fatalf("open fresh-produce migration fixture: %v", err)
 	}
@@ -335,18 +336,45 @@ func TestV2029FreshProduceDownMigrationCompatibility(t *testing.T) {
 	adminConfig.Database = databaseName
 	adminDB := stdlib.OpenDB(*adminConfig)
 	t.Cleanup(func() { _ = adminDB.Close() })
-	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, migrationDir, nil, 202607260029); err != nil {
+
+	const ownerMigrationName = "202607260029_v2_029_fresh_produce_sheet.sql"
+	ownerMigrationDir := v2029OwnerMigrationInventory(t, migrationDir, ownerMigrationName)
+	if _, err := os.Stat(filepath.Join(migrationDir, "202607290024_v2_024_catalog_kind_primary_image_state.sql")); err != nil {
+		t.Fatalf("later V2-024 migration must remain present in repository inventory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(ownerMigrationDir, "202607290024_v2_024_catalog_kind_primary_image_state.sql")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("V2-029 owner-scoped rollback inventory included later V2-024 migration: %v", err)
+	}
+	if err := goose.UpContext(ctx, adminDB, ownerMigrationDir); err != nil {
+		t.Fatalf("apply V2-029 owner-scoped migration inventory: %v", err)
+	}
+	if err := integrationdb.ReapplyOneAtExactHeadForFixture(ctx, adminDB, ownerMigrationDir, nil, 202607260029); err != nil {
 		t.Fatalf("empty-compatible fresh-produce down/up: %v", err)
 	}
 
 	scope := insertV2029UploadTestScope(t, ctx, pool)
 	queueV2029Upload(t, ctx, pool, scope, v2029TestUUID(t), "fresh_produce_sheet", time.Now().UTC().Truncate(time.Microsecond))
-	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, migrationDir, 202607260029)
+	err = integrationdb.DownOneAtExactHeadForFixture(ctx, adminDB, ownerMigrationDir, 202607260029)
 	var postgresErr *pgconn.PgError
 	if !errors.As(err, &postgresErr) || postgresErr.Code != "23514" ||
 		!strings.Contains(postgresErr.Message, "fresh_produce_sheet rows exist") {
 		t.Fatalf("fresh-produce down error = %v, want fail-closed 23514", err)
 	}
+}
+
+func v2029OwnerMigrationInventory(t *testing.T, migrationDir string, migrationNames ...string) string {
+	t.Helper()
+	ownerMigrationDir := t.TempDir()
+	for _, migrationName := range migrationNames {
+		ownerMigration, err := os.ReadFile(filepath.Join(migrationDir, migrationName))
+		if err != nil {
+			t.Fatalf("read V2-029 owner migration %s: %v", migrationName, err)
+		}
+		if err := os.WriteFile(filepath.Join(ownerMigrationDir, migrationName), ownerMigration, 0o600); err != nil {
+			t.Fatalf("write V2-029 owner-scoped migration %s: %v", migrationName, err)
+		}
+	}
+	return ownerMigrationDir
 }
 
 func TestV2029UploadRLSLifecycleAndLineage(t *testing.T) {

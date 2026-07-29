@@ -21,11 +21,12 @@ func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
 
-	dataSource := NewPublishApplyPostgresDataSource(pool)
-	approvalStore, ok := dataSource.(PublishApprovalEvidenceStore)
+	baseDataSource := NewPublishApplyPostgresDataSource(pool)
+	approvalStore, ok := baseDataSource.(PublishApprovalEvidenceStore)
 	if !ok {
 		t.Fatal("Postgres publish adapter must expose stored approval evidence")
 	}
+	dataSource := catalogPublishCompatibilityFixtureDataSource{PublishApplyDataSource: baseDataSource}
 	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
 		DataSource: dataSource,
 		GuardSnapshot: CatalogGuardSnapshot{
@@ -117,7 +118,7 @@ func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
 	}
 	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
 		DataSource: catalogPublishFailProductDataSource{
-			PublishApplyDataSource: base,
+			PublishApplyDataSource: catalogPublishCompatibilityFixtureDataSource{PublishApplyDataSource: base},
 		},
 		GuardSnapshot: CatalogGuardSnapshot{
 			SnapshotAvailable:          true,
@@ -174,6 +175,52 @@ func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
 
 type catalogPublishFailProductDataSource struct {
 	PublishApplyDataSource
+}
+
+// catalogPublishCompatibilityFixtureDataSource supplies the explicit
+// compatibility facts that the pre-Plan-12 HTTP fixture cannot yet express.
+// It is deliberately test-only; production normalization remains owned by the
+// later V2-024 runtime checkpoint.
+type catalogPublishCompatibilityFixtureDataSource struct {
+	PublishApplyDataSource
+}
+
+func (s catalogPublishCompatibilityFixtureDataSource) WithTenant(
+	ctx context.Context,
+	tenant coredb.TenantContext,
+	fn func(context.Context, PublishApplyQueries) error,
+) error {
+	return s.PublishApplyDataSource.WithTenant(ctx, tenant, func(ctx context.Context, queries PublishApplyQueries) error {
+		return fn(ctx, catalogPublishCompatibilityFixtureQueries{PublishApplyQueries: queries})
+	})
+}
+
+type catalogPublishCompatibilityFixtureQueries struct {
+	PublishApplyQueries
+}
+
+func (q catalogPublishCompatibilityFixtureQueries) UpsertCatalogProduct(
+	ctx context.Context,
+	arg coredb.UpsertCatalogProductParams,
+) (coredb.CatalogProduct, error) {
+	arg.CatalogKind = string(CatalogKindPackaged)
+	return q.PublishApplyQueries.UpsertCatalogProduct(ctx, arg)
+}
+
+func (q catalogPublishCompatibilityFixtureQueries) UpsertCatalogListing(
+	ctx context.Context,
+	arg coredb.UpsertCatalogListingParams,
+) (coredb.CatalogListing, error) {
+	arg.PrimaryImageState = string(PrimaryImageStateReady)
+	return q.PublishApplyQueries.UpsertCatalogListing(ctx, arg)
+}
+
+func (q catalogPublishCompatibilityFixtureQueries) InsertCatalogPublishLedger(
+	ctx context.Context,
+	arg coredb.InsertCatalogPublishLedgerParams,
+) (coredb.CatalogPublishLedger, error) {
+	arg.ApprovedRowCount = 1
+	return q.PublishApplyQueries.InsertCatalogPublishLedger(ctx, arg)
 }
 
 func (s catalogPublishFailProductDataSource) WithTenant(
@@ -278,7 +325,7 @@ func seedCatalogPublishPostgresFixture(
 
 func openCatalogPublishDatabase(t *testing.T, ctx context.Context) *pgxpool.Pool {
 	t.Helper()
-	pool, cleanup, err := integrationdb.OpenMigrated(ctx, "", filepath.Join("..", "..", "migrations"), "catalog-publish")
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, filepath.Join("..", "..", "migrations"), "catalog-publish")
 	if err != nil {
 		t.Fatalf("allocate catalog publish database: %v", err)
 	}

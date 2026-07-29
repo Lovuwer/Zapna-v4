@@ -626,12 +626,12 @@ type snapshotPostgresDataSource struct {
 
 func (s snapshotPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, SnapshotQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresSnapshotQueries{Queries: coredb.New(tx), tx: tx})
+		return fn(ctx, postgresSnapshotQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx})
 	})
 }
 
 type postgresSnapshotQueries struct {
-	*coredb.Queries
+	*coredb.V2024Queries
 	tx coredb.Tx
 }
 
