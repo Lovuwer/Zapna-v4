@@ -357,13 +357,13 @@ async function writeV2033CompatibilityPacket({ root, out, evidencePath, v2033Aut
     ...v2033Authority,
   });
   const classification = classifyV2033CompatibilityChecks(checks);
-  const pendingReviewCodes = new Set([
-    "V2-033-COMPATIBILITY-FINAL-REVIEW",
-    "V2-033-FINAL-ATTESTATION",
-  ]);
-  const repositoryBlockers = classification.slice_blockers.filter((code) => !pendingReviewCodes.has(code));
-  const pendingIndependentReview = classification.slice_blockers.length > 0
-    && repositoryBlockers.length === 0;
+  const finalReviewPath = join(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md");
+  const finalVerdictPath = join(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/verdict.json");
+  const plan32Absent = !(await v2029PathExists(finalReviewPath)) && !(await v2029PathExists(finalVerdictPath));
+  const pendingIndependentReview = plan32Absent
+    && classification.slice_blockers.length === 1
+    && classification.slice_blockers[0] === "V2-033-COMPATIBILITY-FINAL-REVIEW";
+  const repositoryBlockers = pendingIndependentReview ? [] : classification.slice_blockers;
   const effectiveClassification = pendingIndependentReview
     ? { ...classification, slice_scope_verdict: "PENDING_INDEPENDENT_REVIEW" }
     : classification;

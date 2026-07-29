@@ -1998,11 +1998,17 @@ export async function buildV2033CompatibilityEvidenceChecks(root, {
   const upstream = externalAuthority?.artifacts.get("v2_029_readiness")?.value;
   const roles = externalAuthority?.artifacts.get("v2_004_role_provisioning")?.value;
   const rollback = externalAuthority?.artifacts.get("rollback")?.value;
+  const compatibilityReviewAuthorityConfig = finalReviewAuthority ?? v2033FinalReviewAuthorityFromEnvironment();
+  const compatibilityReviewAuthoritySupplied = Boolean(
+    compatibilityReviewAuthorityConfig?.manifestPath
+    || compatibilityReviewAuthorityConfig?.signaturePath
+    || compatibilityReviewAuthorityConfig?.publicKeyBase64,
+  );
   const compatibilityReviewAuthority = packetPath
     ? v2033VerifyCompatibilityReviewAuthority(
       root,
       packetPath,
-      finalReviewAuthority ?? v2033FinalReviewAuthorityFromEnvironment(),
+      compatibilityReviewAuthorityConfig,
     )
     : undefined;
   const checks = [
@@ -2067,14 +2073,24 @@ export async function buildV2033CompatibilityEvidenceChecks(root, {
     check(Boolean(externalAuthority) && v2033UpstreamReadinessTrusted(upstream, stamp), "V2-033-V2-029-PRODUCTION-READINESS", "Protected V2-029 production-readiness evidence passed.", "Protected V2-029 production-readiness evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
     check(Boolean(externalAuthority) && v2033RoleProvisioningTrusted(roles, stamp), "V2-033-V2-004-ROLE-PROVISIONING", "Protected V2-004 role evidence passed.", "Protected V2-004 role evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
     check(Boolean(externalAuthority) && v2033RollbackEvidenceTrusted(rollback, stamp), "V2-033-ROLLBACK", "Protected two-kind staging rollback evidence passed.", "Protected two-kind staging rollback evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
-    check(
-      Boolean(compatibilityReviewAuthority),
+  ];
+  if (compatibilityReviewAuthoritySupplied) {
+    checks.push(check(
+      v2033CompatibilityReviewAuthorityMatches(compatibilityReviewAuthority, verdict, stamp),
+      "V2-033-FINAL-ATTESTATION-INTEGRITY",
+      "Detached Plan 32 attestation signature, artifacts, actors, verdicts, and blocker classification agree exactly.",
+      "Supplied detached Plan 32 attestation is invalid or contradicts the repository verdict.",
+      ["protected:v2-033-final-review-attestation", V2_033_COMPATIBILITY_VERDICT_PATH],
+    ));
+  } else {
+    checks.push(check(
+      false,
       "V2-033-FINAL-ATTESTATION",
-      "Detached Plan 32 independent-review attestation is bound to the packet and checkout.",
+      "",
       "Detached Plan 32 final-review attestation remains unavailable.",
       ["protected:v2-033-final-review-attestation"],
-    ),
-  ];
+    ));
+  }
   const verdictBlockers = Array.isArray(verdict?.production_only_blockers)
     ? verdict.production_only_blockers
     : [];
@@ -2168,6 +2184,18 @@ function v2033CompatibilityFinalReviewValid(content, verdict, stamp) {
     && Array.isArray(verdict?.production_only_blockers);
 }
 
+function v2033CompatibilityReviewAuthorityMatches(authority, verdict, stamp) {
+  const manifest = authority?.manifest;
+  return Boolean(authority)
+    && v2032CheckoutStampMatches(manifest?.checkout, stamp)
+    && manifest?.reviewer_subject === verdict?.authority_reviewer?.actor
+    && manifest?.implementation_owner_subject === verdict?.implementation_owner
+    && manifest?.slice_scope_verdict === verdict?.slice_scope_verdict
+    && manifest?.production_readiness_verdict === verdict?.production_readiness_verdict
+    && Array.isArray(manifest?.production_only_blockers)
+    && JSON.stringify(manifest.production_only_blockers) === JSON.stringify(verdict?.production_only_blockers);
+}
+
 async function v2033CompatibilityImportKindContractsMatch(root) {
   const runtime = await readTextIfExists(root, "services/core/internal/importparser/types.go");
   const client = await readTextIfExists(root, "packages/api-client-ts/src/generated/core.ts");
@@ -2233,7 +2261,13 @@ function v2033VerifyCompatibilityReviewAuthority(root, packetPath, config) {
       specId: "V2-033",
       purpose: "current_spec_compatibility_review",
       artifactKinds: ["review", "verdict", "packet", "verification_ledger", "fixture_ledger"],
-      additionalManifestKeys: ["reviewer_subject", "implementation_owner_subject", "verdict"],
+      additionalManifestKeys: [
+        "reviewer_subject",
+        "implementation_owner_subject",
+        "slice_scope_verdict",
+        "production_readiness_verdict",
+        "production_only_blockers",
+      ],
       artifactsMustBeExternal: false,
       parseArtifactsAsJSON: false,
       expectedArtifactPaths: {

@@ -2612,6 +2612,58 @@ test("V2-033 compatibility packet allows only the independent-review self-cycle 
   });
   assert.equal(result.ok, false);
   assert.match(await readFile(join(blockedRoot, result.out), "utf8"), /Slice Scope Verdict: BLOCK_SLICE_SCOPE/);
+
+  for (const options of [
+    { sliceScopeVerdict: "BLOCK_SLICE_SCOPE" },
+    { unresolvedFindings: { P0: 0, P1: 0, P2: 1 } },
+  ]) {
+    const reviewedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-packet-negative-review-"));
+    await writeV2033CompatibilityFixture(reviewedRoot, options);
+    result = await pack.buildReviewerPacket({
+      root: reviewedRoot,
+      spec: "V2-033",
+      scope: "current-spec-compatibility",
+    });
+    assert.equal(result.ok, false, JSON.stringify(options));
+    const packet = await readFile(join(reviewedRoot, result.out), "utf8");
+    assert.match(packet, /Slice Scope Verdict: BLOCK_SLICE_SCOPE/);
+    assert.doesNotMatch(packet, /Slice Scope Verdict: PENDING_INDEPENDENT_REVIEW/);
+  }
+});
+
+test("V2-033 compatibility requires supplied detached attestation semantics to match Plan 32", async () => {
+  const matchingRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-attestation-matching-"));
+  const matchingFixture = await writeV2033CompatibilityFixture(matchingRoot);
+  const matchingPacketPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+  await writeFixture(matchingRoot, matchingPacketPath, "# compatibility packet\n");
+  const matchingAuthority = await writeV2033CompatibilityReviewAuthority(matchingRoot, matchingPacketPath);
+  let checks = await readiness.buildV2033CompatibilityEvidenceChecks(matchingRoot, {
+    packetPath: matchingPacketPath,
+    currentCheckout: matchingFixture.checkout,
+    finalReviewAuthority: matchingAuthority.config,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-FINAL-ATTESTATION-INTEGRITY")?.status, "pass");
+
+  for (const manifestOverride of [
+    { reviewer_subject: "reviewer:contradictory" },
+    { implementation_owner_subject: "implementation-owner:other" },
+    { slice_scope_verdict: "BLOCK_SLICE_SCOPE" },
+    { production_readiness_verdict: "APPROVE_PRODUCTION_READY" },
+    { production_only_blockers: ["V2-033-PILOT-CSV"] },
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-attestation-mismatch-"));
+    const fixture = await writeV2033CompatibilityFixture(root);
+    const packetPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+    await writeFixture(root, packetPath, "# compatibility packet\n");
+    const authority = await writeV2033CompatibilityReviewAuthority(root, packetPath, manifestOverride);
+    checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+      packetPath,
+      currentCheckout: fixture.checkout,
+      finalReviewAuthority: authority.config,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-FINAL-ATTESTATION-INTEGRITY")?.status, "fail", JSON.stringify(manifestOverride));
+    assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE");
+  }
 });
 
 async function writeFixture(root, path, content) {
@@ -2695,14 +2747,17 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
     "V2-033-ROLLBACK",
     "V2-033-FINAL-ATTESTATION",
   ];
+  const sliceScopeVerdict = options.sliceScopeVerdict ?? "APPROVE_SLICE_SCOPE";
+  const productionReadinessVerdict = options.productionReadinessVerdict ?? "BLOCK_NOT_PRODUCTION_READY";
+  const unresolvedFindings = options.unresolvedFindings ?? { P0: 0, P1: 0, P2: 0 };
   if (!options.omitPlan32) {
-    await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md", "APPROVE_SLICE_SCOPE\n");
+    await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md", `${sliceScopeVerdict}\n`);
     await writeJson(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/verdict.json", {
       schema_version: "v2-033.current-spec-compatibility-verdict.v1",
       spec_id: "V2-033",
       plan_id: "V2-033-32",
-      slice_scope_verdict: "APPROVE_SLICE_SCOPE",
-      production_readiness_verdict: "BLOCK_NOT_PRODUCTION_READY",
+      slice_scope_verdict: sliceScopeVerdict,
+      production_readiness_verdict: productionReadinessVerdict,
       reviewed_head: checkout.commit_sha,
       forensic_reviewer: {
         model: "codex-auto-review",
@@ -2710,7 +2765,7 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
       },
       authority_reviewer: { model: "gpt-5.6-terra", actor: "reviewer:authority" },
       implementation_owner: "implementation-owner:v2-033",
-      unresolved_findings: { P0: 0, P1: 0, P2: 0 },
+      unresolved_findings: unresolvedFindings,
       production_only_blockers: verdictBlockers,
     });
   }
@@ -2735,6 +2790,59 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
     })),
   });
   return { checkout };
+}
+
+async function writeV2033CompatibilityReviewAuthority(root, packetPath, manifestOverride = {}) {
+  const protectedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-review-authority-"));
+  if (process.platform !== "win32") await chmod(protectedRoot, 0o700);
+  const base = "docs/release/production-readiness/v2-033";
+  const verdict = JSON.parse(await readFile(join(root, `${base}/reviews/32-import-kind-final/verdict.json`), "utf8"));
+  const artifacts = [];
+  for (const [kind, path] of [
+    ["review", `${base}/reviews/32-import-kind-final/review.md`],
+    ["verdict", `${base}/reviews/32-import-kind-final/verdict.json`],
+    ["packet", packetPath],
+    ["verification_ledger", `${base}/verification-commands.json`],
+    ["fixture_ledger", `${base}/import-kind-fixture-ledger.json`],
+  ]) {
+    const bytes = await readFile(join(root, path));
+    artifacts.push({
+      kind,
+      path: join(root, path),
+      sha256: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+    });
+  }
+  const manifest = {
+    schema_version: "zapna.trusted-review-attestation.v1",
+    spec_id: "V2-033",
+    purpose: "current_spec_compatibility_review",
+    checkout: v2032CheckoutStamp({ commitSha: verdict.reviewed_head }),
+    issued_at: "2026-07-29T00:30:00.000Z",
+    artifacts,
+    reviewer_subject: verdict.authority_reviewer.actor,
+    implementation_owner_subject: verdict.implementation_owner,
+    slice_scope_verdict: verdict.slice_scope_verdict,
+    production_readiness_verdict: verdict.production_readiness_verdict,
+    production_only_blockers: verdict.production_only_blockers,
+    ...manifestOverride,
+  };
+  const keyPair = generateKeyPairSync("ed25519");
+  const manifestPath = join(protectedRoot, "compatibility-attestation.json");
+  const signaturePath = join(protectedRoot, "compatibility-attestation.sig");
+  const payload = Buffer.from(`${canonicalJSONString(manifest)}\n`);
+  await writeFile(manifestPath, payload);
+  await writeFile(signaturePath, `${sign(null, payload, keyPair.privateKey).toString("base64")}\n`);
+  if (process.platform !== "win32") {
+    await chmod(manifestPath, 0o600);
+    await chmod(signaturePath, 0o600);
+  }
+  return {
+    config: {
+      manifestPath,
+      signaturePath,
+      publicKeyBase64: keyPair.publicKey.export({ format: "der", type: "spki" }).toString("base64"),
+    },
+  };
 }
 
 async function writeV2033ReadinessFixture(root, options = {}) {
