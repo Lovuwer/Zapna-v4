@@ -374,9 +374,11 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	setupFailed = false
 	leaseReturned = true
 	cleanup := func(cleanupContext context.Context) error {
+		boundedContext, cancel := context.WithTimeout(context.WithoutCancel(cleanupContext), 30*time.Second)
+		defer cancel()
 		pool.Close()
 		_ = os.RemoveAll(evidenceDir)
-		return errors.Join(cleanupDatabase(cleanupContext), releaseLease(cleanupContext))
+		return errors.Join(cleanupDatabase(boundedContext), releaseLease(boundedContext))
 	}
 	return pool, cleanup, nil
 }
