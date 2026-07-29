@@ -1,32 +1,50 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
+	"github.com/zapna/core/internal/testsupport/uploadfixture"
 )
 
-func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T) {
+func TestCatalogImageReadinessPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T) {
 	ctx := context.Background()
 	pool := openCatalogPublishDatabase(t, ctx)
 
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	assertCatalogPublishImageReady(t, ctx, pool, request, scope)
 
-	baseDataSource := NewPublishApplyPostgresDataSource(pool)
+	storedResponses := idempotency.NewPostgresStore(pool)
+	baseDataSource := NewPublishApplyPostgresDataSource(pool, PublishApplyPostgresRuntime{
+		ImageReadinessResolver:  V2029TransactionalImageReadinessResolver{},
+		StoredResponseCompleter: storedResponses,
+		StoredResponseVerifier:  storedResponses,
+	})
 	approvalStore, ok := baseDataSource.(PublishApprovalEvidenceStore)
 	if !ok {
 		t.Fatal("Postgres publish adapter must expose stored approval evidence")
 	}
-	dataSource := catalogPublishCompatibilityFixtureDataSource{PublishApplyDataSource: baseDataSource}
+	var applyErr error
+	dataSource := catalogPublishCompatibilityFixtureDataSource{
+		PublishApplyDataSource: baseDataSource,
+		lastErr:                &applyErr,
+	}
 	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
 		DataSource: dataSource,
 		GuardSnapshot: CatalogGuardSnapshot{
@@ -44,9 +62,21 @@ func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T
 		NewLedgerID:      func() string { return uuid.NewString() },
 	})
 
-	response := serveCatalogPublish(t, handler, request)
+	response := serveCatalogPublishPostgres(t, handler, request, scope, storedResponses)
 	if response.Code != http.StatusAccepted {
-		t.Fatalf("publish status = %d, want 202: %s", response.Code, response.Body.String())
+		t.Fatalf("publish status = %d, want 202: %s; apply error: %v", response.Code, response.Body.String(), applyErr)
+	}
+	replay, err := storedResponses.LoadStoredReplay(
+		ctx,
+		scope.TenantID,
+		"catalog.publish.apply.v1",
+		publishReplayToken,
+		request.ApprovedEvidenceHash,
+	)
+	if err != nil || replay.State != idempotency.StateCompleted ||
+		replay.ResponseStatus != http.StatusAccepted ||
+		!bytes.Equal(replay.ResponseBody, response.Body.Bytes()) {
+		t.Fatalf("stored publish replay = %#v, err = %v", replay, err)
 	}
 
 	tenant := coredb.TenantContext{
@@ -133,13 +163,18 @@ func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T
 	}
 }
 
-func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
+func TestCatalogImageReadinessPublishPostgresAdapterRollsBackPartialApplyWithoutRepairAuthority(t *testing.T) {
 	ctx := context.Background()
 	pool := openCatalogPublishDatabase(t, ctx)
 
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
-	base := NewPublishApplyPostgresDataSource(pool)
+	storedResponses := idempotency.NewPostgresStore(pool)
+	base := NewPublishApplyPostgresDataSource(pool, PublishApplyPostgresRuntime{
+		ImageReadinessResolver:  V2029TransactionalImageReadinessResolver{},
+		StoredResponseCompleter: storedResponses,
+		StoredResponseVerifier:  storedResponses,
+	})
 	approvalStore, ok := base.(PublishApprovalEvidenceStore)
 	if !ok {
 		t.Fatal("Postgres publish adapter must expose stored approval evidence")
@@ -163,7 +198,7 @@ func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
 		NewLedgerID:      func() string { return uuid.NewString() },
 	})
 
-	response := serveCatalogPublish(t, handler, request)
+	response := serveCatalogPublishPostgres(t, handler, request, scope, storedResponses)
 	if response.Code == http.StatusAccepted {
 		t.Fatalf("partial publish unexpectedly accepted: %s", response.Body.String())
 	}
@@ -174,25 +209,25 @@ func TestCatalogPublishPostgresAdapterRollsBackPartialApply(t *testing.T) {
 		ActorID:   scope.ActorID,
 	}
 	if err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		var categories, products, listings, stocks, repairLedgers, repairAudits int
+		var categories, products, listings, stocks, ledgers, terminalAudits int
 		if err := tx.QueryRow(ctx, `
 			SELECT
 			  (SELECT count(*) FROM category WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid),
 			  (SELECT count(*) FROM product WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid),
 			  (SELECT count(*) FROM listing WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid),
 			  (SELECT count(*) FROM stock_snapshot WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid),
-			  (SELECT count(*) FROM catalog_publish_ledger WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid AND classification = 'repair_required'),
-			  (SELECT count(*) FROM api_audit_log WHERE tenant_id = $1::uuid AND action = 'catalog.publish.repair_required')
+			  (SELECT count(*) FROM catalog_publish_ledger WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid),
+			  (SELECT count(*) FROM api_audit_log WHERE tenant_id = $1::uuid AND action IN ('catalog.publish.accepted', 'catalog.publish.repair_required'))
 		`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(
-			&categories, &products, &listings, &stocks, &repairLedgers, &repairAudits,
+			&categories, &products, &listings, &stocks, &ledgers, &terminalAudits,
 		); err != nil {
 			return err
 		}
 		if categories != 0 || products != 0 || listings != 0 || stocks != 0 ||
-			repairLedgers != 1 || repairAudits != 1 {
+			ledgers != 0 || terminalAudits != 0 {
 			t.Fatalf(
-				"rollback outcomes category=%d product=%d listing=%d stock=%d repair_ledger=%d repair_audit=%d",
-				categories, products, listings, stocks, repairLedgers, repairAudits,
+				"rollback outcomes category=%d product=%d listing=%d stock=%d ledger=%d terminal_audit=%d",
+				categories, products, listings, stocks, ledgers, terminalAudits,
 			)
 		}
 		return nil
@@ -211,6 +246,7 @@ type catalogPublishFailProductDataSource struct {
 // later V2-024 runtime checkpoint.
 type catalogPublishCompatibilityFixtureDataSource struct {
 	PublishApplyDataSource
+	lastErr *error
 }
 
 func (s catalogPublishCompatibilityFixtureDataSource) WithTenant(
@@ -218,9 +254,13 @@ func (s catalogPublishCompatibilityFixtureDataSource) WithTenant(
 	tenant coredb.TenantContext,
 	fn func(context.Context, PublishApplyQueries) error,
 ) error {
-	return s.PublishApplyDataSource.WithTenant(ctx, tenant, func(ctx context.Context, queries PublishApplyQueries) error {
+	err := s.PublishApplyDataSource.WithTenant(ctx, tenant, func(ctx context.Context, queries PublishApplyQueries) error {
 		return fn(ctx, catalogPublishCompatibilityFixtureQueries{PublishApplyQueries: queries})
 	})
+	if s.lastErr != nil {
+		*s.lastErr = err
+	}
+	return err
 }
 
 type catalogPublishCompatibilityFixtureQueries struct {
@@ -306,6 +346,14 @@ func seedCatalogPublishPostgresFixture(
 	scope PublishApplyScope,
 ) {
 	t.Helper()
+	actorDigest := sha256.Sum256([]byte("v2-024-catalog-publish-integration:" + request.ApprovedByActorID))
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth_actor_identity (
+		  actor_id, kratos_identity_id_hash, actor_type, status, created_at, updated_at
+		) VALUES ($1::uuid, $2::bytea, 'tenant_member', 'active', now(), now())
+	`, request.ApprovedByActorID, actorDigest[:]); err != nil {
+		t.Fatalf("seed catalog publish actor: %v", err)
+	}
 	tenant := coredb.TenantContext{
 		TenantID:  scope.TenantID,
 		RequestID: scope.RequestID,
@@ -322,6 +370,9 @@ func seedCatalogPublishPostgresFixture(
 			INSERT INTO outlet (tenant_id, store_id, outlet_id, name, status)
 			VALUES ($1::uuid, $2::uuid, $3::uuid, 'Catalog integration outlet', 'active')
 		`, scope.TenantID, scope.StoreID, scope.OutletID); err != nil {
+			return err
+		}
+		if err := seedCatalogPublishReadyImage(ctx, tx, request, scope); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
@@ -349,6 +400,142 @@ func seedCatalogPublishPostgresFixture(
 	}); err != nil {
 		t.Fatalf("seed catalog publish fixture: %v", err)
 	}
+}
+
+func seedCatalogPublishReadyImage(
+	ctx context.Context,
+	tx coredb.Tx,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+) error {
+	readyAt := fixedPublishNow().Add(-time.Minute).UTC()
+	image, err := uploadfixture.NewReadyProductImage(request.Rows[0].Product.ImageUploadID, readyAt)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO upload_object (
+		  tenant_id, store_id, outlet_id, upload_id, kind, state,
+		  original_filename, declared_content_type, detected_content_type,
+		  final_size_bytes, content_sha256, storage_reference_envelope,
+		  scan_state, processing_state, uploaded_by_actor_id,
+		  finalized_at, ready_at, created_at, updated_at
+		) VALUES (
+		  $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'product_image', 'ready',
+		  'catalog-product.jpg', 'image/jpeg', $5, $6, $7, $8,
+		  'clean', 'complete', $9::uuid,
+		  $10, $10, $10, $10
+		)
+	`, scope.TenantID, scope.StoreID, scope.OutletID, image.UploadID,
+		image.DetectedContentType, image.FinalSizeBytes, image.ContentSHA256,
+		[]byte("catalog-integration-sealed-reference"), request.ApprovedByActorID, image.ReadyAt,
+	); err != nil {
+		return err
+	}
+	for _, key := range []string{
+		"uploads.product_image.enabled",
+		"uploads.product_image.public_variants.enabled",
+	} {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO upload_guard_policy (
+			  tenant_id, store_id, outlet_id, guard_key, enabled,
+			  updated_by_actor_id, created_at, updated_at
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, true, $5::uuid, $6, $6)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, key, request.ApprovedByActorID, image.ReadyAt); err != nil {
+			return err
+		}
+	}
+	for _, variant := range image.Variants {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO product_image_variant (
+			  tenant_id, store_id, outlet_id, variant_id, parent_upload_id,
+			  parent_kind, variant_name, content_sha256, width_pixels,
+			  height_pixels, public_reference, created_at
+			) VALUES (
+			  $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			  'product_image', $6, $7, $8, $9, $10, $11
+			)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, variant.VariantID,
+			image.UploadID, variant.Name, variant.ContentSHA256, variant.Width,
+			variant.Height, variant.SafePublicRef, image.ReadyAt,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func assertCatalogPublishImageReady(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		readiness, err := (V2029TransactionalImageReadinessResolver{}).Resolve(
+			ctx,
+			tx,
+			CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
+			request.Rows[0].Product.ImageUploadID,
+			ImageReadinessPurposeCatalogPublish,
+		)
+		if err != nil {
+			return err
+		}
+		if !readiness.Ready || readiness.Reason != ImageReadinessReady {
+			return errors.New("catalog publish image readiness was denied")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("assert live catalog publish image readiness: %v", err)
+	}
+}
+
+func serveCatalogPublishPostgres(
+	t *testing.T,
+	handler http.Handler,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+	store *idempotency.PostgresStore,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	record := idempotency.Record{
+		TenantID:    scope.TenantID,
+		Scope:       "catalog.publish.apply.v1",
+		Key:         publishReplayToken,
+		RequestHash: request.ApprovedEvidenceHash,
+		ActorType:   "service",
+		ActorID:     scope.ActorID,
+		RequestID:   scope.RequestID,
+		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+	}
+	begin, err := store.Begin(context.Background(), record)
+	if err != nil || begin.Outcome != idempotency.BeginStarted {
+		t.Fatalf("begin stored publish response = %#v, err = %v", begin, err)
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatalf("marshal publish request: %v", err)
+	}
+	httpRequest := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", bytes.NewReader(body))
+	httpRequest.Header.Set(api.RequestIDHeader, scope.RequestID)
+	httpRequest.Header.Set(idempotency.Header, publishReplayToken)
+	httpRequest = httpRequest.WithContext(idempotency.ContextWithStoredResponseExecution(
+		httpRequest.Context(),
+		scope.TenantID,
+		record.Scope,
+		record.Key,
+		record.RequestHash,
+		record.RequestID,
+	))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httpRequest)
+	return response
 }
 
 func openCatalogPublishDatabase(t *testing.T, ctx context.Context) *pgxpool.Pool {

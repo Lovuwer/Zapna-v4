@@ -158,6 +158,19 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 			return nil
 		}
 		fixture := catalogFixtureFromSnapshotRow(row)
+		if !validateStaticCompatibility(fixture).OK() {
+			readinessDenied = true
+			return nil
+		}
+		validation = ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
+			Context:                fixture,
+			RequestedQuantity:      request.RequestedQuantity,
+			ExpectedListingVersion: request.ExpectedListingVersion,
+			ExpectedStockVersion:   request.ExpectedStockVersion,
+		})
+		if !validation.OK() {
+			return nil
+		}
 		readiness, resolveErr := queries.ResolveProductImageReadiness(
 			ctx,
 			fixture.Listing.Scope,
@@ -171,12 +184,6 @@ func (h snapshotHTTPHandler) serveSnapshot(w http.ResponseWriter, r *http.Reques
 			readinessDenied = true
 			return nil
 		}
-		validation = ValidateCheckoutSnapshotEligibility(CheckoutSnapshotRequest{
-			Context:                fixture,
-			RequestedQuantity:      request.RequestedQuantity,
-			ExpectedListingVersion: request.ExpectedListingVersion,
-			ExpectedStockVersion:   request.ExpectedStockVersion,
-		})
 		return nil
 	})
 	if err != nil {
