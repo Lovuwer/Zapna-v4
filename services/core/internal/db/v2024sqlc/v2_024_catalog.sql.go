@@ -11,6 +11,126 @@ import (
 	"time"
 )
 
+const catalogCategoryExists = `-- name: CatalogCategoryExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM category
+  WHERE tenant_id = $1
+    AND store_id = $2
+    AND outlet_id = $3
+    AND category_id = $4
+)
+`
+
+type CatalogCategoryExistsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	EntityID string
+}
+
+func (q *Queries) CatalogCategoryExists(ctx context.Context, db DBTX, arg CatalogCategoryExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, catalogCategoryExists,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.EntityID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const catalogListingExists = `-- name: CatalogListingExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM listing
+  WHERE tenant_id = $1
+    AND store_id = $2
+    AND outlet_id = $3
+    AND listing_id = $4
+)
+`
+
+type CatalogListingExistsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	EntityID string
+}
+
+func (q *Queries) CatalogListingExists(ctx context.Context, db DBTX, arg CatalogListingExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, catalogListingExists,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.EntityID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const catalogProductExists = `-- name: CatalogProductExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM product
+  WHERE tenant_id = $1
+    AND store_id = $2
+    AND outlet_id = $3
+    AND product_id = $4
+)
+`
+
+type CatalogProductExistsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	EntityID string
+}
+
+func (q *Queries) CatalogProductExists(ctx context.Context, db DBTX, arg CatalogProductExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, catalogProductExists,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.EntityID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const catalogStockSnapshotExists = `-- name: CatalogStockSnapshotExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM stock_snapshot
+  WHERE tenant_id = $1
+    AND store_id = $2
+    AND outlet_id = $3
+    AND listing_id = $4
+)
+`
+
+type CatalogStockSnapshotExistsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	EntityID string
+}
+
+func (q *Queries) CatalogStockSnapshotExists(ctx context.Context, db DBTX, arg CatalogStockSnapshotExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, catalogStockSnapshotExists,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.EntityID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getCatalogPublishLedgerForRecovery = `-- name: GetCatalogPublishLedgerForRecovery :one
 SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -933,6 +1053,108 @@ func (q *Queries) LockCatalogPublishScope(ctx context.Context, db DBTX, arg Lock
 	var outlet_id string
 	err := row.Scan(&outlet_id)
 	return outlet_id, err
+}
+
+const readCatalogPublishStateItems = `-- name: ReadCatalogPublishStateItems :many
+SELECT kind, id, payload
+FROM (
+  SELECT 'category' AS kind, category_id::text AS id,
+    jsonb_build_object(
+      'category_id', category_id::text,
+      'parent_category_id', parent_category_id::text,
+      'display_name', display_name,
+      'sort_order', sort_order,
+      'status', status
+    )::text AS payload
+  FROM category
+  WHERE category.tenant_id = $1
+    AND category.store_id = $2
+    AND category.outlet_id = $3
+  UNION ALL
+  SELECT 'product' AS kind, product_id::text AS id,
+    jsonb_build_object(
+      'product_id', product_id::text,
+      'display_name', display_name,
+      'brand', brand,
+      'pack_size', pack_size,
+      'unit_of_measure', unit_of_measure,
+      'barcode', barcode,
+      'local_sku', local_sku,
+      'image_upload_id', image_upload_id::text,
+      'catalog_kind', catalog_kind,
+      'status', status
+    )::text AS payload
+  FROM product
+  WHERE product.tenant_id = $1
+    AND product.store_id = $2
+    AND product.outlet_id = $3
+  UNION ALL
+  SELECT 'listing' AS kind, listing_id::text AS id,
+    jsonb_build_object(
+      'listing_id', listing_id::text,
+      'product_id', product_id::text,
+      'category_id', category_id::text,
+      'mrp_paise', mrp_paise,
+      'selling_price_paise', selling_price_paise,
+      'is_orderable', is_orderable,
+      'primary_image_state', primary_image_state,
+      'status', status,
+      'source_import_run_id', source_import_run_id::text,
+      'version', version
+    )::text AS payload
+  FROM listing
+  WHERE listing.tenant_id = $1
+    AND listing.store_id = $2
+    AND listing.outlet_id = $3
+  UNION ALL
+  SELECT 'stock' AS kind, listing_id::text AS id,
+    jsonb_build_object(
+      'stock_snapshot_id', stock_snapshot_id::text,
+      'listing_id', listing_id::text,
+      'quantity_available', quantity_available,
+      'stock_state', stock_state,
+      'source_import_run_id', source_import_run_id::text,
+      'freshness_at', to_char(freshness_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'version', version
+    )::text AS payload
+  FROM stock_snapshot
+  WHERE stock_snapshot.tenant_id = $1
+    AND stock_snapshot.store_id = $2
+    AND stock_snapshot.outlet_id = $3
+) state
+ORDER BY kind, id, payload
+`
+
+type ReadCatalogPublishStateItemsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+type ReadCatalogPublishStateItemsRow struct {
+	Kind    string
+	ID      string
+	Payload string
+}
+
+func (q *Queries) ReadCatalogPublishStateItems(ctx context.Context, db DBTX, arg ReadCatalogPublishStateItemsParams) ([]ReadCatalogPublishStateItemsRow, error) {
+	rows, err := db.Query(ctx, readCatalogPublishStateItems, arg.TenantID, arg.StoreID, arg.OutletID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadCatalogPublishStateItemsRow{}
+	for rows.Next() {
+		var i ReadCatalogPublishStateItemsRow
+		if err := rows.Scan(&i.Kind, &i.ID, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readCheckoutListingSnapshot = `-- name: ReadCheckoutListingSnapshot :one

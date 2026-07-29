@@ -125,15 +125,12 @@ func newPublishApplyPostgresQueries(tx coredb.Tx) publishApplyPostgresQueries {
 }
 
 func (q publishApplyPostgresQueries) LockCatalogPublishScope(ctx context.Context, scope CatalogScope) error {
-	var locked int
-	return q.tx.QueryRow(ctx, `
-		SELECT 1
-		FROM outlet
-		WHERE tenant_id = $1::uuid
-		  AND store_id = $2::uuid
-		  AND outlet_id = $3::uuid
-		FOR UPDATE
-	`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&locked)
+	_, err := q.catalog.LockCatalogPublishScope(ctx, coredb.LockCatalogPublishScopeParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+	})
+	return err
 }
 
 func (q publishApplyPostgresQueries) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
@@ -168,136 +165,40 @@ func (q publishApplyPostgresQueries) ReadApprovedPublish(ctx context.Context, lo
 }
 
 func (q publishApplyPostgresQueries) ReadCatalogPublishStateHash(ctx context.Context, scope CatalogScope) (string, error) {
-	rows, err := q.tx.Query(ctx, `
-		SELECT kind, id, payload
-		FROM (
-		  SELECT 'category' AS kind, category_id::text AS id,
-		    jsonb_build_object(
-		      'category_id', category_id::text,
-		      'parent_category_id', parent_category_id::text,
-		      'display_name', display_name,
-		      'sort_order', sort_order,
-		      'status', status
-		    )::text AS payload
-		  FROM category
-		  WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		  UNION ALL
-		  SELECT 'product' AS kind, product_id::text AS id,
-		    jsonb_build_object(
-		      'product_id', product_id::text,
-		      'display_name', display_name,
-		      'brand', brand,
-		      'pack_size', pack_size,
-		      'unit_of_measure', unit_of_measure,
-		      'barcode', barcode,
-		      'local_sku', local_sku,
-		      'image_upload_id', image_upload_id::text,
-		      'status', status
-		    )::text AS payload
-		  FROM product
-		  WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		  UNION ALL
-		  SELECT 'listing' AS kind, listing_id::text AS id,
-		    jsonb_build_object(
-		      'listing_id', listing_id::text,
-		      'product_id', product_id::text,
-		      'category_id', category_id::text,
-		      'mrp_paise', mrp_paise,
-		      'selling_price_paise', selling_price_paise,
-		      'is_orderable', is_orderable,
-		      'status', status,
-		      'source_import_run_id', source_import_run_id::text,
-		      'version', version
-		    )::text AS payload
-		  FROM listing
-		  WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		  UNION ALL
-		  SELECT 'stock' AS kind, listing_id::text AS id,
-		    jsonb_build_object(
-		      'stock_snapshot_id', stock_snapshot_id::text,
-		      'listing_id', listing_id::text,
-		      'quantity_available', quantity_available,
-		      'stock_state', stock_state,
-		      'source_import_run_id', source_import_run_id::text,
-		      'freshness_at', to_char(freshness_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-		      'version', version
-		    )::text AS payload
-		  FROM stock_snapshot
-		  WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-		) state
-		ORDER BY kind, id, payload
-	`, scope.TenantID, scope.StoreID, scope.OutletID)
+	rows, err := q.catalog.ReadCatalogPublishStateItems(ctx, coredb.LockCatalogPublishScopeParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+	})
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
-	items := []publishStateItem{}
-	for rows.Next() {
-		var item publishStateItem
-		if err := rows.Scan(&item.Kind, &item.ID, &item.Payload); err != nil {
-			return "", err
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
+	items := make([]publishStateItem, len(rows))
+	for index, row := range rows {
+		items[index] = publishStateItem{Kind: row.Kind, ID: row.ID, Payload: row.Payload}
 	}
 	return publishStateHash(items), nil
 }
 
 func (q publishApplyPostgresQueries) CatalogPublishEntityExists(ctx context.Context, scope CatalogScope, kind PublishEntityKind, id string) (bool, error) {
-	var query string
+	arg := coredb.CatalogPublishEntityExistsParams{
+		TenantID: scope.TenantID,
+		StoreID:  scope.StoreID,
+		OutletID: scope.OutletID,
+		EntityID: id,
+	}
 	switch kind {
 	case PublishEntityCategory:
-		query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM category
-				WHERE tenant_id = $1::uuid
-				  AND store_id = $2::uuid
-				  AND outlet_id = $3::uuid
-				  AND category_id = $4::uuid
-			)
-		`
+		return q.catalog.CatalogCategoryExists(ctx, arg)
 	case PublishEntityProduct:
-		query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM product
-				WHERE tenant_id = $1::uuid
-				  AND store_id = $2::uuid
-				  AND outlet_id = $3::uuid
-				  AND product_id = $4::uuid
-			)
-		`
+		return q.catalog.CatalogProductExists(ctx, arg)
 	case PublishEntityListing:
-		query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM listing
-				WHERE tenant_id = $1::uuid
-				  AND store_id = $2::uuid
-				  AND outlet_id = $3::uuid
-				  AND listing_id = $4::uuid
-			)
-		`
+		return q.catalog.CatalogListingExists(ctx, arg)
 	case PublishEntityStock:
-		query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM stock_snapshot
-				WHERE tenant_id = $1::uuid
-				  AND store_id = $2::uuid
-				  AND outlet_id = $3::uuid
-				  AND listing_id = $4::uuid
-			)
-		`
+		return q.catalog.CatalogStockSnapshotExists(ctx, arg)
 	default:
 		return false, errors.New("catalog publish entity kind unsupported")
 	}
-	var exists bool
-	err := q.tx.QueryRow(ctx, query, scope.TenantID, scope.StoreID, scope.OutletID, id).Scan(&exists)
-	return exists, err
 }
 
 func (q publishApplyPostgresQueries) UpsertCatalogCategory(ctx context.Context, arg coredb.UpsertCatalogCategoryParams) (coredb.CatalogCategory, error) {

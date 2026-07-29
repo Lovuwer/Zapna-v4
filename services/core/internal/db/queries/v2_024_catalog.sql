@@ -138,6 +138,115 @@ WHERE tenant_id = @tenant_id
   AND outlet_id = @outlet_id
 FOR UPDATE;
 
+-- name: ReadCatalogPublishStateItems :many
+SELECT kind, id, payload
+FROM (
+  SELECT 'category' AS kind, category_id::text AS id,
+    jsonb_build_object(
+      'category_id', category_id::text,
+      'parent_category_id', parent_category_id::text,
+      'display_name', display_name,
+      'sort_order', sort_order,
+      'status', status
+    )::text AS payload
+  FROM category
+  WHERE category.tenant_id = @tenant_id
+    AND category.store_id = @store_id
+    AND category.outlet_id = @outlet_id
+  UNION ALL
+  SELECT 'product' AS kind, product_id::text AS id,
+    jsonb_build_object(
+      'product_id', product_id::text,
+      'display_name', display_name,
+      'brand', brand,
+      'pack_size', pack_size,
+      'unit_of_measure', unit_of_measure,
+      'barcode', barcode,
+      'local_sku', local_sku,
+      'image_upload_id', image_upload_id::text,
+      'catalog_kind', catalog_kind,
+      'status', status
+    )::text AS payload
+  FROM product
+  WHERE product.tenant_id = @tenant_id
+    AND product.store_id = @store_id
+    AND product.outlet_id = @outlet_id
+  UNION ALL
+  SELECT 'listing' AS kind, listing_id::text AS id,
+    jsonb_build_object(
+      'listing_id', listing_id::text,
+      'product_id', product_id::text,
+      'category_id', category_id::text,
+      'mrp_paise', mrp_paise,
+      'selling_price_paise', selling_price_paise,
+      'is_orderable', is_orderable,
+      'primary_image_state', primary_image_state,
+      'status', status,
+      'source_import_run_id', source_import_run_id::text,
+      'version', version
+    )::text AS payload
+  FROM listing
+  WHERE listing.tenant_id = @tenant_id
+    AND listing.store_id = @store_id
+    AND listing.outlet_id = @outlet_id
+  UNION ALL
+  SELECT 'stock' AS kind, listing_id::text AS id,
+    jsonb_build_object(
+      'stock_snapshot_id', stock_snapshot_id::text,
+      'listing_id', listing_id::text,
+      'quantity_available', quantity_available,
+      'stock_state', stock_state,
+      'source_import_run_id', source_import_run_id::text,
+      'freshness_at', to_char(freshness_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'version', version
+    )::text AS payload
+  FROM stock_snapshot
+  WHERE stock_snapshot.tenant_id = @tenant_id
+    AND stock_snapshot.store_id = @store_id
+    AND stock_snapshot.outlet_id = @outlet_id
+) state
+ORDER BY kind, id, payload;
+
+-- name: CatalogCategoryExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM category
+  WHERE tenant_id = @tenant_id
+    AND store_id = @store_id
+    AND outlet_id = @outlet_id
+    AND category_id = @entity_id
+);
+
+-- name: CatalogProductExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM product
+  WHERE tenant_id = @tenant_id
+    AND store_id = @store_id
+    AND outlet_id = @outlet_id
+    AND product_id = @entity_id
+);
+
+-- name: CatalogListingExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM listing
+  WHERE tenant_id = @tenant_id
+    AND store_id = @store_id
+    AND outlet_id = @outlet_id
+    AND listing_id = @entity_id
+);
+
+-- name: CatalogStockSnapshotExists :one
+SELECT EXISTS (
+  SELECT 1
+  FROM stock_snapshot
+  WHERE tenant_id = @tenant_id
+    AND store_id = @store_id
+    AND outlet_id = @outlet_id
+    AND listing_id = @entity_id
+);
+
 -- name: LockCatalogProducts :many
 SELECT tenant_id, store_id, outlet_id, product_id, display_name, brand,
   pack_size, unit_of_measure, barcode, local_sku, image_upload_id,

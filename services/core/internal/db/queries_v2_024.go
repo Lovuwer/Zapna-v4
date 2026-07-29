@@ -184,6 +184,19 @@ type LockCatalogPublishScopeParams struct {
 	OutletID string
 }
 
+type CatalogPublishStateItem struct {
+	Kind    string
+	ID      string
+	Payload string
+}
+
+type CatalogPublishEntityExistsParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+	EntityID string
+}
+
 type StockSnapshot struct {
 	TenantID          string
 	StoreID           string
@@ -558,6 +571,34 @@ func (q *V2024Queries) UpdateListingVisibility(ctx context.Context, arg UpdateLi
 
 func (q *V2024Queries) LockCatalogPublishScope(ctx context.Context, arg LockCatalogPublishScopeParams) (string, error) {
 	return q.queries.LockCatalogPublishScope(ctx, q.tx, v2024sqlc.LockCatalogPublishScopeParams(arg))
+}
+
+func (q *V2024Queries) ReadCatalogPublishStateItems(ctx context.Context, arg LockCatalogPublishScopeParams) ([]CatalogPublishStateItem, error) {
+	rows, err := q.queries.ReadCatalogPublishStateItems(ctx, q.tx, v2024sqlc.ReadCatalogPublishStateItemsParams(arg))
+	if err != nil {
+		return nil, err
+	}
+	result := make([]CatalogPublishStateItem, len(rows))
+	for index, row := range rows {
+		result[index] = CatalogPublishStateItem{Kind: row.Kind, ID: row.ID, Payload: row.Payload}
+	}
+	return result, nil
+}
+
+func (q *V2024Queries) CatalogCategoryExists(ctx context.Context, arg CatalogPublishEntityExistsParams) (bool, error) {
+	return q.queries.CatalogCategoryExists(ctx, q.tx, v2024sqlc.CatalogCategoryExistsParams(arg))
+}
+
+func (q *V2024Queries) CatalogProductExists(ctx context.Context, arg CatalogPublishEntityExistsParams) (bool, error) {
+	return q.queries.CatalogProductExists(ctx, q.tx, v2024sqlc.CatalogProductExistsParams(arg))
+}
+
+func (q *V2024Queries) CatalogListingExists(ctx context.Context, arg CatalogPublishEntityExistsParams) (bool, error) {
+	return q.queries.CatalogListingExists(ctx, q.tx, v2024sqlc.CatalogListingExistsParams(arg))
+}
+
+func (q *V2024Queries) CatalogStockSnapshotExists(ctx context.Context, arg CatalogPublishEntityExistsParams) (bool, error) {
+	return q.queries.CatalogStockSnapshotExists(ctx, q.tx, v2024sqlc.CatalogStockSnapshotExistsParams(arg))
 }
 
 func (q *V2024Queries) InsertCatalogPublishLedger(ctx context.Context, arg InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error) {

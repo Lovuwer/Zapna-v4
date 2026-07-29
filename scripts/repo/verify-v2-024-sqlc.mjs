@@ -22,6 +22,7 @@ const canonicalQueryRelative = "internal/db/queries/v2_024_catalog.sql";
 const dedicatedConfig = "sqlc.v2_024.yaml";
 const generatedRelative = "internal/db/v2024sqlc";
 const adapterRelative = "internal/db/queries_v2_024.go";
+const catalogPublishAdapterRelative = "internal/catalog/postgres_store.go";
 
 export function normalizeGeneratedText(value) {
   return value.replace(/\r\n?/g, "\n");
@@ -105,12 +106,17 @@ export async function verifyV2024SQLCArchitecture(coreRoot) {
     throw new Error(`${adapterRelative} contains handwritten SQL`);
   }
   const generatedImport = /github\.com\/zapna\/core\/internal\/db\/v2024sqlc/;
-  for (const path of await walkGo(join(coreRoot, "internal"))) {
+  for (const path of await walkGo(coreRoot)) {
     if (containsPath(join(coreRoot, generatedRelative), path)) continue;
     const source = await readFile(path, "utf8");
     if (generatedImport.test(source) && !samePath(path, adapterPath)) {
       throw new Error(`only queries_v2_024.go may import the generated V2-024 package: ${relative(coreRoot, path)}`);
     }
+  }
+  const publishAdapter = await readFile(join(coreRoot, catalogPublishAdapterRelative), "utf8");
+  const catalogTableSQL = /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:category|product|listing|stock_snapshot|catalog_publish_ledger|outlet)\b/i;
+  if (catalogTableSQL.test(publishAdapter)) {
+    throw new Error(`${catalogPublishAdapterRelative} duplicates generated V2-024 catalog SQL`);
   }
   return { owner: owners[0], adapterPath };
 }
