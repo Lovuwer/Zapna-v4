@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
+	"github.com/zapna/core/internal/testsupport/uploadfixture"
 )
 
 func TestV2029UploadReadinessPostgresUsesScopedSafeProjectionsAndAudit(t *testing.T) {
@@ -228,37 +229,47 @@ func seedReadyUpload(t *testing.T, ctx context.Context, pool coredb.Beginner, fi
 		t.Fatalf("create ready %s fixture: %v", kind, err)
 	}
 	digest := sha256.Sum256([]byte("ready:" + uploadID))
+	var imageFixture uploadfixture.ProductImage
+	if kind == KindProductImage {
+		var fixtureErr error
+		imageFixture, fixtureErr = uploadfixture.NewReadyProductImage(uploadID, readyAt)
+		if fixtureErr != nil {
+			t.Fatalf("build ready product-image fixture: %v", fixtureErr)
+		}
+		copy(digest[:], imageFixture.ContentSHA256)
+	}
 	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: fixture.scope.TenantID, RequestID: uuid.NewString(), ActorID: fixture.actorID,
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		detectedType := MIMETextCSV
 		if kind == KindProductImage {
-			detectedType = MIMEImageJPEG
+			detectedType = imageFixture.DetectedContentType
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE upload_object
 			SET state = 'ready', scan_state = 'clean', processing_state = 'complete',
-			    detected_content_type = $2, final_size_bytes = 128, content_sha256 = $3,
+			    detected_content_type = $2, final_size_bytes = $5, content_sha256 = $3,
 			    finalized_at = $4, ready_at = $4, updated_at = $4
 			WHERE upload_id = $1::uuid
-		`, uploadID, detectedType, digest[:], readyAt); err != nil {
+		`, uploadID, detectedType, digest[:], readyAt, func() int64 {
+			if kind == KindProductImage {
+				return imageFixture.FinalSizeBytes
+			}
+			return 128
+		}()); err != nil {
 			return err
 		}
 		if kind != KindProductImage {
 			return nil
 		}
-		for index, variant := range []struct {
-			name          VariantName
-			width, height int
-		}{{VariantThumbnail, 160, 120}, {VariantListing, 800, 600}, {VariantDetail, 1600, 1200}} {
-			variantDigest := sha256.Sum256([]byte(fmt.Sprintf("variant:%s:%d", uploadID, index)))
+		for _, variant := range imageFixture.Variants {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO product_image_variant (
 				  tenant_id, store_id, outlet_id, variant_id, parent_upload_id, parent_kind,
 				  variant_name, content_sha256, width_pixels, height_pixels, public_reference, created_at
 				) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'product_image', $6, $7, $8, $9, $10, $11)
-			`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, uuid.NewString(), uploadID,
-				string(variant.name), variantDigest[:], variant.width, variant.height, "/variants/"+string(variant.name), readyAt); err != nil {
+			`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID, variant.VariantID, uploadID,
+				variant.Name, variant.ContentSHA256, variant.Width, variant.Height, variant.SafePublicRef, readyAt); err != nil {
 				return err
 			}
 		}

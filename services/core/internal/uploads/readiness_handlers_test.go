@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/testsupport/uploadfixture"
 )
 
 func TestUploadReadinessReturnsNarrowAuditedConsumerProjections(t *testing.T) {
@@ -263,11 +264,21 @@ func readyUploadRecord(kind UploadKind, readyAt time.Time) uploadRecord {
 }
 
 func completeImageReadinessVariants() []ImageReadinessVariant {
-	return []ImageReadinessVariant{
-		{Name: VariantThumbnail, Width: 160, Height: 120, SafePublicRef: "/media/thumbnail.jpg"},
-		{Name: VariantListing, Width: 800, Height: 600, SafePublicRef: "/media/listing.jpg"},
-		{Name: VariantDetail, Width: 1600, Height: 1200, SafePublicRef: "/media/detail.jpg"},
+	fixture, err := uploadfixture.NewReadyProductImage(
+		"44444444-4444-4444-8444-444444444444",
+		time.Date(2026, 7, 29, 10, 0, 0, 0, time.UTC),
+	)
+	if err != nil {
+		panic(err)
 	}
+	variants := make([]ImageReadinessVariant, len(fixture.Variants))
+	for index, variant := range fixture.Variants {
+		variants[index] = ImageReadinessVariant{
+			Name: VariantName(variant.Name), Width: variant.Width,
+			Height: variant.Height, SafePublicRef: variant.SafePublicRef,
+		}
+	}
+	return variants
 }
 
 func readinessImageGuards(enabled bool) GuardSnapshot {
@@ -303,6 +314,10 @@ func (store *memoryReadinessStore) WithReadinessTenant(ctx context.Context, _ Up
 		return err
 	}
 	return nil
+}
+
+func (store *memoryReadinessStore) MaintenanceSnapshot(context.Context, Scope) UploadMaintenanceSnapshot {
+	return ResolveUploadMaintenanceSnapshot(false, false, nil)
 }
 
 func (store *memoryReadinessStore) GetSafeMetadata(_ context.Context, scope Scope, uploadID string) (uploadRecord, error) {
