@@ -2176,9 +2176,12 @@ function v2033CompatibilityFinalReviewValid(content, verdict, stamp) {
     && /^([a-f0-9]{40})$/i.test(verdict?.reviewed_head ?? "")
     && verdict.reviewed_head === stamp?.commit_sha
     && forensic?.model === "codex-auto-review"
-    && typeof forensic?.actor === "string"
-    && typeof authority?.actor === "string"
-    && typeof owner === "string"
+    && forensic?.effort === "xhigh"
+    && authority?.model === "gpt-5.6-terra"
+    && authority?.effort === "xhigh"
+    && nonEmptyString(forensic?.actor)
+    && nonEmptyString(authority?.actor)
+    && nonEmptyString(owner)
     && forensic.actor !== owner
     && authority.actor !== owner
     && forensic.actor !== authority.actor
@@ -2194,6 +2197,10 @@ function v2033CompatibilityReviewAuthorityMatches(authority, verdict, stamp) {
     && v2032CheckoutStampMatches(manifest?.checkout, stamp)
     && manifest?.reviewer_subject === verdict?.authority_reviewer?.actor
     && manifest?.implementation_owner_subject === verdict?.implementation_owner
+    && manifest?.forensic_reviewer_model === verdict?.forensic_reviewer?.model
+    && manifest?.forensic_reviewer_effort === verdict?.forensic_reviewer?.effort
+    && manifest?.authority_reviewer_model === verdict?.authority_reviewer?.model
+    && manifest?.authority_reviewer_effort === verdict?.authority_reviewer?.effort
     && manifest?.slice_scope_verdict === verdict?.slice_scope_verdict
     && manifest?.production_readiness_verdict === verdict?.production_readiness_verdict
     && Array.isArray(manifest?.production_only_blockers)
@@ -2268,6 +2275,10 @@ function v2033VerifyCompatibilityReviewAuthority(root, packetPath, config) {
       additionalManifestKeys: [
         "reviewer_subject",
         "implementation_owner_subject",
+        "forensic_reviewer_model",
+        "forensic_reviewer_effort",
+        "authority_reviewer_model",
+        "authority_reviewer_effort",
         "slice_scope_verdict",
         "production_readiness_verdict",
         "production_only_blockers",

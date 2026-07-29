@@ -2581,6 +2581,34 @@ test("V2-033 compatibility rejects missing paired reviews, wrong groups, self-re
   }
 });
 
+test("V2-033 compatibility requires exact reviewer models, xhigh effort, and non-empty identities", async () => {
+  const validForensic = { model: "codex-auto-review", effort: "xhigh", actor: "reviewer:forensic" };
+  const validAuthority = { model: "gpt-5.6-terra", effort: "xhigh", actor: "reviewer:authority" };
+  const hostile = [
+    { forensicReviewer: { ...validForensic, model: "gpt-5.6-sol" } },
+    { forensicReviewer: { effort: "xhigh", actor: validForensic.actor } },
+    { forensicReviewer: { ...validForensic, effort: "high" } },
+    { forensicReviewer: { model: validForensic.model, actor: validForensic.actor } },
+    { authorityReviewer: { ...validAuthority, model: "gpt-5.6-sol" } },
+    { authorityReviewer: { effort: "xhigh", actor: validAuthority.actor } },
+    { authorityReviewer: { ...validAuthority, effort: "high" } },
+    { authorityReviewer: { model: validAuthority.model, actor: validAuthority.actor } },
+    { forensicReviewer: { ...validForensic, actor: "" } },
+    { forensicReviewer: { model: validForensic.model, effort: validForensic.effort } },
+    { authorityReviewer: { ...validAuthority, actor: "" } },
+    { authorityReviewer: { model: validAuthority.model, effort: validAuthority.effort } },
+    { implementationOwner: "" },
+    { implementationOwner: undefined },
+  ];
+  for (const options of hostile) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-reviewer-hostile-"));
+    const fixture = await writeV2033CompatibilityFixture(root, options);
+    const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, { currentCheckout: fixture.checkout });
+    assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-FINAL-REVIEW")?.status, "fail", JSON.stringify(options));
+    assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE", JSON.stringify(options));
+  }
+});
+
 test("V2-033 compatibility reads Plan 32 and does not fall back to stale Plan 21", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-plan32-"));
   const fixture = await writeV2033CompatibilityFixture(root, { writeStalePlan21: true });
@@ -2681,6 +2709,10 @@ test("V2-033 compatibility requires supplied detached attestation semantics to m
   for (const manifestOverride of [
     { reviewer_subject: "reviewer:contradictory" },
     { implementation_owner_subject: "implementation-owner:other" },
+    { forensic_reviewer_model: "gpt-5.6-sol" },
+    { forensic_reviewer_effort: "high" },
+    { authority_reviewer_model: "gpt-5.6-sol" },
+    { authority_reviewer_effort: "high" },
     { slice_scope_verdict: "BLOCK_SLICE_SCOPE" },
     { production_readiness_verdict: "APPROVE_PRODUCTION_READY" },
     { production_only_blockers: ["V2-033-PILOT-CSV"] },
@@ -2793,12 +2825,15 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
       slice_scope_verdict: sliceScopeVerdict,
       production_readiness_verdict: productionReadinessVerdict,
       reviewed_head: checkout.commit_sha,
-      forensic_reviewer: {
+      forensic_reviewer: options.forensicReviewer ?? {
         model: "codex-auto-review",
+        effort: "xhigh",
         actor: options.selfReview ? "implementation-owner:v2-033" : "reviewer:forensic",
       },
-      authority_reviewer: { model: "gpt-5.6-terra", actor: "reviewer:authority" },
-      implementation_owner: "implementation-owner:v2-033",
+      authority_reviewer: options.authorityReviewer ?? { model: "gpt-5.6-terra", effort: "xhigh", actor: "reviewer:authority" },
+      implementation_owner: Object.hasOwn(options, "implementationOwner")
+        ? options.implementationOwner
+        : "implementation-owner:v2-033",
       unresolved_findings: unresolvedFindings,
       production_only_blockers: verdictBlockers,
     });
@@ -2857,6 +2892,10 @@ async function writeV2033CompatibilityReviewAuthority(root, packetPath, manifest
     artifacts,
     reviewer_subject: verdict.authority_reviewer.actor,
     implementation_owner_subject: verdict.implementation_owner,
+    forensic_reviewer_model: verdict.forensic_reviewer.model,
+    forensic_reviewer_effort: verdict.forensic_reviewer.effort,
+    authority_reviewer_model: verdict.authority_reviewer.model,
+    authority_reviewer_effort: verdict.authority_reviewer.effort,
     slice_scope_verdict: verdict.slice_scope_verdict,
     production_readiness_verdict: verdict.production_readiness_verdict,
     production_only_blockers: verdict.production_only_blockers,
