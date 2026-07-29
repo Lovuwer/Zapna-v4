@@ -425,8 +425,8 @@ type cutoverOwnershipPhase uint8
 const (
 	cutoverOwnershipLegacy cutoverOwnershipPhase = iota
 	cutoverOwnershipRegistryAdoption
-	cutoverOwnershipRegistryReadoption
 	cutoverOwnershipV2033Adoption
+	cutoverOwnershipRegistryReadoption
 	cutoverOwnershipComplete
 )
 
@@ -469,10 +469,10 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		return cutoverOwnershipLegacy, nil
 	case wantRegistryAdoption:
 		return cutoverOwnershipRegistryAdoption, nil
-	case wantRegistryReadoption:
-		return cutoverOwnershipRegistryReadoption, nil
 	case wantV2033Adoption:
 		return cutoverOwnershipV2033Adoption, nil
+	case wantRegistryReadoption:
+		return cutoverOwnershipRegistryReadoption, nil
 	case wantCutover:
 		return cutoverOwnershipComplete, nil
 	default:
@@ -1829,6 +1829,9 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 		}
 	}
 	for _, function := range snapshot.Functions {
+		if !function.V2033Cutover && isV2033CutoverFunctionName(function.Identity) {
+			return fmt.Errorf("owner-owned overload of closed V2-033 function name: %s", function.Identity)
+		}
 		if function.Namespace != "public" || function.Owner != ownerRole || function.OwnerBypassRLS {
 			return fmt.Errorf("additive function contract failed for %s", function.Identity)
 		}
@@ -2415,6 +2418,20 @@ func hasAcceptedSecurityDefinerSearchPath(function functionInventoryState) bool 
 		slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, pg_temp"})
 }
 
+func isV2033CutoverFunctionName(identity string) bool {
+	identityName, _, found := strings.Cut(identity, "(")
+	if !found {
+		return false
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		name, _, _ := strings.Cut(signature, "(")
+		if identityName == "public."+name {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeV2033FunctionOwner(v2033Cutover bool, owner, acl, applicationRole string) (string, string) {
 	if owner == applicationRole || (owner == ownerRole && v2033Cutover) {
 		owner = "$application"
@@ -2427,7 +2444,7 @@ func normalizeV2033FunctionOwner(v2033Cutover bool, owner, acl, applicationRole 
 func hashFunctionInventory(functions []functionInventoryState, applicationRole string) string {
 	hash := sha256.New()
 	for _, function := range functions {
-		if function.Owner == ownerRole && !function.V2033Cutover {
+		if function.Owner == ownerRole && !function.V2033Cutover && !isV2033CutoverFunctionName(function.Identity) {
 			continue
 		}
 		owner, acl := normalizeV2033FunctionOwner(

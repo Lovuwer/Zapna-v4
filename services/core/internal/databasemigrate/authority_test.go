@@ -417,6 +417,12 @@ func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t
 }
 
 func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
+	if !(cutoverOwnershipLegacy < cutoverOwnershipRegistryAdoption &&
+		cutoverOwnershipRegistryAdoption < cutoverOwnershipV2033Adoption &&
+		cutoverOwnershipV2033Adoption < cutoverOwnershipRegistryReadoption &&
+		cutoverOwnershipRegistryReadoption < cutoverOwnershipComplete) {
+		t.Fatal("cutover ownership phases are not ordered legacy -> registry adoption -> V2-033 adoption -> registry readoption -> complete")
+	}
 	legacy := withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
@@ -538,6 +544,26 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 	}}
 	if before, after := hashFunctionInventory(futureOverloadLegacy, "application"), hashFunctionInventory(futureOverloadAdopted, "application"); before == after {
 		t.Fatal("future overload was normalized as an accepted V2-033 regprocedure")
+	}
+	ownerOverload := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
+		Owner:    ownerRole,
+		Kind:     "f",
+		ACL:      "{zapna_core_owner=X/zapna_core_owner}",
+	}}
+	if baseline, hostile := hashFunctionInventory(nil, "application"), hashFunctionInventory(ownerOverload, "application"); baseline == hostile {
+		t.Fatal("owner-owned overload of a closed V2-033 function name was skipped from the inventory")
+	}
+	snapshot := validMigrationSnapshot()
+	snapshot.Functions = append(snapshot.Functions, functionInventoryState{
+		Namespace: "public",
+		Identity:  "public.import_parser_errors_are_safe(value text)",
+		Owner:     ownerRole,
+		Kind:      "f",
+		ACL:       "{zapna_core_owner=X/zapna_core_owner}",
+	})
+	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err == nil {
+		t.Fatal("migration validation accepted an owner-owned overload of a closed V2-033 function name")
 	}
 
 	for _, testCase := range []struct {

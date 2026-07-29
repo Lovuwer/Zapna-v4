@@ -657,6 +657,23 @@ func TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority(t *testing.
 	}
 }
 
+func TestMigrationAuthorityRejectsOwnerOwnedV2033NameOverloadBeforeMutation(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		CREATE FUNCTION public.import_parser_errors_are_safe(value text)
+		RETURNS boolean
+		LANGUAGE sql
+		IMMUTABLE
+		AS 'SELECT true';
+		ALTER FUNCTION public.import_parser_errors_are_safe(text) OWNER TO zapna_core_owner;
+		REVOKE ALL ON FUNCTION public.import_parser_errors_are_safe(text) FROM PUBLIC;
+	`)
+	assertMigrationPreflightRejectsWithoutMutation(t, harness)
+}
+
 func TestAuthorityCutoverRejectsMissingCutoverAuthorityWithoutMutation(t *testing.T) {
 	for _, test := range []struct {
 		name   string
