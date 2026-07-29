@@ -640,6 +640,12 @@ func (ImportParserSourceFormat) Schema(huma.Registry) *huma.Schema {
 	return &huma.Schema{Type: huma.TypeString, Enum: []any{"csv", "xlsx"}}
 }
 
+type ImportParserImportKind string
+
+func (ImportParserImportKind) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString, Enum: []any{"stock_sheet", "fresh_produce_sheet"}}
+}
+
 type ImportParserRowState string
 
 func (ImportParserRowState) Schema(huma.Registry) *huma.Schema {
@@ -657,6 +663,7 @@ type ImportParseRunCreated struct {
 	UploadID      ImportParserUUID         `json:"upload_id"`
 	State         ImportParserRunState     `json:"state"`
 	SourceFormat  ImportParserSourceFormat `json:"source_format"`
+	ImportKind    ImportParserImportKind   `json:"import_kind"`
 	ParserVersion string                   `json:"parser_version"`
 }
 
@@ -672,6 +679,7 @@ type ImportParseRunSummary struct {
 	ParserVersion  string                   `json:"parser_version"`
 	State          ImportParserRunState     `json:"state"`
 	SourceFormat   ImportParserSourceFormat `json:"source_format"`
+	ImportKind     ImportParserImportKind   `json:"import_kind"`
 	RowCountTotal  int32                    `json:"row_count_total"`
 	RowCountStaged int32                    `json:"row_count_staged"`
 	RowCountError  int32                    `json:"row_count_error"`
@@ -711,8 +719,9 @@ type ImportParseRunRow struct {
 }
 
 type ImportParseRunRowsData struct {
-	Rows []ImportParseRunRow `json:"rows" nullable:"false"`
-	Page PageMetadata        `json:"page"`
+	ImportKind ImportParserImportKind `json:"import_kind"`
+	Rows       []ImportParseRunRow    `json:"rows" nullable:"false"`
+	Page       PageMetadata           `json:"page"`
 }
 
 type ImportParseRunRowsEnvelope struct {
@@ -740,6 +749,7 @@ type ImportParseRunSample struct {
 	UploadSHA256      ImportParserDigest        `json:"upload_sha256"`
 	ParserVersion     string                    `json:"parser_version"`
 	SourceFormat      ImportParserSourceFormat  `json:"source_format"`
+	ImportKind        ImportParserImportKind    `json:"import_kind"`
 	RowCountStaged    int32                     `json:"row_count_staged"`
 	Rows              []ImportParseRunSampleRow `json:"rows" nullable:"false"`
 	SampleHash        ImportParserDigest        `json:"sample_hash"`
@@ -764,6 +774,7 @@ type ImportParseRunHandoff struct {
 	UploadSHA256   ImportParserDigest         `json:"upload_sha256"`
 	ParserVersion  string                     `json:"parser_version"`
 	SourceFormat   ImportParserSourceFormat   `json:"source_format"`
+	ImportKind     ImportParserImportKind     `json:"import_kind"`
 	RowCountTotal  int32                      `json:"row_count_total"`
 	RowCountStaged int32                      `json:"row_count_staged"`
 	RowCountError  int32                      `json:"row_count_error"`
@@ -1639,6 +1650,7 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 				UploadID:      "22222222-2222-4222-8222-222222222222",
 				State:         "created",
 				SourceFormat:  "csv",
+				ImportKind:    "stock_sheet",
 				ParserVersion: "v2-033.1",
 			},
 			Meta: sampleResponseMeta(),
@@ -1654,6 +1666,7 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 					ParseRunID: "11111111-1111-4111-8111-111111111111", UploadID: "22222222-2222-4222-8222-222222222222",
 					UploadSHA256:  sampleImportParserDigest,
 					ParserVersion: "v2-033.1", State: "staged", SourceFormat: "csv",
+					ImportKind:    "stock_sheet",
 					RowCountTotal: 1, RowCountStaged: 1, CreatedAt: now, UpdatedAt: now,
 				},
 				Meta: sampleResponseMeta(),
@@ -1666,8 +1679,9 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 		func(context.Context, *listImportParseRunRowsInput) (*listImportParseRunRowsOutput, error) {
 			return &listImportParseRunRowsOutput{Body: ImportParseRunRowsEnvelope{
 				Data: ImportParseRunRowsData{
-					Rows: []ImportParseRunRow{},
-					Page: PageMetadata{Limit: 25, NextCursor: "", HasMore: false, Sort: "source_sheet_name,source_row_number,staged_row_id"},
+					ImportKind: "stock_sheet",
+					Rows:       []ImportParseRunRow{},
+					Page:       PageMetadata{Limit: 25, NextCursor: "", HasMore: false, Sort: "source_sheet_name,source_row_number,staged_row_id"},
 				},
 				Meta: sampleResponseMeta(),
 			}}, nil
@@ -1682,7 +1696,8 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 					ParseRunID:    "11111111-1111-4111-8111-111111111111",
 					UploadSHA256:  sampleImportParserDigest,
 					ParserVersion: "v2-033.1", SourceFormat: "csv", RowCountStaged: 1,
-					Rows: []ImportParseRunSampleRow{}, SampleHash: sampleImportParserDigest,
+					ImportKind: "stock_sheet",
+					Rows:       []ImportParseRunSampleRow{}, SampleHash: sampleImportParserDigest,
 					InputSnapshotHash: sampleImportParserDigest,
 				},
 				Meta: sampleResponseMeta(),
@@ -1698,6 +1713,7 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 					ParseRunID:    "11111111-1111-4111-8111-111111111111",
 					UploadSHA256:  sampleImportParserDigest,
 					ParserVersion: "v2-033.1", SourceFormat: "csv",
+					ImportKind:    "stock_sheet",
 					RowCountTotal: 1, RowCountStaged: 1,
 					Rows: []ImportParseRunHandoffRow{}, HandoffHash: sampleImportParserDigest,
 				},
@@ -2167,11 +2183,12 @@ func applyV2033ImportParserEnumModes(doc map[string]any) {
 		schemaName string
 		fields     []string
 	}{
-		{schemaName: "ImportParseRunCreated", fields: []string{"state", "source_format"}},
-		{schemaName: "ImportParseRunSummary", fields: []string{"state", "source_format"}},
+		{schemaName: "ImportParseRunCreated", fields: []string{"state", "source_format", "import_kind"}},
+		{schemaName: "ImportParseRunSummary", fields: []string{"state", "source_format", "import_kind"}},
+		{schemaName: "ImportParseRunRowsData", fields: []string{"import_kind"}},
 		{schemaName: "ImportParseRunRow", fields: []string{"row_state"}},
-		{schemaName: "ImportParseRunSample", fields: []string{"source_format"}},
-		{schemaName: "ImportParseRunHandoff", fields: []string{"source_format"}},
+		{schemaName: "ImportParseRunSample", fields: []string{"source_format", "import_kind"}},
+		{schemaName: "ImportParseRunHandoff", fields: []string{"source_format", "import_kind"}},
 		{schemaName: "ImportParseRunHandoffRow", fields: []string{"row_state"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)

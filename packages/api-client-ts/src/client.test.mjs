@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   VERSION_POLICY_FOREGROUND_REFRESH_AFTER_MS,
@@ -22,6 +23,15 @@ const metadata = {
   updateChannel: "production",
   apiClientVersion: "1.0.0"
 };
+
+test("V2-033 generated client publishes the exact closed import kind union", async () => {
+  const generated = await readFile(new URL("./generated/core.ts", import.meta.url), "utf8");
+  assert.equal(
+    generated.match(/import_kind: "stock_sheet" \| "fresh_produce_sheet";/g)?.length,
+    3
+  );
+  assert.doesNotMatch(generated, /CreateImportParseRunRequest: \{[^}]*import_kind:/);
+});
 
 test("version policy helpers use exact V2-041 keys", () => {
   assert.deepEqual(Object.values(ZAPNA_VERSION_POLICY_I18N_KEYS), [

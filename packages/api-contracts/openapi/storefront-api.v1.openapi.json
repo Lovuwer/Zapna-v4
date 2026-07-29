@@ -1684,6 +1684,14 @@
       "ImportParseRunCreated": {
         "additionalProperties": false,
         "properties": {
+          "import_kind": {
+            "enum": [
+              "stock_sheet",
+              "fresh_produce_sheet"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
           "parse_run_id": {
             "examples": [
               "00000000-0000-4000-8000-000000000000"
@@ -1736,6 +1744,7 @@
           "upload_id",
           "state",
           "source_format",
+          "import_kind",
           "parser_version"
         ],
         "type": "object"
@@ -1826,6 +1835,14 @@
       "ImportParseRunRowsData": {
         "additionalProperties": false,
         "properties": {
+          "import_kind": {
+            "enum": [
+              "stock_sheet",
+              "fresh_produce_sheet"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
           "page": {
             "$ref": "#/components/schemas/PageMetadata"
           },
@@ -1837,6 +1854,7 @@
           }
         },
         "required": [
+          "import_kind",
           "rows",
           "page"
         ],
@@ -1893,6 +1911,14 @@
           "created_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "import_kind": {
+            "enum": [
+              "stock_sheet",
+              "fresh_produce_sheet"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "parse_run_id": {
             "examples": [
@@ -1977,6 +2003,7 @@
           "parser_version",
           "state",
           "source_format",
+          "import_kind",
           "row_count_total",
           "row_count_staged",
           "row_count_error",
@@ -12969,6 +12996,7 @@
               "application/json": {
                 "example": {
                   "data": {
+                    "import_kind": "stock_sheet",
                     "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
                     "source_format": "csv",
@@ -13288,6 +13316,7 @@
           "system.internal"
         ],
         "x-zapna-example": {
+          "import_kind": "stock_sheet",
           "parse_run_id": "33333333-3333-4333-8333-333333333333",
           "parser_version": "v2-033.1",
           "source_format": "csv",
@@ -13367,6 +13396,7 @@
                 "example": {
                   "data": {
                     "created_at": "1970-01-01T00:00:00Z",
+                    "import_kind": "stock_sheet",
                     "parse_run_id": "00000000-0000-4000-8000-000000000000",
                     "parser_version": "example",
                     "row_count_error": 1,
@@ -13614,6 +13644,7 @@
         ],
         "x-zapna-example": {
           "created_at": "2026-07-18T00:00:00Z",
+          "import_kind": "stock_sheet",
           "parse_run_id": "33333333-3333-4333-8333-333333333333",
           "parser_version": "v2-033.1",
           "row_count_error": 0,
@@ -13731,6 +13762,7 @@
               "application/json": {
                 "example": {
                   "data": {
+                    "import_kind": "stock_sheet",
                     "page": {
                       "has_more": false,
                       "limit": 1,
@@ -13975,6 +14007,7 @@
           "import_parser.feature_disabled"
         ],
         "x-zapna-example": {
+          "import_kind": "stock_sheet",
           "page": {
             "has_more": false,
             "limit": 25,

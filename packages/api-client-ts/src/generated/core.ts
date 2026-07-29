@@ -1172,6 +1172,8 @@ export interface components {
             version: string;
         };
         ImportParseRunCreated: {
+            /** @enum {string} */
+            import_kind: "stock_sheet" | "fresh_produce_sheet";
             /** Format: uuid */
             parse_run_id: string;
             parser_version: string;
@@ -1203,6 +1205,8 @@ export interface components {
             staged_row_id: string;
         };
         ImportParseRunRowsData: {
+            /** @enum {string} */
+            import_kind: "stock_sheet" | "fresh_produce_sheet";
             page: components["schemas"]["PageMetadata"];
             rows: components["schemas"]["ImportParseRunRow"][];
         };
@@ -1224,6 +1228,8 @@ export interface components {
             completed_at?: string;
             /** Format: date-time */
             created_at: string;
+            /** @enum {string} */
+            import_kind: "stock_sheet" | "fresh_produce_sheet";
             /** Format: uuid */
             parse_run_id: string;
             parser_version: string;
@@ -8471,6 +8477,7 @@ export interface operations {
                 content: {
                     /** @example {
                      *       "data": {
+                     *         "import_kind": "stock_sheet",
                      *         "parse_run_id": "00000000-0000-4000-8000-000000000000",
                      *         "parser_version": "example",
                      *         "source_format": "csv",
@@ -8753,6 +8760,7 @@ export interface operations {
                     /** @example {
                      *       "data": {
                      *         "created_at": "1970-01-01T00:00:00Z",
+                     *         "import_kind": "stock_sheet",
                      *         "parse_run_id": "00000000-0000-4000-8000-000000000000",
                      *         "parser_version": "example",
                      *         "row_count_error": 1,
@@ -8986,6 +8994,7 @@ export interface operations {
                 content: {
                     /** @example {
                      *       "data": {
+                     *         "import_kind": "stock_sheet",
                      *         "page": {
                      *           "has_more": false,
                      *           "limit": 1,

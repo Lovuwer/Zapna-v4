@@ -476,6 +476,31 @@ func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *
 	}
 }
 
+func TestV2033RouteExamplesPublishOnlyServerOwnedImportKind(t *testing.T) {
+	seen := 0
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		if !strings.Contains(record.Path, "/imports/parse-runs") {
+			continue
+		}
+		seen++
+		if record.Example["import_kind"] != "stock_sheet" {
+			t.Errorf("%s %s import_kind example = %#v, want stock_sheet", record.Method, record.Path, record.Example["import_kind"])
+		}
+		encoded, err := json.Marshal(record.Example)
+		if err != nil {
+			t.Fatalf("marshal %s example: %v", record.OperationID, err)
+		}
+		for _, forbidden := range []string{"raw_values", "object_key", "signed_url", "filename", "publish_instruction"} {
+			if bytes.Contains(encoded, []byte(forbidden)) {
+				t.Errorf("%s example leaks forbidden field %s", record.OperationID, forbidden)
+			}
+		}
+	}
+	if seen != 5 {
+		t.Fatalf("saw %d V2-033 route examples, want 5", seen)
+	}
+}
+
 func TestSourceTruthDiagnosticsRouteIsSupportCaseBoundReadOnly(t *testing.T) {
 	record := sourceTruthDiagnosticsRouteRecord()
 	if err := ValidateRouteRecord(record); err != nil {

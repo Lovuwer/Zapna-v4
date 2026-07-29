@@ -605,6 +605,7 @@ func parseRunCreateRouteRecord() RouteRecord {
 		"upload_id":      sampleImportParserUploadID,
 		"state":          "created",
 		"source_format":  "csv",
+		"import_kind":    "stock_sheet",
 		"parser_version": "v2-033.1",
 	}
 	record.AuthAdapter = "ZapnaAuthAdapter"
@@ -637,6 +638,7 @@ func parseRunSummaryRouteRecord() RouteRecord {
 		"parse_run_id": sampleImportParserParseRunID, "upload_id": sampleImportParserUploadID,
 		"upload_sha256":  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "state": "staged", "source_format": "csv",
+		"import_kind":     "stock_sheet",
 		"row_count_total": 2, "row_count_staged": 2, "row_count_error": 0,
 		"created_at": "2026-07-18T00:00:00Z", "updated_at": "2026-07-18T00:00:01Z",
 	}
@@ -648,7 +650,8 @@ func parseRunRowsRouteRecord() RouteRecord {
 	record.RequestSchema = "ListImportParseRunRowsRequest"
 	record.ResponseSchema = "ImportParseRunRowsEnvelope"
 	record.Example = map[string]any{
-		"rows": []any{},
+		"import_kind": "stock_sheet",
+		"rows":        []any{},
 		"page": map[string]any{
 			"limit": 25, "next_cursor": "", "has_more": false,
 			"sort": "source_sheet_name,source_row_number,staged_row_id",
@@ -684,7 +687,8 @@ func parseRunSampleRouteRecord() RouteRecord {
 	record.Example = map[string]any{
 		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "source_format": "csv", "row_count_staged": 1,
-		"rows": []any{}, "sample_hash": "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "input_snapshot_hash": "sha256:2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"import_kind": "stock_sheet",
+		"rows":        []any{}, "sample_hash": "sha256:1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "input_snapshot_hash": "sha256:2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}
 	return normalizeRouteRecord(record)
 }
@@ -694,7 +698,8 @@ func parseRunHandoffRouteRecord() RouteRecord {
 	record.Example = map[string]any{
 		"parse_run_id": sampleImportParserParseRunID, "upload_sha256": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "source_format": "csv", "row_count_total": 1, "row_count_staged": 1, "row_count_error": 0,
-		"rows": []any{}, "handoff_hash": "sha256:3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"import_kind": "stock_sheet",
+		"rows":        []any{}, "handoff_hash": "sha256:3123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	}
 	record.ErrorCodes = append(record.ErrorCodes, "import_parser.handoff_integrity_failed")
 	return normalizeRouteRecord(record)

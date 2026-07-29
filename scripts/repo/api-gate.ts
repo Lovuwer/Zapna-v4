@@ -30,6 +30,8 @@ const V2_033_SEALED_OLD_CLIENT_SHA256 = "sha256:7d09fdd5109d980c526d21ab129d3062
 const V2_033_SEALED_GENERATED_CORE_SHA256 = "sha256:81a2df961a24fe624a9a6561019fea8212cdb2657bd2c62b6e5692eb47c61b2b";
 const V2_033_REQUIRED_RESPONSE_FIXTURE_PATH = "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json";
 const V2_033_PLAN_27_VERDICT_PATH = "docs/release/production-readiness/v2-033/reviews/26-import-kind-runtime/finding-resolution.json";
+const V2_033_PLAN_10_VERIFICATION_PATH = "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/verification-commands.json";
+const V2_033_PLAN_10_VERIFIED_SOURCE_SHA = "61e2ec6b43fad24592b604a6646ec24975bb1221";
 const V2_033_REQUIRED_RESPONSE_ADAPTER_PATH = "packages/api-contracts/fixtures/v2-033-old-client-response-adapter.mjs";
 const V2_033_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_033_import_kind_required_response_addition_v1";
 const V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA = "v2-033-import-kind-required-response-prechange.v1";
@@ -174,6 +176,15 @@ const V2_033_RUN_STATES = [
 ];
 const V2_033_SOURCE_FORMATS = ["csv", "xlsx"];
 const V2_033_ROW_STATES = ["staged", "parser_error", "ignored_blank"];
+const V2_033_IMPORT_KINDS = ["stock_sheet", "fresh_produce_sheet"];
+const V2_033_SERVICE_IMPORT_KIND_SCHEMAS = [
+  "ImportParseRunCreated",
+  "ImportParseRunSummary",
+  "ImportParseRunRowsData",
+  "ImportParseRunSample",
+  "ImportParseRunHandoff",
+];
+const V2_033_STOREFRONT_IMPORT_KIND_SCHEMAS = V2_033_SERVICE_IMPORT_KIND_SCHEMAS.slice(0, 3);
 const V2_033_UUID_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const V2_033_DIGEST_PATTERN = "^sha256:[0-9a-f]{64}$";
 const V2_024_CATALOG_ROUTES = [
@@ -853,12 +864,26 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   if (emergencyAllowed.allowed) {
     compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
   }
+  if (spec === "V2-050" || spec === "V2-033") {
+    compatPaths.push(V2_033_PLAN_10_VERIFICATION_PATH);
+  }
   const ordinaryCompatibilityChanges = [
     ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
     ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
   ]
     .filter((item) => !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)))
     .sort((left, right) => compareUnicodeCodePoints(canonicalJSONString(left), canonicalJSONString(right)));
+  if (requiredResponseException.required_response_exception_state === "applicable" &&
+      (spec === "V2-050" || spec === "V2-033")) {
+    const ordinaryAuthority = await validateV2033OrdinaryCompatibilityAuthority(
+      root,
+      spec,
+      ordinaryCompatibilityChanges,
+    );
+    if (!ordinaryAuthority.valid) {
+      failures.push(`V2-033 ordinary compatibility authority: ${ordinaryAuthority.reason}`);
+    }
+  }
   const effectiveChangeClass = [
     ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
     ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
@@ -939,6 +964,37 @@ async function classifyLiveV2033RequiredResponseException(root, documents) {
     };
   }
   return classifyV2033RequiredResponseException(root, candidate);
+}
+
+export async function validateV2033OrdinaryCompatibilityAuthority(root, spec, actual) {
+  try {
+    const evidence = parseIJSON(
+      await readFile(join(root, V2_033_PLAN_10_VERIFICATION_PATH), "utf8"),
+      V2_033_PLAN_10_VERIFICATION_PATH,
+    );
+    if (evidence?.verified_source_sha !== V2_033_PLAN_10_VERIFIED_SOURCE_SHA) {
+      return { valid: false, reason: "Plan 10 evidence is not bound to the reviewed source" };
+    }
+    const reports = (evidence?.compatibility_reports ?? []).filter((report) => report?.spec === spec);
+    if (reports.length !== 1) {
+      return { valid: false, reason: `Plan 10 evidence must contain exactly one ${spec} compatibility report` };
+    }
+    const report = reports[0];
+    if (!Array.isArray(report.ordinary_compatibility_changes) || !Array.isArray(actual)) {
+      return { valid: false, reason: "ordinary compatibility changes are missing or malformed" };
+    }
+    const evidenceCanonical = canonicalJSONString(report.ordinary_compatibility_changes);
+    const evidenceDigest = sha256(evidenceCanonical);
+    if (report.ordinary_compatibility_changes_sha256 !== evidenceDigest) {
+      return { valid: false, reason: "Plan 10 ordinary compatibility ledger digest is invalid" };
+    }
+    if (canonicalJSONString(actual) !== evidenceCanonical) {
+      return { valid: false, reason: "actual ordinary compatibility changes diverge from Plan 10 evidence" };
+    }
+    return { valid: true, digest: evidenceDigest };
+  } catch (error) {
+    return { valid: false, reason: error.message };
+  }
 }
 
 async function emitOpenAPIToTemp(root) {
@@ -2601,7 +2657,7 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
     }
   }
 
-  collectV2033ScalarAndEnumFindings(service, findings);
+  collectV2033ScalarAndEnumFindings(service, storefront, findings);
   collectV2033ExampleConstraintFindings(service, findings);
 
   if (await fileExists(join(root, GENERATED_PATH))) {
@@ -2616,6 +2672,19 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
             : `generated storefront client must include ${expected.operationId}`,
         });
       }
+    }
+    const importKindUnion = /^\s*import_kind: "stock_sheet" \| "fresh_produce_sheet";\r?$/gm;
+    if ([...client.matchAll(importKindUnion)].length !== 3) {
+      findings.push({
+        location: GENERATED_PATH,
+        message: "generated storefront client must publish the exact three response import_kind unions",
+      });
+    }
+    if (/CreateImportParseRunRequest: \{[^}]*import_kind:/s.test(client)) {
+      findings.push({
+        location: GENERATED_PATH,
+        message: "generated create request must not accept import_kind authority",
+      });
     }
   }
 
@@ -2632,7 +2701,7 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
   }];
 }
 
-function collectV2033ScalarAndEnumFindings(service, findings) {
+function collectV2033ScalarAndEnumFindings(service, storefront, findings) {
   for (const [schemaName, field] of [
     ["CreateImportParseRunRequest", "upload_id"],
     ["CreateImportParseRunRequest", "store_id"],
@@ -2684,6 +2753,47 @@ function collectV2033ScalarAndEnumFindings(service, findings) {
     const schema = v2033SchemaProperty(service, schemaName, field);
     if (!sameStrings(schema?.enum, values) || schema?.["x-zapna-enum-mode"] !== "closed") {
       findings.push({ location: `${schemaName}.${field}`, message: `enum must equal ${values.join(" | ")}` });
+    }
+  }
+
+  for (const [surface, document, allowedSchemas] of [
+    ["service", service, V2_033_SERVICE_IMPORT_KIND_SCHEMAS],
+    ["storefront", storefront, V2_033_STOREFRONT_IMPORT_KIND_SCHEMAS],
+  ]) {
+    for (const schemaName of allowedSchemas) {
+      const schema = resolveV2033Schema(document.components?.schemas?.[schemaName], document);
+      const property = v2033SchemaProperty(document, schemaName, "import_kind");
+      if (!schema?.required?.includes("import_kind") ||
+          property?.type !== "string" ||
+          JSON.stringify(property?.enum) !== JSON.stringify(V2_033_IMPORT_KINDS) ||
+          property?.["x-zapna-enum-mode"] !== "closed") {
+        findings.push({
+          location: `${surface}.${schemaName}.import_kind`,
+          message: `must be required and equal the exact closed enum ${V2_033_IMPORT_KINDS.join(" | ")}`,
+        });
+      }
+    }
+    for (const [schemaName, schema] of Object.entries(document.components?.schemas ?? {})) {
+      if (!allowedSchemas.includes(schemaName) &&
+          resolveV2033Schema(schema, document)?.properties?.import_kind) {
+        findings.push({
+          location: `${surface}.${schemaName}.import_kind`,
+          message: "import_kind is response lineage only and must not appear on requests, rows, cursors, jobs, or other schemas",
+        });
+      }
+    }
+    for (const operation of collectOperationDetails(document)
+      .filter((item) => item.path.includes("/imports/parse-runs"))) {
+      const parameters = [
+        ...canonicalizeParameters(document.paths?.[operation.path]?.parameters, document),
+        ...canonicalizeParameters(document.paths?.[operation.path]?.[operation.method]?.parameters, document),
+      ];
+      if (parameters.some((parameter) => parameter.name === "import_kind")) {
+        findings.push({
+          location: `${surface}.${operation.method.toUpperCase()} ${operation.path}`,
+          message: "import_kind must not be a path, query, header, or cursor parameter",
+        });
+      }
     }
   }
 }

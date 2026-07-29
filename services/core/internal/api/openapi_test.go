@@ -295,6 +295,34 @@ func TestOpenAPIV2033RoutesPublishExactOperations(t *testing.T) {
 	}
 }
 
+func TestOpenAPIV2033ExamplesPublishRequiredSafeImportKind(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	paths := doc["paths"].(map[string]any)
+	for _, test := range []struct {
+		method string
+		path   string
+		status string
+	}{
+		{method: "post", path: "/v1/imports/parse-runs", status: "201"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}", status: "200"},
+		{method: "get", path: "/v1/imports/parse-runs/{parse_run_id}/rows", status: "200"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/sample", status: "200"},
+		{method: "get", path: "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", status: "200"},
+	} {
+		t.Run(test.method+" "+test.path, func(t *testing.T) {
+			operation := openAPIOperationByMethod(t, paths, test.path, test.method)
+			routeExample := operation["x-zapna-example"].(map[string]any)
+			responseExample := operation["responses"].(map[string]any)[test.status].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["example"].(map[string]any)["data"].(map[string]any)
+			if routeExample["import_kind"] != "stock_sheet" || responseExample["import_kind"] != "stock_sheet" {
+				t.Fatalf("examples must publish matching safe import_kind: route=%#v response=%#v", routeExample, responseExample)
+			}
+		})
+	}
+}
+
 func TestOpenAPIV2033RouteSchemasStayWithinSafeParserBoundary(t *testing.T) {
 	doc, err := BuildOpenAPIDocument(testBuildInfo())
 	if err != nil {

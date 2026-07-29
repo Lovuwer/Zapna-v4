@@ -37,10 +37,91 @@ func TestOpenAPIV2033EnumsMatchImportParserRuntime(t *testing.T) {
 	}
 }
 
+func TestOpenAPIV2033ImportKindIsRequiredClosedRuntimeLineageOnly(t *testing.T) {
+	doc, err := api.BuildOpenAPIDocument(buildinfo.Info{
+		Service: "core", Version: "v1", Owner: "Backend/SRE",
+		BuildSHA: "abc1234", SchemaVersion: "core.v1",
+	})
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	want := stringify(importparser.ImportKinds())
+	for _, schemaName := range []string{
+		"ImportParseRunCreated",
+		"ImportParseRunSummary",
+		"ImportParseRunRowsData",
+		"ImportParseRunSample",
+		"ImportParseRunHandoff",
+	} {
+		schema := schemas[schemaName].(map[string]any)
+		property, ok := schema["properties"].(map[string]any)["import_kind"].(map[string]any)
+		if !ok {
+			t.Errorf("%s.import_kind is missing", schemaName)
+			continue
+		}
+		requiredValues, ok := schema["required"].([]any)
+		if !ok {
+			t.Errorf("%s.required is missing or malformed", schemaName)
+			continue
+		}
+		required := stringifyAny(requiredValues)
+		if !slices.Contains(required, "import_kind") {
+			t.Errorf("%s.import_kind is not required: %v", schemaName, required)
+		}
+		resolved := property
+		if ref, ok := property["$ref"].(string); ok {
+			resolved = schemas[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any)
+		}
+		enumValues, ok := resolved["enum"].([]any)
+		if !ok {
+			t.Errorf("%s.import_kind enum is missing or malformed", schemaName)
+			continue
+		}
+		if !slices.Equal(stringifyAny(enumValues), want) ||
+			property["x-zapna-enum-mode"] != "closed" {
+			t.Errorf("%s.import_kind = %#v, want required exact closed runtime kinds %v", schemaName, property, want)
+		}
+	}
+	for _, schemaName := range []string{
+		"CreateImportParseRunRequest",
+		"ListImportParseRunRowsRequest",
+		"ImportParseRunRow",
+		"ImportParseRunSampleRow",
+		"ImportParseRunHandoffRow",
+	} {
+		candidate, exists := schemas[schemaName]
+		if !exists {
+			continue
+		}
+		schema, ok := candidate.(map[string]any)
+		if !ok {
+			t.Errorf("%s schema is malformed", schemaName)
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			t.Errorf("%s properties are missing or malformed", schemaName)
+			continue
+		}
+		if _, ok := properties["import_kind"]; ok {
+			t.Errorf("%s must not accept or publish import_kind", schemaName)
+		}
+	}
+}
+
 func stringify[T ~string](values []T) []string {
 	result := make([]string, len(values))
 	for index, value := range values {
 		result[index] = string(value)
+	}
+	return result
+}
+
+func stringifyAny(values []any) []string {
+	result := make([]string, len(values))
+	for index, value := range values {
+		result[index] = value.(string)
 	}
 	return result
 }

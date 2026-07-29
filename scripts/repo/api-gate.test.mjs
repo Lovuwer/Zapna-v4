@@ -505,8 +505,17 @@ test("V2-033 API gate uses current route roots and bounds parser staging routes"
 test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", async (t) => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-033-contract-mutations");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
-  const storefront = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
-  const baseline = JSON.parse(await readFile(servicePath, "utf8"));
+  const storefrontSource = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
+  const serviceSource = JSON.parse(await readFile(servicePath, "utf8"));
+  const candidate = apiGate.createV2033ImportKindCandidate({
+    service: serviceSource,
+    storefront: storefrontSource,
+  });
+  const baseline = candidate.service;
+  const storefront = candidate.storefront;
+  await writeFile(servicePath, JSON.stringify(baseline));
+  const generatedPath = join(root, "packages/api-client-ts/src/generated/core.ts");
+  const generatedBaseline = await readFile(generatedPath, "utf8");
   const publicRoutes = [
     ["post", "/v1/imports/parse-runs"],
     ["get", "/v1/imports/parse-runs/{parse_run_id}"],
@@ -630,14 +639,75 @@ test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", a
         envelope.required = envelope.required.filter((field) => field !== "data");
       },
     },
+    {
+      name: "missing import kind",
+      mutate(service) {
+        delete service.components.schemas.ImportParseRunCreated.properties.import_kind;
+        service.components.schemas.ImportParseRunCreated.required =
+          service.components.schemas.ImportParseRunCreated.required.filter((field) => field !== "import_kind");
+      },
+    },
+    {
+      name: "string-only import kind",
+      mutate(service) {
+        service.components.schemas.ImportParseRunSummary.properties.import_kind = { type: "string" };
+      },
+    },
+    {
+      name: "unknown image import kind",
+      mutate(service) {
+        service.components.schemas.ImportParseRunRowsData.properties.import_kind.enum.push("product_image");
+      },
+    },
+    {
+      name: "request import kind",
+      mutate(service) {
+        const request = service.components.schemas.CreateImportParseRunRequest;
+        request.properties.import_kind = { type: "string", enum: ["stock_sheet", "fresh_produce_sheet"] };
+        request.required.push("import_kind");
+      },
+    },
+    {
+      name: "row import kind",
+      mutate(service) {
+        service.components.schemas.ImportParseRunRow.properties.import_kind = { type: "string" };
+      },
+    },
+    {
+      name: "cursor import kind",
+      mutate(service) {
+        service.paths["/v1/imports/parse-runs/{parse_run_id}/rows"].get.parameters.push({
+          name: "import_kind",
+          in: "query",
+          required: false,
+          schema: { type: "string" },
+        });
+      },
+    },
+    {
+      name: "storefront import kind mismatch",
+      mutate(_service, publicDocument) {
+        delete publicDocument.components.schemas.ImportParseRunSummary.properties.import_kind;
+        publicDocument.components.schemas.ImportParseRunSummary.required =
+          publicDocument.components.schemas.ImportParseRunSummary.required.filter((field) => field !== "import_kind");
+      },
+    },
+    {
+      name: "stale generated client",
+      mutateClient(client) {
+        return client.replaceAll(/^\s*import_kind: "stock_sheet" \| "fresh_produce_sheet";\r?\n/gm, "");
+      },
+    },
   ];
 
   for (const testCase of cases) {
     await t.test(testCase.name, async () => {
       const service = structuredClone(baseline);
-      testCase.mutate(service);
+      const publicDocument = structuredClone(storefront);
+      testCase.mutate?.(service, publicDocument);
       await writeFile(servicePath, JSON.stringify(service));
-      const checks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+      await writeFile(generatedPath, testCase.mutateClient?.(generatedBaseline) ?? generatedBaseline);
+      const checks = await apiGate.collectV2033ImportParserContractChecks(root, publicDocument);
       assert.equal(checks[0].status, "fail");
     });
   }
@@ -2010,6 +2080,66 @@ test("classifies additive and breaking schema changes", () => {
 
   assert.equal(apiGate.classifyOpenAPIChange(baseline, additive, "V2-050").change_class, "additive");
   assert.equal(apiGate.classifyOpenAPIChange(baseline, breaking, "V2-050").change_class, "breaking");
+});
+
+test("V2-033 live import_kind compatibility reports exact named exception and preserved ordinary authority", async () => {
+  for (const spec of ["V2-050", "V2-033"]) {
+    const checks = await apiGate.checkCompatibility(process.cwd(), spec);
+    const compat = checks.find((check) => check.code === "DRIFT-API-COMPAT");
+    assert.equal(compat.status, "pass", `${spec}: ${compat.message}`);
+    assert.equal(compat.required_response_exception_state, "applicable", spec);
+    assert.deepEqual(compat.required_response_exception_ids, [
+      "v2_033_import_kind_required_response_addition_v1",
+    ]);
+    assert.equal(compat.required_response_exception_changes.length, 8);
+    assert.equal(
+      compat.ordinary_compatibility_changes_sha256,
+      "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
+    );
+    assert.equal(compat.ordinary_compatibility_changes.length, 58);
+    for (const change of compat.required_response_exception_changes) {
+      assert.equal(
+        change.required_response_exception_id,
+        "v2_033_import_kind_required_response_addition_v1",
+      );
+      assert.equal(change.change_class, "additive");
+    }
+  }
+});
+
+test("V2-033 ordinary compatibility authority rejects actual and ledger divergence", async () => {
+  const ledgerPath =
+    "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/verification-commands.json";
+  const ledger = JSON.parse(await readFile(join(process.cwd(), ledgerPath), "utf8"));
+  for (const report of ledger.compatibility_reports) {
+    const valid = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+      process.cwd(),
+      report.spec,
+      report.ordinary_compatibility_changes,
+    );
+    assert.deepEqual(valid, {
+      valid: true,
+      digest: "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
+    });
+    const missing = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+      process.cwd(),
+      report.spec,
+      report.ordinary_compatibility_changes.slice(1),
+    );
+    assert.equal(missing.valid, false);
+  }
+
+  const root = join(tmpdir(), "zapna-v2-033-plan10-ordinary-authority");
+  await rm(root, { recursive: true, force: true });
+  await mkdir(join(root, "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception"), { recursive: true });
+  ledger.compatibility_reports[0].ordinary_compatibility_changes_sha256 = "sha256:" + "0".repeat(64);
+  await writeFile(join(root, ledgerPath), JSON.stringify(ledger));
+  const tampered = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+    root,
+    "V2-050",
+    ledger.compatibility_reports[0].ordinary_compatibility_changes,
+  );
+  assert.equal(tampered.valid, false);
 });
 
 test("V2-033 import_kind required-response exception fixture is Git-bound canonical authority", async () => {
