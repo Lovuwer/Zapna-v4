@@ -478,6 +478,14 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 	if len(v2033CutoverFunctionSignatures) != 14 {
 		t.Fatalf("V2-033 cutover function count = %d, want 14", len(v2033CutoverFunctionSignatures))
 	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		if count := strings.Count(migrationSnapshotQuery, "'public."+signature+"'"); count != 1 {
+			t.Fatalf("snapshot query exact regprocedure %s count = %d, want 1", signature, count)
+		}
+	}
+	if strings.Contains(migrationSnapshotQuery, "'public.import_parser_errors_are_safe(text)'") {
+		t.Fatal("snapshot query accepted a future V2-033 overload")
+	}
 	for _, signature := range []string{
 		"import_parser_jsonb_string_array(jsonb)",
 		"import_parser_jsonb_string_object(jsonb)",
@@ -500,19 +508,36 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 	}
 
 	legacy := []functionInventoryState{{
-		Identity: "public.import_parser_errors_are_safe(value jsonb)",
+		Identity:     "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:        "application",
+		V2033Cutover: true,
+		Kind:         "f",
+		ACL:          "{zapna_core_runtime=X/application}",
+	}}
+	adopted := []functionInventoryState{{
+		Identity:     "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:        ownerRole,
+		V2033Cutover: true,
+		Kind:         "f",
+		ACL:          "{zapna_core_runtime=X/zapna_core_owner}",
+	}}
+	if before, after := hashFunctionInventory(legacy, "application"), hashFunctionInventory(adopted, "application"); before != after {
+		t.Fatalf("V2-033 owner-only transition changed normalized function inventory: %s != %s", before, after)
+	}
+	futureOverloadLegacy := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
 		Owner:    "application",
 		Kind:     "f",
 		ACL:      "{zapna_core_runtime=X/application}",
 	}}
-	adopted := []functionInventoryState{{
-		Identity: "public.import_parser_errors_are_safe(value jsonb)",
+	futureOverloadAdopted := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value text)",
 		Owner:    ownerRole,
 		Kind:     "f",
 		ACL:      "{zapna_core_runtime=X/zapna_core_owner}",
 	}}
-	if before, after := hashFunctionInventory(legacy, "application"), hashFunctionInventory(adopted, "application"); before != after {
-		t.Fatalf("V2-033 owner-only transition changed normalized function inventory: %s != %s", before, after)
+	if before, after := hashFunctionInventory(futureOverloadLegacy, "application"), hashFunctionInventory(futureOverloadAdopted, "application"); before == after {
+		t.Fatal("future overload was normalized as an accepted V2-033 regprocedure")
 	}
 
 	for _, testCase := range []struct {
@@ -532,6 +557,7 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 			name: "V2-033 preserved pg_temp path",
 			function: functionInventoryState{
 				Identity:              "public.claim_import_parse_run_for_parsing_v1(p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid)",
+				V2033Cutover:          true,
 				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
 			},
 			want: true,
@@ -544,10 +570,71 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "future overload pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.import_parser_errors_are_safe(value text)",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: false,
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := hasAcceptedSecurityDefinerSearchPath(testCase.function); got != testCase.want {
 				t.Fatalf("hasAcceptedSecurityDefinerSearchPath() = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestV2033StagedRowColumnACLRequiresExactMatrix(t *testing.T) {
+	want := expectedV2033StagedRowColumnACL()
+	if len(want) != 26 {
+		t.Fatalf("V2-033 staged-row column ACL count = %d, want 26", len(want))
+	}
+	if !sameColumnACL(want, want) {
+		t.Fatal("exact V2-033 staged-row column ACL matrix was rejected")
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func([]columnACLState) []columnACLState
+	}{
+		{
+			name: "missing SELECT",
+			mutate: func(values []columnACLState) []columnACLState {
+				return slices.DeleteFunc(values, func(value columnACLState) bool {
+					return value.Column == "tenant_id" && value.Privilege == "SELECT"
+				})
+			},
+		},
+		{
+			name: "missing INSERT",
+			mutate: func(values []columnACLState) []columnACLState {
+				return slices.DeleteFunc(values, func(value columnACLState) bool {
+					return value.Column == "raw_values_json" && value.Privilege == "INSERT"
+				})
+			},
+		},
+		{
+			name: "grant option",
+			mutate: func(values []columnACLState) []columnACLState {
+				values[0].Grantable = true
+				return values
+			},
+		},
+		{
+			name: "extra privilege",
+			mutate: func(values []columnACLState) []columnACLState {
+				return append(values, columnACLState{
+					Column: "raw_values_json", Grantee: runtimeRole, Privilege: "SELECT",
+				})
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := testCase.mutate(slices.Clone(want))
+			if sameColumnACL(got, want) {
+				t.Fatal("inexact V2-033 staged-row column ACL matrix was accepted")
 			}
 		})
 	}

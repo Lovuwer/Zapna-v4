@@ -107,6 +107,22 @@ func prepareHistoricalRegistryAuthority(t *testing.T, harness *authorityIntegrat
 	`)
 }
 
+func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	statements := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures))
+	for _, relation := range v2033CutoverRelations {
+		statements = append(statements,
+			"ALTER TABLE public."+relation+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
+		)
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		statements = append(statements,
+			"ALTER FUNCTION public."+signature+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
+		)
+	}
+	execAuthorityAdmin(t, harness, strings.Join(statements, "\n"))
+}
+
 func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 	harness := newAuthorityIntegrationHarness(t, false)
 	invokeV2033 := func() bool {
@@ -153,6 +169,22 @@ func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 			harness := newAuthorityIntegrationHarness(t, false)
 			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
 				t.Fatalf("establish rollback credential baseline: %v", err)
+			}
+			if mutationClass == "v2_033_ownership" {
+				prepareV2033AdoptionAuthority(t, harness)
+				database, err := sql.Open("pgx", harness.adminTargetURL())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := validateV2033ImportParserAuthority(
+					context.Background(),
+					database,
+					harness.applicationRole,
+				); err != nil {
+					_ = database.Close()
+					t.Fatalf("establish exact V2-033-adoption phase: %v", err)
+				}
+				_ = database.Close()
 			}
 			before := authorityStateFingerprint(t, harness)
 			oldPassword := harness.migratorPassword
@@ -245,6 +277,14 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		}},
 		{"v2_033_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_import_parse_run TO PUBLIC`)
+			return func() {}
+		}},
+		{"v2_033_missing_select_column_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE SELECT (tenant_id) ON public.stock_import_staged_row FROM zapna_core_runtime`)
+			return func() {}
+		}},
+		{"v2_033_missing_insert_column_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `REVOKE INSERT (raw_values_json) ON public.stock_import_staged_row FROM zapna_core_runtime`)
 			return func() {}
 		}},
 		{"source_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
@@ -1621,7 +1661,8 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 			),
 			'relations', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
-					namespace.nspname, class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner), COALESCE(class.relacl::text, '')
+					namespace.nspname, class.relname, class.relkind, pg_catalog.pg_get_userbyid(class.relowner),
+					class.relrowsecurity, class.relforcerowsecurity, COALESCE(class.relacl::text, '')
 				) ORDER BY namespace.nspname, class.relname, class.relkind), '[]'::jsonb)
 				FROM pg_catalog.pg_class AS class
 				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
@@ -1629,6 +1670,40 @@ func authorityStateFingerprint(t *testing.T, harness *authorityIntegrationHarnes
 					AND namespace.nspname <> 'information_schema'
 					AND namespace.nspname !~ '^pg_toast'
 					AND namespace.nspname !~ '^pg_temp_'
+			),
+			'columns', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					namespace.nspname, class.relname, attribute.attname, COALESCE(attribute.attacl::text, '')
+				) ORDER BY namespace.nspname, class.relname, attribute.attnum), '[]'::jsonb)
+				FROM pg_catalog.pg_attribute AS attribute
+				JOIN pg_catalog.pg_class AS class ON class.oid = attribute.attrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public'
+					AND attribute.attnum > 0
+					AND NOT attribute.attisdropped
+			),
+			'policies', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					class.relname, policy.polname, policy.polcmd, policy.polpermissive,
+					policy.polroles::text,
+					COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+					COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+				) ORDER BY class.relname, policy.polname), '[]'::jsonb)
+				FROM pg_catalog.pg_policy AS policy
+				JOIN pg_catalog.pg_class AS class ON class.oid = policy.polrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public'
+			),
+			'triggers', (
+				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(
+					class.relname, trigger.tgname, trigger.tgenabled,
+					pg_catalog.pg_get_triggerdef(trigger.oid, true),
+					trigger.tgfoid::pg_catalog.regprocedure::text
+				) ORDER BY class.relname, trigger.tgname), '[]'::jsonb)
+				FROM pg_catalog.pg_trigger AS trigger
+				JOIN pg_catalog.pg_class AS class ON class.oid = trigger.tgrelid
+				JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+				WHERE namespace.nspname = 'public' AND NOT trigger.tgisinternal
 			),
 			'functions', (
 				SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(

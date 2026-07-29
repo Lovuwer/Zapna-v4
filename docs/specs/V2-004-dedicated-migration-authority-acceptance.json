@@ -54,6 +54,18 @@
           "decision_reference": "coordinator_instruction_sha256:12f12e9cc4b6c072fbe67ce875adda88da791d6a6569330e7f59d2bf9eeb1e2d"
         }
       ]
+    },
+    {
+      "amendment_sha256": "863ac1115ce1e1e2b376ce85ce58dde219afd4200267e74bb50f334302c64b96",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-29T02:13:04Z",
+          "decision_reference": "queue_authorization:v2-033-plan24-bounded-v2-004-foundation-prerequisite-2026-07-29"
+        }
+      ]
     }
   ]
 }

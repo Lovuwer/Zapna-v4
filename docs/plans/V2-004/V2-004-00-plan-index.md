@@ -11,7 +11,7 @@
 ## Source Inputs
 
 - Primary spec: `specs/V2-004-storefront-api-base-scaffold.md`, SHA-256 `9B30B9E1B21E1E9CC89BD330970D891BAAC683A4C033105DB3BC9EE1C1DB36D6`
-- Accepted migration-authority amendment: `docs/specs/V2-004-dedicated-migration-authority-amendment.md`, current SHA-256 `8B1450AC66648AA3E33A2C53907417C88A060433347E00409A0CB069600DCBE2`. The hash-specific `project_owner` acceptance is recorded in `docs/specs/V2-004-dedicated-migration-authority-acceptance.json`; the two earlier accepted hashes remain immutable history.
+- Accepted migration-authority amendment: `docs/specs/V2-004-dedicated-migration-authority-amendment.md`, current SHA-256 `863AC1115CE1E1E2B376CE85CE58DDE219AFD4200267E74BB50F334302C64B96`. The hash-specific `project_owner` acceptance is recorded in `docs/specs/V2-004-dedicated-migration-authority-acceptance.json`; the three earlier accepted hashes remain immutable history.
 - Upstream baseline plans: `docs/plans/V2-001-00-plan-index.md` through `docs/plans/V2-001-05-production-readiness-review.md`
 - Current Go scaffold: `services/core`
 - Current API contract packages: `packages/api-contracts` and `packages/api-client-ts`
@@ -60,7 +60,7 @@
 - [x] Queue payloads contain source object ids and idempotency references, not trusted tenant authority.
 - [x] Generated TypeScript clients are the only supported Storefront API type and URL source for UI consumers.
 - [x] Rollback must preserve `api_audit_log`, `idempotency_record`, `api_webhook_receipt`, and rate-limit policy evidence.
-- [ ] Interactive request/admin/worker pools remain `NOBYPASSRLS`. Plan 08 adds a `NOLOGIN NOBYPASSRLS` object owner plus the only permitted bypass principal, the one-shot `zapna_core_migrator`; neither role/credential/environment is available to a long-running service. This foundation contract is necessary but not sufficient for a consumer migration: every consumer still owns an exact per-object ownership/ACL extension and its own live compatibility gate.
+- [ ] Interactive request/admin/worker pools remain `NOBYPASSRLS`. Plan 08 adds a `NOLOGIN NOBYPASSRLS` object owner plus the only permitted bypass principal, the one-shot `zapna_core_migrator`; neither role/credential/environment is available to a long-running service. The accepted V2-033 extension is closed to three named relations and fourteen exact regprocedure identities, accepts only the amendment-listed registry/V2-033 adoption phases, and preserves exact forced-RLS, ACL, policy, trigger, function, and staged-row column-grant contracts. It is not blanket conversion. This foundation contract is necessary but not sufficient for another consumer migration: every consumer still owns an exact per-object ownership/ACL extension and its own live compatibility gate.
 
 ## Spec Coverage Matrix
 

@@ -699,29 +699,46 @@ func validateV2033ImportParserAuthority(ctx context.Context, database catalogQue
 			return fmt.Errorf("V2-033 function %s owner contract failed", signature)
 		}
 	}
-	var unsafeColumnACLs int
-	if err := database.QueryRowContext(ctx, `
-		SELECT pg_catalog.count(*)
-		FROM pg_catalog.pg_attribute AS attribute
-		JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
-		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(attribute.attacl, '{}'::aclitem[])) AS acl
-		WHERE namespace.nspname = 'public'
-		  AND relation.relname = 'stock_import_staged_row'
-		  AND attribute.attnum > 0
-		  AND NOT attribute.attisdropped
-		  AND (
-			pg_catalog.pg_get_userbyid(acl.grantee) <> 'zapna_core_runtime'
-			OR acl.privilege_type NOT IN ('SELECT', 'INSERT')
-			OR acl.is_grantable
-		  )
-	`).Scan(&unsafeColumnACLs); err != nil {
-		return fmt.Errorf("inspect V2-033 staged-row column ACLs: %w", err)
+	wantColumnACL := map[string][]columnACLState{
+		"stock_import_parse_run":     nil,
+		"stock_import_staged_row":    expectedV2033StagedRowColumnACL(),
+		"import_parser_guard_policy": nil,
 	}
-	if unsafeColumnACLs != 0 {
-		return errors.New("V2-033 staged-row column ACL contract failed")
+	for _, relation := range v2033CutoverRelations {
+		acl, err := loadColumnACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if !sameColumnACL(acl, wantColumnACL[relation]) {
+			return fmt.Errorf("V2-033 relation %s column ACL contract failed", relation)
+		}
 	}
 	return nil
+}
+
+func expectedV2033StagedRowColumnACL() []columnACLState {
+	selectColumns := []string{
+		"tenant_id", "store_id", "outlet_id", "parse_run_id", "staged_row_id",
+		"source_sheet_name", "source_row_number", "source_columns_json",
+		"normalized_values_json", "parser_errors_json", "row_hash", "row_state", "created_at",
+	}
+	insertColumns := []string{
+		"tenant_id", "store_id", "outlet_id", "parse_run_id", "staged_row_id",
+		"source_sheet_name", "source_row_number", "source_columns_json", "raw_values_json",
+		"normalized_values_json", "parser_errors_json", "row_hash", "row_state",
+	}
+	result := make([]columnACLState, 0, len(selectColumns)+len(insertColumns))
+	for _, column := range selectColumns {
+		result = append(result, columnACLState{
+			Column: column, Grantee: runtimeRole, Privilege: "SELECT",
+		})
+	}
+	for _, column := range insertColumns {
+		result = append(result, columnACLState{
+			Column: column, Grantee: runtimeRole, Privilege: "INSERT",
+		})
+	}
+	return result
 }
 
 func loadV2033SecuritySHA256(ctx context.Context, database catalogQuerier, applicationRole string) (string, error) {
@@ -1330,6 +1347,13 @@ type aclState struct {
 	Grantable bool
 }
 
+type columnACLState struct {
+	Column    string
+	Grantee   string
+	Privilege string
+	Grantable bool
+}
+
 type policyState struct {
 	Name       string
 	Command    string
@@ -1356,6 +1380,7 @@ type functionInventoryState struct {
 	Identity              string
 	Owner                 string
 	OwnerBypassRLS        bool
+	V2033Cutover          bool
 	SecurityDefiner       bool
 	Kind                  string
 	Definition            string
@@ -1995,10 +2020,29 @@ WITH application_roles AS (
 				OR pg_catalog.has_schema_privilege(migrator.oid, defaults.defaclnamespace, 'USAGE')
 			)
 		)
+), v2033_cutover_functions AS (
+	SELECT pg_catalog.to_regprocedure(expected.signature) AS oid
+	FROM (VALUES
+		('public.import_parser_jsonb_string_array(jsonb)'),
+		('public.import_parser_jsonb_string_object(jsonb)'),
+		('public.import_parser_errors_are_safe(jsonb)'),
+		('public.seed_import_parser_guards_for_outlet()'),
+		('public.enforce_stock_import_parse_run_initial_state()'),
+		('public.protect_stock_import_parse_run_immutable_fields()'),
+		('public.lock_stock_import_staged_row_parent()'),
+		('public.transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)'),
+		('public.claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)'),
+		('public.finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)'),
+		('public.list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)'),
+		('public.reject_stock_import_staged_row_mutation()'),
+		('public.cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)'),
+		('public.resolve_import_parse_run_worker_scope_v1(uuid)')
+	) AS expected(signature)
 ), user_functions AS (
 	SELECT namespace.nspname AS namespace,
 		pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)) AS identity,
 		owner.rolname AS owner, owner.rolbypassrls AS owner_bypass_rls, procedure.prosecdef AS security_definer,
+		procedure.oid IN (SELECT oid FROM v2033_cutover_functions) AS v2033_cutover,
 		procedure.prokind AS kind, pg_catalog.pg_get_functiondef(procedure.oid) AS definition,
 		COALESCE(procedure.proconfig::text, '') AS configuration,
 		COALESCE(pg_catalog.to_jsonb(procedure.proconfig), '[]'::jsonb) AS configuration_settings,
@@ -2126,7 +2170,7 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 	COALESCE((
 		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
 			'Namespace', namespace, 'Identity', identity, 'Owner', owner, 'OwnerBypassRLS', owner_bypass_rls,
-			'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
+			'V2033Cutover', v2033_cutover, 'SecurityDefiner', security_definer, 'Kind', kind, 'Definition', definition,
 			'Configuration', configuration, 'ConfigurationSettings', configuration_settings,
 			'ACL', acl, 'NonOwnerACL', non_owner_acl
 		) ORDER BY identity) FROM user_functions
@@ -2363,26 +2407,16 @@ func decodeCatalogJSON(raw string, destination any) error {
 	return nil
 }
 
-func isV2033CutoverFunctionIdentity(identity string) bool {
-	for _, signature := range v2033CutoverFunctionSignatures {
-		name, _, _ := strings.Cut(signature, "(")
-		if strings.HasPrefix(identity, "public."+name+"(") {
-			return true
-		}
-	}
-	return false
-}
-
 func hasAcceptedSecurityDefinerSearchPath(function functionInventoryState) bool {
 	if slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, public"}) {
 		return true
 	}
-	return isV2033CutoverFunctionIdentity(function.Identity) &&
+	return function.V2033Cutover &&
 		slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, pg_temp"})
 }
 
-func normalizeV2033FunctionOwner(identity, owner, acl, applicationRole string) (string, string) {
-	if owner == applicationRole || (owner == ownerRole && isV2033CutoverFunctionIdentity(identity)) {
+func normalizeV2033FunctionOwner(v2033Cutover bool, owner, acl, applicationRole string) (string, string) {
+	if owner == applicationRole || (owner == ownerRole && v2033Cutover) {
 		owner = "$application"
 		acl = strings.ReplaceAll(acl, applicationRole, "$application")
 		acl = strings.ReplaceAll(acl, ownerRole, "$application")
@@ -2393,11 +2427,11 @@ func normalizeV2033FunctionOwner(identity, owner, acl, applicationRole string) (
 func hashFunctionInventory(functions []functionInventoryState, applicationRole string) string {
 	hash := sha256.New()
 	for _, function := range functions {
-		if function.Owner == ownerRole && !isV2033CutoverFunctionIdentity(function.Identity) {
+		if function.Owner == ownerRole && !function.V2033Cutover {
 			continue
 		}
 		owner, acl := normalizeV2033FunctionOwner(
-			function.Identity,
+			function.V2033Cutover,
 			function.Owner,
 			function.ACL,
 			applicationRole,
@@ -2456,6 +2490,38 @@ func loadRelationACL(ctx context.Context, database catalogQuerier, relation stri
 	return scanACL(rows)
 }
 
+func loadColumnACL(ctx context.Context, database catalogQuerier, relation string) ([]columnACLState, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT attribute.attname,
+			CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(acl.grantee) END,
+			acl.privilege_type, acl.is_grantable
+		FROM pg_catalog.pg_attribute AS attribute
+		JOIN pg_catalog.pg_class AS class ON class.oid = attribute.attrelid
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS acl
+		WHERE namespace.nspname = 'public'
+			AND class.relname = $1
+			AND class.relkind IN ('r', 'p')
+			AND attribute.attnum > 0
+			AND NOT attribute.attisdropped
+			AND acl.grantee <> class.relowner
+		ORDER BY 1, 2, 3, 4
+	`, relation)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s column ACL: %w", relation, err)
+	}
+	defer rows.Close()
+	var result []columnACLState
+	for rows.Next() {
+		var value columnACLState
+		if err := rows.Scan(&value.Column, &value.Grantee, &value.Privilege, &value.Grantable); err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, rows.Err()
+}
+
 func loadGranteeRelationACL(ctx context.Context, database catalogQuerier, relation, grantee string) ([]aclState, error) {
 	rows, err := database.QueryContext(ctx, `
 		SELECT pg_catalog.pg_get_userbyid(acl.grantee), acl.privilege_type, acl.is_grantable
@@ -2489,7 +2555,12 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 	rows, err := database.QueryContext(ctx, `
 		SELECT namespace.nspname,
 			pg_catalog.format('%I.%I(%s)', namespace.nspname, procedure.proname, pg_catalog.pg_get_function_identity_arguments(procedure.oid)),
-			owner.rolname, owner.rolbypassrls, procedure.prosecdef, procedure.prokind,
+			owner.rolname, owner.rolbypassrls,
+			procedure.oid IN (
+				SELECT pg_catalog.to_regprocedure('public.' || signature)
+				FROM pg_catalog.unnest($1::text[]) AS signature
+			),
+			procedure.prosecdef, procedure.prokind,
 			pg_catalog.pg_get_functiondef(procedure.oid), COALESCE(procedure.proconfig::text, ''), COALESCE(procedure.proacl::text, '')
 		FROM pg_catalog.pg_proc AS procedure
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
@@ -2500,7 +2571,7 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 			AND namespace.nspname !~ '^pg_toast'
 			AND namespace.nspname !~ '^pg_temp_'
 		ORDER BY 2
-	`)
+	`, v2033CutoverFunctionSignatures)
 	if err != nil {
 		return nil, "", fmt.Errorf("inspect function inventory: %w", err)
 	}
@@ -2509,15 +2580,15 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 	var securityDefiners []functionState
 	for rows.Next() {
 		var namespace, identity, owner, kind, definition, configuration, acl string
-		var ownerBypass, securityDefiner bool
-		if err := rows.Scan(&namespace, &identity, &owner, &ownerBypass, &securityDefiner, &kind, &definition, &configuration, &acl); err != nil {
+		var ownerBypass, v2033Cutover, securityDefiner bool
+		if err := rows.Scan(&namespace, &identity, &owner, &ownerBypass, &v2033Cutover, &securityDefiner, &kind, &definition, &configuration, &acl); err != nil {
 			return nil, "", err
 		}
 		if securityDefiner {
 			securityDefiners = append(securityDefiners, functionState{Identity: identity, Owner: owner, OwnerBypassRLS: ownerBypass})
 		}
 		normalizedOwner, normalizedACL := normalizeV2033FunctionOwner(
-			identity,
+			v2033Cutover,
 			owner,
 			acl,
 			applicationRole,
@@ -2561,6 +2632,23 @@ func validateRole(got roleState, want roleState) error {
 func sameACL(got, want []aclState) bool {
 	key := func(value aclState) string {
 		return fmt.Sprintf("%s\x00%s\x00%t", value.Grantee, value.Privilege, value.Grantable)
+	}
+	gotKeys := make([]string, len(got))
+	wantKeys := make([]string, len(want))
+	for index := range got {
+		gotKeys[index] = key(got[index])
+	}
+	for index := range want {
+		wantKeys[index] = key(want[index])
+	}
+	slices.Sort(gotKeys)
+	slices.Sort(wantKeys)
+	return slices.Equal(gotKeys, wantKeys)
+}
+
+func sameColumnACL(got, want []columnACLState) bool {
+	key := func(value columnACLState) string {
+		return fmt.Sprintf("%s\x00%s\x00%s\x00%t", value.Column, value.Grantee, value.Privilege, value.Grantable)
 	}
 	gotKeys := make([]string, len(got))
 	wantKeys := make([]string, len(want))
