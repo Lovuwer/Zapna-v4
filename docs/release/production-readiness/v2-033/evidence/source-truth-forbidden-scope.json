@@ -3,16 +3,16 @@
   "gate": "source-truth:forbidden-scope",
   "gate_id": "source-truth-forbidden-scope",
   "status_check_name": "source-truth-forbidden-scope",
-  "command": "/usr/local/bin/node <repo>/scripts/repo/source-truth-forbidden-scope-gate.ts -- --spec V2-033 --report json",
+  "command": "/usr/local/bin/node /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/scripts/repo/source-truth-forbidden-scope-gate.ts -- --spec V2-033 --report json",
   "exit_code": 0,
   "result": "passed",
   "mode": "blocking",
   "status": "pass",
-  "generated_at": "2026-07-19T03:34:32.485Z",
-  "started_at": "2026-07-19T03:34:32.485Z",
-  "ended_at": "2026-07-19T03:34:32.485Z",
+  "generated_at": "2026-07-29T14:44:49.632Z",
+  "started_at": "2026-07-29T14:44:49.632Z",
+  "ended_at": "2026-07-29T14:44:49.632Z",
   "duration_ms": 0,
-  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "commit_sha": "629d1366a2e48278cfa510a13bb5881e49c08d3a",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-source-truth:forbidden-scope",
@@ -31,7 +31,7 @@
   "privacy_classification": "internal_operational",
   "owner_resolution_pending": false,
   "summary": {
-    "passed": 76,
+    "passed": 87,
     "failed": 0,
     "warnings": 0
   },
@@ -39,7 +39,7 @@
     {
       "code": "SOURCE-TRUTH-V2-033-SCAN-SURFACE",
       "status": "pass",
-      "message": "V2-033 forbidden-scope scanned 74 exact active files across 10 groups.",
+      "message": "V2-033 forbidden-scope scanned 85 exact active files across 10 groups.",
       "owner": "Platform/SRE",
       "action": "No action required.",
       "paths": [
@@ -75,6 +75,17 @@
         "docs/plans/V2-033/V2-033-19-observability-privacy-rollback-evidence.md",
         "docs/plans/V2-033/V2-033-20-observability-privacy-rollback-evidence-review.md",
         "docs/plans/V2-033/V2-033-21-independent-production-readiness-review.md",
+        "docs/plans/V2-033/V2-033-22-import-kind-template-validation.md",
+        "docs/plans/V2-033/V2-033-23-import-kind-template-validation-review.md",
+        "docs/plans/V2-033/V2-033-24-immutable-import-kind-persistence.md",
+        "docs/plans/V2-033/V2-033-25-immutable-import-kind-persistence-review.md",
+        "docs/plans/V2-033/V2-033-26-import-kind-runtime-lineage.md",
+        "docs/plans/V2-033/V2-033-27-import-kind-runtime-lineage-review.md",
+        "docs/plans/V2-033/V2-033-28-import-kind-openapi-generated-client.md",
+        "docs/plans/V2-033/V2-033-29-import-kind-openapi-generated-client-review.md",
+        "docs/plans/V2-033/V2-033-30-import-kind-observability-evidence.md",
+        "docs/plans/V2-033/V2-033-31-import-kind-observability-evidence-review.md",
+        "docs/plans/V2-033/V2-033-32-import-kind-final-independent-review.md",
         "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
         "package.json",
         "packages/api-client-ts/openapi-client-manifest.json",
@@ -948,6 +959,292 @@
       "action": "No action required.",
       "paths": [
         "docs/plans/V2-033/V2-033-21-independent-production-readiness-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-22-import-kind-template-validation.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-22-import-kind-template-validation.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-23-import-kind-template-validation-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-23-import-kind-template-validation-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-24-immutable-import-kind-persistence.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-24-immutable-import-kind-persistence.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-25-immutable-import-kind-persistence-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-25-immutable-import-kind-persistence-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-26-import-kind-runtime-lineage.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-26-import-kind-runtime-lineage.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-27-import-kind-runtime-lineage-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-27-import-kind-runtime-lineage-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-28-import-kind-openapi-generated-client.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-28-import-kind-openapi-generated-client.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-29-import-kind-openapi-generated-client-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-29-import-kind-openapi-generated-client-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-30-import-kind-observability-evidence.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-30-import-kind-observability-evidence.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-31-import-kind-observability-evidence-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-31-import-kind-observability-evidence-review.md"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "docs/plans/V2-033/V2-033-32-import-kind-final-independent-review.md contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/plans/V2-033/V2-033-32-import-kind-final-independent-review.md"
       ],
       "metadata": {
         "embedded_gate": "source-truth:forbidden-scope",

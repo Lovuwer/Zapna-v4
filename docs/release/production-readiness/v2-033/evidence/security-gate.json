@@ -3,16 +3,16 @@
   "gate": "repo:security",
   "gate_id": "repo-security",
   "status_check_name": "repo-security",
-  "command": "/usr/local/bin/node <repo>/tools/gate-runner/src/security-cli.mjs -- --spec V2-033 --report json",
+  "command": "/usr/local/bin/node /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/tools/gate-runner/src/security-cli.mjs -- --spec V2-033 --report json",
   "exit_code": 0,
   "result": "passed",
   "mode": "blocking",
   "status": "pass",
-  "generated_at": "2026-07-19T03:34:59.525Z",
-  "started_at": "2026-07-19T03:34:59.525Z",
-  "ended_at": "2026-07-19T03:34:59.525Z",
+  "generated_at": "2026-07-29T14:46:07.493Z",
+  "started_at": "2026-07-29T14:46:07.493Z",
+  "ended_at": "2026-07-29T14:46:07.493Z",
   "duration_ms": 0,
-  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "commit_sha": "629d1366a2e48278cfa510a13bb5881e49c08d3a",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-repo:security",
@@ -333,7 +333,7 @@
       "paths": [
         "artifacts/security/gitleaks.json"
       ],
-      "command": "gitleaks detect --source <repo> --no-banner --redact --report-format json --report-path <repo>/artifacts/security/gitleaks.json"
+      "command": "gitleaks detect --source /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136 --no-banner --redact --report-format json --report-path /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/artifacts/security/gitleaks.json"
     },
     {
       "code": "V2-001-POLICY-SECURITY-SCANNER",
@@ -344,7 +344,7 @@
       "paths": [
         "artifacts/security/osv-scanner.json"
       ],
-      "command": "osv-scanner scan <repo> --config <repo>/security/osv-scanner.toml --format json --output <repo>/artifacts/security/osv-scanner.json"
+      "command": "osv-scanner scan /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136 --config /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/security/osv-scanner.toml --format json --output /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/artifacts/security/osv-scanner.json"
     },
     {
       "code": "V2-001-POLICY-SECURITY-SCANNER",
@@ -377,7 +377,7 @@
       "paths": [
         "artifacts/security/syft.cyclonedx.json"
       ],
-      "command": "syft . --exclude ./.git --exclude ./node_modules --exclude ./.pnpm-store --exclude ./artifacts --exclude ./.tmp-tests -o cyclonedx-json=<repo>/artifacts/security/syft.cyclonedx.json"
+      "command": "syft . --exclude ./.git --exclude ./node_modules --exclude ./.pnpm-store --exclude ./artifacts --exclude ./.tmp-tests -o cyclonedx-json=/home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/artifacts/security/syft.cyclonedx.json"
     },
     {
       "code": "V2-001-POLICY-SECURITY-SCANNER",
@@ -388,7 +388,7 @@
       "paths": [
         "artifacts/security/grype.json"
       ],
-      "command": "grype sbom:<repo>/artifacts/security/syft.cyclonedx.json -o json"
+      "command": "grype sbom:/home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/artifacts/security/syft.cyclonedx.json -o json"
     },
     {
       "code": "V2-001-POLICY-SECURITY-SCANNER",
@@ -399,7 +399,7 @@
       "paths": [
         "artifacts/security/gosec.json"
       ],
-      "command": "gosec -fmt=json -out=<repo>/artifacts/security/gosec.json ./..."
+      "command": "gosec -fmt=json -out=/home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/artifacts/security/gosec.json ./..."
     },
     {
       "code": "V2-001-POLICY-SECURITY-SCANNER",
@@ -421,7 +421,7 @@
       "paths": [
         "artifacts/security/zizmor.json"
       ],
-      "command": "uvx zizmor@1.25.2 --format=json-v1 --offline <repo>/.github/workflows"
+      "command": "uvx zizmor@1.25.2 --format=json-v1 --offline /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/.github/workflows"
     }
   ],
   "spec_id": "V2-033"

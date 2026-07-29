@@ -1,0 +1,40 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-32",
+  "execution_policy": "zapna-cloud-worker-only",
+  "worker": "zapna-v2-029-test",
+  "verified_source_sha": "629d1366a2e48278cfa510a13bb5881e49c08d3a",
+  "commands": [
+    {
+      "command": "go test -tags=integration ./internal/testsupport/integrationdb -run \"TestCanonicalTestRuntimeMembership|TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture|TestOpenMigratedAllocatesDedicatedPublicDatabase|TestOpenMigratedHeadAppliesRepositoryHead\" -count=1",
+      "exit_code": 0,
+      "summary": "Bounded authority-fixture lifecycle and cancellation restoration passed.",
+      "duration_ms": 10283
+    },
+    {
+      "command": "go test -tags=integration ./internal/importparser ./internal/db ./cmd/core -run \"Test.*V2033.*(ImportKind|RLS|Migration)|Test.*ParseRun.*(Postgres|Atomic|Retry|Tenant|ExactRun|Summary|Sample|Handoff|Runtime)\" -count=1",
+      "exit_code": 0,
+      "summary": "Plan 32 integration selector passed across parser, database, and core command packages.",
+      "duration_ms": 10000
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 compatibility requires exact reviewer models|V2-033 compatibility requires supplied detached attestation\" scripts/repo/production-readiness.test.mjs",
+      "exit_code": 0,
+      "summary": "Reviewer provenance and signed-attestation hostile cases passed 2/2.",
+      "duration_ms": 2034
+    },
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033 compatibility requires a packet bound|V2-033 compatibility packet bootstraps|V2-033 compatibility packet allows only\" scripts/repo/production-readiness.test.mjs",
+      "exit_code": 0,
+      "summary": "Packet deletion, staleness, ledger mutation, and bootstrap cases passed 3/3.",
+      "duration_ms": 1331
+    }
+  ],
+  "artifact_paths": [
+    "/home/jtkongogle25_gmail_com/v2-033-fixture-final3.out",
+    "/home/jtkongogle25_gmail_com/v2-033-integration-final3.out",
+    "/home/jtkongogle25_gmail_com/v2-033-plan32-pre-review-055b43a-results",
+    "/home/jtkongogle25_gmail_com/v2-033-plan32-review-267d27f-results"
+  ]
+}

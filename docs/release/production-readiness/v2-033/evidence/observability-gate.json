@@ -3,16 +3,16 @@
   "gate": "repo:observability",
   "gate_id": "repo-observability",
   "status_check_name": "repo-observability",
-  "command": "/usr/local/bin/node <repo>/scripts/repo/observability-gate.ts -- --spec V2-033 --report json",
+  "command": "/usr/local/bin/node /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/scripts/repo/observability-gate.ts -- --spec V2-033 --report json",
   "exit_code": 0,
   "result": "passed",
   "mode": "blocking",
   "status": "pass",
-  "generated_at": "2026-07-19T03:34:32.111Z",
-  "started_at": "2026-07-19T03:34:32.111Z",
-  "ended_at": "2026-07-19T03:34:32.111Z",
+  "generated_at": "2026-07-29T14:45:05.328Z",
+  "started_at": "2026-07-29T14:45:05.328Z",
+  "ended_at": "2026-07-29T14:45:05.328Z",
   "duration_ms": 0,
-  "commit_sha": "7327aa87569f3cb2dae31327464fc4173702e2f2",
+  "commit_sha": "629d1366a2e48278cfa510a13bb5881e49c08d3a",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-repo:observability",
@@ -27,7 +27,7 @@
   "privacy_classification": "internal_operational",
   "owner_resolution_pending": false,
   "summary": {
-    "passed": 33,
+    "passed": 35,
     "failed": 0,
     "warnings": 0
   },
@@ -442,6 +442,29 @@
       ]
     },
     {
+      "code": "OBS-V2-033-IMPORT-KIND",
+      "status": "pass",
+      "message": "V2-033 parser run, duration, and row dashboards retain the closed import-kind dimension.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "infra/observability/api-versioning-dashboard.grafana.json",
+        "infra/observability/auth-step-up-dashboard.grafana.json",
+        "infra/observability/import-parser-dashboard.grafana.json",
+        "infra/observability/mobile-release-dashboard.grafana.json",
+        "infra/observability/release-candidates-dashboard.grafana.json",
+        "infra/observability/repo-release-dashboard.grafana.json",
+        "infra/observability/storefront-api-audit-dashboard.grafana.json",
+        "infra/observability/storefront-api-generated-client-dashboard.grafana.json",
+        "infra/observability/storefront-api-health-dashboard.grafana.json",
+        "infra/observability/storefront-api-idempotency-dashboard.grafana.json",
+        "infra/observability/storefront-api-rate-limits-dashboard.grafana.json",
+        "infra/observability/storefront-api-tenant-isolation-dashboard.grafana.json",
+        "infra/observability/storefront-api-webhooks-dashboard.grafana.json",
+        "infra/observability/upload-service-dashboard.grafana.json"
+      ]
+    },
+    {
       "code": "OBS-V2-033-ALERT-COVERAGE",
       "status": "pass",
       "message": "V2-033 parser alerts cover sustained failures, unsafe files, RLS, checksum drift, retries, resource limits, and raw-data invariants.",
@@ -548,6 +571,18 @@
       "action": "No action required.",
       "paths": [
         "ops/runbooks/v2-033-parser-staging.md"
+      ]
+    },
+    {
+      "code": "OBS-V2-033-FIXTURE-LEDGER",
+      "status": "pass",
+      "message": "V2-033 fixture ledger binds exactly the four closed-kind CSV/XLSX review cases.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json",
+        "services/core/internal/importparser/testdata/csv/manifest.json",
+        "services/core/internal/importparser/testdata/xlsx/manifest.json"
       ]
     }
   ],
