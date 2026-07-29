@@ -1970,6 +1970,7 @@ export async function buildV2033EvidenceChecks(root, {
 
 export async function buildV2033CompatibilityEvidenceChecks(root, {
   packetPath,
+  allowMissingPacket = false,
   allowMissingPacketCommand = false,
   currentCheckout,
   externalEvidenceAuthority,
@@ -1993,6 +1994,15 @@ export async function buildV2033CompatibilityEvidenceChecks(root, {
   const verdict = await readJsonIfExists(root, V2_033_COMPATIBILITY_VERDICT_PATH);
   const stamp = verification?.reviewed_checkout;
   const expectedCheckout = currentCheckout ?? await currentV2033ReviewedCheckout(root);
+  const compatibilityPacketPath = packetPath ?? `${V2_033_DIR}/reviewer-packet.md`;
+  const packetContent = await readTextIfExists(root, compatibilityPacketPath);
+  const packetValid = allowMissingPacket || (
+    await pathExists(join(root, compatibilityPacketPath))
+    && v2032ValidCheckoutStamp(stamp)
+    && (!v2032ValidCheckoutStamp(expectedCheckout) || v2032CheckoutStampMatches(stamp, expectedCheckout))
+    && packetReferencesV2026Checkout(packetContent, stamp)
+    && v2033CompatibilityPacketHasCurrentVerificationLedger(packetContent, verificationEntries)
+  );
   const externalAuthority = v2033VerifyExternalEvidenceAuthority(
     root,
     externalEvidenceAuthority ?? v2033ExternalEvidenceAuthorityFromEnvironment(),
@@ -2016,6 +2026,13 @@ export async function buildV2033CompatibilityEvidenceChecks(root, {
     )
     : undefined;
   const checks = [
+    check(
+      packetValid,
+      "V2-033-COMPATIBILITY-PACKET",
+      "The compatibility reviewer packet exists and binds the current checkout and verification ledger.",
+      "The compatibility reviewer packet is missing, stale, or differs from the current checkout or verification ledger.",
+      [compatibilityPacketPath, V2_033_VERIFICATION_PATH],
+    ),
     check(
       verificationValidation.ok,
       "V2-033-COMPATIBILITY-VERIFICATION",
@@ -2113,6 +2130,24 @@ export function classifyV2033CompatibilityChecks(checks) {
     slice_blockers: sliceBlockers,
     production_only_blockers: failingCodes.filter((code) => V2_033_COMPATIBILITY_PRODUCTION_ONLY_CODES.has(code)),
   };
+}
+
+function v2033CompatibilityPacketHasCurrentVerificationLedger(packetContent, verificationEntries) {
+  if (typeof packetContent !== "string" || !Array.isArray(verificationEntries)) {
+    return false;
+  }
+  packetContent = v2024CanonicalEvidenceText(packetContent);
+  const sectionPrefix = `- Final bounded review: ${V2_033_COMPATIBILITY_FINAL_REVIEW_PATH}\n\n`;
+  const sectionStart = packetContent.indexOf(sectionPrefix);
+  if (sectionStart === -1) {
+    return false;
+  }
+  const actualStart = sectionStart + sectionPrefix.length;
+  const nextSection = packetContent.indexOf("\n\n## Classification Checks", actualStart);
+  if (nextSection === -1) {
+    return false;
+  }
+  return packetContent.slice(actualStart, nextSection).trimEnd() === formatEvidenceMarkdown(verificationEntries);
 }
 
 function v2033FindingResolutionClear(value) {

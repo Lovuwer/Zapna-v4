@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
@@ -2620,6 +2620,34 @@ test("V2-033 compatibility reads Plan 32 and does not fall back to stale Plan 21
   assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE");
 });
 
+test("V2-033 compatibility requires a packet bound to the current checkout and ledger", async () => {
+  for (const mutation of ["missing", "stale-checkout", "stale-ledger"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-compatibility-packet-${mutation}-`));
+    const fixture = await writeV2033CompatibilityFixture(root);
+    const packetPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+    if (mutation === "missing") {
+      await rm(join(root, packetPath));
+    } else if (mutation === "stale-checkout") {
+      const packet = await readFile(join(root, packetPath), "utf8");
+      await writeFixture(root, packetPath, packet.replace(
+        v2032CheckoutStampLine(fixture.checkout),
+        v2032CheckoutStampLine({ ...fixture.checkout, commit_sha: "b".repeat(40) }),
+      ));
+    } else {
+      const ledgerPath = "docs/release/production-readiness/v2-033/verification-commands.json";
+      const ledger = JSON.parse(await readFile(join(root, ledgerPath), "utf8"));
+      ledger.commands[0].summary = "fresh successful evidence with failed=0";
+      await writeJson(root, ledgerPath, ledger);
+    }
+    const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+      packetPath,
+      currentCheckout: fixture.checkout,
+    });
+    assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-PACKET")?.status, "fail", mutation);
+    assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE", mutation);
+  }
+});
+
 test("V2-033 compatibility packet allows only the independent-review self-cycle to remain pending", async () => {
   const pendingRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-pending-"));
   await writeV2033CompatibilityFixture(pendingRoot, { omitPlan32: true });
@@ -2663,6 +2691,14 @@ test("V2-033 compatibility packet bootstraps without only its own command while 
   const packetCommand = evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.at(-1);
   const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-packet-bootstrap-"));
   const fixture = await writeV2033CompatibilityFixture(root, { omitVerificationCommand: packetCommand });
+  const packetPath = "docs/release/production-readiness/v2-033/reviewer-packet.md";
+  await rm(join(root, packetPath));
+
+  let checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+    packetPath,
+    currentCheckout: fixture.checkout,
+  });
+  assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-PACKET")?.status, "fail");
 
   const result = await pack.buildReviewerPacket({
     root,
@@ -2671,10 +2707,11 @@ test("V2-033 compatibility packet bootstraps without only its own command while 
   });
   assert.equal(result.ok, true, result.errors.join("\n"));
 
-  const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+  checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
     packetPath: result.out,
     currentCheckout: fixture.checkout,
   });
+  assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-PACKET")?.status, "pass");
   assert.equal(checks.find((check) => check.code === "V2-033-COMPATIBILITY-VERIFICATION")?.status, "fail");
   assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE");
 });
@@ -2841,7 +2878,7 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
   if (options.writeStalePlan21) {
     await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md", "APPROVE_PRODUCTION_READY\n");
   }
-  await writeJson(root, "docs/release/production-readiness/v2-033/verification-commands.json", {
+  const verification = {
     schema_version: "verification-command-evidence.v1",
     spec_id: "V2-033",
     reviewed_checkout: checkout,
@@ -2859,7 +2896,27 @@ async function writeV2033CompatibilityFixture(root, options = {}) {
         tool: "zapna-cloud-worker",
         artifacts: [],
       })),
-  });
+  };
+  await writeJson(root, "docs/release/production-readiness/v2-033/verification-commands.json", verification);
+  await writeFixture(
+    root,
+    "docs/release/production-readiness/v2-033/reviewer-packet.md",
+    `# V2-033 Current-Spec Import-Kind Compatibility Reviewer Packet
+
+Evidence Checkout: ${v2032CheckoutStampLine(checkout)}
+
+## Evidence
+
+- Verification ledger: docs/release/production-readiness/v2-033/verification-commands.json
+- Fixture ledger: docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json
+- Paired reviews: Plans 23, 25, 27, 29, and 31
+- Final bounded review: docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md
+
+${evidence.formatEvidenceMarkdown(verification.commands)}
+
+## Classification Checks
+`,
+  );
   return { checkout };
 }
 
