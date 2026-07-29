@@ -38,7 +38,8 @@ func (service *ParseRunReadService) Sample(ctx context.Context, request ParseRun
 	_ = recordParserTelemetry(parserTelemetry{
 		EventName: "import_parser.sample_scrub", RequestID: request.RequestID,
 		ParseRunRef: "parse_run:" + parseRunID, ParserVersion: sample.ParserVersion,
-		State: RunStateStaged, Code: "sample_scrubbed", Result: "scrubbed",
+		ImportKind: sample.ImportKind,
+		State:      RunStateStaged, Code: "sample_scrubbed", Result: "scrubbed",
 		RowCountStaged: uint64(sample.RowCountStaged), // #nosec G115 -- parser row limits are non-negative and bounded
 		Duration:       time.Since(startedAt), DigestPrefix: parserDigestPrefix(sample.UploadSHA256),
 	})
@@ -61,7 +62,8 @@ func (service *ParseRunReadService) Handoff(ctx context.Context, request ParseRu
 	_ = recordParserTelemetry(parserTelemetry{
 		EventName: "import_parser.handoff", RequestID: request.RequestID,
 		ParseRunRef: "parse_run:" + parseRunID, ParserVersion: handoff.ParserVersion,
-		State: RunStateStaged, Code: "none", Result: "success",
+		ImportKind: handoff.ImportKind,
+		State:      RunStateStaged, Code: "none", Result: "success",
 		RowCountPhysical: uint64(handoff.RowCountTotal), RowCountStaged: uint64(handoff.RowCountStaged), RowCountError: uint64(handoff.RowCountError), // #nosec G115 -- parser row limits are non-negative and bounded
 		Duration: time.Since(startedAt), DigestPrefix: parserDigestPrefix(handoff.UploadSHA256),
 	})

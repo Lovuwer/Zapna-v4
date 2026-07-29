@@ -228,6 +228,7 @@ func TestV2033ObservabilityStructuredLogFieldsAreBounded(t *testing.T) {
 		"parse_run_ref":      "parse_run:22222222-2222-4222-8222-222222222222",
 		"upload_ref":         "upload:33333333-3333-4333-8333-333333333333",
 		"parser_version":     "v2-033-parser-v1",
+		"import_kind":        "stock_sheet",
 		"state":              "staged",
 		"code":               "none",
 		"result":             "success",
@@ -252,6 +253,7 @@ func TestV2033ObservabilityStructuredLogFieldsAreBounded(t *testing.T) {
 		{name: "signed URL", key: "signed_url", value: "https://example.invalid/private"},
 		{name: "unsafe parse run ref", key: "parse_run_ref", value: "parse_run:customer@example.com"},
 		{name: "unknown state", key: "state", value: "tenant-a"},
+		{name: "unknown import kind", key: "import_kind", value: "tenant-a"},
 		{name: "unknown code", key: "code", value: "customer@example.com"},
 		{name: "unknown result", key: "result", value: "upload-123"},
 		{name: "negative count", key: "row_count_error", value: "-1"},
@@ -516,9 +518,9 @@ func TestMetricsV2033ObservabilityDescriptorsAndBoundedRuntime(t *testing.T) {
 		typ    string
 		labels []string
 	}{
-		"import_parser_runs_total":                    {typ: "counter", labels: []string{"format", "state", "code", "result"}},
-		"import_parser_duration_seconds_bucket":       {typ: "histogram", labels: []string{"format", "result"}},
-		"import_parser_rows_total":                    {typ: "counter", labels: []string{"result"}},
+		"import_parser_runs_total":                    {typ: "counter", labels: []string{"import_kind", "format", "state", "code", "result"}},
+		"import_parser_duration_seconds_bucket":       {typ: "histogram", labels: []string{"import_kind", "format", "result"}},
+		"import_parser_rows_total":                    {typ: "counter", labels: []string{"import_kind", "result"}},
 		"import_parser_security_events_total":         {typ: "counter", labels: []string{"code", "result"}},
 		"import_parser_idempotency_total":             {typ: "counter", labels: []string{"code", "result"}},
 		"import_parser_emergency_cancellations_total": {typ: "counter", labels: []string{"code", "result"}},
@@ -545,21 +547,35 @@ func TestMetricsV2033ObservabilityDescriptorsAndBoundedRuntime(t *testing.T) {
 	ResetStorefrontRuntimeTelemetryForTest()
 	t.Cleanup(ResetStorefrontRuntimeTelemetryForTest)
 	if err := RecordStorefrontMetric("import_parser_runs_total", map[string]string{
-		"format": "xlsx",
-		"state":  "parsing",
-		"code":   "worker_retry",
-		"result": "retry",
+		"import_kind": "fresh_produce_sheet",
+		"format":      "xlsx",
+		"state":       "parsing",
+		"code":        "worker_retry",
+		"result":      "retry",
 	}); err != nil {
 		t.Fatalf("bounded V2-033 run signal returned error: %v", err)
 	}
 	if err := RecordStorefrontHistogram("import_parser_duration_seconds_bucket", map[string]string{
-		"format": "xlsx",
-		"result": "success",
+		"import_kind": "fresh_produce_sheet",
+		"format":      "xlsx",
+		"result":      "success",
 	}, 1.25); err != nil {
 		t.Fatalf("bounded V2-033 duration signal returned error: %v", err)
 	}
-	if err := RecordStorefrontMetric("import_parser_rows_total", map[string]string{"result": "accepted"}); err == nil {
+	if err := RecordStorefrontMetric("import_parser_rows_total", map[string]string{"import_kind": "fresh_produce_sheet", "result": "accepted"}); err == nil {
 		t.Fatalf("V2-033 row metric accepted a non-row result")
+	}
+	for name, labels := range map[string]map[string]string{
+		"missing import kind": {
+			"format": "xlsx", "state": "parsing", "code": "worker_retry", "result": "retry",
+		},
+		"unknown import kind": {
+			"import_kind": "tenant-a", "format": "xlsx", "state": "parsing", "code": "worker_retry", "result": "retry",
+		},
+	} {
+		if err := RecordStorefrontMetric("import_parser_runs_total", labels); err == nil {
+			t.Fatalf("%s was accepted", name)
+		}
 	}
 	if err := RecordStorefrontMetric("import_parser_security_events_total", map[string]string{
 		"code":      "rls_denied",
@@ -576,19 +592,19 @@ func TestMetricsV2033ObservabilityDescriptorsAndBoundedRuntime(t *testing.T) {
 	}
 	if err := RecordStorefrontMetricCount(
 		"import_parser_rows_total",
-		map[string]string{"result": "physical"},
+		map[string]string{"import_kind": "stock_sheet", "result": "physical"},
 		3,
 	); err != nil {
 		t.Fatalf("bounded V2-033 row count returned error: %v", err)
 	}
 	for _, sample := range StorefrontMetricSamples() {
-		if sample.Name == "import_parser_rows_total" && sample.Labels["result"] == "physical" && sample.Count != 3 {
+		if sample.Name == "import_parser_rows_total" && sample.Labels["import_kind"] == "stock_sheet" && sample.Labels["result"] == "physical" && sample.Count != 3 {
 			t.Fatalf("V2-033 row count = %d, want 3", sample.Count)
 		}
 	}
 	if err := RecordStorefrontMetricCount(
 		"import_parser_rows_total",
-		map[string]string{"result": "physical"},
+		map[string]string{"import_kind": "stock_sheet", "result": "physical"},
 		0,
 	); err == nil {
 		t.Fatal("V2-033 row counter accepted zero increment")

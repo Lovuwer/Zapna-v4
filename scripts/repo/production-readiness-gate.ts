@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { exactObjectKeys, verifyDetachedEd25519Manifest } from "../../tools/gate-runner/src/trusted-evidence.mjs";
-import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
+import { validateV2033ImportKindFixtureLedger } from "./observability-gate.ts";
+import { REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_033_COMPATIBILITY_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -308,11 +309,15 @@ export const REQUIRED_V2_033_VERIFICATION_COMMANDS = [
   "corepack pnpm production-readiness:pack -- --spec V2-033 --out docs/release/production-readiness/v2-033/reviewer-packet.md",
   "corepack pnpm repo:production-ready -- --spec V2-033 --packet docs/release/production-readiness/v2-033/reviewer-packet.md --report json",
 ];
+export { REQUIRED_V2_033_COMPATIBILITY_COMMANDS };
 const V2_033_DIR = "docs/release/production-readiness/v2-033";
 const V2_033_EVIDENCE_DIR = `${V2_033_DIR}/evidence`;
 const V2_033_REVIEWERS = ["v2-033-independent-production-readiness-review"];
 const V2_033_VERIFICATION_PATH = `${V2_033_DIR}/verification-commands.json`;
 const V2_033_FINAL_REVIEW_PATH = `${V2_033_DIR}/reviews/21-production-readiness/review.md`;
+const V2_033_COMPATIBILITY_FINAL_REVIEW_PATH = `${V2_033_DIR}/reviews/32-import-kind-final/review.md`;
+const V2_033_COMPATIBILITY_VERDICT_PATH = `${V2_033_DIR}/reviews/32-import-kind-final/verdict.json`;
+const V2_033_FIXTURE_LEDGER_PATH = `${V2_033_DIR}/import-kind-fixture-ledger.json`;
 const V2_033_ROLLBACK_DRILL_PATH = `${V2_033_DIR}/rollback-drill.md`;
 const V2_033_ROLLBACK_SMOKE_PATH = `${V2_033_EVIDENCE_DIR}/smoke.req_v2_033_rollback_001.parser-rollback.json`;
 const V2_033_GATE_EVIDENCE = {
@@ -332,6 +337,8 @@ export const V2_033_GATE_PROFILES = {
       "OBS-V2-033-BOUNDED-LABEL-VALUES": 1,
       "OBS-V2-033-DASHBOARD-METRIC": 8,
       "OBS-V2-033-DESCRIPTOR": 8,
+      "OBS-V2-033-FIXTURE-LEDGER": 1,
+      "OBS-V2-033-IMPORT-KIND": 1,
       "OBS-V2-033-PRIVACY": 1,
       "OBS-V2-033-RAW-INVARIANT-CALLSITE": 1,
       "OBS-V2-033-ROW-RESULTS": 1,
@@ -363,7 +370,7 @@ export const V2_033_GATE_PROFILES = {
   },
 };
 const V2_033_INTEGRATION_EVIDENCE_PATH = `${V2_033_DIR}/reviews/v2-029-integration/finding-resolution.json`;
-const V2_033_REQUIRED_SLICE_REVIEWS = [
+const V2_033_HISTORICAL_REQUIRED_SLICE_REVIEWS = [
   `${V2_033_DIR}/reviews/01d-raw-privileges/review.md`,
   `${V2_033_DIR}/reviews/01h-sql-contract/review.md`,
   `${V2_033_DIR}/reviews/02-schema-umbrella/review.md`,
@@ -378,18 +385,64 @@ const V2_033_REQUIRED_SLICE_REVIEWS = [
   `${V2_033_DIR}/reviews/17-contracts/review.md`,
   `${V2_033_DIR}/reviews/19-operations/review.md`,
 ];
-const V2_033_REVIEW_GROUPS = {
+const V2_033_REQUIRED_SLICE_REVIEWS = [
+  ...V2_033_HISTORICAL_REQUIRED_SLICE_REVIEWS,
+  `${V2_033_DIR}/reviews/23-import-kind-template/review.md`,
+  `${V2_033_DIR}/reviews/25-import-kind-persistence/review.md`,
+  `${V2_033_DIR}/reviews/26-import-kind-runtime/review.md`,
+  `${V2_033_DIR}/reviews/28-import-kind-contracts/review.md`,
+  `${V2_033_DIR}/reviews/30-import-kind-evidence/review.md`,
+];
+const V2_033_HISTORICAL_REVIEW_GROUPS = {
   "RLS-ATOMICITY": [
     `${V2_033_DIR}/reviews/02-schema-umbrella/review.md`,
     `${V2_033_DIR}/reviews/11-worker/review.md`,
   ],
-  "XLSX-SAFETY": [`${V2_033_DIR}/reviews/07-xlsx/review.md`],
-  "API-CONTRACTS": [`${V2_033_DIR}/reviews/17-contracts/review.md`],
+  "XLSX-SAFETY": [
+    `${V2_033_DIR}/reviews/07-xlsx/review.md`,
+  ],
+  "API-CONTRACTS": [
+    `${V2_033_DIR}/reviews/17-contracts/review.md`,
+  ],
   PRIVACY: [
     `${V2_033_DIR}/reviews/15-handoffs/review.md`,
     `${V2_033_DIR}/reviews/19-operations/review.md`,
   ],
 };
+const V2_033_REVIEW_GROUPS = {
+  "RLS-ATOMICITY": [
+    ...V2_033_HISTORICAL_REVIEW_GROUPS["RLS-ATOMICITY"],
+    `${V2_033_DIR}/reviews/25-import-kind-persistence/review.md`,
+    `${V2_033_DIR}/reviews/26-import-kind-runtime/review.md`,
+  ],
+  "XLSX-SAFETY": [
+    ...V2_033_HISTORICAL_REVIEW_GROUPS["XLSX-SAFETY"],
+    `${V2_033_DIR}/reviews/23-import-kind-template/review.md`,
+  ],
+  "API-CONTRACTS": [
+    ...V2_033_HISTORICAL_REVIEW_GROUPS["API-CONTRACTS"],
+    `${V2_033_DIR}/reviews/28-import-kind-contracts/review.md`,
+  ],
+  PRIVACY: [
+    ...V2_033_HISTORICAL_REVIEW_GROUPS.PRIVACY,
+    `${V2_033_DIR}/reviews/30-import-kind-evidence/review.md`,
+  ],
+};
+const V2_033_COMPATIBILITY_REVIEW_PATHS = [
+  `${V2_033_DIR}/reviews/23-import-kind-template/review.md`,
+  `${V2_033_DIR}/reviews/25-import-kind-persistence/review.md`,
+  `${V2_033_DIR}/reviews/26-import-kind-runtime/review.md`,
+  `${V2_033_DIR}/reviews/28-import-kind-contracts/review.md`,
+  `${V2_033_DIR}/reviews/30-import-kind-evidence/review.md`,
+];
+const V2_033_COMPATIBILITY_PRODUCTION_ONLY_CODES = new Set([
+  "V2-033-PILOT-CSV",
+  "V2-033-PILOT-XLSX",
+  "V2-033-V2-029-PRODUCTION-READINESS",
+  "V2-033-V2-004-ROLE-PROVISIONING",
+  "V2-033-ROLLBACK",
+  "V2-033-FINAL-ATTESTATION",
+]);
 const V2_033_CHECKOUT_STAMP_CARRIER_PATHS = [
   V2_033_EVIDENCE_DIR,
   V2_033_VERIFICATION_PATH,
@@ -1857,10 +1910,10 @@ export async function buildV2033EvidenceChecks(root, {
       finalReviewAuthority ?? v2033FinalReviewAuthorityFromEnvironment(),
     );
   const reviewGroups: Record<string, string[]> = {};
-  for (const [group, paths] of Object.entries(V2_033_REVIEW_GROUPS)) {
+  for (const [group, paths] of Object.entries(V2_033_HISTORICAL_REVIEW_GROUPS)) {
     reviewGroups[group] = await Promise.all(paths.map((path) => readTextIfExists(root, path)));
   }
-  const sliceReviews = await Promise.all(V2_033_REQUIRED_SLICE_REVIEWS.map((path) => readTextIfExists(root, path)));
+  const sliceReviews = await Promise.all(V2_033_HISTORICAL_REQUIRED_SLICE_REVIEWS.map((path) => readTextIfExists(root, path)));
   const materialArtifacts = [
     { path: V2_033_VERIFICATION_PATH, value: verification },
     { path: `${protectedEvidencePath}:pilot_csv`, value: pilotCSV },
@@ -1896,12 +1949,12 @@ export async function buildV2033EvidenceChecks(root, {
     check(Boolean(externalAuthority) && v2033PilotEvidenceTrusted(pilotXLSX, "xlsx", stamp), "V2-033-PILOT-XLSX", "Protected signed representative pilot XLSX evidence passed.", "Representative pilot XLSX evidence requires the protected signed external manifest, exact fixture/oracle digests, and current checkout.", [protectedEvidencePath]),
     check(Boolean(externalAuthority) && v2033UpstreamReadinessTrusted(upstream, stamp), "V2-033-V2-029-PRODUCTION-READINESS", "Protected signed V2-029 production-readiness proof is present.", "The stage-use override does not replace protected signed independent V2-029 production-readiness proof.", [protectedEvidencePath]),
     check(Boolean(externalAuthority) && v2033RoleProvisioningTrusted(roles, stamp), "V2-033-V2-004-ROLE-PROVISIONING", "Protected signed V2-004 staging role provisioning is present.", "Protected signed staging evidence must prove the exact three required V2-004 database roles.", [protectedEvidencePath]),
-    check(v2033SliceReviewGroupApproved(sliceReviews), "V2-033-PAIRED-REVIEWS", "Every required implementation/review pair approved slice scope.", "One or more required paired slice reviews are missing or do not end in APPROVE_SLICE_SCOPE.", V2_033_REQUIRED_SLICE_REVIEWS),
+    check(v2033SliceReviewGroupApproved(sliceReviews), "V2-033-PAIRED-REVIEWS", "Every required implementation/review pair approved slice scope.", "One or more required paired slice reviews are missing or do not end in APPROVE_SLICE_SCOPE.", V2_033_HISTORICAL_REQUIRED_SLICE_REVIEWS),
     check(v2033IntegrationEvidenceTrusted(integrationEvidence), "V2-033-INTEGRATION-EVIDENCE", "V2-029 integration findings are resolved.", "V2-029 integration evidence is missing or retains material findings.", [V2_033_INTEGRATION_EVIDENCE_PATH]),
-    check(v2033SliceReviewGroupApproved(reviewGroups["RLS-ATOMICITY"]), "V2-033-RLS-ATOMICITY", "RLS and worker atomicity slice reviews approved.", "RLS and worker atomicity slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["RLS-ATOMICITY"]),
-    check(v2033SliceReviewGroupApproved(reviewGroups["XLSX-SAFETY"]), "V2-033-XLSX-SAFETY", "XLSX safety slice review approved.", "XLSX safety slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["XLSX-SAFETY"]),
-    check(v2033SliceReviewGroupApproved(reviewGroups["API-CONTRACTS"]), "V2-033-API-CONTRACTS", "API contract slice review approved.", "API contract slice approval evidence is missing or blocked.", V2_033_REVIEW_GROUPS["API-CONTRACTS"]),
-    check(v2033SliceReviewGroupApproved(reviewGroups.PRIVACY) && observabilityGateProblems.length === 0 && securityGateProblems.length === 0 && privacyProblems.length === 0, "V2-033-PRIVACY", "Privacy, observability, and security evidence passed.", privacyProblems.length > 0 ? `Privacy evidence is unsafe: ${privacyProblems.slice(0, 3).join("; ")}` : `Privacy slice review or gate evidence failed: ${[...observabilityGateProblems, ...securityGateProblems].slice(0, 3).join("; ") || "paired privacy review missing"}.`, [...V2_033_REVIEW_GROUPS.PRIVACY, V2_033_GATE_EVIDENCE.observability, V2_033_GATE_EVIDENCE.security]),
+    check(v2033SliceReviewGroupApproved(reviewGroups["RLS-ATOMICITY"]), "V2-033-RLS-ATOMICITY", "RLS and worker atomicity slice reviews approved.", "RLS and worker atomicity slice approval evidence is missing or blocked.", V2_033_HISTORICAL_REVIEW_GROUPS["RLS-ATOMICITY"]),
+    check(v2033SliceReviewGroupApproved(reviewGroups["XLSX-SAFETY"]), "V2-033-XLSX-SAFETY", "XLSX safety slice review approved.", "XLSX safety slice approval evidence is missing or blocked.", V2_033_HISTORICAL_REVIEW_GROUPS["XLSX-SAFETY"]),
+    check(v2033SliceReviewGroupApproved(reviewGroups["API-CONTRACTS"]), "V2-033-API-CONTRACTS", "API contract slice review approved.", "API contract slice approval evidence is missing or blocked.", V2_033_HISTORICAL_REVIEW_GROUPS["API-CONTRACTS"]),
+    check(v2033SliceReviewGroupApproved(reviewGroups.PRIVACY) && observabilityGateProblems.length === 0 && securityGateProblems.length === 0 && privacyProblems.length === 0, "V2-033-PRIVACY", "Privacy, observability, and security evidence passed.", privacyProblems.length > 0 ? `Privacy evidence is unsafe: ${privacyProblems.slice(0, 3).join("; ")}` : `Privacy slice review or gate evidence failed: ${[...observabilityGateProblems, ...securityGateProblems].slice(0, 3).join("; ") || "paired privacy review missing"}.`, [...V2_033_HISTORICAL_REVIEW_GROUPS.PRIVACY, V2_033_GATE_EVIDENCE.observability, V2_033_GATE_EVIDENCE.security]),
     check(repositoryEvidenceDigestProblems.length === 0, "V2-033-REPOSITORY-EVIDENCE-DIGESTS", "Repository gate evidence matches exact verification-ledger SHA-256 bindings.", `Repository gate evidence digest binding failed: ${repositoryEvidenceDigestProblems.join("; ")}`, [V2_033_VERIFICATION_PATH, ...Object.values(V2_033_GATE_EVIDENCE)]),
     check(Boolean(externalAuthority) && v2033RollbackTrusted(rollbackSmoke, rollbackEvidence, rollbackDrill, stamp, externalAuthority), "V2-033-ROLLBACK", "Protected signed staging rollback and controlled recovery evidence passed.", "Rollback requires the protected signed external evidence proving stop, cancellation, no partial handoff, evidence preservation, commerce continuity, and recovery.", [protectedEvidencePath, V2_033_ROLLBACK_SMOKE_PATH, V2_033_ROLLBACK_DRILL_PATH]),
     check(forbiddenGateProblems.length === 0, "V2-033-FORBIDDEN-SCOPE", "V2-033 forbidden-scope gate evidence passed.", `V2-033 forbidden-scope evidence failed: ${forbiddenGateProblems.slice(0, 3).join("; ")}.`, [V2_033_GATE_EVIDENCE.forbidden]),
@@ -1913,6 +1966,287 @@ export async function buildV2033EvidenceChecks(root, {
     checks.push(check(v2033FinalReviewApproved(finalReview, packetContent, stamp, externalAuthority, reviewAuthority), "V2-033-FINAL-REVIEW", "Protected independently signed V2-033 production-readiness review approved.", "Final review requires a separate protected signature bound to the exact review, packet, checkout, reviewer, and implementation owner.", [V2_033_FINAL_REVIEW_PATH, packetPath, protectedReviewPath].filter(Boolean)));
   }
   return checks;
+}
+
+export async function buildV2033CompatibilityEvidenceChecks(root, {
+  packetPath,
+  currentCheckout,
+  externalEvidenceAuthority,
+  finalReviewAuthority,
+} = {}) {
+  const verification = await readJsonIfExists(root, V2_033_VERIFICATION_PATH);
+  const verificationEntries = Array.isArray(verification) ? verification : verification?.commands;
+  const verificationValidation = Array.isArray(verificationEntries)
+    ? validateVerificationEvidence(
+      entriesForRequiredCommands(verificationEntries, REQUIRED_V2_033_COMPATIBILITY_COMMANDS),
+      REQUIRED_V2_033_COMPATIBILITY_COMMANDS,
+    )
+    : { ok: false, missing_commands: REQUIRED_V2_033_COMPATIBILITY_COMMANDS, invalid_entries: [] };
+  const reviews = await Promise.all(V2_033_COMPATIBILITY_REVIEW_PATHS.map((path) => readTextIfExists(root, path)));
+  const findingResolutions = await Promise.all(V2_033_COMPATIBILITY_REVIEW_PATHS.map((path) =>
+    readJsonIfExists(root, path.replace(/review\.md$/, "finding-resolution.json"))));
+  const finalReview = await readTextIfExists(root, V2_033_COMPATIBILITY_FINAL_REVIEW_PATH);
+  const verdict = await readJsonIfExists(root, V2_033_COMPATIBILITY_VERDICT_PATH);
+  const stamp = verification?.reviewed_checkout;
+  const expectedCheckout = currentCheckout ?? await currentV2033ReviewedCheckout(root);
+  const externalAuthority = v2033VerifyExternalEvidenceAuthority(
+    root,
+    externalEvidenceAuthority ?? v2033ExternalEvidenceAuthorityFromEnvironment(),
+  );
+  const pilotCSV = externalAuthority?.artifacts.get("pilot_csv")?.value;
+  const pilotXLSX = externalAuthority?.artifacts.get("pilot_xlsx")?.value;
+  const upstream = externalAuthority?.artifacts.get("v2_029_readiness")?.value;
+  const roles = externalAuthority?.artifacts.get("v2_004_role_provisioning")?.value;
+  const rollback = externalAuthority?.artifacts.get("rollback")?.value;
+  const compatibilityReviewAuthority = packetPath
+    ? v2033VerifyCompatibilityReviewAuthority(
+      root,
+      packetPath,
+      finalReviewAuthority ?? v2033FinalReviewAuthorityFromEnvironment(),
+    )
+    : undefined;
+  const checks = [
+    check(
+      verificationValidation.ok,
+      "V2-033-COMPATIBILITY-VERIFICATION",
+      "The compatibility ledger covers every exact Plan 32 repository command.",
+      `Compatibility verification is missing ${verificationValidation.missing_commands.length} commands or has ${verificationValidation.invalid_entries.length} invalid entries.`,
+      [V2_033_VERIFICATION_PATH],
+    ),
+    check(
+      v2032ValidCheckoutStamp(stamp)
+        && (!v2032ValidCheckoutStamp(expectedCheckout) || v2032CheckoutStampMatches(stamp, expectedCheckout)),
+      "V2-033-COMPATIBILITY-CHECKOUT",
+      "Compatibility evidence is bound to the exact reviewed checkout.",
+      "Compatibility evidence is missing or stale for the reviewed checkout.",
+      [V2_033_VERIFICATION_PATH],
+    ),
+    check(
+      v2033SliceReviewGroupApproved(reviews)
+        && findingResolutions.every(v2033FindingResolutionClear),
+      "V2-033-COMPATIBILITY-REVIEWS",
+      "Plans 23, 25, 27, 29, and 31 are present and free of unresolved P0-P2 findings.",
+      "Every exact compatibility review and finding-resolution artifact must approve slice scope with no unresolved P0-P2.",
+      V2_033_COMPATIBILITY_REVIEW_PATHS,
+    ),
+    check(
+      await v2033CompatibilityRegistryExact(root),
+      "V2-033-COMPATIBILITY-REVIEW-GROUPS",
+      "The exact compatibility reviews are registered in their required evidence groups.",
+      "Compatibility review registry/group membership drifted from Plans 23, 25, 27, 29, and 31.",
+      ["scripts/repo/production-readiness-gate.ts"],
+    ),
+    check(
+      v2033CompatibilityFinalReviewValid(finalReview, verdict, stamp),
+      "V2-033-COMPATIBILITY-FINAL-REVIEW",
+      "Plan 32 independently approved the bounded compatibility slice.",
+      "Plan 32 review/verdict is absent, stale, self-approved, conditional, or retains unresolved P0-P2.",
+      [V2_033_COMPATIBILITY_FINAL_REVIEW_PATH, V2_033_COMPATIBILITY_VERDICT_PATH],
+    ),
+    check(
+      await v2033CompatibilityImportKindContractsMatch(root),
+      "V2-033-COMPATIBILITY-IMPORT-KIND-CONTRACT",
+      "Runtime, service/storefront OpenAPI, and generated client expose one matching closed import-kind enum.",
+      "Runtime, OpenAPI, or generated-client import-kind enum is missing, open, or mismatched.",
+      [
+        "services/core/internal/importparser/types.go",
+        "packages/api-contracts/openapi/core-service.v1.openapi.json",
+        "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+        "packages/api-client-ts/src/generated/core.ts",
+      ],
+    ),
+    check(
+      await v2033CompatibilityFixtureLedgerValid(root),
+      "V2-033-COMPATIBILITY-FIXTURE-LEDGER",
+      "The compatibility fixture ledger contains exactly stock/fresh-produce by CSV/XLSX with bounded hashes and counts.",
+      "The compatibility fixture ledger is missing, unsafe, relabeled, incomplete, or malformed.",
+      [V2_033_FIXTURE_LEDGER_PATH],
+    ),
+    check(Boolean(externalAuthority) && v2033PilotEvidenceTrusted(pilotCSV, "csv", stamp), "V2-033-PILOT-CSV", "Protected stock/fresh CSV pilot evidence passed.", "Protected stock/fresh CSV pilot evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
+    check(Boolean(externalAuthority) && v2033PilotEvidenceTrusted(pilotXLSX, "xlsx", stamp), "V2-033-PILOT-XLSX", "Protected stock/fresh XLSX pilot evidence passed.", "Protected stock/fresh XLSX pilot evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
+    check(Boolean(externalAuthority) && v2033UpstreamReadinessTrusted(upstream, stamp), "V2-033-V2-029-PRODUCTION-READINESS", "Protected V2-029 production-readiness evidence passed.", "Protected V2-029 production-readiness evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
+    check(Boolean(externalAuthority) && v2033RoleProvisioningTrusted(roles, stamp), "V2-033-V2-004-ROLE-PROVISIONING", "Protected V2-004 role evidence passed.", "Protected V2-004 role evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
+    check(Boolean(externalAuthority) && v2033RollbackEvidenceTrusted(rollback, stamp), "V2-033-ROLLBACK", "Protected two-kind staging rollback evidence passed.", "Protected two-kind staging rollback evidence remains unavailable.", ["protected:v2-033-external-evidence-manifest"]),
+    check(
+      Boolean(compatibilityReviewAuthority),
+      "V2-033-FINAL-ATTESTATION",
+      "Detached Plan 32 independent-review attestation is bound to the packet and checkout.",
+      "Detached Plan 32 final-review attestation remains unavailable.",
+      ["protected:v2-033-final-review-attestation"],
+    ),
+  ];
+  const verdictBlockers = Array.isArray(verdict?.production_only_blockers)
+    ? verdict.production_only_blockers
+    : [];
+  for (const blocker of verdictBlockers.filter((code) => !V2_033_COMPATIBILITY_PRODUCTION_ONLY_CODES.has(code))) {
+    checks.push(check(false, blocker, "", `Plan 32 contains non-allowlisted blocker ${blocker}.`, [V2_033_COMPATIBILITY_VERDICT_PATH]));
+  }
+  return checks;
+}
+
+export function classifyV2033CompatibilityChecks(checks) {
+  const failingCodes = checks.filter((item) => item.status !== "pass").map((item) => item.code);
+  const sliceBlockers = failingCodes.filter((code) => !V2_033_COMPATIBILITY_PRODUCTION_ONLY_CODES.has(code));
+  return {
+    slice_scope_verdict: sliceBlockers.length === 0 ? "APPROVE_SLICE_SCOPE" : "BLOCK_SLICE_SCOPE",
+    production_readiness_verdict: failingCodes.length === 0 ? "APPROVE_PRODUCTION_READY" : "BLOCK_NOT_PRODUCTION_READY",
+    slice_blockers: sliceBlockers,
+    production_only_blockers: failingCodes.filter((code) => V2_033_COMPATIBILITY_PRODUCTION_ONLY_CODES.has(code)),
+  };
+}
+
+function v2033FindingResolutionClear(value) {
+  const unresolved = value?.unresolved_findings;
+  return value?.slice_scope_verdict === "APPROVE_SLICE_SCOPE"
+    && Number(unresolved?.P0 ?? 0) === 0
+    && Number(unresolved?.P1 ?? 0) === 0
+    && Number(unresolved?.P2 ?? 0) === 0;
+}
+
+async function v2033CompatibilityRegistryExact(root) {
+  const source = await readTextIfExists(root, "scripts/repo/production-readiness-gate.ts");
+  const requiredReviews = [
+    "reviews/23-import-kind-template/review.md",
+    "reviews/25-import-kind-persistence/review.md",
+    "reviews/26-import-kind-runtime/review.md",
+    "reviews/28-import-kind-contracts/review.md",
+    "reviews/30-import-kind-evidence/review.md",
+  ];
+  const registry = source.match(/const V2_033_REVIEW_GROUPS = \{([\s\S]*?)\n\};\nconst V2_033_COMPATIBILITY_REVIEW_PATHS/)?.[1] ?? "";
+  const expectedGroups = {
+    "RLS-ATOMICITY": [
+      "reviews/25-import-kind-persistence/review.md",
+      "reviews/26-import-kind-runtime/review.md",
+    ],
+    "XLSX-SAFETY": ["reviews/23-import-kind-template/review.md"],
+    "API-CONTRACTS": ["reviews/28-import-kind-contracts/review.md"],
+    PRIVACY: ["reviews/30-import-kind-evidence/review.md"],
+  };
+  const boundaries = [
+    ['"RLS-ATOMICITY"', '"XLSX-SAFETY"'],
+    ['"XLSX-SAFETY"', '"API-CONTRACTS"'],
+    ['"API-CONTRACTS"', "PRIVACY"],
+    ["PRIVACY", undefined],
+  ];
+  const groupBodies = new Map(boundaries.map(([start, end]) => {
+    const startIndex = registry.indexOf(`${start}:`);
+    const endIndex = end ? registry.indexOf(`${end}:`, startIndex + start.length) : registry.length;
+    return [start.replaceAll('"', ""), startIndex >= 0 && endIndex > startIndex
+      ? registry.slice(startIndex, endIndex)
+      : ""];
+  }));
+  return requiredReviews.every((path) => source.includes(path))
+    && Object.entries(expectedGroups).every(([group, expected]) => {
+      const body = groupBodies.get(group) ?? "";
+      const found = requiredReviews.filter((path) => body.includes(path));
+      return JSON.stringify(found.sort()) === JSON.stringify([...expected].sort());
+    });
+}
+
+function v2033CompatibilityFinalReviewValid(content, verdict, stamp) {
+  const forensic = verdict?.forensic_reviewer;
+  const authority = verdict?.authority_reviewer;
+  const owner = verdict?.implementation_owner;
+  return /\bAPPROVE_SLICE_SCOPE\b/.test(content)
+    && verdict?.schema_version === "v2-033.current-spec-compatibility-verdict.v1"
+    && verdict?.spec_id === "V2-033"
+    && verdict?.plan_id === "V2-033-32"
+    && verdict?.slice_scope_verdict === "APPROVE_SLICE_SCOPE"
+    && ["APPROVE_PRODUCTION_READY", "BLOCK_NOT_PRODUCTION_READY"].includes(verdict?.production_readiness_verdict)
+    && /^([a-f0-9]{40})$/i.test(verdict?.reviewed_head ?? "")
+    && verdict.reviewed_head === stamp?.commit_sha
+    && forensic?.model === "codex-auto-review"
+    && typeof forensic?.actor === "string"
+    && typeof authority?.actor === "string"
+    && typeof owner === "string"
+    && forensic.actor !== owner
+    && authority.actor !== owner
+    && forensic.actor !== authority.actor
+    && Number(verdict?.unresolved_findings?.P0 ?? 0) === 0
+    && Number(verdict?.unresolved_findings?.P1 ?? 0) === 0
+    && Number(verdict?.unresolved_findings?.P2 ?? 0) === 0
+    && Array.isArray(verdict?.production_only_blockers);
+}
+
+async function v2033CompatibilityImportKindContractsMatch(root) {
+  const runtime = await readTextIfExists(root, "services/core/internal/importparser/types.go");
+  const client = await readTextIfExists(root, "packages/api-client-ts/src/generated/core.ts");
+  const service = await readJsonIfExists(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
+  const storefront = await readJsonIfExists(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json");
+  const expected = JSON.stringify(["stock_sheet", "fresh_produce_sheet"]);
+  const collectImportKindSchemas = (value, found = []) => {
+    if (!value || typeof value !== "object") return found;
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "import_kind" && child && typeof child === "object" && !Array.isArray(child)) {
+        found.push(child);
+      }
+      collectImportKindSchemas(child, found);
+    }
+    return found;
+  };
+  const serviceSchemas = collectImportKindSchemas(service);
+  const storefrontSchemas = collectImportKindSchemas(storefront);
+  return /ImportKindStockSheet\s+ImportKind\s*=\s*"stock_sheet"/.test(runtime)
+    && /ImportKindFreshProduceSheet\s+ImportKind\s*=\s*"fresh_produce_sheet"/.test(runtime)
+    && serviceSchemas.length === 5
+    && storefrontSchemas.length === 3
+    && [...serviceSchemas, ...storefrontSchemas].every((schema) =>
+      schema.type === "string"
+      && schema["x-zapna-enum-mode"] === "closed"
+      && JSON.stringify(schema.enum) === expected)
+    && (client.match(/import_kind:\s*"stock_sheet"\s*\|\s*"fresh_produce_sheet"/g) ?? []).length === 3;
+}
+
+async function v2033CompatibilityFixtureLedgerValid(root) {
+  const ledger = await readJsonIfExists(root, V2_033_FIXTURE_LEDGER_PATH);
+  if (ledger?.schema_version !== "v2-033.import-kind-fixture-ledger.v1"
+    || ledger?.spec_id !== "V2-033"
+    || ledger?.evidence_classification !== "repository_synthetic_compatibility"
+    || ledger?.pilot_evidence !== false
+    || !Array.isArray(ledger?.cases)
+    || ledger.cases.length !== 4
+    || /(?:raw_(?:value|values|header|headers)|object_key|signed_url|file_path|formula|secret|bearer|customer|phone|email)/i.test(JSON.stringify(ledger))) {
+    return false;
+  }
+  const keys = ledger.cases.map((entry) => `${entry.import_kind}:${entry.source_format}`).sort();
+  const expected = ["fresh_produce_sheet:csv", "fresh_produce_sheet:xlsx", "stock_sheet:csv", "stock_sheet:xlsx"];
+  return JSON.stringify(keys) === JSON.stringify(expected)
+    && ledger.cases.every((entry) =>
+      /^sha256:[a-f0-9]{64}$/.test(entry.fixture_sha256 ?? "")
+      && Number.isSafeInteger(entry.row_count_physical)
+      && Number.isSafeInteger(entry.row_count_staged)
+      && Number.isSafeInteger(entry.row_count_error)
+      && Array.isArray(entry.expected_safe_codes)
+      && Array.isArray(entry.row_oracles))
+    && (await validateV2033ImportKindFixtureLedger(root)).length === 0;
+}
+
+function v2033VerifyCompatibilityReviewAuthority(root, packetPath, config) {
+  if (!packetPath || !config?.manifestPath || !config?.signaturePath || !config?.publicKeyBase64) return undefined;
+  try {
+    return verifyDetachedEd25519Manifest({
+      repoRoot: root,
+      manifestPath: config.manifestPath,
+      signaturePath: config.signaturePath,
+      publicKeyBase64: config.publicKeyBase64,
+      schemaVersion: "zapna.trusted-review-attestation.v1",
+      specId: "V2-033",
+      purpose: "current_spec_compatibility_review",
+      artifactKinds: ["review", "verdict", "packet", "verification_ledger", "fixture_ledger"],
+      additionalManifestKeys: ["reviewer_subject", "implementation_owner_subject", "verdict"],
+      artifactsMustBeExternal: false,
+      parseArtifactsAsJSON: false,
+      expectedArtifactPaths: {
+        review: join(root, V2_033_COMPATIBILITY_FINAL_REVIEW_PATH),
+        verdict: join(root, V2_033_COMPATIBILITY_VERDICT_PATH),
+        packet: join(root, packetPath),
+        verification_ledger: join(root, V2_033_VERIFICATION_PATH),
+        fixture_ledger: join(root, V2_033_FIXTURE_LEDGER_PATH),
+      },
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 function v2033RequiredCommands(allowMissingPacket) {
@@ -1936,15 +2270,22 @@ function v2033CheckoutEvidenceTrusted({ stamp, expectedCheckout, packetContent, 
 function v2033PilotEvidenceTrusted(value, format, stamp) {
   return exactObjectKeys(value, [
     "schema_version", "spec_id", "format", "status", "evidence_source",
-    "fixture_sha256", "oracle_sha256", "reviewed_checkout",
+    "import_kinds", "artifact_path", "artifact_sha256",
+    "protected_execution_subject", "environment", "fixture_sha256",
+    "oracle_sha256", "reviewed_checkout",
   ])
     && value.schema_version === "v2-033.pilot-fixture.v1"
     && value.spec_id === "V2-033"
     && value.format === format
     && value.status === "pass"
     && value.evidence_source === "trusted_pilot_fixture"
-    && /^sha256:[a-f0-9]{64}$/i.test(value.fixture_sha256 ?? "")
-    && /^sha256:[a-f0-9]{64}$/i.test(value.oracle_sha256 ?? "")
+    && JSON.stringify(value.import_kinds) === JSON.stringify(["stock_sheet", "fresh_produce_sheet"])
+    && /^protected:v2-033\/pilot\/[a-z0-9./_-]+$/.test(value.artifact_path ?? "")
+    && v2033NonPlaceholderSHA256(value.artifact_sha256)
+    && /^serviceAccount:[a-z0-9-]+$/.test(value.protected_execution_subject ?? "")
+    && value.environment === "staging"
+    && v2033NonPlaceholderSHA256(value.fixture_sha256)
+    && v2033NonPlaceholderSHA256(value.oracle_sha256)
     && v2032CheckoutStampMatches(value.reviewed_checkout, stamp);
 }
 
@@ -2049,7 +2390,8 @@ function v2033RollbackTrusted(smoke, evidence, drill, stamp, authority) {
     /published V2-024 reads and existing orders continue/i,
     /controlled recovery was verified/i,
   ];
-  const assertions = new Map((evidence?.assertions ?? []).map((item) => [item.assertion, item]));
+  const assertions = new Map((evidence?.assertions ?? []).map((item) => [`${item.import_kind}:${item.assertion}`, item]));
+  const importKinds = ["stock_sheet", "fresh_produce_sheet"];
   const assertionNames = [
     "new_parse_starts_blocked",
     "in_flight_cancelled_at_checkpoint",
@@ -2061,13 +2403,14 @@ function v2033RollbackTrusted(smoke, evidence, drill, stamp, authority) {
     "controlled_recovery_verified",
   ];
   return v2033RollbackEvidenceTrusted(evidence, stamp)
-    && assertionNames.every((name) => {
-      const row = assertions.get(name);
-      return exactObjectKeys(row, ["assertion", "status", "source", "observed_at"])
+    && importKinds.every((importKind) => assertionNames.every((name) => {
+      const row = assertions.get(`${importKind}:${name}`);
+      return exactObjectKeys(row, ["import_kind", "assertion", "status", "source", "observed_at"])
+        && row.import_kind === importKind
         && row.status === "pass"
         && row.source === "staging_database_and_api_probe"
         && validISOTimestamp(row.observed_at);
-    })
+    }))
     && smoke?.spec_id === "V2-033"
     && smoke.mode === "parser-rollback"
     && smoke.environment === "staging"
@@ -2221,8 +2564,9 @@ async function v2033RepositoryEvidenceDigestProblems(root, verificationEntries) 
 function v2033RollbackEvidenceTrusted(value, stamp) {
   return exactObjectKeys(value, [
     "schema_version", "spec_id", "window", "environment", "actor_role",
-    "evidence_source", "source_system_id", "drill_execution_id", "executed_at",
-    "privacy_classification", "reviewed_checkout", "assertions",
+    "evidence_source", "source_system_id", "protected_execution_subject",
+    "drill_execution_id", "executed_at", "import_kinds", "artifact_path",
+    "artifact_sha256", "privacy_classification", "reviewed_checkout", "assertions",
   ])
     && value.schema_version === "v2-033.parser-rollback.v1"
     && value.spec_id === "V2-033"
@@ -2232,11 +2576,23 @@ function v2033RollbackEvidenceTrusted(value, stamp) {
     && value.evidence_source === "trusted_staging_parser_rollback"
     && value.privacy_classification === "internal_operational"
     && nonEmptyString(value.source_system_id)
+    && /^serviceAccount:[a-z0-9-]+$/.test(value.protected_execution_subject ?? "")
     && nonEmptyString(value.drill_execution_id)
     && validISOTimestamp(value.executed_at)
+    && JSON.stringify(value.import_kinds) === JSON.stringify(["stock_sheet", "fresh_produce_sheet"])
+    && /^protected:v2-033\/staging\/[a-z0-9./_-]+$/.test(value.artifact_path ?? "")
+    && v2033NonPlaceholderSHA256(value.artifact_sha256)
     && v2032CheckoutStampMatches(value.reviewed_checkout, stamp)
     && Array.isArray(value.assertions)
-    && value.assertions.length === 8;
+    && value.assertions.length === 16
+    && value.assertions.every((item) => exactObjectKeys(item, [
+      "import_kind", "assertion", "status", "source", "observed_at",
+    ]));
+}
+
+function v2033NonPlaceholderSHA256(value) {
+  const match = /^sha256:([a-f0-9]{64})$/i.exec(value ?? "");
+  return Boolean(match) && !/^([a-f0-9])\1{63}$/i.test(match[1]);
 }
 
 function v2033LocalEvidenceArtifactPath(value) {
@@ -3966,6 +4322,42 @@ async function main() {
     return;
   }
   const packetPath = valueAfter("--packet") ?? `docs/release/production-readiness/${spec.toLowerCase()}/reviewer-packet.md`;
+  const scope = valueAfter("--scope");
+  if (spec === "V2-033" && scope === "current-spec-compatibility") {
+    const evidenceChecks = await buildV2033CompatibilityEvidenceChecks(root, { packetPath });
+    const classification = classifyV2033CompatibilityChecks(evidenceChecks);
+    const checks = [
+      ...evidenceChecks,
+      check(
+        classification.slice_scope_verdict === "APPROVE_SLICE_SCOPE",
+        "V2-033-COMPATIBILITY-SLICE-VERDICT",
+        "The bounded current-spec compatibility slice is review-clean.",
+        `Bounded compatibility remains blocked by: ${classification.slice_blockers.join(", ") || "unknown slice blocker"}.`,
+        [packetPath, V2_033_COMPATIBILITY_VERDICT_PATH],
+      ),
+      check(
+        classification.production_readiness_verdict === "APPROVE_PRODUCTION_READY",
+        "V2-033-COMPATIBILITY-PRODUCTION-VERDICT",
+        "The independently reviewed full parser scope is production ready.",
+        `Production readiness remains blocked by: ${classification.production_only_blockers.join(", ") || classification.slice_blockers.join(", ") || "unknown production blocker"}.`,
+        [packetPath, V2_033_COMPATIBILITY_VERDICT_PATH],
+      ),
+    ];
+    const output = formatGateOutput("repo:production-ready", checks, {
+      owner: "Release",
+      failure_exit_code: 30,
+    });
+    console.log(JSON.stringify({
+      ...output,
+      scope,
+      slice_scope_verdict: classification.slice_scope_verdict,
+      production_readiness_verdict: classification.production_readiness_verdict,
+      slice_blockers: classification.slice_blockers,
+      production_only_blockers: classification.production_only_blockers,
+    }, null, 2));
+    process.exitCode = classification.production_readiness_verdict === "APPROVE_PRODUCTION_READY" ? 0 : 1;
+    return;
+  }
   const reviews = await loadReviews(root, spec);
   const result = evaluateProductionReadiness({ reviews, requiredReviewers: requiredReviewersForSpec(spec) });
   const checks = buildProductionReadinessChecks(result, { spec, packetPath });

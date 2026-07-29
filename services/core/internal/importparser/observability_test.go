@@ -24,31 +24,31 @@ func TestV2033ObservabilityRecordsBoundedParserSignals(t *testing.T) {
 		{
 			name: "parse run",
 			run: func() error {
-				return recordParserRun(SourceFormatCSV, RunStateCreated, "none", "accepted")
+				return recordParserRun(ImportKindStockSheet, SourceFormatCSV, RunStateCreated, "none", "accepted")
 			},
 		},
 		{
 			name: "duration",
 			run: func() error {
-				return recordParserDuration(SourceFormatCSV, "success", 250*time.Millisecond)
+				return recordParserDuration(ImportKindStockSheet, SourceFormatCSV, "success", 250*time.Millisecond)
 			},
 		},
 		{
 			name: "physical row",
 			run: func() error {
-				return recordParserRows(parserRowCounts{Physical: 1})
+				return recordParserRows(ImportKindStockSheet, parserRowCounts{Physical: 1})
 			},
 		},
 		{
 			name: "staged row",
 			run: func() error {
-				return recordParserRows(parserRowCounts{Staged: 1})
+				return recordParserRows(ImportKindStockSheet, parserRowCounts{Staged: 1})
 			},
 		},
 		{
 			name: "error row",
 			run: func() error {
-				return recordParserRows(parserRowCounts{Error: 1})
+				return recordParserRows(ImportKindStockSheet, parserRowCounts{Error: 1})
 			},
 		},
 		{
@@ -92,11 +92,11 @@ func TestV2033ObservabilityRecordsBoundedParserSignals(t *testing.T) {
 
 	text := observability.StorefrontPrometheusMetricText()
 	for _, expected := range []string{
-		`import_parser_runs_total{format="csv",state="created",code="none",result="accepted"} 1`,
-		`import_parser_duration_seconds_bucket{format="csv",result="success",le="0.25"} 1`,
-		`import_parser_rows_total{result="physical"} 1`,
-		`import_parser_rows_total{result="staged"} 1`,
-		`import_parser_rows_total{result="error"} 1`,
+		`import_parser_runs_total{import_kind="stock_sheet",format="csv",state="created",code="none",result="accepted"} 1`,
+		`import_parser_duration_seconds_bucket{import_kind="stock_sheet",format="csv",result="success",le="0.25"} 1`,
+		`import_parser_rows_total{import_kind="stock_sheet",result="physical"} 1`,
+		`import_parser_rows_total{import_kind="stock_sheet",result="staged"} 1`,
+		`import_parser_rows_total{import_kind="stock_sheet",result="error"} 1`,
 		`import_parser_security_events_total{code="unsafe_file",result="blocked"} 1`,
 		`import_parser_idempotency_total{code="idempotency_replay",result="replay"} 1`,
 		`import_parser_emergency_cancellations_total{code="emergency_stop",result="cancelled"} 1`,
@@ -118,15 +118,27 @@ func TestV2033ObservabilityRejectsUnboundedParserSignals(t *testing.T) {
 		run  func() error
 	}{
 		{
+			name: "missing import kind",
+			run: func() error {
+				return recordParserRun("", SourceFormatCSV, RunStateCreated, "none", "accepted")
+			},
+		},
+		{
+			name: "unknown import kind",
+			run: func() error {
+				return recordParserDuration("tenant-a", SourceFormatCSV, "success", time.Second)
+			},
+		},
+		{
 			name: "unknown format",
 			run: func() error {
-				return recordParserRun(SourceFormat("pdf"), RunStateCreated, "none", "accepted")
+				return recordParserRun(ImportKindStockSheet, SourceFormat("pdf"), RunStateCreated, "none", "accepted")
 			},
 		},
 		{
 			name: "unknown state",
 			run: func() error {
-				return recordParserRun(SourceFormatCSV, RunState("tenant-a"), "none", "accepted")
+				return recordParserRun(ImportKindStockSheet, SourceFormatCSV, RunState("tenant-a"), "none", "accepted")
 			},
 		},
 		{
@@ -144,13 +156,13 @@ func TestV2033ObservabilityRejectsUnboundedParserSignals(t *testing.T) {
 		{
 			name: "non row result",
 			run: func() error {
-				return recordParserRows(parserRowCounts{Physical: -1})
+				return recordParserRows(ImportKindStockSheet, parserRowCounts{Physical: -1})
 			},
 		},
 		{
 			name: "negative duration",
 			run: func() error {
-				return recordParserDuration(SourceFormatCSV, "success", -time.Second)
+				return recordParserDuration(ImportKindStockSheet, SourceFormatCSV, "success", -time.Second)
 			},
 		},
 	}
@@ -164,6 +176,36 @@ func TestV2033ObservabilityRejectsUnboundedParserSignals(t *testing.T) {
 
 	if samples := observability.StorefrontMetricSamples(); len(samples) != 0 {
 		t.Fatalf("rejected signals emitted samples: %#v", samples)
+	}
+}
+
+func TestV2033ImportKindTelemetrySeparatesClosedKindsAndDropsInvalidKind(t *testing.T) {
+	resetParserTelemetry(t)
+
+	for _, kind := range []ImportKind{ImportKindStockSheet, ImportKindFreshProduceSheet} {
+		emitParserRunOutcome(SourceFormatCSV, RunStateStaged, "none", "success", parserTelemetry{
+			EventName:  "import_parser.worker",
+			RequestID:  "11111111-1111-4111-8111-111111111111",
+			ImportKind: kind,
+			Duration:   time.Second,
+		}, &parserRowCounts{Physical: 1, Staged: 1})
+		assertParserMetricCount(t, "import_parser_runs_total", map[string]string{
+			"import_kind": string(kind), "format": "csv", "state": "staged", "code": "none", "result": "success",
+		}, 1)
+		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{
+			"import_kind": string(kind), "result": "physical",
+		}, 1)
+	}
+
+	before := len(observability.StorefrontMetricSamples())
+	emitParserRunOutcome(SourceFormatCSV, RunStateStaged, "none", "success", parserTelemetry{
+		EventName:  "import_parser.worker",
+		RequestID:  "11111111-1111-4111-8111-111111111111",
+		ImportKind: "customer@example.com",
+		Duration:   time.Second,
+	}, &parserRowCounts{Physical: 1, Staged: 1})
+	if after := len(observability.StorefrontMetricSamples()); after != before {
+		t.Fatalf("invalid import kind emitted partial telemetry: before=%d after=%d", before, after)
 	}
 }
 
@@ -191,7 +233,7 @@ func TestV2033ObservabilityEmitsOnlyCommittedParseStart(t *testing.T) {
 		t.Fatalf("committed start: %v", err)
 	}
 	assertParserMetricCount(t, "import_parser_runs_total", map[string]string{
-		"format": "csv", "state": "created", "code": "none", "result": "accepted",
+		"import_kind": "stock_sheet", "format": "csv", "state": "created", "code": "none", "result": "accepted",
 	}, 1)
 
 	observability.ResetStorefrontRuntimeTelemetryForTest()
@@ -223,11 +265,11 @@ func TestV2033ObservabilityEmitsCommittedWorkerCountsReplayAndEmergency(t *testi
 			t.Fatalf("worker: %v", err)
 		}
 		assertParserMetricCount(t, "import_parser_runs_total", map[string]string{
-			"format": "csv", "state": "staged", "code": "none", "result": "success",
+			"import_kind": "stock_sheet", "format": "csv", "state": "staged", "code": "none", "result": "success",
 		}, 1)
-		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"result": "physical"}, 3)
-		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"result": "staged"}, 2)
-		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"result": "error"}, 0)
+		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"import_kind": "stock_sheet", "result": "physical"}, 3)
+		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"import_kind": "stock_sheet", "result": "staged"}, 2)
+		assertParserMetricCount(t, "import_parser_rows_total", map[string]string{"import_kind": "stock_sheet", "result": "error"}, 0)
 	})
 
 	t.Run("replay", func(t *testing.T) {
@@ -652,6 +694,7 @@ func TestV2033ObservabilityBuildsValidatedStructuredLogFields(t *testing.T) {
 		ParseRunRef:      "parse_run:22222222-2222-4222-8222-222222222222",
 		UploadRef:        "upload:33333333-3333-4333-8333-333333333333",
 		ParserVersion:    "v2-033-parser-v1",
+		ImportKind:       ImportKindFreshProduceSheet,
 		State:            RunStateStaged,
 		Code:             "none",
 		Result:           "success",
@@ -664,8 +707,20 @@ func TestV2033ObservabilityBuildsValidatedStructuredLogFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid parser telemetry returned error: %v", err)
 	}
-	if fields["row_count_physical"] != "3" || fields["duration_ms"] != "250" {
+	if fields["row_count_physical"] != "3" || fields["duration_ms"] != "250" ||
+		fields["import_kind"] != string(ImportKindFreshProduceSheet) {
 		t.Fatalf("parser telemetry lost bounded counts or duration: %#v", fields)
+	}
+
+	if _, err := validatedParserTelemetryFields(parserTelemetry{
+		EventName:  "import_parser.run",
+		RequestID:  "11111111-1111-4111-8111-111111111111",
+		ImportKind: "tenant-a",
+		State:      RunStateCreated,
+		Code:       "none",
+		Result:     "accepted",
+	}); err == nil {
+		t.Fatal("unbounded parser telemetry import kind was accepted")
 	}
 
 	if _, err := validatedParserTelemetryFields(parserTelemetry{

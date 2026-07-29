@@ -99,6 +99,7 @@ var catalogMetricReasonCodes = setOf(
 
 var catalogVisibilityActions = setOf("hide", "unhide", "pause", "unknown")
 var catalogVisibilityOutcomes = setOf("attempted", "success", "denied", "error", "audit_failed")
+var importParserMetricKinds = setOf("stock_sheet", "fresh_produce_sheet")
 var importParserMetricFormats = setOf("csv", "xlsx", "unknown")
 var importParserMetricStates = setOf(
 	"created", "upload_verified", "parsing", "staged", "failed_upload_not_ready",
@@ -443,6 +444,9 @@ func storefrontMetricLabelValueAllowed(name string, key string, value string) bo
 		}
 	case strings.HasPrefix(name, "import_parser_"):
 		switch key {
+		case "import_kind":
+			_, ok := importParserMetricKinds[value]
+			return ok
 		case "format":
 			_, ok := importParserMetricFormats[value]
 			return ok

@@ -307,6 +307,7 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 		ParseRunRef:   "parse_run:" + result.ParseRunID,
 		UploadRef:     "upload:" + result.UploadID,
 		ParserVersion: result.ParserVersion,
+		ImportKind:    result.ImportKind,
 		Duration:      time.Since(startedAt),
 		DigestPrefix:  parserDigestPrefix(readiness.ContentSHA256),
 	}, nil)

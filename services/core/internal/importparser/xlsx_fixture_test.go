@@ -251,6 +251,12 @@ func TestXLSXManifestChecksumsAndExactOutcomes(t *testing.T) {
 			t.Errorf("%s outcome = %d/%d/%d code=%q, want %d/%d/%d code=%q", entry.File, result.RowCountTotal, result.RowCountStaged, result.RowCountError, actualCode, entry.Total, entry.Staged, entry.Errors, entry.ExpectedCode)
 		}
 		if validImportKind(ImportKind(entry.Kind)) {
+			tracked, readErr := os.ReadFile(filepath.Join("testdata", "xlsx", entry.File))
+			if readErr != nil {
+				t.Errorf("%s kind fixture must be tracked: %v", entry.File, readErr)
+			} else if !bytes.Equal(tracked, fixture) {
+				t.Errorf("%s tracked bytes differ from the deterministic generator", entry.File)
+			}
 			gotRows := kindRowOracle(consumer.rows)
 			if !reflect.DeepEqual(gotRows, entry.Rows) {
 				t.Errorf("%s row oracle = %#v, want %#v", entry.File, gotRows, entry.Rows)

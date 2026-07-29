@@ -627,7 +627,7 @@ test("V2-033 parser rollback smoke rejects absent authority and self-authored re
   assert.equal(JSON.parse(selfAuthored.stdout).checks.find((check) => check.code === "V2-033-ROLLBACK-TRUSTED-STAGING")?.status, "fail");
 });
 
-test("V2-033 parser rollback smoke accepts only complete trusted staging proof", async () => {
+test("V2-033 import_kind parser rollback smoke accepts only complete trusted staging proof", async () => {
   const root = await fixtureRoot("zapna-v2033-smoke-trusted-");
   const authority = await writeV2033SignedEvidenceAuthority(root);
 
@@ -656,6 +656,9 @@ test("V2-033 parser rollback smoke rejects unknown fields, PII, wrong keys, and 
   for (const options of [
     { manifestExtra: { email: "operator@example.com" } },
     { rollbackExtra: { operator_email: "operator@example.com" } },
+    { rollbackExtra: { import_kinds: ["stock_sheet"] } },
+    { rollbackExtra: { artifact_sha256: `sha256:${"0".repeat(64)}` } },
+    { rollbackExtra: { protected_execution_subject: "customer@example.com" } },
     { wrongTrustRoot: true },
     { wrongDigest: true },
   ]) {
@@ -681,7 +684,7 @@ async function fixtureRoot(prefix) {
 
 async function writeV2033RollbackEvidence(root, overrides = {}) {
   const path = join(root, "docs/release/production-readiness/v2-033/evidence/parser-rollback.staging.json");
-  const assertions = [
+  const assertionNames = [
     "new_parse_starts_blocked",
     "in_flight_cancelled_at_checkpoint",
     "partial_handoff_absent",
@@ -690,12 +693,15 @@ async function writeV2033RollbackEvidence(root, overrides = {}) {
     "published_v2_024_reads_available",
     "existing_orders_available",
     "controlled_recovery_verified",
-  ].map((assertion) => ({
-    assertion,
-    status: "pass",
-    source: "staging_database_and_api_probe",
-    observed_at: "2026-07-19T00:00:00.000Z",
-  }));
+  ];
+  const assertions = ["stock_sheet", "fresh_produce_sheet"].flatMap((importKind) =>
+    assertionNames.map((assertion) => ({
+      import_kind: importKind,
+      assertion,
+      status: "pass",
+      source: "staging_database_and_api_probe",
+      observed_at: "2026-07-19T00:00:00.000Z",
+    })));
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify({
     schema_version: "v2-033.parser-rollback.v1",
@@ -705,8 +711,12 @@ async function writeV2033RollbackEvidence(root, overrides = {}) {
     actor_role: "role:sre_oncall",
     evidence_source: "trusted_staging_parser_rollback",
     source_system_id: "zapna-staging-smoke-runner",
+    protected_execution_subject: "serviceAccount:zapna-parser-rollback-staging",
     drill_execution_id: "drill_v2_033_parser_rollback_001",
     executed_at: "2026-07-19T00:00:00.000Z",
+    import_kinds: ["stock_sheet", "fresh_produce_sheet"],
+    artifact_path: "protected:v2-033/staging/parser-rollback.json",
+    artifact_sha256: `sha256:${createHash("sha256").update("protected-v2-033-staging-parser-rollback").digest("hex")}`,
     synthetic: false,
     self_attested: false,
     privacy_classification: "internal_operational",
@@ -779,11 +789,15 @@ function v2033RollbackEvidence(extra = {}) {
     actor_role: "role:sre_oncall",
     evidence_source: "trusted_staging_parser_rollback",
     source_system_id: "zapna-staging-smoke-runner",
+    protected_execution_subject: "serviceAccount:zapna-parser-rollback-staging",
     drill_execution_id: "drill_v2_033_parser_rollback_001",
     executed_at: "2026-07-19T00:00:00.000Z",
+    import_kinds: ["stock_sheet", "fresh_produce_sheet"],
+    artifact_path: "protected:v2-033/staging/parser-rollback.json",
+    artifact_sha256: `sha256:${createHash("sha256").update("protected-v2-033-staging-parser-rollback").digest("hex")}`,
     privacy_classification: "internal_operational",
     reviewed_checkout: v2033Checkout(),
-    assertions: [
+    assertions: ["stock_sheet", "fresh_produce_sheet"].flatMap((importKind) => [
       "new_parse_starts_blocked",
       "in_flight_cancelled_at_checkpoint",
       "partial_handoff_absent",
@@ -793,11 +807,12 @@ function v2033RollbackEvidence(extra = {}) {
       "existing_orders_available",
       "controlled_recovery_verified",
     ].map((assertion) => ({
+      import_kind: importKind,
       assertion,
       status: "pass",
       source: "staging_database_and_api_probe",
       observed_at: "2026-07-19T00:00:00.000Z",
-    })),
+    }))),
     ...extra,
   };
 }

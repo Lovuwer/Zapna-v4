@@ -760,16 +760,18 @@ async function runV2033ParserRollbackSmoke() {
     smokeCheck(Boolean(authority) && v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }), "V2-033-ROLLBACK-TRUSTED-STAGING", "Protected signed staging parser rollback evidence parsed.", "Parser rollback requires the protected external signed manifest and trust root.", [protectedEvidencePath]),
     smokeCheck(v2033RollbackEvidencePrivacySafe(evidence), "V2-033-ROLLBACK-PRIVACY", "Parser rollback evidence contains safe operational metadata only.", "Parser rollback evidence contains unknown fields, PII, raw, secret, storage-authority, or high-cardinality material.", [protectedEvidencePath]),
   ];
-  const assertions = new Map((evidence?.assertions ?? []).map((item) => [item.assertion, item]));
-  for (const assertion of v2033RollbackAssertions()) {
-    const row = assertions.get(assertion);
-    checks.push(smokeCheck(
-      row?.status === "pass" && isTrustedStagingEvidenceSource(row.source) && isValidISODate(row.observed_at),
-      "V2-033-ROLLBACK-INVARIANT",
-      `${assertion} staging proof passed.`,
-      `${assertion} trusted staging proof is missing or failed.`,
-      [protectedEvidencePath],
-    ));
+  const assertions = new Map((evidence?.assertions ?? []).map((item) => [`${item.import_kind}:${item.assertion}`, item]));
+  for (const importKind of v2033ImportKinds()) {
+    for (const assertion of v2033RollbackAssertions()) {
+      const row = assertions.get(`${importKind}:${assertion}`);
+      checks.push(smokeCheck(
+        row?.status === "pass" && isTrustedStagingEvidenceSource(row.source) && isValidISODate(row.observed_at),
+        "V2-033-ROLLBACK-INVARIANT",
+        `${importKind} ${assertion} staging proof passed.`,
+        `${importKind} ${assertion} trusted staging proof is missing or failed.`,
+        [protectedEvidencePath],
+      ));
+    }
   }
   const output = {
     schema_version: "production-smoke-result.v1",
@@ -783,8 +785,12 @@ async function runV2033ParserRollbackSmoke() {
     checked_at: new Date().toISOString(),
     evidence_source: authority ? "protected_signed_external_manifest" : undefined,
     source_system_id: evidence?.source_system_id,
+    protected_execution_subject: evidence?.protected_execution_subject,
     drill_execution_id: evidence?.drill_execution_id,
     executed_at: evidence?.executed_at,
+    import_kinds: evidence?.import_kinds,
+    external_artifact_path: evidence?.artifact_path,
+    external_artifact_sha256: evidence?.artifact_sha256,
     reviewed_checkout: evidence?.reviewed_checkout,
     external_manifest_sha256: authority?.manifestSHA256,
     external_rollback_sha256: authority?.artifacts.get("rollback")?.sha256,
@@ -802,8 +808,9 @@ async function runV2033ParserRollbackSmoke() {
 function v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole }) {
   return exactObjectKeys(evidence, [
     "schema_version", "spec_id", "window", "environment", "actor_role",
-    "evidence_source", "source_system_id", "drill_execution_id", "executed_at",
-    "privacy_classification", "reviewed_checkout", "assertions",
+    "evidence_source", "source_system_id", "protected_execution_subject",
+    "drill_execution_id", "executed_at", "import_kinds", "artifact_path",
+    "artifact_sha256", "privacy_classification", "reviewed_checkout", "assertions",
   ])
     && evidence.schema_version === "v2-033.parser-rollback.v1"
     && evidence.spec_id === "V2-033"
@@ -813,21 +820,34 @@ function v2033RollbackEvidenceTrusted(evidence, { window, environment, actorRole
     && evidence.evidence_source === "trusted_staging_parser_rollback"
     && evidence.privacy_classification === "internal_operational"
     && isNonEmptyString(evidence.source_system_id)
+    && /^serviceAccount:[a-z0-9-]+$/.test(evidence.protected_execution_subject ?? "")
     && isNonEmptyString(evidence.drill_execution_id)
     && isValidISODate(evidence.executed_at)
+    && JSON.stringify(evidence.import_kinds) === JSON.stringify(v2033ImportKinds())
+    && /^protected:v2-033\/staging\/[a-z0-9./_-]+$/.test(evidence.artifact_path ?? "")
+    && v2033NonPlaceholderSHA256(evidence.artifact_sha256)
     && v2033RollbackCheckoutValid(evidence.reviewed_checkout)
     && Array.isArray(evidence.assertions)
-    && evidence.assertions.length === v2033RollbackAssertions().length
+    && evidence.assertions.length === v2033RollbackAssertions().length * v2033ImportKinds().length
     && evidence.assertions.every((assertion) => exactObjectKeys(assertion, [
-      "assertion", "status", "source", "observed_at",
+      "import_kind", "assertion", "status", "source", "observed_at",
     ]))
     && !referencesFixtureEvidence(evidence);
+}
+
+function v2033NonPlaceholderSHA256(value) {
+  const match = /^sha256:([a-f0-9]{64})$/.exec(value ?? "");
+  return Boolean(match) && !/^([a-f0-9])\1{63}$/.test(match[1]);
 }
 
 function v2033RollbackEvidencePrivacySafe(evidence) {
   if (!evidence) return false;
   const serialized = JSON.stringify(evidence);
   return !/(?:raw_(?:value|values|row|rows|header|headers)|object_key|signed_url|storage_reference|file_path|formula|secret|authorization|bearer|(?:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})|\+?91[6-9]\d{9})/i.test(serialized);
+}
+
+function v2033ImportKinds() {
+  return ["stock_sheet", "fresh_produce_sheet"];
 }
 
 function verifyV2033ExternalEvidenceAuthority(root) {

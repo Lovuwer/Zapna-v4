@@ -3,7 +3,7 @@ groups:
     interval: 30s
     rules:
       - alert: ImportParserSustainedFailures
-        expr: sum(rate(import_parser_runs_total{result="failure",code="parser_failure"}[10m])) by (format,state,code,result) > 0.1
+        expr: sum(rate(import_parser_runs_total{result="failure",code="parser_failure"}[10m])) by (import_kind,format,state,code,result) > 0.1
         for: 10m
         labels: {severity: P1, owner: Backend, service: core, spec: V2-033}
         annotations: {summary: Import parser failures are sustained., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
@@ -27,7 +27,7 @@ groups:
         annotations: {summary: Verified upload bytes changed before parsing., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}
 
       - alert: ImportParserWorkerRetrying
-        expr: sum(rate(import_parser_runs_total{code="worker_retry",result="retry"}[10m])) by (format,state,code,result) > 0.1
+        expr: sum(rate(import_parser_runs_total{code="worker_retry",result="retry"}[10m])) by (import_kind,format,state,code,result) > 0.1
         for: 10m
         labels: {severity: P1, owner: Backend, service: core, spec: V2-033}
         annotations: {summary: Import parser workers are repeatedly retrying., runbook: ops/runbooks/v2-033-parser-staging.md, dashboard: infra/observability/import-parser-dashboard.grafana.json}

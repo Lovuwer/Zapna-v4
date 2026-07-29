@@ -1,0 +1,101 @@
+{
+  "schema_version": "v2-033.import-kind-fixture-ledger.v1",
+  "spec_id": "V2-033",
+  "evidence_classification": "repository_synthetic_compatibility",
+  "pilot_evidence": false,
+  "manifest_interpretation": "Only the four entries declaring a closed import kind are kind-specific review cases; general safety fixtures remain kindless and generator metadata is not relabeled.",
+  "cases": [
+    {
+      "import_kind": "stock_sheet",
+      "source_format": "csv",
+      "manifest_path": "services/core/internal/importparser/testdata/csv/manifest.json",
+      "fixture_path": "services/core/internal/importparser/testdata/csv/stock_kind.csv",
+      "fixture_sha256": "sha256:e5e58354bc9caa528342428a9e3259b578ea61202beade1eb266f908ffdc808c",
+      "parser_version": "v2-033-csv-v1",
+      "row_count_physical": 1,
+      "row_count_staged": 0,
+      "row_count_error": 1,
+      "expected_safe_codes": [
+        "whole_pack_quantity_required"
+      ],
+      "row_oracles": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:f58948bcd45cfa49d81e0d9c41dab3195aee0f066887ebbb422cde8c2883a1f1",
+          "candidate_digest": "sha256:aabc489c5ff21a7e66630a9abb6f9df5be4a538bd5022b1657b57dc0bb394177",
+          "row_state": "parser_error",
+          "safe_reasons": [
+            "whole_pack_quantity_required"
+          ]
+        }
+      ]
+    },
+    {
+      "import_kind": "fresh_produce_sheet",
+      "source_format": "csv",
+      "manifest_path": "services/core/internal/importparser/testdata/csv/manifest.json",
+      "fixture_path": "services/core/internal/importparser/testdata/csv/fresh_produce_kind.csv",
+      "fixture_sha256": "sha256:87b023d875eec5c5d4bd116064da59dbda2b2511f40205e3a54c90b7a0e8b2fb",
+      "parser_version": "v2-033-csv-v1",
+      "row_count_physical": 1,
+      "row_count_staged": 1,
+      "row_count_error": 0,
+      "expected_safe_codes": [],
+      "row_oracles": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:e8ec5eeb1b54747875d701e3aff896d3353be52e0433bee0d2651ea4e36a8cdb",
+          "candidate_digest": "sha256:3016e67c10c8ee39a696da149e2201239d83c3666c056828f791ebdb6570b93a",
+          "row_state": "staged",
+          "safe_reasons": []
+        }
+      ]
+    },
+    {
+      "import_kind": "stock_sheet",
+      "source_format": "xlsx",
+      "manifest_path": "services/core/internal/importparser/testdata/xlsx/manifest.json",
+      "fixture_path": "services/core/internal/importparser/testdata/xlsx/stock_kind.xlsx",
+      "fixture_sha256": "sha256:32799fb80fc5578f0dbae5bf0a4457579ffa2ce90042e91cb17c1077e78473bb",
+      "parser_version": "v2-033-xlsx-v1",
+      "row_count_physical": 1,
+      "row_count_staged": 0,
+      "row_count_error": 1,
+      "expected_safe_codes": [
+        "whole_pack_quantity_required"
+      ],
+      "row_oracles": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:daadfcf34036016832c99e154a39bb5719c76441293583e161ea0869dea76859",
+          "candidate_digest": "sha256:012e18ab6c38f0c910f1ecf618968b86cf62dd2fe1c00e5953b3710a7c5a1610",
+          "row_state": "parser_error",
+          "safe_reasons": [
+            "whole_pack_quantity_required"
+          ]
+        }
+      ]
+    },
+    {
+      "import_kind": "fresh_produce_sheet",
+      "source_format": "xlsx",
+      "manifest_path": "services/core/internal/importparser/testdata/xlsx/manifest.json",
+      "fixture_path": "services/core/internal/importparser/testdata/xlsx/fresh_produce_kind.xlsx",
+      "fixture_sha256": "sha256:876cd7d2a8c5ca60c66c7604db4080356ef3a7a1f72e991b615cb9c5d657cc48",
+      "parser_version": "v2-033-xlsx-v1",
+      "row_count_physical": 1,
+      "row_count_staged": 1,
+      "row_count_error": 0,
+      "expected_safe_codes": [],
+      "row_oracles": [
+        {
+          "source_row": 2,
+          "row_hash": "sha256:5edeb876515509aa2445d311f818b6d450e0c178c3350033c9b9d5cda204344c",
+          "candidate_digest": "sha256:7efed0ae01efd66bb81aaa77f214bd3da338cf890cf4c670ca1a58f4e417f51b",
+          "row_state": "staged",
+          "safe_reasons": []
+        }
+      ]
+    }
+  ]
+}

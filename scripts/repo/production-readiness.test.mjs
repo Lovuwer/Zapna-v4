@@ -2538,6 +2538,82 @@ test("V2-033 packet generation does not require its own future pack and final-ga
   assert.match(await readFile(join(root, fixture.packetPath), "utf8"), /READY_FOR_INDEPENDENT_REVIEW/);
 });
 
+test("V2-033 compatibility classifies only protected evidence as production-only", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-"));
+  const fixture = await writeV2033CompatibilityFixture(root);
+  const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, {
+    currentCheckout: fixture.checkout,
+  });
+  const result = readiness.classifyV2033CompatibilityChecks(checks);
+
+  assert.equal(result.slice_scope_verdict, "APPROVE_SLICE_SCOPE");
+  assert.equal(result.production_readiness_verdict, "BLOCK_NOT_PRODUCTION_READY");
+  assert.deepEqual(result.slice_blockers, []);
+  assert.deepEqual(result.production_only_blockers.sort(), [
+    "V2-033-FINAL-ATTESTATION",
+    "V2-033-PILOT-CSV",
+    "V2-033-PILOT-XLSX",
+    "V2-033-ROLLBACK",
+    "V2-033-V2-004-ROLE-PROVISIONING",
+    "V2-033-V2-029-PRODUCTION-READINESS",
+  ].sort());
+});
+
+test("V2-033 compatibility rejects missing paired reviews, wrong groups, self-review, stale contracts, and non-allowlisted blockers", async () => {
+  for (const review of ["23", "25", "26", "28", "30"]) {
+    const root = await mkdtemp(join(tmpdir(), `zapna-v2033-compatibility-review-${review}-`));
+    const fixture = await writeV2033CompatibilityFixture(root, { omitReview: review });
+    const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, { currentCheckout: fixture.checkout });
+    assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE", review);
+  }
+
+  for (const options of [
+    { wrongReviewGroup: true },
+    { selfReview: true },
+    { mismatchedRuntimeEnum: true },
+    { onlyOneFixtureKind: true },
+    { verdictBlockers: ["V2-033-REPOSITORY-RELABELLED"] },
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-hostile-"));
+    const fixture = await writeV2033CompatibilityFixture(root, options);
+    const checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, { currentCheckout: fixture.checkout });
+    assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE", JSON.stringify(options));
+  }
+});
+
+test("V2-033 compatibility reads Plan 32 and does not fall back to stale Plan 21", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-plan32-"));
+  const fixture = await writeV2033CompatibilityFixture(root, { writeStalePlan21: true });
+  let checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, { currentCheckout: fixture.checkout });
+  assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "APPROVE_SLICE_SCOPE");
+
+  await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md", "BLOCK_SLICE_SCOPE\n");
+  checks = await readiness.buildV2033CompatibilityEvidenceChecks(root, { currentCheckout: fixture.checkout });
+  assert.equal(readiness.classifyV2033CompatibilityChecks(checks).slice_scope_verdict, "BLOCK_SLICE_SCOPE");
+});
+
+test("V2-033 compatibility packet allows only the independent-review self-cycle to remain pending", async () => {
+  const pendingRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-pending-"));
+  await writeV2033CompatibilityFixture(pendingRoot, { omitPlan32: true });
+  let result = await pack.buildReviewerPacket({
+    root: pendingRoot,
+    spec: "V2-033",
+    scope: "current-spec-compatibility",
+  });
+  assert.equal(result.ok, true, result.errors.join("\n"));
+  assert.match(await readFile(join(pendingRoot, result.out), "utf8"), /Slice Scope Verdict: PENDING_INDEPENDENT_REVIEW/);
+
+  const blockedRoot = await mkdtemp(join(tmpdir(), "zapna-v2033-compatibility-packet-blocked-"));
+  await writeV2033CompatibilityFixture(blockedRoot, { verdictBlockers: ["V2-033-REPOSITORY-RELABELLED"] });
+  result = await pack.buildReviewerPacket({
+    root: blockedRoot,
+    spec: "V2-033",
+    scope: "current-spec-compatibility",
+  });
+  assert.equal(result.ok, false);
+  assert.match(await readFile(join(blockedRoot, result.out), "utf8"), /Slice Scope Verdict: BLOCK_SLICE_SCOPE/);
+});
+
 async function writeFixture(root, path, content) {
   await mkdir(join(root, path, ".."), { recursive: true });
   await writeFile(join(root, path), content);
@@ -2545,6 +2621,120 @@ async function writeFixture(root, path, content) {
 
 async function writeJson(root, path, value) {
   await writeFixture(root, path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function writeV2033CompatibilityFixture(root, options = {}) {
+  const sourceRoot = process.cwd();
+  const checkout = v2032CheckoutStamp({ commitSha: "a".repeat(40) });
+  const copiedPaths = [
+    "scripts/repo/production-readiness-gate.ts",
+    "services/core/internal/importparser/types.go",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json",
+    "services/core/internal/importparser/testdata/csv/manifest.json",
+    "services/core/internal/importparser/testdata/xlsx/manifest.json",
+    "services/core/internal/importparser/testdata/csv/stock_kind.csv",
+    "services/core/internal/importparser/testdata/csv/fresh_produce_kind.csv",
+    "services/core/internal/importparser/testdata/xlsx/stock_kind.xlsx",
+    "services/core/internal/importparser/testdata/xlsx/fresh_produce_kind.xlsx",
+  ];
+  for (const path of copiedPaths) {
+    await writeFixture(root, path, await readFile(join(sourceRoot, path)));
+  }
+  if (options.wrongReviewGroup) {
+    const path = "scripts/repo/production-readiness-gate.ts";
+    const source = await readFile(join(root, path), "utf8");
+    const marker = "const V2_033_REVIEW_GROUPS = {";
+    const boundary = "const V2_033_COMPATIBILITY_REVIEW_PATHS";
+    const start = source.indexOf(marker);
+    const end = source.indexOf(boundary, start);
+    const registry = source.slice(start, end).replace(
+      "reviews/30-import-kind-evidence/review.md",
+      "reviews/28-import-kind-contracts/review.md",
+    );
+    await writeFixture(root, path, `${source.slice(0, start)}${registry}${source.slice(end)}`);
+  }
+  if (options.mismatchedRuntimeEnum) {
+    const path = "services/core/internal/importparser/types.go";
+    const source = await readFile(join(root, path), "utf8");
+    await writeFixture(root, path, source.replace(
+      'ImportKindFreshProduceSheet ImportKind = "fresh_produce_sheet"',
+      'ImportKindFreshProduceSheet ImportKind = "fresh_sheet"',
+    ));
+  }
+  if (options.onlyOneFixtureKind) {
+    const path = "docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json";
+    const ledger = JSON.parse(await readFile(join(root, path), "utf8"));
+    ledger.cases = ledger.cases.filter((entry) => entry.import_kind === "stock_sheet");
+    await writeJson(root, path, ledger);
+  }
+  const reviewIds = ["23", "25", "26", "28", "30"];
+  const reviewNames = {
+    "23": "23-import-kind-template",
+    "25": "25-import-kind-persistence",
+    "26": "26-import-kind-runtime",
+    "28": "28-import-kind-contracts",
+    "30": "30-import-kind-evidence",
+  };
+  for (const id of reviewIds) {
+    if (options.omitReview === id) continue;
+    const base = `docs/release/production-readiness/v2-033/reviews/${reviewNames[id]}`;
+    await writeFixture(root, `${base}/review.md`, "Final slice verdict: `APPROVE_SLICE_SCOPE`.\n");
+    await writeJson(root, `${base}/finding-resolution.json`, {
+      slice_scope_verdict: "APPROVE_SLICE_SCOPE",
+      unresolved_findings: { P0: 0, P1: 0, P2: 0 },
+    });
+  }
+  const verdictBlockers = options.verdictBlockers ?? [
+    "V2-033-PILOT-CSV",
+    "V2-033-PILOT-XLSX",
+    "V2-033-V2-029-PRODUCTION-READINESS",
+    "V2-033-V2-004-ROLE-PROVISIONING",
+    "V2-033-ROLLBACK",
+    "V2-033-FINAL-ATTESTATION",
+  ];
+  if (!options.omitPlan32) {
+    await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md", "APPROVE_SLICE_SCOPE\n");
+    await writeJson(root, "docs/release/production-readiness/v2-033/reviews/32-import-kind-final/verdict.json", {
+      schema_version: "v2-033.current-spec-compatibility-verdict.v1",
+      spec_id: "V2-033",
+      plan_id: "V2-033-32",
+      slice_scope_verdict: "APPROVE_SLICE_SCOPE",
+      production_readiness_verdict: "BLOCK_NOT_PRODUCTION_READY",
+      reviewed_head: checkout.commit_sha,
+      forensic_reviewer: {
+        model: "codex-auto-review",
+        actor: options.selfReview ? "implementation-owner:v2-033" : "reviewer:forensic",
+      },
+      authority_reviewer: { model: "gpt-5.6-terra", actor: "reviewer:authority" },
+      implementation_owner: "implementation-owner:v2-033",
+      unresolved_findings: { P0: 0, P1: 0, P2: 0 },
+      production_only_blockers: verdictBlockers,
+    });
+  }
+  if (options.writeStalePlan21) {
+    await writeFixture(root, "docs/release/production-readiness/v2-033/reviews/21-production-readiness/review.md", "APPROVE_PRODUCTION_READY\n");
+  }
+  await writeJson(root, "docs/release/production-readiness/v2-033/verification-commands.json", {
+    schema_version: "verification-command-evidence.v1",
+    spec_id: "V2-033",
+    reviewed_checkout: checkout,
+    commands: readiness.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.map((command, index) => ({
+      command,
+      exit_code: 0,
+      result: "passed",
+      status: "pass",
+      summary: `${command} passed with failed=0`,
+      started_at: `2026-07-29T00:${String(index).padStart(2, "0")}:00.000Z`,
+      ended_at: `2026-07-29T00:${String(index).padStart(2, "0")}:30.000Z`,
+      actor: "codex",
+      tool: "zapna-cloud-worker",
+      artifacts: [],
+    })),
+  });
+  return { checkout };
 }
 
 async function writeV2033ReadinessFixture(root, options = {}) {
@@ -2604,8 +2794,13 @@ Stage-use override does not authorize production approval.
       format,
       status: options.missing === missing ? "fail" : "pass",
       evidence_source: "trusted_pilot_fixture",
-      fixture_sha256: `sha256:${(format === "csv" ? "a" : "b").repeat(64)}`,
-      oracle_sha256: `sha256:${(format === "csv" ? "c" : "d").repeat(64)}`,
+      import_kinds: ["stock_sheet", "fresh_produce_sheet"],
+      artifact_path: `protected:v2-033/pilot/${format}.json`,
+      artifact_sha256: `sha256:${createHash("sha256").update(`v2-033-${format}-pilot-artifact`).digest("hex")}`,
+      protected_execution_subject: "serviceAccount:zapna-parser-pilot-staging",
+      environment: "staging",
+      fixture_sha256: `sha256:${createHash("sha256").update(`v2-033-${format}-pilot-fixture`).digest("hex")}`,
+      oracle_sha256: `sha256:${createHash("sha256").update(`v2-033-${format}-pilot-oracle`).digest("hex")}`,
       reviewed_checkout: checkout,
       ...(format === "csv" ? options.externalArtifactExtra : undefined),
     };
@@ -2684,16 +2879,22 @@ Final slice verdict: \`APPROVE_SLICE_SCOPE\`.
       actor_role: "role:sre_oncall",
       evidence_source: "trusted_staging_parser_rollback",
       source_system_id: "zapna-staging-smoke-runner",
+      protected_execution_subject: "serviceAccount:zapna-parser-rollback-staging",
       drill_execution_id: "drill_v2_033_parser_rollback_001",
       executed_at: "2026-07-19T00:00:00.000Z",
+      import_kinds: ["stock_sheet", "fresh_produce_sheet"],
+      artifact_path: "protected:v2-033/staging/parser-rollback.json",
+      artifact_sha256: `sha256:${createHash("sha256").update("protected-v2-033-staging-parser-rollback").digest("hex")}`,
       privacy_classification: "internal_operational",
       reviewed_checkout: checkout,
-      assertions: v2033RollbackAssertionNames().map((assertion) => ({
-        assertion,
-        status: "pass",
-        source: "staging_database_and_api_probe",
-        observed_at: "2026-07-19T00:00:00.000Z",
-      })),
+      assertions: ["stock_sheet", "fresh_produce_sheet"].flatMap((importKind) =>
+        v2033RollbackAssertionNames().map((assertion) => ({
+          import_kind: importKind,
+          assertion,
+          status: "pass",
+          source: "staging_database_and_api_probe",
+          observed_at: "2026-07-19T00:00:00.000Z",
+        }))),
     };
     externalArtifacts.set("rollback", rollback);
     await writeJson(root, `${evidenceDir}/smoke.req_v2_033_rollback_001.parser-rollback.json`, {

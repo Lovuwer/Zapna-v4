@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -31,9 +32,9 @@ const V2_029_UPLOAD_GAUGES = new Set([
   "upload_scanner_signatures_fresh",
 ]);
 const V2_033_PARSER_METRICS = new Map([
-  ["import_parser_runs_total", ["format", "state", "code", "result"]],
-  ["import_parser_duration_seconds_bucket", ["format", "result"]],
-  ["import_parser_rows_total", ["result"]],
+  ["import_parser_runs_total", ["import_kind", "format", "state", "code", "result"]],
+  ["import_parser_duration_seconds_bucket", ["import_kind", "format", "result"]],
+  ["import_parser_rows_total", ["import_kind", "result"]],
   ["import_parser_security_events_total", ["code", "result"]],
   ["import_parser_idempotency_total", ["code", "result"]],
   ["import_parser_emergency_cancellations_total", ["code", "result"]],
@@ -314,6 +315,7 @@ test("V2-033 observability gate requires bounded parser runtime dashboard alerts
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-ROW-RESULTS" && check.status === "pass"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABELS" && check.status === "pass"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABEL-VALUES" && check.status === "pass"), true);
+  assert.equal(checks.some((check) => check.code === "OBS-V2-033-IMPORT-KIND" && check.status === "pass"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNBOOK" && check.status === "pass"), true);
   const cli = await readFile(resolve("scripts/repo/observability-gate.ts"), "utf8");
   assert.match(cli, /normalizedSpec === "V2-033"[\s\S]*spec_id: normalizedSpec/);
@@ -343,7 +345,7 @@ test("V2-033 observability gate rejects missing telemetry and unlinked alerts", 
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-RUNBOOK" && check.status === "fail"), true);
 });
 
-test("V2-033 observability gate rejects identifying labels unbounded values and private parser data", async () => {
+test("V2-033 import_kind observability gate rejects identifying labels unbounded values and private parser data", async () => {
   const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-privacy-"));
   await writeV2033ObservabilityFixture(root, { unsafeTelemetry: true });
 
@@ -352,6 +354,37 @@ test("V2-033 observability gate rejects identifying labels unbounded values and 
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABELS" && check.status === "fail"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-BOUNDED-LABEL-VALUES" && check.status === "fail"), true);
   assert.equal(checks.some((check) => check.code === "OBS-V2-033-PRIVACY" && check.status === "fail"), true);
+});
+
+test("V2-033 import_kind observability gate rejects dashboards that erase the kind dimension", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-kind-erased-"));
+  await writeV2033ObservabilityFixture(root, { omitImportKindGrouping: true });
+
+  const checks = await observabilityGate.collectObservabilityChecks(root, "V2-033");
+
+  assert.equal(checks.some((check) =>
+    check.code === "OBS-V2-033-IMPORT-KIND" && check.status === "fail"), true);
+});
+
+test("V2-033 import_kind fixture ledger binds exactly stock and fresh CSV/XLSX review cases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-observability-v2-033-fixture-ledger-"));
+  const fixture = await writeV2033ImportKindFixtureLedgerFixture(root);
+
+  assert.deepEqual(await observabilityGate.validateV2033ImportKindFixtureLedger(root), []);
+
+  for (const mutate of [
+    (ledger) => { ledger.cases[0].import_kind = "unknown"; },
+    (ledger) => { ledger.cases[0].fixture_sha256 = `sha256:${"0".repeat(64)}`; },
+    (ledger) => { ledger.cases.pop(); },
+    (ledger) => { ledger.cases.push(structuredClone(ledger.cases[0])); },
+    (ledger) => { ledger.cases[0].fixture_path = "../private.csv"; },
+    (ledger) => { ledger.cases[0].raw_value = "customer@example.com"; },
+  ]) {
+    const ledger = structuredClone(fixture.ledger);
+    mutate(ledger);
+    await writeJson(root, fixture.ledgerPath, ledger);
+    assert.notDeepEqual(await observabilityGate.validateV2033ImportKindFixtureLedger(root), []);
+  }
 });
 
 test("V2-033 observability gate requires every parser alert to link the runbook", async () => {
@@ -642,7 +675,7 @@ var requiredMetrics = []MetricDescriptor{
 }
 `);
 
-  const values = { format: "csv", state: "created", code: "none", result: "accepted" };
+  const values = { import_kind: "stock_sheet", format: "csv", state: "created", code: "none", result: "accepted" };
   const calls = [...V2_033_PARSER_METRICS]
     .filter(([name]) => name !== options.omitCallsite)
     .map(([name, labels]) => {
@@ -684,10 +717,10 @@ func enforceRawValueBoundary() {
         name === "import_parser_runs_total" && options.unsafeTelemetry
           ? `${name}{code="customer@example.com"} by (format, state, code, result, tenant_id, upload_id, filename, checksum)`
           : name === "import_parser_runs_total" && !options.omitLifecycleCoverage
-            ? `sum(${name}{state=~"created|staged|failed_parser_error|cancelled",result=~"accepted|success|failure|cancelled"}) by (format, state, code, result)`
+            ? `sum(${name}{state=~"created|staged|failed_parser_error|cancelled",result=~"accepted|success|failure|cancelled"}) by (${options.omitImportKindGrouping ? "" : "import_kind, "}format, state, code, result)`
           : name === "import_parser_rows_total" && !options.omitRowCoverage
-            ? `sum(${name}{result=~"physical|staged|error"}) by (result)`
-          : `sum(${name})${labels.length > 0 ? ` by (${labels.join(", ")})` : ""}`,
+            ? `sum(${name}{result=~"physical|staged|error"}) by (${options.omitImportKindGrouping ? "" : "import_kind, "}result)`
+          : `sum(${name})${labels.length > 0 ? ` by (${labels.filter((label) => !options.omitImportKindGrouping || label !== "import_kind").join(", ")})` : ""}`,
       )),
   });
 
@@ -714,6 +747,82 @@ ${name === options.unlinkedAlert ? "" : "          runbook_url: ops/runbooks/v2-
   if (!options.omitRunbook) {
     await writeFileAt(root, "ops/runbooks/v2-033-parser-staging.md", "# V2-033 parser staging\n");
   }
+  await writeV2033ImportKindFixtureLedgerFixture(root);
+}
+
+async function writeV2033ImportKindFixtureLedgerFixture(root) {
+  const ledgerPath = "docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json";
+  const cases = [];
+  for (const sourceFormat of ["csv", "xlsx"]) {
+    const manifestPath = `services/core/internal/importparser/testdata/${sourceFormat}/manifest.json`;
+    const fixtures = [];
+    for (const importKind of ["stock_sheet", "fresh_produce_sheet"]) {
+      const stem = importKind === "stock_sheet" ? "stock_kind" : "fresh_produce_kind";
+      const filename = `${stem}.${sourceFormat}`;
+      const fixturePath = `services/core/internal/importparser/testdata/${sourceFormat}/${filename}`;
+      const contents = Buffer.from(`${sourceFormat}:${importKind}\n`);
+      await writeFileAt(root, fixturePath, contents);
+      const fixtureSHA256 = createHash("sha256").update(contents).digest("hex");
+      const row = {
+        source_row: 2,
+        row_hash: `sha256:${importKind === "stock_sheet" ? "a" : "b"}${sourceFormat === "csv" ? "c" : "d"}${"0".repeat(62)}`,
+        candidate_digest: `sha256:${importKind === "stock_sheet" ? "e" : "f"}${sourceFormat === "csv" ? "1" : "2"}${"0".repeat(62)}`,
+        row_state: importKind === "stock_sheet" ? "parser_error" : "staged",
+        ...(importKind === "stock_sheet" ? { safe_reasons: ["whole_pack_quantity_required"] } : {}),
+      };
+      const entry = {
+        kind: importKind,
+        file: filename,
+        sha256: fixtureSHA256,
+        total: 1,
+        staged: importKind === "stock_sheet" ? 0 : 1,
+        errors: importKind === "stock_sheet" ? 1 : 0,
+        rows: [row],
+      };
+      fixtures.push(entry);
+      cases.push({
+        import_kind: importKind,
+        source_format: sourceFormat,
+        manifest_path: manifestPath,
+        fixture_path: fixturePath,
+        fixture_sha256: `sha256:${fixtureSHA256}`,
+        parser_version: `v2-033-${sourceFormat}-v1`,
+        row_count_physical: entry.total,
+        row_count_staged: entry.staged,
+        row_count_error: entry.errors,
+        expected_safe_codes: row.safe_reasons ?? [],
+        row_oracles: [{
+          source_row: row.source_row,
+          row_hash: row.row_hash,
+          candidate_digest: row.candidate_digest,
+          row_state: row.row_state,
+          safe_reasons: row.safe_reasons ?? [],
+        }],
+      });
+    }
+    fixtures.push(
+      { file: `general.${sourceFormat}`, sha256: "0".repeat(64), total: 0, staged: 0, errors: 0 },
+      ...(sourceFormat === "csv"
+        ? [{ kind: "generator", file: "row_limit.csv.fixture.json", sha256: "1".repeat(64), total: 50001, staged: 0, errors: 0, expected_code: "import_parser.too_many_rows" }]
+        : []),
+    );
+    await writeJson(root, manifestPath, {
+      version: 1,
+      parser_version: `v2-033-${sourceFormat}-v1`,
+      pilot_fixture_status: "external_evidence",
+      fixtures,
+    });
+  }
+  const ledger = {
+    schema_version: "v2-033.import-kind-fixture-ledger.v1",
+    spec_id: "V2-033",
+    evidence_classification: "repository_synthetic_compatibility",
+    pilot_evidence: false,
+    manifest_interpretation: "Only the four entries declaring a closed import kind are kind-specific review cases; general safety fixtures remain kindless and generator metadata is not relabeled.",
+    cases,
+  };
+  await writeJson(root, ledgerPath, ledger);
+  return { ledger, ledgerPath };
 }
 
 async function writeV2029ObservabilityFixture(root, options = {}) {

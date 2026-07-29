@@ -9,7 +9,9 @@ only. It does not certify this drill or authorize production enablement.
 
 The drill must be executed by `role:sre_oncall` against
 `v2-033-staging-candidate-001` and produce a scrubbed, non-synthetic,
-non-self-attested staging export proving:
+non-self-attested staging export. It must bind the exact protected artifact
+path/digest, reviewed checkout, execution subject, staging environment, and
+both `stock_sheet` and `fresh_produce_sheet`. For each kind it proves:
 
 - new parse starts blocked by `import.parser.emergency_stop`;
 - in-flight workers cancelled at checkpoints;
@@ -17,6 +19,9 @@ non-self-attested staging export proving:
 - staged evidence and audit remain readable to authorized responders;
 - published V2-024 reads and existing orders continue; and
 - controlled recovery was verified after an idempotent clean replay.
+
+The healthy result for one kind cannot stand in for the other. Existing staged
+evidence must remain readable under its original immutable kind.
 
 The report must contain safe codes, states, counts, duration, execution
 identity, timestamp, and reviewed-checkout binding only. It must not contain
@@ -41,6 +46,11 @@ No trusted staging parser-rollback export is committed. The
 production-readiness packet must therefore retain
 `BLOCK_NOT_PRODUCTION_READY`. Disposable/synthetic evidence cannot replace the
 SRE-controlled signed staging proof.
+
+Code/config rollback keeps emergency stop active, drains workers and traffic,
+and deploys a v1-compatible application revision while retaining the additive
+database schema. Migration `Down` is prohibited and must fail with
+`v2_033_import_kind_expand_only` without changing any schema or data object.
 
 Privacy-safe command results and SHA-256 bindings are recorded in
 `evidence/7327aa8/cloud-worker-summary.json`. The failed smoke result is

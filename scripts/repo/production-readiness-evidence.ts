@@ -124,6 +124,22 @@ export const REQUIRED_V2_032_VERIFICATION_COMMANDS = [
   "corepack pnpm repo:production-ready -- --spec V2-032 --packet docs/release/production-readiness/v2-032/reviewer-packet.md --report json",
 ];
 
+export const REQUIRED_V2_033_COMPATIBILITY_COMMANDS = [
+  'go test ./internal/importparser ./internal/db ./internal/jobs ./internal/api ./internal/apiversioning ./internal/httpserver ./internal/observability ./cmd/core -run "Test.*V2033|Test.*ImportKind|Test.*ParseRun.*(Start|Worker|Summary|Rows|Sample|Handoff|Runtime|Replay|Retry)" -count=1',
+  'go test -tags=integration ./internal/importparser ./internal/db ./cmd/core -run "Test.*V2033.*(ImportKind|RLS|Migration)|Test.*ParseRun.*(Postgres|Atomic|Retry|Tenant|ExactRun|Summary|Sample|Handoff|Runtime)" -count=1',
+  "corepack pnpm db:migration:check --report json --spec V2-033",
+  "corepack pnpm source-truth:forbidden-scope -- --spec V2-033 --report json",
+  "corepack pnpm api:generate --report json --spec V2-033",
+  "corepack pnpm api:lint --report json --spec V2-033",
+  "corepack pnpm api:check-drift --report json --spec V2-033",
+  "corepack pnpm api:compat --report json --spec V2-033",
+  "corepack pnpm repo:observability -- --spec V2-033 --report json",
+  "corepack pnpm repo:security -- --spec V2-033 --report json",
+  "corepack pnpm repo:spec --report json",
+  "corepack pnpm repo:docs --report json",
+  "corepack pnpm production-readiness:pack -- --spec V2-033 --scope current-spec-compatibility --out docs/release/production-readiness/v2-033/reviewer-packet.md",
+];
+
 export const REQUIRED_V2_029_VERIFICATION_COMMANDS = [
   'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/observability-gate.test.mjs',
   'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/launch/smoke.test.mjs',

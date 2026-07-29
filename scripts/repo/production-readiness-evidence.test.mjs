@@ -3,6 +3,13 @@ import { test } from "node:test";
 
 const evidence = await import("./production-readiness-evidence.ts");
 
+test("V2-033 compatibility verification registry exactly matches Plan 32", () => {
+  assert.equal(evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.length, 13);
+  assert.equal(evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS.at(-1),
+    "corepack pnpm production-readiness:pack -- --spec V2-033 --scope current-spec-compatibility --out docs/release/production-readiness/v2-033/reviewer-packet.md");
+  assert.equal(new Set(evidence.REQUIRED_V2_033_COMPATIBILITY_COMMANDS).size, 13);
+});
+
 test("V2-029 verification command registry matches the Plan 08 gate surface", () => {
   assert.deepEqual(evidence.REQUIRED_V2_029_VERIFICATION_COMMANDS, [
     'node --experimental-strip-types --test --test-name-pattern "V2-029" scripts/repo/observability-gate.test.mjs',

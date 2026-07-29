@@ -150,7 +150,7 @@ var uploadTelemetryFields = setOf("event_name", "kind", "state", "result", "prob
 var uploadTelemetryEvents = setOf("upload.create", "upload.finalize", "upload.readiness", "upload.cancel", "upload.scan", "upload.process", "upload.quarantine")
 var importParserTelemetryFields = setOf(
 	"event_name", "request_id", "traceparent", "parse_run_ref", "upload_ref", "parser_version",
-	"state", "code", "result", "row_count_physical", "row_count_staged", "row_count_error",
+	"import_kind", "state", "code", "result", "row_count_physical", "row_count_staged", "row_count_error",
 	"duration_ms", "digest_prefix",
 )
 var importParserTelemetryEvents = setOf(
@@ -263,6 +263,9 @@ func importParserTelemetryFieldValueAllowed(key, value string) bool {
 		return safeImportParserScopedRef("upload", value)
 	case "parser_version":
 		return safeSymbolPattern.MatchString(value)
+	case "import_kind":
+		_, ok := importParserMetricKinds[value]
+		return ok
 	case "state":
 		_, ok := importParserMetricStates[value]
 		return ok

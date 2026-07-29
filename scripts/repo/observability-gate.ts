@@ -1,8 +1,9 @@
 import { rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -549,18 +550,20 @@ const V2_033_RUNTIME_SOURCE_ROOT = "services/core/internal/importparser";
 const V2_033_OBSERVABILITY_SOURCE_PATH = "services/core/internal/importparser/observability.go";
 const V2_033_DASHBOARD_ROOT = "infra/observability";
 const V2_033_RUNBOOK_PATH = "ops/runbooks/v2-033-parser-staging.md";
+const V2_033_FIXTURE_LEDGER_PATH = "docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json";
 const V2_033_REQUIRED_METRICS = new Map([
-  ["import_parser_runs_total", ["format", "state", "code", "result"]],
-  ["import_parser_duration_seconds_bucket", ["format", "result"]],
-  ["import_parser_rows_total", ["result"]],
+  ["import_parser_runs_total", ["import_kind", "format", "state", "code", "result"]],
+  ["import_parser_duration_seconds_bucket", ["import_kind", "format", "result"]],
+  ["import_parser_rows_total", ["import_kind", "result"]],
   ["import_parser_security_events_total", ["code", "result"]],
   ["import_parser_idempotency_total", ["code", "result"]],
   ["import_parser_emergency_cancellations_total", ["code", "result"]],
   ["import_parser_sample_scrubs_total", ["code", "result"]],
   ["import_parser_handoff_denials_total", ["code", "result"]],
 ]);
-const V2_033_ALLOWED_METRIC_LABELS = new Set(["format", "state", "code", "result", "le"]);
+const V2_033_ALLOWED_METRIC_LABELS = new Set(["import_kind", "format", "state", "code", "result", "le"]);
 const V2_033_ALLOWED_LABEL_VALUES = new Map([
+  ["import_kind", new Set(["stock_sheet", "fresh_produce_sheet"])],
   ["format", new Set(["csv", "xlsx", "unknown"])],
   ["state", new Set([
     "created", "upload_verified", "parsing", "staged", "failed_upload_not_ready",
@@ -923,6 +926,23 @@ export async function collectV2033ObservabilityChecks(root = process.cwd()) {
     dashboards.map(({ path }) => path),
   ));
 
+  const kindAwareMetrics = [
+    "import_parser_runs_total",
+    "import_parser_duration_seconds_bucket",
+    "import_parser_rows_total",
+  ];
+  const kindDimensionMissing = kindAwareMetrics.filter((metric) =>
+    !dashboardExpressions.some((expression) =>
+      prometheusMetricReferenced(expression, metric)
+      && prometheusExpressionLabels(expression).includes("import_kind")));
+  checks.push(check(
+    kindDimensionMissing.length === 0,
+    "OBS-V2-033-IMPORT-KIND",
+    "V2-033 parser run, duration, and row dashboards retain the closed import-kind dimension.",
+    `V2-033 parser dashboards must aggregate or filter run, duration, and row telemetry by import_kind; missing: ${kindDimensionMissing.join(", ")}.`,
+    dashboards.map(({ path }) => path),
+  ));
+
   const missingAlerts = [...V2_033_REQUIRED_ALERTS].filter(([name, tokens]) => {
     const alert = parserAlertSections.find((candidate) => candidate.name === name);
     return !alert || tokens.some((token) => !alert.expression.includes(token));
@@ -985,7 +1005,140 @@ export async function collectV2033ObservabilityChecks(root = process.cwd()) {
     [V2_033_RUNBOOK_PATH],
   ));
 
+  const fixtureLedgerProblems = await validateV2033ImportKindFixtureLedger(root);
+  checks.push(check(
+    fixtureLedgerProblems.length === 0,
+    "OBS-V2-033-FIXTURE-LEDGER",
+    "V2-033 fixture ledger binds exactly the four closed-kind CSV/XLSX review cases.",
+    `V2-033 fixture ledger validation failed: ${fixtureLedgerProblems.slice(0, 3).join("; ")}.`,
+    [
+      V2_033_FIXTURE_LEDGER_PATH,
+      "services/core/internal/importparser/testdata/csv/manifest.json",
+      "services/core/internal/importparser/testdata/xlsx/manifest.json",
+    ],
+  ));
+
   return checks;
+}
+
+export async function validateV2033ImportKindFixtureLedger(root = process.cwd()) {
+  const problems = [];
+  const ledger = await readJsonIfExists(root, V2_033_FIXTURE_LEDGER_PATH);
+  if (!v2033ExactObjectKeys(ledger, [
+    "schema_version", "spec_id", "evidence_classification", "pilot_evidence",
+    "manifest_interpretation", "cases",
+  ])
+    || ledger.schema_version !== "v2-033.import-kind-fixture-ledger.v1"
+    || ledger.spec_id !== "V2-033"
+    || ledger.evidence_classification !== "repository_synthetic_compatibility"
+    || ledger.pilot_evidence !== false
+    || typeof ledger.manifest_interpretation !== "string"
+    || !ledger.manifest_interpretation.includes("four entries declaring a closed import kind")
+    || !Array.isArray(ledger.cases)) {
+    return ["ledger schema or repository-only evidence classification is invalid"];
+  }
+  if (/(?:raw_(?:value|values|row|rows|header|headers)|object_key|signed_url|file_path|formula|secret|bearer|customer|phone|email)/i.test(JSON.stringify(ledger))) {
+    problems.push("ledger contains private, storage-authority, or free-form raw evidence");
+  }
+  const expectedKeys = new Set([
+    "stock_sheet:csv",
+    "stock_sheet:xlsx",
+    "fresh_produce_sheet:csv",
+    "fresh_produce_sheet:xlsx",
+  ]);
+  const observedKeys = new Set();
+  for (const entry of ledger.cases) {
+    if (!v2033ExactObjectKeys(entry, [
+      "import_kind", "source_format", "manifest_path", "fixture_path",
+      "fixture_sha256", "parser_version", "row_count_physical",
+      "row_count_staged", "row_count_error", "expected_safe_codes", "row_oracles",
+    ])) {
+      problems.push("fixture ledger case has unknown or missing fields");
+      continue;
+    }
+    const key = `${entry.import_kind}:${entry.source_format}`;
+    if (!expectedKeys.has(key) || observedKeys.has(key)) {
+      problems.push(`fixture ledger has duplicate or unknown case ${key}`);
+      continue;
+    }
+    observedKeys.add(key);
+    const manifestPath = `services/core/internal/importparser/testdata/${entry.source_format}/manifest.json`;
+    const fixtureName = entry.import_kind === "stock_sheet"
+      ? `stock_kind.${entry.source_format}`
+      : `fresh_produce_kind.${entry.source_format}`;
+    const fixturePath = `services/core/internal/importparser/testdata/${entry.source_format}/${fixtureName}`;
+    if (entry.manifest_path !== manifestPath || entry.fixture_path !== fixturePath
+      || v2033UnsafeRepositoryPath(entry.manifest_path) || v2033UnsafeRepositoryPath(entry.fixture_path)) {
+      problems.push(`fixture ledger paths do not match the closed case ${key}`);
+      continue;
+    }
+    const manifest = await readJsonIfExists(root, manifestPath);
+    const declaredKinds = (manifest?.fixtures ?? []).filter((candidate) => candidate?.kind !== undefined);
+    if (declaredKinds.some((candidate) => !["stock_sheet", "fresh_produce_sheet", "generator"].includes(candidate.kind))) {
+      problems.push(`${manifestPath} contains an unknown declared kind`);
+    }
+    const kindEntries = declaredKinds.filter((candidate) => expectedKeys.has(`${candidate.kind}:${entry.source_format}`));
+    if (kindEntries.length !== 2) {
+      problems.push(`${manifestPath} must contain exactly two closed-kind review cases`);
+      continue;
+    }
+    const manifestEntry = kindEntries.find((candidate) => candidate.kind === entry.import_kind);
+    if (!manifestEntry || manifestEntry.file !== fixtureName || manifest?.parser_version !== entry.parser_version) {
+      problems.push(`fixture ledger identity does not match ${manifestPath} for ${key}`);
+      continue;
+    }
+    let actualFixtureSHA256;
+    try {
+      actualFixtureSHA256 = `sha256:${createHash("sha256").update(await readFile(join(root, fixturePath))).digest("hex")}`;
+    } catch {
+      problems.push(`fixture file is missing for ${key}`);
+      continue;
+    }
+    if (entry.fixture_sha256 !== actualFixtureSHA256
+      || manifestEntry.sha256 !== actualFixtureSHA256.slice("sha256:".length)
+      || entry.row_count_physical !== manifestEntry.total
+      || entry.row_count_staged !== manifestEntry.staged
+      || entry.row_count_error !== manifestEntry.errors) {
+      problems.push(`fixture checksum or counts drifted for ${key}`);
+    }
+    const expectedSafeCodes = [...new Set([
+      ...(manifestEntry.expected_code ? [manifestEntry.expected_code] : []),
+      ...(manifestEntry.rows ?? []).flatMap((row) => row.safe_reasons ?? []),
+    ])].sort();
+    if (JSON.stringify(entry.expected_safe_codes) !== JSON.stringify(expectedSafeCodes)) {
+      problems.push(`fixture safe codes drifted for ${key}`);
+    }
+    const expectedRows = (manifestEntry.rows ?? []).map((row) => ({
+      source_row: row.source_row,
+      row_hash: row.row_hash,
+      candidate_digest: row.candidate_digest,
+      row_state: row.row_state,
+      safe_reasons: row.safe_reasons ?? [],
+    }));
+    if (JSON.stringify(entry.row_oracles) !== JSON.stringify(expectedRows)) {
+      problems.push(`fixture row oracle hashes drifted for ${key}`);
+    }
+  }
+  if (ledger.cases.length !== 4 || observedKeys.size !== expectedKeys.size
+    || [...expectedKeys].some((key) => !observedKeys.has(key))) {
+    problems.push("fixture ledger must contain exactly stock/fresh-produce by CSV/XLSX");
+  }
+  return [...new Set(problems)];
+}
+
+function v2033ExactObjectKeys(value, keys) {
+  return Boolean(value)
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && JSON.stringify(Object.keys(value).sort()) === JSON.stringify([...keys].sort());
+}
+
+function v2033UnsafeRepositoryPath(value) {
+  return typeof value !== "string"
+    || value === ""
+    || isAbsolute(value)
+    || value.split(/[\\/]/).includes("..")
+    || value.includes("\\");
 }
 
 async function v2033ProductionRuntimeSource(root, excludeObservabilityWrapper = false) {

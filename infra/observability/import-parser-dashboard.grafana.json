@@ -12,8 +12,8 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(rate(import_parser_runs_total{state=~\"created|staged|failed_parser_error|cancelled\",result=~\"accepted|success|failure|cancelled\"}[5m])) by (format,state,code,result)",
-          "legendFormat": "{{format}} {{state}} {{code}} {{result}}"
+          "expr": "sum(rate(import_parser_runs_total{state=~\"created|staged|failed_parser_error|cancelled\",result=~\"accepted|success|failure|cancelled\"}[5m])) by (import_kind,format,state,code,result)",
+          "legendFormat": "{{import_kind}} {{format}} {{state}} {{code}} {{result}}"
         }
       ]
     },
@@ -23,8 +23,8 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(import_parser_duration_seconds_bucket{result=~\"success|failure|cancelled\"}[5m])) by (le,format,result))",
-          "legendFormat": "{{format}} {{result}}"
+          "expr": "histogram_quantile(0.95, sum(rate(import_parser_duration_seconds_bucket{result=~\"success|failure|cancelled\"}[5m])) by (le,import_kind,format,result))",
+          "legendFormat": "{{import_kind}} {{format}} {{result}}"
         }
       ]
     },
@@ -34,8 +34,8 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(rate(import_parser_rows_total{result=~\"physical|staged|error\"}[5m])) by (result)",
-          "legendFormat": "{{result}}"
+          "expr": "sum(rate(import_parser_rows_total{result=~\"physical|staged|error\"}[5m])) by (import_kind,result)",
+          "legendFormat": "{{import_kind}} {{result}}"
         }
       ]
     },

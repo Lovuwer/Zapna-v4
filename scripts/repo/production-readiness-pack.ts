@@ -6,7 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { formatGateOutput } from "../../tools/gate-runner/src/lib.mjs";
 import { REQUIRED_V2_001_VERIFICATION_COMMANDS, REQUIRED_V2_004_VERIFICATION_COMMANDS, REQUIRED_V2_024_VERIFICATION_COMMANDS, REQUIRED_V2_026_VERIFICATION_COMMANDS, REQUIRED_V2_029_VERIFICATION_COMMANDS, REQUIRED_V2_032_VERIFICATION_COMMANDS, REQUIRED_V2_050_VERIFICATION_COMMANDS, entriesForRequiredCommands, formatEvidenceMarkdown, validateNoV2026SensitiveEvidence, validateVerificationEvidence } from "./production-readiness-evidence.ts";
-import { REQUIRED_V2_033_VERIFICATION_COMMANDS, buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks, buildV2033EvidenceChecks } from "./production-readiness-gate.ts";
+import { REQUIRED_V2_033_VERIFICATION_COMMANDS, buildV2024EvidenceChecks, buildV2026EvidenceChecks, buildV2032EvidenceChecks, buildV2033CompatibilityEvidenceChecks, buildV2033EvidenceChecks, classifyV2033CompatibilityChecks } from "./production-readiness-gate.ts";
 
 const DEFAULT_OUT = "docs/release/production-readiness/v2-001/reviewer-packet.md";
 const DEFAULT_EVIDENCE = "docs/release/production-readiness/v2-001/evidence/verification-commands.json";
@@ -218,10 +218,13 @@ const V2_033_OWNED_PATHS = [
   "services/core/migrations",
 ];
 
-export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", out, evidencePath, v2033Authority } = {}) {
+export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001", scope, out, evidencePath, v2033Authority } = {}) {
   const normalizedSpec = spec.toUpperCase();
   out ??= defaultOutForSpec(normalizedSpec);
   evidencePath ??= defaultEvidenceForSpec(normalizedSpec);
+  if (normalizedSpec === "V2-033" && scope === "current-spec-compatibility") {
+    return writeV2033CompatibilityPacket({ root, out, evidencePath, v2033Authority });
+  }
   const evidenceResult = await loadVerificationEvidence(root, evidencePath);
   if (!evidenceResult.ok) {
     if (normalizedSpec === "V2-024") {
@@ -346,6 +349,55 @@ export async function buildReviewerPacket({ root = process.cwd(), spec = "V2-001
   return { ok: true, out, evidencePath, errors: [] };
 }
 
+async function writeV2033CompatibilityPacket({ root, out, evidencePath, v2033Authority }) {
+  const evidenceResult = await loadVerificationEvidence(root, evidencePath);
+  const evidence = evidenceResult.ok ? evidenceResult.entries : [];
+  const checks = await buildV2033CompatibilityEvidenceChecks(root, {
+    packetPath: out,
+    ...v2033Authority,
+  });
+  const classification = classifyV2033CompatibilityChecks(checks);
+  const pendingReviewCodes = new Set([
+    "V2-033-COMPATIBILITY-FINAL-REVIEW",
+    "V2-033-FINAL-ATTESTATION",
+  ]);
+  const repositoryBlockers = classification.slice_blockers.filter((code) => !pendingReviewCodes.has(code));
+  const pendingIndependentReview = classification.slice_blockers.length > 0
+    && repositoryBlockers.length === 0;
+  const effectiveClassification = pendingIndependentReview
+    ? { ...classification, slice_scope_verdict: "PENDING_INDEPENDENT_REVIEW" }
+    : classification;
+  const packetInputs = currentPacketInputs(root, "V2-033");
+  const packet = renderV2033CompatibilityPacket({
+    ...packetInputs,
+    evidencePath,
+    evidence,
+    reviewedCheckout: evidenceResult.metadata?.reviewed_checkout,
+    checks,
+    classification: effectiveClassification,
+  });
+  const privacyProblems = validateNoV2026SensitiveEvidence(packet, out, { rejectSensitiveKeys: false });
+  if (privacyProblems.length > 0) {
+    return {
+      ok: false,
+      packetWritten: false,
+      out,
+      evidencePath,
+      errors: privacyProblems.map((problem) => `V2-033 compatibility packet contains sensitive evidence: ${problem}`),
+    };
+  }
+  await mkdir(dirname(join(root, out)), { recursive: true });
+  await writeFile(join(root, out), packet);
+  return {
+    ok: repositoryBlockers.length === 0,
+    packetWritten: true,
+    out,
+    evidencePath,
+    errors: checks.filter((item) => item.status !== "pass").map((item) => `${item.code}: ${item.message}`),
+    classification: effectiveClassification,
+  };
+}
+
 async function writeV2024BlockedPacket({ root, out, evidencePath, evidence, reviewedCheckout, errors }) {
   const packetInputs = v2024StablePacketInputs(reviewedCheckout);
   const packet = renderV2024Packet({
@@ -456,6 +508,80 @@ ${blockers.length === 0 ? "- None recorded before independent Plan 21 review." :
 ## Independent Review
 
 Return exactly \`APPROVE_PRODUCTION_READY\` or \`BLOCK_NOT_PRODUCTION_READY\`. Conditional or self-approval is blocking. Approval requires trusted pilot CSV/XLSX, V2-029 production-readiness, V2-004 role provisioning, RLS/atomicity/XLSX/API/privacy/forbidden-scope evidence, trusted staging rollback, checkout binding, and all paired slice approvals.
+`;
+}
+
+function renderV2033CompatibilityPacket({
+  status,
+  changed,
+  diffStat,
+  evidencePath,
+  evidence,
+  commitSha,
+  reviewedCheckout,
+  checks,
+  classification,
+}) {
+  const failed = checks.filter((item) => item.status !== "pass");
+  return `# V2-033 Current-Spec Import-Kind Compatibility Reviewer Packet
+
+Generated: ${new Date().toISOString()}
+Scope: current-spec-compatibility
+Slice Scope Verdict: ${classification.slice_scope_verdict}
+Production Readiness Verdict: ${classification.production_readiness_verdict}
+Commit SHA: ${commitSha}
+Evidence Checkout: ${formatReviewedCheckout(reviewedCheckout)}
+
+## Bounded Scope
+
+- Preserve immutable \`stock_sheet | fresh_produce_sheet\` lineage from V2-029 through V2-033 staging, runtime, public contracts, generated client, telemetry, fixtures, and rollback evidence.
+- Preserve V2-024 as the only catalog, stock, checkout, and order authority.
+- Exclude publication, live ERP/POS adapters, writeback, local agents, and V2-048.
+
+## Verdict Separation
+
+The slice verdict covers repository-owned compatibility only. It never authorizes production. Protected pilot executions, V2-029 certification, V2-004 role proof, staging rollback, and detached Plan 32 attestation remain separate production gates.
+
+## Evidence
+
+- Verification ledger: ${evidencePath}
+- Fixture ledger: docs/release/production-readiness/v2-033/import-kind-fixture-ledger.json
+- Paired reviews: Plans 23, 25, 27, 29, and 31
+- Final bounded review: docs/release/production-readiness/v2-033/reviews/32-import-kind-final/review.md
+
+${formatEvidenceMarkdown(evidence)}
+
+## Classification Checks
+
+${checks.map((item) => `- ${item.status === "pass" ? "PASS" : "FAIL"} \`${item.code}\`: ${item.message}`).join("\n")}
+
+## Slice Blockers
+
+${classification.slice_blockers.length === 0 ? "- None." : classification.slice_blockers.map((code) => `- ${code}`).join("\n")}
+
+## Production-Only Blockers
+
+${classification.production_only_blockers.length === 0 ? "- None." : classification.production_only_blockers.map((code) => `- ${code}`).join("\n")}
+
+## Git Status
+
+\`\`\`text
+${status.stdout.trim()}
+\`\`\`
+
+## Changed Files
+
+\`\`\`text
+${changed.stdout.trim()}
+\`\`\`
+
+## Diff Stat
+
+\`\`\`text
+${diffStat.stdout.trim()}
+\`\`\`
+
+Failed check count: ${failed.length}
 `;
 }
 
@@ -1497,8 +1623,9 @@ async function main() {
   }
   const out = valueAfter("--out") ?? defaultOutForSpec(spec);
   const evidencePath = valueAfter("--evidence") ?? defaultEvidenceForSpec(spec);
-  const result = await buildReviewerPacket({ root: process.cwd(), spec, out, evidencePath });
-  const blockedPacketWritten = (spec === "V2-024" || spec === "V2-033") && result.packetWritten === true;
+  const scope = valueAfter("--scope");
+  const result = await buildReviewerPacket({ root: process.cwd(), spec, scope, out, evidencePath });
+  const blockedPacketWritten = (spec === "V2-024" || (spec === "V2-033" && scope !== "current-spec-compatibility")) && result.packetWritten === true;
   const checks = result.ok || blockedPacketWritten
     ? [
         {

@@ -17,6 +17,7 @@ type parserTelemetry struct {
 	ParseRunRef      string
 	UploadRef        string
 	ParserVersion    string
+	ImportKind       ImportKind
 	State            RunState
 	Code             string
 	Result           string
@@ -34,10 +35,13 @@ type parserRowCounts struct {
 }
 
 func emitParserRunOutcome(format SourceFormat, state RunState, code, result string, signal parserTelemetry, counts *parserRowCounts) {
-	_ = recordParserRun(format, state, code, result)
-	_ = recordParserDuration(format, result, signal.Duration)
+	if !validImportKind(signal.ImportKind) {
+		return
+	}
+	_ = recordParserRun(signal.ImportKind, format, state, code, result)
+	_ = recordParserDuration(signal.ImportKind, format, result, signal.Duration)
 	if counts != nil {
-		_ = recordParserRows(*counts)
+		_ = recordParserRows(signal.ImportKind, *counts)
 		signal.RowCountPhysical = uint64(counts.Physical) // #nosec G115 -- parser limits cap counts at 50,000
 		signal.RowCountStaged = uint64(counts.Staged)     // #nosec G115 -- parser limits cap counts at 50,000
 		signal.RowCountError = uint64(counts.Error)       // #nosec G115 -- parser limits cap counts at 50,000
@@ -67,6 +71,12 @@ func validatedParserTelemetryFields(signal parserTelemetry) (map[string]string, 
 		"result":         signal.Result,
 		"digest_prefix":  signal.DigestPrefix,
 	}
+	if signal.ImportKind != "" {
+		if !validImportKind(signal.ImportKind) {
+			return nil, errors.New("import parser telemetry import kind is invalid")
+		}
+		optional["import_kind"] = string(signal.ImportKind)
+	}
 	for key, value := range optional {
 		if value != "" {
 			fields[key] = value
@@ -86,23 +96,25 @@ func recordParserTelemetry(signal parserTelemetry) error {
 	return observability.RecordImportParserLogFields(fields)
 }
 
-func recordParserRun(format SourceFormat, state RunState, code, result string) error {
+func recordParserRun(kind ImportKind, format SourceFormat, state RunState, code, result string) error {
 	return observability.RecordStorefrontMetric("import_parser_runs_total", map[string]string{
-		"format": string(format),
-		"state":  string(state),
-		"code":   code,
-		"result": result,
+		"import_kind": string(kind),
+		"format":      string(format),
+		"state":       string(state),
+		"code":        code,
+		"result":      result,
 	})
 }
 
-func recordParserDuration(format SourceFormat, result string, duration time.Duration) error {
+func recordParserDuration(kind ImportKind, format SourceFormat, result string, duration time.Duration) error {
 	return observability.RecordStorefrontHistogram("import_parser_duration_seconds_bucket", map[string]string{
-		"format": string(format),
-		"result": result,
+		"import_kind": string(kind),
+		"format":      string(format),
+		"result":      result,
 	}, duration.Seconds())
 }
 
-func recordParserRows(counts parserRowCounts) error {
+func recordParserRows(kind ImportKind, counts parserRowCounts) error {
 	for _, count := range []struct {
 		result string
 		value  int
@@ -119,7 +131,7 @@ func recordParserRows(counts parserRowCounts) error {
 		}
 		if err := observability.RecordStorefrontMetricCount(
 			"import_parser_rows_total",
-			map[string]string{"result": count.result},
+			map[string]string{"import_kind": string(kind), "result": count.result},
 			uint64(count.value),
 		); err != nil {
 			return err

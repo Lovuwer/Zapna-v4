@@ -138,7 +138,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 			_ = recordParserTelemetry(parserTelemetry{
 				EventName: "import_parser.idempotency", RequestID: requestID,
 				ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
-				ParserVersion: authority.ParserVersion, State: authority.State,
+				ParserVersion: authority.ParserVersion, ImportKind: authority.ImportKind, State: authority.State,
 				Code: "idempotency_replay", Result: "replay", Duration: time.Since(startedAt),
 				DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
 			})
@@ -147,7 +147,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 		emitParserRunOutcome(authority.SourceFormat, RunStateStaged, "none", "success", parserTelemetry{
 			EventName: "import_parser.worker", RequestID: requestID,
 			ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
-			ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+			ParserVersion: authority.ParserVersion, ImportKind: authority.ImportKind, Duration: time.Since(startedAt),
 			DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
 		}, &outcome.counts)
 		return nil
@@ -158,7 +158,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 		emitParserRunOutcome(authority.SourceFormat, authority.State, code, result, parserTelemetry{
 			EventName: "import_parser.worker", RequestID: requestID,
 			ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
-			ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+			ParserVersion: authority.ParserVersion, ImportKind: authority.ImportKind, Duration: time.Since(startedAt),
 			DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
 		}, nil)
 		if code == "idempotency_conflict" {
@@ -177,7 +177,7 @@ func (worker *ParseRunWorker) Run(ctx context.Context, job ParseRunWorkerJob) er
 	emitParserRunOutcome(authority.SourceFormat, terminal, code, result, parserTelemetry{
 		EventName: "import_parser.worker", RequestID: requestID,
 		ParseRunRef: "parse_run:" + authority.ParseRunID, UploadRef: "upload:" + authority.UploadID,
-		ParserVersion: authority.ParserVersion, Duration: time.Since(startedAt),
+		ParserVersion: authority.ParserVersion, ImportKind: authority.ImportKind, Duration: time.Since(startedAt),
 		DigestPrefix: parserDigestPrefix(authority.UploadSHA256),
 	}, nil)
 	if code == "emergency_stop" {
