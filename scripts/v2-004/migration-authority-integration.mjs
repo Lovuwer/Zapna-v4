@@ -202,6 +202,7 @@ function foundationCommands() {
     "TestMigrationAuthorityRejectsMigratorOwnedAdditiveRelation",
     "TestMigrationAuthorityRejectsMigratorOwnedNonRelationObject",
     "TestMigrationAuthorityRejectsPermanentMigratorRelationAuthority",
+    "TestMigrationAuthorityRejectsOwnerOwnedV2033NameOverloadBeforeMutation",
     "TestMigrationAuthorityRejectsNonPublicAdditiveRelation",
     "TestCutoverRejectsMigratorPrivilegeOnNonPublicSchema",
     "TestCutoverRejectsOwnerAuthorityOnNonPublicSchema",
