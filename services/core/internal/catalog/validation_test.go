@@ -263,6 +263,99 @@ func TestValidationCheckoutCompatibilityFailsClosedBeforeStockAndVersion(t *test
 	}
 }
 
+func TestValidationPublishStaticCompatibility(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+		ok     bool
+	}{
+		{name: "ready image is statically valid", ok: true},
+		{name: "pending non-orderable is statically valid", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStatePending
+			f.Listing.IsOrderable = false
+		}, ok: true},
+		{name: "blocked non-orderable is statically valid", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStateBlocked
+			f.Listing.IsOrderable = false
+		}, ok: true},
+		{name: "blank catalog kind", mutate: func(f *CatalogFixture) {
+			f.Product.CatalogKind = ""
+		}},
+		{name: "unknown catalog kind", mutate: func(f *CatalogFixture) {
+			f.Product.CatalogKind = CatalogKind("stock_sheet")
+		}},
+		{name: "blank image state", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = ""
+		}},
+		{name: "unknown image state", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageState("clean")
+		}},
+		{name: "pending orderable", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStatePending
+		}},
+		{name: "blocked orderable", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStateBlocked
+		}},
+		{name: "ready without image ID", mutate: func(f *CatalogFixture) {
+			f.Product.ImageUploadID = ""
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			if tt.mutate != nil {
+				tt.mutate(&fixture)
+			}
+			result := validateStaticCompatibility(fixture)
+			if result.OK() != tt.ok {
+				t.Fatalf("validateStaticCompatibility() = %#v, want OK=%t", result, tt.ok)
+			}
+		})
+	}
+}
+
+func TestValidationCheckoutCompatibilityMatrix(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*CatalogFixture)
+		ok     bool
+	}{
+		{name: "ready orderable", ok: true},
+		{name: "ready non-orderable", mutate: func(f *CatalogFixture) {
+			f.Listing.IsOrderable = false
+		}},
+		{name: "blank catalog kind", mutate: func(f *CatalogFixture) {
+			f.Product.CatalogKind = ""
+		}},
+		{name: "blank image state", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = ""
+		}},
+		{name: "pending non-orderable", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStatePending
+			f.Listing.IsOrderable = false
+		}},
+		{name: "blocked non-orderable", mutate: func(f *CatalogFixture) {
+			f.Listing.PrimaryImageState = PrimaryImageStateBlocked
+			f.Listing.IsOrderable = false
+		}},
+		{name: "ready without image ID", mutate: func(f *CatalogFixture) {
+			f.Product.ImageUploadID = ""
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := publishedFixture()
+			if tt.mutate != nil {
+				tt.mutate(&fixture)
+			}
+			result := ValidateCheckoutCompatibility(readyEligibilityInput(fixture))
+			if result.OK() != tt.ok {
+				t.Fatalf("ValidateCheckoutCompatibility() = %#v, want OK=%t", result, tt.ok)
+			}
+		})
+	}
+}
+
 func TestValidationRejectsMissingPublishedLineageForReadsAndCheckout(t *testing.T) {
 	tests := []struct {
 		name            string

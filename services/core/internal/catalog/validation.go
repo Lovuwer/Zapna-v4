@@ -220,30 +220,16 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 
 func ValidatePublishCompatibility(input CatalogPublicationEligibilityInput) ValidationResult {
 	fixture := input.Fixture
-	if !fixture.Product.CatalogKind.Valid() {
-		return problem(ProblemListingNotPublished, "catalog_kind", "invalid_catalog_kind")
+	if result := validateStaticCompatibility(fixture); !result.OK() {
+		return result
 	}
-	if !fixture.Listing.PrimaryImageState.Valid() {
-		return problem(ProblemListingNotPublished, "primary_image_state", "invalid_primary_image_state")
-	}
-
-	switch fixture.Listing.PrimaryImageState {
-	case PrimaryImageStatePending, PrimaryImageStateBlocked:
-		if fixture.Listing.IsOrderable {
-			return problem(ProblemListingNotPublished, "is_orderable", "primary_image_not_ready")
-		}
+	if fixture.Listing.PrimaryImageState != PrimaryImageStateReady {
 		return okResult()
-	case PrimaryImageStateReady:
-		if strings.TrimSpace(fixture.Product.ImageUploadID) == "" {
-			return problem(ProblemListingNotPublished, "image_upload_id", "primary_image_required")
-		}
-		if !input.ImageReadiness.Ready || input.ImageReadiness.Reason != ImageReadinessReady {
-			return compatibilityNotPublished()
-		}
-		return okResult()
-	default:
-		return problem(ProblemListingNotPublished, "primary_image_state", "invalid_primary_image_state")
 	}
+	if !input.ImageReadiness.Ready || input.ImageReadiness.Reason != ImageReadinessReady {
+		return compatibilityNotPublished()
+	}
+	return okResult()
 }
 
 func ValidateCheckoutCompatibility(input CatalogPublicationEligibilityInput) ValidationResult {
@@ -465,6 +451,25 @@ func validateCatalogStateValues(input CatalogFixture) ValidationResult {
 	}
 	if !knownStockState(input.Stock.StockState) {
 		return problem(ProblemStockUnavailable, "stock_state", "invalid_stock_state")
+	}
+	return okResult()
+}
+
+func validateStaticCompatibility(input CatalogFixture) ValidationResult {
+	if !input.Product.CatalogKind.Valid() {
+		return problem(ProblemListingNotPublished, "catalog_kind", "invalid_catalog_kind")
+	}
+	if !input.Listing.PrimaryImageState.Valid() {
+		return problem(ProblemListingNotPublished, "primary_image_state", "invalid_primary_image_state")
+	}
+	if input.Listing.PrimaryImageState != PrimaryImageStateReady {
+		if input.Listing.IsOrderable {
+			return problem(ProblemListingNotPublished, "is_orderable", "primary_image_not_ready")
+		}
+		return okResult()
+	}
+	if strings.TrimSpace(input.Product.ImageUploadID) == "" {
+		return problem(ProblemListingNotPublished, "image_upload_id", "primary_image_required")
 	}
 	return okResult()
 }

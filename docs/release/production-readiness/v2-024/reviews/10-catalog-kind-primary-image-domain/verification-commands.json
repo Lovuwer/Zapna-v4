@@ -87,6 +87,65 @@
       "summary": "No SQL, migration, route, OpenAPI, generated-client, persistence, V2-029 production, V2-025, V2-035, V2-048, or V2-066 path was edited by Plan 10."
     }
   ],
+  "repair_1": {
+    "finding": "The first implementation duplicated static catalog/image compatibility rules inside the injected-readiness helper and omitted complete status and checkout matrix coverage.",
+    "implementation_base_sha": "b24cc703f508337829c02afcae5d6748d69feaeb",
+    "plan_boundary_amendment_sha": "9a76e65baa437562609709993e5bc4d0a651dbdb",
+    "red": {
+      "command": "cd services/core && go test ./internal/catalog -run \"Test.*(Validation|Publish|Checkout).*Compatibility\" -count=1",
+      "exit_code": 1,
+      "duration_seconds": 9,
+      "summary": "Direct compatibility regression cases demonstrated that the established live validators did not yet carry catalog_kind or primary_image_state.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-red-b24cc70/plan10-repair-red.log"
+    },
+    "rejected_composition_attempt": {
+      "focused_commands_exit_code": 0,
+      "full_package_exit_code": 1,
+      "summary": "Composing the static seam into live publish and snapshot validators before Plans 11-12 caused 14 top-level catalog tests to fail because pre-migration request, query, and runtime adapters truthfully carry zero compatibility facts. The attempt returned invalid_catalog_kind before existing publish and snapshot assertions.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green1-b24cc70/plan10-repair-results/package.log",
+      "adjudication": "Do not expand into Plan 11 persistence/runtime or Plan 12 contract paths, and do not invent packaged/ready defaults. Keep the shared static validator inside the pure Plan 10 seam; Plans 11-12 own authoritative live composition after the facts exist."
+    },
+    "tested_source": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70",
+      "owned_repair_manifest_sha256": "c29d8f2870ece944940272a8fdd1668e295912cb0b76ebc25c1a01bdde282a60",
+      "local_remote_file_hashes_matched": true,
+      "files": {
+        "services/core/internal/catalog/compatibility_test.go": "652181b2a7bf718b5928c8ca0ac22c5eb8e32274fd5081b90a13c1eae8b53576",
+        "services/core/internal/catalog/validation.go": "0d2d00568b5a99474520ff698c6c2b52e2b11edfd8410444f1b84fb48f3a27db",
+        "services/core/internal/catalog/validation_test.go": "b090bec65d40bf2186435960e6f74a4b80ac732f5ca3fd952117fd8c94e36f21"
+      }
+    },
+    "green": [
+      {
+        "command": "cd services/core && go test ./internal/catalog -run \"Test.*(CatalogKind|PrimaryImage|PublicationEligibility|CompatibilityFacts|CompatibilityHash)\" -count=1",
+        "exit_code": 0,
+        "duration_seconds": 9,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.012s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/focused-domain.log"
+      },
+      {
+        "command": "cd services/core && go test ./internal/catalog -run \"Test.*(Validation|Publish|Checkout).*Compatibility\" -count=1",
+        "exit_code": 0,
+        "duration_seconds": 1,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.011s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/focused-validation.log"
+      },
+      {
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL sourced internally from the retained hardened test-only V2-033 PostgreSQL container; credential value was not printed or persisted",
+        "command": "cd services/core && go test ./internal/catalog -count=1",
+        "exit_code": 0,
+        "duration_seconds": 10,
+        "summary": "ok github.com/zapna/core/internal/catalog 8.305s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/package.log"
+      },
+      {
+        "command": "gofmt -d services/core/internal/catalog/compatibility_test.go services/core/internal/catalog/validation.go services/core/internal/catalog/validation_test.go",
+        "exit_code": 0,
+        "summary": "0 diff bytes",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/gofmt.diff"
+      }
+    ]
+  },
   "disposable_test_resources": [
     {
       "name": "v2-024-plan10-pg-bb36fba",

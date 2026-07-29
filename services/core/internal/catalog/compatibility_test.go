@@ -159,11 +159,20 @@ func TestCatalogPublicationEligibilityRequiresPublishedDependencies(t *testing.T
 		{name: "hidden product", mutate: func(f *CatalogFixture) {
 			f.Product.Status = ProductStatusHidden
 		}},
+		{name: "archived product", mutate: func(f *CatalogFixture) {
+			f.Product.Status = ProductStatusArchived
+		}},
 		{name: "draft listing", mutate: func(f *CatalogFixture) {
 			f.Listing.Status = ListingStatusDraft
 		}},
 		{name: "hidden listing", mutate: func(f *CatalogFixture) {
 			f.Listing.Status = ListingStatusHidden
+		}},
+		{name: "out-of-stock listing", mutate: func(f *CatalogFixture) {
+			f.Listing.Status = ListingStatusOutOfStock
+		}},
+		{name: "archived listing", mutate: func(f *CatalogFixture) {
+			f.Listing.Status = ListingStatusArchived
 		}},
 		{name: "hidden category", mutate: func(f *CatalogFixture) {
 			f.Category.Status = CategoryStatusHidden
