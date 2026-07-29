@@ -2082,6 +2082,257 @@ test("classifies additive and breaking schema changes", () => {
   assert.equal(apiGate.classifyOpenAPIChange(baseline, breaking, "V2-050").change_class, "breaking");
 });
 
+test("V2-024 catalog kind primary image compatibility authority is Git-bound", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+
+  assert.deepEqual(Object.keys(authority.fixture).sort(), [
+    "request_exception_id",
+    "request_projection_sha256",
+    "request_scope",
+    "response_exception_id",
+    "response_projection_sha256",
+    "schema_version",
+    "source_head",
+    "source_sha256",
+  ]);
+  assert.equal(authority.fixture.schema_version, "v2-024-catalog-compatibility-prechange.v1");
+  assert.equal(
+    authority.fixture.response_exception_id,
+    "v2_024_catalog_compatibility_required_response_addition_v1",
+  );
+  assert.equal(
+    authority.fixture.request_exception_id,
+    "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
+  );
+  assert.equal(authority.fixture.source_head, "e83d210b4ab63aeb74098a44a9f7de4b0bfc2662");
+  assert.deepEqual(authority.fixture.request_scope, {
+    header: "X-Internal-API-Version",
+    method: "POST",
+    operation_id: "publishCatalog",
+    path: "/v1/internal/catalog/publish",
+    value: "1",
+  });
+  assert.match(authority.fixture.response_projection_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.match(authority.fixture.request_projection_sha256, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(authority.fixture.source_sha256).sort(), ["service", "storefront"]);
+});
+
+test("V2-024 catalog kind primary image compatibility authority rejects fixture mutations", async () => {
+  const root = join(tmpdir(), `zapna-v2-024-compat-authority-${Date.now()}`);
+  await rm(root, { recursive: true, force: true });
+  const cloned = spawnSync("git", ["clone", "-q", "--shared", process.cwd(), root], { encoding: "utf8" });
+  assert.equal(cloned.status, 0, cloned.stderr);
+  const fixturePath = "scripts/repo/fixtures/v2-024/catalog-compatibility-prechange.v1.json";
+  await mkdir(join(root, "scripts/repo/fixtures/v2-024"), { recursive: true });
+  const original = JSON.parse(await readFile(join(process.cwd(), fixturePath), "utf8"));
+  const cases = [
+    ["wrong source", (fixture) => {
+      fixture.source_head = "0".repeat(40);
+    }],
+    ["wrong projection digest", (fixture) => {
+      fixture.response_projection_sha256 = `sha256:${"0".repeat(64)}`;
+    }],
+    ["wrong source digest", (fixture) => {
+      fixture.source_sha256.service = `sha256:${"0".repeat(64)}`;
+    }],
+    ["wrong header discriminator", (fixture) => {
+      fixture.request_scope.header = "X-Other-Version";
+    }],
+    ["generic exception", (fixture) => {
+      fixture.response_exception_id = "required_response_addition";
+    }],
+    ["extra authority", (fixture) => {
+      fixture.emergency_exception = { approved: true };
+    }],
+  ];
+  for (const [name, mutate] of cases) {
+    const fixture = structuredClone(original);
+    mutate(fixture);
+    await writeFile(join(root, fixturePath), `${canonicalTestJSON(fixture)}\n`);
+    await assert.rejects(
+      apiGate.loadV2024CompatibilityAuthority(root),
+      /V2-024|fixture|projection|scope/i,
+      name,
+    );
+  }
+  await writeFile(join(root, fixturePath), `${JSON.stringify(original, null, 2)}\n`);
+  await assert.rejects(
+    apiGate.loadV2024CompatibilityAuthority(root),
+    /canonical JSON/i,
+    "noncanonical fixture",
+  );
+});
+
+test("V2-024 required response classifier preserves all frozen compatibility baselines", async () => {
+  const expected = new Map([
+    ["packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json", "9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10"],
+    ["packages/api-contracts/openapi/core-service.v1.compat-baseline.json", "3f3ae13f5d469f2881234a0d942316bef60dfb77b607a9bf621f8965856071dd"],
+    ["packages/api-contracts/openapi/core.v1.compat-baseline.json", "9382b8ee1112e5e7eef5f7a95ac54eb7991aaea454d38738290e77a3e3ba4c10"],
+  ]);
+  for (const [path, digest] of expected) {
+    const actual = createHash("sha256").update(await readFile(join(process.cwd(), path))).digest("hex");
+    assert.equal(actual, digest, path);
+  }
+});
+
+test("V2-024 required response exception classifies exactly thirteen catalog kind primary image records", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const candidate = apiGate.createV2024RequiredResponseCandidate(authority.responseProjection);
+  const result = await apiGate.classifyV2024RequiredResponseException(process.cwd(), candidate);
+
+  assert.equal(result.change_class, "additive");
+  assert.equal(result.required_response_exception_state, "applicable");
+  assert.deepEqual(result.required_response_exception_ids, [
+    "v2_024_catalog_compatibility_required_response_addition_v1",
+  ]);
+  assert.equal(result.required_response_exception_changes.length, 13);
+  assert.equal(result.ordinary_compatibility_changes.length, 0);
+  for (const change of result.required_response_exception_changes) {
+    assert.equal(change.change_class, "additive");
+    assert.equal(
+      change.required_response_exception_id,
+      "v2_024_catalog_compatibility_required_response_addition_v1",
+    );
+  }
+});
+
+test("V2-024 catalog kind primary image request migration classifies exactly two body members", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const candidate = apiGate.createV2024PublishRequestCandidate(authority.requestProjection);
+  const result = await apiGate.classifyV2024PublishRequestMigration(process.cwd(), candidate);
+
+  assert.equal(result.change_class, "breaking");
+  assert.equal(result.publish_request_migration_state, "applicable");
+  assert.deepEqual(result.publish_request_migration_ids, [
+    "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
+  ]);
+  assert.equal(result.publish_request_migration_changes.length, 2);
+  assert.equal(result.ordinary_compatibility_changes.length, 0);
+  for (const change of result.publish_request_migration_changes) {
+    assert.equal(change.change_class, "breaking");
+    assert.equal(
+      change.publish_request_migration_id,
+      "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1",
+    );
+  }
+});
+
+test("V2-024 catalog kind primary image required response exception rejects partial and broad mutations", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const exact = apiGate.createV2024RequiredResponseCandidate(authority.responseProjection);
+  const cases = [
+    ["partial", (value) => {
+      delete value.storefront.components.schemas.CatalogListingProductResponse.properties.catalog_kind;
+      value.storefront.components.schemas.CatalogListingProductResponse.required =
+        value.storefront.components.schemas.CatalogListingProductResponse.required
+          .filter((item) => item !== "catalog_kind");
+    }],
+    ["optional", (value) => {
+      value.service.components.schemas.CatalogVisibilityListingResponse.required =
+        value.service.components.schemas.CatalogVisibilityListingResponse.required
+          .filter((item) => item !== "primary_image_state");
+    }],
+    ["wrong enum", (value) => {
+      value.service.components.schemas.CatalogListingProductResponse.properties.catalog_kind.enum.push("other");
+    }],
+    ["open enum", (value) => {
+      value.storefront.components.schemas.CatalogListingSummary.properties.primary_image_state[
+        "x-zapna-enum-mode"
+      ] = "open";
+    }],
+    ["unrelated response", (value) => {
+      const schema = value.service.components.schemas.CatalogPublishApplyResponse;
+      schema.properties.unrelated = { type: "string" };
+      schema.required.push("unrelated");
+    }],
+    ["request drift", (value) => {
+      value.service.components.schemas.CatalogPublishProductInput.properties.catalog_kind = {
+        type: "string",
+      };
+    }],
+    ["operation drift", (value) => {
+      value.storefront.paths["/v1/catalog/listings"].get.operationId = "otherCatalogList";
+    }],
+    ["parameter drift", (value) => {
+      value.service.paths["/v1/internal/catalog/publish"].post.parameters.push({
+        in: "query",
+        name: "catalog_kind",
+        required: false,
+        schema: { type: "string" },
+      });
+    }],
+  ];
+
+  for (const [name, mutate] of cases) {
+    const candidate = structuredClone(exact);
+    mutate(candidate);
+    const result = await apiGate.classifyV2024RequiredResponseException(process.cwd(), candidate);
+    assert.equal(result.change_class, "breaking", name);
+    assert.equal(result.required_response_exception_state, "blocked", name);
+    assert.deepEqual(result.required_response_exception_ids, [], name);
+  }
+});
+
+test("V2-024 catalog kind primary image request migration rejects every mutation outside two body members", async () => {
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const exact = apiGate.createV2024PublishRequestCandidate(authority.requestProjection);
+  const cases = [
+    ["partial", (value) => {
+      delete value.service.components.schemas.CatalogPublishProductInput.properties.catalog_kind;
+      value.service.components.schemas.CatalogPublishProductInput.required =
+        value.service.components.schemas.CatalogPublishProductInput.required
+          .filter((item) => item !== "catalog_kind");
+    }],
+    ["optional", (value) => {
+      value.service.components.schemas.CatalogPublishListingInput.required =
+        value.service.components.schemas.CatalogPublishListingInput.required
+          .filter((item) => item !== "primary_image_state");
+    }],
+    ["wrong enum", (value) => {
+      value.service.components.schemas.CatalogPublishListingInput.properties.primary_image_state.enum.push("other");
+    }],
+    ["response drift", (value) => {
+      value.service.components.schemas.CatalogPublishApplyResponse.properties.unrelated = {
+        type: "string",
+      };
+    }],
+    ["third request member", (value) => {
+      value.service.components.schemas.CatalogPublishProductInput.properties.unrelated = {
+        type: "string",
+      };
+      value.service.components.schemas.CatalogPublishProductInput.required.push("unrelated");
+    }],
+    ["wrong operation", (value) => {
+      value.service.paths["/v1/internal/catalog/publish"].post.operationId = "otherPublish";
+    }],
+    ["emergency marker", (value) => {
+      value.emergency_exception = { approved: true };
+    }],
+  ];
+
+  for (const [name, mutate] of cases) {
+    const candidate = structuredClone(exact);
+    mutate(candidate);
+    const result = await apiGate.classifyV2024PublishRequestMigration(process.cwd(), candidate);
+    assert.equal(result.change_class, "breaking", name);
+    assert.equal(result.publish_request_migration_state, "blocked", name);
+    assert.deepEqual(result.publish_request_migration_ids, [], name);
+  }
+});
+
+test("V2-024 catalog kind primary image live exception subsets stay not applicable before wire publication", async () => {
+  const checks = await apiGate.checkCompatibility(process.cwd(), "V2-024");
+  const compat = checks.find((check) => check.code === "DRIFT-API-COMPAT");
+
+  assert.equal(compat.status, "pass", compat.message);
+  assert.equal(compat.v2_024_required_response_exception_state, "not_applicable");
+  assert.deepEqual(compat.v2_024_required_response_exception_ids, []);
+  assert.deepEqual(compat.v2_024_required_response_exception_changes, []);
+  assert.equal(compat.v2_024_publish_request_migration_state, "not_applicable");
+  assert.deepEqual(compat.v2_024_publish_request_migration_ids, []);
+  assert.deepEqual(compat.v2_024_publish_request_migration_changes, []);
+});
+
 test("V2-033 live import_kind compatibility reports exact named exception and preserved ordinary authority", async () => {
   for (const spec of ["V2-050", "V2-033"]) {
     const checks = await apiGate.checkCompatibility(process.cwd(), spec);

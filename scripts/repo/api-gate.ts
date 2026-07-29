@@ -36,6 +36,79 @@ const V2_033_REQUIRED_RESPONSE_ADAPTER_PATH = "packages/api-contracts/fixtures/v
 const V2_033_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_033_import_kind_required_response_addition_v1";
 const V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA = "v2-033-import-kind-required-response-prechange.v1";
 const V2_033_APPROVED_PLAN_27_HEAD = "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e";
+const V2_024_COMPATIBILITY_FIXTURE_PATH = "scripts/repo/fixtures/v2-024/catalog-compatibility-prechange.v1.json";
+const V2_024_COMPATIBILITY_FIXTURE_SCHEMA = "v2-024-catalog-compatibility-prechange.v1";
+const V2_024_COMPATIBILITY_SOURCE_HEAD = "e83d210b4ab63aeb74098a44a9f7de4b0bfc2662";
+const V2_024_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_024_catalog_compatibility_required_response_addition_v1";
+const V2_024_PUBLISH_REQUEST_MIGRATION_ID = "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1";
+const V2_024_COMPATIBILITY_SOURCE_PATHS = {
+  service: SERVICE_OPENAPI_PATH,
+  storefront: OPENAPI_PATH,
+};
+const V2_024_RESPONSE_OPERATIONS = {
+  service: [
+    ["get", "/v1/catalog/listings", "listCatalogListings"],
+    ["get", "/v1/catalog/listings/{listing_id}", "getCatalogListing"],
+    ["post", "/v1/internal/catalog/listings/{listing_id}/snapshot", "createCatalogListingSnapshot"],
+    ["post", "/v1/internal/catalog/publish", "publishCatalog"],
+    ["post", "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility"],
+  ],
+  storefront: [
+    ["get", "/v1/catalog/listings", "listCatalogListings"],
+    ["get", "/v1/catalog/listings/{listing_id}", "getCatalogListing"],
+    ["post", "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility"],
+  ],
+};
+const V2_024_REQUEST_OPERATIONS = {
+  service: [["post", "/v1/internal/catalog/publish", "publishCatalog"]],
+};
+const V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS = [
+  ["CatalogListingProductResponse", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogListingSummary", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogListingDetail", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogSnapshotProductResponse", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogSnapshot", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogVisibilityListingResponse", "primary_image_state", "version", ["pending", "ready", "blocked"]],
+  ["CatalogPublishApplyResponse", "listing_fanout_updated_count", "mutation_counts", null],
+];
+const V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS = [
+  ["CatalogPublishProductInput", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogPublishListingInput", "primary_image_state", "version", ["pending", "ready", "blocked"]],
+];
+const V2_024_REQUIRED_RESPONSE_EVIDENCE = [
+  ["storefront", "get /v1/catalog/listings response.data.listings[].product.catalog_kind was added as required", "get /v1/catalog/listings response.data.listings[].product", false],
+  ["storefront", "get /v1/catalog/listings response.data.listings[].primary_image_state was added as required", "get /v1/catalog/listings response.data.listings[]", false],
+  ["storefront", "get /v1/catalog/listings/{listing_id} response.data.listing.product.catalog_kind was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing.product", false],
+  ["storefront", "get /v1/catalog/listings/{listing_id} response.data.listing.primary_image_state was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing", false],
+  ["storefront", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing.primary_image_state was added as required", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing", false],
+  ["service", "get /v1/catalog/listings response.data.listings[].product.catalog_kind was added as required", "get /v1/catalog/listings response.data.listings[].product", false],
+  ["service", "get /v1/catalog/listings response.data.listings[].primary_image_state was added as required", "get /v1/catalog/listings response.data.listings[]", false],
+  ["service", "get /v1/catalog/listings/{listing_id} response.data.listing.product.catalog_kind was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing.product", false],
+  ["service", "get /v1/catalog/listings/{listing_id} response.data.listing.primary_image_state was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing", false],
+  ["service", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.product.catalog_kind was added as required", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.product", false],
+  ["service", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.primary_image_state was added as required", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot", false],
+  ["service", "post /v1/internal/catalog/publish response.data.listing_fanout_updated_count was added as required", "post /v1/internal/catalog/publish response.data", false],
+  ["service", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing.primary_image_state was added as required", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing", false],
+].map(([surface, message, path, compatibilityExempt]) => ({
+  surface,
+  message,
+  path,
+  compatibility_exempt: compatibilityExempt,
+}));
+const V2_024_PUBLISH_REQUEST_EVIDENCE = [
+  {
+    surface: "service",
+    message: "post /v1/internal/catalog/publish request.rows[].listing.primary_image_state was added as required",
+    path: "post /v1/internal/catalog/publish request.rows[].listing",
+    compatibility_exempt: false,
+  },
+  {
+    surface: "service",
+    message: "post /v1/internal/catalog/publish request.rows[].product.catalog_kind was added as required",
+    path: "post /v1/internal/catalog/publish request.rows[].product",
+    compatibility_exempt: false,
+  },
+];
 const V2_033_REQUIRED_RESPONSE_SOURCE_PATHS = {
   service: SERVICE_OPENAPI_PATH,
   storefront: OPENAPI_PATH,
@@ -813,20 +886,36 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     service: serviceCurrent,
     storefront: current,
   });
+  const v2024Compatibility = await classifyLiveV2024Compatibility(root, {
+    service: serviceCurrent,
+    storefront: current,
+  });
   const requiredResponseEvidenceKeys = new Set(
     requiredResponseException.required_response_exception_changes.map(v2033RequiredResponseEvidenceKey),
   );
+  const v2024ResponseEvidenceKeys = new Set(
+    v2024Compatibility.response.required_response_exception_changes.map(v2024CompatibilityEvidenceKey),
+  );
+  const v2024RequestEvidenceKeys = new Set(
+    v2024Compatibility.request.publish_request_migration_changes.map(v2024CompatibilityEvidenceKey),
+  );
   const emergencyAllowed = await emergencyExceptionAllowed(root);
-  const trailerBreakingAllowed = emergencyAllowed.allowed || introducesHigherAPIMajor(baseline, current);
+  const trailerBreakingAllowed = emergencyAllowed.allowed ||
+    introducesHigherAPIMajor(baseline, current) ||
+    v2024Compatibility.request.publish_request_migration_state === "applicable";
   const enumViolations = findOpenAPIEnumModeViolations(current);
   const blockingChanges = classification.changes.filter((change) =>
     change.change_class === "breaking" &&
     !change.compatibility_exempt &&
-    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "storefront", ...change })));
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "storefront", ...change })) &&
+    !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "storefront", ...change })) &&
+    !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "storefront", ...change })));
   const blockingServiceChanges = serviceClassification.changes.filter((change) =>
     change.change_class === "breaking" &&
     !change.compatibility_exempt &&
-    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "service", ...change })));
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "service", ...change })) &&
+    !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "service", ...change })) &&
+    !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "service", ...change })));
   const failures = [];
   if (serviceArtifactPresent && sha256(baselineText) !== FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256) {
     failures.push("the frozen V2-050 storefront compatibility baseline was refreshed");
@@ -849,6 +938,12 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   if (requiredResponseException.required_response_exception_state === "blocked") {
     failures.push(`V2-033 required-response exception: ${requiredResponseException.blocking_reason}`);
   }
+  if (v2024Compatibility.response.required_response_exception_state === "blocked") {
+    failures.push(`V2-024 required-response exception: ${v2024Compatibility.response.blocking_reason}`);
+  }
+  if (v2024Compatibility.request.publish_request_migration_state === "blocked") {
+    failures.push(`V2-024 publish-request migration: ${v2024Compatibility.request.blocking_reason}`);
+  }
 
   const compatPaths = [
     OPENAPI_PATH,
@@ -860,6 +955,7 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     OLD_CLIENT_COMPAT_FIXTURE_PATH,
     V2_033_REQUIRED_RESPONSE_ADAPTER_PATH,
     V2_033_SEALED_OLD_CLIENT_PATH,
+    V2_024_COMPATIBILITY_FIXTURE_PATH,
   ];
   if (emergencyAllowed.allowed) {
     compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
@@ -871,7 +967,10 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
     ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
   ]
-    .filter((item) => !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)))
+    .filter((item) =>
+      !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)) &&
+      !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey(item)) &&
+      !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey(item)))
     .sort((left, right) => compareUnicodeCodePoints(canonicalJSONString(left), canonicalJSONString(right)));
   if (requiredResponseException.required_response_exception_state === "applicable" &&
       (spec === "V2-050" || spec === "V2-033")) {
@@ -892,7 +991,9 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     .reduce((detected, item) => {
       const changeClass = requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item))
         ? "additive"
-        : item.change_class;
+        : v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey(item))
+          ? "additive"
+          : item.change_class;
       return CHANGE_RANK[changeClass] > CHANGE_RANK[detected] ? changeClass : detected;
     }, "none");
   const compatCheck = {
@@ -915,6 +1016,12 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     required_response_exception_state: requiredResponseException.required_response_exception_state,
     required_response_exception_ids: requiredResponseException.required_response_exception_ids,
     required_response_exception_changes: requiredResponseException.required_response_exception_changes,
+    v2_024_required_response_exception_state: v2024Compatibility.response.required_response_exception_state,
+    v2_024_required_response_exception_ids: v2024Compatibility.response.required_response_exception_ids,
+    v2_024_required_response_exception_changes: v2024Compatibility.response.required_response_exception_changes,
+    v2_024_publish_request_migration_state: v2024Compatibility.request.publish_request_migration_state,
+    v2_024_publish_request_migration_ids: v2024Compatibility.request.publish_request_migration_ids,
+    v2_024_publish_request_migration_changes: v2024Compatibility.request.publish_request_migration_changes,
   };
   const trailerCheck = apiChangeTrailerCheck(root, effectiveChangeClass, trailerBreakingAllowed);
   const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
@@ -922,6 +1029,67 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     ? await collectV2033ImportParserContractChecks(root, current)
     : [];
   return [compatCheck, trailerCheck, oldClientCheck, ...v2033Checks];
+}
+
+async function classifyLiveV2024Compatibility(root, documents) {
+  const notApplicableResponse = {
+    change_class: "none",
+    required_response_exception_state: "not_applicable",
+    required_response_exception_ids: [],
+    required_response_exception_changes: [],
+    ordinary_compatibility_changes: [],
+  };
+  const notApplicableRequest = {
+    change_class: "none",
+    publish_request_migration_state: "not_applicable",
+    publish_request_migration_ids: [],
+    publish_request_migration_changes: [],
+    ordinary_compatibility_changes: [],
+  };
+  const responseExpected = Object.entries(V2_024_RESPONSE_OPERATIONS)
+    .reduce((count, [surface]) =>
+      count + V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS.filter(([schemaName]) =>
+        documents?.[surface]?.components?.schemas?.[schemaName]).length, 0);
+  const responsePresent = Object.entries(V2_024_RESPONSE_OPERATIONS)
+    .reduce((count, [surface]) =>
+      count + V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS.filter(([schemaName, member]) =>
+        documents?.[surface]?.components?.schemas?.[schemaName]?.properties?.[member]).length, 0);
+  let response = notApplicableResponse;
+  if (responsePresent > 0 && responsePresent !== responseExpected) {
+    response = blockedV2024RequiredResponse(
+      `current OpenAPI exposes ${responsePresent} of ${responseExpected} exact V2-024 response schema members`,
+    );
+  } else if (responsePresent === responseExpected && responseExpected > 0) {
+    try {
+      const candidate = {
+        service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_RESPONSE_OPERATIONS.service),
+        storefront: projectV2024CompatibilityOpenAPI(documents.storefront, "storefront", V2_024_RESPONSE_OPERATIONS.storefront),
+      };
+      response = await classifyV2024RequiredResponseException(root, candidate);
+    } catch (error) {
+      response = blockedV2024RequiredResponse(error.message);
+    }
+  }
+
+  const requestSchemas = documents?.service?.components?.schemas ?? {};
+  const requestPresent = V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.filter(([schemaName, member]) =>
+    requestSchemas?.[schemaName]?.properties?.[member]).length;
+  let request = notApplicableRequest;
+  if (requestPresent > 0 && requestPresent !== V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length) {
+    request = blockedV2024PublishRequest(
+      `current OpenAPI exposes ${requestPresent} of ${V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length} exact V2-024 publish request members`,
+    );
+  } else if (requestPresent === V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length) {
+    try {
+      const candidate = {
+        service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_REQUEST_OPERATIONS.service),
+      };
+      request = await classifyV2024PublishRequestMigration(root, candidate);
+    } catch (error) {
+      request = blockedV2024PublishRequest(error.message);
+    }
+  }
+  return { response, request };
 }
 
 async function classifyLiveV2033RequiredResponseException(root, documents) {
@@ -1106,6 +1274,291 @@ export function classifyOpenAPIChange(baseline, current, spec = "", options = {}
   };
 }
 
+export async function loadV2024CompatibilityAuthority(root) {
+  const authority = await deriveV2024CompatibilityProjections(root);
+  const fixturePath = join(root, V2_024_COMPATIBILITY_FIXTURE_PATH);
+  const fixtureText = await readFile(fixturePath, "utf8");
+  const fixture = parseIJSON(fixtureText, V2_024_COMPATIBILITY_FIXTURE_PATH);
+  const expectedKeys = [
+    "request_exception_id",
+    "request_projection_sha256",
+    "request_scope",
+    "response_exception_id",
+    "response_projection_sha256",
+    "schema_version",
+    "source_head",
+    "source_sha256",
+  ];
+  if (canonicalJSONString(Object.keys(fixture).sort()) !== canonicalJSONString(expectedKeys)) {
+    throw new Error("V2-024 compatibility fixture has missing or extra top-level fields");
+  }
+  if (fixture.schema_version !== V2_024_COMPATIBILITY_FIXTURE_SCHEMA ||
+      fixture.source_head !== V2_024_COMPATIBILITY_SOURCE_HEAD ||
+      fixture.response_exception_id !== V2_024_REQUIRED_RESPONSE_EXCEPTION_ID ||
+      fixture.request_exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID) {
+    throw new Error("V2-024 compatibility fixture identity is invalid");
+  }
+  const expectedScope = {
+    header: "X-Internal-API-Version",
+    method: "POST",
+    operation_id: "publishCatalog",
+    path: "/v1/internal/catalog/publish",
+    value: "1",
+  };
+  if (canonicalJSONString(fixture.request_scope) !== canonicalJSONString(expectedScope)) {
+    throw new Error("V2-024 publish request migration scope is invalid");
+  }
+  if (canonicalJSONString(fixture.source_sha256) !== canonicalJSONString(authority.sourceSha256) ||
+      fixture.response_projection_sha256 !== authority.responseProjectionSha256 ||
+      fixture.request_projection_sha256 !== authority.requestProjectionSha256) {
+    throw new Error("V2-024 compatibility fixture diverges from its Git-derived projections");
+  }
+  if (`${canonicalJSONString(fixture)}\n` !== fixtureText) {
+    throw new Error("V2-024 compatibility fixture bytes are not RFC 8785 canonical JSON");
+  }
+  return { fixture, ...authority };
+}
+
+export async function deriveV2024CompatibilityProjections(root) {
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", V2_024_COMPATIBILITY_SOURCE_HEAD, "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (ancestor.status !== 0) {
+    throw new Error(`V2-024 compatibility source ${V2_024_COMPATIBILITY_SOURCE_HEAD} is not an ancestor`);
+  }
+  const documents = {};
+  const sourceSha256 = {};
+  for (const surface of ["service", "storefront"]) {
+    const sourcePath = V2_024_COMPATIBILITY_SOURCE_PATHS[surface];
+    const blob = spawnSync("git", ["show", `${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (blob.status !== 0) {
+      throw new Error(`cannot read V2-024 compatibility source ${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`);
+    }
+    documents[surface] = parseIJSON(blob.stdout, `${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`);
+    sourceSha256[surface] = sha256(blob.stdout);
+  }
+  const responseProjection = {
+    service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_RESPONSE_OPERATIONS.service),
+    storefront: projectV2024CompatibilityOpenAPI(documents.storefront, "storefront", V2_024_RESPONSE_OPERATIONS.storefront),
+  };
+  const requestProjection = {
+    service: projectV2024CompatibilityOpenAPI(documents.service, "service", V2_024_REQUEST_OPERATIONS.service),
+  };
+  assertNoV2024CompatibilityPlacements(responseProjection, requestProjection);
+  return {
+    sourceHead: V2_024_COMPATIBILITY_SOURCE_HEAD,
+    sourceSha256,
+    responseProjection,
+    requestProjection,
+    responseProjectionSha256: sha256(canonicalJSONString(responseProjection)),
+    requestProjectionSha256: sha256(canonicalJSONString(requestProjection)),
+  };
+}
+
+export async function renderV2024CompatibilityFixture(root) {
+  const authority = await deriveV2024CompatibilityProjections(root);
+  return `${canonicalJSONString({
+    schema_version: V2_024_COMPATIBILITY_FIXTURE_SCHEMA,
+    response_exception_id: V2_024_REQUIRED_RESPONSE_EXCEPTION_ID,
+    request_exception_id: V2_024_PUBLISH_REQUEST_MIGRATION_ID,
+    request_scope: {
+      method: "POST",
+      path: "/v1/internal/catalog/publish",
+      operation_id: "publishCatalog",
+      header: "X-Internal-API-Version",
+      value: "1",
+    },
+    source_head: authority.sourceHead,
+    source_sha256: authority.sourceSha256,
+    response_projection_sha256: authority.responseProjectionSha256,
+    request_projection_sha256: authority.requestProjectionSha256,
+  })}\n`;
+}
+
+export function createV2024RequiredResponseCandidate(projection) {
+  const candidate = structuredClone(projection);
+  for (const surface of Object.keys(candidate)) {
+    for (const [schemaName, member, requiredAfter, enumValues] of V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS) {
+      const schema = candidate[surface]?.components?.schemas?.[schemaName];
+      if (!schema) continue;
+      addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues);
+    }
+  }
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "product", "catalog_kind"],
+    "packaged",
+  );
+  setV2024ExampleMember(candidate, "service", "/v1/catalog/listings/{listing_id}", "get", "200", ["listing", "primary_image_state"], "pending");
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/listings/{listing_id}/snapshot",
+    "post",
+    "200",
+    ["snapshot", "product", "catalog_kind"],
+    "fresh_produce",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/listings/{listing_id}/snapshot",
+    "post",
+    "200",
+    ["snapshot", "primary_image_state"],
+    "ready",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/operator/catalog/listings/{listing_id}/visibility",
+    "post",
+    "200",
+    ["listing", "primary_image_state"],
+    "ready",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/publish",
+    "post",
+    "202",
+    ["listing_fanout_updated_count"],
+    0,
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "product", "catalog_kind"],
+    "packaged",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "primary_image_state"],
+    "pending",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/operator/catalog/listings/{listing_id}/visibility",
+    "post",
+    "200",
+    ["listing", "primary_image_state"],
+    "ready",
+  );
+  return candidate;
+}
+
+export function createV2024PublishRequestCandidate(projection) {
+  const candidate = structuredClone(projection);
+  for (const [schemaName, member, requiredAfter, enumValues] of V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS) {
+    const schema = candidate.service?.components?.schemas?.[schemaName];
+    addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues);
+  }
+  return candidate;
+}
+
+export async function classifyV2024RequiredResponseException(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2024CompatibilityAuthority(root);
+  } catch (error) {
+    return blockedV2024RequiredResponse(error.message);
+  }
+  const expected = createV2024RequiredResponseCandidate(authority.responseProjection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2024RequiredResponse("candidate differs from the exact thirteen-record V2-024 response addition");
+  }
+  const ordinary = classifyV2024ProjectionChanges(authority.responseProjection, candidate);
+  if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
+      canonicalJSONString(V2_024_REQUIRED_RESPONSE_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
+    return blockedV2024RequiredResponse("ordinary comparator did not produce the exact thirteen response records", ordinary);
+  }
+  return {
+    change_class: "additive",
+    required_response_exception_state: "applicable",
+    required_response_exception_ids: [V2_024_REQUIRED_RESPONSE_EXCEPTION_ID],
+    required_response_exception_changes: ordinary.map((change) => ({
+      ...change,
+      change_class: "additive",
+      required_response_exception_id: V2_024_REQUIRED_RESPONSE_EXCEPTION_ID,
+    })),
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishRequestMigration(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2024CompatibilityAuthority(root);
+  } catch (error) {
+    return blockedV2024PublishRequest(error.message);
+  }
+  const expected = createV2024PublishRequestCandidate(authority.requestProjection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2024PublishRequest("candidate differs from the exact two-member V2-024 publish request migration");
+  }
+  const ordinary = classifyV2024ProjectionChanges(authority.requestProjection, candidate);
+  if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
+      canonicalJSONString(V2_024_PUBLISH_REQUEST_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
+    return blockedV2024PublishRequest("ordinary comparator did not produce the exact two publish request records", ordinary);
+  }
+  return {
+    change_class: "breaking",
+    publish_request_migration_state: "applicable",
+    publish_request_migration_ids: [V2_024_PUBLISH_REQUEST_MIGRATION_ID],
+    publish_request_migration_changes: ordinary.map((change) => ({
+      ...change,
+      publish_request_migration_id: V2_024_PUBLISH_REQUEST_MIGRATION_ID,
+    })),
+    ordinary_compatibility_changes: [],
+  };
+}
+
+function classifyV2024ProjectionChanges(baseline, current) {
+  return Object.keys(baseline).flatMap((surface) =>
+    classifyOpenAPIChange(baseline[surface], current[surface], "V2-050").changes
+      .map((change) => ({ surface, ...change })));
+}
+
+function blockedV2024RequiredResponse(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    required_response_exception_state: "blocked",
+    required_response_exception_ids: [],
+    required_response_exception_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function blockedV2024PublishRequest(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_request_migration_state: "blocked",
+    publish_request_migration_ids: [],
+    publish_request_migration_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
 export async function loadV2033RequiredResponseAuthority(root) {
   const authority = await deriveV2033RequiredResponseProjection(root);
   const { projection, reviewedHead } = authority;
@@ -1284,6 +1737,90 @@ function v2033RequiredResponseExpectedEvidence() {
 
 function v2033RequiredResponseEvidenceKey(item) {
   return `${item.surface}\u0000${item.message}\u0000${item.path}\u0000${item.compatibility_exempt}`;
+}
+
+function v2024CompatibilityEvidenceKey(item) {
+  return `${item.surface}\u0000${item.message}\u0000${item.path}\u0000${item.compatibility_exempt}`;
+}
+
+function projectV2024CompatibilityOpenAPI(openapi, surface, inventory) {
+  const paths = {};
+  for (const [method, path, operationId] of inventory) {
+    const sourcePathItem = openapi?.paths?.[path];
+    const operation = sourcePathItem?.[method];
+    if (!operation || operation.operationId !== operationId) {
+      throw new Error(`V2-024 ${surface} source lacks exact ${method.toUpperCase()} ${path} ${operationId}`);
+    }
+    if (!paths[path]) {
+      paths[path] = Object.fromEntries(
+        Object.entries(sourcePathItem)
+          .filter(([key]) => !isHTTPMethod(key))
+          .map(([key, value]) => [key, structuredClone(value)]),
+      );
+    }
+    paths[path][method] = structuredClone(operation);
+  }
+  const projection = {
+    openapi: openapi.openapi,
+    info: structuredClone(openapi.info),
+    paths,
+    components: {},
+  };
+  for (const key of ["jsonSchemaDialect", "servers", "tags", "externalDocs"]) {
+    if (openapi[key] !== undefined) projection[key] = structuredClone(openapi[key]);
+  }
+  includeV2033ReferenceClosure(openapi, projection);
+  return projection;
+}
+
+function assertNoV2024CompatibilityPlacements(responseProjection, requestProjection) {
+  const responsePlacements = [];
+  const forbiddenResponseMembers = new Set(["catalog_kind", "primary_image_state", "listing_fanout_updated_count"]);
+  walkJSON(responseProjection, (_value, key, path) => {
+    if (forbiddenResponseMembers.has(key)) responsePlacements.push(path);
+  });
+  if (responsePlacements.length > 0) {
+    throw new Error(`V2-024 response pre-change projection already contains compatibility members: ${responsePlacements.join(", ")}`);
+  }
+  const requestPlacements = [];
+  walkJSON(requestProjection, (_value, key, path) => {
+    if (key === "catalog_kind" || key === "primary_image_state") requestPlacements.push(path);
+  });
+  if (requestPlacements.length > 0) {
+    throw new Error(`V2-024 request pre-change projection already contains compatibility members: ${requestPlacements.join(", ")}`);
+  }
+}
+
+function addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues) {
+  if (!schema || schema.type !== "object" || !schema.properties || !Array.isArray(schema.required)) {
+    throw new Error(`V2-024 target schema ${schemaName} is invalid`);
+  }
+  if (Object.hasOwn(schema.properties, member) || schema.required.includes(member)) {
+    throw new Error(`V2-024 target schema ${schemaName} already contains ${member}`);
+  }
+  const index = schema.required.indexOf(requiredAfter);
+  if (index < 0) {
+    throw new Error(`V2-024 target schema ${schemaName} lacks ${requiredAfter}`);
+  }
+  schema.properties[member] = enumValues
+    ? { type: "string", enum: [...enumValues], "x-zapna-enum-mode": "closed" }
+    : { type: "integer", minimum: 0 };
+  schema.required.splice(index + 1, 0, member);
+}
+
+function setV2024ExampleMember(candidate, surface, path, method, status, memberPath, value) {
+  const operation = candidate?.[surface]?.paths?.[path]?.[method];
+  let current = operation?.responses?.[status]?.content?.["application/json"]?.example?.data;
+  if (!current) {
+    throw new Error(`V2-024 ${surface} ${method.toUpperCase()} ${path} response example is missing`);
+  }
+  for (const segment of memberPath.slice(0, -1)) {
+    current = current?.[segment];
+    if (!current || typeof current !== "object") {
+      throw new Error(`V2-024 ${surface} ${method.toUpperCase()} ${path} example path is missing ${segment}`);
+    }
+  }
+  current[memberPath.at(-1)] = value;
 }
 
 function projectV2033RequiredResponseOpenAPI(openapi, surface) {

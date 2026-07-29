@@ -287,6 +287,88 @@ This rule adds no route, request control, upload authority, catalog or stock
 authority, ERP/POS transport, V2-048 dependency, emergency action, or
 production-readiness claim.
 
+#### V2-024 catalog compatibility required-response addition v1
+
+```text
+exception_id: v2_024_catalog_compatibility_required_response_addition_v1
+exception_kind: named_non_emergency_additive_response
+owning_specs: V2-050,V2-024
+application: atomic_full_applicable_set
+emergency_exception_allowed: false
+```
+
+This exception applies only to the following atomic 13-record cross-artifact
+set:
+
+| Contract | Operation ID | Required response member |
+|---|---|---|
+| Storefront | `listCatalogListings` | `CatalogListingProductResponse.catalog_kind` |
+| Storefront | `listCatalogListings` | `CatalogListingSummary.primary_image_state` |
+| Storefront | `getCatalogListing` | `CatalogListingProductResponse.catalog_kind` |
+| Storefront | `getCatalogListing` | `CatalogListingDetail.primary_image_state` |
+| Storefront | `updateCatalogListingVisibility` | `CatalogVisibilityListingResponse.primary_image_state` |
+| Full service | `listCatalogListings` | `CatalogListingProductResponse.catalog_kind` |
+| Full service | `listCatalogListings` | `CatalogListingSummary.primary_image_state` |
+| Full service | `getCatalogListing` | `CatalogListingProductResponse.catalog_kind` |
+| Full service | `getCatalogListing` | `CatalogListingDetail.primary_image_state` |
+| Full service | `createCatalogListingSnapshot` | `CatalogSnapshotProductResponse.catalog_kind` |
+| Full service | `createCatalogListingSnapshot` | `CatalogSnapshot.primary_image_state` |
+| Full service | `publishCatalog` | `CatalogPublishApplyResponse.listing_fanout_updated_count` |
+| Full service | `updateCatalogListingVisibility` | `CatalogVisibilityListingResponse.primary_image_state` |
+
+Every `catalog_kind` member is a required JSON string with enum
+`packaged | fresh_produce` and `x-zapna-enum-mode: closed`. Every
+`primary_image_state` member is a required JSON string with enum
+`pending | ready | blocked` and `x-zapna-enum-mode: closed`.
+`listing_fanout_updated_count` is a required nonnegative JSON integer. Shared
+component reuse does not collapse the inventory: both list and detail
+operation records must be present on each artifact boundary.
+
+Missing, partial, extra, optional, wrong-type, open-enum, missing-mode,
+unknown-enum, request, parameter, cursor, job, row, route, operation-metadata,
+or unrelated-response application fails `api:compat`. The Git-derived
+pre-change projection is test authority only and cannot refresh a released
+compatibility baseline. Before these wire members exist, the live exception
+subset is `not_applicable`, empty, and contains no exception ID.
+
+#### V2-024 catalog publish request migration v1
+
+```text
+exception_id: v2_024_catalog_kind_primary_image_state_publish_request_migration_v1
+exception_kind: named_non_emergency_controlled_request_migration
+owning_specs: V2-050,V2-024
+operation: POST /v1/internal/catalog/publish
+internal_api_version_header: X-Internal-API-Version
+internal_api_version: 1
+allowed_required_request_member: CatalogPublishProductInput.catalog_kind
+allowed_required_request_member: CatalogPublishListingInput.primary_image_state
+application: atomic_full_applicable_set
+emergency_exception_allowed: false
+```
+
+This one-time exception is not reusable and authorizes only the two named
+request-body members on the exact internal operation. The header and version
+are scope preconditions, not a third authorized mutation. `catalog_kind` uses
+the exact closed enum `packaged | fresh_produce`; `primary_image_state` uses
+the exact closed enum `pending | ready | blocked`. Omitted, blank, optional,
+or unknown values remain invalid; this exception authorizes no default,
+canonicalizer, inference, or old-request equivalence.
+
+The exception is unusable until authoritative staging and production
+deployment/service-identity inventory proves every caller known and cut over,
+route telemetry spans the longest retry or queue-retention window, and the
+V2-024 final evidence plan proves zero old instances, connections, and
+queued/in-flight publish work. Repository search is not deployment inventory.
+Missing, unknown, or unverifiable callers block the wire cutover. Before both
+body members exist, the live migration subset is `not_applicable`, empty, and
+contains no exception ID.
+
+Any different route, method, operation ID, header/version, request member,
+request type, enum, parameter, response, route metadata, emergency evidence,
+or partial/extra application fails `api:compat`. Frozen compatibility
+baselines remain byte-identical; the Git-derived synthetic projection cannot
+become released baseline authority.
+
 ### FR-050-004: Required headers
 
 All JSON API responses include:
