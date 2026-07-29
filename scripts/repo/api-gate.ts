@@ -40,17 +40,22 @@ const V2_033_REQUIRED_RESPONSE_SOURCE_PATHS = {
 };
 const V2_033_REQUIRED_RESPONSE_INVENTORY = {
   service: [
-    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format"],
-    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format"],
-    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null],
-    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "ImportParseRunSample", "source_format"],
-    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "ImportParseRunHandoff", "source_format"],
+    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format", "201"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format", "200"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null, "200"],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "getImportParseRunSample", "ImportParseRunSample", "source_format", "200"],
+    ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "getImportParseRunHandoff", "ImportParseRunHandoff", "source_format", "200"],
   ],
   storefront: [
-    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format"],
-    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format"],
-    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null],
+    ["post", "/v1/imports/parse-runs", "createImportParseRun", "ImportParseRunCreated", "source_format", "201"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}", "getImportParseRun", "ImportParseRunSummary", "source_format", "200"],
+    ["get", "/v1/imports/parse-runs/{parse_run_id}/rows", "listImportParseRunRows", "ImportParseRunRowsData", null, "200"],
   ],
+};
+const V2_033_OLD_CLIENT_RESPONSE_CASES = {
+  createImportParseRun: ["POST", "/v1/imports/parse-runs", 201],
+  getImportParseRun: ["GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444", 200],
+  listImportParseRunRows: ["GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows", 200],
 };
 const OLD_GENERATED_CLIENT_PACKAGE = "@zapna/api-client-ts";
 const REQUIRED_OLD_GENERATED_CLIENT_EXPORTS = [
@@ -1132,7 +1137,7 @@ export async function renderV2033RequiredResponseFixture(root) {
 export function createV2033ImportKindCandidate(projection) {
   const candidate = structuredClone(projection);
   for (const [surface, inventory] of Object.entries(V2_033_REQUIRED_RESPONSE_INVENTORY)) {
-    for (const [, , , schemaName, requiredAfter] of inventory) {
+    for (const [method, path, , schemaName, requiredAfter, responseStatus] of inventory) {
       const schema = candidate?.[surface]?.components?.schemas?.[schemaName];
       if (!schema || schema.type !== "object" || !Array.isArray(schema.required) || !schema.properties) {
         throw new Error(`V2-033 required-response target schema ${surface}/${schemaName} is invalid`);
@@ -1147,6 +1152,15 @@ export function createV2033ImportKindCandidate(projection) {
         throw new Error(`V2-033 required-response target ${surface}/${schemaName} lacks ${requiredAfter}`);
       }
       schema.required.splice(index + 1, 0, "import_kind");
+      const operation = candidate?.[surface]?.paths?.[path]?.[method];
+      const routeExample = operation?.["x-zapna-example"];
+      const responseExample = operation?.responses?.[responseStatus]
+        ?.content?.["application/json"]?.example?.data;
+      if (!routeExample || !responseExample) {
+        throw new Error(`V2-033 required-response examples ${surface}/${method} ${path} are invalid`);
+      }
+      routeExample.import_kind = "stock_sheet";
+      responseExample.import_kind = "stock_sheet";
     }
   }
   return candidate;
@@ -1636,13 +1650,20 @@ async function validateV2033OldClientResponses(root, fixture, failures) {
     return;
   }
   const cases = fixture.v2_033_required_response_additions;
-  const expectedOperations = ["createImportParseRun", "getImportParseRun", "listImportParseRunRows"];
+  const expectedOperations = Object.keys(V2_033_OLD_CLIENT_RESPONSE_CASES);
   const actualOperations = Array.isArray(cases)
     ? cases.map((item) => item?.operation_id).sort(compareUnicodeCodePoints)
     : [];
   if (canonicalJSONString(actualOperations) !== canonicalJSONString([...expectedOperations].sort(compareUnicodeCodePoints))) {
     failures.push("v2_033_required_response_additions must equal the exact three public operation IDs");
     return;
+  }
+  for (const item of cases) {
+    const expected = V2_033_OLD_CLIENT_RESPONSE_CASES[item.operation_id];
+    if (canonicalJSONString([item.method, item.path, item.response_status]) !== canonicalJSONString(expected)) {
+      failures.push(`${item.name} V2-033 old-client method, path, or response status drifted`);
+      return;
+    }
   }
   const clientBytes = await readFile(join(root, V2_033_SEALED_OLD_CLIENT_PATH));
   if (sha256(clientBytes) !== V2_033_SEALED_OLD_CLIENT_SHA256) {

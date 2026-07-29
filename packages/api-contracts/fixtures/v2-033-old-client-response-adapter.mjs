@@ -11,7 +11,7 @@ export async function executeV2033OldClientResponseCase(clientModule, fixture) {
         body: await request.clone().text(),
       });
       return new Response(JSON.stringify(fixture.current_response), {
-        status: 200,
+        status: fixture.response_status,
         headers: { "Content-Type": "application/json" },
       });
     },

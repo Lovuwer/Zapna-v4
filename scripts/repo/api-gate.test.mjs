@@ -2052,6 +2052,23 @@ test("required-response exception classifies exactly eight V2-033 import_kind ad
     assert.match(item.message, /\.import_kind was added as required$/);
     assert.equal(item.compatibility_exempt, false);
   }
+  for (const [surface, method, path, responseStatus] of [
+    ["service", "post", "/v1/imports/parse-runs", "201"],
+    ["service", "get", "/v1/imports/parse-runs/{parse_run_id}", "200"],
+    ["service", "get", "/v1/imports/parse-runs/{parse_run_id}/rows", "200"],
+    ["service", "get", "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "200"],
+    ["service", "get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "200"],
+    ["storefront", "post", "/v1/imports/parse-runs", "201"],
+    ["storefront", "get", "/v1/imports/parse-runs/{parse_run_id}", "200"],
+    ["storefront", "get", "/v1/imports/parse-runs/{parse_run_id}/rows", "200"],
+  ]) {
+    const operation = candidate[surface].paths[path][method];
+    assert.equal(operation["x-zapna-example"].import_kind, "stock_sheet");
+    assert.equal(
+      operation.responses[responseStatus].content["application/json"].example.data.import_kind,
+      "stock_sheet",
+    );
+  }
 });
 
 test("required-response exception rejects partial broad hostile and metadata drift", async () => {
@@ -2133,6 +2150,14 @@ test("required-response exception rejects partial broad hostile and metadata dri
       value.service.paths["/v1/imports/parse-runs"].post.responses["202"] =
         value.service.paths["/v1/imports/parse-runs"].post.responses["201"];
       delete value.service.paths["/v1/imports/parse-runs"].post.responses["201"];
+    }],
+    ["route example divergence", (value) => {
+      value.service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].import_kind =
+        "fresh_produce_sheet";
+    }],
+    ["response example invalid kind", (value) => {
+      value.storefront.paths["/v1/imports/parse-runs"].post.responses["201"]
+        .content["application/json"].example.data.import_kind = "unknown";
     }],
     ["operation id", (value) => {
       value.storefront.paths["/v1/imports/parse-runs"].post.operationId = "genericCreate";
@@ -2340,6 +2365,19 @@ test("old-client fixture parses all V2-033 required responses through sealed cli
     "getImportParseRun",
     "listImportParseRunRows",
   ]);
+  assert.deepEqual(
+    fixture.v2_033_required_response_additions.map((item) => [
+      item.operation_id,
+      item.method,
+      item.path,
+      item.response_status,
+    ]),
+    [
+      ["createImportParseRun", "POST", "/v1/imports/parse-runs", 201],
+      ["getImportParseRun", "GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444", 200],
+      ["listImportParseRunRows", "GET", "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows", 200],
+    ],
+  );
 
   const check = await apiGate.checkOldClientCompatibilityFixtures(root);
   assert.equal(check.status, "pass", check.message);
@@ -2357,6 +2395,7 @@ test("old-client fixture parses all V2-033 required responses through sealed cli
   );
   assert.equal(adapterSource.includes("import_kind"), false);
   assert.equal(adapterSource.includes("JSON.parse"), false);
+  assert.match(adapterSource, /status: fixture\.response_status/);
 });
 
 test("old-client fixture parses all V2-033 hostile omissions and authority attempts fail closed", async () => {
@@ -2372,6 +2411,15 @@ test("old-client fixture parses all V2-033 hostile omissions and authority attem
     }],
     ["observed old knowledge", (fixture) => {
       fixture.v2_033_required_response_additions[2].expected_old_client_observation.import_kind = "stock_sheet";
+    }],
+    ["method drift", (fixture) => {
+      fixture.v2_033_required_response_additions[0].method = "GET";
+    }],
+    ["path drift", (fixture) => {
+      fixture.v2_033_required_response_additions[1].path = "/v1/imports/parse-runs/other";
+    }],
+    ["response status drift", (fixture) => {
+      fixture.v2_033_required_response_additions[0].response_status = 200;
     }],
   ];
   for (const [name, mutate] of mutations) {
@@ -2390,7 +2438,7 @@ test("old-client fixture parses all V2-033 hostile omissions and authority attem
 
     const check = await apiGate.checkOldClientCompatibilityFixtures(root);
     assert.equal(check.status, "fail", name);
-    assert.match(check.message, /V2-033|v2_033|import_kind|operation IDs|observation/i, name);
+    assert.match(check.message, /V2-033|v2_033|import_kind|operation IDs|observation|method|path|status/i, name);
   }
 });
 
@@ -3183,6 +3231,7 @@ async function writeOldClientFixture(root, overrides = {}) {
         operation_id: "createImportParseRun",
         method: "POST",
         path: "/v1/imports/parse-runs",
+        response_status: 201,
         old_client_request_body: { upload_id: "u", store_id: "s", outlet_id: "o" },
         current_response: { data: { parse_run_id: "r", state: "created", source_format: "csv", import_kind: "stock_sheet" } },
         expected_old_client_observation: { parse_run_id: "r", state: "created", source_format: "csv" },
@@ -3191,7 +3240,8 @@ async function writeOldClientFixture(root, overrides = {}) {
         name: "summary",
         operation_id: "getImportParseRun",
         method: "GET",
-        path: "/v1/imports/parse-runs/r",
+        path: "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444",
+        response_status: 200,
         current_response: { data: { parse_run_id: "r", state: "staged", row_count_staged: 2, import_kind: "fresh_produce_sheet" } },
         expected_old_client_observation: { parse_run_id: "r", state: "staged", row_count_staged: 2 },
       },
@@ -3199,7 +3249,8 @@ async function writeOldClientFixture(root, overrides = {}) {
         name: "rows",
         operation_id: "listImportParseRunRows",
         method: "GET",
-        path: "/v1/imports/parse-runs/r/rows",
+        path: "/v1/imports/parse-runs/44444444-4444-4444-8444-444444444444/rows",
+        response_status: 200,
         current_response: { data: { import_kind: "stock_sheet", rows: [], page: { next_cursor: null } } },
         expected_old_client_observation: { row_count: 0, next_cursor: null },
       },
