@@ -2201,6 +2201,7 @@ test("required-response exception rejects self-consistent source-divergent fixtu
   assert.equal(cloned.status, 0, cloned.stderr);
   const fixturePath = join(root, "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json");
   await mkdir(join(root, "scripts/repo/fixtures/v2-033"), { recursive: true });
+  await rm(fixturePath, { force: true });
   const original = JSON.parse(await readFile(
     join(process.cwd(), "scripts/repo/fixtures/v2-033/import-kind-required-response-prechange.v1.json"),
     "utf8",
