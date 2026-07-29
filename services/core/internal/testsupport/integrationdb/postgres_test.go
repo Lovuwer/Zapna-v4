@@ -141,41 +141,70 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 }
 
 func TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup(t *testing.T) {
-	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
 		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
 	}
-	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	config, err := pgx.ParseConfig(clusterURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	first, cleanupFirst, err := OpenMigrated(ctx, "", migrationDirectory, "lease-first")
+	releaseFirst, err := acquireAuthorityFixtureLease(ctx, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first.Close()
-	type allocation struct {
-		pool    *pgxpool.Pool
-		cleanup func(context.Context) error
+	t.Cleanup(func() { _ = releaseFirst(context.Background()) })
+
+	const waiterApplicationName = "integrationdb-authority-lease-waiter"
+	waiterConfig := config.Copy()
+	waiterConfig.RuntimeParams["application_name"] = waiterApplicationName
+	type leaseResult struct {
+		release func(context.Context) error
 		err     error
 	}
-	secondResult := make(chan allocation, 1)
+	secondResult := make(chan leaseResult, 1)
 	go func() {
-		pool, cleanup, err := OpenMigrated(ctx, "", migrationDirectory, "lease-second")
-		secondResult <- allocation{pool: pool, cleanup: cleanup, err: err}
+		release, err := acquireAuthorityFixtureLease(ctx, waiterConfig)
+		secondResult <- leaseResult{release: release, err: err}
 	}()
+
+	probe, err := pgx.ConnectConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close(context.Background()) //nolint:errcheck -- assertion result is authoritative
+	deadline := time.Now().Add(5 * time.Second)
+	waiting := false
+	for !waiting && time.Now().Before(deadline) {
+		if err := probe.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_stat_activity AS activity
+				JOIN pg_catalog.pg_locks AS lock ON lock.pid = activity.pid
+				WHERE activity.application_name = $1
+				  AND lock.locktype = 'advisory'
+				  AND NOT lock.granted
+			)
+		`, waiterApplicationName).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if !waiting {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if !waiting {
+		t.Fatal("second authority fixture was not observed waiting on the advisory lease")
+	}
 	select {
 	case result := <-secondResult:
-		if result.pool != nil {
-			result.pool.Close()
+		if result.release != nil {
+			_ = result.release(context.Background())
 		}
-		if result.cleanup != nil {
-			_ = result.cleanup(context.Background())
-		}
-		t.Fatalf("second authority fixture completed before first cleanup: %v", result.err)
-	case <-time.After(200 * time.Millisecond):
+		t.Fatalf("second authority fixture acquired while first held the lease: %v", result.err)
+	default:
 	}
-	if err := cleanupFirst(ctx); err != nil {
+	if err := releaseFirst(ctx); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -183,12 +212,11 @@ func TestOpenMigratedSerializesSharedAuthorityMutationsUntilCleanup(t *testing.T
 		if result.err != nil {
 			t.Fatal(result.err)
 		}
-		result.pool.Close()
-		if err := result.cleanup(ctx); err != nil {
+		if err := result.release(ctx); err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("second authority fixture did not acquire the released lease")
+	case <-time.After(5 * time.Second):
+		t.Fatal("second authority fixture did not acquire the released advisory lease")
 	}
 }
 
@@ -223,6 +251,66 @@ func TestAuthorityFixtureLeaseReleasesWithCanceledCleanupContext(t *testing.T) {
 		t.Fatal("canceled cleanup leaked the authority fixture lease")
 	}
 	if _, err := probe.Exec(context.Background(), `SELECT pg_advisory_unlock($1)`, authorityFixtureLeaseKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenMigratedCanceledCleanupRestoresAuthorityBeforeNextFixture(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := OpenMigrated(ctx, "", migrationDirectory, "canceled-cleanup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var databaseName, applicationRole string
+	if err := pool.QueryRow(ctx, `SELECT current_database(), current_user`).Scan(&databaseName, &applicationRole); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := cleanup(canceled); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var databaseExists, applicationRoleExists, ownerGrantedToMigrator bool
+	if err := admin.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = $1),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $2),
+			EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_auth_members AS membership
+				JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+				JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+				WHERE granted.rolname = 'zapna_core_owner'
+				  AND member.rolname = 'zapna_core_migrator'
+			)
+	`, databaseName, applicationRole).Scan(&databaseExists, &applicationRoleExists, &ownerGrantedToMigrator); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatal(err)
+	}
+	if err := admin.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if databaseExists || applicationRoleExists || ownerGrantedToMigrator {
+		t.Fatalf("canceled cleanup left database=%t role=%t owner_grant=%t", databaseExists, applicationRoleExists, ownerGrantedToMigrator)
+	}
+	next, cleanupNext, err := OpenMigrated(ctx, "", migrationDirectory, "after-canceled-cleanup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Close()
+	if err := cleanupNext(ctx); err != nil {
 		t.Fatal(err)
 	}
 }
