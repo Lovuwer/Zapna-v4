@@ -53,4 +53,3 @@ privacy constraints, and resource teardown were checked.
 This approves the bounded V2-004 migration-authority prerequisite for its
 declared repository scope. It does not approve production enablement, V2-068,
 or inherited trusted staging and rollback evidence.
-
