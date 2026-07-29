@@ -181,6 +181,61 @@ func TestV2033PrivilegeFixtureHeadPreservesBaselineAndReachesRepositoryHead(t *t
 	}
 }
 
+func TestV2033PrivilegeFixtureCanceledCleanupRestoresRolesBeforeNextFixture(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fixture, cleanup, err := OpenV2033PrivilegeFixture(ctx, migrationDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginNames := []string{
+		fixture.Runtime.Config().ConnConfig.User,
+		fixture.Raw.Config().ConnConfig.User,
+		fixture.Maintenance.Config().ConnConfig.User,
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := cleanup(canceled); err != nil {
+		t.Fatal(err)
+	}
+
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remaining int
+	if err := admin.QueryRow(ctx, `
+		SELECT count(*)
+		FROM pg_catalog.pg_roles
+		WHERE rolname = ANY($1::text[])
+	`, loginNames).Scan(&remaining); err != nil {
+		_ = admin.Close(ctx)
+		t.Fatal(err)
+	}
+	if err := admin.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("canceled V2-033 cleanup leaked %d login roles", remaining)
+	}
+
+	next, cleanupNext, err := OpenV2033PrivilegeFixture(ctx, migrationDirectory)
+	if err != nil {
+		t.Fatalf("next V2-033 fixture after canceled cleanup: %v", err)
+	}
+	next.Fixture.Close()
+	if err := cleanupNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func repositoryMigrationHead(t *testing.T, migrationDirectory string) int64 {
 	t.Helper()
 	entries, err := os.ReadDir(migrationDirectory)

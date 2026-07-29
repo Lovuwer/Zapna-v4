@@ -437,28 +437,34 @@ func openV2033PrivilegeFixture(ctx context.Context, migrationDir string, reposit
 	}
 
 	cleanup := func(cleanupContext context.Context) error {
+		boundedContext, cancel := context.WithTimeout(context.WithoutCancel(cleanupContext), 30*time.Second)
+		defer cancel()
 		for _, pool := range []*pgxpool.Pool{result.Runtime, result.Raw, result.Maintenance} {
 			if pool != nil {
 				pool.Close()
 			}
 		}
 		var cleanupErrors []error
-		if err := baseCleanup(cleanupContext); err != nil {
-			cleanupErrors = append(cleanupErrors, err)
-		}
-		admin, connectErr := pgx.ConnectConfig(cleanupContext, clusterConfig)
+		admin, connectErr := pgx.ConnectConfig(boundedContext, clusterConfig)
 		if connectErr != nil {
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: connect V2-033 cleanup: %w", connectErr))
-			return errors.Join(cleanupErrors...)
+		} else {
+			for _, login := range logins {
+				if _, revokeErr := admin.Exec(boundedContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
+				}
+				if _, dropErr := admin.Exec(boundedContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
+					cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
+				}
+			}
+			if closeErr := admin.Close(boundedContext); closeErr != nil {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: close V2-033 cleanup: %w", closeErr))
+			}
 		}
-		defer admin.Close(cleanupContext) //nolint:errcheck -- cleanup result is authoritative
-		for _, login := range logins {
-			if _, revokeErr := admin.Exec(cleanupContext, "REVOKE "+quoteIdentifier(login.group)+" FROM "+quoteIdentifier(login.name)); revokeErr != nil {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: revoke V2-033 login: %w", revokeErr))
-			}
-			if _, dropErr := admin.Exec(cleanupContext, "DROP ROLE IF EXISTS "+quoteIdentifier(login.name)); dropErr != nil {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("integrationdb: drop V2-033 login: %w", dropErr))
-			}
+		// baseCleanup drops the database/application role and releases the
+		// shared advisory lease, so it must remain outermost.
+		if err := baseCleanup(boundedContext); err != nil {
+			cleanupErrors = append(cleanupErrors, err)
 		}
 		return errors.Join(cleanupErrors...)
 	}
