@@ -430,24 +430,25 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	if !(cutoverOwnershipLegacy < cutoverOwnershipRegistryAdoption &&
 		cutoverOwnershipRegistryAdoption < cutoverOwnershipV2033Adoption &&
 		cutoverOwnershipV2033Adoption < cutoverOwnershipRegistryReadoption &&
-		cutoverOwnershipRegistryReadoption < cutoverOwnershipComplete) {
-		t.Fatal("cutover ownership phases are not ordered legacy -> registry adoption -> V2-033 adoption -> registry readoption -> complete")
+		cutoverOwnershipRegistryReadoption < cutoverOwnershipCatalogAdoption &&
+		cutoverOwnershipCatalogAdoption < cutoverOwnershipComplete) {
+		t.Fatal("cutover ownership phases are not ordered legacy -> registry adoption -> V2-033 adoption -> registry readoption -> catalog adoption -> complete")
 	}
-	legacy := withV2033CutoverOwner(map[string]string{
+	legacy := withCatalogMigrationCutoverOwner(withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
 		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
 		"table:api_namespace_registry": "application", "table:api_route_version": "application",
-	}, "application")
+	}, "application"), "application")
 	if phase, err := validateCutoverOwners(legacy, "application"); err != nil || phase != cutoverOwnershipLegacy {
 		t.Fatalf("legacy owner set rejected: %v", err)
 	}
-	cutover := withV2033CutoverOwner(map[string]string{
+	cutover := withCatalogMigrationCutoverOwner(withV2033CutoverOwner(map[string]string{
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
 		"table:api_namespace_registry": ownerRole, "table:api_route_version": ownerRole,
-	}, ownerRole)
+	}, ownerRole), ownerRole)
 	if phase, err := validateCutoverOwners(cutover, "application"); err != nil || phase != cutoverOwnershipComplete {
 		t.Fatalf("idempotent owner set rejected: %v", err)
 	}
@@ -455,6 +456,7 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	registryAdoption["table:api_namespace_registry"] = "application"
 	registryAdoption["table:api_route_version"] = "application"
 	registryAdoption = withV2033CutoverOwner(registryAdoption, "application")
+	registryAdoption = withCatalogMigrationCutoverOwner(registryAdoption, "application")
 	if phase, err := validateCutoverOwners(registryAdoption, "application"); err != nil || phase != cutoverOwnershipRegistryAdoption {
 		t.Fatalf("exact registry-adoption owner set rejected: %v", err)
 	}
@@ -467,6 +469,10 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	v2033Adoption := withV2033CutoverOwner(mapsClone(cutover), "application")
 	if phase, err := validateCutoverOwners(v2033Adoption, "application"); err != nil || phase != cutoverOwnershipV2033Adoption {
 		t.Fatalf("exact V2-033-adoption owner set rejected: %v", err)
+	}
+	catalogAdoption := withCatalogMigrationCutoverOwner(mapsClone(cutover), "application")
+	if phase, err := validateCutoverOwners(catalogAdoption, "application"); err != nil || phase != cutoverOwnershipCatalogAdoption {
+		t.Fatalf("exact catalog-adoption owner set rejected: %v", err)
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
@@ -482,6 +488,11 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	partialV2033Adoption["table:stock_import_parse_run"] = ownerRole
 	if _, err := validateCutoverOwners(partialV2033Adoption, "application"); err == nil {
 		t.Fatal("partial V2-033-adoption owner state was accepted")
+	}
+	partialCatalogAdoption := mapsClone(catalogAdoption)
+	partialCatalogAdoption["table:listing"] = ownerRole
+	if _, err := validateCutoverOwners(partialCatalogAdoption, "application"); err == nil {
+		t.Fatal("partial catalog-adoption owner state was accepted")
 	}
 	unknown := mapsClone(legacy)
 	unknown["database"] = "hostile"
@@ -864,6 +875,13 @@ func withV2033CutoverOwner(owners map[string]string, owner string) map[string]st
 	return owners
 }
 
+func withCatalogMigrationCutoverOwner(owners map[string]string, owner string) map[string]string {
+	for _, relation := range catalogMigrationCutoverRelations {
+		owners["table:"+relation] = owner
+	}
+	return owners
+}
+
 func mapsClone(source map[string]string) map[string]string {
 	clone := make(map[string]string, len(source))
 	for key, value := range source {
@@ -1207,8 +1225,13 @@ func validMigrationSnapshot() migrationSnapshot {
 			ownerRole:    {Name: ownerRole}, runtimeRole: {Name: runtimeRole}, rawRole: {Name: rawRole}, maintenanceRole: {Name: maintenanceRole},
 			"application": {Name: "application", CanLogin: true, Inherit: true},
 		},
-		Memberships:     []membershipState{{Role: ownerRole, Member: migratorRole, Set: true}, {Role: runtimeRole, Member: "application", Inherit: true}},
-		Owners:          map[string]string{"database": ownerRole, "schema:public": ownerRole, "table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole, "table:stock_snapshot": ownerRole},
+		Memberships: []membershipState{{Role: ownerRole, Member: migratorRole, Set: true}, {Role: runtimeRole, Member: "application", Inherit: true}},
+		Owners: map[string]string{
+			"database": ownerRole, "schema:public": ownerRole,
+			"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
+			"table:stock_snapshot": ownerRole, "table:product": ownerRole, "table:listing": ownerRole,
+			"table:catalog_publish_ledger": ownerRole,
+		},
 		DatabaseACL:     []aclState{{Grantee: migratorRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "TEMPORARY"}},
 		SchemaACL:       []aclState{{Grantee: migratorRole, Privilege: "USAGE"}, {Grantee: runtimeRole, Privilege: "USAGE"}},
 		StockACL:        []aclState{{Grantee: runtimeRole, Privilege: "SELECT"}, {Grantee: runtimeRole, Privilege: "INSERT"}, {Grantee: runtimeRole, Privilege: "UPDATE"}},
@@ -1220,7 +1243,17 @@ func validMigrationSnapshot() migrationSnapshot {
 			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
 		},
 		ReferenceACL: map[string][]aclState{
-			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}}, "listing": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"store":  {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"listing": {
+				{Grantee: ownerRole, Privilege: "DELETE"},
+				{Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantee: ownerRole, Privilege: "REFERENCES"},
+				{Grantee: ownerRole, Privilege: "SELECT"},
+				{Grantee: ownerRole, Privilege: "TRIGGER"},
+				{Grantee: ownerRole, Privilege: "TRUNCATE"},
+				{Grantee: ownerRole, Privilege: "UPDATE"},
+			},
 		},
 		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
 		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},

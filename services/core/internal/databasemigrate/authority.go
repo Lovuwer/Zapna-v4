@@ -54,6 +54,12 @@ var v2033CutoverRelations = []string{
 	"import_parser_guard_policy",
 }
 
+var catalogMigrationCutoverRelations = []string{
+	"product",
+	"listing",
+	"catalog_publish_ledger",
+}
+
 var v2033CutoverFunctionSignatures = []string{
 	"import_parser_jsonb_string_array(jsonb)",
 	"import_parser_jsonb_string_object(jsonb)",
@@ -235,13 +241,24 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 			return prior, nil, false, err
 		}
 	}
+	catalogOwner := config.ApplicationRole
+	if ownershipPhase == cutoverOwnershipV2033Adoption ||
+		ownershipPhase == cutoverOwnershipRegistryReadoption ||
+		ownershipPhase == cutoverOwnershipComplete {
+		catalogOwner = ownerRole
+	}
+	if err := validateCatalogMigrationAuthority(ctx, transaction, catalogOwner); err != nil {
+		return prior, nil, false, err
+	}
 	for _, function := range legacy.SecurityDefiners {
 		if function.OwnerBypassRLS {
 			return prior, nil, false, errors.New("security definer has bypass owner")
 		}
 	}
 	v2033Owner := config.ApplicationRole
-	if ownershipPhase == cutoverOwnershipRegistryReadoption || ownershipPhase == cutoverOwnershipComplete {
+	if ownershipPhase == cutoverOwnershipRegistryReadoption ||
+		ownershipPhase == cutoverOwnershipCatalogAdoption ||
+		ownershipPhase == cutoverOwnershipComplete {
 		v2033Owner = ownerRole
 	}
 	if err := validateV2033ImportParserAuthority(ctx, transaction, v2033Owner); err != nil {
@@ -259,6 +276,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err := applyFocusedOwnershipAndACL(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
+	if err := applyCatalogMigrationOwnership(ctx, transaction, config); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
 	if err := applyV2033ImportParserOwnership(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
@@ -274,6 +294,16 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	}
 	if uploadSecuritySHA256 != legacy.UploadSecuritySHA256 {
 		return prior, nil, false, fmt.Errorf("%w: managed upload RLS or policy drifted", errPostflightContract)
+	}
+	if err := validateCatalogMigrationAuthority(ctx, transaction, ownerRole); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	catalogSecuritySHA256, err := loadCatalogMigrationSecuritySHA256(ctx, transaction)
+	if err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if catalogSecuritySHA256 != legacy.CatalogSecuritySHA256 {
+		return prior, nil, false, fmt.Errorf("%w: catalog RLS or policy drifted", errPostflightContract)
 	}
 	if err := validateV2033ImportParserAuthority(ctx, transaction, ownerRole); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
@@ -350,6 +380,7 @@ func classifyFailure(err error, committed bool, migration bool) string {
 type cutoverPreflight struct {
 	FunctionInventorySHA256 string
 	UploadSecuritySHA256    string
+	CatalogSecuritySHA256   string
 	V2033SecuritySHA256     string
 	UnrelatedRelations      map[string]string
 	SecurityDefiners        []functionState
@@ -392,6 +423,17 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		}
 		result.Owners[object.key] = owner
 	}
+	for _, relation := range catalogMigrationCutoverRelations {
+		var owner string
+		if err := transaction.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(relowner)
+			FROM pg_catalog.pg_class
+			WHERE oid = pg_catalog.to_regclass($1)
+		`, "public."+relation).Scan(&owner); err != nil {
+			return result, errors.New("catalog migration cutover owner drifted")
+		}
+		result.Owners["table:"+relation] = owner
+	}
 	for _, signature := range v2033CutoverFunctionSignatures {
 		var owner string
 		if err := transaction.QueryRowContext(ctx, `
@@ -417,6 +459,10 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		return result, err
 	}
 	result.UploadSecuritySHA256, err = loadManagedUploadSecuritySHA256(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
+	result.CatalogSecuritySHA256, err = loadCatalogMigrationSecuritySHA256(ctx, transaction)
 	if err != nil {
 		return result, err
 	}
@@ -452,11 +498,14 @@ const (
 	cutoverOwnershipRegistryAdoption
 	cutoverOwnershipV2033Adoption
 	cutoverOwnershipRegistryReadoption
+	cutoverOwnershipCatalogAdoption
 	cutoverOwnershipComplete
 )
 
 func validateCutoverOwners(owners map[string]string, applicationRole string) (cutoverOwnershipPhase, error) {
-	wantLegacy, wantCutover, wantRegistryAdoption, wantRegistryReadoption, wantV2033Adoption := true, true, true, true, true
+	wantLegacy, wantCutover := true, true
+	wantRegistryAdoption, wantRegistryReadoption := true, true
+	wantV2033Adoption, wantCatalogAdoption := true, true
 	coreKeys := []string{
 		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
 		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
@@ -467,6 +516,7 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == ownerRole
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
 	}
 	for _, key := range []string{"table:api_namespace_registry", "table:api_route_version"} {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
@@ -474,6 +524,7 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == applicationRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
 	}
 	v2033Keys := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures))
 	for _, relation := range v2033CutoverRelations {
@@ -488,6 +539,16 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == applicationRole
+		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
+	}
+	for _, relation := range catalogMigrationCutoverRelations {
+		key := "table:" + relation
+		wantLegacy = wantLegacy && owners[key] == applicationRole
+		wantCutover = wantCutover && owners[key] == ownerRole
+		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
+		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
+		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+		wantCatalogAdoption = wantCatalogAdoption && owners[key] == applicationRole
 	}
 	switch {
 	case wantLegacy:
@@ -498,6 +559,8 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		return cutoverOwnershipV2033Adoption, nil
 	case wantRegistryReadoption:
 		return cutoverOwnershipRegistryReadoption, nil
+	case wantCatalogAdoption:
+		return cutoverOwnershipCatalogAdoption, nil
 	case wantCutover:
 		return cutoverOwnershipComplete, nil
 	default:
@@ -673,6 +736,108 @@ func loadManagedUploadSecuritySHA256(ctx context.Context, database catalogQuerie
 	}
 	if count != 2 {
 		return "", errors.New("managed upload relation inventory drifted")
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func validateCatalogMigrationAuthority(ctx context.Context, database catalogQuerier, wantOwner string) error {
+	wantACL := []aclState(nil)
+	if wantOwner == ownerRole {
+		wantACL = []aclState{
+			{Grantee: runtimeRole, Privilege: "INSERT"},
+			{Grantee: runtimeRole, Privilege: "SELECT"},
+			{Grantee: runtimeRole, Privilege: "UPDATE"},
+		}
+	}
+	for _, relation := range catalogMigrationCutoverRelations {
+		var owner string
+		var rlsEnabled, rlsForced bool
+		if err := database.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity
+			FROM pg_catalog.pg_class
+			WHERE oid = pg_catalog.to_regclass($1)
+		`, "public."+relation).Scan(&owner, &rlsEnabled, &rlsForced); err != nil {
+			return fmt.Errorf("inspect catalog migration relation %s: %w", relation, err)
+		}
+		if owner != wantOwner || !rlsEnabled || !rlsForced {
+			return fmt.Errorf("catalog migration relation %s owner or forced-RLS contract failed", relation)
+		}
+		acl, err := loadRelationACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if wantOwner == ownerRole {
+			if !sameACL(acl, wantACL) {
+				return fmt.Errorf("catalog migration relation %s ACL contract failed", relation)
+			}
+			continue
+		}
+		if relation == "listing" &&
+			sameACL(acl, []aclState{{Grantee: ownerRole, Privilege: "REFERENCES"}}) {
+			continue
+		}
+		if len(acl) != 0 {
+			return fmt.Errorf("legacy catalog migration relation %s ACL contract failed", relation)
+		}
+	}
+	return nil
+}
+
+func loadCatalogMigrationSecuritySHA256(ctx context.Context, database catalogQuerier) (string, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT class.relname, class.relrowsecurity, class.relforcerowsecurity,
+			COALESCE((
+				SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+					'name', policy.polname,
+					'command', policy.polcmd,
+					'permissive', policy.polpermissive,
+					'roles', policy.polroles::text,
+					'using', COALESCE(
+						pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+						''
+					),
+					'check', COALESCE(
+						pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid),
+						''
+					)
+				) ORDER BY policy.polname)
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			), '[]'::jsonb)::text
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		WHERE namespace.nspname = 'public'
+			AND class.relkind IN ('r', 'p')
+			AND class.relname = ANY($1::text[])
+		ORDER BY class.relname
+	`, pqTextArray(catalogMigrationCutoverRelations))
+	if err != nil {
+		return "", fmt.Errorf("inspect catalog migration security: %w", err)
+	}
+	defer rows.Close()
+	hash := sha256.New()
+	count := 0
+	for rows.Next() {
+		var relation, policies string
+		var rlsEnabled, rlsForced bool
+		if err := rows.Scan(&relation, &rlsEnabled, &rlsForced, &policies); err != nil {
+			return "", err
+		}
+		_, _ = fmt.Fprintf(
+			hash,
+			"%s\x1f%t\x1f%t\x1f%s\x1e",
+			relation,
+			rlsEnabled,
+			rlsForced,
+			policies,
+		)
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if count != len(catalogMigrationCutoverRelations) {
+		return "", errors.New("catalog migration relation inventory drifted")
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
@@ -990,7 +1155,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 					namespace.nspname = 'public' AND class.relname IN (
 						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
 						'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
-						'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy'
+						'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
+						'product', 'listing', 'catalog_publish_ledger'
 					)
 				))
 				OR EXISTS (
@@ -1003,7 +1169,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 							(namespace.nspname = 'public' AND class.relname IN (
 								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
 								'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
-								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy'
+								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
+								'product', 'listing', 'catalog_publish_ledger'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type = 'SELECT' AND NOT acl.is_grantable)
@@ -1200,7 +1367,8 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
-				'import_parser_guard_policy', 'store', 'outlet', 'listing', 'auth_actor_capability'
+				'import_parser_guard_policy', 'store', 'outlet', 'product', 'listing', 'catalog_publish_ledger',
+				'auth_actor_capability'
 			))
 		ORDER BY 1
 	`)
@@ -1374,6 +1542,32 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 		}
 	}
 	return nil
+}
+
+func applyCatalogMigrationOwnership(ctx context.Context, transaction *sql.Tx, config AuthorityConfig) error {
+	for _, relation := range catalogMigrationCutoverRelations {
+		qualifiedRelation := "public." + quoteIdentifier(relation)
+		if _, err := transaction.ExecContext(
+			ctx,
+			"ALTER TABLE "+qualifiedRelation+" OWNER TO "+ownerRole,
+		); err != nil {
+			return err
+		}
+		if _, err := transaction.ExecContext(
+			ctx,
+			"REVOKE ALL ON TABLE "+qualifiedRelation+" FROM PUBLIC, "+
+				runtimeRole+", "+migratorRole+", "+quoteIdentifier(config.ApplicationRole),
+		); err != nil {
+			return err
+		}
+		if _, err := transaction.ExecContext(
+			ctx,
+			"GRANT SELECT, INSERT, UPDATE ON TABLE "+qualifiedRelation+" TO "+runtimeRole,
+		); err != nil {
+			return err
+		}
+	}
+	return afterAuthorityMutation(config, "catalog_migration_ownership")
 }
 
 func applyV2033ImportParserOwnership(ctx context.Context, transaction *sql.Tx, config AuthorityConfig) error {
@@ -1929,6 +2123,7 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 	for key, want := range map[string]string{
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole, "table:stock_snapshot": ownerRole,
+		"table:product": ownerRole, "table:listing": ownerRole, "table:catalog_publish_ledger": ownerRole,
 	} {
 		if snapshot.Owners[key] != want {
 			return fmt.Errorf("owner contract failed for %s", key)
@@ -1940,10 +2135,21 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 		!sameACL(snapshot.GooseACL, []aclState{{Grantee: runtimeRole, Privilege: "SELECT"}}) {
 		return errors.New("migration ACL contract failed")
 	}
-	for _, relation := range []string{"store", "outlet", "listing"} {
+	for _, relation := range []string{"store", "outlet"} {
 		if !sameACL(snapshot.ReferenceACL[relation], []aclState{{Grantee: ownerRole, Privilege: "REFERENCES"}}) {
 			return fmt.Errorf("owner reference ACL contract failed for %s", relation)
 		}
+	}
+	if !sameACL(snapshot.ReferenceACL["listing"], []aclState{
+		{Grantee: ownerRole, Privilege: "DELETE"},
+		{Grantee: ownerRole, Privilege: "INSERT"},
+		{Grantee: ownerRole, Privilege: "REFERENCES"},
+		{Grantee: ownerRole, Privilege: "SELECT"},
+		{Grantee: ownerRole, Privilege: "TRIGGER"},
+		{Grantee: ownerRole, Privilege: "TRUNCATE"},
+		{Grantee: ownerRole, Privilege: "UPDATE"},
+	}) {
+		return errors.New("catalog migration owner ACL contract failed for listing")
 	}
 	if !sameACL(snapshot.V2033DependencyACL, []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}) {
 		return errors.New("V2-033 auth_actor_capability owner dependency ACL contract failed")
@@ -2529,6 +2735,13 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	snapshot.FunctionInventorySHA256 = hashFunctionInventory(functions, snapshot.ApplicationRole)
 	if err := decodeCatalogJSON(relationOwnersJSON, &snapshot.RelationOwners); err != nil {
 		return snapshot, err
+	}
+	for _, relation := range snapshot.RelationOwners {
+		for _, catalogRelation := range catalogMigrationCutoverRelations {
+			if relation.Namespace == "public" && relation.Identity == "public."+catalogRelation {
+				snapshot.Owners["table:"+catalogRelation] = relation.Owner
+			}
+		}
 	}
 	if err := decodeCatalogJSON(schemasJSON, &snapshot.Schemas); err != nil {
 		return snapshot, err

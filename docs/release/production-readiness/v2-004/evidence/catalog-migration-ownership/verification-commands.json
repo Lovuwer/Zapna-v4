@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "scope": "V2-004 bounded catalog migration ownership prerequisite",
+  "base_sha": "13516777965f2adafe3a8ade52f64a0a65749b62",
+  "worker": {
+    "instance": "zapna-v2-029-test",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677",
+    "source_hashes_matched_local_and_remote": {
+      "services/core/internal/databasemigrate/authority.go": "ad945ee46c43088ffc7636b9903154698bb79a3bd60d5fced09cfe56f386821c",
+      "services/core/internal/databasemigrate/authority_test.go": "fe4e35c29b46c9fec9071064c3c83eace685a3d49bbfd9e4de925d2e22c4506e",
+      "services/core/internal/databasemigrate/authority_integration_test.go": "a89566e5a036f3cef65eeffe45679c7b3f8f0b569718bce1918ef96c5e78a762"
+    }
+  },
+  "red_reproduction": {
+    "command": "go test -tags=integration ./internal/db -run \"TestV2024CatalogKindImageStateCompatibility$\" -count=1",
+    "exit_code": 1,
+    "result": "repository-head migration failed under SET ROLE zapna_core_owner because public.product remained owned by the legacy application role (SQLSTATE 42501)",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-live-final.log"
+  },
+  "verification": [
+    {
+      "command": "go test ./internal/databasemigrate -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/databasemigrate 0.771s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-databasemigrate-unit-final.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutoverAdoptsHistoricalCatalogMigrationOwnership$\" -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/databasemigrate 2.608s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-ownership-live.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutover(UpgradesHostileBaselineAndIsIdempotent|AdoptsHistoricalCatalogMigrationOwnership|AdoptsExactHistoricalRegistryAuthority|PreservesLiveV2033FunctionInvocation)$\" -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/databasemigrate 11.550s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-ownership-live-final.log"
+    },
+    {
+      "command": "ZAPNA_REQUIRE_INTEGRATION_DB=1 ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<redacted-test-url> go test -tags=integration ./internal/databasemigrate -run \"TestAuthorityCutover(RollsBackEveryMutationClassAndRetries|RejectsHostilePreflightWithoutMutation)$/^(catalog_migration_ownership|catalog_mixed_owner)$\" -count=1",
+      "exit_code": 0,
+      "summary": "ok github.com/zapna/core/internal/databasemigrate 4.864s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/v2-004-catalog-ownership-failure-paths.log"
+    }
+  ],
+  "disposable_test_resource": {
+    "container": "v2-024-plan11-pg-1351677",
+    "image": "postgres:16.8-alpine",
+    "endpoint": "127.0.0.1:55440",
+    "labels": {
+      "zapna.test-only": "true",
+      "zapna.spec": "V2-024",
+      "zapna.plan": "11"
+    },
+    "storage": "tmpfs",
+    "purpose": "isolated migration-authority and owner-switching evidence"
+  },
+  "authority_result": {
+    "adopted_relations": [
+      "public.product",
+      "public.listing",
+      "public.catalog_publish_ledger"
+    ],
+    "permanent_runtime_privileges": [
+      "SELECT",
+      "INSERT",
+      "UPDATE"
+    ],
+    "migrator_permanent_privileges": [],
+    "rls_policy_hash_preserved": true,
+    "historical_transition_supported": true,
+    "partial_or_hostile_owner_state_rejected": true,
+    "transactional_rollback_and_retry_proved": true
+  },
+  "production_readiness": "not adjudicated; independent review required"
+}
