@@ -75,6 +75,34 @@ func TestCatalogPublishPostgresAdapterAppliesThroughModuleInterface(t *testing.T
 				categories, products, listings, stocks, ledgers, audits,
 			)
 		}
+		queries := coredb.NewV2024Queries(tx)
+		lookup := coredb.CatalogListingLookupParams{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+			ListingID: request.Rows[0].Listing.ListingID,
+		}
+		publication, err := queries.ReadCatalogListingPublicationState(ctx, lookup)
+		if err != nil || publication.ListingStatus != "published" ||
+			!publication.ProductStatus.Valid || publication.ProductStatus.String != "published" ||
+			!publication.CategoryStatus.Valid || publication.CategoryStatus.String != "active" {
+			t.Fatalf("generated publication classification = %+v, err = %v", publication, err)
+		}
+		checkout, err := queries.ReadCatalogCheckoutClassificationState(ctx, lookup)
+		if err != nil || checkout.ListingStatus != "published" || !checkout.IsOrderable ||
+			!checkout.ProductStatus.Valid || checkout.ProductStatus.String != "published" ||
+			!checkout.CategoryStatus.Valid || checkout.CategoryStatus.String != "active" {
+			t.Fatalf("generated checkout classification = %+v, err = %v", checkout, err)
+		}
+		visibility, err := queries.ReadCatalogListingVisibilityState(ctx, lookup)
+		if err != nil || visibility.Listing.ListingID != lookup.ListingID ||
+			visibility.Listing.PrimaryImageState != string(PrimaryImageStateReady) {
+			t.Fatalf("generated visibility state = %+v, err = %v", visibility, err)
+		}
+		tenantListingCount, err := queries.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
+			TenantID: scope.TenantID, ListingID: lookup.ListingID,
+		})
+		if err != nil || tenantListingCount != 1 {
+			t.Fatalf("generated tenant listing count = %d, err = %v", tenantListingCount, err)
+		}
 		return nil
 	}); err != nil {
 		t.Fatalf("read published outcomes: %v", err)
