@@ -866,25 +866,36 @@ func loadV2033DependencySecurity(ctx context.Context, database catalogQuerier) (
 		return state, fmt.Errorf("inspect V2-033 dependency policy inventory: %w", err)
 	}
 	defer rows.Close()
-	digest := sha256.New()
+	policies := make([]policyState, 0, 2)
 	for rows.Next() {
-		var name, command, using, withCheck string
-		var permissive, publicOnly bool
-		if err := rows.Scan(&name, &command, &permissive, &publicOnly, &using, &withCheck); err != nil {
+		var policy policyState
+		if err := rows.Scan(
+			&policy.Name, &policy.Command, &policy.Permissive,
+			&policy.PublicOnly, &policy.Using, &policy.WithCheck,
+		); err != nil {
 			return state, err
 		}
-		_, _ = fmt.Fprintf(
-			digest,
-			"%s\x1f%s\x1f%t\x1f%t\x1f%s\x1f%s\x1e",
-			name, command, permissive, publicOnly, using, withCheck,
-		)
-		state.PolicyCount++
+		policies = append(policies, policy)
 	}
 	if err := rows.Err(); err != nil {
 		return state, err
 	}
-	state.PolicySHA256 = fmt.Sprintf("%x", digest.Sum(nil))
+	state.PolicyCount = len(policies)
+	state.PolicySHA256 = hashV2033DependencyPolicies(policies)
 	return state, nil
+}
+
+func hashV2033DependencyPolicies(policies []policyState) string {
+	digest := sha256.New()
+	for _, policy := range policies {
+		_, _ = fmt.Fprintf(
+			digest,
+			"%s\x1f%s\x1f%t\x1f%t\x1f%s\x1f%s\x1e",
+			policy.Name, policy.Command, policy.Permissive,
+			policy.PublicOnly, policy.Using, policy.WithCheck,
+		)
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
 func validateV2033DependencySecurity(state v2033DependencySecurityState, applicationRole string) error {
@@ -2274,6 +2285,21 @@ SELECT pg_catalog.pg_backend_pid(), session_user, current_user,
 		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(relation.relacl, pg_catalog.acldefault('r', relation.relowner))) AS acl
 		WHERE relation.relname = 'auth_actor_capability' AND relation.relkind IN ('r', 'p') AND acl.grantee <> relation.relowner
 	), '[]'::jsonb)::text,
+	(SELECT pg_catalog.pg_get_userbyid(relowner) FROM public_relations WHERE relname = 'auth_actor_capability' AND relkind IN ('r', 'p')),
+	(SELECT relrowsecurity FROM public_relations WHERE relname = 'auth_actor_capability' AND relkind IN ('r', 'p')),
+	(SELECT relforcerowsecurity FROM public_relations WHERE relname = 'auth_actor_capability' AND relkind IN ('r', 'p')),
+	COALESCE((
+		SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+			'Name', policy.polname,
+			'Command', policy.polcmd,
+			'Permissive', policy.polpermissive,
+			'PublicOnly', policy.polroles = ARRAY[0::oid],
+			'Using', COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+			'WithCheck', COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+		) ORDER BY policy.polname)
+		FROM pg_catalog.pg_policy AS policy
+		WHERE policy.polrelid = 'public.auth_actor_capability'::pg_catalog.regclass
+	), '[]'::jsonb)::text,
 	(SELECT relrowsecurity FROM public_relations WHERE relname = 'stock_snapshot' AND relkind IN ('r', 'p')),
 	(SELECT relforcerowsecurity FROM public_relations WHERE relname = 'stock_snapshot' AND relkind IN ('r', 'p')),
 	COALESCE((
@@ -2376,6 +2402,7 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	var applicationJSON, rolesJSON, settingsJSON, membershipsJSON string
 	var databaseACLJSON, schemaACLJSON, stockACLJSON, gooseACLJSON string
 	var storeACLJSON, outletACLJSON, listingACLJSON, v2033DependencyACLJSON, functionsJSON, securityDefinersJSON string
+	var v2033DependencyPoliciesJSON string
 	var relationOwnersJSON, schemasJSON, defaultACLJSON, effectiveOwnerDefaultsJSON, stockPoliciesJSON string
 	var databaseOwner, schemaOwner, gooseOwner, gooseSequenceOwner, stockOwner string
 	err := database.QueryRowContext(ctx, migrationSnapshotQuery).Scan(
@@ -2383,6 +2410,7 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 		&applicationJSON, &rolesJSON, &settingsJSON, &membershipsJSON,
 		&databaseOwner, &schemaOwner, &gooseOwner, &gooseSequenceOwner, &stockOwner,
 		&databaseACLJSON, &schemaACLJSON, &stockACLJSON, &gooseACLJSON, &storeACLJSON, &outletACLJSON, &listingACLJSON, &v2033DependencyACLJSON,
+		&snapshot.V2033DependencySecurity.Owner, &snapshot.V2033DependencySecurity.RLSEnabled, &snapshot.V2033DependencySecurity.RLSForced, &v2033DependencyPoliciesJSON,
 		&snapshot.StockRLSEnabled, &snapshot.StockRLSForced, &functionsJSON, &securityDefinersJSON,
 		&relationOwnersJSON, &schemasJSON, &defaultACLJSON, &effectiveOwnerDefaultsJSON,
 		&stockPoliciesJSON, &snapshot.MigratorOwnedObjectCount, &snapshot.MigratorPermanentACLCount,
@@ -2432,10 +2460,12 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	if err := decodeCatalogJSON(v2033DependencyACLJSON, &snapshot.V2033DependencyACL); err != nil {
 		return snapshot, err
 	}
-	snapshot.V2033DependencySecurity, err = loadV2033DependencySecurity(ctx, database)
-	if err != nil {
+	var v2033DependencyPolicies []policyState
+	if err := decodeCatalogJSON(v2033DependencyPoliciesJSON, &v2033DependencyPolicies); err != nil {
 		return snapshot, err
 	}
+	snapshot.V2033DependencySecurity.PolicyCount = len(v2033DependencyPolicies)
+	snapshot.V2033DependencySecurity.PolicySHA256 = hashV2033DependencyPolicies(v2033DependencyPolicies)
 	var functions []functionInventoryState
 	if err := decodeCatalogJSON(functionsJSON, &functions); err != nil {
 		return snapshot, err
