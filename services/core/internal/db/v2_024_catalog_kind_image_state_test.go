@@ -35,7 +35,6 @@ func TestV2024CatalogKindPrimaryImageMigrationContract(t *testing.T) {
 		"approved_row_count INTEGER",
 		"listing_fanout_updated_count INTEGER",
 		"catalog_publish_ledger_compatibility_counts_non_negative_check",
-		"catalog_publish_ledger_repair_mutation_counts_match_check",
 		"v2_024_catalog_compatibility_expand_only",
 	} {
 		if !strings.Contains(sql, required) {
@@ -44,6 +43,9 @@ func TestV2024CatalogKindPrimaryImageMigrationContract(t *testing.T) {
 	}
 	if strings.Count(sql, "-- +goose Up") != 1 || strings.Count(sql, "-- +goose Down") != 1 {
 		t.Fatal("compatibility migration must have exactly one ordered Goose Up/Down boundary")
+	}
+	if strings.Contains(sql, "catalog_publish_ledger_repair_mutation_counts_match_check") {
+		t.Fatal("compatibility migration must not retroactively constrain historical repair evidence")
 	}
 	down := sql[strings.Index(sql, "-- +goose Down"):]
 	if strings.Contains(down, "DROP COLUMN") || strings.Contains(down, "DROP CONSTRAINT") {

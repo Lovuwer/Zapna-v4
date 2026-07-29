@@ -55,19 +55,6 @@ ALTER TABLE catalog_publish_ledger
   ) NOT VALID;
 ALTER TABLE catalog_publish_ledger
   VALIDATE CONSTRAINT catalog_publish_ledger_compatibility_counts_non_negative_check;
-ALTER TABLE catalog_publish_ledger
-  ADD CONSTRAINT catalog_publish_ledger_repair_mutation_counts_match_check
-  CHECK (
-    classification <> 'repair_required'
-    OR (
-      category_created_count + category_updated_count = category_row_count
-      AND product_created_count + product_updated_count = product_row_count
-      AND listing_created_count + listing_updated_count = listing_row_count
-      AND stock_created_count + stock_updated_count = stock_row_count
-    )
-  ) NOT VALID;
-ALTER TABLE catalog_publish_ledger
-  VALIDATE CONSTRAINT catalog_publish_ledger_repair_mutation_counts_match_check;
 
 -- +goose Down
 -- +goose StatementBegin

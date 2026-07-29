@@ -27,6 +27,7 @@ const (
 	v2024CompatibilityListing   = "f0000000-0000-4000-8000-000000000024"
 	v2024CompatibilityImage     = "10000000-0000-4000-8000-000000000024"
 	v2024CompatibilityImportRun = "20000000-0000-4000-8000-000000000024"
+	v2024CompatibilityLedger    = "40000000-0000-4000-8000-000000000024"
 )
 
 func TestV2024CatalogKindImageStateCompatibility(t *testing.T) {
@@ -52,9 +53,11 @@ func TestV2024CatalogKindImageStateCompatibility(t *testing.T) {
 			}
 		})
 		v2024SeedLegacyCatalog(t, ctx, pool)
+		v2024SeedPredecessorRepairLedger(t, ctx, pool)
 
 		admin := v2024FixtureAdmin(t, ctx, pool)
 		t.Cleanup(func() { _ = admin.Close() })
+		repairLedgerBefore := v2024ReadPredecessorRepairLedger(t, ctx, admin)
 		upSQL, _ := v2024CompatibilityMigrationSections(t, migrationDir)
 		if _, err := admin.ExecContext(ctx, upSQL); err != nil {
 			t.Fatalf("apply compatibility Up: %v", err)
@@ -95,6 +98,36 @@ func TestV2024CatalogKindImageStateCompatibility(t *testing.T) {
 		}
 
 		v2024AssertCompatibilityCatalog(t, ctx, admin)
+		repairLedgerAfter := v2024ReadPredecessorRepairLedger(t, ctx, admin)
+		if repairLedgerAfter != repairLedgerBefore {
+			t.Fatalf(
+				"historical repair ledger changed during compatibility upgrade:\nbefore=%s\nafter=%s",
+				repairLedgerBefore,
+				repairLedgerAfter,
+			)
+		}
+		var classification string
+		var approvedRowCount, fanoutCount int
+		if err := admin.QueryRowContext(ctx, `
+			SELECT classification, approved_row_count, listing_fanout_updated_count
+			FROM public.catalog_publish_ledger
+			WHERE tenant_id=$1::uuid
+			  AND store_id=$2::uuid
+			  AND outlet_id=$3::uuid
+			  AND publish_ledger_id=$4::uuid
+		`, v2024CompatibilityTenantID, v2024CompatibilityStoreID,
+			v2024CompatibilityOutletID, v2024CompatibilityLedger,
+		).Scan(&classification, &approvedRowCount, &fanoutCount); err != nil {
+			t.Fatalf("read upgraded repair ledger compatibility facts: %v", err)
+		}
+		if classification != "repair_required" || approvedRowCount != 3 || fanoutCount != 0 {
+			t.Fatalf(
+				"upgraded repair ledger classification/approved/fanout = %s/%d/%d",
+				classification,
+				approvedRowCount,
+				fanoutCount,
+			)
+		}
 		v2024AssertCompatibilityConstraints(t, ctx, pool)
 		v2024AssertCompatibilityRLS(t, ctx, pool)
 
@@ -140,6 +173,74 @@ func TestV2024CatalogKindImageStateCompatibility(t *testing.T) {
 			t.Fatal("compatibility migration is not applied at repository head")
 		}
 	})
+}
+
+func v2024SeedPredecessorRepairLedger(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	err := WithTenant(ctx, pool, TenantContext{
+		TenantID:  v2024CompatibilityTenantID,
+		RequestID: "v2-024-predecessor-repair-ledger",
+		ActorID:   "operator:v2-024-compatibility",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO catalog_publish_ledger (
+			  tenant_id,store_id,outlet_id,publish_ledger_id,source_import_run_id,
+			  actor_id,approved_by_actor_id,approved_at,classification,
+			  before_hash,after_hash,
+			  category_row_count,product_row_count,listing_row_count,stock_row_count,
+			  category_created_count,category_updated_count,
+			  product_created_count,product_updated_count,
+			  listing_created_count,listing_updated_count,
+			  stock_created_count,stock_updated_count,
+			  idempotency_key_hash,created_at
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
+			  'operator:predecessor','manager:predecessor',
+			  '2026-07-01T00:00:00Z'::timestamptz,'repair_required',
+			  'sha256:' || repeat('a',64),'sha256:' || repeat('b',64),
+			  2,2,3,1,
+			  1,0,
+			  0,1,
+			  1,0,
+			  0,1,
+			  'sha256:' || repeat('c',64),
+			  '2026-07-01T00:01:00Z'::timestamptz
+			)
+		`, v2024CompatibilityTenantID, v2024CompatibilityStoreID,
+			v2024CompatibilityOutletID, v2024CompatibilityLedger,
+			v2024CompatibilityImportRun,
+		)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed predecessor repair ledger: %v", err)
+	}
+}
+
+func v2024ReadPredecessorRepairLedger(
+	t *testing.T,
+	ctx context.Context,
+	admin *sql.DB,
+) string {
+	t.Helper()
+	var canonical string
+	if err := admin.QueryRowContext(ctx, `
+		SELECT (
+		  to_jsonb(ledger)
+		  - 'approved_row_count'
+		  - 'listing_fanout_updated_count'
+		)::text
+		FROM public.catalog_publish_ledger AS ledger
+		WHERE tenant_id=$1::uuid
+		  AND store_id=$2::uuid
+		  AND outlet_id=$3::uuid
+		  AND publish_ledger_id=$4::uuid
+	`, v2024CompatibilityTenantID, v2024CompatibilityStoreID,
+		v2024CompatibilityOutletID, v2024CompatibilityLedger,
+	).Scan(&canonical); err != nil {
+		t.Fatalf("read predecessor repair ledger: %v", err)
+	}
+	return canonical
 }
 
 func v2024SeedLegacyCatalog(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
@@ -234,8 +335,7 @@ func v2024AssertCompatibilityCatalog(t *testing.T, ctx context.Context, admin *s
 		  'product_catalog_kind_check',
 		  'listing_primary_image_state_check',
 		  'listing_orderable_requires_ready_image_check',
-		  'catalog_publish_ledger_compatibility_counts_non_negative_check',
-		  'catalog_publish_ledger_repair_mutation_counts_match_check'
+		  'catalog_publish_ledger_compatibility_counts_non_negative_check'
 		]) expected(name)
 		WHERE NOT EXISTS (
 		  SELECT 1
@@ -248,6 +348,20 @@ func v2024AssertCompatibilityCatalog(t *testing.T, ctx context.Context, admin *s
 	}
 	if missingConstraints != 0 {
 		t.Fatalf("missing or unvalidated compatibility constraints = %d", missingConstraints)
+	}
+	var retroactiveRepairConstraints int
+	if err := admin.QueryRowContext(ctx, `
+		SELECT count(*)
+		FROM pg_catalog.pg_constraint
+		WHERE conname='catalog_publish_ledger_repair_mutation_counts_match_check'
+	`).Scan(&retroactiveRepairConstraints); err != nil {
+		t.Fatal(err)
+	}
+	if retroactiveRepairConstraints != 0 {
+		t.Fatalf(
+			"retroactive repair ledger mutation-count constraints = %d",
+			retroactiveRepairConstraints,
+		)
 	}
 
 	var unforcedTables int

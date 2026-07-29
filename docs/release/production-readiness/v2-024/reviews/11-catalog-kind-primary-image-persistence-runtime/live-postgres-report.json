@@ -4,6 +4,7 @@
   "plan": "11-catalog-kind-primary-image-persistence-runtime",
   "checkpoint": "persistence-source",
   "source_base_sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+  "repair_input_sha": "44b275f41841512ddc0a18ebf33ba228b2b2bc40",
   "worker": {
     "project": "project-af259118-12be-4c1f-ad9",
     "zone": "asia-south1-a",
@@ -28,9 +29,9 @@
     "environment": "ZAPNA_REQUIRE_INTEGRATION_DB=1; authority URL targeted the isolated loopback-only test resource and is redacted",
     "command": "cd services/core && go test -tags=integration ./internal/db -run \"TestV2024CatalogKindImageStateCompatibility$\" -count=1",
     "exit_code": 0,
-    "duration_seconds": 4.685,
-    "summary": "ok github.com/zapna/core/internal/db 4.685s",
-    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-live-final.log"
+    "duration_seconds": 4.724,
+    "summary": "P2 repair: ok github.com/zapna/core/internal/db 4.724s",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-repair-live-final.log"
   },
   "outcomes": {
     "legacy_upgrade": {
@@ -49,7 +50,21 @@
       "closed_value_checks_validated": true,
       "orderable_requires_ready_check_validated": true,
       "ledger_counts_non_negative_check_validated": true,
-      "repair_mutation_counts_check_validated": true
+      "retroactive_repair_mutation_counts_check_absent": true
+    },
+    "historical_repair_evidence": {
+      "passed": true,
+      "classification_before": "repair_required",
+      "classification_after": "repair_required",
+      "predecessor_category_row_count": 2,
+      "predecessor_category_mutation_count": 1,
+      "predecessor_product_row_count": 2,
+      "predecessor_product_mutation_count": 1,
+      "predecessor_listing_row_count": 3,
+      "predecessor_listing_mutation_count": 1,
+      "historical_fields_preserved_verbatim": true,
+      "approved_row_count_after": 3,
+      "listing_fanout_updated_count_after": 0
     },
     "rls": {
       "passed": true,

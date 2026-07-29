@@ -4,6 +4,7 @@
   "plan": "11-catalog-kind-primary-image-persistence-runtime",
   "checkpoint": "persistence-source",
   "base_sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+  "repair_input_sha": "44b275f41841512ddc0a18ebf33ba228b2b2bc40",
   "foundation_commits": [
     {
       "sha": "0fc2cf0a37444f908fa790bf8d76ed5a23af66b3",
@@ -19,10 +20,10 @@
     "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677",
     "local_remote_file_hashes_matched": true,
     "files": {
-      "services/core/migrations/202607290024_v2_024_catalog_kind_primary_image_state.sql": "7cc361137afc5bce7ca12d908ef5f9fe0e7d133f2f99be1f87aa46166527d02f",
+      "services/core/migrations/202607290024_v2_024_catalog_kind_primary_image_state.sql": "28f183d856906dd26767a28e3967b7798a9a8c06234bc4d65aba72a4fc69f0c4",
       "services/core/internal/db/queries/v2_024_catalog.sql": "e4231cdc4826a0852dad34dd40fee9185810d9b5a2eb50dc143ce7f69728fd95",
-      "services/core/internal/db/v2_024_catalog_kind_image_state_test.go": "830ae86682a65a2b065f119eb1e6046da9402ac64ac3f88d4437f0ed0c050a59",
-      "services/core/internal/db/v2_024_catalog_kind_image_state_integration_test.go": "8e8dc562c27b954d23d8abfae0e83269633c1fefa18a12817a766deae45d9b76"
+      "services/core/internal/db/v2_024_catalog_kind_image_state_test.go": "f31be2216ea155861bac75f4a7e7043cd46538a4564051f978c58e4b7b0c3a28",
+      "services/core/internal/db/v2_024_catalog_kind_image_state_integration_test.go": "f53cdeead9c044171411066310e077f7265f5f6ed8611de5afac230547e8009b"
     }
   },
   "verification": [
@@ -57,6 +58,25 @@
       "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-migration-check-final.log"
     },
     {
+      "command": "cd services/core && go test ./internal/db -run \"TestV2024Catalog(KindPrimaryImageMigrationContract|CompatibilityQuerySourceContract)$\" -count=1",
+      "exit_code": 0,
+      "summary": "P2 repair: ok github.com/zapna/core/internal/db 0.010s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-repair-source-final.log"
+    },
+    {
+      "environment": "ZAPNA_REQUIRE_INTEGRATION_DB=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL used the isolated loopback-only test container and is redacted",
+      "command": "cd services/core && go test -tags=integration ./internal/db -run \"TestV2024CatalogKindImageStateCompatibility$\" -count=1",
+      "exit_code": 0,
+      "summary": "P2 repair: ok github.com/zapna/core/internal/db 4.724s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-repair-live-final.log"
+    },
+    {
+      "command": "corepack pnpm db:migration:check --report json --spec V2-024",
+      "exit_code": 0,
+      "summary": "P2 repair: V2-024 database migration gate passed with 8 passed, 0 failed, and 0 warnings.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-persistence-red-1351677/plan11-persistence-repair-migration-check-final.log"
+    },
+    {
       "command": "git diff --check",
       "exit_code": 0,
       "summary": "No whitespace errors."
@@ -78,6 +98,8 @@
     "source_sha256": "e4231cdc4826a0852dad34dd40fee9185810d9b5a2eb50dc143ce7f69728fd95",
     "models_sha256": "f54ec09cc71b87249c97bee1d8aa1bd15624d2d4903f3aade3ce1840c4c16ff0",
     "query_output_sha256": "0650163ac70351d5de8ad665cb352606d93d89821502559770e92266e2061833",
+    "repair_provenance_reused": true,
+    "repair_reuse_reason": "The canonical V2-024 query source hash is unchanged. The repair removes only a table CHECK constraint and does not change any generated table column, query parameter, result type, or SQL statement.",
     "generated_replacement_deferred": true,
     "deferred_owner": "serialized Plan 11 runtime integration checkpoint"
   },
@@ -104,6 +126,14 @@
       "summary": "The required gate was immediately retried under a remote 600-second bound with its own log and exit-code record."
     }
   ],
+  "review_repair": {
+    "severity": "P2",
+    "finding": "The additive compatibility migration retroactively required mutation-count equality for historical repair_required ledger rows that were valid under the immutable predecessor.",
+    "resolution": "Removed the new retroactive constraint. The immutable predecessor applied-only constraint remains, and later compare-and-swap transitions enforce prospective equality without rewriting historical repair evidence.",
+    "predecessor_valid_mismatched_repair_row_upgrade_passed": true,
+    "historical_fields_preserved_verbatim": true,
+    "new_approved_and_fanout_counts_backfilled": true
+  },
   "privacy": {
     "classification": "internal-safe-metadata",
     "raw_credentials_logged": false,
