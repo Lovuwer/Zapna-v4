@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -416,29 +417,40 @@ func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t
 }
 
 func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
-	legacy := map[string]string{
+	legacy := withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
 		"table:goose_db_version": "application", "sequence:goose_db_version_id_seq": "application",
 		"table:stock_snapshot": "application", "table:upload_object": "application", "table:upload_guard_policy": "application",
 		"table:api_namespace_registry": "application", "table:api_route_version": "application",
-	}
+	}, "application")
 	if phase, err := validateCutoverOwners(legacy, "application"); err != nil || phase != cutoverOwnershipLegacy {
 		t.Fatalf("legacy owner set rejected: %v", err)
 	}
-	cutover := map[string]string{
+	cutover := withV2033CutoverOwner(map[string]string{
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 		"table:stock_snapshot": ownerRole, "table:upload_object": ownerRole, "table:upload_guard_policy": ownerRole,
 		"table:api_namespace_registry": ownerRole, "table:api_route_version": ownerRole,
-	}
+	}, ownerRole)
 	if phase, err := validateCutoverOwners(cutover, "application"); err != nil || phase != cutoverOwnershipComplete {
 		t.Fatalf("idempotent owner set rejected: %v", err)
 	}
 	registryAdoption := mapsClone(cutover)
 	registryAdoption["table:api_namespace_registry"] = "application"
 	registryAdoption["table:api_route_version"] = "application"
+	registryAdoption = withV2033CutoverOwner(registryAdoption, "application")
 	if phase, err := validateCutoverOwners(registryAdoption, "application"); err != nil || phase != cutoverOwnershipRegistryAdoption {
 		t.Fatalf("exact registry-adoption owner set rejected: %v", err)
+	}
+	registryReadoption := mapsClone(cutover)
+	registryReadoption["table:api_namespace_registry"] = "application"
+	registryReadoption["table:api_route_version"] = "application"
+	if phase, err := validateCutoverOwners(registryReadoption, "application"); err != nil || phase != cutoverOwnershipRegistryReadoption {
+		t.Fatalf("exact registry-readoption owner set rejected: %v", err)
+	}
+	v2033Adoption := withV2033CutoverOwner(mapsClone(cutover), "application")
+	if phase, err := validateCutoverOwners(v2033Adoption, "application"); err != nil || phase != cutoverOwnershipV2033Adoption {
+		t.Fatalf("exact V2-033-adoption owner set rejected: %v", err)
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
@@ -450,11 +462,124 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	if _, err := validateCutoverOwners(partialRegistryAdoption, "application"); err == nil {
 		t.Fatal("partial registry-adoption owner state was accepted")
 	}
+	partialV2033Adoption := mapsClone(v2033Adoption)
+	partialV2033Adoption["table:stock_import_parse_run"] = ownerRole
+	if _, err := validateCutoverOwners(partialV2033Adoption, "application"); err == nil {
+		t.Fatal("partial V2-033-adoption owner state was accepted")
+	}
 	unknown := mapsClone(legacy)
 	unknown["database"] = "hostile"
 	if _, err := validateCutoverOwners(unknown, "application"); err == nil {
 		t.Fatal("unknown owner was accepted")
 	}
+}
+
+func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
+	if len(v2033CutoverFunctionSignatures) != 14 {
+		t.Fatalf("V2-033 cutover function count = %d, want 14", len(v2033CutoverFunctionSignatures))
+	}
+	for _, signature := range []string{
+		"import_parser_jsonb_string_array(jsonb)",
+		"import_parser_jsonb_string_object(jsonb)",
+		"import_parser_errors_are_safe(jsonb)",
+		"seed_import_parser_guards_for_outlet()",
+		"enforce_stock_import_parse_run_initial_state()",
+		"protect_stock_import_parse_run_immutable_fields()",
+		"lock_stock_import_staged_row_parent()",
+		"transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+		"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+		"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+		"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+		"reject_stock_import_staged_row_mutation()",
+		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+		"resolve_import_parse_run_worker_scope_v1(uuid)",
+	} {
+		if !slices.Contains(v2033CutoverFunctionSignatures, signature) {
+			t.Fatalf("V2-033 cutover function inventory omits %s", signature)
+		}
+	}
+
+	legacy := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:    "application",
+		Kind:     "f",
+		ACL:      "{zapna_core_runtime=X/application}",
+	}}
+	adopted := []functionInventoryState{{
+		Identity: "public.import_parser_errors_are_safe(value jsonb)",
+		Owner:    ownerRole,
+		Kind:     "f",
+		ACL:      "{zapna_core_runtime=X/zapna_core_owner}",
+	}}
+	if before, after := hashFunctionInventory(legacy, "application"), hashFunctionInventory(adopted, "application"); before != after {
+		t.Fatalf("V2-033 owner-only transition changed normalized function inventory: %s != %s", before, after)
+	}
+
+	for _, testCase := range []struct {
+		name     string
+		function functionInventoryState
+		want     bool
+	}{
+		{
+			name: "existing owner function",
+			function: functionInventoryState{
+				Identity:              "public.existing_function()",
+				ConfigurationSettings: []string{"search_path=pg_catalog, public"},
+			},
+			want: true,
+		},
+		{
+			name: "V2-033 preserved pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.claim_import_parse_run_for_parsing_v1(p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid)",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: true,
+		},
+		{
+			name: "unrelated pg_temp path",
+			function: functionInventoryState{
+				Identity:              "public.unrelated_function()",
+				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
+			},
+			want: false,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := hasAcceptedSecurityDefinerSearchPath(testCase.function); got != testCase.want {
+				t.Fatalf("hasAcceptedSecurityDefinerSearchPath() = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func withV2033CutoverOwner(owners map[string]string, owner string) map[string]string {
+	for _, relation := range []string{
+		"stock_import_parse_run",
+		"stock_import_staged_row",
+		"import_parser_guard_policy",
+	} {
+		owners["table:"+relation] = owner
+	}
+	for _, signature := range []string{
+		"import_parser_jsonb_string_array(jsonb)",
+		"import_parser_jsonb_string_object(jsonb)",
+		"import_parser_errors_are_safe(jsonb)",
+		"seed_import_parser_guards_for_outlet()",
+		"enforce_stock_import_parse_run_initial_state()",
+		"protect_stock_import_parse_run_immutable_fields()",
+		"lock_stock_import_staged_row_parent()",
+		"transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+		"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+		"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+		"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+		"reject_stock_import_staged_row_mutation()",
+		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+		"resolve_import_parse_run_worker_scope_v1(uuid)",
+	} {
+		owners["function:"+signature] = owner
+	}
+	return owners
 }
 
 func mapsClone(source map[string]string) map[string]string {

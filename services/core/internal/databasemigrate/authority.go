@@ -46,6 +46,29 @@ var (
 
 const cutoverVersion int64 = 202607190050
 
+var v2033CutoverRelations = []string{
+	"stock_import_parse_run",
+	"stock_import_staged_row",
+	"import_parser_guard_policy",
+}
+
+var v2033CutoverFunctionSignatures = []string{
+	"import_parser_jsonb_string_array(jsonb)",
+	"import_parser_jsonb_string_object(jsonb)",
+	"import_parser_errors_are_safe(jsonb)",
+	"seed_import_parser_guards_for_outlet()",
+	"enforce_stock_import_parse_run_initial_state()",
+	"protect_stock_import_parse_run_immutable_fields()",
+	"lock_stock_import_staged_row_parent()",
+	"transition_import_parse_run_v1(uuid,uuid,uuid,uuid,text,text,bigint)",
+	"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)",
+	"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)",
+	"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)",
+	"reject_stock_import_staged_row_mutation()",
+	"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)",
+	"resolve_import_parse_run_worker_scope_v1(uuid)",
+}
+
 type AuthorityConfig struct {
 	AdminDatabaseURL string
 	MigratorPassword string
@@ -188,7 +211,7 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 			return prior, nil, false, err
 		}
 		registryOwner := ownerRole
-		if ownershipPhase == cutoverOwnershipRegistryAdoption {
+		if ownershipPhase == cutoverOwnershipRegistryAdoption || ownershipPhase == cutoverOwnershipRegistryReadoption {
 			registryOwner = config.ApplicationRole
 		}
 		if err := validateRegistryAuthority(ctx, transaction, registryOwner); err != nil {
@@ -200,6 +223,13 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 			return prior, nil, false, errors.New("security definer has bypass owner")
 		}
 	}
+	v2033Owner := config.ApplicationRole
+	if ownershipPhase == cutoverOwnershipRegistryReadoption || ownershipPhase == cutoverOwnershipComplete {
+		v2033Owner = ownerRole
+	}
+	if err := validateV2033ImportParserAuthority(ctx, transaction, v2033Owner); err != nil {
+		return prior, nil, false, err
+	}
 	if err := validateLegacyPrivilegeState(ctx, transaction, config.ApplicationRole, ownershipPhase != cutoverOwnershipLegacy); err != nil {
 		return prior, nil, false, err
 	}
@@ -210,6 +240,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
 	if err := applyFocusedOwnershipAndACL(ctx, transaction, config); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if err := applyV2033ImportParserOwnership(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
 	if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
@@ -224,6 +257,16 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	}
 	if uploadSecuritySHA256 != legacy.UploadSecuritySHA256 {
 		return prior, nil, false, fmt.Errorf("%w: managed upload RLS or policy drifted", errPostflightContract)
+	}
+	if err := validateV2033ImportParserAuthority(ctx, transaction, ownerRole); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	v2033SecuritySHA256, err := loadV2033SecuritySHA256(ctx, transaction, config.ApplicationRole)
+	if err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if v2033SecuritySHA256 != legacy.V2033SecuritySHA256 {
+		return prior, nil, false, fmt.Errorf("%w: V2-033 RLS, ACL, policy, or trigger drifted", errPostflightContract)
 	}
 	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
@@ -290,6 +333,7 @@ func classifyFailure(err error, committed bool, migration bool) string {
 type cutoverPreflight struct {
 	FunctionInventorySHA256 string
 	UploadSecuritySHA256    string
+	V2033SecuritySHA256     string
 	UnrelatedRelations      map[string]string
 	SecurityDefiners        []functionState
 	Owners                  map[string]string
@@ -320,12 +364,26 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		{"table:upload_guard_policy", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.upload_guard_policy'::pg_catalog.regclass`},
 		{"table:api_namespace_registry", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_namespace_registry'::pg_catalog.regclass`},
 		{"table:api_route_version", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.api_route_version'::pg_catalog.regclass`},
+		{"table:stock_import_parse_run", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.stock_import_parse_run'::pg_catalog.regclass`},
+		{"table:stock_import_staged_row", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.stock_import_staged_row'::pg_catalog.regclass`},
+		{"table:import_parser_guard_policy", `SELECT pg_catalog.pg_get_userbyid(relowner) FROM pg_catalog.pg_class WHERE oid = 'public.import_parser_guard_policy'::pg_catalog.regclass`},
 	} {
 		var owner string
 		if err := transaction.QueryRowContext(ctx, object.query).Scan(&owner); err != nil {
 			return result, errors.New("cutover object owner drifted")
 		}
 		result.Owners[object.key] = owner
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		var owner string
+		if err := transaction.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(proowner)
+			FROM pg_catalog.pg_proc
+			WHERE oid = pg_catalog.to_regprocedure($1)
+		`, "public."+signature).Scan(&owner); err != nil {
+			return result, errors.New("V2-033 cutover function owner drifted")
+		}
+		result.Owners["function:"+signature] = owner
 	}
 	var rowSecurity, forceRowSecurity bool
 	if err := transaction.QueryRowContext(ctx, `
@@ -341,6 +399,10 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		return result, err
 	}
 	result.UploadSecuritySHA256, err = loadManagedUploadSecuritySHA256(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
+	result.V2033SecuritySHA256, err = loadV2033SecuritySHA256(ctx, transaction, applicationRole)
 	if err != nil {
 		return result, err
 	}
@@ -363,11 +425,13 @@ type cutoverOwnershipPhase uint8
 const (
 	cutoverOwnershipLegacy cutoverOwnershipPhase = iota
 	cutoverOwnershipRegistryAdoption
+	cutoverOwnershipRegistryReadoption
+	cutoverOwnershipV2033Adoption
 	cutoverOwnershipComplete
 )
 
 func validateCutoverOwners(owners map[string]string, applicationRole string) (cutoverOwnershipPhase, error) {
-	wantLegacy, wantCutover, wantRegistryAdoption := true, true, true
+	wantLegacy, wantCutover, wantRegistryAdoption, wantRegistryReadoption, wantV2033Adoption := true, true, true, true, true
 	coreKeys := []string{
 		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
 		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
@@ -376,21 +440,43 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == ownerRole
+		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
+		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
 	}
 	for _, key := range []string{"table:api_namespace_registry", "table:api_route_version"} {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
+		wantRegistryReadoption = wantRegistryReadoption && owners[key] == applicationRole
+		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+	}
+	v2033Keys := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures))
+	for _, relation := range v2033CutoverRelations {
+		v2033Keys = append(v2033Keys, "table:"+relation)
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		v2033Keys = append(v2033Keys, "function:"+signature)
+	}
+	for _, key := range v2033Keys {
+		wantLegacy = wantLegacy && owners[key] == applicationRole
+		wantCutover = wantCutover && owners[key] == ownerRole
+		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
+		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
+		wantV2033Adoption = wantV2033Adoption && owners[key] == applicationRole
 	}
 	switch {
 	case wantLegacy:
 		return cutoverOwnershipLegacy, nil
 	case wantRegistryAdoption:
 		return cutoverOwnershipRegistryAdoption, nil
+	case wantRegistryReadoption:
+		return cutoverOwnershipRegistryReadoption, nil
+	case wantV2033Adoption:
+		return cutoverOwnershipV2033Adoption, nil
 	case wantCutover:
 		return cutoverOwnershipComplete, nil
 	default:
-		return 0, errors.New("cutover object owners must be uniformly legacy, cut over, or in the exact registry-adoption phase")
+		return 0, errors.New("cutover object owners must be uniformly legacy, cut over, or in one exact additive adoption phase")
 	}
 }
 
@@ -566,6 +652,151 @@ func loadManagedUploadSecuritySHA256(ctx context.Context, database catalogQuerie
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
+func validateV2033ImportParserAuthority(ctx context.Context, database catalogQuerier, wantOwner string) error {
+	wantACL := map[string][]aclState{
+		"stock_import_parse_run": {
+			{Grantee: runtimeRole, Privilege: "INSERT"},
+			{Grantee: runtimeRole, Privilege: "SELECT"},
+		},
+		"stock_import_staged_row": nil,
+		"import_parser_guard_policy": {
+			{Grantee: runtimeRole, Privilege: "INSERT"},
+			{Grantee: runtimeRole, Privilege: "SELECT"},
+			{Grantee: runtimeRole, Privilege: "UPDATE"},
+		},
+	}
+	for _, relation := range v2033CutoverRelations {
+		var owner string
+		var rlsEnabled, rlsForced bool
+		if err := database.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity
+			FROM pg_catalog.pg_class
+			WHERE oid = pg_catalog.to_regclass($1)
+		`, "public."+relation).Scan(&owner, &rlsEnabled, &rlsForced); err != nil {
+			return fmt.Errorf("inspect V2-033 relation %s: %w", relation, err)
+		}
+		if owner != wantOwner || !rlsEnabled || !rlsForced {
+			return fmt.Errorf("V2-033 relation %s owner or forced-RLS contract failed", relation)
+		}
+		acl, err := loadRelationACL(ctx, database, relation)
+		if err != nil {
+			return err
+		}
+		if !sameACL(acl, wantACL[relation]) {
+			return fmt.Errorf("V2-033 relation %s ACL contract failed", relation)
+		}
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		var owner string
+		if err := database.QueryRowContext(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(proowner)
+			FROM pg_catalog.pg_proc
+			WHERE oid = pg_catalog.to_regprocedure($1)
+		`, "public."+signature).Scan(&owner); err != nil {
+			return fmt.Errorf("inspect V2-033 function %s: %w", signature, err)
+		}
+		if owner != wantOwner {
+			return fmt.Errorf("V2-033 function %s owner contract failed", signature)
+		}
+	}
+	var unsafeColumnACLs int
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*)
+		FROM pg_catalog.pg_attribute AS attribute
+		JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+		CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(attribute.attacl, '{}'::aclitem[])) AS acl
+		WHERE namespace.nspname = 'public'
+		  AND relation.relname = 'stock_import_staged_row'
+		  AND attribute.attnum > 0
+		  AND NOT attribute.attisdropped
+		  AND (
+			pg_catalog.pg_get_userbyid(acl.grantee) <> 'zapna_core_runtime'
+			OR acl.privilege_type NOT IN ('SELECT', 'INSERT')
+			OR acl.is_grantable
+		  )
+	`).Scan(&unsafeColumnACLs); err != nil {
+		return fmt.Errorf("inspect V2-033 staged-row column ACLs: %w", err)
+	}
+	if unsafeColumnACLs != 0 {
+		return errors.New("V2-033 staged-row column ACL contract failed")
+	}
+	return nil
+}
+
+func loadV2033SecuritySHA256(ctx context.Context, database catalogQuerier, applicationRole string) (string, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT kind, identity, payload
+		FROM (
+			SELECT 'relation'::text AS kind, relation.relname AS identity,
+				pg_catalog.concat_ws('|', relation.relrowsecurity::text, relation.relforcerowsecurity::text,
+					COALESCE(relation.relacl::text, '')) AS payload
+			FROM pg_catalog.pg_class AS relation
+			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+			WHERE namespace.nspname = 'public'
+			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+			UNION ALL
+			SELECT 'column', relation.relname || '.' || attribute.attname,
+				COALESCE(attribute.attacl::text, '')
+			FROM pg_catalog.pg_attribute AS attribute
+			JOIN pg_catalog.pg_class AS relation ON relation.oid = attribute.attrelid
+			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+			WHERE namespace.nspname = 'public'
+			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+			  AND attribute.attnum > 0
+			  AND NOT attribute.attisdropped
+			UNION ALL
+			SELECT 'policy', relation.relname || '.' || policy.polname,
+				pg_catalog.concat_ws('|', policy.polcmd, policy.polpermissive::text, policy.polroles::text,
+					COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+					COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), ''))
+			FROM pg_catalog.pg_policy AS policy
+			JOIN pg_catalog.pg_class AS relation ON relation.oid = policy.polrelid
+			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+			WHERE namespace.nspname = 'public'
+			  AND relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+			UNION ALL
+			SELECT 'trigger', relation.relname || '.' || trigger.tgname,
+				pg_catalog.concat_ws('|', trigger.tgenabled::text,
+					pg_catalog.pg_get_triggerdef(trigger.oid, true), trigger.tgfoid::pg_catalog.regprocedure::text)
+			FROM pg_catalog.pg_trigger AS trigger
+			JOIN pg_catalog.pg_class AS relation ON relation.oid = trigger.tgrelid
+			JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+			WHERE NOT trigger.tgisinternal
+			  AND namespace.nspname = 'public'
+			  AND (
+				relation.relname IN ('stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy')
+				OR trigger.tgfoid IN (
+					pg_catalog.to_regprocedure('public.seed_import_parser_guards_for_outlet()'),
+					pg_catalog.to_regprocedure('public.enforce_stock_import_parse_run_initial_state()'),
+					pg_catalog.to_regprocedure('public.protect_stock_import_parse_run_immutable_fields()'),
+					pg_catalog.to_regprocedure('public.lock_stock_import_staged_row_parent()'),
+					pg_catalog.to_regprocedure('public.reject_stock_import_staged_row_mutation()')
+				)
+			  )
+		) AS contract
+		ORDER BY kind, identity
+	`)
+	if err != nil {
+		return "", fmt.Errorf("inspect V2-033 relation security: %w", err)
+	}
+	defer rows.Close()
+	digest := sha256.New()
+	for rows.Next() {
+		var kind, identity, payload string
+		if err := rows.Scan(&kind, &identity, &payload); err != nil {
+			return "", err
+		}
+		payload = strings.ReplaceAll(payload, applicationRole, "$managed_owner")
+		payload = strings.ReplaceAll(payload, ownerRole, "$managed_owner")
+		_, _ = fmt.Fprintf(digest, "%s\x1f%s\x1f%s\x1e", kind, identity, payload)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil)), nil
+}
+
 func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQuerier) error {
 	rows, err := database.QueryContext(ctx, `
 		SELECT class.relname, policy.polname, policy.polcmd, policy.polpermissive,
@@ -630,7 +861,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 				(class.relowner = owner_role.oid AND NOT (
 					namespace.nspname = 'public' AND class.relname IN (
 						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
-						'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
+						'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
+						'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy'
 					)
 				))
 				OR EXISTS (
@@ -642,7 +874,8 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 						AND NOT (
 							(namespace.nspname = 'public' AND class.relname IN (
 								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
-								'upload_guard_policy', 'api_namespace_registry', 'api_route_version'
+								'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
+								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 						)
@@ -837,7 +1070,8 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 			AND namespace.nspname !~ '^pg_temp_'
 			AND NOT (namespace.nspname = 'public' AND class.relname IN (
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
-				'api_namespace_registry', 'api_route_version', 'store', 'outlet', 'listing'
+				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
+				'import_parser_guard_policy', 'store', 'outlet', 'listing'
 			))
 		ORDER BY 1
 	`)
@@ -1011,6 +1245,26 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 		}
 	}
 	return nil
+}
+
+func applyV2033ImportParserOwnership(ctx context.Context, transaction *sql.Tx, config AuthorityConfig) error {
+	for _, relation := range v2033CutoverRelations {
+		if _, err := transaction.ExecContext(
+			ctx,
+			"ALTER TABLE public."+relation+" OWNER TO "+ownerRole,
+		); err != nil {
+			return err
+		}
+	}
+	for _, signature := range v2033CutoverFunctionSignatures {
+		if _, err := transaction.ExecContext(
+			ctx,
+			"ALTER FUNCTION public."+signature+" OWNER TO "+ownerRole,
+		); err != nil {
+			return err
+		}
+	}
+	return afterAuthorityMutation(config, "v2_033_ownership")
 }
 
 func afterAuthorityMutation(config AuthorityConfig, class string) error {
@@ -1561,7 +1815,7 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 				return fmt.Errorf("additive function %s has unsafe ACL", function.Identity)
 			}
 		}
-		if function.SecurityDefiner && !slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, public"}) {
+		if function.SecurityDefiner && !hasAcceptedSecurityDefinerSearchPath(function) {
 			return fmt.Errorf("security definer %s has unpinned search path", function.Identity)
 		}
 	}
@@ -2109,17 +2363,45 @@ func decodeCatalogJSON(raw string, destination any) error {
 	return nil
 }
 
+func isV2033CutoverFunctionIdentity(identity string) bool {
+	for _, signature := range v2033CutoverFunctionSignatures {
+		name, _, _ := strings.Cut(signature, "(")
+		if strings.HasPrefix(identity, "public."+name+"(") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAcceptedSecurityDefinerSearchPath(function functionInventoryState) bool {
+	if slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, public"}) {
+		return true
+	}
+	return isV2033CutoverFunctionIdentity(function.Identity) &&
+		slices.Equal(function.ConfigurationSettings, []string{"search_path=pg_catalog, pg_temp"})
+}
+
+func normalizeV2033FunctionOwner(identity, owner, acl, applicationRole string) (string, string) {
+	if owner == applicationRole || (owner == ownerRole && isV2033CutoverFunctionIdentity(identity)) {
+		owner = "$application"
+		acl = strings.ReplaceAll(acl, applicationRole, "$application")
+		acl = strings.ReplaceAll(acl, ownerRole, "$application")
+	}
+	return owner, acl
+}
+
 func hashFunctionInventory(functions []functionInventoryState, applicationRole string) string {
 	hash := sha256.New()
 	for _, function := range functions {
-		if function.Owner == ownerRole {
+		if function.Owner == ownerRole && !isV2033CutoverFunctionIdentity(function.Identity) {
 			continue
 		}
-		owner, acl := function.Owner, function.ACL
-		if owner == applicationRole {
-			owner = "$application"
-			acl = strings.ReplaceAll(acl, applicationRole, "$application")
-		}
+		owner, acl := normalizeV2033FunctionOwner(
+			function.Identity,
+			function.Owner,
+			function.ACL,
+			applicationRole,
+		)
 		_, _ = fmt.Fprintf(hash, "%s\x1f%s\x1f%t\x1f%s\x1f%s\x1f%s\x1f%s\x1e", function.Identity, owner, function.SecurityDefiner, function.Kind, function.Definition, function.Configuration, acl)
 	}
 	return fmt.Sprintf("%x", hash.Sum(nil))
@@ -2234,11 +2516,13 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 		if securityDefiner {
 			securityDefiners = append(securityDefiners, functionState{Identity: identity, Owner: owner, OwnerBypassRLS: ownerBypass})
 		}
-		normalizedOwner := owner
-		if owner == applicationRole {
-			normalizedOwner = "$application"
-			acl = strings.ReplaceAll(acl, applicationRole, "$application")
-		}
+		normalizedOwner, normalizedACL := normalizeV2033FunctionOwner(
+			identity,
+			owner,
+			acl,
+			applicationRole,
+		)
+		acl = normalizedACL
 		_, _ = fmt.Fprintf(hash, "%s\x1f%s\x1f%t\x1f%s\x1f%s\x1f%s\x1f%s\x1e", identity, normalizedOwner, securityDefiner, kind, definition, configuration, acl)
 	}
 	if err := rows.Err(); err != nil {

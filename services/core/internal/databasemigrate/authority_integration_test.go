@@ -127,6 +127,18 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
 		t.Fatalf("cut over authority: %v", err)
 	}
+	authorityDatabase, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer authorityDatabase.Close()
+	if err := validateV2033ImportParserAuthority(
+		context.Background(),
+		authorityDatabase,
+		ownerRole,
+	); err != nil {
+		t.Fatalf("V2-033 ownership adoption: %v", err)
+	}
 	if !invokeV2033() {
 		t.Fatal("V2-033 validation function changed behavior after cutover")
 	}
@@ -135,6 +147,7 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 	for _, mutationClass := range []string{
 		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "default_acl", "relation_acl",
+		"v2_033_ownership",
 	} {
 		t.Run(mutationClass, func(t *testing.T) {
 			harness := newAuthorityIntegrationHarness(t, false)
@@ -202,6 +215,14 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object OWNER TO postgres`)
 			return func() {}
 		}},
+		{"v2_033_relation_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_import_parse_run OWNER TO postgres`)
+			return func() {}
+		}},
+		{"v2_033_function_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER FUNCTION public.import_parser_errors_are_safe(jsonb) OWNER TO postgres`)
+			return func() {}
+		}},
 		{"source_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_snapshot TO PUBLIC`)
 			return func() {}
@@ -216,6 +237,14 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		}},
 		{"upload_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
+		{"v2_033_force_rls_disabled", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.stock_import_staged_row NO FORCE ROW LEVEL SECURITY`)
+			return func() {}
+		}},
+		{"v2_033_acl", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.stock_import_parse_run TO PUBLIC`)
 			return func() {}
 		}},
 		{"source_policy_widened", func(t *testing.T, harness *authorityIntegrationHarness) func() {
@@ -1496,6 +1525,9 @@ func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationH
 	}
 	if err := validateManagedUploadAuthority(ctx, database); err != nil {
 		t.Fatalf("managed upload authority contract: %v", err)
+	}
+	if err := validateV2033ImportParserAuthority(ctx, database, ownerRole); err != nil {
+		t.Fatalf("managed V2-033 authority contract: %v", err)
 	}
 	if _, err := database.ExecContext(ctx, "SET ROLE "+ownerRole); err != nil {
 		t.Fatalf("assume owner for Goose version assertion: %v", err)
