@@ -1,0 +1,36 @@
+{
+  "schema_version": "finding-resolution.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-31",
+  "reviewed_base": "117a87805dc4fea0d5977a067d44cfe2467f35ab",
+  "initial_implementation_head": "99413cc4bc8c3c54155acc1fe58f07eda39a3885",
+  "reviewed_head": "08ef8a978f8b26997aee8e71a36ffbf7c1cf5961",
+  "reviewer": {
+    "model": "codex-auto-review",
+    "reasoning_effort": "xhigh",
+    "read_only": true,
+    "completed_at": "2026-07-29T13:11:23.0873701Z"
+  },
+  "findings": [
+    {
+      "severity": "P2",
+      "status": "resolved",
+      "summary": "Detached Plan 32 attestation semantics were not bound to the repository verdict.",
+      "repair_commit": "08ef8a978f8b26997aee8e71a36ffbf7c1cf5961"
+    },
+    {
+      "severity": "P2",
+      "status": "resolved",
+      "summary": "A completed negative Plan 32 review could be reported as a pending self-cycle.",
+      "repair_commit": "08ef8a978f8b26997aee8e71a36ffbf7c1cf5961"
+    }
+  ],
+  "unresolved_findings": {
+    "P0": 0,
+    "P1": 0,
+    "P2": 0,
+    "P3": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY"
+}

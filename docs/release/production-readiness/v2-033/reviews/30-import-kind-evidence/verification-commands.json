@@ -1,0 +1,41 @@
+{
+  "schema_version": "verification-commands.v1",
+  "spec_id": "V2-033",
+  "plan_id": "V2-033-31",
+  "execution_policy": "zapna-cloud-worker-only",
+  "worker": "zapna-v2-029-test",
+  "reviewed_base": "117a87805dc4fea0d5977a067d44cfe2467f35ab",
+  "initial_implementation_head": "99413cc4bc8c3c54155acc1fe58f07eda39a3885",
+  "verified_source_sha": "08ef8a978f8b26997aee8e71a36ffbf7c1cf5961",
+  "commands": [
+    {
+      "command": "node --experimental-strip-types --test --test-name-pattern \"V2-033|import_kind\" scripts/repo/observability-gate.test.mjs scripts/repo/production-readiness-evidence.test.mjs scripts/repo/production-readiness.test.mjs scripts/launch/smoke.test.mjs",
+      "exit_code": 0,
+      "summary": "25 passed, 0 failed; both confirmed P2 hostile reproductions and repairs passed.",
+      "duration_ms": 7589
+    },
+    {
+      "command": "corepack pnpm repo:observability -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "V2-033 observability policy passed.",
+      "duration_ms": 917
+    },
+    {
+      "command": "corepack pnpm repo:security -- --spec V2-033 --report json",
+      "exit_code": 0,
+      "summary": "V2-033 security policy passed with the retained pinned scanner toolchain.",
+      "duration_ms": 97547
+    },
+    {
+      "command": "git diff --check 99413cc4bc8c3c54155acc1fe58f07eda39a3885..08ef8a978f8b26997aee8e71a36ffbf7c1cf5961",
+      "exit_code": 0,
+      "summary": "Repair range has no whitespace errors."
+    }
+  ],
+  "artifact_paths": [
+    "/home/jtkongogle25_gmail_com/v2-033-plan31-repair2-99413cc.log",
+    "/var/tmp/v2-033-plan31-repair2/NODE.out",
+    "/var/tmp/v2-033-plan31-repair2/OBS.out",
+    "/var/tmp/v2-033-plan31-repair2/SECURITY.out"
+  ]
+}
