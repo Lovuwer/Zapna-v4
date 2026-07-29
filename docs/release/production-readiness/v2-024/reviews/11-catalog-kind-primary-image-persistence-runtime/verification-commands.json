@@ -2,7 +2,7 @@
   "schema_version": 1,
   "spec_id": "V2-024",
   "plan": "11-catalog-kind-primary-image-persistence-runtime",
-  "checkpoint": "persistence-source",
+  "checkpoint": "runtime-final",
   "base_sha": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
   "repair_input_sha": "44b275f41841512ddc0a18ebf33ba228b2b2bc40",
   "foundation_commits": [
@@ -133,6 +133,88 @@
     "predecessor_valid_mismatched_repair_row_upgrade_passed": true,
     "historical_fields_preserved_verbatim": true,
     "new_approved_and_fanout_counts_backfilled": true
+  },
+  "runtime_checkpoint": {
+    "source_commit": "f6d9656cd4356851edf2a3d9945682c45cb262f4",
+    "source_commits": [
+      "693869f31f5ce24a904956f2e44a38b1c32d686d",
+      "99e50b0a364c653cab31b386dafcacad77c80921",
+      "265d2c85d3cf8ad6f0051169a21df3138e2ebec7",
+      "0323ffd5185b19c63417ca837bb9d66e5bc48e36",
+      "6049dfe1222f448895a0bfad9dc72d1c8da1c09e",
+      "f6d9656cd4356851edf2a3d9945682c45cb262f4"
+    ],
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4",
+    "local_remote_file_hashes_matched": true,
+    "final_file_hashes": {
+      "services/core/internal/catalog/snapshot.go": "ecd398e776fdfcf76f27a8a3557e2e0363ead7617e1d5d251175de1b4c5a869c",
+      "services/core/internal/catalog/postgres_store_integration_test.go": "11cda3d1e9c58fcda719f7cd0367151f9bd2adb6212c6fa7a38d4ca8a35e5e37"
+    },
+    "verification": [
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -run \"Test.*ProductImageReadiness\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/uploads 0.019s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.007s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-product-image-readiness-final-source.log"
+      },
+      {
+        "environment": "GOFLAGS=-p=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the isolated loopback-only disposable PostgreSQL resource and is redacted",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestCatalogImageReadinessPublishPostgresAdapter(AppliesThroughModuleInterface|RollsBackPartialApplyWithoutRepairAuthority)$\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 4.232s; the injected live module path resolved a canonical V2-029 ready image, committed the exact V2-004 replay response with the catalog transaction, asserted exact product/listing facts, and proved partial-apply rollback leaves no product rows or terminal authority evidence.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-live-explicit-product-listing-facts.log"
+      },
+      {
+        "environment": "GOFLAGS=-p=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the isolated loopback-only disposable PostgreSQL resource and is redacted",
+        "command": "cd services/core && go test ./internal/catalog ./internal/db -run \"Test.*(CatalogKind|PrimaryImage|Compatibility|ImageReadiness|Publish|Snapshot|Visibility)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 4.350s; ok github.com/zapna/core/internal/db 1.906s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-source-catalog-db-affected.log"
+      },
+      {
+        "environment": "GOFLAGS=-p=1; ZAPNA_REQUIRE_INTEGRATION_DB=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the isolated loopback-only disposable PostgreSQL resource and is redacted",
+        "command": "cd services/core && go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run \"Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/db 6.362s; ok github.com/zapna/core/internal/catalog 4.232s; ok github.com/zapna/core/internal/uploads 0.020s [no tests to run]",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-required-tagged-live-postgres.log"
+      },
+      {
+        "command": "corepack pnpm db:migration:check --report json --spec V2-024",
+        "exit_code": 0,
+        "summary": "V2-024 database migration gate passed: 8 passed, 0 failed, 0 warnings.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-migration-check.json"
+      },
+      {
+        "command": "git diff --check",
+        "exit_code": 0,
+        "summary": "No whitespace errors in the final Plan 11 evidence diff."
+      },
+      {
+        "command": "git diff -- services/core/migrations/202607090024_v2_024_catalog_core.sql services/core/migrations/202607100029_v2_029_uploads.sql",
+        "exit_code": 0,
+        "summary": "No immutable predecessor migration diff."
+      },
+      {
+        "command": "PowerShell ConvertFrom-Json for verification-commands.json and live-postgres-report.json",
+        "exit_code": 0,
+        "summary": "Both Plan 11 runtime evidence documents parsed successfully and reported runtime-final with source f6d9656cd4356851edf2a3d9945682c45cb262f4."
+      }
+    ],
+    "proof_surfaces": {
+      "live_postgres": [
+        "exact packaged product kind and canonical ready image upload identity",
+        "exact listing image state ready, orderable true, and product/category identity",
+        "one category, product, listing, stock snapshot, applied ledger, accepted audit, and byte-exact completed stored replay",
+        "cross-tenant read count zero under forced RLS",
+        "partial-apply rollback with zero catalog rows, zero ledger rows, and zero accepted or repair-required audit rows",
+        "legacy backfill, constraints, forced RLS, repository-head migration state, and expand-only Down refusal"
+      ],
+      "deterministic_runtime": [
+        "uniform readiness denial for nil, unavailable, malformed, and not-ready resolvers",
+        "scope-product-listing lock ordering before the approved-row hash and unique non-input sibling fanout accounting",
+        "ambiguous-commit compare-and-swap recovery preserving a single ledger and preventing repeated catalog mutations"
+      ]
+    }
   },
   "privacy": {
     "classification": "internal-safe-metadata",
