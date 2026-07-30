@@ -62,7 +62,9 @@ V2-025, and V2-068 files are forbidden.
 - [ ] Split the accepted body into a staged catalog operation:
   `Prepare` locks/rechecks approval/readiness and computes the protected
   before-state; `ApplyCatalog` validates and writes V2-024-owned catalog rows
-  but does not upsert stock; `Finalize` verifies V2-068's transaction-local
+  and ensures each newly created listing has a zero/unknown V2-024
+  `stock_snapshot` but does not publish imported availability; `Finalize`
+  verifies V2-068's transaction-local
   projection result, computes the protected after-state, and writes the
   V2-024 receipt and catalog audit facts.
 - [ ] The opaque prepared value is single-use, bound to the same transaction,
@@ -91,8 +93,20 @@ V2-025, and V2-068 files are forbidden.
   and that a later error rolls back all work.
 - [ ] Prove V2-025 can bind the actual capability to its existing transaction,
   V2-068 projection occurs before Finalize, and no nested `WithTenant` occurs.
+- [ ] For a new listing, prove `ApplyCatalog` creates the listing then inserts
+  the zero/unknown snapshot in the same transaction; the reviewed V2-068
+  coverage mechanism creates its zero/unknown account. Only afterward may the
+  coordinator lock every existing/new snapshot-account pair in global
+  ascending `listing_id` order and invoke rebase.
+- [ ] Serialize concurrent creation through the existing publication/product
+  identity locks and scoped uniqueness. A losing concurrent create re-reads
+  the exact rows/versions or returns the stable concurrent-change result; it
+  never creates an orphan, duplicate, or unlocked rebase.
 - [ ] Prove direct legacy stock upsert cannot be reached from the composed
   V2-025 seam and a missing/mismatched V2-068 result blocks Finalize.
+- [ ] Add new-listing and concurrent-create barrier tests, expected
+  snapshot/account version assertions, and rollback after each bootstrap,
+  lock, rebase, and finalize boundary.
 - [ ] Prove catalog validation failure performs no writes.
 - [ ] Prove audit failure rolls back catalog rows and publication state.
 - [ ] Prove identical legacy replay and ambiguous-commit recovery remain
