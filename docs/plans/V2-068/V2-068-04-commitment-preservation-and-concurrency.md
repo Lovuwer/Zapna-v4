@@ -62,8 +62,17 @@ bootstrap cannot become orderable until a provenance-valid apply.
 
 ## Evidence and review
 
-Run focused Postgres tests serialized on the repository allocator and Linux
-race tests for pure/concurrent Go code. Record lock traces, database outcomes,
-selected counts, zero skips, and cleanup. `codex-auto-review` at `xhigh`
+Run these exact commands through `zapna-cloud-worker`; the integration URL is
+the dedicated authority-test cluster and absence or a selected skip is a hard
+failure:
+
+```powershell
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -v ./internal/db ./internal/catalogimport -run '^TestV2068(CommitmentPreservation|ImportConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -tags=integration -p=1 -v ./internal/db ./internal/catalogimport -run '^TestV2068(CommitmentPreservation|ImportConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+Require `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`, record lock traces, database
+outcomes, exact selected/pass/fail/skip counts (zero skips), durations, report
+paths, and disposable-resource cleanup. `codex-auto-review` at `xhigh`
 independently reviews concurrency/failure/RLS. Terra adjudicates any mismatch between the focused
 slice and the later current-head orderroot schema.

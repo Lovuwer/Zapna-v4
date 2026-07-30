@@ -78,6 +78,10 @@ Install a narrow security-invoker same-transaction coverage mechanism for new
 `stock_snapshot` inserts. It creates only a zero/unknown account under the
 publisher's existing tenant authority. It performs no business rebase.
 Plan 03 may replace it only with equivalent same-transaction coverage.
+The mechanism is idempotent under scoped uniqueness, creates the account before
+the publisher attempts to lock it, and returns/permits verification of the
+exact bootstrap version. Barrier tests cover two concurrent attempts to create
+the same listing/snapshot/account and rollback after each insert.
 
 ## Tests and verification
 
@@ -86,7 +90,17 @@ first and migration-first barriers, rollback/retry, runner serialization,
 hostile isolation/role/search path, parity failure, grant cleanup, unchanged
 source RLS/owner/ACL, continuous coverage, and unknown account behavior.
 
-Run the repository migration gate for V2-068, focused live DB tests, SQLC
-generation twice/no drift, and `git diff --check`. Record exact commands,
-exit codes, counts, zero skips, role/ACL evidence, and report paths. Missing
-the dedicated Postgres authority environment blocks completion.
+Run these exact commands from repository root through
+`zapna-cloud-worker`:
+
+```powershell
+corepack pnpm db:migration:check --report json --spec V2-068
+Push-Location services/core; sqlc generate; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -v ./internal/db -run '^TestV2068(StockAccountSchema|StockAccountRLS|StockAccountBootstrap|StockAccountConcurrentCreate)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+Run `sqlc generate` a second time and require no diff. Require
+`ZAPNA_AUTHORITY_TEST_CLUSTER_URL`; missing dedicated Postgres authority,
+zero selected tests, or any selected skip blocks completion. Run
+`git diff --check` locally. Record exact exits, selected/pass/fail/skip counts,
+durations, role/ACL evidence, report paths, and disposable-resource cleanup.
