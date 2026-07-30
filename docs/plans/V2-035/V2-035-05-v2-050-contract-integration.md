@@ -30,6 +30,11 @@ composition.
 - [ ] Add closed, typed operator routes for mapping run/read/review and profile
   create/read/activate/revoke; keep worker/sample/profile-internal reads on the
   internal listener with service identities.
+- [ ] Include `GET /v1/mapping/runs/{mapping_run_id}/suggestions` as a distinct
+  generated operation with the `mapping.run.read` capability, exact
+  mapping-run object predicate, bounded page size, opaque signed cursor bound
+  to scope/run/version, stable safe response schema, and unknown-cursor
+  fail-closed behavior.
 - [ ] Require exact V2-026 capabilities, object predicates, idempotency,
   expected versions, and step-up where specified.
 - [ ] Publish closed enums and bounded problems without raw provider payloads.
@@ -38,6 +43,8 @@ composition.
 - [ ] Generate once there from the combined V2-035/V2-025/V2-039 contract and
   prove deterministic drift-free output.
 - [ ] Prove the operator dashboard uses only the generated client.
+- [ ] Add generated-client and V2-013 adapter/UI contract tests that page and
+  render the suggestion feed without reading it from the run summary.
 - [ ] Do not include V2-024 Plan 12B or any V2-048 route.
 
 ## Verification
