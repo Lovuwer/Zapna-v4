@@ -36,7 +36,9 @@ After all backend, client, runtime, and design work is integrated:
   establish secure local tunnels.
 - [ ] Use a test operator and non-production tenant/outlet.
 - [ ] Upload a safe fresh-produce fixture and visibly operate:
-  scan, parse/stage, deterministic and real-Gemini suggestions, mapping edits,
+  scan, parse/stage, deterministic suggestions and either reviewed
+  real-Gemini suggestions or the explicit backend-owned provider-unavailable
+  state, mapping edits,
   accept/reject, failed validation and correction, preview, protected approval,
   atomic apply, and published catalog/stock confirmation.
 - [ ] Refresh/restart and prove backend-owned state persists.
@@ -44,6 +46,16 @@ After all backend, client, runtime, and design work is integrated:
   bounded errors, and absence of secret leakage.
 - [ ] Capture safe screenshots/evidence, shut down tunnels/services, and prove
   the worker `TERMINATED`.
+
+## External provider evidence
+
+Real Gemini project/credential access is `external_evidence`. Deterministic,
+fake-provider, provider-unavailable, and UI recovery coverage is mandatory for
+the repository slice. If the restricted credential is available, the same
+walkthrough must also exercise real Gemini before provider enablement. If it is
+unavailable, record the blocker and retain `BLOCK_NOT_PRODUCTION_READY` for
+Gemini-enabled operation without blocking the review-clean default-off
+dashboard slice.
 
 ## Focused and final verification
 
