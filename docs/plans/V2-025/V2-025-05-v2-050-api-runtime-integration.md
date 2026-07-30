@@ -42,6 +42,8 @@ Complete shared-file manifest:
 
 - `services/core/internal/catalogimport/handlers.go`
 - `services/core/internal/catalogimport/handlers_test.go`
+- `services/core/internal/commercialconfig/handlers.go`
+- `services/core/internal/commercialconfig/handlers_test.go`
 - `services/core/internal/httpserver/server.go`
 - `services/core/internal/api/route_record.go`
 - `services/core/internal/api/openapi.go`
@@ -50,8 +52,14 @@ Complete shared-file manifest:
 - focused route inventory/security tests under `internal/httpserver`
 - `services/core/cmd/core/main.go`
 - `packages/api-contracts/openapi/core.v1.json`
+- `packages/api-contracts/openapi/core-service.v1.openapi.json`
+- `packages/api-contracts/openapi/core.v1.compat-baseline.json` and
+  `packages/api-contracts/openapi/core-service.v1.compat-baseline.json` only
+  through the accepted compatibility workflow
 - required compatibility baseline through the repository-owned workflow
 - `packages/api-client-ts/src/generated/core.ts`
+- generated client export/alias files changed by the repository generator,
+  discovered and recorded before editing
 - `packages/api-client-ts/openapi-client-manifest.json`
 - V2-050-owned compatibility, usage, and generation fixtures
 - one V2-025-owned route-registry migration only if V2-050/V2-004 policy

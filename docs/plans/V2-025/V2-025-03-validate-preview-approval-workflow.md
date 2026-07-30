@@ -87,6 +87,15 @@ if ($code -ne 0) { exit $code }
 
 Run `git diff --check` locally.
 
-Run required Postgres tests with the repository integration tag/environment,
-record exact selected counts and zero skips, then obtain independent workflow,
-security, and idempotency review before Plan 04.
+Run the required PostgreSQL/RLS suite through `zapna-cloud-worker` from
+repository root using
+`& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand '<block>'`:
+
+```powershell
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -count=1 -v ./internal/catalogimport -run '^Test(Create|Validate|Preview|Decision|Approve|Revoke|Postgres|RLS|Concurrent)Integration$'; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+Require `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`; zero selected tests or any selected
+skip blocks completion. Record cwd, exact exit, selected/pass/fail/skip counts,
+duration, report path, and disposable-resource cleanup. Then obtain
+independent workflow, security, and idempotency review before Plan 04.

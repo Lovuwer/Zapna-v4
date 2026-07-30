@@ -97,20 +97,25 @@ Inside one `coredb.WithTenant` transaction, in this order:
 2. Lock the V2-025 import run, active approval evidence, pending
    `catalog_apply_ledger`, and approved row decisions; recheck preview hash,
    row versions, actor separation, source-observation provenance, and state.
-3. Lock the V2-024 outlet publication scope, products, and listings in stable
-   order.
-4. For every affected listing in ascending `listing_id`, lock the V2-024
-   `stock_snapshot` and focused V2-068 `listing_stock_account` in that exact
-   pair order. Order admission must use the same pair order.
-5. Apply V2-024 catalog mutations, record immutable source observation, compute
+3. Bind V2-024, call `Prepare`, and lock the outlet publication scope,
+   products, and listings in stable order.
+4. Call `ApplyCatalog`; it writes V2-024-owned catalog rows and creates each
+   new listing's zero/unknown `stock_snapshot`. The V2-068 coverage mechanism
+   creates the matching zero/unknown `listing_stock_account` in the same
+   transaction.
+5. Normalize all existing/new listing IDs. For every affected listing in
+   ascending `listing_id`, lock the V2-024 `stock_snapshot` and focused V2-068
+   `listing_stock_account` in that exact pair order. Order admission must use
+   the same pair order.
+6. Record immutable source observation, compute
    focused V2-068 rebase, preserve active commitments/post-observation
    consumption/suppression, update the V2-024 current projection, and append
    bounded overcommitment exceptions.
-6. Insert one V2-024 `catalog_publish_ledger` receipt, link it one-to-one to
+7. Call V2-024 `Finalize`, insert one `catalog_publish_ledger` receipt, link it one-to-one to
    the V2-025 ledger, transition the V2-025 ledger/run to `applied`, append the
    safe audit entry, seal exact response bytes, and call
    `CompleteStoredResponseTx`.
-7. Commit. Only after commit publish the prepared completion and emit the same
+8. Commit. Only after commit publish the prepared completion and emit the same
    bytes unchanged.
 
 No internal HTTP, provider call, nested `WithTenant`, second idempotency begin,

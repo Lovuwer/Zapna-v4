@@ -126,21 +126,22 @@ they do not begin or commit.
 
 ## Verification
 
-Use the repository's current Node/PowerShell migration and SQLC commands from
-the selected base; do not invent a shell-only workflow. At minimum record:
+Run these exact commands from repository root through
+`zapna-cloud-worker`, passing each complete block as
+`& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand '<block>'`:
 
 ```powershell
 corepack pnpm db:migration:check --report json --spec V2-025
-Push-Location services/core
-go test -count=1 -v ./internal/db -run 'TestV2025'
-$code=$LASTEXITCODE
-Pop-Location
-if ($code -ne 0) { exit $code }
+Push-Location services/core; sqlc generate; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -count=1 -v ./internal/db -run '^TestV2025(CatalogImportSchema|CatalogImportRLS|CatalogImportMigration|CatalogImportRollback|CatalogApplyLedger)$'; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
-Run `git diff --check` locally.
+Require `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`. Run `sqlc generate` a second time
+and require no diff. Apply the migration from both a clean database and the
+latest accepted pre-migration fixture in the selected integration test; inject
+rollback/retry there and prove existing V2-024 receipt bytes are unchanged.
+Zero selected tests or any selected skip blocks completion. Record cwd, exact
+exits, selected/pass/fail/skip counts, durations, migration/SQLC report paths,
+and disposable-resource cleanup. Run `git diff --check` locally.
 
-Also apply from a clean database and the latest accepted pre-migration
-database, run rollback-injection/retry, prove no existing V2-024 receipt
-changes, and record report paths. A missing integration database or migration
-authority blocks completion.
+A missing integration database or migration authority blocks completion.
