@@ -23,6 +23,19 @@ but does not block this focused repository implementation or its nonzero
 commitment-preservation tests. The stale branch does not satisfy the later
 prerequisite and no parallel commitment schema may be invented.
 
+## Owned files
+
+- `services/core/internal/orderroot/stock_rebase_commitment_test.go`
+- `services/core/internal/db/v2_068_stock_rebase_concurrency_integration_test.go`
+- minimal V2-068-owned test fixtures beside those files
+
+This pre-apply checkpoint does not own or require
+`services/core/internal/catalogimport/**`. It uses a transaction-level
+V2-068/db import surrogate that binds the same generated queries, pair-lock
+order, and rebase inputs without implementing V2-025 workflow behavior.
+The real V2-025 apply-versus-admission barrier tests are owned and executed by
+V2-025 Plan 04 after this seam is review-clean.
+
 ## Shared lock contract
 
 Both import apply and admission:
@@ -42,7 +55,8 @@ counters. No in-process retry of deadlock/serialization/ambiguous commit.
 
 Use barrier channels and independent connections, never sleeps:
 
-- import versus a V2-068 test transaction representing last-stock commitment
+- V2-068 transaction-level import surrogate versus a V2-068 test transaction
+  representing last-stock commitment
   admission in both arrival orders;
 - import versus commitment release;
 - import versus consumption before, equal to, and after observation;
@@ -64,11 +78,12 @@ bootstrap cannot become orderable until a provenance-valid apply.
 
 Run these exact commands through `zapna-cloud-worker`; the integration URL is
 the dedicated authority-test cluster and absence or a selected skip is a hard
-failure:
+failure. Pass each complete block as
+`& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand '<block>'`:
 
 ```powershell
-Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -v ./internal/db ./internal/catalogimport -run '^TestV2068(CommitmentPreservation|ImportConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
-Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -tags=integration -p=1 -v ./internal/db ./internal/catalogimport -run '^TestV2068(CommitmentPreservation|ImportConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -v ./internal/db ./internal/orderroot -run '^TestV2068(CommitmentPreservation|ImportSurrogateConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -tags=integration -p=1 -v ./internal/db ./internal/orderroot -run '^TestV2068(CommitmentPreservation|ImportSurrogateConcurrency|StockLockOrder)$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
 Require `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`, record lock traces, database
