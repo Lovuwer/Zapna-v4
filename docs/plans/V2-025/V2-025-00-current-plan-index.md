@@ -1,0 +1,171 @@
+# V2-025 Current Import-to-Publish Plan Index
+
+> **Implementation agents:** use `executing-plans`, `ponytail` at `full`,
+> `test-driven-development`, the relevant Go/database/security skills, and
+> `verification-before-completion`. The root coordinator owns the one final
+> plan-required full verification run. Every implementation checkpoint requires
+> independent `codex-auto-review`; Terra owns source-authority adjudication and the
+> final production-readiness decision.
+
+**Goal:** Implement the one-supermarket Phase 1 validate, preview, decide,
+approve, and apply workflow on the accepted V2-004, V2-024, V2-026, and V2-050
+foundations without internal HTTP, nested tenant transactions, or a second
+catalog/stock authority.
+
+**Architecture:** `catalogimport` owns import workflow state, the single
+transaction coordinator, and a stateful
+`catalog_apply_ledger`. The existing V2-024 `catalog_publish_ledger` remains an
+immutable catalog-mutation receipt. Approved apply enters one deep
+`catalogimport` command that owns exactly one `coredb.WithTenant` transaction
+and composes transaction-bound V2-024 and V2-068 seams. That
+transaction binds the V2-004 idempotency record, V2-025 approval and pending
+apply ledger, V2-024 catalog mutation and receipt, and focused V2-068 stock
+account rebase. The two ledgers are one-to-one and cannot commit independently.
+
+**Planning base:** `6eac30ac49ec7c68dea63cb1e5779e6ba51bfa11`
+
+## Immutable source authority
+
+| Authority | SHA-256 / commit |
+|---|---|
+| V2-025 spec | `1e2280222f8782f181acff857fc52d2a469b3390bca70e28d37fdcf5bef45bdc` |
+| V2-024 spec | `72cd535925b15c3f00c7bea3fcc5553c3c4feb649cc2f4c9eaccfaa796c77038` |
+| V2-068 spec | `2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b` |
+| Phase 1 execution program | `daad419e7cd6278b619724d0d4eff1a0070a179857be48a9699552fb59491e4c` |
+| Foundation usage guide | `635266fc1a58816bb831092dd444f2ebdfeed531a6327ae446352e62a741c685` |
+
+Before implementation, recompute these values from the selected immutable
+implementation base. A mismatch stops the slice and requires a complete plan
+update; an agent must not silently apply this plan to changed authority.
+
+## Foundation ownership and forbidden dependencies
+
+- V2-025 owns import runs, deterministic preview, row decisions, approval,
+  apply intent/workflow state, and apply evidence.
+- V2-024 owns category/product/listing/current-stock publication,
+  compatibility validation, before/after hashes, and the immutable
+  `catalog_publish_ledger` receipt.
+- Focused V2-068 owns stock-account facts, the rebase formula, commitment and
+  post-observation-consumption preservation, suppression preservation, and
+  overcommitment exceptions.
+- V2-004 owns tenant transaction setup, RLS, durable idempotency, audit,
+  problem shape, and migration authority.
+- V2-026 owns authenticated action/capability resolution.
+- V2-050 owns `/v1`, OpenAPI composition, generated clients, and drift gates.
+- V2-029/V2-033 supply upload/image and staged parse facts. V2-035 mapping is
+  optional and must be consumed as evidence, never as publish authority.
+- V2-048 feature flags, rollout APIs, kill-switch SDKs, and experiments are
+  forbidden Phase 1 dependencies. Use the V2-025 closed import guard snapshot.
+- Live POS/ERP adapters, local agents, Frappe/ERPNext/POSNext, Tally writeback,
+  PhonePe, Meilisearch, automatic reconciliation, promotions, substitutions,
+  wallet, multi-supermarket aggregation, and provider calls in database
+  transactions are out of scope.
+
+## Current-head reuse
+
+Extend these accepted surfaces instead of creating parallel implementations:
+
+- `services/core/internal/catalog/publish.go`
+- `services/core/internal/catalog/publish_models.go`
+- `services/core/internal/catalog/postgres_store.go`
+- `services/core/internal/catalog/publish_recovery.go`
+- `services/core/internal/db/queries/v2_024_catalog.sql`
+- `services/core/internal/idempotency/postgres_store.go`
+- `services/core/internal/idempotency/store.go`
+- `services/core/internal/db/tenant_context.go`
+- `services/core/internal/audit`
+- `services/core/internal/importparser`
+- `services/core/internal/uploads`
+- `packages/api-contracts/openapi/core.v1.json`
+- `packages/api-client-ts/src/generated/core.ts`
+
+The current V2-024 publisher already proves catalog/receipt/audit/stored-response
+completion can share one transaction. It must be deepened; it must not be
+called through its HTTP route from V2-025. Its generic idempotency middleware
+begins in a separate transaction and is not the apply transaction boundary.
+
+## Non-negotiable transaction contract
+
+One exported command-oriented facade accepts trusted scope, exact approved
+workflow coordinates, and a canonical request fingerprint. It does not expose
+`db.Tx`, repositories, or callbacks.
+
+Inside one `coredb.WithTenant` transaction, in this order:
+
+1. Call the merged V2-004 `BeginTx`; completed replay returns exact durable
+   bytes without domain work, key reuse fails before business evaluation.
+2. Lock the V2-025 import run, active approval evidence, pending
+   `catalog_apply_ledger`, and approved row decisions; recheck preview hash,
+   row versions, actor separation, source-observation provenance, and state.
+3. Lock the V2-024 outlet publication scope, products, and listings in stable
+   order.
+4. For every affected listing in ascending `listing_id`, lock the V2-024
+   `stock_snapshot` and focused V2-068 `listing_stock_account` in that exact
+   pair order. Order admission must use the same pair order.
+5. Apply V2-024 catalog mutations, record immutable source observation, compute
+   focused V2-068 rebase, preserve active commitments/post-observation
+   consumption/suppression, update the V2-024 current projection, and append
+   bounded overcommitment exceptions.
+6. Insert one V2-024 `catalog_publish_ledger` receipt, link it one-to-one to
+   the V2-025 ledger, transition the V2-025 ledger/run to `applied`, append the
+   safe audit entry, seal exact response bytes, and call
+   `CompleteStoredResponseTx`.
+7. Commit. Only after commit publish the prepared completion and emit the same
+   bytes unchanged.
+
+No internal HTTP, provider call, nested `WithTenant`, second idempotency begin,
+or independent catalog/stock transaction is permitted.
+
+## Work order
+
+1. [V2-025-01](V2-025-01-prerequisites-and-domain-contract.md) freezes
+   prerequisites and implements only pure domain/provenance/preview contracts.
+2. [V2-025-02](V2-025-02-persistence-schema-rls.md) adds forward-only
+   persistence, RLS, queries, and the one-to-one ledger relationship.
+3. [V2-025-03](V2-025-03-validate-preview-approval-workflow.md) implements
+   create/validate/preview/decision/approval state transitions.
+4. [V2-025-04](V2-025-04-atomic-in-process-apply.md) deepens V2-024 into the
+   single atomic apply command and integrates focused V2-068 rebase.
+5. [V2-025-05](V2-025-05-v2-050-api-runtime-integration.md) adds thin `/v1`
+   adapters, V2-026 authorization, guards, OpenAPI, generated clients, and
+   runtime wiring.
+6. [V2-025-06](V2-025-06-evidence-review-and-readiness.md) runs the final
+   evidence and independent review loop.
+
+Plans are serialized by number. A later plan may start only after the previous
+implementation checkpoint has fresh focused verification and independent
+review with no valid P0-P2 finding.
+
+## Migration reservation
+
+The current collision-free V2-025 candidate is:
+
+`services/core/migrations/202607300025_v2_025_catalog_import_publish.sql`
+
+This document does not reserve or create it. Immediately before Plan 02,
+rescan accepted main, every local/remote ref, every worktree, and the
+coordinator migration registry. If the identifier collides, reserve the next
+coordinator-approved forward-only V2-025 identifier and update this complete
+plan set before writing SQL. Never amend an applied migration.
+
+Focused V2-068 schema uses a separately owned migration and must satisfy its
+own migration/environment audit. The V2-025 migration must not create
+V2-068-owned stock-account or commitment objects.
+
+## Development versus release evidence
+
+The legacy V2-024 internal HTTP caller cutover and staging attestations are
+release-only evidence. They do not block development of the in-process apply
+command. The legacy route remains internal/default-off and may be retained as
+a thin compatibility adapter until an explicit release plan removes it.
+
+## Completion rule
+
+This plan set is complete only when Plan 06 records exact commands, exit codes,
+selected test counts, zero skips, artifact paths, generated drift status, and
+independent `APPROVE_SLICE_SCOPE` verdicts for the declared repository scope.
+Terra separately records `APPROVE_PRODUCTION_READY` or
+`BLOCK_NOT_PRODUCTION_READY`; an external rollout-only blocker does not
+invalidate an approved bounded slice. Missing migration authority, focused
+V2-068 schema, or a required repository verification command is a blocker, not
+partial completion.
