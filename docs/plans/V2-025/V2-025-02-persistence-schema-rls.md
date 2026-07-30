@@ -73,7 +73,22 @@ receipts remain unchanged.
 
 Add a security-invoker transition trigger on `catalog_apply_ledger` that:
 
-- permits only the state graph from the spec;
+- permits exactly this graph:
+  `pending -> applied|failed|repair_required`,
+  `failed -> pending|repair_required`,
+  `repair_required -> pending|rolled_forward`, and no transition out of
+  `applied|rolled_forward`;
+- permits entry to `failed` only after a caller-owned durable proof that the
+  apply transaction rolled back with no linked receipt/domain effect;
+- permits entry to `repair_required` only after an ambiguous/mismatched
+  outcome or failed durable proof, never from a transport timeout alone;
+- permits `failed|repair_required -> pending` only through Plan 04's protected
+  `RepairApply`, with expected ledger/run versions, a new V2-004 attempt fence,
+  unchanged approval/preview/row/provenance hashes, and proof that no linked
+  receipt/domain effect exists;
+- permits `repair_required -> rolled_forward` only after exact linked receipt,
+  domain hashes/counts, audit, and stored-response agreement proves the atomic
+  transaction committed; it may fill only missing V2-025 workflow metadata;
 - increments version exactly once;
 - on entry to `applied`, verifies exactly one scoped V2-024 receipt links the
   apply ledger and its source run, actors, approved count, before/after hashes,
@@ -105,6 +120,12 @@ Generate typed queries for:
 - create pending apply ledger in the approval transaction;
 - read exact approved rows and all approval-bound hashes;
 - insert/link/read apply outcome without raw cross-package SQL.
+- CAS a pending ledger into `failed|repair_required` with exact expected
+  version and durable outcome classification;
+- CAS `failed|repair_required` back to `pending` with a new attempt fence while
+  freezing all approved evidence;
+- CAS `repair_required` to `rolled_forward` only with the exact linked
+  receipt/reconciliation proof.
 
 Every mutation query includes tenant/store/outlet coordinates. Queries used by
 Plan 04 accept the caller-owned transaction through generated query binding;
@@ -122,7 +143,10 @@ they do not begin or commit.
    and same-transaction receipt-plus-transition.
 6. RED/GREEN JSON shape/size, actor separation, hash shape, timestamp, and
    immutable evidence constraints.
-7. Run SQLC generation, then prove a second generation produces no diff.
+7. RED/GREEN failed/repair-required entry authority, protected fenced recovery
+   to pending, rolled-forward reconciliation, stale CAS, wrong-tenant denial,
+   and proof that applied/rolled-forward are terminal.
+8. Run SQLC generation, then prove a second generation produces no diff.
 
 ## Verification
 
