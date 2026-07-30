@@ -38,6 +38,7 @@ if (Test-Path -LiteralPath $OutputDirectory) {
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 
 Write-AuditOutput 'audit-base.txt' (Invoke-Git rev-parse $acceptedSha)
+Write-AuditOutput 'git-head.txt' (Invoke-Git rev-parse HEAD)
 Write-AuditOutput 'git-status-short.txt' (Invoke-Git status --short)
 Write-AuditOutput 'git-branch-avv.txt' (Invoke-Git branch -avv)
 Write-AuditOutput 'git-worktree-list-porcelain.txt' (
@@ -74,13 +75,22 @@ $worktreePaths = Invoke-Git worktree list --porcelain |
 foreach ($path in $worktreePaths) {
     $head = (Invoke-Git -Arguments @('-C', $path, 'rev-parse', 'HEAD'))[0]
     $oldPresent = Test-Path -LiteralPath (Join-Path $path $oldMigration)
-    $newPresent = Test-Path -LiteralPath (Join-Path $path $newMigration)
+    $newPresent = @(
+        Get-ChildItem (Join-Path $path 'services/core/migrations') `
+            -File -Filter '202607300068*' -ErrorAction SilentlyContinue
+    ).Count -gt 0
     $worktreeRows += (
         "$head`told=$($oldPresent.ToString().ToLower())" +
         "`tnew=$($newPresent.ToString().ToLower())"
     )
 }
 Write-AuditOutput 'worktree-migration-inventory.txt' $worktreeRows
+if (
+    @($refRows | Where-Object { $_ -match '202607300068' }).Count -gt 0 -or
+    @($worktreeRows | Where-Object { $_ -like '*new=true' }).Count -gt 0
+) {
+    throw "$newMigration is already present outside the reserved audit slice."
+}
 
 $acceptedExtract = Join-Path $OutputDirectory 'accepted'
 $acceptedTar = Join-Path $OutputDirectory 'accepted.tar'
@@ -175,6 +185,34 @@ $oldHash = (
 Write-AuditOutput 'stale-migration-source-sha256.txt' @(
     "$oldHash`t$oldMigration"
 )
+
+$manifestPath = Join-Path $PSScriptRoot 'migration-authority.json'
+$manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
+$dynamicOutputs = @(
+    'outputs/git-branch-avv.txt',
+    'outputs/git-for-each-ref.txt',
+    'outputs/git-head.txt',
+    'outputs/git-status-short.txt',
+    'outputs/git-worktree-list-porcelain.txt',
+    'outputs/ref-migration-inventory.txt',
+    'outputs/worktree-migration-inventory.txt'
+)
+foreach ($entry in $manifest.retained_output_sha256.psobject.Properties) {
+    if ($dynamicOutputs -contains $entry.Name) {
+        continue
+    }
+    $actual = (
+        Get-FileHash (Join-Path $OutputDirectory (Split-Path $entry.Name -Leaf)) `
+            -Algorithm SHA256
+    ).Hash.ToLower()
+    if ($actual -ne $entry.Value) {
+        throw "$($entry.Name) hash mismatch: expected $($entry.Value), got $actual."
+    }
+}
+$scriptHash = (Get-FileHash $PSCommandPath -Algorithm SHA256).Hash.ToLower()
+if ($scriptHash -ne $manifest.replay.script_sha256) {
+    throw "Replay script hash mismatch."
+}
 
 Get-ChildItem $OutputDirectory -File -Filter '*.txt' |
     Sort-Object Name |
