@@ -14,7 +14,22 @@ record inside the domain transaction.
 
 ## Preconditions and paths
 
-Plans 01-04 and focused V2-068 are merged, verified, and review-clean.
+Block this lane until all of the following exact checkpoints are merged,
+verified, and review-clean:
+
+- V2-025 Plans 01-04;
+- focused V2-068 Plans 01-05;
+- V2-024 Plans 14-15;
+- V2-035 product Plans 01-04 plus its reviewed runtime/contract handoff;
+- V2-026 Plans 24-25;
+- V2-004 import-control-room consumer audit;
+- V2-039 Plans 09-10, including the thin V2-013 transport handoff.
+
+Record every implementation head, review head, and accepted merge SHA. Before
+generation and again before runtime composition, run
+`git merge-base --is-ancestor <accepted-merge-sha> HEAD` for each checkpoint.
+Any missing/stale/non-ancestor dependency blocks this lane; it may not generate
+a partial combined contract.
 
 This is the only plan/worktree allowed to edit shared V2-050 and runtime
 composition paths. Product-owned typed handlers may be supplied by their
@@ -57,6 +72,11 @@ Also register the complete reviewed V2-035 mapping operations, V2-039
 commercial current-facts/activation operations, existing upload/parse reads,
 and published catalog/stock confirmation operations consumed by V2-013. One
 generation checkpoint covers the combined stable contract.
+
+The V2-035 set includes a distinct cursor-paged
+`GET /v1/mapping/runs/{mapping_run_id}/suggestions` operation with safe
+response, capability/object predicate, generated client, and V2-013
+adapter/rendering tests.
 
 Mutations require `Idempotency-Key`; decision/approve/apply/repair requests
 carry the expected version. Scope comes only from trusted auth/action context,
