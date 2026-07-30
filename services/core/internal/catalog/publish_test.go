@@ -557,6 +557,11 @@ func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
 	if store.ApplyCount() != 1 {
 		t.Fatalf("apply count = %d, want 1", store.ApplyCount())
 	}
+	if len(store.stocks) != 1 || store.stocks[0].Version != 1 ||
+		store.stocks[0].QuantityAvailable != request.Rows[0].Stock.QuantityAvailable ||
+		store.stocks[0].StockState != request.Rows[0].Stock.StockState {
+		t.Fatalf("legacy stock projection = %#v, want one version-one imported snapshot", store.stocks)
+	}
 	ledger := store.Ledgers()[0]
 	if ledger.IdempotencyKeyHash != publishIdempotencyRef || ledger.SourceImportRunID != publishImportRunID {
 		t.Fatalf("stored ledger = %#v", ledger)

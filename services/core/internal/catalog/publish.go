@@ -266,7 +266,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	fixtures, params, result := h.prepareApplyRows(request, scope)
+	_, _, result := h.prepareApplyRows(request, scope)
 	if !result.OK() {
 		h.writeRejectedAudit(w, r, scope, request, publishApplyValidationIssue(firstValidationIssue(result)), "validation_failed")
 		return
@@ -289,196 +289,28 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		writeCatalogProblem(w, r, "system.internal", nil, map[string]any{"reason_code": "publish_ledger_id_invalid"})
 		return
 	}
-	warnings := publishApplyWarnings(params.products)
-	classification := PublishClassificationApplied
-	rowCounts := PublishApplyRowCounts{
-		Category: publishRowCount(len(params.categories)),
-		Product:  publishRowCount(len(params.products)),
-		Listing:  publishRowCount(len(params.listings)),
-		Stock:    publishRowCount(len(params.stocks)),
-	}
-
 	appliedAt := h.config.Now().UTC()
-	var beforeHash string
-	var afterHash string
 	var responseBody []byte
-	mutationCounts := PublishMutationCounts{}
 	err = h.config.DataSource.WithTenant(r.Context(), publishTenantContext(scope), func(ctx context.Context, queries PublishApplyQueries) error {
-		catalogScope := CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}
-		var err error
-		if err := queries.LockCatalogPublishScope(ctx, catalogScope); err != nil {
-			return err
-		}
-		if err := h.verifyApprovedPublishForApply(ctx, queries, scope, request); err != nil {
-			return err
-		}
-		productIDs := publishProductIDs(params.products)
-		lockedProducts, err := queries.LockCatalogProducts(ctx, coredb.LockCatalogProductsParams{
-			TenantID:   catalogScope.TenantID,
-			StoreID:    catalogScope.StoreID,
-			OutletID:   catalogScope.OutletID,
-			ProductIDs: productIDs,
-		})
+		publisher := newCatalogPublishTransaction(queries, func() time.Time { return appliedAt }, func() string { return ledgerID })
+		prepared, err := publisher.Prepare(ctx, catalogPublishCommandFromLegacy(scope, request))
 		if err != nil {
 			return err
 		}
-		productsBefore := make(map[string]coredb.CatalogProduct, len(lockedProducts))
-		for _, product := range lockedProducts {
-			productsBefore[product.ProductID] = product
+		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+			return err
 		}
-		siblings, err := queries.ListCatalogProductSiblingListingIDs(ctx, coredb.ListCatalogProductSiblingListingIDsParams{
-			TenantID:   catalogScope.TenantID,
-			StoreID:    catalogScope.StoreID,
-			OutletID:   catalogScope.OutletID,
-			ProductIDs: productIDs,
-		})
+		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		inputListingIDs := make(map[string]struct{}, len(params.listings))
-		allListingIDs := make([]string, 0, len(params.listings)+len(siblings))
-		for _, listing := range params.listings {
-			inputListingIDs[listing.ListingID] = struct{}{}
-			allListingIDs = append(allListingIDs, listing.ListingID)
-		}
-		for _, sibling := range siblings {
-			allListingIDs = append(allListingIDs, sibling.ListingID)
-		}
-		allListingIDs = sortedUniqueStrings(allListingIDs)
-		lockedListings, err := queries.LockCatalogListings(ctx, coredb.LockCatalogListingsParams{
-			TenantID:   catalogScope.TenantID,
-			StoreID:    catalogScope.StoreID,
-			OutletID:   catalogScope.OutletID,
-			ListingIDs: allListingIDs,
-		})
+		result, err := publisher.Finalize(ctx, prepared, verification)
 		if err != nil {
-			return err
-		}
-		listingsBefore := make(map[string]coredb.CatalogListing, len(lockedListings))
-		for _, listing := range lockedListings {
-			listingsBefore[listing.ListingID] = listing
-		}
-		beforeHash, err = queries.ReadCatalogPublishStateHash(ctx, catalogScope)
-		if err != nil {
-			return err
-		}
-		for index, fixture := range fixtures {
-			if fixture.Listing.PrimaryImageState != PrimaryImageStateReady {
-				continue
-			}
-			readiness, err := queries.ResolveProductImageReadiness(
-				ctx,
-				catalogScope,
-				fixture.Product.ImageUploadID,
-				ImageReadinessPurposeCatalogPublish,
-			)
-			if err != nil {
-				return err
-			}
-			if result := ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
-				Fixture:        fixture,
-				ImageReadiness: readiness,
-			}); !result.OK() {
-				return fmt.Errorf("%w: row %d", errPublishImageNotReady, index)
-			}
-		}
-		for _, category := range params.categories {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityCategory, category.CategoryID)
-			if err != nil {
-				return err
-			}
-			mutationCounts.add(PublishEntityCategory, exists)
-			if _, err := queries.UpsertCatalogCategory(ctx, category); err != nil {
-				return err
-			}
-		}
-		productCompatibilityChanged := make(map[string]bool, len(params.products))
-		for _, product := range params.products {
-			prior, exists := productsBefore[product.ProductID]
-			mutationCounts.add(PublishEntityProduct, exists)
-			productCompatibilityChanged[product.ProductID] = exists && publishProductCompatibilityChanged(prior, product)
-			if _, err := queries.UpsertCatalogProduct(ctx, product); err != nil {
-				return err
-			}
-		}
-		for _, listing := range params.listings {
-			_, exists := listingsBefore[listing.ListingID]
-			mutationCounts.add(PublishEntityListing, exists)
-			listing.ForceVisibleVersionBump = productCompatibilityChanged[listing.ProductID]
-			if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return errPublishStaleVersion
-				}
-				return err
-			}
-		}
-		siblingsByProduct := publishNonInputSiblingsByProduct(siblings, inputListingIDs)
-		for _, productID := range productIDs {
-			if !productCompatibilityChanged[productID] {
-				continue
-			}
-			siblingIDs := siblingsByProduct[productID]
-			if len(siblingIDs) == 0 {
-				continue
-			}
-			expectedVersions := make([]int64, len(siblingIDs))
-			for index, listingID := range siblingIDs {
-				prior, ok := listingsBefore[listingID]
-				if !ok {
-					return errPublishStaleVersion
-				}
-				expectedVersions[index] = prior.Version
-			}
-			updated, err := queries.UpdateCatalogSiblingListingsForProductCompatibility(ctx, coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams{
-				ListingIDs:       siblingIDs,
-				ExpectedVersions: expectedVersions,
-				TenantID:         catalogScope.TenantID,
-				StoreID:          catalogScope.StoreID,
-				OutletID:         catalogScope.OutletID,
-				ProductID:        productID,
-			})
-			if err != nil {
-				return err
-			}
-			if len(updated) != len(siblingIDs) {
-				return errPublishStaleVersion
-			}
-			mutationCounts.listingFanoutUpdated += int32(len(updated))
-		}
-		for _, stock := range params.stocks {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityStock, stock.ListingID)
-			if err != nil {
-				return err
-			}
-			mutationCounts.add(PublishEntityStock, exists)
-			if _, err := queries.UpsertStockSnapshot(ctx, stock); err != nil {
-				return err
-			}
-		}
-		afterHash, err = queries.ReadCatalogPublishStateHash(ctx, catalogScope)
-		if err != nil {
-			return err
-		}
-		_, err = queries.InsertCatalogPublishLedger(ctx, publishLedgerParams(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash))
-		if err != nil {
-			return err
-		}
-		if err := queries.AppendAudit(ctx, h.acceptedAuditEntry(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash)); err != nil {
 			return err
 		}
 		envelope := PublishApplyEnvelope{
-			Data: PublishApplyResponse{
-				PublishLedgerID:   ledgerID,
-				SourceImportRunID: request.SourceImportRunID,
-				Classification:    classification,
-				BeforeHash:        beforeHash,
-				AfterHash:         afterHash,
-				RowCounts:         rowCounts,
-				MutationCounts:    mutationCounts,
-				Warnings:          warnings,
-				AppliedAt:         appliedAt.Format(time.RFC3339),
-			},
-			Meta: catalogResponseMeta(w, r, appliedAt),
+			Data: result,
+			Meta: catalogResponseMeta(w, r, prepared.appliedAt),
 		}
 		responseBody, err = json.Marshal(envelope)
 		if err != nil {
@@ -969,7 +801,7 @@ func (h publishApplyHTTPHandler) writeRejectedAudit(w http.ResponseWriter, r *ht
 	writeCatalogProblem(w, r, string(issue.ProblemCode), []api.ProblemField{{Name: issue.Field, Reason: reason}}, nil)
 }
 
-func (h publishApplyHTTPHandler) acceptedAuditEntry(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) audit.Entry {
+func publishAcceptedAuditEntry(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, createdAt time.Time) audit.Entry {
 	return audit.Entry{
 		TenantID:          scope.TenantID,
 		RequestID:         scope.RequestID,
@@ -985,7 +817,7 @@ func (h publishApplyHTTPHandler) acceptedAuditEntry(scope PublishApplyScope, req
 		IdempotencyKey:    request.IdempotencyKeyHash,
 		SafeNew:           publishAuditFacts(request, beforeHash, afterHash, classification, rowCounts, mutationCounts),
 		RetentionClass:    audit.RetentionClassOperationalAudit,
-		CreatedAt:         h.config.Now().UTC(),
+		CreatedAt:         createdAt.UTC(),
 		OperationID:       publishApplyOperationID,
 		HighRiskAbortable: true,
 	}
@@ -1811,6 +1643,64 @@ func (q *memoryPublishApplyQueries) UpdateCatalogSiblingListingsForProductCompat
 func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error) {
 	arg.Version = q.nextStockVersion(arg.ListingID)
 	q.stocks = append(q.stocks, arg)
+	return publishStockSnapshotRow(arg), nil
+}
+
+func (q *memoryPublishApplyQueries) ReplaceCatalogBootstrapStockSnapshot(
+	_ context.Context,
+	arg coredb.UpsertStockSnapshotParams,
+) (coredb.StockSnapshot, error) {
+	for index := len(q.stocks) - 1; index >= 0; index-- {
+		current := q.stocks[index]
+		if current.ListingID != arg.ListingID {
+			continue
+		}
+		if current.TenantID != arg.TenantID ||
+			current.StoreID != arg.StoreID ||
+			current.OutletID != arg.OutletID ||
+			current.StockSnapshotID != arg.StockSnapshotID ||
+			current.QuantityAvailable != "0.000" ||
+			current.StockState != string(StockStateUnknown) ||
+			current.SourceImportRunID != arg.SourceImportRunID ||
+			!current.FreshnessAt.Equal(arg.FreshnessAt) ||
+			current.Version != 1 {
+			return coredb.StockSnapshot{}, sql.ErrNoRows
+		}
+		arg.Version = 1
+		q.stocks[index] = arg
+		q.stockSeq[arg.ListingID] = 1
+		return publishStockSnapshotRow(arg), nil
+	}
+	return coredb.StockSnapshot{}, sql.ErrNoRows
+}
+
+func (q *memoryPublishApplyQueries) ReadCatalogStockProjection(
+	_ context.Context,
+	scope CatalogScope,
+	listingID string,
+) (coredb.StockSnapshot, error) {
+	for index := len(q.stocks) - 1; index >= 0; index-- {
+		row := q.stocks[index]
+		if row.ListingID == listingID &&
+			row.TenantID == scope.TenantID &&
+			row.StoreID == scope.StoreID &&
+			row.OutletID == scope.OutletID {
+			return publishStockSnapshotRow(row), nil
+		}
+	}
+	for index := len(q.parent.stocks) - 1; index >= 0; index-- {
+		row := q.parent.stocks[index]
+		if row.ListingID == listingID &&
+			row.TenantID == scope.TenantID &&
+			row.StoreID == scope.StoreID &&
+			row.OutletID == scope.OutletID {
+			return publishStockSnapshotRow(row), nil
+		}
+	}
+	return coredb.StockSnapshot{}, sql.ErrNoRows
+}
+
+func publishStockSnapshotRow(arg coredb.UpsertStockSnapshotParams) coredb.StockSnapshot {
 	return coredb.StockSnapshot{
 		TenantID:          arg.TenantID,
 		StoreID:           arg.StoreID,
@@ -1822,7 +1712,7 @@ func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg c
 		SourceImportRunID: arg.SourceImportRunID,
 		FreshnessAt:       arg.FreshnessAt,
 		Version:           arg.Version,
-	}, nil
+	}
 }
 
 func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {

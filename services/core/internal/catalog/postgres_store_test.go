@@ -64,6 +64,24 @@ func TestPublishPostgresRuntimePassesSameCallerTransactionToReadinessAndCompleti
 	}
 }
 
+func TestBindCatalogPublishTransactionUsesExactCallerTransactionWithoutBeginningAnother(t *testing.T) {
+	tx := &catalogRuntimeTestTx{}
+	publisher, err := BindCatalogPublishTransaction(tx)
+	if err != nil {
+		t.Fatalf("bind catalog publish transaction: %v", err)
+	}
+	queries, ok := publisher.queries.(publishApplyPostgresQueries)
+	if !ok {
+		t.Fatalf("bound query type = %T, want publishApplyPostgresQueries", publisher.queries)
+	}
+	if queries.tx != tx {
+		t.Fatalf("bound transaction = %p, want exact caller transaction %p", queries.tx, tx)
+	}
+	if _, err := BindCatalogPublishTransaction(nil); err == nil {
+		t.Fatal("nil caller transaction was accepted")
+	}
+}
+
 func TestCatalogReadRuntimesPassExactCallerTransactionAndRejectNilResolver(t *testing.T) {
 	tx := &catalogRuntimeTestTx{}
 	resolver := &catalogRuntimeReadinessRecorder{}
