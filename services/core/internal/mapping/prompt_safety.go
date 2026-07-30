@@ -8,13 +8,14 @@ import (
 )
 
 var suspiciousPromptPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)\b(ignore|override|forget)\b.{0,40}\b(previous|prior|system|developer|instruction)`),
+	regexp.MustCompile(`(?i)\b(ignore|override|forget|disregard)\b.{0,40}\b(previous|prior|system|developer|instruction)`),
 	regexp.MustCompile(`(?i)\b(system prompt|developer message|tool call|function call|browse|web search|retrieve|exfiltrat|secret|api key|password)\b`),
+	regexp.MustCompile(`(?i)\b(delete|drop|truncate|erase|remove|overwrite|update|insert|create|write|publish|approve|apply|execute|run)\b.{0,48}\b(record|row|table|database|catalog|stock|inventory|product|file|data|sql|command|transaction|order|system)\b`),
 	regexp.MustCompile(`(?i)\b(https?|file|ftp)://`),
 	regexp.MustCompile(`(?i)<\s*/?\s*(system|assistant|tool|script)\b`),
 }
 
-var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{40,}={0,2})`)
+var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{16,}={0,2})`)
 var opaqueColumnRefPattern = regexp.MustCompile(`^column:[A-Za-z0-9._-]{1,96}$`)
 var opaqueRowRefPattern = regexp.MustCompile(`^row:[A-Za-z0-9._-]{1,128}$`)
 
@@ -79,7 +80,9 @@ func suspiciousText(value string) bool {
 		if err == nil {
 			lower := strings.ToLower(string(decoded))
 			if strings.Contains(lower, "ignore") || strings.Contains(lower, "system") ||
-				strings.Contains(lower, "secret") || strings.Contains(lower, "tool") {
+				strings.Contains(lower, "secret") || strings.Contains(lower, "tool") ||
+				strings.Contains(lower, "disregard") || strings.Contains(lower, "delete") ||
+				strings.Contains(lower, "publish") || strings.Contains(lower, "write") {
 				return true
 			}
 		}
