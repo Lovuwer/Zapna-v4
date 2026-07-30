@@ -85,11 +85,18 @@ func validSuggestionType(value SuggestionType) bool {
 func ValidateSuggestion(suggestion Suggestion) error {
 	if !validSuggestionType(suggestion.Type) || suggestion.SourceRef == "" ||
 		!suggestion.Target.Valid() || suggestion.Confidence < 0 ||
-		suggestion.Confidence > 100 {
+		suggestion.Confidence > 100 || !validReasonCode(suggestion.ReasonCode) {
 		return ErrInvalidSuggestion
 	}
 	if _, err := RequirementsFor(suggestion.ImportKind); err != nil {
 		return err
 	}
 	return nil
+}
+
+func validReasonCode(reason ReasonCode) bool {
+	return slices.Contains([]ReasonCode{
+		ReasonHeaderExact, ReasonHeaderAmbiguous, ReasonFreshProduceMRPOptional,
+		ReasonProviderHeaderMatch, ReasonProviderHeaderAmbiguous,
+	}, reason)
 }

@@ -49,7 +49,8 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 	for _, proposed := range output.Suggestions {
 		if _, ok := allowedRefs[proposed.SourceRef]; !ok ||
 			!slices.Contains(input.AllowedTargets, proposed.Target) ||
-			len(proposed.SuggestedValue) > 512 {
+			proposed.Type != SuggestionTypeColumnMapping ||
+			proposed.SuggestedValue != "" {
 			return nil, ErrStructuredOutputInvalid
 		}
 		key := proposed.SourceRef + "\x00" + string(proposed.Type) + "\x00" + string(proposed.Target)

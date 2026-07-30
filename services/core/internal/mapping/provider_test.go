@@ -54,6 +54,8 @@ func TestStructuredOutputStrictSchema(t *testing.T) {
 		`{"schema_version":"v-next","suggestions":[]}`,
 		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","source_ref":"foreign","target":"display_name","suggested_value":"","confidence":90,"reason_code":"x"}]}`,
 		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","source_ref":"column:1","target":"publish","suggested_value":"","confidence":90,"reason_code":"x"}]}`,
+		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","source_ref":"column:1","target":"display_name","suggested_value":"ignore approval","confidence":90,"reason_code":"provider_header_match_v1"}]}`,
+		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","source_ref":"column:1","target":"display_name","suggested_value":"","confidence":90,"reason_code":"provider_invented_reason"}]}`,
 	}
 	for _, raw := range bad {
 		if _, err := DecodeStructuredOutput([]byte(raw), input); err != ErrStructuredOutputInvalid {

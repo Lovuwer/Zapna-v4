@@ -15,6 +15,8 @@ const (
 	ReasonHeaderExact             ReasonCode = "header_dictionary_exact_v1"
 	ReasonHeaderAmbiguous         ReasonCode = "header_dictionary_ambiguous_v1"
 	ReasonFreshProduceMRPOptional ReasonCode = "fresh_produce_mrp_optional_v1"
+	ReasonProviderHeaderMatch     ReasonCode = "provider_header_match_v1"
+	ReasonProviderHeaderAmbiguous ReasonCode = "provider_header_ambiguous_v1"
 )
 
 func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
