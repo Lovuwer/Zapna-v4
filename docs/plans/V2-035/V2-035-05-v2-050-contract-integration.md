@@ -1,14 +1,16 @@
-# V2-035 Plan 05: Serialized V2-050 Contract Integration
+# V2-035 Plan 05: V2-050 Contract Handoff
 
 ## Goal
 
-Integrate stable V2-035 and companion V2-025/V2-039 backend contracts in the
-single queue-owned V2-050 lane. This plan is not independently runnable before
-those product contracts stabilize.
+Freeze the stable V2-035 product contract and hand it to the single queue-owned
+V2-050 integration plan:
+`docs/plans/V2-025/V2-025-05-v2-050-api-runtime-integration.md`.
+This file does not create a second shared integration lane.
 
 ## Exclusive shared ownership
 
-The serialized V2-050 worktree alone may modify:
+Only worktree `codex/operator-import-v2-050-integration`, executing the V2-025
+Plan 05 combined manifest, may modify:
 
 - `services/core/internal/api/route_record.go`
 - `services/core/internal/api/openapi.go`
@@ -20,7 +22,10 @@ The serialized V2-050 worktree alone may modify:
 
 Reserve any route-registry migration only after a fresh global/applied scan.
 
-## Tasks
+V2-035 product worktrees must not modify any path above or central runtime/job
+composition.
+
+## Handoff tasks
 
 - [ ] Add closed, typed operator routes for mapping run/read/review and profile
   create/read/activate/revoke; keep worker/sample/profile-internal reads on the
@@ -28,8 +33,10 @@ Reserve any route-registry migration only after a fresh global/applied scan.
 - [ ] Require exact V2-026 capabilities, object predicates, idempotency,
   expected versions, and step-up where specified.
 - [ ] Publish closed enums and bounded problems without raw provider payloads.
-- [ ] Generate once from the combined stable contract and prove deterministic
-  drift-free output.
+- [ ] Supply the reviewed handler/types/problems/capability/listener/guard/job
+  requirements and exact product-head SHA to the combined integration lane.
+- [ ] Generate once there from the combined V2-035/V2-025/V2-039 contract and
+  prove deterministic drift-free output.
 - [ ] Prove the operator dashboard uses only the generated client.
 - [ ] Do not include V2-024 Plan 12B or any V2-048 route.
 
@@ -45,5 +52,5 @@ corepack pnpm api:compat --report json --spec V2-035
 corepack pnpm storefront-api:usage --report json --spec V2-035
 ```
 
-Commit the combined V2-050 checkpoint separately and independently review
+The combined V2-050 lane commits its checkpoint separately and independently reviews
 compatibility, auth, listener placement, and generated-client completeness.

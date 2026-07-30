@@ -1,8 +1,8 @@
 # V2-035 Plan 06: Runtime, Observability, And Real Gemini Smoke
 
-## Serialized runtime ownership
+## Runtime handoff
 
-After Plan 05, one runtime lane may modify the established:
+After Plan 05, only the combined V2-050 integration lane may modify:
 
 - `services/core/internal/httpserver/**`
 - `services/core/cmd/core/**`
@@ -10,10 +10,14 @@ After Plan 05, one runtime lane may modify the established:
 - `services/core/internal/observability/**`
 - secure backend configuration/secret injection path
 
+The V2-035 product checkpoint supplies typed constructors/config validation,
+provider behavior, safe event types, and job handler. It does not register
+routes/jobs or edit central composition.
+
 ## Tasks
 
-- [ ] Compose the mapping store/service/worker and distinct V2-035 service
-  identity for the V2-033 scrubbed-sample boundary.
+- [ ] Hand the mapping store/service/worker constructors and distinct V2-035
+  service identity to the combined lane; prove that lane composes them once.
 - [ ] Keep provider/model/endpoint configuration backend-owned, guard default
   off, deadlines bounded, cancellation propagated, and provider I/O outside
   transactions.
@@ -23,7 +27,8 @@ After Plan 05, one runtime lane may modify the established:
 - [ ] Prove no credential, raw prompt/response, raw row, signed URL, or
   sensitive value reaches logs, metrics, API responses, generated client, or
   frontend bundle.
-- [ ] Add a bounded smoke command using a synthetic scrubbed fixture.
+- [ ] Add a product-owned bounded smoke harness using a synthetic scrubbed
+  fixture; register/invoke it only after the combined runtime checkpoint.
 
 ## Real Gemini evidence
 
