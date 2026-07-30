@@ -77,7 +77,7 @@
   "replay": {
     "working_directory": "repository root",
     "command": "powershell -NoProfile -File docs/release/production-readiness/v2-068/audits/fce7475ddae3780138431cf3b5971c0c6e75ea12/replay-audit.ps1 -OutputDirectory <new-empty-directory>",
-    "script_sha256": "3a0afa10172dcabf1a667bc24d083ee1323a7d44eab651ca65dcbda907ced25b",
+    "script_sha256": "15f8e53e192eba8a2676fef093aed3f3e65dc860311c7c58cbd902c6cc4d5133",
     "exit_code": 0,
     "output_contract": "UTF-8 without BOM, LF line endings, final newline"
   },
@@ -86,7 +86,7 @@
     "outputs/authority-hashes.txt": "bd955112643cec16592b8df0ab2f43e6e6aee051dce41eede9fdebe98adebbd8",
     "outputs/merge-base.txt": "02b58a2719cad6b8e1fc63e5e36611938eb38248101b61f161f9f9be649cf65f",
     "outputs/ref-migration-inventory.txt": "dfc4b7c7cded1ed577158a9057c761765be2287d3d6bd59180e5253f0991c9e4",
-    "outputs/release-evidence-inventory.txt": "e2a1b67c12f9b0856b14bd9d3527ff5a6cf9697c5114bf30047bcbde83b95302",
+    "outputs/release-evidence-inventory.txt": "72c2bb5802cf0c7d4e89532ee58f5f8222ef5365ed41d29fe0193fca7f6e0a78",
     "outputs/stale-log.txt": "e02b2bd07145e32e3cc74205fe1c8324a07fc74ec8ecca7887e6c3d73db3f930",
     "outputs/stale-migration-diff.txt": "0ea568d4f7ca734d331b5c27cf80747239a58732d2a28cc7e41c1872be9b3ec2",
     "outputs/stale-migration-source-sha256.txt": "4e9650125ad86643d61e53f21bd026917d7aa882b982aae02386812bb1f79288",

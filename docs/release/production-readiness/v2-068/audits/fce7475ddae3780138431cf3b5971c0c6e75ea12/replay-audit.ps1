@@ -126,9 +126,23 @@ Get-ChildItem `
     ForEach-Object {
         $json = Get-Content -Raw $_.FullName | ConvertFrom-Json
         $candidate = Split-Path (Split-Path $_.DirectoryName -Parent) -Leaf
+        $prior = if ($null -eq $json.prior_goose_version) {
+            'absent'
+        } else {
+            $json.prior_goose_version
+        }
+        $final = if ($null -eq $json.final_goose_version) {
+            'absent'
+        } else {
+            $json.final_goose_version
+        }
+        $exit = if ($null -eq $json.exit_code) {
+            'absent'
+        } else {
+            $json.exit_code
+        }
         $releaseRows += (
-            "v2-004-candidate`t$candidate`t$($json.prior_goose_version)" +
-            "`t$($json.final_goose_version)`t$($json.exit_code)"
+            "v2-004-candidate`t$candidate`t$prior`t$final`t$exit"
         )
     }
 Write-AuditOutput 'release-evidence-inventory.txt' $releaseRows
