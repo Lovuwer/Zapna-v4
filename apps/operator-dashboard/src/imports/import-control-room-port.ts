@@ -25,8 +25,8 @@ export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
 
 export type ImportControlRoomPortMethod = typeof IMPORT_CONTROL_ROOM_PORT_METHODS[number];
 export type ImportKind = "stock_sheet" | "fresh_produce_sheet";
-export type MappingProviderMode = "deterministic" | "deterministic_then_gemini";
-export type MappingDecision = "accept" | "edit_accept" | "reject";
+export type MappingProviderMode = "deterministic_only" | "provider_if_available";
+export type MappingDecision = "accept" | "edit" | "reject";
 export type ImportRowDecision = "accept" | "edit_accept" | "reject" | "hold";
 export type ImportRepairCommand = "retry_apply" | "restore_approved_preview";
 
@@ -67,13 +67,34 @@ type PageRequest = RequestControl & {
 
 export type UploadSummary = {
   readonly uploadId: string;
-  readonly state: "uploaded" | "scanning" | "scan_failed" | "scan_complete";
+  readonly state:
+    | "requested"
+    | "uploaded"
+    | "finalize_pending"
+    | "scan_queued"
+    | "scanning"
+    | "processing"
+    | "ready"
+    | "cancelled"
+    | "failed_validation"
+    | "failed_processing"
+    | "quarantined"
+    | "deleted";
 };
 export type ParseRunSummary = {
   readonly parseRunId: string;
   readonly uploadId: string;
   readonly importKind: ImportKind;
-  readonly state: "queued" | "parsing" | "staged" | "failed";
+  readonly state:
+    | "created"
+    | "upload_verified"
+    | "parsing"
+    | "staged"
+    | "failed_upload_not_ready"
+    | "failed_unsafe_file"
+    | "failed_parser_error"
+    | "cancelled"
+    | "superseded";
   readonly stagedRowCount?: number;
 };
 export type SafeStagedRow = {
@@ -85,35 +106,58 @@ export type MappingRunSummary = {
   readonly mappingRunId: string;
   readonly parseRunId: string;
   readonly importKind: ImportKind;
-  readonly state: "queued" | "running" | "review_required" | "complete" | "failed";
+  readonly state:
+    | "created"
+    | "deterministic_suggested"
+    | "provider_pending"
+    | "provider_suggested"
+    | "review_ready"
+    | "failed_schema"
+    | "failed_provider"
+    | "rejected_suspicious"
+    | "cancelled"
+    | "expired";
 };
 export type MappingSuggestion = {
   readonly suggestionId: string;
   readonly suggestionType: "column_mapping" | "row_warning" | "display_name" | "category" | "pack_uom";
-  readonly sourceColumn: string;
+  readonly sourceRef: string;
   readonly targetField: MappingTargetField;
   readonly suggestedValue?: string;
-  readonly confidence: "high" | "medium" | "low";
+  readonly confidence: number;
   readonly reasonCode: string;
-  readonly provider?: "deterministic" | "gemini";
+  readonly provider?: "none" | "fake" | "gemini";
 };
 export type MappingTargetField =
-  | "product_name"
+  | "display_name"
   | "item_code"
-  | "barcode_plu"
+  | "barcode"
   | "brand"
   | "category"
-  | "fixed_pack"
-  | "unit_of_measure"
+  | "pack_size"
+  | "unit"
   | "mrp_paise"
   | "selling_price_paise"
-  | "integer_pack_stock"
-  | "tax_hint"
-  | "active"
+  | "stock_quantity"
+  | "tax_hints"
+  | "active_marker"
   | "image_reference";
 export type ImportRunSummary = {
   readonly importRunId: string;
-  readonly state: "created" | "validating" | "preview_ready" | "approved" | "applying" | "repair_required" | "applied";
+  readonly state:
+    | "created"
+    | "validating"
+    | "preview_ready"
+    | "review_in_progress"
+    | "approved"
+    | "applying"
+    | "applied"
+    | "validation_failed"
+    | "approval_revoked"
+    | "apply_failed"
+    | "repair_required"
+    | "cancelled"
+    | "superseded";
   readonly projectionHash: string;
 };
 export type NormalizedImportRow = {
@@ -287,6 +331,9 @@ const protectedMutationMethods = new Set<ImportControlRoomPortMethod>([
   "activateCommercialFacts"
 ]);
 
+const importControlRoomPageSizeMin = 1;
+const importControlRoomPageSizeMax = 100;
+
 export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
   private readonly queues = new Map<ImportControlRoomPortMethod, unknown[]>();
   private readonly invocationLog: SafePortInvocation[] = [];
@@ -388,6 +435,14 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
 }
 
 function validateControls(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): void {
+  if ("pageSize" in input &&
+    (!Number.isSafeInteger(input.pageSize) ||
+      Number(input.pageSize) < importControlRoomPageSizeMin ||
+      Number(input.pageSize) > importControlRoomPageSizeMax)) {
+    throw new TypeError(
+      `${method} requires a page size from ${importControlRoomPageSizeMin} through ${importControlRoomPageSizeMax}.`
+    );
+  }
   if (mutationMethods.has(method)) {
     if (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 0) {
       throw new TypeError(`${method} requires a server-issued expected version.`);

@@ -45,7 +45,7 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
       {
         ok: true,
         data: {
-          items: [{ suggestionId: "suggestion-1", suggestionType: "column_mapping", sourceColumn: "Item", targetField: "product_name", confidence: "high", reasonCode: "header.exact" }],
+          items: [{ suggestionId: "suggestion-1", suggestionType: "column_mapping", sourceRef: "column:1", targetField: "display_name", confidence: 95, reasonCode: "header.exact" }],
           nextCursor: "opaque-server-cursor"
         },
         serverVersion: 7
@@ -53,7 +53,7 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
       {
         ok: true,
         data: {
-          items: [{ suggestionId: "suggestion-2", suggestionType: "column_mapping", sourceColumn: "MRP", targetField: "selling_price_paise", confidence: "medium", reasonCode: "header.alias" }]
+          items: [{ suggestionId: "suggestion-2", suggestionType: "column_mapping", sourceRef: "column:2", targetField: "selling_price_paise", confidence: 80, reasonCode: "header.alias" }]
         },
         serverVersion: 7
       }
@@ -76,6 +76,29 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
     { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1 },
     { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1, cursor: "opaque-server-cursor" }
   ]);
+});
+
+test("fake rejects unbounded page requests before consuming backend state", async () => {
+  const response = {
+    ok: true,
+    data: { items: [] },
+    serverVersion: 1
+  };
+  const fake = new InMemoryImportControlRoomPort({
+    listParseRows: [response]
+  });
+
+  for (const pageSize of [-1, 0, 101, Number.MAX_SAFE_INTEGER, 1.5, Number.NaN]) {
+    await assert.rejects(
+      fake.listParseRows({ parseRunId: "parse-run-1", pageSize }),
+      /requires a page size from 1 through 100/
+    );
+  }
+  assert.deepEqual(fake.callsFor("listParseRows"), []);
+  assert.equal(
+    await fake.listParseRows({ parseRunId: "parse-run-1", pageSize: 100 }),
+    response
+  );
 });
 
 test("fake returns only scripted backend facts and never manufactures success or scope", async () => {
