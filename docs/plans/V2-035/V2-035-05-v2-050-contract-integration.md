@@ -40,25 +40,20 @@ composition will consume.
 - [ ] Independently review the constructors, configuration, safe event
   payloads, job behavior, and smoke harness before recording the product head
   as a prerequisite for the combined lane.
-- [ ] Add closed, typed operator routes for mapping run/read/review and profile
-  create/read/activate/revoke; keep worker/sample/profile-internal reads on the
-  internal listener with service identities.
-- [ ] Include `GET /v1/mapping/runs/{mapping_run_id}/suggestions` as a distinct
-  generated operation with the `mapping.run.read` capability, exact
-  mapping-run object predicate, bounded page size, opaque signed cursor bound
-  to scope/run/version, stable safe response schema, and unknown-cursor
-  fail-closed behavior.
-- [ ] Require exact V2-026 capabilities, object predicates, idempotency,
-  expected versions, and step-up where specified.
-- [ ] Publish closed enums and bounded problems without raw provider payloads.
-- [ ] Supply the reviewed handler/types/problems/capability/listener/guard/job
-  requirements and exact product-head SHA to the combined integration lane.
-- [ ] Generate once there from the combined V2-035/V2-025/V2-039 contract and
-  prove deterministic drift-free output.
-- [ ] Prove the operator dashboard uses only the generated client.
-- [ ] Add generated-client and V2-013 adapter/UI contract tests that page and
-  render the suggestion feed without reading it from the run summary.
-- [ ] Do not include V2-024 Plan 12B or any V2-048 route.
+- [ ] Supply the reviewed product handler types, closed problems, required
+  capability/object-predicate/listener/guard/job metadata, and exact
+  product-head SHA to the combined integration lane.
+- [ ] The handoff manifest states that the combined lane must add mapping
+  run/read/review and profile create/read/activate/revoke operations, including
+  distinct cursor-paged suggestion listing, and must keep worker/sample/
+  profile-internal reads on the internal listener with service identities.
+- [ ] The handoff manifest requires exact V2-026 capabilities, object
+  predicates, idempotency, expected versions, protected step-up, closed enums,
+  bounded problems, deterministic generation, generated-client-only dashboard
+  transport, and suggestion paging/rendering contract tests.
+- [ ] Perform none of that shared route/OpenAPI/generation/client/UI work in
+  this plan. It is executed exclusively by V2-025 Plan 05 and V2-013 Plan 02.
+- [ ] The manifest forbids V2-024 Plan 12B and every V2-048 route.
 
 ## Verification
 
