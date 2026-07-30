@@ -32,6 +32,10 @@ const (
 	catalogPublishStageFailed
 )
 
+var catalogStockBootstrapFreshness = time.Unix(0, 0).UTC()
+
+const catalogStockBootstrapSourceImportRunID = "00000000-0000-0000-0000-000000000000"
+
 // CatalogPublishCommand is the transport-independent, approved input accepted
 // by the catalog owner. Authorization and transaction ownership remain with the
 // caller; V2-024 rechecks the persisted approval before writing catalog state.
@@ -51,6 +55,7 @@ type CatalogPublishCommand struct {
 type CatalogPublishTransaction struct {
 	queries     PublishApplyQueries
 	now         func() time.Time
+	auditNow    func() time.Time
 	newLedgerID func() string
 	identity    *catalogPublishTransactionIdentity
 }
@@ -84,10 +89,11 @@ type PreparedCatalogPublish struct {
 // CatalogStockProjectionResult contains only the persisted facts V2-024 needs
 // to verify a stock projection. It carries no writer or producer identity.
 type CatalogStockProjectionResult struct {
-	ListingID        string
-	ExpectedVersion  int64
-	ExpectedQuantity string
-	SourceFactDigest string
+	ListingID          string
+	ExpectedVersion    int64
+	ExpectedQuantity   string
+	ExpectedStockState string
+	SourceFactDigest   string
 }
 
 // CatalogStockProjectionVerification is validated and scope-bound by V2-024.
@@ -111,6 +117,7 @@ func newCatalogPublishTransaction(
 	return &CatalogPublishTransaction{
 		queries:     queries,
 		now:         now,
+		auditNow:    now,
 		newLedgerID: newLedgerID,
 		identity:    &catalogPublishTransactionIdentity{},
 	}
@@ -429,6 +436,8 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 		bootstrap := stock
 		bootstrap.QuantityAvailable = "0.000"
 		bootstrap.StockState = string(StockStateUnknown)
+		bootstrap.SourceImportRunID = catalogStockBootstrapSourceImportRunID
+		bootstrap.FreshnessAt = catalogStockBootstrapFreshness
 		bootstrap.Version = 1
 		if _, err := queries.UpsertStockSnapshot(ctx, bootstrap); err != nil {
 			return err
@@ -474,10 +483,11 @@ func CatalogStockSourceFactDigest(sourceImportRunID string, freshnessAt time.Tim
 
 func catalogStockProjectionResult(snapshot coredb.StockSnapshot) CatalogStockProjectionResult {
 	return CatalogStockProjectionResult{
-		ListingID:        snapshot.ListingID,
-		ExpectedVersion:  snapshot.Version,
-		ExpectedQuantity: snapshot.QuantityAvailable,
-		SourceFactDigest: CatalogStockSourceFactDigest(snapshot.SourceImportRunID, snapshot.FreshnessAt),
+		ListingID:          snapshot.ListingID,
+		ExpectedVersion:    snapshot.Version,
+		ExpectedQuantity:   snapshot.QuantityAvailable,
+		ExpectedStockState: snapshot.StockState,
+		SourceFactDigest:   CatalogStockSourceFactDigest(snapshot.SourceImportRunID, snapshot.FreshnessAt),
 	}
 }
 
@@ -498,8 +508,10 @@ func NewCatalogStockProjectionVerification(
 	for index := range normalized {
 		normalized[index].ListingID = strings.TrimSpace(normalized[index].ListingID)
 		normalized[index].ExpectedQuantity = strings.TrimSpace(normalized[index].ExpectedQuantity)
+		normalized[index].ExpectedStockState = strings.TrimSpace(normalized[index].ExpectedStockState)
 		normalized[index].SourceFactDigest = strings.TrimSpace(normalized[index].SourceFactDigest)
 		if !api.IsUUID(normalized[index].ListingID) || normalized[index].ExpectedVersion <= 0 ||
+			!knownStockState(StockState(normalized[index].ExpectedStockState)) ||
 			!publishSafeHashPattern.MatchString(normalized[index].SourceFactDigest) {
 			return CatalogStockProjectionVerification{}, ErrCatalogPublishProjectionMismatch
 		}
@@ -555,6 +567,8 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		if expectedErr != nil || persistedErr != nil ||
 			expectedQuantity.milliUnits != persistedQuantity.milliUnits ||
 			persisted.Version != result.ExpectedVersion ||
+			persisted.StockState != result.ExpectedStockState ||
+			isCatalogStockBootstrap(persisted) ||
 			result.SourceFactDigest != CatalogStockSourceFactDigest(expected.SourceImportRunID, expected.FreshnessAt) ||
 			CatalogStockSourceFactDigest(persisted.SourceImportRunID, persisted.FreshnessAt) != result.SourceFactDigest {
 			return PublishApplyResponse{}, ErrCatalogPublishProjectionMismatch
@@ -586,7 +600,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		prepared.mutationCounts,
 		prepared.beforeHash,
 		afterHash,
-		prepared.appliedAt,
+		transaction.auditNow().UTC(),
 	)
 	if err := transaction.queries.AppendAudit(ctx, auditEntry); err != nil {
 		return PublishApplyResponse{}, err
@@ -603,4 +617,12 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		Warnings:          append([]PublishApplyWarning(nil), prepared.warnings...),
 		AppliedAt:         prepared.appliedAt.Format(time.RFC3339),
 	}, nil
+}
+
+func isCatalogStockBootstrap(snapshot coredb.StockSnapshot) bool {
+	return snapshot.QuantityAvailable == "0.000" &&
+		snapshot.StockState == string(StockStateUnknown) &&
+		snapshot.SourceImportRunID == catalogStockBootstrapSourceImportRunID &&
+		snapshot.FreshnessAt.Equal(catalogStockBootstrapFreshness) &&
+		snapshot.Version == 1
 }

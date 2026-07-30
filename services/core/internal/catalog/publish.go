@@ -293,6 +293,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	var responseBody []byte
 	err = h.config.DataSource.WithTenant(r.Context(), publishTenantContext(scope), func(ctx context.Context, queries PublishApplyQueries) error {
 		publisher := newCatalogPublishTransaction(queries, func() time.Time { return appliedAt }, func() string { return ledgerID })
+		publisher.auditNow = h.config.Now
 		prepared, err := publisher.Prepare(ctx, catalogPublishCommandFromLegacy(scope, request))
 		if err != nil {
 			return err
@@ -1661,8 +1662,8 @@ func (q *memoryPublishApplyQueries) ReplaceCatalogBootstrapStockSnapshot(
 			current.StockSnapshotID != arg.StockSnapshotID ||
 			current.QuantityAvailable != "0.000" ||
 			current.StockState != string(StockStateUnknown) ||
-			current.SourceImportRunID != arg.SourceImportRunID ||
-			!current.FreshnessAt.Equal(arg.FreshnessAt) ||
+			current.SourceImportRunID != catalogStockBootstrapSourceImportRunID ||
+			!current.FreshnessAt.Equal(catalogStockBootstrapFreshness) ||
 			current.Version != 1 {
 			return coredb.StockSnapshot{}, sql.ErrNoRows
 		}

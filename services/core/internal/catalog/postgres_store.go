@@ -308,8 +308,8 @@ func (q publishApplyPostgresQueries) ReplaceCatalogBootstrapStockSnapshot(
 		  AND listing_id = $5::uuid
 		  AND quantity_available = '0.000'
 		  AND stock_state = 'unknown'
-		  AND source_import_run_id = $8::uuid
-		  AND freshness_at = $9
+		  AND source_import_run_id = $10::uuid
+		  AND freshness_at = $11
 		  AND version = 1
 		RETURNING tenant_id::text, store_id::text, outlet_id::text,
 		          stock_snapshot_id::text, listing_id::text,
@@ -326,6 +326,8 @@ func (q publishApplyPostgresQueries) ReplaceCatalogBootstrapStockSnapshot(
 		arg.StockState,
 		arg.SourceImportRunID,
 		arg.FreshnessAt,
+		catalogStockBootstrapSourceImportRunID,
+		catalogStockBootstrapFreshness,
 	).Scan(
 		&row.TenantID,
 		&row.StoreID,

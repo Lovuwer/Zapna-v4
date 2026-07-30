@@ -29,7 +29,11 @@ func TestCatalogPublishTransactionStagesCatalogBeforeProjectionAndFinalize(t *te
 		if err != nil {
 			return err
 		}
-		if bootstrap.QuantityAvailable != "0.000" || bootstrap.StockState != string(StockStateUnknown) || bootstrap.Version != 1 {
+		if bootstrap.QuantityAvailable != "0.000" ||
+			bootstrap.StockState != string(StockStateUnknown) ||
+			bootstrap.SourceImportRunID != catalogStockBootstrapSourceImportRunID ||
+			!bootstrap.FreshnessAt.Equal(catalogStockBootstrapFreshness) ||
+			bootstrap.Version != 1 {
 			t.Fatalf("bootstrap stock = %#v, want zero/unknown version one", bootstrap)
 		}
 
@@ -67,7 +71,7 @@ func TestCatalogPublishTransactionStagesCatalogBeforeProjectionAndFinalize(t *te
 	}
 }
 
-func TestCatalogPublishTransactionRejectsMissingOrMismatchedProjectionAndRollsBack(t *testing.T) {
+func TestCatalogPublishTransactionRejectsDirectBootstrapFinalizeAndRollsBack(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	request := validCatalogPublishRequest()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
@@ -81,12 +85,14 @@ func TestCatalogPublishTransactionRejectsMissingOrMismatchedProjectionAndRollsBa
 		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
 			return err
 		}
-		mismatched, err := NewCatalogStockProjectionVerification(prepared.catalogScope(), []CatalogStockProjectionResult{{
-			ListingID:        publishListingID,
-			ExpectedVersion:  1,
-			ExpectedQuantity: "99.000",
-			SourceFactDigest: CatalogStockSourceFactDigest(publishImportRunID, request.Rows[0].Stock.FreshnessAt),
-		}})
+		bootstrap, err := queries.ReadCatalogStockProjection(ctx, prepared.catalogScope(), publishListingID)
+		if err != nil {
+			return err
+		}
+		mismatched, err := NewCatalogStockProjectionVerification(
+			prepared.catalogScope(),
+			[]CatalogStockProjectionResult{catalogStockProjectionResult(bootstrap)},
+		)
 		if err != nil {
 			return err
 		}

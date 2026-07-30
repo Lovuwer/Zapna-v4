@@ -587,6 +587,58 @@ func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
 	}
 }
 
+func TestCatalogPublishLegacyResponseAndAuditUseDistinctClockSamples(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	validationAt := fixedPublishNow()
+	appliedAt := validationAt.Add(time.Second)
+	auditAt := appliedAt.Add(time.Second)
+	samples := []time.Time{validationAt, appliedAt, auditAt}
+	next := 0
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now: func() time.Time {
+			if next >= len(samples) {
+				t.Fatalf("publish clock sampled more than %d times", len(samples))
+			}
+			value := samples[next]
+			next++
+			return value
+		},
+		NewLedgerID: func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("publish status = %d, want 202: %s", response.Code, response.Body.String())
+	}
+	var envelope PublishApplyEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("publish response is not JSON: %v", err)
+	}
+	if envelope.Data.AppliedAt != appliedAt.Format(time.RFC3339) {
+		t.Fatalf("response applied_at = %q, want %q", envelope.Data.AppliedAt, appliedAt.Format(time.RFC3339))
+	}
+	entries := store.AuditEntries()
+	if len(entries) != 1 || !entries[0].CreatedAt.Equal(auditAt) {
+		t.Fatalf("accepted audit time = %#v, want %s", entries, auditAt.Format(time.RFC3339Nano))
+	}
+	if next != len(samples) {
+		t.Fatalf("publish clock samples = %d, want %d", next, len(samples))
+	}
+}
+
 func TestCatalogPublishLocksBeforeHashAndFansOutUniqueNonInputSiblings(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	store.products = append(store.products, coredb.UpsertCatalogProductParams{
