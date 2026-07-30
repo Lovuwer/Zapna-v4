@@ -130,7 +130,8 @@ func TestValidationRejectsMissingDuplicateAndUnknownTarget(t *testing.T) {
 
 func TestRunAndProfileTransitionsFailClosed(t *testing.T) {
 	if !CanTransitionRun(RunStateCreated, RunStateDeterministicSuggested) ||
-		!CanTransitionRun(RunStateDeterministicSuggested, RunStateReviewReady) {
+		!CanTransitionRun(RunStateDeterministicSuggested, RunStateReviewReady) ||
+		!CanTransitionRun(RunStateProviderPending, RunStateReviewReady) {
 		t.Fatal("legal run transition rejected")
 	}
 	for _, transition := range [][2]RunState{

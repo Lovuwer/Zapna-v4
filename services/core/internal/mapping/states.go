@@ -45,7 +45,7 @@ func CanTransitionRun(from, to RunState) bool {
 		RunStateProviderPending: {
 			RunStateProviderSuggested, RunStateFailedSchema,
 			RunStateFailedProvider, RunStateRejectedSuspicious,
-			RunStateCancelled, RunStateExpired,
+			RunStateReviewReady, RunStateCancelled, RunStateExpired,
 		},
 		RunStateProviderSuggested: {RunStateReviewReady, RunStateExpired},
 	}
@@ -60,7 +60,7 @@ func CanTransitionProfile(from, to ProfileState) bool {
 		ProfileStateCandidate:  {ProfileStateApproved, ProfileStateRevoked, ProfileStateExpired},
 		ProfileStateApproved:   {ProfileStateActive, ProfileStateRevoked, ProfileStateExpired},
 		ProfileStateActive:     {ProfileStateSuperseded, ProfileStateRevoked},
-		ProfileStateSuperseded: {ProfileStateActive, ProfileStateRevoked, ProfileStateExpired},
+		ProfileStateSuperseded: {ProfileStateRevoked, ProfileStateExpired},
 	}
 	return slices.Contains(allowed[from], to)
 }
