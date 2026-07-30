@@ -2085,6 +2085,7 @@ function validateV2024HeaderMigrationEvidence(
     throw new Error("V2-024 header migration evidence identity or Git binding is invalid");
   }
   const approvedAt = assertV2024CurrentTime(migration.approved_at, now, "header migration approved_at");
+  assertV2024InventoryAttestationOrder(inventory, approvedAt, "header");
   const expiresAt = Date.parse(migration.expires_at);
   if (!isValidDateTime(migration.expires_at) ||
       expiresAt <= now ||
@@ -2283,6 +2284,24 @@ function assertV2024EnvironmentAttestation(attestation, now, environment, label)
   );
 }
 
+function assertV2024InventoryAttestationOrder(inventory, migrationApprovedAt, label) {
+  const collectedAt = Date.parse(inventory.collected_at);
+  const attestationTimes = [
+    ["inventory", Date.parse(inventory.attestation.approved_at)],
+    ...inventory.environments.map((environment) => [
+      environment.environment,
+      Date.parse(environment.attestation.approved_at),
+    ]),
+  ];
+  for (const [environment, attestedAt] of attestationTimes) {
+    if (collectedAt > attestedAt || attestedAt > migrationApprovedAt) {
+      throw new Error(
+        `V2-024 ${label} ${environment} attestation must follow collection and precede migration approval`,
+      );
+    }
+  }
+}
+
 function gitV2024EvidenceObject(root, args, label) {
   const result = spawnSync("git", args, {
     cwd: root,
@@ -2427,6 +2446,7 @@ function validateV2024BodyMigrationEvidence(
     throw new Error("V2-024 request migration evidence identity or Git binding is invalid");
   }
   const approvedAt = assertV2024CurrentTime(migration.approved_at, now, "request migration approved_at");
+  assertV2024InventoryAttestationOrder(inventory, approvedAt, "body");
   const collectedAt = Date.parse(inventory.collected_at);
   const inventoryApprovedAt = Date.parse(inventory.attestation.approved_at);
   const expiresAt = Date.parse(migration.expires_at);

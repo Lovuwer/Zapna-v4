@@ -2409,6 +2409,30 @@ test("V2-024 catalog kind primary image request migration requires canonical cur
       delete inventory.environments[1].attestation;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
     }, /attestation|required/i],
+    ["body top-level attestation after approval", async ({ inventory, migration }) => {
+      inventory.attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) + 1_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*approval/i],
+    ["body environment attestation after approval", async ({ inventory, migration }) => {
+      inventory.environments[1].attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) + 1_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*approval/i],
+    ["body collection after top-level attestation", async ({ inventory, migration }) => {
+      inventory.attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) - 20_000).toISOString();
+      inventory.collected_at =
+        new Date(Date.parse(migration.approved_at) - 10_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*collection/i],
+    ["body collection after environment attestation", async ({ inventory, migration }) => {
+      inventory.environments[0].attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) - 20_000).toISOString();
+      inventory.collected_at =
+        new Date(Date.parse(migration.approved_at) - 10_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*collection/i],
     ["short telemetry", async ({ migration }) => {
       migration.telemetry.observed_duration_seconds = 60;
     }, /telemetry|retention/i],
@@ -2478,6 +2502,30 @@ test("V2-024 catalog publish header migration requires its own caller telemetry 
       delete inventory.environments[0].attestation;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
     }, /attestation|required/i],
+    ["header top-level attestation after approval", ({ inventory, migration }) => {
+      inventory.attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) + 1_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*approval/i],
+    ["header environment attestation after approval", ({ inventory, migration }) => {
+      inventory.environments[0].attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) + 1_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*approval/i],
+    ["header collection after top-level attestation", ({ inventory, migration }) => {
+      inventory.attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) - 20_000).toISOString();
+      inventory.collected_at =
+        new Date(Date.parse(migration.approved_at) - 10_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*collection/i],
+    ["header collection after environment attestation", ({ inventory, migration }) => {
+      inventory.environments[1].attestation.approved_at =
+        new Date(Date.parse(migration.approved_at) - 20_000).toISOString();
+      inventory.collected_at =
+        new Date(Date.parse(migration.approved_at) - 10_000).toISOString();
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation.*collection/i],
     ["short header telemetry", ({ migration }) => {
       migration.telemetry.observed_duration_seconds = 60;
     }, /telemetry|retention/i],
