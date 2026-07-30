@@ -557,6 +557,11 @@ func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
 	if store.ApplyCount() != 1 {
 		t.Fatalf("apply count = %d, want 1", store.ApplyCount())
 	}
+	if len(store.stocks) != 1 || store.stocks[0].Version != 1 ||
+		store.stocks[0].QuantityAvailable != request.Rows[0].Stock.QuantityAvailable ||
+		store.stocks[0].StockState != request.Rows[0].Stock.StockState {
+		t.Fatalf("legacy stock projection = %#v, want one version-one imported snapshot", store.stocks)
+	}
 	ledger := store.Ledgers()[0]
 	if ledger.IdempotencyKeyHash != publishIdempotencyRef || ledger.SourceImportRunID != publishImportRunID {
 		t.Fatalf("stored ledger = %#v", ledger)
@@ -579,6 +584,58 @@ func TestCatalogPublishAppliesRowsLedgerAndSafeAudit(t *testing.T) {
 	}
 	if entries[0].SafeNew["category_created_count"] != int32(1) || entries[0].SafeNew["category_updated_count"] != int32(0) {
 		t.Fatalf("publish audit mutation counts = %#v", entries[0].SafeNew)
+	}
+}
+
+func TestCatalogPublishLegacyResponseAndAuditUseDistinctClockSamples(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	validationAt := fixedPublishNow()
+	appliedAt := validationAt.Add(time.Second)
+	auditAt := appliedAt.Add(time.Second)
+	samples := []time.Time{validationAt, appliedAt, auditAt}
+	next := 0
+	handler := NewPublishApplyHTTPHandler(PublishApplyHTTPConfig{
+		DataSource: store,
+		GuardSnapshot: CatalogGuardSnapshot{
+			SnapshotAvailable:          true,
+			PublishApplyEnabled:        true,
+			SecurityBoundaryInvariant:  true,
+			CheckoutRevalidationNeeded: true,
+		},
+		ScopeResolver:    testPublishScopeResolver,
+		ApprovalVerifier: testPublishApprovalVerifier(store),
+		AuditWriter:      &audit.MemoryWriter{},
+		Now: func() time.Time {
+			if next >= len(samples) {
+				t.Fatalf("publish clock sampled more than %d times", len(samples))
+			}
+			value := samples[next]
+			next++
+			return value
+		},
+		NewLedgerID: func() string { return publishLedgerID },
+	})
+
+	response := serveCatalogPublish(t, handler, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("publish status = %d, want 202: %s", response.Code, response.Body.String())
+	}
+	var envelope PublishApplyEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("publish response is not JSON: %v", err)
+	}
+	if envelope.Data.AppliedAt != appliedAt.Format(time.RFC3339) {
+		t.Fatalf("response applied_at = %q, want %q", envelope.Data.AppliedAt, appliedAt.Format(time.RFC3339))
+	}
+	entries := store.AuditEntries()
+	if len(entries) != 1 || !entries[0].CreatedAt.Equal(auditAt) {
+		t.Fatalf("accepted audit time = %#v, want %s", entries, auditAt.Format(time.RFC3339Nano))
+	}
+	if next != len(samples) {
+		t.Fatalf("publish clock samples = %d, want %d", next, len(samples))
 	}
 }
 
