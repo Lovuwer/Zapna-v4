@@ -10,8 +10,10 @@ authority, preserves append-only commercial facts, and fails atomically.
 After the V2-039 activation commit and the accepted V2-013 Plan 01 typed
 port/transport contract exist, dispatch:
 
-- Luna `xhigh`: expected-version concurrency, lock reuse, idempotent replay,
-  audit/response failure rollback, RLS, and evidence quality.
+- `codex-auto-review` `xhigh`: expected-version concurrency, lock reuse,
+  idempotent replay, audit/response failure rollback, RLS, and evidence
+  quality. This is the queue-approved forensic equivalent because Luna is not
+  callable.
 - Terra `xhigh`: V2-013/V2-026/V2-004 source authority, capability ownership,
   typed-port/deep-module boundary, and absence of duplicate persistence.
 

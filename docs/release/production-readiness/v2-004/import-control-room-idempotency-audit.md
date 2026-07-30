@@ -43,6 +43,16 @@ exact replay, rollback, and ambiguous completion. Exit `0`; 19 selected tests
 passed, zero failed, zero skipped; package result
 `ok .../internal/idempotency 0.014s`.
 
+Exact Windows invocation (repository root):
+
+```powershell
+& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand 'cd /home/jtkongogle25_gmail_com/zapna-snapshots/operator-import-v2004-consumer/services/core && go test -count=1 -v ./internal/idempotency -run "^Test(.*Retry.*|.*Restart.*|.*Fence.*|.*Replay.*|.*Rollback.*|.*Ambiguous.*|.*StoredResponse.*)$"'
+```
+
+Working directory on the worker was the exact candidate's
+`services/core`. The captured SSH stdout/stderr transcript is the evidence
+report; the package emitted no separate report file.
+
 The first PostgreSQL attempt was rejected because the default cluster HBA did
 not provide V2-004's dedicated migration-authority boundary. It was not
 reported as a pass. The task then recreated only a uniquely named,
@@ -57,12 +67,26 @@ package passed in `36.529s` with zero skips. Exact disposable resource
 `opint-v2004-idempotency-pg-20260730b` was classified by task-only labels and
 removed; cleanup evidence was `V2004_TEST_RESOURCE_CLEANUP=PASS`.
 
-Independent exact-head `codex-auto-review` concurrency/failure/idempotency and
-Terra consumer-authority verdicts remain required before this audit becomes
-accepted. Their findings, repairs, and final verdicts must be appended here.
+Exact integration invocation after the runner injected the dedicated
+test-only cluster URL without printing it:
+
+```powershell
+& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand 'cd /home/jtkongogle25_gmail_com/zapna-snapshots/operator-import-v2004-consumer/services/core && test -n "$ZAPNA_AUTHORITY_TEST_CLUSTER_URL" && ZAPNA_REQUIRE_INTEGRATION_DB=1 go test -count=1 -v -tags=integration -p=1 ./internal/idempotency -run "^TestPostgres(StoreMarkFailedRetryableCASAndRollback|StoreRestartFailedRetryableSingleWinner|StoreTerminalRowsAreProtectedAndReplayExactBytes|StoreBeginReturnsTerminalReplayOutcome|StoreAmbiguousCommitFailsClosed|LegacyStoredResponseCompletionBindsDigestAndReplaysExactBytes)$"'
+```
+
+Working directory was the same `services/core`; the selected test transcript
+and cleanup marker in SSH stdout/stderr are the report paths.
+
+## Independent verdicts
+
+- `codex-auto-review` `xhigh`, exact plan candidate `04ce94fa4e9da5c24fa42f6af0dfeb8d27e27c39`:
+  `APPROVE_CONSUMER_CONTRACT`; no V2-004 P0-P2 defect.
+- Terra `xhigh`, same exact candidate:
+  `APPROVE_CONSUMER_AUTHORITY_SCOPE` for merged `BeginTx`, attempt fencing,
+  and `CompleteStoredResponseTx`; no V2-004 source-authority defect.
 
 A missing external V2-004 staging smoke may retain
 `BLOCK_NOT_PRODUCTION_READY`; it does not invalidate a review-clean repository
 consumer contract.
 
-Current audit state: `PENDING_INDEPENDENT_REVIEW`.
+Current audit state: `ACCEPTED_REPOSITORY_CONSUMER_CONTRACT`.
