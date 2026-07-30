@@ -26,7 +26,15 @@ export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
 export type ImportControlRoomPortMethod = typeof IMPORT_CONTROL_ROOM_PORT_METHODS[number];
 export type ImportKind = "stock_sheet" | "fresh_produce_sheet";
 export type MappingProviderMode = "deterministic_only" | "provider_if_available";
-export type MappingDecision = "accept" | "edit" | "reject";
+export type MappingSuggestionStatus = "suggested" | "accepted" | "edited" | "rejected" | "expired";
+export type MappingDecision =
+  | { readonly kind: "accept" }
+  | { readonly kind: "reject" }
+  | {
+      readonly kind: "edit";
+      readonly targetField: MappingTargetField;
+      readonly editedValue: string;
+    };
 export type ImportRowDecision = "accept" | "edit_accept" | "reject" | "hold";
 export type ImportRepairCommand = "retry_apply" | "restore_approved_preview";
 
@@ -124,8 +132,10 @@ export type MappingSuggestion = {
   readonly sourceRef: string;
   readonly targetField: MappingTargetField;
   readonly suggestedValue?: string;
+  readonly editedValue?: string;
   readonly confidence: number;
   readonly reasonCode: string;
+  readonly status: MappingSuggestionStatus;
   readonly provider?: "none" | "fake" | "gemini";
 };
 export type MappingTargetField =
@@ -235,7 +245,6 @@ export interface ImportControlRoomPort {
     readonly mappingRunId: string;
     readonly suggestionId: string;
     readonly decision: MappingDecision;
-    readonly targetField?: MappingTargetField;
   }): Promise<PortResult<MappingRunSummary>>;
   createImportRun(input: MutationControl & {
     readonly parseRunId: string;
@@ -459,7 +468,42 @@ function validateControls(method: ImportControlRoomPortMethod, input: Readonly<R
   if (protectedMutationMethods.has(method) && !isObject(input.stepUpProof)) {
     throw new TypeError(`${method} requires a server-issued step-up proof.`);
   }
+  if (method === "writeMappingDecision") validateMappingDecision(input.decision);
 }
+
+function validateMappingDecision(value: unknown): void {
+  if (!isObject(value) || (value.kind !== "accept" && value.kind !== "edit" && value.kind !== "reject")) {
+    throw new TypeError("writeMappingDecision requires an accept, edit, or reject decision.");
+  }
+  if (value.kind !== "edit") {
+    if ("editedValue" in value || "targetField" in value) {
+      throw new TypeError("Only an edit decision may carry an edited value or target field.");
+    }
+    return;
+  }
+  if (typeof value.editedValue !== "string" || value.editedValue.trim() === "") {
+    throw new TypeError("An edit decision requires a non-empty edited value.");
+  }
+  if (typeof value.targetField !== "string" || !mappingTargetFields.has(value.targetField)) {
+    throw new TypeError("An edit decision requires an allowlisted target field.");
+  }
+}
+
+const mappingTargetFields = new Set<string>([
+  "display_name",
+  "item_code",
+  "barcode",
+  "brand",
+  "category",
+  "pack_size",
+  "unit",
+  "mrp_paise",
+  "selling_price_paise",
+  "stock_quantity",
+  "tax_hints",
+  "active_marker",
+  "image_reference"
+]);
 
 function safeInvocation(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): SafePortInvocation {
   const resourceId = firstString(input, [

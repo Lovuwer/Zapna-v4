@@ -45,7 +45,7 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
       {
         ok: true,
         data: {
-          items: [{ suggestionId: "suggestion-1", suggestionType: "column_mapping", sourceRef: "column:1", targetField: "display_name", confidence: 95, reasonCode: "header.exact" }],
+          items: [{ suggestionId: "suggestion-1", suggestionType: "column_mapping", sourceRef: "column:1", targetField: "display_name", confidence: 95, reasonCode: "header.exact", status: "suggested" }],
           nextCursor: "opaque-server-cursor"
         },
         serverVersion: 7
@@ -53,7 +53,7 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
       {
         ok: true,
         data: {
-          items: [{ suggestionId: "suggestion-2", suggestionType: "column_mapping", sourceRef: "column:2", targetField: "selling_price_paise", confidence: 80, reasonCode: "header.alias" }]
+          items: [{ suggestionId: "suggestion-2", suggestionType: "column_mapping", sourceRef: "column:2", targetField: "selling_price_paise", editedValue: "price_paise", confidence: 80, reasonCode: "header.alias", status: "edited" }]
         },
         serverVersion: 7
       }
@@ -72,10 +72,64 @@ test("deterministic fake pages mapping suggestions only with the backend cursor"
   });
 
   assert.equal(second.ok, true);
+  assert.equal(second.ok && second.data.items[0].status, "edited");
+  assert.equal(second.ok && second.data.items[0].editedValue, "price_paise");
   assert.deepEqual(fake.callsFor("listMappingSuggestions"), [
     { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1 },
     { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1, cursor: "opaque-server-cursor" }
   ]);
+});
+
+test("mapping decisions close the lifecycle and require an allowlisted edited value", async () => {
+  const response = {
+    ok: true,
+    data: {
+      mappingRunId: "mapping-run-1",
+      parseRunId: "parse-run-1",
+      importKind: "stock_sheet",
+      state: "review_ready"
+    },
+    serverVersion: 3
+  };
+  const fake = new InMemoryImportControlRoomPort({
+    writeMappingDecision: [response]
+  });
+  const control = {
+    mappingRunId: "mapping-run-1",
+    suggestionId: "suggestion-1",
+    expectedVersion: 2,
+    idempotencyKey: "mapping-decision-1"
+  };
+
+  for (const decision of [
+    "edit",
+    { kind: "edit", targetField: "display_name", editedValue: "" },
+    { kind: "edit", targetField: "not_allowed", editedValue: "Rice 1 kg" },
+    { kind: "accept", editedValue: "not allowed" }
+  ]) {
+    await assert.rejects(
+      fake.writeMappingDecision({ ...control, decision }),
+      /requires an accept|requires a non-empty|requires an allowlisted|Only an edit/
+    );
+  }
+  assert.deepEqual(fake.callsFor("writeMappingDecision"), []);
+  assert.equal(
+    await fake.writeMappingDecision({
+      ...control,
+      decision: {
+        kind: "edit",
+        targetField: "display_name",
+        editedValue: "Rice 1 kg"
+      }
+    }),
+    response
+  );
+  assert.deepEqual(fake.callsFor("writeMappingDecision"), [{
+    method: "writeMappingDecision",
+    resourceId: "mapping-run-1",
+    expectedVersion: 2,
+    idempotencySupplied: true
+  }]);
 });
 
 test("fake rejects unbounded page requests before consuming backend state", async () => {
