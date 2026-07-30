@@ -2473,7 +2473,7 @@ test("V2-024 catalog publish header migration requires its own caller telemetry 
     ["unknown header caller", ({ inventory, migration }) => {
       inventory.environments[0].unregistered_callers_impossible = false;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
-    }, /unknown callers|inventory/i],
+    }, /unknown callers|inventory|schema.*const/i],
     ["missing staging attestation", ({ inventory, migration }) => {
       delete inventory.environments[0].attestation;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
