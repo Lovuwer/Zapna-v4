@@ -90,6 +90,18 @@
           "decision_reference": "queue_authorization:v2-033-v2-004-exact-dependency-security-inventory-2026-07-29"
         }
       ]
+    },
+    {
+      "amendment_sha256": "74e8da854006e5afa111c6801192471ebf4ffcc9c1d92515982ed17130bb0f4d",
+      "decisions": [
+        {
+          "owner_role": "project_owner",
+          "reviewer_identity": "Joel",
+          "decision": "ACCEPT",
+          "decided_at": "2026-07-30T19:17:15Z",
+          "decision_reference": "queue_authorization:v2-004-v2-026-registry-six-key-row-barrier-2026-07-30"
+        }
+      ]
     }
   ]
 }
