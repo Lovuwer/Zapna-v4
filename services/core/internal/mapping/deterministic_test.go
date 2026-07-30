@@ -46,7 +46,10 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 		{SourceRef: "column:1", Header: dictionary.Resolve("Name")},
 		{SourceRef: "column:3", Header: dictionary.Resolve("MRP")},
 	}
-	stockInput := DeterministicInput{ImportKind: importparser.ImportKindStockSheet, Columns: columns}
+	stockInput, err := NewDeterministicInput(trustedSample(importparser.ImportKindStockSheet), columns)
+	if err != nil {
+		t.Fatal(err)
+	}
 	first, err := DeterministicSuggestions(stockInput)
 	if err != nil {
 		t.Fatal(err)
@@ -64,10 +67,11 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 		}
 	}
 
-	fresh, err := DeterministicSuggestions(DeterministicInput{
-		ImportKind: importparser.ImportKindFreshProduceSheet,
-		Columns:    columns,
-	})
+	freshInput, err := NewDeterministicInput(trustedSample(importparser.ImportKindFreshProduceSheet), columns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := DeterministicSuggestions(freshInput)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,19 +91,23 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 
 func TestDeterministicRejectsForgedImportKindAndDuplicateRefs(t *testing.T) {
 	dictionary := importparser.DefaultHeaderDictionary()
-	if _, err := DeterministicSuggestions(DeterministicInput{
-		ImportKind: "forged",
-		Columns:    []ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
-	}); err == nil {
+	if _, err := NewDeterministicInput(
+		trustedSample(importparser.ImportKind("forged")),
+		[]ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
+	); err == nil {
 		t.Fatal("forged import kind accepted")
 	}
-	if _, err := DeterministicSuggestions(DeterministicInput{
-		ImportKind: importparser.ImportKindStockSheet,
-		Columns: []ColumnSample{
+	input, err := NewDeterministicInput(
+		trustedSample(importparser.ImportKindStockSheet),
+		[]ColumnSample{
 			{SourceRef: "column:1", Header: dictionary.Resolve("Name")},
 			{SourceRef: "column:1", Header: dictionary.Resolve("Rate")},
 		},
-	}); err == nil {
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DeterministicSuggestions(input); err == nil {
 		t.Fatal("duplicate source ref accepted")
 	}
 }
@@ -151,4 +159,12 @@ func contains(values []TargetField, wanted TargetField) bool {
 		}
 	}
 	return false
+}
+
+func trustedSample(kind importparser.ImportKind) importparser.ParseRunSample {
+	return importparser.ParseRunSample{
+		ParseRunID: "00000000-0000-4000-8000-000000000035",
+		ImportKind: kind, SampleHash: "sha256:sample",
+		InputSnapshotHash: "sha256:input",
+	}
 }

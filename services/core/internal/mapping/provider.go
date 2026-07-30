@@ -2,7 +2,10 @@ package mapping
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+
+	"github.com/zapna/core/internal/importparser"
 )
 
 const ResponseSchemaVersionV1 = "v2-035-mapping-output-v1"
@@ -21,11 +24,41 @@ type ProviderColumn struct {
 }
 
 type ProviderInput struct {
-	ImportKind     string           `json:"import_kind"`
-	SchemaVersion  string           `json:"schema_version"`
-	RulesVersion   string           `json:"rules_version"`
-	Columns        []ProviderColumn `json:"columns"`
-	AllowedTargets []TargetField    `json:"allowed_targets"`
+	importKind        importparser.ImportKind
+	parseRunID        string
+	sampleHash        string
+	inputSnapshotHash string
+	columns           []ProviderColumn
+	allowedTargets    []TargetField
+}
+
+func NewProviderInput(sample importparser.ParseRunSample, columns []ProviderColumn, allowedTargets []TargetField) (ProviderInput, error) {
+	if sample.ParseRunID == "" || sample.SampleHash == "" || sample.InputSnapshotHash == "" {
+		return ProviderInput{}, ErrProviderConfiguration
+	}
+	if _, err := RequirementsFor(sample.ImportKind); err != nil {
+		return ProviderInput{}, ErrProviderConfiguration
+	}
+	return ProviderInput{
+		importKind: sample.ImportKind, parseRunID: sample.ParseRunID,
+		sampleHash: sample.SampleHash, inputSnapshotHash: sample.InputSnapshotHash,
+		columns: append([]ProviderColumn(nil), columns...),
+		allowedTargets: append([]TargetField(nil), allowedTargets...),
+	}, nil
+}
+
+func marshalProviderInput(input ProviderInput) ([]byte, error) {
+	return json.Marshal(struct {
+		ImportKind     importparser.ImportKind `json:"import_kind"`
+		SchemaVersion  string                  `json:"schema_version"`
+		RulesVersion   string                  `json:"rules_version"`
+		Columns        []ProviderColumn        `json:"columns"`
+		AllowedTargets []TargetField           `json:"allowed_targets"`
+	}{
+		ImportKind: input.importKind, SchemaVersion: ResponseSchemaVersionV1,
+		RulesVersion: DeterministicRulesVersionV1, Columns: input.columns,
+		AllowedTargets: input.allowedTargets,
+	})
 }
 
 type Provider interface {

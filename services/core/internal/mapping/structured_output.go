@@ -7,7 +7,6 @@ import (
 	"io"
 	"slices"
 
-	"github.com/zapna/core/internal/importparser"
 )
 
 type structuredOutput struct {
@@ -40,15 +39,15 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 	if output.SchemaVersion != ResponseSchemaVersionV1 || len(output.Suggestions) > 1024 {
 		return nil, ErrStructuredOutputInvalid
 	}
-	allowedRefs := make(map[string]struct{}, len(input.Columns))
-	for _, column := range input.Columns {
+	allowedRefs := make(map[string]struct{}, len(input.columns))
+	for _, column := range input.columns {
 		allowedRefs[column.SourceRef] = struct{}{}
 	}
 	seen := make(map[string]struct{}, len(output.Suggestions))
 	result := make([]Suggestion, 0, len(output.Suggestions))
 	for _, proposed := range output.Suggestions {
 		if _, ok := allowedRefs[proposed.SourceRef]; !ok ||
-			!slices.Contains(input.AllowedTargets, proposed.Target) ||
+			!slices.Contains(input.allowedTargets, proposed.Target) ||
 			proposed.Type != SuggestionTypeColumnMapping ||
 			proposed.SuggestedValue != "" {
 			return nil, ErrStructuredOutputInvalid
@@ -62,7 +61,7 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 			Type: proposed.Type, SourceRef: proposed.SourceRef,
 			Target: proposed.Target, SuggestedValue: proposed.SuggestedValue,
 			Confidence: proposed.Confidence, ReasonCode: proposed.ReasonCode,
-			ImportKind: importparser.ImportKind(input.ImportKind),
+			ImportKind: input.importKind,
 		}
 		if err := ValidateSuggestion(suggestion); err != nil {
 			return nil, ErrStructuredOutputInvalid

@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/zapna/core/internal/importparser"
 )
 
 var suspiciousPromptPatterns = []*regexp.Regexp{
@@ -17,19 +15,20 @@ var suspiciousPromptPatterns = []*regexp.Regexp{
 }
 
 var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{40,}={0,2})`)
+var opaqueColumnRefPattern = regexp.MustCompile(`^column:[A-Za-z0-9._-]{1,96}$`)
 
 func ValidatePromptInput(input ProviderInput) error {
-	if input.SchemaVersion != ResponseSchemaVersionV1 ||
-		input.RulesVersion != DeterministicRulesVersionV1 ||
-		len(input.Columns) == 0 || len(input.Columns) > 512 {
+	if input.parseRunID == "" || input.sampleHash == "" ||
+		input.inputSnapshotHash == "" ||
+		len(input.columns) == 0 || len(input.columns) > 512 {
 		return ErrProviderConfiguration
 	}
-	if _, err := RequirementsFor(importparser.ImportKind(input.ImportKind)); err != nil {
+	if _, err := RequirementsFor(input.importKind); err != nil {
 		return ErrProviderConfiguration
 	}
-	seenRefs := make(map[string]struct{}, len(input.Columns))
-	for _, column := range input.Columns {
-		if column.SourceRef == "" || len(column.SourceRef) > 128 ||
+	seenRefs := make(map[string]struct{}, len(input.columns))
+	for _, column := range input.columns {
+		if !opaqueColumnRefPattern.MatchString(column.SourceRef) ||
 			len(column.Header) > 256 || !utf8.ValidString(column.Header) {
 			return ErrPromptInjectionDetected
 		}
@@ -41,10 +40,10 @@ func ValidatePromptInput(input ProviderInput) error {
 			return ErrPromptInjectionDetected
 		}
 	}
-	if len(input.AllowedTargets) == 0 || len(input.AllowedTargets) > len(TargetFields()) {
+	if len(input.allowedTargets) == 0 || len(input.allowedTargets) > len(TargetFields()) {
 		return ErrProviderConfiguration
 	}
-	for _, target := range input.AllowedTargets {
+	for _, target := range input.allowedTargets {
 		if !target.Valid() {
 			return ErrProviderConfiguration
 		}

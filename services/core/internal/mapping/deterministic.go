@@ -20,12 +20,15 @@ const (
 )
 
 func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
-	if _, err := RequirementsFor(input.ImportKind); err != nil {
+	if input.parseRunID == "" || input.sampleHash == "" || input.inputSnapshotHash == "" {
+		return nil, ErrInvalidSuggestion
+	}
+	if _, err := RequirementsFor(input.importKind); err != nil {
 		return nil, err
 	}
-	seenRefs := make(map[string]struct{}, len(input.Columns))
-	result := make([]Suggestion, 0, len(input.Columns))
-	for _, column := range input.Columns {
+	seenRefs := make(map[string]struct{}, len(input.columns))
+	result := make([]Suggestion, 0, len(input.columns))
+	for _, column := range input.columns {
 		if column.SourceRef == "" {
 			return nil, ErrInvalidSuggestion
 		}
@@ -47,13 +50,13 @@ func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
 				reason = ReasonHeaderAmbiguous
 				confidence = 60
 			}
-			if input.ImportKind == "fresh_produce_sheet" && target == TargetMRPPaise {
+			if input.importKind == importparser.ImportKindFreshProduceSheet && target == TargetMRPPaise {
 				reason = ReasonFreshProduceMRPOptional
 			}
 			result = append(result, Suggestion{
 				Type: SuggestionTypeColumnMapping, SourceRef: column.SourceRef,
 				Target: target, Confidence: confidence, ReasonCode: reason,
-				ImportKind: input.ImportKind,
+				ImportKind: input.importKind,
 			})
 		}
 	}

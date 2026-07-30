@@ -78,6 +78,23 @@ type ColumnSample struct {
 }
 
 type DeterministicInput struct {
-	ImportKind importparser.ImportKind
-	Columns    []ColumnSample
+	importKind        importparser.ImportKind
+	parseRunID        string
+	sampleHash        string
+	inputSnapshotHash string
+	columns           []ColumnSample
+}
+
+func NewDeterministicInput(sample importparser.ParseRunSample, columns []ColumnSample) (DeterministicInput, error) {
+	if sample.ParseRunID == "" || sample.SampleHash == "" || sample.InputSnapshotHash == "" {
+		return DeterministicInput{}, ErrInvalidSuggestion
+	}
+	if _, err := RequirementsFor(sample.ImportKind); err != nil {
+		return DeterministicInput{}, err
+	}
+	return DeterministicInput{
+		importKind: sample.ImportKind, parseRunID: sample.ParseRunID,
+		sampleHash: sample.SampleHash, inputSnapshotHash: sample.InputSnapshotHash,
+		columns: append([]ColumnSample(nil), columns...),
+	}, nil
 }

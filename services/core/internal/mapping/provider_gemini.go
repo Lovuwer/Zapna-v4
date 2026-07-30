@@ -24,7 +24,6 @@ type GeminiConfig struct {
 	AllowedModels []string
 	APIKey        string
 	Timeout       time.Duration
-	Transport     http.RoundTripper
 }
 
 type GeminiProvider struct {
@@ -46,14 +45,10 @@ func NewGeminiProvider(config GeminiConfig) (*GeminiProvider, error) {
 	if timeout <= 0 || timeout > 30*time.Second {
 		return nil, ErrProviderConfiguration
 	}
-	transport := config.Transport
-	if transport == nil {
-		transport = secureGeminiTransport()
-	}
 	return &GeminiProvider{
 		model: config.Model, apiKey: config.APIKey,
 		client: &http.Client{
-			Transport: transport, Timeout: timeout,
+			Transport: secureGeminiTransport(), Timeout: timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -74,7 +69,7 @@ func (provider *GeminiProvider) Suggest(ctx context.Context, input ProviderInput
 	if err := validateGeminiEndpoint(endpoint, []string{provider.model}); err != nil {
 		return nil, err
 	}
-	inputJSON, err := json.Marshal(input)
+	inputJSON, err := marshalProviderInput(input)
 	if err != nil {
 		return nil, ErrProviderConfiguration
 	}
