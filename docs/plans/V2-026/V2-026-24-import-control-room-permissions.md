@@ -38,8 +38,16 @@ where the underlying endpoints already require them. Read capabilities grant
 no mutation, and no capability grants Gemini, catalog, stock, SQL, tenant
 override, or publication authority directly.
 
-Owner and operator receive every capability above. Picker and rider receive
-none.
+Provision explicitly:
+
+- Owner: every capability above.
+- Operator: mapping run create/read, suggestion review, profile create/read,
+  catalog import run create/read, validate, decision write, approve, apply,
+  repair, and commercial activation. Approval/apply/repair/activation still
+  require their protected action.
+- Operator does **not** receive `mapping.profile.activate` or
+  `mapping.profile.revoke`; those are owner-only.
+- Picker and rider receive none.
 
 `mapping.profile.activate`, `mapping.profile.revoke`,
 `catalog.import.approve`, `catalog.import.apply`,
@@ -81,10 +89,13 @@ forbidden.
 
 ### Task 3: Register protected actions
 
-- [ ] Add the four protected actions through the established source registry.
+- [ ] Add all six protected actions through the established source registry:
+  mapping profile activate, mapping profile revoke, catalog import approve,
+  catalog import apply, catalog import repair, and commercial activation.
 - [ ] Regenerate only V2-026-owned registry metadata required by the accepted
   workflow.
-- [ ] Prove target-hash binding, expected-version binding, proof expiry,
+- [ ] Prove each of the six registrations, target-hash binding,
+  expected-version binding, proof expiry,
   replay denial, actor binding, and route/action mismatch denial.
 
 ### Task 4: Verify and commit

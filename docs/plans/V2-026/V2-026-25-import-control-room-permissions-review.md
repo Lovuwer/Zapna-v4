@@ -18,11 +18,13 @@ binding, or role separation.
 ## Mandatory checks
 
 - Exact capability strings are declared once in V2-026.
-- Owner/operator grants match Plan 24; picker/rider receive none.
+- Owner/operator grants match Plan 24; operator is denied profile
+  activate/revoke and picker/rider receive none.
 - Read capability grants no mutation.
 - Commercial activation is granted only to the accepted owner/operator
   assignments.
-- Profile activation/revoke, approval, apply, repair, and commercial activation use the existing
+- All six exact protected actions—profile activation/revoke, approval, apply,
+  repair, and commercial activation—use the existing
   protected route/action registry and shared proof validation.
 - Capability possession never bypasses tenant/outlet/object predicates.
 - No product persistence, route, OpenAPI, generated client, or UI is added.
