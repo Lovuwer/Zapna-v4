@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-029",
+  "consumer_spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "task": "1-v2-029-transactional-image-readiness-prerequisite",
+  "base_sha": "499f136499cff917ff259f37542538555fa97817",
+  "tested_source": {
+    "kind": "working_tree_on_base",
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136",
+    "local_remote_file_hashes_matched": true,
+    "files": {
+      "services/core/internal/uploads/readiness.go": "6c37fbf57d36505c083d74aec5d4fa5a72ff191a9a74ca8d073e402621a9f4e7",
+      "services/core/internal/uploads/readiness_handlers_test.go": "26d64312279fa6d7cf40d3a5fb3971b195ca6436c9b3128ab81ec04b4d6b8fb3",
+      "services/core/internal/uploads/readiness_postgres_integration_test.go": "eb3903c9c32326f23a91e24174062bfeb37057425bb1f3068f64f3b0424e157c",
+      "services/core/internal/uploads/product_image_readiness_resolver.go": "1e244948e49f0d758db1c96e0e99ee0723677ec8f2bdb6f54f90eb471ec17f56",
+      "services/core/internal/uploads/product_image_readiness_resolver_test.go": "7791fb6c50937f71d584ce70a5e3ac3b763fac871f9008018583c6e5450b7db7",
+      "services/core/internal/testsupport/uploadfixture/product_image.go": "4521a2a6dfe975e347d304560dc9f99354234dc6a4e8456768e416354ad8a026",
+      "services/core/internal/testsupport/uploadfixture/product_image_test.go": "ed007f67286ce983be6f738499d1e57e9fe2e9f27790c2ec2a15ee8ccd7adc63"
+    }
+  },
+  "red": {
+    "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -run \"Test.*ProductImageReadiness\" -count=1",
+    "exit_code": 1,
+    "duration_seconds": 1,
+    "summary": "Expected compile failure: the transactional ProductImageReadinessResolver, its bounded purpose and batch contract, and the ordinary uploadfixture.NewReadyProductImage helper did not exist.",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136/plan11-task1-red-product-image-readiness.log"
+  },
+  "green": [
+    {
+      "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -run \"Test.*ProductImageReadiness\" -count=1",
+      "exit_code": 0,
+      "duration_seconds": 1.43,
+      "summary": "ok github.com/zapna/core/internal/uploads 0.020s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.005s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136/plan11-task1-final-focused.log"
+    },
+    {
+      "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -count=1",
+      "exit_code": 0,
+      "duration_seconds": 3.54,
+      "summary": "ok github.com/zapna/core/internal/uploads 2.104s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.006s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136/plan11-task1-final-packages.log"
+    },
+    {
+      "command": "cd services/core && go test -tags=integration ./internal/uploads -run TestDoesNotExist -count=1",
+      "exit_code": 0,
+      "duration_seconds": 1.73,
+      "summary": "ok github.com/zapna/core/internal/uploads 0.018s [no tests to run]; integration-tagged tests compiled.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136/plan11-task1-integration-compile.log"
+    }
+  ],
+  "diagnostic_attempts": [
+    {
+      "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -run \"Test.*ProductImageReadiness\" -count=1",
+      "exit_code": 1,
+      "summary": "The first green attempt exposed an over-wide readiness-miss parameter and an omitted closed purpose constant. Both were repaired before the final green source.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-red-499f136/plan11-task1-green1-product-image-readiness.log"
+    },
+    {
+      "command": "cd services/core && go test -tags=integration ./internal/uploads -run TestDoesNotExist -count=1",
+      "exit_code": 1,
+      "summary": "The first integration-tag compile exposed a test-only block-scoped error variable in the shared-fixture conversion. The test fixture was repaired and the final compile-only gate passed.",
+      "artifact": "compiler output captured in the cloud-worker command transcript before the final integration compile artifact"
+    }
+  ],
+  "additional_checks": [
+    {
+      "command": "gofmt -l services/core/internal/uploads/readiness.go services/core/internal/uploads/readiness_handlers_test.go services/core/internal/uploads/readiness_postgres_integration_test.go services/core/internal/uploads/product_image_readiness_resolver.go services/core/internal/uploads/product_image_readiness_resolver_test.go services/core/internal/testsupport/uploadfixture/product_image.go services/core/internal/testsupport/uploadfixture/product_image_test.go",
+      "exit_code": 0,
+      "summary": "No paths reported; all changed Go files are formatted on the cloud worker."
+    },
+    {
+      "command": "sha256sum <seven changed Go files>",
+      "exit_code": 0,
+      "summary": "Every local SHA-256 matched the cloud-worker source copied for verification."
+    },
+    {
+      "command": "rg -n \"internal/testsupport/uploadfixture\" services/core --glob \"!**/*_test.go\"",
+      "exit_code": 1,
+      "summary": "Expected no matches: production packages do not import the shared test fixture."
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    }
+  ],
+  "review_repair_1": {
+    "finding": "Confirmed P2: direct-source tests did not exercise NewProductImageReadinessResolver with a coredb.Tx spy, and no V2-024 catalog-side test consumed the shared ordinary fixture.",
+    "implementation_base_sha": "74f67f8ce4776b7de470d55c859ac10ccec2ad33",
+    "ownership_expansion": {
+      "path": "services/core/internal/catalog/product_image_fixture_test.go",
+      "classification": "Minimal test-only V2-024 catalog ownership expansion in the same worktree.",
+      "reason": "Proves the V2-029-owned ordinary uploadfixture is directly consumable by the planned V2-024 catalog consumer without adding a production testsupport import."
+    },
+    "red": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-red-74f67f8",
+      "command": "cd services/core && go test ./internal/uploads ./internal/catalog -run 'Test(NewProductImageReadinessResolver|V2024CatalogConsumesSharedProductImageFixture)' -count=1",
+      "exit_code": 1,
+      "duration_seconds": 1.16,
+      "summary": "Expected compile failure: the exported-constructor test named the absent coredb.Tx spy and lifecycle assertion helper; the independent catalog fixture consumer passed.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-red-74f67f8/plan11-task1-repair-red.log"
+    },
+    "tested_source": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8",
+      "local_remote_file_hashes_matched": true,
+      "files": {
+        "services/core/internal/uploads/product_image_readiness_transaction_test.go": "4f028fa50639d621e3c9ba871ce227962d0cf370aecf70d55a4e52eed430b3aa",
+        "services/core/internal/catalog/product_image_fixture_test.go": "a7ba62a2d01934a3cd4c5d46c86d8d2a6f3c97b783122269942a284f8d97c697"
+      }
+    },
+    "green": [
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/catalog -run 'Test(NewProductImageReadinessResolver|V2024CatalogConsumesSharedProductImageFixture)' -count=1",
+        "exit_code": 0,
+        "duration_seconds": 12.90,
+        "summary": "ok github.com/zapna/core/internal/uploads 0.020s; ok github.com/zapna/core/internal/catalog 0.013s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-focused.log"
+      },
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -count=1",
+        "exit_code": 0,
+        "duration_seconds": 3.51,
+        "summary": "ok github.com/zapna/core/internal/uploads 2.137s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.007s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-owned-packages.log"
+      },
+      {
+        "command": "gofmt -l services/core/internal/uploads/product_image_readiness_transaction_test.go services/core/internal/catalog/product_image_fixture_test.go",
+        "exit_code": 0,
+        "summary": "No paths reported; both repair files are formatted on the cloud worker."
+      }
+    ],
+    "transaction_ownership_proof": {
+      "success": "The exported constructor uses the supplied spy coredb.Tx for advisory lock, maintenance snapshot, guard, safe-readiness, and variant queries while Begin, Commit, and Rollback remain zero.",
+      "cancellation": "An already-cancelled context returns context.Canceled without touching the transaction or any lifecycle method.",
+      "rollback": "Only the caller invokes Rollback after cancellation, producing the single rollback call."
+    },
+    "diagnostic_attempts": [
+      {
+        "command": "cd services/core && go test ./internal/uploads ./internal/catalog ./internal/testsupport/uploadfixture -count=1",
+        "classification": "non-gate diagnostic",
+        "exit_code": 1,
+        "duration_seconds": 4.65,
+        "summary": "Uploads and uploadfixture passed. Two pre-existing catalog PostgreSQL adapter tests refused to allocate because the required ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory were absent; no catalog assertion or compilation failure occurred.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-prereq-repair-green-74f67f8/plan11-task1-repair-packages.log"
+      }
+    ]
+  },
+  "authority": {
+    "owning_foundation_spec": "V2-029",
+    "consumer_spec": "V2-024",
+    "transaction": "The resolver accepts a caller-owned coredb.Tx, opens no tenant transaction, performs no commit or rollback, and writes no audit. UploadReadinessService retains its original V2-029 audit path.",
+    "forbidden_scope": "No migration, route, OpenAPI, generated client, catalog consumer, central runtime wiring, V2-025, V2-048, or V2-066 production path changed."
+  },
+  "disposable_test_resources": [],
+  "worker": {
+    "instance": "zapna-v2-029-test",
+    "auto_shutdown_observed": true,
+    "restart": "Restarted after automatic termination; queue root retains final lifecycle ownership."
+  },
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "raw_credentials_logged": false,
+    "raw_upload_or_customer_data_logged": false
+  }
+}

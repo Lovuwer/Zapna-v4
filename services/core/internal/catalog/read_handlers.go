@@ -26,6 +26,7 @@ const (
 	catalogCategoryMaxLimit         = 200
 	catalogListingDefaultLimit      = 25
 	catalogListingMaxLimit          = 100
+	catalogListingDefaultScanBudget = 500
 	catalogSearchMaxLength          = 80
 	catalogCursorMaxLength          = 2048
 	catalogReadCursorMaxAge         = 24 * time.Hour
@@ -45,6 +46,8 @@ type PublishedReadQueries interface {
 	ListPublishedListings(context.Context, coredb.ListPublishedListingsParams) ([]coredb.PublishedCatalogListing, error)
 	GetPublishedListingDetail(context.Context, coredb.GetPublishedListingDetailParams) (coredb.PublishedCatalogListing, error)
 	ClassifyListingReadMiss(context.Context, coredb.GetPublishedListingDetailParams) (ListingReadMissReason, error)
+	ResolveProductImageReadinessBatch(context.Context, CatalogScope, []string, ImageReadinessPurpose) (map[string]ImageReadiness, error)
+	ResolveProductImageReadiness(context.Context, CatalogScope, string, ImageReadinessPurpose) (ImageReadiness, error)
 }
 
 type PublishedReadScopeResolver func(*http.Request) (PublishedReadScope, error)
@@ -55,6 +58,7 @@ type PublishedReadHTTPConfig struct {
 	ScopeResolver          PublishedReadScopeResolver
 	Now                    func() time.Time
 	PaginationCursorSecret []byte
+	ListingScanBudget      int
 }
 
 func NewPublishedReadHTTPHandler(config PublishedReadHTTPConfig) http.Handler {
@@ -64,11 +68,22 @@ func NewPublishedReadHTTPHandler(config PublishedReadHTTPConfig) http.Handler {
 	if config.ScopeResolver == nil {
 		config.ScopeResolver = DefaultPublishedReadScopeResolver
 	}
+	if config.ListingScanBudget <= 0 {
+		config.ListingScanBudget = catalogListingDefaultScanBudget
+	}
 	return publishedReadHTTPHandler{config: config}
 }
 
-func NewPublishedReadPostgresDataSource(beginner any) PublishedReadDataSource {
-	return publishedReadPostgresDataSource{beginner: beginner}
+type PublishedReadPostgresRuntime struct {
+	ImageReadinessResolver TransactionalImageReadinessResolver
+}
+
+func NewPublishedReadPostgresDataSource(beginner any, runtime ...PublishedReadPostgresRuntime) PublishedReadDataSource {
+	var dependencies PublishedReadPostgresRuntime
+	if len(runtime) == 1 {
+		dependencies = runtime[0]
+	}
+	return publishedReadPostgresDataSource{beginner: beginner, runtime: dependencies}
 }
 
 type publishedReadHTTPHandler struct {
@@ -212,24 +227,21 @@ func (h publishedReadHTTPHandler) serveListings(w http.ResponseWriter, r *http.R
 		params.AfterListingID = cursorParams.AfterListingID
 	}
 
-	var rows []coredb.PublishedCatalogListing
+	var listings []coredb.PublishedCatalogListing
+	var lastScanned coredb.PublishedCatalogListing
+	var hasMore bool
 	err := h.config.DataSource.WithTenant(r.Context(), tenantContext(scope), func(ctx context.Context, queries PublishedReadQueries) error {
 		var err error
-		rows, err = queries.ListPublishedListings(ctx, params)
+		listings, lastScanned, hasMore, err = h.scanPublishedListings(ctx, queries, scope, params, limit)
 		return err
 	})
 	if err != nil {
 		writeCatalogDBProblem(w, r, err)
 		return
 	}
-	listings := listingRows(rows, scope)
-	hasMore := len(listings) > limit
-	if hasMore {
-		listings = listings[:limit]
-	}
 	nextCursor := ""
-	if hasMore && len(listings) > 0 {
-		nextCursor = h.encodeListingCursor(scope, filterHash, listings[len(listings)-1])
+	if hasMore && lastScanned.ListingID != "" {
+		nextCursor = h.encodeListingCursor(scope, filterHash, lastScanned)
 		if nextCursor == "" {
 			writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "pagination_cursor_encode_failed"})
 			return
@@ -282,7 +294,13 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 			}
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if !publishedListingReady(ctx, queries, scope, listing, ImageReadinessPurposeCustomerDetail) {
+			missReason = ListingReadMissNotFound
+		}
+		return nil
 	})
 	if err != nil {
 		writeCatalogDBProblem(w, r, err)
@@ -293,7 +311,7 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		return
 	}
 	if !listingRowPublishedInScope(listing, scope) {
-		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		writeCatalogProblem(w, r, string(ProblemListingNotFound), nil, nil)
 		return
 	}
 	response := CatalogListingDetailEnvelope{
@@ -301,6 +319,194 @@ func (h publishedReadHTTPHandler) serveListingDetail(w http.ResponseWriter, r *h
 		Meta: catalogResponseMeta(w, r, h.config.Now()),
 	}
 	writeCatalogJSON(w, r, http.StatusOK, response)
+}
+
+func (h publishedReadHTTPHandler) scanPublishedListings(
+	ctx context.Context,
+	queries PublishedReadQueries,
+	scope PublishedReadScope,
+	params coredb.ListPublishedListingsParams,
+	limit int,
+) ([]coredb.PublishedCatalogListing, coredb.PublishedCatalogListing, bool, error) {
+	budget := h.config.ListingScanBudget
+	if budget <= 0 || budget > catalogListingDefaultScanBudget {
+		budget = catalogListingDefaultScanBudget
+	}
+	result := make([]coredb.PublishedCatalogListing, 0, limit)
+	var lastScanned coredb.PublishedCatalogListing
+	scanned := 0
+	for scanned < budget {
+		batchLimit := limit
+		if remaining := budget - scanned; batchLimit > remaining {
+			batchLimit = remaining
+		}
+		params.LimitCount = catalogPageLimitCount(batchLimit, catalogListingMaxLimit)
+		rows, err := queries.ListPublishedListings(ctx, params)
+		if err != nil {
+			return nil, coredb.PublishedCatalogListing{}, false, err
+		}
+		maxRows := batchLimit + 1
+		if len(rows) > maxRows {
+			rows = rows[:maxRows]
+		}
+		hasSentinel := len(rows) > batchLimit
+		candidates := rows
+		if hasSentinel {
+			candidates = rows[:batchLimit]
+		}
+		if len(candidates) == 0 {
+			return result, lastScanned, false, nil
+		}
+		eligible := publishedListingReadinessBatch(ctx, queries, scope, candidates, ImageReadinessPurposeCustomerList)
+		for index, candidate := range candidates {
+			lastScanned = candidate
+			scanned++
+			if eligible[index] {
+				result = append(result, candidate)
+				if len(result) == limit {
+					return result, lastScanned, index+1 < len(candidates) || hasSentinel, nil
+				}
+			}
+		}
+		if !hasSentinel {
+			return result, lastScanned, false, nil
+		}
+		params.AfterCategorySortOrder = sql.NullInt32{Int32: lastScanned.CategorySortOrder, Valid: true}
+		params.AfterProductDisplayName = lastScanned.ProductDisplayName
+		params.AfterListingID = lastScanned.ListingID
+	}
+	return result, lastScanned, true, nil
+}
+
+func publishedListingReadinessBatch(
+	ctx context.Context,
+	queries PublishedReadQueries,
+	scope PublishedReadScope,
+	rows []coredb.PublishedCatalogListing,
+	purpose ImageReadinessPurpose,
+) []bool {
+	eligible := make([]bool, len(rows))
+	fixtures := make([]CatalogFixture, len(rows))
+	uploadIDs := make([]string, 0, len(rows))
+	for index, row := range rows {
+		fixture := publishedListingFixture(row)
+		fixtures[index] = fixture
+		if !listingRowPublishedInScope(row, scope) || !ValidatePublishedReadEligibility(fixture).OK() {
+			continue
+		}
+		uploadIDs = append(uploadIDs, fixture.Product.ImageUploadID)
+	}
+	if len(uploadIDs) == 0 {
+		return eligible
+	}
+	readiness, err := queries.ResolveProductImageReadinessBatch(
+		ctx,
+		CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
+		sortedUniqueStrings(uploadIDs),
+		purpose,
+	)
+	if err != nil {
+		return eligible
+	}
+	for index, fixture := range fixtures {
+		if !listingRowPublishedInScope(rows[index], scope) || !ValidatePublishedReadEligibility(fixture).OK() {
+			continue
+		}
+		decision, ok := readiness[fixture.Product.ImageUploadID]
+		if !ok {
+			continue
+		}
+		eligible[index] = ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+			Fixture:        fixture,
+			ImageReadiness: decision,
+		}).OK()
+	}
+	return eligible
+}
+
+func publishedListingReady(
+	ctx context.Context,
+	queries PublishedReadQueries,
+	scope PublishedReadScope,
+	row coredb.PublishedCatalogListing,
+	purpose ImageReadinessPurpose,
+) bool {
+	fixture := publishedListingFixture(row)
+	if !listingRowPublishedInScope(row, scope) || !ValidatePublishedReadEligibility(fixture).OK() {
+		return false
+	}
+	readiness, err := queries.ResolveProductImageReadiness(
+		ctx,
+		CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
+		fixture.Product.ImageUploadID,
+		purpose,
+	)
+	if err != nil {
+		return false
+	}
+	return ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+		Fixture:        fixture,
+		ImageReadiness: readiness,
+	}).OK()
+}
+
+func publishedListingFixture(row coredb.PublishedCatalogListing) CatalogFixture {
+	scope := CatalogScope{TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID}
+	stockState := StockStateUnknown
+	if row.StockState.Valid {
+		stockState = StockState(row.StockState.String)
+	}
+	stockSourceImportRunID := ""
+	if row.StockSourceImportRunID.Valid {
+		stockSourceImportRunID = row.StockSourceImportRunID.String
+	}
+	quantityAvailable := ""
+	if row.QuantityAvailable.Valid {
+		quantityAvailable = row.QuantityAvailable.String
+	}
+	stockVersion := int64(0)
+	if row.StockVersion.Valid {
+		stockVersion = row.StockVersion.Int64
+	}
+	imageUploadID := ""
+	if row.ImageUploadID.Valid {
+		imageUploadID = row.ImageUploadID.String
+	}
+	return CatalogFixture{
+		Category: CatalogCategory{
+			Scope:      scope,
+			CategoryID: row.CategoryID,
+			Status:     CategoryStatusActive,
+		},
+		Product: CatalogProduct{
+			Scope:         scope,
+			ProductID:     row.ProductID,
+			CatalogKind:   CatalogKind(row.CatalogKind),
+			ImageUploadID: imageUploadID,
+			Status:        ProductStatusPublished,
+		},
+		Listing: CatalogListing{
+			Scope:             scope,
+			ListingID:         row.ListingID,
+			ProductID:         row.ProductID,
+			CategoryID:        row.CategoryID,
+			MRPpaise:          paiseFromNullInt32(row.MRPpaise),
+			SellingPricePaise: paiseFromNullInt32(row.SellingPricePaise),
+			IsOrderable:       row.IsOrderable,
+			PrimaryImageState: PrimaryImageState(row.PrimaryImageState),
+			Status:            ListingStatus(row.ListingStatus),
+			SourceImportRunID: row.ListingSourceImportRunID,
+			Version:           row.ListingVersion,
+		},
+		Stock: CatalogStockSnapshot{
+			Scope:             scope,
+			ListingID:         row.ListingID,
+			QuantityAvailable: quantityAvailable,
+			StockState:        stockState,
+			SourceImportRunID: stockSourceImportRunID,
+			Version:           stockVersion,
+		},
+	}
 }
 
 func (h publishedReadHTTPHandler) authorizeRead(w http.ResponseWriter, r *http.Request) (PublishedReadScope, bool) {
@@ -593,7 +799,7 @@ func catalogTenantHash(scope PublishedReadScope) string {
 func problemForMissReason(reason ListingReadMissReason) string {
 	switch reason {
 	case ListingReadMissWrongStoreOrOutlet:
-		return string(ProblemWrongStoreOrOutlet)
+		return string(ProblemListingNotFound)
 	case ListingReadMissNotPublished:
 		return string(ProblemListingNotPublished)
 	default:
@@ -742,45 +948,54 @@ func catalogPageLimitCount(limit int, maximum int) int32 {
 
 type publishedReadPostgresDataSource struct {
 	beginner any
+	runtime  PublishedReadPostgresRuntime
 }
 
 func (s publishedReadPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, PublishedReadQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresPublishedReadQueries{Queries: coredb.New(tx), tx: tx})
+		return fn(ctx, postgresPublishedReadQueries{
+			V2024Queries: coredb.NewV2024Queries(tx),
+			tx:           tx,
+			runtime:      s.runtime,
+		})
 	})
 }
 
 type postgresPublishedReadQueries struct {
-	*coredb.Queries
-	tx coredb.Tx
+	*coredb.V2024Queries
+	tx      coredb.Tx
+	runtime PublishedReadPostgresRuntime
+}
+
+func (q postgresPublishedReadQueries) ResolveProductImageReadinessBatch(
+	ctx context.Context,
+	scope CatalogScope,
+	uploadIDs []string,
+	purpose ImageReadinessPurpose,
+) (map[string]ImageReadiness, error) {
+	if q.runtime.ImageReadinessResolver == nil {
+		return nil, ErrImageReadinessUnavailable
+	}
+	return q.runtime.ImageReadinessResolver.ResolveBatch(ctx, q.tx, scope, uploadIDs, purpose)
+}
+
+func (q postgresPublishedReadQueries) ResolveProductImageReadiness(
+	ctx context.Context,
+	scope CatalogScope,
+	uploadID string,
+	purpose ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if q.runtime.ImageReadinessResolver == nil {
+		return ImageReadiness{}, ErrImageReadinessUnavailable
+	}
+	return q.runtime.ImageReadinessResolver.Resolve(ctx, q.tx, scope, uploadID, purpose)
 }
 
 func (q postgresPublishedReadQueries) ClassifyListingReadMiss(ctx context.Context, arg coredb.GetPublishedListingDetailParams) (ListingReadMissReason, error) {
-	var listingStatus string
-	var productStatus sql.NullString
-	var categoryStatus sql.NullString
-	err := q.tx.QueryRow(ctx, `
-		SELECT l.status, p.status, c.status
-		FROM listing l
-		LEFT JOIN product p
-		  ON p.tenant_id = l.tenant_id
-		  AND p.store_id = l.store_id
-		  AND p.outlet_id = l.outlet_id
-		  AND p.product_id = l.product_id
-		LEFT JOIN category c
-		  ON c.tenant_id = l.tenant_id
-		  AND c.store_id = l.store_id
-		  AND c.outlet_id = l.outlet_id
-		  AND c.category_id = l.category_id
-		WHERE l.tenant_id = $1::uuid
-		  AND l.store_id = $2::uuid
-		  AND l.outlet_id = $3::uuid
-		  AND l.listing_id = $4::uuid
-		LIMIT 1
-	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID).Scan(&listingStatus, &productStatus, &categoryStatus)
+	state, err := q.ReadCatalogListingPublicationState(ctx, coredb.CatalogListingLookupParams(arg))
 	if err == nil {
-		if listingStatus != "published" || !productStatus.Valid || productStatus.String != "published" ||
-			!categoryStatus.Valid || categoryStatus.String != "active" {
+		if state.ListingStatus != "published" || !state.ProductStatus.Valid || state.ProductStatus.String != "published" ||
+			!state.CategoryStatus.Valid || state.CategoryStatus.String != "active" {
 			return ListingReadMissNotPublished, nil
 		}
 		return ListingReadMissNotFound, nil
@@ -789,18 +1004,5 @@ func (q postgresPublishedReadQueries) ClassifyListingReadMiss(ctx context.Contex
 		return "", err
 	}
 
-	var count int
-	err = q.tx.QueryRow(ctx, `
-		SELECT count(*)
-		FROM listing
-		WHERE tenant_id = $1::uuid
-		  AND listing_id = $2::uuid
-	`, arg.TenantID, arg.ListingID).Scan(&count)
-	if err != nil {
-		return "", err
-	}
-	if count > 0 {
-		return ListingReadMissWrongStoreOrOutlet, nil
-	}
 	return ListingReadMissNotFound, nil
 }

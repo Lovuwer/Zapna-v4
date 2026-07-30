@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"time"
 
 	"github.com/zapna/core/internal/api"
@@ -36,10 +37,37 @@ type PublishApplyRequest struct {
 }
 
 type PublishApplyRow struct {
-	Category PublishCategoryInput `json:"category"`
-	Product  PublishProductInput  `json:"product"`
-	Listing  PublishListingInput  `json:"listing"`
-	Stock    PublishStockInput    `json:"stock"`
+	Category      PublishCategoryInput           `json:"category"`
+	Product       PublishProductInput            `json:"product"`
+	Listing       PublishListingInput            `json:"listing"`
+	Stock         PublishStockInput              `json:"stock"`
+	Compatibility PublishApplyCompatibilityFacts `json:"-"`
+}
+
+// PublishApplyCompatibilityFacts are resolved by the deep catalog command
+// seam. Plan 12 owns making these facts part of the versioned HTTP contract.
+type PublishApplyCompatibilityFacts struct {
+	CatalogKind       CatalogKind
+	PrimaryImageState PrimaryImageState
+}
+
+// PublishApplyCommand is the deep, non-wire input consumed by catalog apply.
+// Plan 12 supplies a resolver only after its versioned contract cutover.
+type PublishApplyCommand struct {
+	Compatibility []PublishApplyCompatibilityFacts
+}
+
+type PublishApplyCommandResolver interface {
+	ResolvePublishApplyCommand(context.Context, PublishApplyRequest) (PublishApplyCommand, error)
+}
+
+type PublishApplyCommandResolverFunc func(context.Context, PublishApplyRequest) (PublishApplyCommand, error)
+
+func (f PublishApplyCommandResolverFunc) ResolvePublishApplyCommand(
+	ctx context.Context,
+	request PublishApplyRequest,
+) (PublishApplyCommand, error) {
+	return f(ctx, request)
 }
 
 type PublishCategoryInput struct {
@@ -100,8 +128,13 @@ type PublishApplyResponse struct {
 }
 
 type PublishMutationCounts struct {
-	Created PublishApplyRowCounts `json:"created"`
-	Updated PublishApplyRowCounts `json:"updated"`
+	Created              PublishApplyRowCounts `json:"created"`
+	Updated              PublishApplyRowCounts `json:"updated"`
+	listingFanoutUpdated int32
+}
+
+func (c PublishMutationCounts) ListingFanoutUpdatedCount() int32 {
+	return c.listingFanoutUpdated
 }
 
 type PublishApplyRowCounts struct {

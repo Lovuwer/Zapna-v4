@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "checkpoint": "material-repair-final-review",
+  "source_commits": [
+    "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349",
+    "56c1ca51aae5225168703b16df779c9080525574"
+  ],
+  "final_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+  "resolved_findings": [
+    {
+      "severity": "P2",
+      "finding": "Cross-scope detail and snapshot misses exposed wrong-store or wrong-outlet existence.",
+      "resolution": "Both response and defensive fallback paths now use listing_not_found, tenant-wide existence probes were removed, and live forced-RLS equivalence was verified.",
+      "resolved_by": "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349"
+    },
+    {
+      "severity": "P2",
+      "finding": "Plan 11 had widened the frozen V1 publish request and response wire before the Plan 12 contract cutover.",
+      "resolution": "catalog_kind, primary_image_state, and listing_fanout_updated remain absent from V1 JSON; the deep compatibility command seam is injected and fails closed; byte-exact request and response goldens passed.",
+      "resolved_by": "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349"
+    },
+    {
+      "severity": "P2",
+      "finding": "Callers could construct recovery evidence without proof from an ambiguous publish outcome.",
+      "resolution": "Recovery evidence carries package-opaque proof minted from the commit failure seam, validates its scope and replay binding, rejects known success and ordinary callback failures, and preserves the same-ledger compare-and-swap.",
+      "resolved_by": "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349"
+    },
+    {
+      "severity": "P2",
+      "finding": "Duplicate approved entities could be hashed, mutated, and counted more than once.",
+      "resolution": "Entities normalize deterministically by ID before hashing and mutation, conflicting duplicates fail before mutation, shared products combine once across multiple listings, entity counts are unique, and approved_row_count retains raw approved input rows.",
+      "resolved_by": "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349"
+    },
+    {
+      "severity": "P2",
+      "finding": "Every post-callback transaction commit error minted ambiguous recovery proof, including definitive rollback outcomes.",
+      "resolution": "The commit boundary now rejects proof for ErrTxCommitRollback, ErrTxClosed, cancellation, deadline, ordinary server rejection, and guaranteed pre-send failures; only unknown acknowledgement errors and SQLSTATE 08007/40003 remain eligible.",
+      "resolved_by": "56c1ca51aae5225168703b16df779c9080525574"
+    }
+  ],
+  "final_reviews": [
+    {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_forensic_review",
+      "model": "codex-auto-review",
+      "reasoning_effort": "xhigh",
+      "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "forensic_review_verdict": "APPROVE_FORENSIC_REVIEW"
+    },
+    {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_authority_review",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+      "blocker_class": "external_evidence",
+      "blocker_at_review_time": "The committed Plan 11 evidence still referenced the pre-repair runtime source."
+    }
+  ],
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "next_gate": "Fresh independent evidence-only Terra review of the evidence commit; historical verdicts are preserved."
+}

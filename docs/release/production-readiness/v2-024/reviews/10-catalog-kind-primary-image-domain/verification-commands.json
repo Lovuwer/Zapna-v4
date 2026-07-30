@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "10-catalog-kind-primary-image-domain",
+  "base_sha": "bb36fba81533cfb1e6803ac33c37570d09ea42ab",
+  "tested_source": {
+    "kind": "working_tree_on_base",
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan10-green2-bb36fba",
+    "owned_go_manifest_sha256": "3efe9bd1ac54116c3e899f07afc52c82bdcc143274261ffb57d6d4cf0283e85a",
+    "local_remote_file_hashes_matched": true,
+    "files": {
+      "services/core/internal/catalog/compatibility.go": "e1a234327ab95cdcbbc0d636d4b32572a14570da4f99b35ef0c41d1162d209af",
+      "services/core/internal/catalog/compatibility_test.go": "8bf7cd35ce5ac1d5b196ddece8ac65ef69f68b3df70fa67283d7373266b4f7ce",
+      "services/core/internal/catalog/test_fixtures.go": "62f8366bfd1dfa862cf18917edc4db23468151efcf8926c948bf4ec00992c78a",
+      "services/core/internal/catalog/types.go": "df847de2df42bc96da19d8771705f4b94a3577e208086502ddd178e0f8f60c4a",
+      "services/core/internal/catalog/validation.go": "401681c4e5e584a2f5aee95b9ed8221ba23911dceaedc74605732a2f72a3c883",
+      "services/core/internal/catalog/validation_test.go": "53fedcc635789fdff26724bddbfbfc26b13e644882dedaeb56e9efe2f271967e"
+    }
+  },
+  "red": {
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan10-red4-bb36fba",
+    "command": "cd services/core && go test ./internal/catalog -run \"Test.*(CatalogKind|PrimaryImage|PublicationEligibility|CompatibilityFacts|CompatibilityHash)\" -count=1",
+    "exit_code": 1,
+    "duration_seconds": 8,
+    "summary": "Expected build failure: CatalogKind, CatalogPublicationEligibilityInput, and the other Plan 10 compatibility symbols were undefined.",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-red4-bb36fba/plan10-red-focused.log"
+  },
+  "green": [
+    {
+      "command": "cd services/core && go test ./internal/catalog -run \"Test.*(CatalogKind|PrimaryImage|PublicationEligibility|CompatibilityFacts|CompatibilityHash)\" -count=1",
+      "exit_code": 0,
+      "duration_seconds": 9,
+      "summary": "ok github.com/zapna/core/internal/catalog 0.012s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green2-bb36fba/plan10-final-results/focused-domain.log"
+    },
+    {
+      "command": "cd services/core && go test ./internal/catalog -run \"Test.*(Validation|Publish|Checkout).*Compatibility\" -count=1",
+      "exit_code": 0,
+      "duration_seconds": 1,
+      "summary": "ok github.com/zapna/core/internal/catalog 0.011s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green2-bb36fba/plan10-final-results/focused-validation.log"
+    },
+    {
+      "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL sourced internally from the retained hardened test-only V2-033 PostgreSQL container; credential value was not printed or persisted",
+      "command": "cd services/core && go test ./internal/catalog -count=1",
+      "exit_code": 0,
+      "duration_seconds": 6,
+      "summary": "ok github.com/zapna/core/internal/catalog 4.820s",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green2-bb36fba/plan10-final-results/package.log"
+    }
+  ],
+  "diagnostic_attempts": [
+    {
+      "command": "cd services/core && go test ./internal/catalog -count=1",
+      "exit_code": 1,
+      "summary": "The two existing PostgreSQL adapter tests refused to allocate a fixture because ZAPNA_AUTHORITY_TEST_CLUSTER_URL was absent. No test assertion or compilation failed.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green1-bb36fba/plan10-green-package.log"
+    },
+    {
+      "command": "cd services/core && ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<incorrect-test-credential-redacted> go test ./internal/catalog -count=1",
+      "exit_code": 1,
+      "summary": "The retained test database rejected the incorrect credential at authentication.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green1-bb36fba/plan10-green-package-with-test-db.log"
+    },
+    {
+      "command": "cd services/core && ZAPNA_AUTHORITY_TEST_CLUSTER_URL=<isolated-test-url-redacted> go test ./internal/catalog -count=1",
+      "exit_code": 1,
+      "summary": "A newly created vanilla PostgreSQL test container lacked the repository authority fixture's required sibling-connection denial hardening. Migrations completed, then the fixture failed closed at its connection-boundary contract.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green1-bb36fba/plan10-green-package-isolated-db.log"
+    }
+  ],
+  "additional_checks": [
+    {
+      "command": "gofmt -d services/core/internal/catalog/compatibility.go services/core/internal/catalog/compatibility_test.go services/core/internal/catalog/types.go services/core/internal/catalog/validation.go services/core/internal/catalog/validation_test.go services/core/internal/catalog/test_fixtures.go",
+      "exit_code": 0,
+      "summary": "0 diff bytes",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-green2-bb36fba/plan10-final-results/gofmt.diff"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "No whitespace errors."
+    },
+    {
+      "command": "git diff --name-only | forbidden-scope inspection",
+      "exit_code": 0,
+      "summary": "No SQL, migration, route, OpenAPI, generated-client, persistence, V2-029 production, V2-025, V2-035, V2-048, or V2-066 path was edited by Plan 10."
+    }
+  ],
+  "repair_1": {
+    "finding": "The first implementation duplicated static catalog/image compatibility rules inside the injected-readiness helper and omitted complete status and checkout matrix coverage.",
+    "implementation_base_sha": "b24cc703f508337829c02afcae5d6748d69feaeb",
+    "plan_boundary_amendment_sha": "9a76e65baa437562609709993e5bc4d0a651dbdb",
+    "red": {
+      "command": "cd services/core && go test ./internal/catalog -run \"Test.*(Validation|Publish|Checkout).*Compatibility\" -count=1",
+      "exit_code": 1,
+      "duration_seconds": 9,
+      "summary": "Direct compatibility regression cases demonstrated that the established live validators did not yet carry catalog_kind or primary_image_state.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-red-b24cc70/plan10-repair-red.log"
+    },
+    "rejected_composition_attempt": {
+      "focused_commands_exit_code": 0,
+      "full_package_exit_code": 1,
+      "summary": "Composing the static seam into live publish and snapshot validators before Plans 11-12 caused 14 top-level catalog tests to fail because pre-migration request, query, and runtime adapters truthfully carry zero compatibility facts. The attempt returned invalid_catalog_kind before existing publish and snapshot assertions.",
+      "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green1-b24cc70/plan10-repair-results/package.log",
+      "adjudication": "Do not expand into Plan 11 persistence/runtime or Plan 12 contract paths, and do not invent packaged/ready defaults. Keep the shared static validator inside the pure Plan 10 seam; Plans 11-12 own authoritative live composition after the facts exist."
+    },
+    "tested_source": {
+      "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70",
+      "owned_repair_manifest_sha256": "c29d8f2870ece944940272a8fdd1668e295912cb0b76ebc25c1a01bdde282a60",
+      "local_remote_file_hashes_matched": true,
+      "files": {
+        "services/core/internal/catalog/compatibility_test.go": "652181b2a7bf718b5928c8ca0ac22c5eb8e32274fd5081b90a13c1eae8b53576",
+        "services/core/internal/catalog/validation.go": "0d2d00568b5a99474520ff698c6c2b52e2b11edfd8410444f1b84fb48f3a27db",
+        "services/core/internal/catalog/validation_test.go": "b090bec65d40bf2186435960e6f74a4b80ac732f5ca3fd952117fd8c94e36f21"
+      }
+    },
+    "green": [
+      {
+        "command": "cd services/core && go test ./internal/catalog -run \"Test.*(CatalogKind|PrimaryImage|PublicationEligibility|CompatibilityFacts|CompatibilityHash)\" -count=1",
+        "exit_code": 0,
+        "duration_seconds": 9,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.012s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/focused-domain.log"
+      },
+      {
+        "command": "cd services/core && go test ./internal/catalog -run \"Test.*(Validation|Publish|Checkout).*Compatibility\" -count=1",
+        "exit_code": 0,
+        "duration_seconds": 1,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.011s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/focused-validation.log"
+      },
+      {
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL sourced internally from the retained hardened test-only V2-033 PostgreSQL container; credential value was not printed or persisted",
+        "command": "cd services/core && go test ./internal/catalog -count=1",
+        "exit_code": 0,
+        "duration_seconds": 10,
+        "summary": "ok github.com/zapna/core/internal/catalog 8.305s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/package.log"
+      },
+      {
+        "command": "gofmt -d services/core/internal/catalog/compatibility_test.go services/core/internal/catalog/validation.go services/core/internal/catalog/validation_test.go",
+        "exit_code": 0,
+        "summary": "0 diff bytes",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan10-repair-green2-b24cc70/plan10-repair-final-results/gofmt.diff"
+      }
+    ]
+  },
+  "disposable_test_resources": [
+    {
+      "name": "v2-024-plan10-pg-bb36fba",
+      "classification": "test-only PostgreSQL 16.8 container, labeled zapna.test-only=true, zapna.spec=V2-024, zapna.plan=10",
+      "host_port": "127.0.0.1:55440",
+      "final_state": "removed and absence verified"
+    }
+  ],
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "raw_credentials_logged": false,
+    "raw_upload_or_customer_data_logged": false
+  }
+}

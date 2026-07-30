@@ -926,6 +926,12 @@ func TestOpenAPICatalogPublishContract(t *testing.T) {
 	if !openAPIOperationHasRequiredHeader(operation, "Idempotency-Key") {
 		t.Fatalf("catalog publish operation missing required Idempotency-Key header: %#v", operation["parameters"])
 	}
+	if !openAPIOperationHasRequiredHeader(operation, "X-Internal-API-Version") {
+		t.Fatalf("catalog publish operation missing required X-Internal-API-Version header: %#v", operation["parameters"])
+	}
+	if !openAPIOperationHeaderSchemaHasEnumMode(operation, "X-Internal-API-Version", "closed") {
+		t.Fatalf("catalog publish X-Internal-API-Version header missing closed enum mode: %#v", operation["parameters"])
+	}
 	errorCodes := stringSliceExtension(t, operation, "x-zapna-error-codes")
 	for _, code := range []string{"idempotency.key_missing", "request.validation_failed", "auth.capability_denied", "tenant.required", "audit.write_unavailable", "catalog.publish_not_approved", "catalog.price_above_mrp", "catalog.stock_unavailable"} {
 		if !containsString(errorCodes, code) {

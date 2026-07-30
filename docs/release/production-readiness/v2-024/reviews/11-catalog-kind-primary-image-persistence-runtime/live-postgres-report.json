@@ -1,0 +1,239 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "checkpoint": "runtime-final",
+  "source_base_sha": "56c1ca51aae5225168703b16df779c9080525574",
+  "material_repair_source_commits": [
+    "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349",
+    "56c1ca51aae5225168703b16df779c9080525574"
+  ],
+  "repair_input_sha": "44b275f41841512ddc0a18ebf33ba228b2b2bc40",
+  "worker": {
+    "project": "project-af259118-12be-4c1f-ad9",
+    "zone": "asia-south1-a",
+    "instance": "zapna-v2-029-test",
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210"
+  },
+  "test_resource": {
+    "name": "v2-024-plan11-runtime-pg-0323ffd",
+    "image": "postgres:16.8-alpine",
+    "classification": "disposable test-only PostgreSQL",
+    "labels": {
+      "zapna.test-only": "true",
+      "zapna.spec": "V2-024",
+      "zapna.plan": "11"
+    },
+    "network": "127.0.0.1:55441",
+    "data": "tmpfs",
+    "host_authentication": "canonical target-only HBA mounted read-only at /tmp/zapna-pg-hba.conf",
+    "credential_logged": false,
+    "state_after_checkpoint": "running and retained for the root coordinator's final serialized cleanup"
+  },
+  "live_command": {
+    "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL resource and is redacted",
+    "command": "cd services/core && go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run \"Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)\" -count=1",
+    "exit_code": 0,
+    "summary": "Post-P2 exact tagged selector: db 11.220s; catalog 8.599s; uploads 0.024s [no tests to run].",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.log",
+    "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.exit"
+  },
+  "outcomes": {
+    "legacy_upgrade": {
+      "passed": true,
+      "product_catalog_kind": "packaged",
+      "listing_primary_image_state": "pending",
+      "listing_orderable": false,
+      "existing_image_reference_preserved": true,
+      "listing_version_before": 7,
+      "listing_version_after": 8
+    },
+    "catalog_contract": {
+      "passed": true,
+      "new_columns_not_null": true,
+      "new_columns_have_no_default": true,
+      "closed_value_checks_validated": true,
+      "orderable_requires_ready_check_validated": true,
+      "ledger_counts_non_negative_check_validated": true,
+      "retroactive_repair_mutation_counts_check_absent": true
+    },
+    "historical_repair_evidence": {
+      "passed": true,
+      "classification_before": "repair_required",
+      "classification_after": "repair_required",
+      "predecessor_category_row_count": 2,
+      "predecessor_category_mutation_count": 1,
+      "predecessor_product_row_count": 2,
+      "predecessor_product_mutation_count": 1,
+      "predecessor_listing_row_count": 3,
+      "predecessor_listing_mutation_count": 1,
+      "historical_fields_preserved_verbatim": true,
+      "approved_row_count_after": 3,
+      "listing_fanout_updated_count_after": 0
+    },
+    "rls": {
+      "passed": true,
+      "product_forced": true,
+      "listing_forced": true,
+      "catalog_publish_ledger_forced": true,
+      "no_context_product_count": 0,
+      "cross_tenant_product_count": 0
+    },
+    "down": {
+      "passed": true,
+      "error": "v2_024_catalog_compatibility_expand_only",
+      "mutation_after_error": false,
+      "compatibility_columns_preserved": true
+    },
+    "repository_head": {
+      "passed": true,
+      "goose_version": 202607290024,
+      "goose_is_applied": true
+    },
+    "runtime_publish": {
+      "passed": true,
+      "product": {
+        "catalog_kind": "packaged",
+        "image_upload_id_matches_canonical_ready_fixture": true,
+        "status": "published"
+      },
+      "listing": {
+        "primary_image_state": "ready",
+        "orderable": true,
+        "status": "published",
+        "product_id_matches_request": true,
+        "category_id_matches_request": true
+      },
+      "persisted_counts": {
+        "category": 1,
+        "product": 1,
+        "listing": 1,
+        "stock_snapshot": 1,
+        "applied_ledger": 1,
+        "accepted_audit": 1
+      },
+      "v2_029_readiness_resolved_in_exact_catalog_transaction": true,
+      "v2_004_stored_response_completed_in_catalog_transaction": true,
+      "stored_response_status": 202,
+      "stored_response_body_byte_exact": true,
+      "cross_tenant_listing_count": 0
+    },
+    "runtime_rollback": {
+      "passed": true,
+      "injected_failure": "product upsert",
+      "category_count": 0,
+      "product_count": 0,
+      "listing_count": 0,
+      "stock_snapshot_count": 0,
+      "ledger_count": 0,
+      "accepted_or_repair_required_audit_count": 0,
+      "fabricated_repair_authority": false
+    },
+    "readiness_denial": {
+      "passed": true,
+      "proof_surface": "deterministic exact affected runtime gate",
+      "uniform_not_found_for": [
+        "nil resolver",
+        "resolver unavailable",
+        "malformed readiness evidence",
+        "image not ready"
+      ],
+      "snapshot_preserves_non_readiness_checkout_classification": true
+    },
+    "fanout": {
+      "passed": true,
+      "proof_surface": "deterministic exact affected runtime gate",
+      "scope_product_listing_locks_before_approved_rows_hash": true,
+      "unique_non_input_sibling_updates": 1,
+      "response_and_ledger_counts_match": true
+    },
+    "ambiguous_commit_cas": {
+      "passed": true,
+      "proof_surface": "deterministic exact affected runtime gate",
+      "single_ledger_preserved": true,
+      "catalog_mutations_not_repeated": true,
+      "fenced_ledger_facts_preserved": true,
+      "mismatched_replay_proof_rejected": true
+    },
+    "material_repair": {
+      "passed": true,
+      "cross_scope_oracle": {
+        "detail_wrong_store_or_outlet_response_equivalent_to_not_found": true,
+        "snapshot_wrong_store_or_outlet_response_equivalent_to_not_found": true,
+        "live_forced_rls_equivalence_proved": true
+      },
+      "pre_plan12_wire": {
+        "request_catalog_kind_absent": true,
+        "request_primary_image_state_absent": true,
+        "response_listing_fanout_absent": true,
+        "deep_command_compatibility_seam_fail_closed": true,
+        "byte_exact_v1_golden_passed": true
+      },
+      "recovery_authority": {
+        "proof_package_opaque": true,
+        "known_success_rejected": true,
+        "ordinary_callback_failure_rejected": true,
+        "definitive_commit_rollback_rejected": true,
+        "closed_transaction_rejected": true,
+        "context_cancellation_and_deadline_rejected": true,
+        "server_rejection_rejected": true,
+        "guaranteed_pre_send_failure_rejected": true,
+        "unknown_acknowledgement_accepted": true,
+        "sqlstate_08007_and_40003_accepted": true,
+        "same_ledger_compare_and_swap_preserved": true
+      },
+      "entity_normalization": {
+        "duplicate_entities_normalized_by_id_before_hash_and_mutation": true,
+        "conflicting_duplicates_rejected_before_mutation": true,
+        "multi_listing_same_product_combined_once": true,
+        "entity_row_counts_unique": true,
+        "approved_row_count_preserves_raw_approved_input_rows": true
+      },
+      "post_p2_affected_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-catalog-db-affected.log",
+      "post_p2_live_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.log"
+    }
+  },
+  "independent_review": {
+    "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+    "forensic": {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_forensic_review",
+      "model": "codex-auto-review",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "forensic_review_verdict": "APPROVE_FORENSIC_REVIEW"
+    },
+    "authority": {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_authority_review",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+      "blocker_at_review_time": "Plan 11 committed evidence was stale before this evidence-only update."
+    },
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_gate": "Fresh independent evidence-only Terra review; the historical verdict is preserved."
+  },
+  "security": {
+    "migration_authority_commit": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",
+    "migration_authority_independently_reviewed": true,
+    "column_acl_inventory_required_empty": true,
+    "unknown_column_grants_rejected": true,
+    "forced_rls_preserved": true
+  },
+  "scope": {
+    "production_data_touched": false,
+    "immutable_predecessor_migrations_edited": false,
+    "generated_query_replacement_committed": true,
+    "shared_route_or_openapi_touched": false,
+    "runtime_adapter_claimed_complete": true
+  }
+}

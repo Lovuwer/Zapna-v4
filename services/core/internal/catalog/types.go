@@ -6,6 +6,9 @@ type CategoryStatus string
 type ProductStatus string
 type ListingStatus string
 type StockState string
+type CatalogKind string
+type PrimaryImageState string
+type ImageReadinessReason string
 type VisibilityAction string
 type SourceAuthorityKind string
 type SourceIntent string
@@ -55,6 +58,27 @@ const (
 )
 
 const (
+	CatalogKindPackaged     CatalogKind = "packaged"
+	CatalogKindFreshProduce CatalogKind = "fresh_produce"
+)
+
+const (
+	PrimaryImageStatePending PrimaryImageState = "pending"
+	PrimaryImageStateReady   PrimaryImageState = "ready"
+	PrimaryImageStateBlocked PrimaryImageState = "blocked"
+)
+
+const (
+	ImageReadinessReady                ImageReadinessReason = "ready"
+	ImageReadinessCrossScope           ImageReadinessReason = "cross_scope"
+	ImageReadinessNotFound             ImageReadinessReason = "not_found"
+	ImageReadinessQuarantined          ImageReadinessReason = "quarantined"
+	ImageReadinessScanNotClean         ImageReadinessReason = "scan_not_clean"
+	ImageReadinessProcessingIncomplete ImageReadinessReason = "processing_incomplete"
+	ImageReadinessVariantMissing       ImageReadinessReason = "variant_missing"
+)
+
+const (
 	VisibilityActionHide   VisibilityAction = "hide"
 	VisibilityActionUnhide VisibilityAction = "unhide"
 	VisibilityActionPause  VisibilityAction = "pause"
@@ -94,9 +118,11 @@ type CatalogCategory struct {
 }
 
 type CatalogProduct struct {
-	Scope     CatalogScope
-	ProductID string
-	Status    ProductStatus
+	Scope         CatalogScope
+	ProductID     string
+	CatalogKind   CatalogKind
+	ImageUploadID string
+	Status        ProductStatus
 }
 
 type CatalogListing struct {
@@ -107,6 +133,7 @@ type CatalogListing struct {
 	MRPpaise          *Paise
 	SellingPricePaise *Paise
 	IsOrderable       bool
+	PrimaryImageState PrimaryImageState
 	Status            ListingStatus
 	SourceImportRunID string
 	Version           int64
@@ -127,6 +154,11 @@ type CatalogFixture struct {
 	Product  CatalogProduct
 	Listing  CatalogListing
 	Stock    CatalogStockSnapshot
+}
+
+type ImageReadiness struct {
+	Ready  bool
+	Reason ImageReadinessReason
 }
 
 type CheckoutSnapshotRequest struct {
@@ -187,6 +219,32 @@ func listingStatuses() []ListingStatus {
 
 func stockStates() []StockState {
 	return []StockState{StockStateUnknown, StockStateInStock, StockStateLowStock, StockStateOutOfStock, StockStatePaused}
+}
+
+func CatalogKinds() []CatalogKind {
+	return []CatalogKind{CatalogKindPackaged, CatalogKindFreshProduce}
+}
+
+func PrimaryImageStates() []PrimaryImageState {
+	return []PrimaryImageState{PrimaryImageStatePending, PrimaryImageStateReady, PrimaryImageStateBlocked}
+}
+
+func (kind CatalogKind) Valid() bool {
+	switch kind {
+	case CatalogKindPackaged, CatalogKindFreshProduce:
+		return true
+	default:
+		return false
+	}
+}
+
+func (state PrimaryImageState) Valid() bool {
+	switch state {
+	case PrimaryImageStatePending, PrimaryImageStateReady, PrimaryImageStateBlocked:
+		return true
+	default:
+		return false
+	}
 }
 
 func catalogDomainTerms() []string {

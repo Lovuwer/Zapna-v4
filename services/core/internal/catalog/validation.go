@@ -159,6 +159,9 @@ func ValidatePublishInput(input CatalogFixture) ValidationResult {
 	if result := validateCatalogStateValues(input); !result.OK() {
 		return result
 	}
+	if result := validateStaticCompatibility(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, input.Listing.Status == ListingStatusPublished); !result.OK() {
 		return result
 	}
@@ -194,6 +197,9 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 	if result := validateCatalogStateValues(input); !result.OK() {
 		return result
 	}
+	if result := validateStaticCompatibility(input); !result.OK() {
+		return result
+	}
 	if result := validateListingLinks(input, true); !result.OK() {
 		return result
 	}
@@ -218,6 +224,30 @@ func ValidatePublishedReadEligibility(input CatalogFixture) ValidationResult {
 	return okResult()
 }
 
+func ValidatePublishCompatibility(input CatalogPublicationEligibilityInput) ValidationResult {
+	fixture := input.Fixture
+	if result := validateStaticCompatibility(fixture); !result.OK() {
+		return result
+	}
+	if fixture.Listing.PrimaryImageState != PrimaryImageStateReady {
+		return okResult()
+	}
+	if !input.ImageReadiness.Ready || input.ImageReadiness.Reason != ImageReadinessReady {
+		return compatibilityNotPublished()
+	}
+	return okResult()
+}
+
+func ValidateCheckoutCompatibility(input CatalogPublicationEligibilityInput) ValidationResult {
+	if result := CatalogPublicationEligibility(input); !result.OK() {
+		return result
+	}
+	if !input.Fixture.Listing.IsOrderable {
+		return problem(ProblemListingNotPublished, "is_orderable", "listing_not_orderable")
+	}
+	return okResult()
+}
+
 func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) ValidationResult {
 	if !sameScope(request.Context.Listing.Scope, request.Context.Product.Scope) ||
 		!sameScope(request.Context.Listing.Scope, request.Context.Category.Scope) ||
@@ -225,6 +255,9 @@ func ValidateCheckoutSnapshotEligibility(request CheckoutSnapshotRequest) Valida
 		return problem(ProblemWrongStoreOrOutlet, "scope", "tenant_store_outlet_mismatch")
 	}
 	if result := validateCatalogStateValues(request.Context); !result.OK() {
+		return result
+	}
+	if result := validateStaticCompatibility(request.Context); !result.OK() {
 		return result
 	}
 	if result := validateListingLinks(request.Context, true); !result.OK() {
@@ -427,6 +460,25 @@ func validateCatalogStateValues(input CatalogFixture) ValidationResult {
 	}
 	if !knownStockState(input.Stock.StockState) {
 		return problem(ProblemStockUnavailable, "stock_state", "invalid_stock_state")
+	}
+	return okResult()
+}
+
+func validateStaticCompatibility(input CatalogFixture) ValidationResult {
+	if !input.Product.CatalogKind.Valid() {
+		return problem(ProblemListingNotPublished, "catalog_kind", "invalid_catalog_kind")
+	}
+	if !input.Listing.PrimaryImageState.Valid() {
+		return problem(ProblemListingNotPublished, "primary_image_state", "invalid_primary_image_state")
+	}
+	if input.Listing.PrimaryImageState != PrimaryImageStateReady {
+		if input.Listing.IsOrderable {
+			return problem(ProblemListingNotPublished, "is_orderable", "primary_image_not_ready")
+		}
+		return okResult()
+	}
+	if strings.TrimSpace(input.Product.ImageUploadID) == "" {
+		return problem(ProblemListingNotPublished, "image_upload_id", "primary_image_required")
 	}
 	return okResult()
 }

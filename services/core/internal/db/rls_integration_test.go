@@ -806,7 +806,7 @@ func TestRLSV2004QueryMethods(t *testing.T) {
 
 func TestV2024CatalogRLS(t *testing.T) {
 	ctx := context.Background()
-	pool, err := openMigratedRLSPool(t, ctx)
+	pool, err := openMigratedRLSHeadPool(t, ctx)
 	if err != nil {
 		t.Fatalf("connect test database: %v", err)
 	}
@@ -900,7 +900,7 @@ func TestV2024CatalogRLS(t *testing.T) {
 	}
 
 	if err := WithTenant(ctx, pool, TenantContext{TenantID: testTenantA, RequestID: testRequest, ActorID: testActor}, func(ctx context.Context, tx Tx) error {
-		queries := New(tx)
+		queries := NewV2024Queries(tx)
 		categories, err := queries.ListPublishedCategories(ctx, ListPublishedCategoriesParams{
 			TenantID:   testTenantA,
 			StoreID:    storeA,
@@ -2536,7 +2536,7 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			return fmt.Errorf("insert outlet: %w", err)
 		}
 
-		queries := New(tx)
+		queries := NewV2024Queries(tx)
 		if _, err := queries.UpsertCatalogCategory(ctx, UpsertCatalogCategoryParams{
 			TenantID:    fixture.tenantID,
 			StoreID:     fixture.storeID,
@@ -2559,6 +2559,8 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			UnitOfMeasure: "kg",
 			Barcode:       sql.NullString{String: "890" + fixture.productID[24:], Valid: true},
 			LocalSKU:      sql.NullString{String: "sku-" + fixture.productID[24:], Valid: true},
+			ImageUploadID: sql.NullString{String: fixture.productID, Valid: true},
+			CatalogKind:   "packaged",
 			Status:        "published",
 		}); err != nil {
 			return fmt.Errorf("upsert product: %w", err)
@@ -2577,6 +2579,7 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			MRPpaise:          sql.NullInt32{Int32: 12000, Valid: true},
 			SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
 			IsOrderable:       listingStatus == "published",
+			PrimaryImageState: "ready",
 			Status:            listingStatus,
 			SourceImportRunID: fixture.sourceImportRunID,
 			Version:           1,
@@ -2613,6 +2616,7 @@ func insertV2024CatalogFixture(t *testing.T, ctx context.Context, db Beginner, f
 			Classification:       "applied",
 			BeforeHash:           "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			AfterHash:            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			ApprovedRowCount:     1,
 			CategoryRowCount:     1,
 			ProductRowCount:      1,
 			ListingRowCount:      1,
@@ -2701,6 +2705,20 @@ func openMigratedRLSPool(t *testing.T, ctx context.Context) (*pgxpool.Pool, erro
 	t.Cleanup(func() {
 		if err := cleanup(context.Background()); err != nil {
 			t.Errorf("clean RLS database: %v", err)
+		}
+	})
+	return pool, nil
+}
+
+func openMigratedRLSHeadPool(t *testing.T, ctx context.Context) (*pgxpool.Pool, error) {
+	t.Helper()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, filepath.Join("..", "..", "migrations"), "rls-head")
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean repository-head RLS database: %v", err)
 		}
 	})
 	return pool, nil

@@ -62,6 +62,187 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 	assertRuntimeStockContinuityAndAuthorityIsolation(t, harness)
 }
 
+func TestAuthorityCutoverAdoptsHistoricalCatalogMigrationOwnership(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish prior cut-over fixture: %v", err)
+	}
+	prepareHistoricalCatalogMigrationAuthority(t, harness)
+
+	beforeDatabase, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, beforeDatabase)
+	if err != nil {
+		_ = beforeDatabase.Close()
+		t.Fatalf("read historical catalog migration security: %v", err)
+	}
+	if err := validateCatalogMigrationAuthority(
+		ctx,
+		beforeDatabase,
+		harness.applicationRole,
+	); err != nil {
+		_ = beforeDatabase.Close()
+		t.Fatalf("establish exact historical catalog authority: %v", err)
+	}
+	if err := beforeDatabase.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-catalog-adoption"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("adopt historical catalog migration authority: %v", err)
+	}
+
+	afterDatabase, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer afterDatabase.Close()
+	if err := validateCatalogMigrationAuthority(
+		ctx,
+		afterDatabase,
+		ownerRole,
+	); err != nil {
+		t.Fatalf("validate adopted catalog migration authority: %v", err)
+	}
+	assertCatalogMigrationColumnACLIsEmpty(t, ctx, afterDatabase)
+	afterSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, afterDatabase)
+	if err != nil {
+		t.Fatalf("read adopted catalog migration security: %v", err)
+	}
+	if afterSecurity != beforeSecurity {
+		t.Fatal("catalog ownership adoption changed RLS or policy state")
+	}
+
+	migrator, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migrator.Close()
+	for _, statement := range []string{
+		"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED",
+		"SET search_path TO pg_catalog, public, pg_temp",
+		"SET row_security = on",
+		"SET ROLE " + ownerRole,
+	} {
+		if _, err := migrator.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("establish owner-switching catalog probe: %v", err)
+		}
+	}
+	transaction, err := migrator.BeginTx(ctx, &sql.TxOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer transaction.Rollback()
+	if _, err := transaction.ExecContext(
+		ctx,
+		`ALTER TABLE public.product ADD COLUMN v2_004_catalog_owner_probe boolean`,
+	); err != nil {
+		t.Fatalf("owner-switching catalog DDL probe: %v", err)
+	}
+}
+
+func TestAuthorityCutoverRejectsCatalogColumnACLAndRetries(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	staleRole := "zapna_stale_" +
+		strings.TrimPrefix(harness.siblingDatabaseName, "zapna_sibling_")
+	execAuthorityAdmin(t, harness, `
+		CREATE ROLE `+quoteIdentifier(staleRole)+`
+			NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE
+			NOREPLICATION NOINHERIT;
+		GRANT SELECT (display_name) ON TABLE public.product TO `+
+		quoteIdentifier(staleRole)+`;
+	`)
+	before := authorityStateFingerprint(t, harness)
+	if err := Cutover(ctx, harness.authorityConfig()); err == nil {
+		t.Fatal("catalog stale-role column ACL was accepted")
+	}
+	if after := authorityStateFingerprint(t, harness); after != before {
+		t.Fatal("catalog column ACL preflight rejection mutated catalog state")
+	}
+
+	execAuthorityAdmin(t, harness, `
+		REVOKE SELECT (display_name) ON TABLE public.product FROM `+
+		quoteIdentifier(staleRole)+`;
+		DROP ROLE `+quoteIdentifier(staleRole)+`;
+	`)
+	retryConfig := harness.authorityConfig()
+	retryConfig.ReleaseID = "integration-catalog-column-acl-retry"
+	retryConfig.EvidenceOut = harness.evidencePath(
+		retryConfig.ReleaseID,
+		"authority.json",
+	)
+	if err := Cutover(ctx, retryConfig); err != nil {
+		t.Fatalf("retry after removing catalog column ACL: %v", err)
+	}
+	idempotentConfig := harness.authorityConfig()
+	idempotentConfig.ReleaseID = "integration-catalog-column-acl-idempotent"
+	idempotentConfig.EvidenceOut = harness.evidencePath(
+		idempotentConfig.ReleaseID,
+		"authority.json",
+	)
+	if err := Cutover(ctx, idempotentConfig); err != nil {
+		t.Fatalf("idempotent catalog column ACL cutover: %v", err)
+	}
+
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := validateCatalogMigrationAuthority(
+		ctx,
+		database,
+		ownerRole,
+	); err != nil {
+		t.Fatalf("validate catalog authority after column ACL retry: %v", err)
+	}
+	assertCatalogMigrationColumnACLIsEmpty(t, ctx, database)
+}
+
+func assertCatalogMigrationColumnACLIsEmpty(
+	t *testing.T,
+	ctx context.Context,
+	database *sql.DB,
+) {
+	t.Helper()
+	for _, relation := range catalogMigrationCutoverRelations {
+		acl, err := loadColumnACL(ctx, database, relation)
+		if err != nil {
+			t.Fatalf("read %s column ACL inventory: %v", relation, err)
+		}
+		if len(acl) != 0 {
+			t.Fatalf("%s retained %d column ACL entries", relation, len(acl))
+		}
+	}
+}
+
+func prepareHistoricalCatalogMigrationAuthority(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	statements := make([]string, 0, len(catalogMigrationCutoverRelations))
+	for _, relation := range catalogMigrationCutoverRelations {
+		qualifiedRelation := "public." + quoteIdentifier(relation)
+		statements = append(
+			statements,
+			"ALTER TABLE "+qualifiedRelation+
+				" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
+			"REVOKE ALL ON TABLE "+qualifiedRelation+
+				" FROM PUBLIC, "+runtimeRole+", "+migratorRole+", "+ownerRole+";",
+		)
+	}
+	statements = append(
+		statements,
+		"GRANT REFERENCES ON TABLE public.listing TO "+ownerRole+";",
+	)
+	execAuthorityAdmin(t, harness, strings.Join(statements, "\n"))
+}
+
 func TestAuthorityCutoverAdoptsExactHistoricalRegistryAuthority(t *testing.T) {
 	t.Run("adopts_clean_transition", func(t *testing.T) {
 		harness := newAuthorityIntegrationHarness(t, false)
@@ -164,7 +345,7 @@ func TestAuthorityCutoverPreservesLiveV2033FunctionInvocation(t *testing.T) {
 func TestAuthorityCutoverRollsBackEveryMutationClassAndRetries(t *testing.T) {
 	for _, mutationClass := range []string{
 		"roles", "memberships_and_settings", "ownership", "database_acl", "schema_acl", "default_acl", "relation_acl",
-		"v2_033_ownership",
+		"catalog_migration_ownership", "v2_033_ownership",
 	} {
 		t.Run(mutationClass, func(t *testing.T) {
 			harness := newAuthorityIntegrationHarness(t, false)
@@ -246,6 +427,10 @@ func TestAuthorityCutoverRejectsHostilePreflightWithoutMutation(t *testing.T) {
 		}},
 		{"upload_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
 			execAuthorityAdmin(t, harness, `ALTER TABLE public.upload_object OWNER TO postgres`)
+			return func() {}
+		}},
+		{"catalog_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
+			execAuthorityAdmin(t, harness, `ALTER TABLE public.product OWNER TO postgres`)
 			return func() {}
 		}},
 		{"v2_033_relation_mixed_owner", func(t *testing.T, harness *authorityIntegrationHarness) func() {
@@ -1721,6 +1906,9 @@ func assertAuthorityCatalogContract(t *testing.T, harness *authorityIntegrationH
 	}
 	if err := validateManagedUploadAuthority(ctx, database); err != nil {
 		t.Fatalf("managed upload authority contract: %v", err)
+	}
+	if err := validateCatalogMigrationAuthority(ctx, database, ownerRole); err != nil {
+		t.Fatalf("managed catalog migration authority contract: %v", err)
 	}
 	if err := validateV2033ImportParserAuthority(ctx, database, ownerRole); err != nil {
 		t.Fatalf("managed V2-033 authority contract: %v", err)

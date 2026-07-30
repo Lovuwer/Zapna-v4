@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
@@ -48,12 +50,65 @@ var (
 	publishSafeActorRefPattern            = regexp.MustCompile(`^[a-z_]+:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	errPublishApprovalRejected            = errors.New("catalog publish approval rejected")
 	errPublishApprovalEvidenceUnavailable = errors.New("catalog publish approval evidence unavailable")
+	errPublishImageNotReady               = errors.New("catalog publish image not ready")
+	errPublishStaleVersion                = errors.New("catalog publish stale version")
+	errPublishCompatibilityUnavailable    = errors.New("catalog publish compatibility facts unavailable")
 )
+
+type publishApplyCompatibilityContextKey struct{}
+
+type publishApplyCompatibilityContext struct {
+	rowsHash string
+	command  PublishApplyCommand
+}
+
+func contextWithPublishApplyCompatibility(ctx context.Context, request PublishApplyRequest) context.Context {
+	facts := make([]PublishApplyCompatibilityFacts, len(request.Rows))
+	for index := range request.Rows {
+		facts[index] = request.Rows[index].Compatibility
+	}
+	return context.WithValue(ctx, publishApplyCompatibilityContextKey{}, publishApplyCompatibilityContext{
+		rowsHash: computePublishWireRowsHash(request.Rows),
+		command:  PublishApplyCommand{Compatibility: facts},
+	})
+}
+
+func resolvePublishApplyCompatibility(
+	ctx context.Context,
+	request PublishApplyRequest,
+	resolver PublishApplyCommandResolver,
+) (PublishApplyRequest, error) {
+	var command PublishApplyCommand
+	if resolver != nil {
+		var err error
+		command, err = resolver.ResolvePublishApplyCommand(ctx, request)
+		if err != nil {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+	} else {
+		resolved, ok := ctx.Value(publishApplyCompatibilityContextKey{}).(publishApplyCompatibilityContext)
+		if !ok || resolved.rowsHash != computePublishWireRowsHash(request.Rows) {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+		command = resolved.command
+	}
+	if len(command.Compatibility) != len(request.Rows) {
+		return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+	}
+	for index, facts := range command.Compatibility {
+		if !facts.CatalogKind.Valid() || !facts.PrimaryImageState.Valid() {
+			return PublishApplyRequest{}, errPublishCompatibilityUnavailable
+		}
+		request.Rows[index].Compatibility = facts
+	}
+	return request, nil
+}
 
 type PublishApplyScopeResolver func(*http.Request) (PublishApplyScope, error)
 
 type PublishApplyHTTPConfig struct {
 	DataSource       PublishApplyDataSource
+	CommandResolver  PublishApplyCommandResolver
 	GuardSnapshot    CatalogGuardSnapshot
 	ScopeResolver    PublishApplyScopeResolver
 	ApprovalVerifier PublishApprovalVerifier
@@ -205,8 +260,13 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		h.writeRejectedAudit(w, r, scope, request, publishApplyValidationIssue(firstValidationIssue(result)), "validation_failed")
 		return
 	}
+	request, err = resolvePublishApplyCompatibility(r.Context(), request, h.config.CommandResolver)
+	if err != nil {
+		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "catalog_publish_compatibility_unavailable"})
+		return
+	}
 
-	_, params, result := h.prepareApplyRows(request, scope)
+	fixtures, params, result := h.prepareApplyRows(request, scope)
 	if !result.OK() {
 		h.writeRejectedAudit(w, r, scope, request, publishApplyValidationIssue(firstValidationIssue(result)), "validation_failed")
 		return
@@ -229,7 +289,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		writeCatalogProblem(w, r, "system.internal", nil, map[string]any{"reason_code": "publish_ledger_id_invalid"})
 		return
 	}
-	warnings := publishApplyWarnings(request.Rows)
+	warnings := publishApplyWarnings(params.products)
 	classification := PublishClassificationApplied
 	rowCounts := PublishApplyRowCounts{
 		Category: publishRowCount(len(params.categories)),
@@ -241,6 +301,7 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	appliedAt := h.config.Now().UTC()
 	var beforeHash string
 	var afterHash string
+	var responseBody []byte
 	mutationCounts := PublishMutationCounts{}
 	err = h.config.DataSource.WithTenant(r.Context(), publishTenantContext(scope), func(ctx context.Context, queries PublishApplyQueries) error {
 		catalogScope := CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}
@@ -251,9 +312,75 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		if err := h.verifyApprovedPublishForApply(ctx, queries, scope, request); err != nil {
 			return err
 		}
+		productIDs := publishProductIDs(params.products)
+		lockedProducts, err := queries.LockCatalogProducts(ctx, coredb.LockCatalogProductsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ProductIDs: productIDs,
+		})
+		if err != nil {
+			return err
+		}
+		productsBefore := make(map[string]coredb.CatalogProduct, len(lockedProducts))
+		for _, product := range lockedProducts {
+			productsBefore[product.ProductID] = product
+		}
+		siblings, err := queries.ListCatalogProductSiblingListingIDs(ctx, coredb.ListCatalogProductSiblingListingIDsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ProductIDs: productIDs,
+		})
+		if err != nil {
+			return err
+		}
+		inputListingIDs := make(map[string]struct{}, len(params.listings))
+		allListingIDs := make([]string, 0, len(params.listings)+len(siblings))
+		for _, listing := range params.listings {
+			inputListingIDs[listing.ListingID] = struct{}{}
+			allListingIDs = append(allListingIDs, listing.ListingID)
+		}
+		for _, sibling := range siblings {
+			allListingIDs = append(allListingIDs, sibling.ListingID)
+		}
+		allListingIDs = sortedUniqueStrings(allListingIDs)
+		lockedListings, err := queries.LockCatalogListings(ctx, coredb.LockCatalogListingsParams{
+			TenantID:   catalogScope.TenantID,
+			StoreID:    catalogScope.StoreID,
+			OutletID:   catalogScope.OutletID,
+			ListingIDs: allListingIDs,
+		})
+		if err != nil {
+			return err
+		}
+		listingsBefore := make(map[string]coredb.CatalogListing, len(lockedListings))
+		for _, listing := range lockedListings {
+			listingsBefore[listing.ListingID] = listing
+		}
 		beforeHash, err = queries.ReadCatalogPublishStateHash(ctx, catalogScope)
 		if err != nil {
 			return err
+		}
+		for index, fixture := range fixtures {
+			if fixture.Listing.PrimaryImageState != PrimaryImageStateReady {
+				continue
+			}
+			readiness, err := queries.ResolveProductImageReadiness(
+				ctx,
+				catalogScope,
+				fixture.Product.ImageUploadID,
+				ImageReadinessPurposeCatalogPublish,
+			)
+			if err != nil {
+				return err
+			}
+			if result := ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+				Fixture:        fixture,
+				ImageReadiness: readiness,
+			}); !result.OK() {
+				return fmt.Errorf("%w: row %d", errPublishImageNotReady, index)
+			}
 		}
 		for _, category := range params.categories {
 			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityCategory, category.CategoryID)
@@ -265,25 +392,58 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 				return err
 			}
 		}
+		productCompatibilityChanged := make(map[string]bool, len(params.products))
 		for _, product := range params.products {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityProduct, product.ProductID)
-			if err != nil {
-				return err
-			}
+			prior, exists := productsBefore[product.ProductID]
 			mutationCounts.add(PublishEntityProduct, exists)
+			productCompatibilityChanged[product.ProductID] = exists && publishProductCompatibilityChanged(prior, product)
 			if _, err := queries.UpsertCatalogProduct(ctx, product); err != nil {
 				return err
 			}
 		}
 		for _, listing := range params.listings {
-			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityListing, listing.ListingID)
+			_, exists := listingsBefore[listing.ListingID]
+			mutationCounts.add(PublishEntityListing, exists)
+			listing.ForceVisibleVersionBump = productCompatibilityChanged[listing.ProductID]
+			if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return errPublishStaleVersion
+				}
+				return err
+			}
+		}
+		siblingsByProduct := publishNonInputSiblingsByProduct(siblings, inputListingIDs)
+		for _, productID := range productIDs {
+			if !productCompatibilityChanged[productID] {
+				continue
+			}
+			siblingIDs := siblingsByProduct[productID]
+			if len(siblingIDs) == 0 {
+				continue
+			}
+			expectedVersions := make([]int64, len(siblingIDs))
+			for index, listingID := range siblingIDs {
+				prior, ok := listingsBefore[listingID]
+				if !ok {
+					return errPublishStaleVersion
+				}
+				expectedVersions[index] = prior.Version
+			}
+			updated, err := queries.UpdateCatalogSiblingListingsForProductCompatibility(ctx, coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams{
+				ListingIDs:       siblingIDs,
+				ExpectedVersions: expectedVersions,
+				TenantID:         catalogScope.TenantID,
+				StoreID:          catalogScope.StoreID,
+				OutletID:         catalogScope.OutletID,
+				ProductID:        productID,
+			})
 			if err != nil {
 				return err
 			}
-			mutationCounts.add(PublishEntityListing, exists)
-			if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
-				return err
+			if len(updated) != len(siblingIDs) {
+				return errPublishStaleVersion
 			}
+			mutationCounts.listingFanoutUpdated += int32(len(updated))
 		}
 		for _, stock := range params.stocks {
 			exists, err := queries.CatalogPublishEntityExists(ctx, catalogScope, PublishEntityStock, stock.ListingID)
@@ -303,7 +463,36 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return err
 		}
-		return queries.AppendAudit(ctx, h.acceptedAuditEntry(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash))
+		if err := queries.AppendAudit(ctx, h.acceptedAuditEntry(scope, request, ledgerID, classification, rowCounts, mutationCounts, beforeHash, afterHash)); err != nil {
+			return err
+		}
+		envelope := PublishApplyEnvelope{
+			Data: PublishApplyResponse{
+				PublishLedgerID:   ledgerID,
+				SourceImportRunID: request.SourceImportRunID,
+				Classification:    classification,
+				BeforeHash:        beforeHash,
+				AfterHash:         afterHash,
+				RowCounts:         rowCounts,
+				MutationCounts:    mutationCounts,
+				Warnings:          warnings,
+				AppliedAt:         appliedAt.Format(time.RFC3339),
+			},
+			Meta: catalogResponseMeta(w, r, appliedAt),
+		}
+		responseBody, err = json.Marshal(envelope)
+		if err != nil {
+			return err
+		}
+		responseBody = append(responseBody, '\n')
+		completion, ok := idempotency.StoredResponseCompletionFromContext(ctx, http.StatusAccepted, responseBody)
+		if !ok {
+			return idempotency.ErrStoredResponseCompletionMismatch
+		}
+		if err := queries.CompleteStoredResponse(ctx, completion); err != nil {
+			return err
+		}
+		return idempotency.PrepareStoredResponseCompletion(ctx, completion)
 	})
 	if errors.Is(err, errPublishApprovalRejected) {
 		h.writeRejectedAudit(w, r, scope, request, ValidationIssue{
@@ -317,36 +506,35 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 		writeCatalogProblem(w, r, "system.dependency_unready", nil, map[string]any{"reason_code": "catalog_publish_approval_evidence_unavailable"})
 		return
 	}
+	if errors.Is(err, errPublishImageNotReady) {
+		writeCatalogProblem(w, r, string(ProblemListingNotPublished), nil, nil)
+		return
+	}
+	if errors.Is(err, errPublishStaleVersion) {
+		writeCatalogProblem(w, r, string(ProblemStaleVersion), nil, nil)
+		return
+	}
 	if err != nil {
-		repairParams := publishLedgerParams(scope, request, ledgerID, PublishClassificationRepairRequired, rowCounts, mutationCounts, beforeHash, afterHash)
-		repairErr := h.config.DataSource.RecordRepairRequired(r.Context(), publishTenantContext(scope), CatalogScope{
-			TenantID: scope.TenantID,
-			StoreID:  scope.StoreID,
-			OutletID: scope.OutletID,
-		}, repairParams, func(ledger coredb.CatalogPublishLedger) audit.Entry {
-			return h.repairRequiredAuditEntry(scope, request, ledger.PublishLedgerID, rowCounts, mutationCounts, ledger.BeforeHash, ledger.AfterHash)
-		})
-		if repairErr != nil {
-			_ = h.writeRepairRequiredAudit(r.Context(), scope, request, ledgerID, rowCounts, mutationCounts, beforeHash, afterHash)
-		}
 		writeCatalogDBProblem(w, r, err)
 		return
 	}
 
-	writeCatalogJSON(w, r, http.StatusAccepted, PublishApplyEnvelope{
-		Data: PublishApplyResponse{
-			PublishLedgerID:   ledgerID,
-			SourceImportRunID: request.SourceImportRunID,
-			Classification:    classification,
-			BeforeHash:        beforeHash,
-			AfterHash:         afterHash,
-			RowCounts:         rowCounts,
-			MutationCounts:    mutationCounts,
-			Warnings:          warnings,
-			AppliedAt:         appliedAt.Format(time.RFC3339),
-		},
-		Meta: catalogResponseMeta(w, r, appliedAt),
+	if err := idempotency.CommitStoredResponseCompletion(r.Context()); err != nil {
+		writeCatalogProblem(w, r, "system.internal", nil, nil)
+		return
+	}
+	writeCatalogJSONBytes(w, r, http.StatusAccepted, responseBody)
+}
+
+func writeCatalogJSONBytes(w http.ResponseWriter, r *http.Request, status int, body []byte) {
+	requestID := catalogRequestID(w, r)
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID:     requestID,
+		APIVersion:    apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
 	})
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 func (h publishApplyHTTPHandler) decodeRequest(w http.ResponseWriter, r *http.Request) (PublishApplyRequest, bool) {
@@ -555,9 +743,11 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				Status:     CategoryStatus(row.Category.Status),
 			},
 			Product: CatalogProduct{
-				Scope:     catalogScope,
-				ProductID: row.Product.ProductID,
-				Status:    ProductStatus(row.Product.Status),
+				Scope:         catalogScope,
+				ProductID:     row.Product.ProductID,
+				ImageUploadID: row.Product.ImageUploadID,
+				CatalogKind:   row.Compatibility.CatalogKind,
+				Status:        ProductStatus(row.Product.Status),
 			},
 			Listing: CatalogListing{
 				Scope:             catalogScope,
@@ -567,6 +757,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 				MRPpaise:          mrp,
 				SellingPricePaise: selling,
 				IsOrderable:       row.Listing.IsOrderable,
+				PrimaryImageState: row.Compatibility.PrimaryImageState,
 				Status:            ListingStatus(row.Listing.Status),
 				SourceImportRunID: request.SourceImportRunID,
 				Version:           row.Listing.Version,
@@ -607,6 +798,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			Barcode:       nullableStringParam(row.Product.Barcode),
 			LocalSKU:      nullableStringParam(row.Product.LocalSKU),
 			ImageUploadID: nullableUUID(row.Product.ImageUploadID),
+			CatalogKind:   string(row.Compatibility.CatalogKind),
 			Status:        row.Product.Status,
 		})
 		params.listings = append(params.listings, coredb.UpsertCatalogListingParams{
@@ -619,6 +811,7 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			MRPpaise:          nullablePaiseInt32(mrp),
 			SellingPricePaise: nullablePaiseInt32(selling),
 			IsOrderable:       row.Listing.IsOrderable,
+			PrimaryImageState: string(row.Compatibility.PrimaryImageState),
 			Status:            row.Listing.Status,
 			SourceImportRunID: request.SourceImportRunID,
 			Version:           row.Listing.Version,
@@ -636,7 +829,70 @@ func (h publishApplyHTTPHandler) prepareApplyRows(request PublishApplyRequest, s
 			Version:           row.Stock.Version,
 		})
 	}
+	var conflict string
+	if params.categories, conflict = normalizePublishEntities(params.categories, func(value coredb.UpsertCatalogCategoryParams) string {
+		return value.CategoryID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("category")
+	}
+	if params.products, conflict = normalizePublishEntities(params.products, func(value coredb.UpsertCatalogProductParams) string {
+		return value.ProductID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("product")
+	}
+	if params.listings, conflict = normalizePublishEntities(params.listings, func(value coredb.UpsertCatalogListingParams) string {
+		return value.ListingID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("listing")
+	}
+	if params.stocks, conflict = normalizePublishEntities(params.stocks, func(value coredb.UpsertStockSnapshotParams) string {
+		return value.StockSnapshotID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("stock")
+	}
+	if conflictingStockListing(params.stocks) {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("stock_listing")
+	}
+	if fixtures, conflict = normalizePublishEntities(fixtures, func(value CatalogFixture) string {
+		return value.Listing.ListingID
+	}); conflict != "" {
+		return nil, publishApplyParams{}, duplicatePublishEntityProblem("row")
+	}
 	return fixtures, params, okResult()
+}
+
+func normalizePublishEntities[T any](values []T, entityID func(T) string) ([]T, string) {
+	byID := make(map[string]T, len(values))
+	for _, value := range values {
+		id := entityID(value)
+		if prior, exists := byID[id]; exists && !reflect.DeepEqual(prior, value) {
+			return nil, id
+		}
+		byID[id] = value
+	}
+	normalized := make([]T, 0, len(byID))
+	for _, value := range byID {
+		normalized = append(normalized, value)
+	}
+	sort.Slice(normalized, func(left int, right int) bool {
+		return entityID(normalized[left]) < entityID(normalized[right])
+	})
+	return normalized, ""
+}
+
+func conflictingStockListing(stocks []coredb.UpsertStockSnapshotParams) bool {
+	byListing := make(map[string]string, len(stocks))
+	for _, stock := range stocks {
+		if prior, exists := byListing[stock.ListingID]; exists && prior != stock.StockSnapshotID {
+			return true
+		}
+		byListing[stock.ListingID] = stock.StockSnapshotID
+	}
+	return false
+}
+
+func duplicatePublishEntityProblem(kind string) ValidationResult {
+	return problem(ProblemCode("request.validation_failed"), "rows", "conflicting_duplicate_"+kind)
 }
 
 func validatePublishRowShape(row PublishApplyRow) ValidationResult {
@@ -735,58 +991,34 @@ func (h publishApplyHTTPHandler) acceptedAuditEntry(scope PublishApplyScope, req
 	}
 }
 
-func (h publishApplyHTTPHandler) writeRepairRequiredAudit(ctx context.Context, scope PublishApplyScope, request PublishApplyRequest, ledgerID string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) error {
-	return audit.RequiredWrite(ctx, h.config.AuditWriter, h.repairRequiredAuditEntry(scope, request, ledgerID, rowCounts, mutationCounts, beforeHash, afterHash))
-}
-
-func (h publishApplyHTTPHandler) repairRequiredAuditEntry(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) audit.Entry {
-	return audit.Entry{
-		TenantID:          scope.TenantID,
-		RequestID:         scope.RequestID,
-		ActorType:         "service",
-		ActorID:           scope.ActorID,
-		Capability:        publishApplyCapability,
-		Action:            "catalog.publish.repair_required",
-		TargetType:        publishApplyAuditTarget,
-		TargetID:          ledgerID,
-		Decision:          "system",
-		Reason:            "transaction_failed",
-		IdempotencyScope:  "catalog.publish.apply.v1",
-		IdempotencyKey:    request.IdempotencyKeyHash,
-		SafeNew:           publishAuditFacts(request, beforeHash, afterHash, PublishClassificationRepairRequired, rowCounts, mutationCounts),
-		RetentionClass:    audit.RetentionClassOperationalAudit,
-		CreatedAt:         h.config.Now().UTC(),
-		OperationID:       publishApplyOperationID,
-		HighRiskAbortable: false,
-	}
-}
-
 func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
-		TenantID:             scope.TenantID,
-		StoreID:              scope.StoreID,
-		OutletID:             scope.OutletID,
-		PublishLedgerID:      ledgerID,
-		SourceImportRunID:    request.SourceImportRunID,
-		ActorID:              scope.ActorID,
-		ApprovedByActorID:    request.ApprovedByActorID,
-		ApprovedAt:           request.ApprovedAt.UTC(),
-		Classification:       classification,
-		BeforeHash:           publishLedgerHashOrFallback(beforeHash, "before:"+ledgerID),
-		AfterHash:            publishLedgerHashOrFallback(afterHash, "after:"+ledgerID),
-		CategoryRowCount:     rowCounts.Category,
-		ProductRowCount:      rowCounts.Product,
-		ListingRowCount:      rowCounts.Listing,
-		StockRowCount:        rowCounts.Stock,
-		CategoryCreatedCount: mutationCounts.Created.Category,
-		CategoryUpdatedCount: mutationCounts.Updated.Category,
-		ProductCreatedCount:  mutationCounts.Created.Product,
-		ProductUpdatedCount:  mutationCounts.Updated.Product,
-		ListingCreatedCount:  mutationCounts.Created.Listing,
-		ListingUpdatedCount:  mutationCounts.Updated.Listing,
-		StockCreatedCount:    mutationCounts.Created.Stock,
-		StockUpdatedCount:    mutationCounts.Updated.Stock,
-		IdempotencyKeyHash:   request.IdempotencyKeyHash,
+		TenantID:                  scope.TenantID,
+		StoreID:                   scope.StoreID,
+		OutletID:                  scope.OutletID,
+		PublishLedgerID:           ledgerID,
+		SourceImportRunID:         request.SourceImportRunID,
+		ActorID:                   scope.ActorID,
+		ApprovedByActorID:         request.ApprovedByActorID,
+		ApprovedAt:                request.ApprovedAt.UTC(),
+		Classification:            classification,
+		BeforeHash:                publishLedgerHashOrFallback(beforeHash, "before:"+ledgerID),
+		AfterHash:                 publishLedgerHashOrFallback(afterHash, "after:"+ledgerID),
+		CategoryRowCount:          rowCounts.Category,
+		ProductRowCount:           rowCounts.Product,
+		ListingRowCount:           rowCounts.Listing,
+		StockRowCount:             rowCounts.Stock,
+		CategoryCreatedCount:      mutationCounts.Created.Category,
+		CategoryUpdatedCount:      mutationCounts.Updated.Category,
+		ProductCreatedCount:       mutationCounts.Created.Product,
+		ProductUpdatedCount:       mutationCounts.Updated.Product,
+		ListingCreatedCount:       mutationCounts.Created.Listing,
+		ListingUpdatedCount:       mutationCounts.Updated.Listing,
+		ListingFanoutUpdatedCount: mutationCounts.ListingFanoutUpdatedCount(),
+		StockCreatedCount:         mutationCounts.Created.Stock,
+		StockUpdatedCount:         mutationCounts.Updated.Stock,
+		ApprovedRowCount:          publishRowCount(len(request.Rows)),
+		IdempotencyKeyHash:        request.IdempotencyKeyHash,
 	}
 }
 
@@ -800,26 +1032,27 @@ func publishLedgerHashOrFallback(value string, material string) string {
 
 func publishAuditFacts(request PublishApplyRequest, beforeHash string, afterHash string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts) map[string]any {
 	return map[string]any{
-		"source_import_run_id":   request.SourceImportRunID,
-		"approved_evidence_ref":  request.ApprovedEvidenceRef,
-		"approved_evidence_hash": request.ApprovedEvidenceHash,
-		"approved_by_actor_id":   request.ApprovedByActorID,
-		"classification":         classification,
-		"before_hash":            beforeHash,
-		"after_hash":             afterHash,
-		"approved_row_count":     len(request.Rows),
-		"category_row_count":     rowCounts.Category,
-		"product_row_count":      rowCounts.Product,
-		"listing_row_count":      rowCounts.Listing,
-		"stock_row_count":        rowCounts.Stock,
-		"category_created_count": mutationCounts.Created.Category,
-		"category_updated_count": mutationCounts.Updated.Category,
-		"product_created_count":  mutationCounts.Created.Product,
-		"product_updated_count":  mutationCounts.Updated.Product,
-		"listing_created_count":  mutationCounts.Created.Listing,
-		"listing_updated_count":  mutationCounts.Updated.Listing,
-		"stock_created_count":    mutationCounts.Created.Stock,
-		"stock_updated_count":    mutationCounts.Updated.Stock,
+		"source_import_run_id":         request.SourceImportRunID,
+		"approved_evidence_ref":        request.ApprovedEvidenceRef,
+		"approved_evidence_hash":       request.ApprovedEvidenceHash,
+		"approved_by_actor_id":         request.ApprovedByActorID,
+		"classification":               classification,
+		"before_hash":                  beforeHash,
+		"after_hash":                   afterHash,
+		"approved_row_count":           len(request.Rows),
+		"category_row_count":           rowCounts.Category,
+		"product_row_count":            rowCounts.Product,
+		"listing_row_count":            rowCounts.Listing,
+		"stock_row_count":              rowCounts.Stock,
+		"category_created_count":       mutationCounts.Created.Category,
+		"category_updated_count":       mutationCounts.Updated.Category,
+		"product_created_count":        mutationCounts.Created.Product,
+		"product_updated_count":        mutationCounts.Updated.Product,
+		"listing_created_count":        mutationCounts.Created.Listing,
+		"listing_updated_count":        mutationCounts.Updated.Listing,
+		"listing_fanout_updated_count": mutationCounts.ListingFanoutUpdatedCount(),
+		"stock_created_count":          mutationCounts.Created.Stock,
+		"stock_updated_count":          mutationCounts.Updated.Stock,
 	}
 }
 
@@ -971,6 +1204,55 @@ func publishRowCount(value int) int32 {
 	return int32(value) // #nosec G115 -- validated request rows and each derived entity slice are capped at 1,000.
 }
 
+func publishProductIDs(products []coredb.UpsertCatalogProductParams) []string {
+	productIDs := make([]string, len(products))
+	for index, product := range products {
+		productIDs[index] = product.ProductID
+	}
+	return sortedUniqueStrings(productIDs)
+}
+
+func sortedUniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	sorted := append([]string(nil), values...)
+	sort.Strings(sorted)
+	unique := sorted[:0]
+	for _, value := range sorted {
+		if len(unique) == 0 || unique[len(unique)-1] != value {
+			unique = append(unique, value)
+		}
+	}
+	return unique
+}
+
+func publishNonInputSiblingsByProduct(
+	siblings []coredb.CatalogProductSiblingListingID,
+	inputListingIDs map[string]struct{},
+) map[string][]string {
+	byProduct := make(map[string][]string)
+	for _, sibling := range siblings {
+		if _, isInput := inputListingIDs[sibling.ListingID]; isInput {
+			continue
+		}
+		byProduct[sibling.ProductID] = append(byProduct[sibling.ProductID], sibling.ListingID)
+	}
+	for productID, listingIDs := range byProduct {
+		byProduct[productID] = sortedUniqueStrings(listingIDs)
+	}
+	return byProduct
+}
+
+func publishProductCompatibilityChanged(
+	prior coredb.CatalogProduct,
+	next coredb.UpsertCatalogProductParams,
+) bool {
+	return prior.CatalogKind != next.CatalogKind ||
+		prior.ImageUploadID.Valid != next.ImageUploadID.Valid ||
+		prior.ImageUploadID.String != next.ImageUploadID.String
+}
+
 func nullableUUID(value string) sql.NullString {
 	if strings.TrimSpace(value) == "" {
 		return sql.NullString{}
@@ -1007,6 +1289,57 @@ func publishStateHash(items []publishStateItem) string {
 }
 
 func ComputePublishApprovedRowsHash(rows []PublishApplyRow) string {
+	type approvedProduct struct {
+		Product     PublishProductInput
+		CatalogKind CatalogKind
+	}
+	type approvedListing struct {
+		Listing           PublishListingInput
+		PrimaryImageState PrimaryImageState
+	}
+	categories := make([]PublishCategoryInput, 0, len(rows))
+	products := make([]approvedProduct, 0, len(rows))
+	listings := make([]approvedListing, 0, len(rows))
+	stocks := make([]PublishStockInput, 0, len(rows))
+	for _, row := range rows {
+		categories = append(categories, row.Category)
+		products = append(products, approvedProduct{Product: row.Product, CatalogKind: row.Compatibility.CatalogKind})
+		listings = append(listings, approvedListing{Listing: row.Listing, PrimaryImageState: row.Compatibility.PrimaryImageState})
+		stocks = append(stocks, row.Stock)
+	}
+	var conflict string
+	categories, conflict = normalizePublishEntities(categories, func(value PublishCategoryInput) string { return value.CategoryID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-category:" + conflict)
+	}
+	products, conflict = normalizePublishEntities(products, func(value approvedProduct) string { return value.Product.ProductID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-product:" + conflict)
+	}
+	listings, conflict = normalizePublishEntities(listings, func(value approvedListing) string { return value.Listing.ListingID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-listing:" + conflict)
+	}
+	stocks, conflict = normalizePublishEntities(stocks, func(value PublishStockInput) string { return value.StockSnapshotID })
+	if conflict != "" {
+		return publishSafeHash("v2-024:conflicting-approved-stock:" + conflict)
+	}
+	data, _ := json.Marshal(struct {
+		Categories []PublishCategoryInput
+		Products   []approvedProduct
+		Listings   []approvedListing
+		Stocks     []PublishStockInput
+	}{
+		Categories: categories,
+		Products:   products,
+		Listings:   listings,
+		Stocks:     stocks,
+	})
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func computePublishWireRowsHash(rows []PublishApplyRow) string {
 	data, _ := json.Marshal(rows)
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -1052,22 +1385,22 @@ func sourceImportRunSafeRef(sourceImportRunID string) string {
 	return "import_run:run_" + firstSegment
 }
 
-func publishApplyWarnings(rows []PublishApplyRow) []PublishApplyWarning {
+func publishApplyWarnings(products []coredb.UpsertCatalogProductParams) []PublishApplyWarning {
 	warnings := []PublishApplyWarning{}
 	barcodeSeen := map[string]struct{}{}
 	localSKUSeen := map[string]struct{}{}
 	var duplicateBarcode int
 	var duplicateLocalSKU int
-	for _, row := range rows {
-		if row.Product.Barcode != "" {
-			key := strings.ToLower(row.Product.Barcode)
+	for _, product := range products {
+		if product.Barcode.Valid {
+			key := strings.ToLower(product.Barcode.String)
 			if _, exists := barcodeSeen[key]; exists {
 				duplicateBarcode++
 			}
 			barcodeSeen[key] = struct{}{}
 		}
-		if row.Product.LocalSKU != "" {
-			key := strings.ToLower(row.Product.LocalSKU)
+		if product.LocalSKU.Valid {
+			key := strings.ToLower(product.LocalSKU.String)
 			if _, exists := localSKUSeen[key]; exists {
 				duplicateLocalSKU++
 			}
@@ -1094,26 +1427,29 @@ func newPublishLedgerID() string {
 }
 
 type MemoryPublishApplyDataSource struct {
-	mu         sync.Mutex
-	applyCount int
-	categories []coredb.UpsertCatalogCategoryParams
-	products   []coredb.UpsertCatalogProductParams
-	listings   []coredb.UpsertCatalogListingParams
-	stocks     []coredb.UpsertStockSnapshotParams
-	ledgers    []coredb.CatalogPublishLedger
-	audits     []audit.Entry
-	approvals  map[string]PublishApprovedApplyRecord
-	listingSeq map[string]int64
-	stockSeq   map[string]int64
-	scopeLocks []CatalogScope
-	err        error
+	mu               sync.Mutex
+	applyCount       int
+	categories       []coredb.UpsertCatalogCategoryParams
+	products         []coredb.UpsertCatalogProductParams
+	listings         []coredb.UpsertCatalogListingParams
+	stocks           []coredb.UpsertStockSnapshotParams
+	ledgers          []coredb.CatalogPublishLedger
+	audits           []audit.Entry
+	approvals        map[string]PublishApprovedApplyRecord
+	listingSeq       map[string]int64
+	stockSeq         map[string]int64
+	scopeLocks       []CatalogScope
+	transactionTrace []string
+	storedReplays    map[string]idempotency.Record
+	err              error
 }
 
 func NewMemoryPublishApplyDataSource() *MemoryPublishApplyDataSource {
 	return &MemoryPublishApplyDataSource{
-		approvals:  map[string]PublishApprovedApplyRecord{},
-		listingSeq: map[string]int64{},
-		stockSeq:   map[string]int64{},
+		approvals:     map[string]PublishApprovedApplyRecord{},
+		listingSeq:    map[string]int64{},
+		stockSeq:      map[string]int64{},
+		storedReplays: map[string]idempotency.Record{},
 	}
 }
 
@@ -1127,9 +1463,11 @@ func (s *MemoryPublishApplyDataSource) WithTenant(ctx context.Context, _ coredb.
 		return s.err
 	}
 	tx := &memoryPublishApplyQueries{
-		parent:     s,
-		listingSeq: cloneInt64Map(s.listingSeq),
-		stockSeq:   cloneInt64Map(s.stockSeq),
+		parent:                s,
+		listingSeq:            cloneInt64Map(s.listingSeq),
+		stockSeq:              cloneInt64Map(s.stockSeq),
+		ledgerClassifications: map[string]string{},
+		storedReplays:         map[string]idempotency.Record{},
 	}
 	if err := fn(ctx, tx); err != nil {
 		return err
@@ -1139,46 +1477,21 @@ func (s *MemoryPublishApplyDataSource) WithTenant(ctx context.Context, _ coredb.
 	s.listings = append(s.listings, tx.listings...)
 	s.stocks = append(s.stocks, tx.stocks...)
 	s.ledgers = append(s.ledgers, tx.ledgers...)
+	for ledgerID, classification := range tx.ledgerClassifications {
+		for index := range s.ledgers {
+			if s.ledgers[index].PublishLedgerID == ledgerID {
+				s.ledgers[index].Classification = classification
+			}
+		}
+	}
 	s.audits = append(s.audits, tx.audits...)
 	s.listingSeq = tx.listingSeq
 	s.stockSeq = tx.stockSeq
+	s.transactionTrace = append(s.transactionTrace, tx.transactionTrace...)
+	for key, replay := range tx.storedReplays {
+		s.storedReplays[key] = replay
+	}
 	s.applyCount++
-	return nil
-}
-
-func (s *MemoryPublishApplyDataSource) RecordRepairRequired(ctx context.Context, _ coredb.TenantContext, scope CatalogScope, arg coredb.InsertCatalogPublishLedgerParams, auditEntry func(coredb.CatalogPublishLedger) audit.Entry) error {
-	if s == nil {
-		return errors.New("catalog publish memory datasource is nil")
-	}
-	if auditEntry == nil {
-		return errors.New("catalog publish repair audit entry builder unavailable")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	query := &memoryPublishApplyQueries{
-		parent:     s,
-		listingSeq: cloneInt64Map(s.listingSeq),
-		stockSeq:   cloneInt64Map(s.stockSeq),
-	}
-	if err := query.LockCatalogPublishScope(ctx, scope); err != nil {
-		return err
-	}
-	stateHash, err := query.ReadCatalogPublishStateHash(ctx, scope)
-	if err != nil {
-		return err
-	}
-	arg.BeforeHash = stateHash
-	arg.AfterHash = stateHash
-	arg.Classification = PublishClassificationRepairRequired
-	ledger, err := query.InsertCatalogPublishLedger(ctx, arg)
-	if err != nil {
-		return err
-	}
-	s.ledgers = append(s.ledgers, query.ledgers...)
-	if err := query.AppendAudit(ctx, auditEntry(ledger)); err != nil {
-		return err
-	}
-	s.audits = append(s.audits, query.audits...)
 	return nil
 }
 
@@ -1235,16 +1548,20 @@ func (s *MemoryPublishApplyDataSource) AuditEntries() []audit.Entry {
 }
 
 type memoryPublishApplyQueries struct {
-	parent      *MemoryPublishApplyDataSource
-	categories  []coredb.UpsertCatalogCategoryParams
-	products    []coredb.UpsertCatalogProductParams
-	listings    []coredb.UpsertCatalogListingParams
-	stocks      []coredb.UpsertStockSnapshotParams
-	ledgers     []coredb.CatalogPublishLedger
-	audits      []audit.Entry
-	listingSeq  map[string]int64
-	stockSeq    map[string]int64
-	scopeLocked bool
+	parent                *MemoryPublishApplyDataSource
+	categories            []coredb.UpsertCatalogCategoryParams
+	products              []coredb.UpsertCatalogProductParams
+	listings              []coredb.UpsertCatalogListingParams
+	stocks                []coredb.UpsertStockSnapshotParams
+	ledgers               []coredb.CatalogPublishLedger
+	audits                []audit.Entry
+	listingSeq            map[string]int64
+	stockSeq              map[string]int64
+	scopeLocked           bool
+	stateHashReads        int
+	transactionTrace      []string
+	ledgerClassifications map[string]string
+	storedReplays         map[string]idempotency.Record
 }
 
 func (q *memoryPublishApplyQueries) LockCatalogPublishScope(_ context.Context, scope CatalogScope) error {
@@ -1253,7 +1570,66 @@ func (q *memoryPublishApplyQueries) LockCatalogPublishScope(_ context.Context, s
 	}
 	q.scopeLocked = true
 	q.parent.scopeLocks = append(q.parent.scopeLocks, scope)
+	q.transactionTrace = append(q.transactionTrace, "scope_lock")
 	return nil
+}
+
+func (q *memoryPublishApplyQueries) LockCatalogProducts(
+	_ context.Context,
+	arg coredb.LockCatalogProductsParams,
+) ([]coredb.CatalogProduct, error) {
+	q.transactionTrace = append(q.transactionTrace, "product_locks:"+strings.Join(arg.ProductIDs, ","))
+	products := latestPublishProducts(q.parent.products)
+	result := make([]coredb.CatalogProduct, 0, len(arg.ProductIDs))
+	for _, productID := range arg.ProductIDs {
+		if product, ok := products[productID]; ok {
+			result = append(result, publishProductRow(product))
+		}
+	}
+	return result, nil
+}
+
+func (q *memoryPublishApplyQueries) ListCatalogProductSiblingListingIDs(
+	_ context.Context,
+	arg coredb.ListCatalogProductSiblingListingIDsParams,
+) ([]coredb.CatalogProductSiblingListingID, error) {
+	q.transactionTrace = append(q.transactionTrace, "sibling_discovery:"+strings.Join(arg.ProductIDs, ","))
+	productIDs := make(map[string]struct{}, len(arg.ProductIDs))
+	for _, productID := range arg.ProductIDs {
+		productIDs[productID] = struct{}{}
+	}
+	listings := latestPublishListings(q.parent.listings)
+	result := make([]coredb.CatalogProductSiblingListingID, 0)
+	for _, listing := range listings {
+		if _, ok := productIDs[listing.ProductID]; ok {
+			result = append(result, coredb.CatalogProductSiblingListingID{
+				ProductID: listing.ProductID,
+				ListingID: listing.ListingID,
+			})
+		}
+	}
+	sort.Slice(result, func(left int, right int) bool {
+		if result[left].ProductID == result[right].ProductID {
+			return result[left].ListingID < result[right].ListingID
+		}
+		return result[left].ProductID < result[right].ProductID
+	})
+	return result, nil
+}
+
+func (q *memoryPublishApplyQueries) LockCatalogListings(
+	_ context.Context,
+	arg coredb.LockCatalogListingsParams,
+) ([]coredb.CatalogListing, error) {
+	q.transactionTrace = append(q.transactionTrace, "listing_locks:"+strings.Join(arg.ListingIDs, ","))
+	listings := latestPublishListings(q.parent.listings)
+	result := make([]coredb.CatalogListing, 0, len(arg.ListingIDs))
+	for _, listingID := range arg.ListingIDs {
+		if listing, ok := listings[listingID]; ok {
+			result = append(result, publishListingRow(listing))
+		}
+	}
+	return result, nil
 }
 
 func (q *memoryPublishApplyQueries) ReadApprovedPublish(_ context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
@@ -1271,6 +1647,12 @@ func (q *memoryPublishApplyQueries) ReadCatalogPublishStateHash(_ context.Contex
 	if q == nil || !q.scopeLocked {
 		return "", errors.New("catalog publish scope lock required before state hash")
 	}
+	label := "before_hash"
+	if q.stateHashReads > 0 {
+		label = "after_hash"
+	}
+	q.stateHashReads++
+	q.transactionTrace = append(q.transactionTrace, label)
 	items := []publishStateItem{}
 	if q.parent != nil {
 		for _, category := range q.parent.categories {
@@ -1371,40 +1753,59 @@ func (q *memoryPublishApplyQueries) UpsertCatalogCategory(_ context.Context, arg
 }
 
 func (q *memoryPublishApplyQueries) UpsertCatalogProduct(_ context.Context, arg coredb.UpsertCatalogProductParams) (coredb.CatalogProduct, error) {
+	q.transactionTrace = append(q.transactionTrace, "upsert_product:"+arg.ProductID)
 	q.products = append(q.products, arg)
-	return coredb.CatalogProduct{
-		TenantID:      arg.TenantID,
-		StoreID:       arg.StoreID,
-		OutletID:      arg.OutletID,
-		ProductID:     arg.ProductID,
-		DisplayName:   arg.DisplayName,
-		Brand:         arg.Brand,
-		PackSize:      arg.PackSize,
-		UnitOfMeasure: arg.UnitOfMeasure,
-		Barcode:       arg.Barcode,
-		LocalSKU:      arg.LocalSKU,
-		ImageUploadID: arg.ImageUploadID,
-		Status:        arg.Status,
-	}, nil
+	return publishProductRow(arg), nil
 }
 
 func (q *memoryPublishApplyQueries) UpsertCatalogListing(_ context.Context, arg coredb.UpsertCatalogListingParams) (coredb.CatalogListing, error) {
-	arg.Version = q.nextListingVersion(arg.ListingID)
+	q.transactionTrace = append(q.transactionTrace, "upsert_listing:"+arg.ListingID)
+	current, exists := latestPublishListing(append(q.parent.listings, q.listings...), arg.ListingID)
+	if exists && current.Version != arg.Version {
+		return coredb.CatalogListing{}, sql.ErrNoRows
+	}
+	if !exists {
+		arg.Version = 1
+	} else if publishListingVisibleChanged(current, arg) || arg.ForceVisibleVersionBump {
+		arg.Version = current.Version + 1
+	} else {
+		arg.Version = current.Version
+	}
+	q.listingSeq[arg.ListingID] = arg.Version
 	q.listings = append(q.listings, arg)
-	return coredb.CatalogListing{
-		TenantID:          arg.TenantID,
-		StoreID:           arg.StoreID,
-		OutletID:          arg.OutletID,
-		ListingID:         arg.ListingID,
-		ProductID:         arg.ProductID,
-		CategoryID:        arg.CategoryID,
-		MRPpaise:          arg.MRPpaise,
-		SellingPricePaise: arg.SellingPricePaise,
-		IsOrderable:       arg.IsOrderable,
-		Status:            arg.Status,
-		SourceImportRunID: arg.SourceImportRunID,
-		Version:           arg.Version,
-	}, nil
+	return publishListingRow(arg), nil
+}
+
+func (q *memoryPublishApplyQueries) UpdateCatalogSiblingListingsForProductCompatibility(
+	_ context.Context,
+	arg coredb.UpdateCatalogSiblingListingsForProductCompatibilityParams,
+) ([]coredb.CatalogListing, error) {
+	q.transactionTrace = append(q.transactionTrace, "fanout:"+arg.ProductID+":"+strings.Join(arg.ListingIDs, ","))
+	if len(arg.ListingIDs) != len(arg.ExpectedVersions) {
+		return []coredb.CatalogListing{}, nil
+	}
+	allListings := append(append([]coredb.UpsertCatalogListingParams(nil), q.parent.listings...), q.listings...)
+	updates := make([]coredb.UpsertCatalogListingParams, len(arg.ListingIDs))
+	for index, listingID := range arg.ListingIDs {
+		listing, ok := latestPublishListing(allListings, listingID)
+		if !ok ||
+			listing.TenantID != arg.TenantID ||
+			listing.StoreID != arg.StoreID ||
+			listing.OutletID != arg.OutletID ||
+			listing.ProductID != arg.ProductID ||
+			listing.Version != arg.ExpectedVersions[index] {
+			return []coredb.CatalogListing{}, nil
+		}
+		listing.Version++
+		updates[index] = listing
+	}
+	result := make([]coredb.CatalogListing, len(updates))
+	for index, update := range updates {
+		q.listings = append(q.listings, update)
+		q.listingSeq[update.ListingID] = update.Version
+		result[index] = publishListingRow(update)
+	}
+	return result, nil
 }
 
 func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg coredb.UpsertStockSnapshotParams) (coredb.StockSnapshot, error) {
@@ -1425,34 +1826,87 @@ func (q *memoryPublishApplyQueries) UpsertStockSnapshot(_ context.Context, arg c
 }
 
 func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {
+	q.transactionTrace = append(q.transactionTrace, "ledger")
 	ledger := coredb.CatalogPublishLedger{
-		TenantID:             arg.TenantID,
-		StoreID:              arg.StoreID,
-		OutletID:             arg.OutletID,
-		PublishLedgerID:      arg.PublishLedgerID,
-		SourceImportRunID:    arg.SourceImportRunID,
-		ActorID:              arg.ActorID,
-		ApprovedByActorID:    arg.ApprovedByActorID,
-		ApprovedAt:           arg.ApprovedAt,
-		Classification:       arg.Classification,
-		BeforeHash:           arg.BeforeHash,
-		AfterHash:            arg.AfterHash,
-		CategoryRowCount:     arg.CategoryRowCount,
-		ProductRowCount:      arg.ProductRowCount,
-		ListingRowCount:      arg.ListingRowCount,
-		StockRowCount:        arg.StockRowCount,
-		CategoryCreatedCount: arg.CategoryCreatedCount,
-		CategoryUpdatedCount: arg.CategoryUpdatedCount,
-		ProductCreatedCount:  arg.ProductCreatedCount,
-		ProductUpdatedCount:  arg.ProductUpdatedCount,
-		ListingCreatedCount:  arg.ListingCreatedCount,
-		ListingUpdatedCount:  arg.ListingUpdatedCount,
-		StockCreatedCount:    arg.StockCreatedCount,
-		StockUpdatedCount:    arg.StockUpdatedCount,
-		IdempotencyKeyHash:   arg.IdempotencyKeyHash,
+		TenantID:                  arg.TenantID,
+		StoreID:                   arg.StoreID,
+		OutletID:                  arg.OutletID,
+		PublishLedgerID:           arg.PublishLedgerID,
+		SourceImportRunID:         arg.SourceImportRunID,
+		ActorID:                   arg.ActorID,
+		ApprovedByActorID:         arg.ApprovedByActorID,
+		ApprovedAt:                arg.ApprovedAt,
+		Classification:            arg.Classification,
+		BeforeHash:                arg.BeforeHash,
+		AfterHash:                 arg.AfterHash,
+		CategoryRowCount:          arg.CategoryRowCount,
+		ProductRowCount:           arg.ProductRowCount,
+		ListingRowCount:           arg.ListingRowCount,
+		StockRowCount:             arg.StockRowCount,
+		CategoryCreatedCount:      arg.CategoryCreatedCount,
+		CategoryUpdatedCount:      arg.CategoryUpdatedCount,
+		ProductCreatedCount:       arg.ProductCreatedCount,
+		ProductUpdatedCount:       arg.ProductUpdatedCount,
+		ListingCreatedCount:       arg.ListingCreatedCount,
+		ListingUpdatedCount:       arg.ListingUpdatedCount,
+		ListingFanoutUpdatedCount: arg.ListingFanoutUpdatedCount,
+		StockCreatedCount:         arg.StockCreatedCount,
+		StockUpdatedCount:         arg.StockUpdatedCount,
+		ApprovedRowCount:          arg.ApprovedRowCount,
+		IdempotencyKeyHash:        arg.IdempotencyKeyHash,
 	}
 	q.ledgers = append(q.ledgers, ledger)
 	return ledger, nil
+}
+
+func (q *memoryPublishApplyQueries) GetCatalogPublishLedgerForRecovery(
+	_ context.Context,
+	arg coredb.GetCatalogPublishLedgerForRecoveryParams,
+) (coredb.CatalogPublishLedger, error) {
+	for index := len(q.ledgers) - 1; index >= 0; index-- {
+		ledger := q.ledgers[index]
+		if publishRecoveryLedgerMatchesScope(ledger, arg.TenantID, arg.StoreID, arg.OutletID, arg.PublishLedgerID) {
+			return q.effectivePublishLedger(ledger), nil
+		}
+	}
+	for index := len(q.parent.ledgers) - 1; index >= 0; index-- {
+		ledger := q.parent.ledgers[index]
+		if publishRecoveryLedgerMatchesScope(ledger, arg.TenantID, arg.StoreID, arg.OutletID, arg.PublishLedgerID) {
+			return q.effectivePublishLedger(ledger), nil
+		}
+	}
+	return coredb.CatalogPublishLedger{}, sql.ErrNoRows
+}
+
+func (q *memoryPublishApplyQueries) ReclassifyCatalogPublishLedgerRepairRequired(
+	ctx context.Context,
+	arg coredb.ReclassifyCatalogPublishLedgerRepairRequiredParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.transitionPublishLedger(ctx, arg, PublishClassificationApplied, PublishClassificationRepairRequired)
+}
+
+func (q *memoryPublishApplyQueries) RecoverCatalogPublishLedgerApplied(
+	ctx context.Context,
+	arg coredb.RecoverCatalogPublishLedgerAppliedParams,
+) (coredb.CatalogPublishLedger, error) {
+	return q.transitionPublishLedger(ctx, arg, PublishClassificationRepairRequired, PublishClassificationApplied)
+}
+
+func (q *memoryPublishApplyQueries) LoadStoredReplay(
+	_ context.Context,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	replayKey := publishStoredReplayKey(tenantID, scope, key, requestHash)
+	if replay, ok := q.storedReplays[replayKey]; ok {
+		return replay, nil
+	}
+	if replay, ok := q.parent.storedReplays[replayKey]; ok {
+		return replay, nil
+	}
+	return idempotency.Record{}, idempotency.ErrRecordNotFound
 }
 
 func (q *memoryPublishApplyQueries) AppendAudit(_ context.Context, entry audit.Entry) error {
@@ -1460,7 +1914,173 @@ func (q *memoryPublishApplyQueries) AppendAudit(_ context.Context, entry audit.E
 		return err
 	}
 	q.audits = append(q.audits, entry)
+	q.transactionTrace = append(q.transactionTrace, "audit")
 	return nil
+}
+
+func (q *memoryPublishApplyQueries) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	uploadID string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	q.transactionTrace = append(q.transactionTrace, "image_readiness:"+uploadID)
+	if !api.IsUUID(uploadID) {
+		return ImageReadiness{Reason: ImageReadinessNotFound}, nil
+	}
+	return ImageReadiness{Ready: true, Reason: ImageReadinessReady}, nil
+}
+
+func (q *memoryPublishApplyQueries) CompleteStoredResponse(
+	_ context.Context,
+	completion idempotency.StoredResponseCompletion,
+) error {
+	q.transactionTrace = append(q.transactionTrace, "stored_response")
+	q.storedReplays[publishStoredReplayKey(
+		completion.TenantID,
+		completion.Scope,
+		completion.Key,
+		completion.RequestHash,
+	)] = idempotency.Record{
+		TenantID:       completion.TenantID,
+		Scope:          completion.Scope,
+		Key:            completion.Key,
+		RequestHash:    completion.RequestHash,
+		ResponseStatus: completion.ResponseStatus,
+		ResponseBody:   append([]byte(nil), completion.ResponseBody...),
+		State:          idempotency.StateCompleted,
+	}
+	return nil
+}
+
+func (q *memoryPublishApplyQueries) transitionPublishLedger(
+	ctx context.Context,
+	arg coredb.CatalogPublishLedgerTransitionParams,
+	from string,
+	to string,
+) (coredb.CatalogPublishLedger, error) {
+	ledger, err := q.GetCatalogPublishLedgerForRecovery(ctx, coredb.GetCatalogPublishLedgerForRecoveryParams{
+		TenantID:        arg.TenantID,
+		StoreID:         arg.StoreID,
+		OutletID:        arg.OutletID,
+		PublishLedgerID: arg.PublishLedgerID,
+	})
+	if err != nil {
+		return coredb.CatalogPublishLedger{}, err
+	}
+	if ledger.Classification != from ||
+		ledger.SourceImportRunID != arg.SourceImportRunID ||
+		ledger.IdempotencyKeyHash != arg.IdempotencyKeyHash ||
+		ledger.BeforeHash != arg.BeforeHash ||
+		ledger.AfterHash != arg.AfterHash ||
+		ledger.ApprovedRowCount != arg.ApprovedRowCount ||
+		ledger.ListingFanoutUpdatedCount != arg.ListingFanoutUpdatedCount {
+		return coredb.CatalogPublishLedger{}, sql.ErrNoRows
+	}
+	q.ledgerClassifications[ledger.PublishLedgerID] = to
+	ledger.Classification = to
+	return ledger, nil
+}
+
+func (q *memoryPublishApplyQueries) effectivePublishLedger(ledger coredb.CatalogPublishLedger) coredb.CatalogPublishLedger {
+	if classification, ok := q.ledgerClassifications[ledger.PublishLedgerID]; ok {
+		ledger.Classification = classification
+	}
+	return ledger
+}
+
+func publishRecoveryLedgerMatchesScope(
+	ledger coredb.CatalogPublishLedger,
+	tenantID string,
+	storeID string,
+	outletID string,
+	ledgerID string,
+) bool {
+	return ledger.TenantID == tenantID &&
+		ledger.StoreID == storeID &&
+		ledger.OutletID == outletID &&
+		ledger.PublishLedgerID == ledgerID
+}
+
+func publishStoredReplayKey(tenantID string, scope string, key string, requestHash string) string {
+	return tenantID + "\x00" + scope + "\x00" + key + "\x00" + requestHash
+}
+
+func latestPublishProducts(rows []coredb.UpsertCatalogProductParams) map[string]coredb.UpsertCatalogProductParams {
+	result := make(map[string]coredb.UpsertCatalogProductParams)
+	for _, row := range rows {
+		result[row.ProductID] = row
+	}
+	return result
+}
+
+func latestPublishListings(rows []coredb.UpsertCatalogListingParams) map[string]coredb.UpsertCatalogListingParams {
+	result := make(map[string]coredb.UpsertCatalogListingParams)
+	for _, row := range rows {
+		result[row.ListingID] = row
+	}
+	return result
+}
+
+func latestPublishListing(
+	rows []coredb.UpsertCatalogListingParams,
+	listingID string,
+) (coredb.UpsertCatalogListingParams, bool) {
+	for index := len(rows) - 1; index >= 0; index-- {
+		if rows[index].ListingID == listingID {
+			return rows[index], true
+		}
+	}
+	return coredb.UpsertCatalogListingParams{}, false
+}
+
+func publishProductRow(arg coredb.UpsertCatalogProductParams) coredb.CatalogProduct {
+	return coredb.CatalogProduct{
+		TenantID:      arg.TenantID,
+		StoreID:       arg.StoreID,
+		OutletID:      arg.OutletID,
+		ProductID:     arg.ProductID,
+		DisplayName:   arg.DisplayName,
+		Brand:         arg.Brand,
+		PackSize:      arg.PackSize,
+		UnitOfMeasure: arg.UnitOfMeasure,
+		Barcode:       arg.Barcode,
+		LocalSKU:      arg.LocalSKU,
+		ImageUploadID: arg.ImageUploadID,
+		CatalogKind:   arg.CatalogKind,
+		Status:        arg.Status,
+	}
+}
+
+func publishListingRow(arg coredb.UpsertCatalogListingParams) coredb.CatalogListing {
+	return coredb.CatalogListing{
+		TenantID:          arg.TenantID,
+		StoreID:           arg.StoreID,
+		OutletID:          arg.OutletID,
+		ListingID:         arg.ListingID,
+		ProductID:         arg.ProductID,
+		CategoryID:        arg.CategoryID,
+		MRPpaise:          arg.MRPpaise,
+		SellingPricePaise: arg.SellingPricePaise,
+		IsOrderable:       arg.IsOrderable,
+		PrimaryImageState: arg.PrimaryImageState,
+		Status:            arg.Status,
+		SourceImportRunID: arg.SourceImportRunID,
+		Version:           arg.Version,
+	}
+}
+
+func publishListingVisibleChanged(
+	prior coredb.UpsertCatalogListingParams,
+	next coredb.UpsertCatalogListingParams,
+) bool {
+	return prior.ProductID != next.ProductID ||
+		prior.CategoryID != next.CategoryID ||
+		prior.MRPpaise != next.MRPpaise ||
+		prior.SellingPricePaise != next.SellingPricePaise ||
+		prior.IsOrderable != next.IsOrderable ||
+		prior.PrimaryImageState != next.PrimaryImageState ||
+		prior.Status != next.Status
 }
 
 func (q *memoryPublishApplyQueries) nextListingVersion(listingID string) int64 {

@@ -6,7 +6,6 @@ sql:
       - internal/db/queries/v2_026_auth_step_up.sql
       - internal/db/queries/v2_050_api_versioning.sql
       - internal/db/queries/v2_032_source_truth_guardrails.sql
-      - internal/db/queries/v2_024_catalog.sql
       - internal/db/queries/v2_033_import_parser.sql
     schema: migrations
     gen:

@@ -428,8 +428,9 @@ type catalogListingDetailOutput struct {
 }
 
 type catalogPublishApplyInput struct {
-	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this approved catalog publish apply request."`
-	Body           CatalogPublishApplyRequest
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this approved catalog publish apply request."`
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal catalog-publish contract version."`
+	Body               CatalogPublishApplyRequest
 }
 
 type catalogSnapshotInput struct {
@@ -2027,6 +2028,7 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2024CatalogPublishEnumModes(doc)
 	applyV2029UploadEnumModes(doc)
 	applyV2033ImportParserEnumModes(doc)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/publish", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-image", "get", "header", apiversioning.InternalAPIVersionHeader)

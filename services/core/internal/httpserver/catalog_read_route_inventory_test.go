@@ -52,6 +52,20 @@ func TestCatalogPublishRouteIsInternalOnly(t *testing.T) {
 	}
 }
 
+func TestCatalogPublishProductionRouteRequiresInternalAPIVersionBeforeApply(t *testing.T) {
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentProduction,
+		Listener:    api.ListenerInternal,
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/internal/catalog/publish", nil)
+	request.RemoteAddr = "10.0.0.10:12345"
+	response := httptest.NewRecorder()
+
+	handler.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusUpgradeRequired, "api.internal_version_unsupported")
+}
+
 func TestCatalogSnapshotRouteIsInternalOnly(t *testing.T) {
 	records := apiRouteRecordMapForTest(t)
 	record, ok := records[routeKey(http.MethodPost, "/v1/internal/catalog/listings/{listing_id}/snapshot")]

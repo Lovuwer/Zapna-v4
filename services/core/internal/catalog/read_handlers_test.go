@@ -348,6 +348,83 @@ func TestCatalogReadListingsPreserveDatabaseKeysetOrderForCursor(t *testing.T) {
 	}
 }
 
+func TestCatalogReadSparsePaginationAdvancesCursorPastRejectedCandidates(t *testing.T) {
+	first := publishedListing("11111111-bbbb-4bbb-8bbb-111111111111", "First", 10)
+	second := publishedListing("22222222-bbbb-4bbb-8bbb-222222222222", "Second", 20)
+	third := publishedListing("33333333-bbbb-4bbb-8bbb-333333333333", "Third", 30)
+	first.ImageUploadID = sql.NullString{String: first.ListingID, Valid: true}
+	second.ImageUploadID = sql.NullString{String: second.ListingID, Valid: true}
+	third.ImageUploadID = sql.NullString{String: third.ListingID, Valid: true}
+	store := &sparsePublishedReadStore{
+		fakePublishedReadStore: fakePublishedReadStore{
+			listings: []coredb.PublishedCatalogListing{first, second, third},
+		},
+		readiness: map[string]ImageReadiness{
+			first.ImageUploadID.String:  {Reason: ImageReadinessQuarantined},
+			second.ImageUploadID.String: {Reason: ImageReadinessVariantMissing},
+			third.ImageUploadID.String:  {Ready: true, Reason: ImageReadinessReady},
+		},
+	}
+	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
+		DataSource:             store,
+		GuardSnapshot:          enabledPublishedReadGuards(),
+		ScopeResolver:          fixedReadScope(validReadScope()),
+		Now:                    readTestNow,
+		PaginationCursorSecret: []byte("catalog-read-test-secret"),
+		ListingScanBudget:      2,
+	})
+
+	response := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings?limit=1")
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("sparse listing status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	var envelope CatalogListingListEnvelope
+	decodeCatalogJSON(t, response, &envelope)
+	if len(envelope.Data.Listings) != 0 {
+		t.Fatalf("sparse rejected listings escaped = %#v", envelope.Data.Listings)
+	}
+	if !envelope.Data.Page.HasMore || envelope.Data.Page.NextCursor == "" {
+		t.Fatalf("sparse page metadata = %#v, want actual sentinel and rejected-row cursor", envelope.Data.Page)
+	}
+	if len(store.listParamsHistory) != 2 ||
+		store.listParamsHistory[0].LimitCount != 2 ||
+		store.listParamsHistory[1].LimitCount != 2 {
+		t.Fatalf("sparse DB limits = %#v, want actual batch limit+1 on both scans", store.listParamsHistory)
+	}
+	if len(store.readinessCalls) != 2 {
+		t.Fatalf("readiness batches = %#v, want one bounded same-transaction batch per scan", store.readinessCalls)
+	}
+
+	secondPage := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings?limit=1&cursor="+envelope.Data.Page.NextCursor)
+	if secondPage.Code != http.StatusOK {
+		t.Fatalf("sparse second page status = %d, want 200: %s", secondPage.Code, secondPage.Body.String())
+	}
+	if got := store.listParamsHistory[2]; got.AfterListingID != second.ListingID {
+		t.Fatalf("sparse cursor after listing = %q, want last scanned rejected %q", got.AfterListingID, second.ListingID)
+	}
+}
+
+func TestCatalogReadDetailReadinessDenialReturnsUniformNotFound(t *testing.T) {
+	detail := publishedListing("11111111-bbbb-4bbb-8bbb-111111111111", "Basmati Rice", 10)
+	store := &sparsePublishedReadStore{
+		fakePublishedReadStore: fakePublishedReadStore{detail: detail},
+		readiness: map[string]ImageReadiness{
+			detail.ImageUploadID.String: {Reason: ImageReadinessCrossScope},
+		},
+	}
+	handler := NewPublishedReadHTTPHandler(PublishedReadHTTPConfig{
+		DataSource:    store,
+		GuardSnapshot: enabledPublishedReadGuards(),
+		ScopeResolver: fixedReadScope(validReadScope()),
+		Now:           readTestNow,
+	})
+
+	response := serveCatalogRead(handler, http.MethodGet, "/v1/catalog/listings/"+detail.ListingID)
+
+	assertCatalogProblem(t, response, http.StatusNotFound, string(ProblemListingNotFound))
+}
+
 func TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -357,7 +434,7 @@ func TestCatalogReadListingDetailClassifiesMissesAndReturnsSafeSourceRefs(t *tes
 	}{
 		{name: "not found", reason: ListingReadMissNotFound, wantCode: string(ProblemListingNotFound), wantStatus: http.StatusNotFound},
 		{name: "not published", reason: ListingReadMissNotPublished, wantCode: string(ProblemListingNotPublished), wantStatus: http.StatusNotFound},
-		{name: "wrong outlet", reason: ListingReadMissWrongStoreOrOutlet, wantCode: string(ProblemWrongStoreOrOutlet), wantStatus: http.StatusNotFound},
+		{name: "wrong outlet", reason: ListingReadMissWrongStoreOrOutlet, wantCode: string(ProblemListingNotFound), wantStatus: http.StatusNotFound},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := &fakePublishedReadStore{detailErr: pgx.ErrNoRows, missReason: test.reason}
@@ -468,6 +545,28 @@ func (f *fakePublishedReadStore) ClassifyListingReadMiss(_ context.Context, arg 
 	return f.missReason, nil
 }
 
+func (f *fakePublishedReadStore) ResolveProductImageReadinessBatch(
+	_ context.Context,
+	_ CatalogScope,
+	uploadIDs []string,
+	_ ImageReadinessPurpose,
+) (map[string]ImageReadiness, error) {
+	result := make(map[string]ImageReadiness, len(uploadIDs))
+	for _, uploadID := range uploadIDs {
+		result[uploadID] = ImageReadiness{Ready: true, Reason: ImageReadinessReady}
+	}
+	return result, nil
+}
+
+func (f *fakePublishedReadStore) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	_ string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	return ImageReadiness{Ready: true, Reason: ImageReadinessReady}, nil
+}
+
 func publishedListing(listingID string, name string, categorySort int32) coredb.PublishedCatalogListing {
 	return coredb.PublishedCatalogListing{
 		TenantID:                 readTestTenantID,
@@ -483,17 +582,84 @@ func publishedListing(listingID string, name string, categorySort int32) coredb.
 		CategoryID:               "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 		CategoryDisplayName:      "Staples",
 		CategorySortOrder:        categorySort,
+		MRPpaise:                 sql.NullInt32{Int32: 12000, Valid: true},
+		SellingPricePaise:        sql.NullInt32{Int32: 9900, Valid: true},
 		IsOrderable:              true,
 		ListingStatus:            "published",
 		ListingVersion:           3,
 		ListingSourceImportRunID: "77777777-7777-4777-8777-777777777777",
 		StockSourceImportRunID:   sql.NullString{String: "88888888-8888-4888-8888-888888888888", Valid: true},
 		ImageUploadID:            sql.NullString{String: "99999999-9999-4999-8999-999999999999", Valid: true},
+		CatalogKind:              string(CatalogKindPackaged),
+		PrimaryImageState:        string(PrimaryImageStateReady),
 		QuantityAvailable:        sql.NullString{String: "2.000", Valid: true},
 		StockState:               sql.NullString{String: "in_stock", Valid: true},
 		StockVersion:             sql.NullInt64{Int64: 1, Valid: true},
 		FreshnessAt:              sql.NullTime{Time: readTestNow(), Valid: true},
 	}
+}
+
+type sparsePublishedReadStore struct {
+	fakePublishedReadStore
+	readiness         map[string]ImageReadiness
+	readinessCalls    [][]string
+	listParamsHistory []coredb.ListPublishedListingsParams
+}
+
+func (s *sparsePublishedReadStore) WithTenant(
+	ctx context.Context,
+	tenant coredb.TenantContext,
+	fn func(context.Context, PublishedReadQueries) error,
+) error {
+	s.withTenantCalls++
+	s.tenantContext = tenant
+	return fn(ctx, s)
+}
+
+func (s *sparsePublishedReadStore) ListPublishedListings(
+	_ context.Context,
+	arg coredb.ListPublishedListingsParams,
+) ([]coredb.PublishedCatalogListing, error) {
+	s.listingCalls++
+	s.listParams = arg
+	s.listParamsHistory = append(s.listParamsHistory, arg)
+	start := 0
+	if arg.AfterListingID != "" {
+		for index, listing := range s.listings {
+			if listing.ListingID == arg.AfterListingID {
+				start = index + 1
+				break
+			}
+		}
+	}
+	end := start + int(arg.LimitCount)
+	if end > len(s.listings) {
+		end = len(s.listings)
+	}
+	return append([]coredb.PublishedCatalogListing(nil), s.listings[start:end]...), nil
+}
+
+func (s *sparsePublishedReadStore) ResolveProductImageReadinessBatch(
+	_ context.Context,
+	_ CatalogScope,
+	uploadIDs []string,
+	_ ImageReadinessPurpose,
+) (map[string]ImageReadiness, error) {
+	s.readinessCalls = append(s.readinessCalls, append([]string(nil), uploadIDs...))
+	result := make(map[string]ImageReadiness, len(uploadIDs))
+	for _, uploadID := range uploadIDs {
+		result[uploadID] = s.readiness[uploadID]
+	}
+	return result, nil
+}
+
+func (s *sparsePublishedReadStore) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	uploadID string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	return s.readiness[uploadID], nil
 }
 
 func serveCatalogRead(handler http.Handler, method string, target string) *httptest.ResponseRecorder {

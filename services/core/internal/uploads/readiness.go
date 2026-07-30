@@ -17,12 +17,17 @@ type UploadReadinessStore interface {
 }
 
 type uploadReadinessTransaction interface {
-	GetSafeMetadata(context.Context, Scope, string) (uploadRecord, error)
+	UploadMaintenanceGate
+	readinessMissTransaction
 	GetStockSheetReadiness(context.Context, Scope, string) (uploadRecord, error)
 	GetProductImageReadiness(context.Context, Scope, string) (uploadRecord, error)
 	ListProductImageVariants(context.Context, Scope, string) ([]ImageReadinessVariant, error)
 	GuardSnapshot(context.Context, Scope) GuardSnapshot
 	WriteAudit(context.Context, audit.Entry) error
+}
+
+type readinessMissTransaction interface {
+	GetSafeMetadata(context.Context, Scope, string) (uploadRecord, error)
 }
 
 type UploadReadinessService struct {
@@ -137,37 +142,19 @@ func (service *UploadReadinessService) ReadyImage(ctx context.Context, request U
 	}
 	var result ProductImageReadiness
 	err := service.store.WithReadinessTenant(ctx, request, func(ctx context.Context, tx uploadReadinessTransaction) error {
-		record, err := tx.GetProductImageReadiness(ctx, request.Scope, uploadID)
-		if err != nil {
-			return classifyReadinessMiss(ctx, tx, request.Scope, uploadID, KindProductImage, err)
-		}
-		readiness, err := safeReadinessFromRecord(record, KindProductImage)
-		if err != nil {
-			return err
-		}
-		guard := tx.GuardSnapshot(ctx, request.Scope)
+		resolver := ProductImageReadinessResolver{source: tx}
 		if service.guardTelemetry != nil {
-			service.guardTelemetry.RecordUploadGuardSnapshot(guard)
+			resolver.observeGuard = service.guardTelemetry.RecordUploadGuardSnapshot
 		}
-		if !guard.Healthy() {
-			return ErrUploadDependency
-		}
-		if !guard.PublicVariantsEnabled() {
-			return ProblemFeatureDisabled
-		}
-		variants, err := tx.ListProductImageVariants(ctx, request.Scope, uploadID)
+		readiness, err := resolver.Resolve(ctx, request.Scope, uploadID, ProductImageReadinessPurposeInternalRead)
 		if err != nil {
 			return err
 		}
-		variants, err = canonicalImageReadinessVariants(variants)
-		if err != nil {
-			return err
+		result = readiness
+		subject := readinessAuditSubject{
+			Scope: readiness.Scope, UploadID: readiness.UploadID, Kind: KindProductImage, State: StateReady,
 		}
-		result = ProductImageReadiness{
-			Scope: readiness.Scope, UploadID: readiness.UploadID, ContentSHA256: readiness.ContentSHA256,
-			ReadyAt: readiness.ReadyAt, Variants: variants,
-		}
-		return tx.WriteAudit(ctx, readinessAudit(request, readinessSubjectFromRecord(record), "upload.ready_image.read", "getUploadReadyImage", service.now().UTC(), map[string]any{"variant_count": len(variants)}))
+		return tx.WriteAudit(ctx, readinessAudit(request, subject, "upload.ready_image.read", "getUploadReadyImage", service.now().UTC(), map[string]any{"variant_count": len(readiness.Variants)}))
 	})
 	if err != nil {
 		return ProductImageReadiness{}, mapReadinessError(err)
@@ -201,7 +188,7 @@ func safeReadinessFromRecord(record uploadRecord, expectedKind UploadKind) (Safe
 	return readiness, nil
 }
 
-func classifyReadinessMiss(ctx context.Context, tx uploadReadinessTransaction, scope Scope, uploadID string, expectedKind UploadKind, queryErr error) error {
+func classifyReadinessMiss(ctx context.Context, tx readinessMissTransaction, scope Scope, uploadID string, expectedKind UploadKind, queryErr error) error {
 	if !errors.Is(queryErr, pgx.ErrNoRows) && !errors.Is(queryErr, ErrUploadNotFound) {
 		return queryErr
 	}

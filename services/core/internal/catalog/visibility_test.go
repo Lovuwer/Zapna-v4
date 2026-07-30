@@ -89,6 +89,13 @@ func TestVisibilityHTTPHandlerAppliesNarrowOverlaysAndWritesSafeAudit(t *testing
 			if len(writer.Entries) != 1 {
 				t.Fatalf("audit entries = %#v, want one", writer.Entries)
 			}
+			wantReadinessCalls := 0
+			if tt.action == VisibilityActionUnhide {
+				wantReadinessCalls = 1
+			}
+			if store.ReadinessCount() != wantReadinessCalls {
+				t.Fatalf("readiness calls = %d, want %d for %s", store.ReadinessCount(), wantReadinessCalls, tt.action)
+			}
 			entry := writer.Entries[0]
 			if entry.Action != "catalog.visibility.updated" || entry.Decision != "allow" ||
 				entry.Capability != visibilityRouteCapability || entry.SafeOld["status"] != string(tt.startStatus) ||
@@ -268,6 +275,45 @@ func TestVisibilityHTTPHandlerRollsBackMutationWhenAuditUnavailable(t *testing.T
 	}
 }
 
+func TestVisibilityUnhideReadinessDenialReturnsUniformNotFound(t *testing.T) {
+	state := visibilityStateFixture()
+	state.Listing.Status = string(ListingStatusHidden)
+	state.Listing.IsOrderable = false
+	tests := []struct {
+		name      string
+		readiness ImageReadiness
+		err       error
+	}{
+		{name: "denied", readiness: ImageReadiness{Reason: ImageReadinessNotFound}},
+		{name: "malformed", readiness: ImageReadiness{Ready: true, Reason: ImageReadinessNotFound}},
+		{name: "unavailable", err: ErrImageReadinessUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := NewMemoryVisibilityDataSource()
+			store.SetListing(state)
+			store.SetImageReadiness(tt.readiness, tt.err)
+			handler := NewVisibilityHTTPHandler(VisibilityHTTPConfig{
+				DataSource:    store,
+				GuardSnapshot: visibilityGuardForTest(),
+				ScopeResolver: visibilityScopeResolverForTest(visibilityActionCapabilities()...),
+				AuditWriter:   &audit.MemoryWriter{},
+				Now:           fixedVisibilityNow,
+			})
+
+			response := serveVisibility(t, handler, visibilityRequestFixture(state, VisibilityActionUnhide))
+
+			assertVisibilityProblem(t, response, http.StatusNotFound, string(ProblemListingNotFound))
+			if store.ReadinessCount() != 1 {
+				t.Fatalf("visibility readiness calls = %d, want one inside the tenant transaction", store.ReadinessCount())
+			}
+			if store.UpdateCount() != 0 {
+				t.Fatalf("readiness denial performed %d visibility updates", store.UpdateCount())
+			}
+		})
+	}
+}
+
 func visibilityStateFixture() VisibilityListingState {
 	return VisibilityListingState{
 		Listing: coredb.CatalogListing{
@@ -280,6 +326,7 @@ func visibilityStateFixture() VisibilityListingState {
 			MRPpaise:          sql.NullInt32{Int32: 12000, Valid: true},
 			SellingPricePaise: sql.NullInt32{Int32: 9900, Valid: true},
 			IsOrderable:       true,
+			PrimaryImageState: string(PrimaryImageStateReady),
 			Status:            string(ListingStatusPublished),
 			SourceImportRunID: "77777777-7777-4777-8777-777777777777",
 			Version:           42,
@@ -288,6 +335,7 @@ func visibilityStateFixture() VisibilityListingState {
 		},
 		ProductStatus:          ProductStatusPublished,
 		CategoryStatus:         CategoryStatusActive,
+		ProductCatalogKind:     CatalogKindPackaged,
 		ProductImageUploadID:   "88888888-8888-4888-8888-888888888888",
 		StockQuantity:          "4.000",
 		StockSourceImportRunID: "99999999-9999-4999-8999-999999999999",

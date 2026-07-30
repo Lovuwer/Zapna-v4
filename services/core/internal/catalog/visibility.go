@@ -41,8 +41,12 @@ type VisibilityDataSource interface {
 }
 
 type VisibilityQueries interface {
+	LockVisibilityScope(context.Context, CatalogScope) error
+	LockVisibilityProduct(context.Context, CatalogScope, string) (coredb.CatalogProduct, error)
+	LockVisibilityListing(context.Context, CatalogScope, string) error
 	ReadListingVisibility(context.Context, VisibilityLookupParams) (VisibilityListingState, error)
 	ClassifyVisibilityMiss(context.Context, VisibilityMissInput) (VisibilityMissReason, error)
+	ResolveProductImageReadiness(context.Context, CatalogScope, string, ImageReadinessPurpose) (ImageReadiness, error)
 	UpdateListingVisibility(context.Context, coredb.UpdateListingVisibilityParams) (coredb.CatalogListing, error)
 }
 
@@ -66,8 +70,16 @@ func NewVisibilityHTTPHandler(config VisibilityHTTPConfig) http.Handler {
 	return visibilityHTTPHandler{config: config}
 }
 
-func NewVisibilityPostgresDataSource(beginner any) VisibilityDataSource {
-	return visibilityPostgresDataSource{beginner: beginner}
+type VisibilityPostgresRuntime struct {
+	ImageReadinessResolver TransactionalImageReadinessResolver
+}
+
+func NewVisibilityPostgresDataSource(beginner any, runtime ...VisibilityPostgresRuntime) VisibilityDataSource {
+	var resolved VisibilityPostgresRuntime
+	if len(runtime) > 0 {
+		resolved = runtime[0]
+	}
+	return visibilityPostgresDataSource{beginner: beginner, runtime: resolved}
 }
 
 type visibilityHTTPHandler struct {
@@ -149,6 +161,10 @@ func (h visibilityHTTPHandler) serveVisibility(w http.ResponseWriter, r *http.Re
 	var updated coredb.CatalogListing
 	var failure visibilityFailure
 	err = h.config.DataSource.WithTenant(r.Context(), visibilityTenantContext(scope), func(ctx context.Context, queries VisibilityQueries) error {
+		catalogScope := CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}
+		if err := queries.LockVisibilityScope(ctx, catalogScope); err != nil {
+			return err
+		}
 		var err error
 		before, err = queries.ReadListingVisibility(ctx, lookup)
 		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
@@ -157,6 +173,39 @@ func (h visibilityHTTPHandler) serveVisibility(w http.ResponseWriter, r *http.Re
 		}
 		if err != nil {
 			return err
+		}
+		product, err := queries.LockVisibilityProduct(ctx, catalogScope, before.Listing.ProductID)
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			failure = visibilityFailure{code: string(ProblemListingNotFound), reason: "not_found", action: action}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := queries.LockVisibilityListing(ctx, catalogScope, listingID); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+				failure = visibilityFailure{code: string(ProblemListingNotFound), reason: "not_found", action: action}
+				return nil
+			}
+			return err
+		}
+		before, err = queries.ReadListingVisibility(ctx, lookup)
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			failure, err = classifyVisibilityFailure(ctx, queries, VisibilityMissInput{Lookup: lookup, ExpectedListingVersion: request.ExpectedListingVersion, Action: action})
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if product.ProductID != before.Listing.ProductID {
+			failure = visibilityFailure{code: string(ProblemListingNotFound), reason: "not_found", action: action}
+			return nil
+		}
+		before.ProductStatus = ProductStatus(product.Status)
+		before.ProductCatalogKind = CatalogKind(product.CatalogKind)
+		before.ProductImageUploadID = ""
+		if product.ImageUploadID.Valid {
+			before.ProductImageUploadID = strings.TrimSpace(product.ImageUploadID.String)
 		}
 		if before.Listing.Version != request.ExpectedListingVersion {
 			failure = visibilityFailure{code: string(ProblemStaleVersion), reason: "stale_version", state: &before, action: action}
@@ -174,6 +223,19 @@ func (h visibilityHTTPHandler) serveVisibility(w http.ResponseWriter, r *http.Re
 		if action == VisibilityActionUnhide {
 			if result := validateVisibilityUnhide(before); !result.OK() {
 				failure = visibilityFailureFromValidation(result, &before, action)
+				return nil
+			}
+			readiness, resolveErr := queries.ResolveProductImageReadiness(
+				ctx,
+				catalogScope,
+				before.ProductImageUploadID,
+				ImageReadinessPurposeVisibility,
+			)
+			if resolveErr != nil || !ValidatePublishCompatibility(CatalogPublicationEligibilityInput{
+				Fixture:        catalogFixtureFromVisibilityState(before),
+				ImageReadiness: readiness,
+			}).OK() {
+				failure = visibilityFailure{code: string(ProblemListingNotFound), reason: "not_found", state: &before, action: action}
 				return nil
 			}
 		}
@@ -379,7 +441,28 @@ func catalogListingFromVisibilityState(state VisibilityListingState) CatalogList
 		Scope:     CatalogScope{TenantID: state.Listing.TenantID, StoreID: state.Listing.StoreID, OutletID: state.Listing.OutletID},
 		ListingID: state.Listing.ListingID, ProductID: state.Listing.ProductID, CategoryID: state.Listing.CategoryID,
 		MRPpaise: paiseFromNullInt32(state.Listing.MRPpaise), SellingPricePaise: paiseFromNullInt32(state.Listing.SellingPricePaise),
-		IsOrderable: state.Listing.IsOrderable, Status: ListingStatus(state.Listing.Status), SourceImportRunID: state.Listing.SourceImportRunID, Version: state.Listing.Version,
+		IsOrderable: state.Listing.IsOrderable, PrimaryImageState: PrimaryImageState(state.Listing.PrimaryImageState),
+		Status: ListingStatus(state.Listing.Status), SourceImportRunID: state.Listing.SourceImportRunID, Version: state.Listing.Version,
+	}
+}
+
+func catalogFixtureFromVisibilityState(state VisibilityListingState) CatalogFixture {
+	scope := CatalogScope{
+		TenantID: state.Listing.TenantID,
+		StoreID:  state.Listing.StoreID,
+		OutletID: state.Listing.OutletID,
+	}
+	return CatalogFixture{
+		Category: CatalogCategory{Scope: scope, CategoryID: state.Listing.CategoryID, Status: state.CategoryStatus},
+		Product: CatalogProduct{
+			Scope:         scope,
+			ProductID:     state.Listing.ProductID,
+			CatalogKind:   state.ProductCatalogKind,
+			ImageUploadID: state.ProductImageUploadID,
+			Status:        state.ProductStatus,
+		},
+		Listing: catalogListingFromVisibilityState(state),
+		Stock:   CatalogStockSnapshot{Scope: scope, ListingID: state.Listing.ListingID},
 	}
 }
 
@@ -539,17 +622,64 @@ func visibilityMetricReason(value string) string {
 	}
 }
 
-type visibilityPostgresDataSource struct{ beginner any }
+type visibilityPostgresDataSource struct {
+	beginner any
+	runtime  VisibilityPostgresRuntime
+}
 
 func (s visibilityPostgresDataSource) WithTenant(ctx context.Context, tenant coredb.TenantContext, fn func(context.Context, VisibilityQueries) error) error {
 	return coredb.WithTenant(ctx, s.beginner, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		return fn(ctx, postgresVisibilityQueries{Queries: coredb.New(tx), tx: tx})
+		return fn(ctx, postgresVisibilityQueries{V2024Queries: coredb.NewV2024Queries(tx), tx: tx, runtime: s.runtime})
 	})
 }
 
 type postgresVisibilityQueries struct {
-	*coredb.Queries
-	tx coredb.Tx
+	*coredb.V2024Queries
+	tx      coredb.Tx
+	runtime VisibilityPostgresRuntime
+}
+
+func (q postgresVisibilityQueries) LockVisibilityScope(ctx context.Context, scope CatalogScope) error {
+	_, err := q.LockCatalogPublishScope(ctx, coredb.LockCatalogPublishScopeParams(scope))
+	return err
+}
+
+func (q postgresVisibilityQueries) LockVisibilityProduct(ctx context.Context, scope CatalogScope, productID string) (coredb.CatalogProduct, error) {
+	rows, err := q.LockCatalogProducts(ctx, coredb.LockCatalogProductsParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, ProductIDs: []string{productID},
+	})
+	if err != nil {
+		return coredb.CatalogProduct{}, err
+	}
+	if len(rows) != 1 || rows[0].ProductID != productID {
+		return coredb.CatalogProduct{}, pgx.ErrNoRows
+	}
+	return rows[0], nil
+}
+
+func (q postgresVisibilityQueries) LockVisibilityListing(ctx context.Context, scope CatalogScope, listingID string) error {
+	rows, err := q.LockCatalogListings(ctx, coredb.LockCatalogListingsParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, ListingIDs: []string{listingID},
+	})
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 || rows[0].ListingID != listingID {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (q postgresVisibilityQueries) ResolveProductImageReadiness(
+	ctx context.Context,
+	scope CatalogScope,
+	uploadID string,
+	purpose ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	if q.runtime.ImageReadinessResolver == nil {
+		return ImageReadiness{}, ErrImageReadinessUnavailable
+	}
+	return q.runtime.ImageReadinessResolver.Resolve(ctx, q.tx, scope, uploadID, purpose)
 }
 
 type visibilityTransactionQueries interface {
@@ -572,32 +702,16 @@ func writeVisibilityAudit(ctx context.Context, queries VisibilityQueries, writer
 }
 
 func (q postgresVisibilityQueries) ReadListingVisibility(ctx context.Context, arg VisibilityLookupParams) (VisibilityListingState, error) {
-	var state VisibilityListingState
-	var productStatus sql.NullString
-	var categoryStatus sql.NullString
-	err := q.tx.QueryRow(ctx, `
-		SELECT l.tenant_id::text, l.store_id::text, l.outlet_id::text, l.listing_id::text,
-		       l.product_id::text, l.category_id::text, l.mrp_paise, l.selling_price_paise,
-		       l.is_orderable, l.status, l.source_import_run_id::text, l.version, l.created_at, l.updated_at,
-		       p.status, c.status
-		FROM listing l
-		LEFT JOIN product p ON p.tenant_id = l.tenant_id AND p.store_id = l.store_id AND p.outlet_id = l.outlet_id AND p.product_id = l.product_id
-		LEFT JOIN category c ON c.tenant_id = l.tenant_id AND c.store_id = l.store_id AND c.outlet_id = l.outlet_id AND c.category_id = l.category_id
-		WHERE l.tenant_id = $1::uuid AND l.store_id = $2::uuid AND l.outlet_id = $3::uuid AND l.listing_id = $4::uuid
-	`, arg.TenantID, arg.StoreID, arg.OutletID, arg.ListingID).Scan(
-		&state.Listing.TenantID, &state.Listing.StoreID, &state.Listing.OutletID, &state.Listing.ListingID,
-		&state.Listing.ProductID, &state.Listing.CategoryID, &state.Listing.MRPpaise, &state.Listing.SellingPricePaise,
-		&state.Listing.IsOrderable, &state.Listing.Status, &state.Listing.SourceImportRunID, &state.Listing.Version, &state.Listing.CreatedAt, &state.Listing.UpdatedAt,
-		&productStatus, &categoryStatus,
-	)
+	row, err := q.V2024Queries.ReadCatalogListingVisibilityState(ctx, coredb.CatalogListingLookupParams(arg))
 	if err != nil {
 		return VisibilityListingState{}, err
 	}
-	if productStatus.Valid {
-		state.ProductStatus = ProductStatus(strings.TrimSpace(productStatus.String))
+	state := VisibilityListingState{Listing: row.Listing}
+	if row.ProductStatus.Valid {
+		state.ProductStatus = ProductStatus(strings.TrimSpace(row.ProductStatus.String))
 	}
-	if categoryStatus.Valid {
-		state.CategoryStatus = CategoryStatus(strings.TrimSpace(categoryStatus.String))
+	if row.CategoryStatus.Valid {
+		state.CategoryStatus = CategoryStatus(strings.TrimSpace(row.CategoryStatus.String))
 	}
 	return state, nil
 }
@@ -610,8 +724,9 @@ func (q postgresVisibilityQueries) ClassifyVisibilityMiss(ctx context.Context, i
 	if !errors.Is(err, pgx.ErrNoRows) && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	var count int
-	err = q.tx.QueryRow(ctx, `SELECT count(*) FROM listing WHERE tenant_id = $1::uuid AND listing_id = $2::uuid`, input.Lookup.TenantID, input.Lookup.ListingID).Scan(&count)
+	count, err := q.CountTenantCatalogListingByID(ctx, coredb.CountTenantCatalogListingByIDParams{
+		TenantID: input.Lookup.TenantID, ListingID: input.Lookup.ListingID,
+	})
 	if err != nil {
 		return "", err
 	}
@@ -641,14 +756,20 @@ func visibilityMissForState(state VisibilityListingState, input VisibilityMissIn
 }
 
 type MemoryVisibilityDataSource struct {
-	mu          sync.Mutex
-	rows        map[string]VisibilityListingState
-	err         error
-	updateCount int
+	mu             sync.Mutex
+	rows           map[string]VisibilityListingState
+	err            error
+	readiness      ImageReadiness
+	readinessErr   error
+	updateCount    int
+	readinessCount int
 }
 
 func NewMemoryVisibilityDataSource() *MemoryVisibilityDataSource {
-	return &MemoryVisibilityDataSource{rows: map[string]VisibilityListingState{}}
+	return &MemoryVisibilityDataSource{
+		rows:      map[string]VisibilityListingState{},
+		readiness: ImageReadiness{Ready: true, Reason: ImageReadinessReady},
+	}
 }
 
 func (s *MemoryVisibilityDataSource) WithTenant(ctx context.Context, _ coredb.TenantContext, fn func(context.Context, VisibilityQueries) error) error {
@@ -661,12 +782,13 @@ func (s *MemoryVisibilityDataSource) WithTenant(ctx context.Context, _ coredb.Te
 		return s.err
 	}
 	staged := cloneVisibilityRows(s.rows)
-	queries := &memoryVisibilityQueries{rows: staged}
+	queries := &memoryVisibilityQueries{rows: staged, readiness: s.readiness, readinessErr: s.readinessErr}
 	if err := fn(ctx, queries); err != nil {
 		return err
 	}
 	s.rows = staged
 	s.updateCount += queries.updateCount
+	s.readinessCount += queries.readinessCount
 	return nil
 }
 
@@ -698,9 +820,55 @@ func (s *MemoryVisibilityDataSource) UpdateCount() int {
 	return s.updateCount
 }
 
+func (s *MemoryVisibilityDataSource) SetImageReadiness(readiness ImageReadiness, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readiness = readiness
+	s.readinessErr = err
+}
+
+func (s *MemoryVisibilityDataSource) ReadinessCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readinessCount
+}
+
 type memoryVisibilityQueries struct {
-	rows        map[string]VisibilityListingState
-	updateCount int
+	rows           map[string]VisibilityListingState
+	readiness      ImageReadiness
+	readinessErr   error
+	updateCount    int
+	readinessCount int
+}
+
+func (*memoryVisibilityQueries) LockVisibilityScope(context.Context, CatalogScope) error {
+	return nil
+}
+
+func (q *memoryVisibilityQueries) LockVisibilityProduct(_ context.Context, scope CatalogScope, productID string) (coredb.CatalogProduct, error) {
+	for _, state := range q.rows {
+		if state.Listing.TenantID == scope.TenantID && state.Listing.StoreID == scope.StoreID &&
+			state.Listing.OutletID == scope.OutletID && state.Listing.ProductID == productID {
+			return coredb.CatalogProduct{
+				TenantID:      scope.TenantID,
+				StoreID:       scope.StoreID,
+				OutletID:      scope.OutletID,
+				ProductID:     productID,
+				ImageUploadID: sql.NullString{String: state.ProductImageUploadID, Valid: strings.TrimSpace(state.ProductImageUploadID) != ""},
+				CatalogKind:   string(state.ProductCatalogKind),
+				Status:        string(state.ProductStatus),
+			}, nil
+		}
+	}
+	return coredb.CatalogProduct{}, pgx.ErrNoRows
+}
+
+func (q *memoryVisibilityQueries) LockVisibilityListing(_ context.Context, scope CatalogScope, listingID string) error {
+	state, ok := q.rows[listingID]
+	if !ok || state.Listing.TenantID != scope.TenantID || state.Listing.StoreID != scope.StoreID || state.Listing.OutletID != scope.OutletID {
+		return pgx.ErrNoRows
+	}
+	return nil
 }
 
 func (q *memoryVisibilityQueries) ReadListingVisibility(_ context.Context, arg VisibilityLookupParams) (VisibilityListingState, error) {
@@ -719,6 +887,16 @@ func (q *memoryVisibilityQueries) ClassifyVisibilityMiss(_ context.Context, inpu
 		return visibilityMissForState(state, input), nil
 	}
 	return VisibilityMissNotFound, nil
+}
+
+func (q *memoryVisibilityQueries) ResolveProductImageReadiness(
+	_ context.Context,
+	_ CatalogScope,
+	_ string,
+	_ ImageReadinessPurpose,
+) (ImageReadiness, error) {
+	q.readinessCount++
+	return q.readiness, q.readinessErr
 }
 
 func (q *memoryVisibilityQueries) UpdateListingVisibility(_ context.Context, arg coredb.UpdateListingVisibilityParams) (coredb.CatalogListing, error) {
