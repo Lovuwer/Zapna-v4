@@ -63,7 +63,7 @@ model, or browser-local authorization decision.
 - Modify the established V2-026 provisioning/role fixture only if that
   vocabulary is held elsewhere.
 - Modify the established protected-action registry source and generated
-  metadata required for the four protected actions.
+  metadata required for all six protected actions listed below.
 - Modify V2-026-focused tests and fixtures directly required by those changes.
 
 Shared HTTP routes, product handlers, OpenAPI, generated TypeScript clients,
