@@ -114,5 +114,9 @@ method may call `WithTenant` from inside apply.
 This bounded slice may receive `APPROVE_SLICE_SCOPE` only. Full V2-068 remains
 `BLOCK_NOT_PRODUCTION_READY` until cart/quote/admission/commitment producers,
 all dependencies, runtime evidence, and independent full review land. Missing
-migration applied-state evidence or explicit owner acceptance of the current
-all-tenant proposal blocks Plan 02.
+explicit owner acceptance of the current all-tenant proposal blocks Plan 02.
+Missing external applied-state evidence blocks deployment of Plan 02, but does
+not block reviewable source development against disposable databases when Plan
+01 reserves a new forward-only migration that is valid whether the stale
+migration is absent or already applied. That source remains
+`BLOCK_NOT_PRODUCTION_READY` until every deployable environment is reconciled.

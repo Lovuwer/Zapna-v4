@@ -1,0 +1,102 @@
+{
+  "schema_version": "v2-068.migration-authority-audit.v1",
+  "audit_timestamp": "2026-07-30T16:35:00Z",
+  "accepted_main_sha": "fce7475ddae3780138431cf3b5971c0c6e75ea12",
+  "audit_base_sha": "fce7475ddae3780138431cf3b5971c0c6e75ea12",
+  "stale_branch": {
+    "name": "codex/v2-068-integration",
+    "head_sha": "5acb6bd7460441831fc7976d849dd430417d4ae3",
+    "merge_base_sha": "94b2167779dbf63eb20602caab4c892a73d9a47a",
+    "accepted_ancestor": false,
+    "migration_path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+    "migration_sha256": "2a5fde9969a1990cbe12ff34582b33a21358220969b5e70b0423cc036942c233",
+    "decision": "rejected_for_merge_or_copy"
+  },
+  "authority_hashes": {
+    "v2_068_spec_sha256": "2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b",
+    "v2_025_spec_sha256": "1e2280222f8782f181acff857fc52d2a469b3390bca70e28d37fdcf5bef45bdc",
+    "v2_024_spec_sha256": "72cd535925b15c3f00c7bea3fcc5553c3c4feb649cc2f4c9eaccfaa796c77038",
+    "phase1_program_sha256": "daad419e7cd6278b619724d0d4eff1a0070a179857be48a9699552fb59491e4c"
+  },
+  "v2_004_authority": {
+    "plans_08_09_merged": true,
+    "accepted_review_commit": "dc08ad27b8e0082734c80a9a25bf02dd788af540",
+    "current_review_evidence_commit": "5c4076e05c7b47a1509b9376a033a7afbe9cf1a5",
+    "candidate_sha": "0fe399159e1e2683824f894c7d24a6965ec50725",
+    "foundation_result": "passed",
+    "production_readiness": "blocked_on_trusted_staging_and_rollback"
+  },
+  "owner_acceptance": {
+    "decision": "accepted_for_bounded_source_development",
+    "reference": "root coordinator instruction 2026-07-30: implement focused V2-068 stock rebase and commitment preservation after reserving a new forward-only migration",
+    "scope": "current hashed all-tenant conservative bootstrap proposal only"
+  },
+  "environment_categories_checked": [
+    {
+      "category": "accepted_trunk_and_release_candidate_refs",
+      "result": "old migration absent; stale and verification refs only"
+    },
+    {
+      "category": "local_worktrees",
+      "result": "old migration present only in stale V2-068 worktrees; new identifier absent"
+    },
+    {
+      "category": "committed_release_manifests",
+      "result": "no accepted manifest contains either V2-068 migration; recorded staging candidate is gated"
+    },
+    {
+      "category": "committed_v2_004_migration_authority_evidence",
+      "result": "latest accepted disposable authority candidate ends at 202607190050 and excludes V2-068"
+    },
+    {
+      "category": "external_persistent_shared_staging_preview_production_ledgers",
+      "result": "no authoritative ledger endpoint or trusted staging evidence is registered in the repository"
+    }
+  ],
+  "old_migration_state": "unknown",
+  "new_migration": {
+    "path": "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql",
+    "collision_result": "clear_across_refs_and_worktrees",
+    "reservation": "reserved_for_current_bounded_v2_068_slice"
+  },
+  "selected_path": "develop_and_review_only_the_new_forward_migration_on_disposable_databases",
+  "blockers": [
+    {
+      "class": "external_release_evidence",
+      "scope": "persistent/shared/staging/preview/production migration application",
+      "requirement": "query each environment goose ledger and reconcile any applied 202607200068 bytes before deployment"
+    }
+  ],
+  "commands": [
+    {
+      "id": "current_head",
+      "command": "git rev-parse HEAD",
+      "exit_code": 0
+    },
+    {
+      "id": "stale_merge_base_and_diff",
+      "command": "git merge-base main codex/v2-068-integration; git log main..codex/v2-068-integration; git diff main...codex/v2-068-integration",
+      "exit_code": 0
+    },
+    {
+      "id": "all_ref_migration_inventory",
+      "command": "git for-each-ref plus git ls-tree for 202607200068 and 202607300068",
+      "exit_code": 0
+    },
+    {
+      "id": "worktree_inventory",
+      "command": "git worktree list --porcelain plus exact migration filename scan",
+      "exit_code": 0
+    },
+    {
+      "id": "authority_hashes",
+      "command": "SHA-256 of current V2-068, V2-025, V2-024 and Phase 1 authorities",
+      "exit_code": 0
+    },
+    {
+      "id": "release_and_migration_evidence_inventory",
+      "command": "inspect committed release manifests and V2-004 candidate-addressed migration authority evidence",
+      "exit_code": 0
+    }
+  ]
+}

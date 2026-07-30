@@ -49,8 +49,11 @@ state from a disposable test database.
   environment-specific reconciliation/forward-repair plan before deploy.
 - If it is conclusively absent/unapplied, still prefer the new focused forward
   migration on current main; do not resurrect the full stale branch migration.
-- If application state is unknown, stop. Neither `IF NOT EXISTS` nor an
-  editable old migration resolves authority ambiguity.
+- If application state is unknown, block deployment and application to every
+  persistent/shared/deployable database. Source development may continue only
+  with the newly reserved forward-only migration, disposable databases, and
+  an explicit release blocker; neither `IF NOT EXISTS` nor an editable old
+  migration resolves the environment reconciliation requirement.
 - If V2-004 authority or explicit V2-068 owner acceptance is missing, Plan 02
   is blocked.
 
@@ -72,5 +75,8 @@ V2-068 production-readiness evidence convention with:
 - selected path and blocker list;
 - commands, exit codes, and artifact hashes.
 
-`unknown` is always blocking. Review the artifact independently before Plan 02.
-This plan writes no migration or production code.
+`unknown` is always blocking for deployment. It does not block bounded source
+development of the newly reserved forward-only migration when the audit
+records the external release blocker and the migration is valid for both old
+states. Review the artifact independently before Plan 02. This plan writes no
+migration or production code.
