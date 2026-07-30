@@ -7,13 +7,18 @@ authority, preserves append-only commercial facts, and fails atomically.
 
 ## Independent review split
 
-After the V2-039 activation commit and the owning V2-013 adapter checkpoint
-exist, dispatch:
+After the V2-039 activation commit and the accepted V2-013 Plan 01 typed
+port/transport contract exist, dispatch:
 
 - Luna `xhigh`: expected-version concurrency, lock reuse, idempotent replay,
   audit/response failure rollback, RLS, and evidence quality.
 - Terra `xhigh`: V2-013/V2-026/V2-004 source authority, capability ownership,
-  adapter/deep-module boundary, and absence of duplicate persistence.
+  typed-port/deep-module boundary, and absence of duplicate persistence.
+
+The concrete generated-client adapter is intentionally not a prerequisite:
+V2-050 generation occurs later and V2-013 Plan 02 implements that adapter
+afterward. V2-013 Plan 03 independently reviews the concrete adapter against
+this accepted transport contract.
 
 ## Mandatory checks
 
@@ -25,7 +30,9 @@ exist, dispatch:
 - Authorization and canonical-scope validation precede idempotency/database
   access.
 - V2-039 owns the lock, reader, expected-version check, insert, and transaction.
-- The V2-013 adapter is thin and owns no SQL or version allocation.
+- The V2-013 typed port/transport contract is thin and owns no SQL or version
+  allocation; the later concrete generated adapter remains within that
+  contract.
 - First activation, sequential activation, stale claimant, concurrent claimant,
   replay, audit failure, response failure, and cross-tenant cases are covered.
 - The implementation inserts one immediate version and never updates, retries,

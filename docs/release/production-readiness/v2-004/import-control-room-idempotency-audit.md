@@ -34,21 +34,35 @@ They must not use the generic pre-handler middleware claim for the V2-025
 atomic apply transaction, start a second idempotency transaction, create a
 domain-local replay ledger, or infer success after an ambiguous outcome.
 
-## Fresh evidence required for this milestone
+## Fresh consumer evidence
 
-Before V2-039 Plan 09 or V2-025 apply is treated as runnable:
+Candidate: `6eac30ac49ec7c68dea63cb1e5779e6ba51bfa11`.
 
-1. Run focused V2-004 unit and PostgreSQL integration tests through
-   `zapna-cloud-worker`, including retry, restart, fencing, exact replay,
-   rollback, and ambiguous completion.
-2. Independently review the exact merged four-commit chain with
-   `codex-auto-review` at `xhigh` for concurrency/failure/idempotency and Terra
-   at `xhigh` for consumer authority.
-3. Record exact commands, exits, summaries, candidate SHA, findings,
-   resolutions, and verdicts in this artifact.
+The cloud worker ran the focused unit selector for retry, restart, fencing,
+exact replay, rollback, and ambiguous completion. Exit `0`; 19 selected tests
+passed, zero failed, zero skipped; package result
+`ok .../internal/idempotency 0.014s`.
+
+The first PostgreSQL attempt was rejected because the default cluster HBA did
+not provide V2-004's dedicated migration-authority boundary. It was not
+reported as a pass. The task then recreated only a uniquely named,
+task-labeled disposable PostgreSQL container from the repository-pinned
+`postgres:16.8-alpine` digest, using the exact database-name allowlist from
+`scripts/v2-004/migration-authority-integration.mjs`:
+`^zapna_it_[0-9a-f]{32}$` for `zapna_core_migrator`, with all other databases
+rejected.
+
+The focused PostgreSQL selector then exited `0`; the selected integration
+package passed in `36.529s` with zero skips. Exact disposable resource
+`opint-v2004-idempotency-pg-20260730b` was classified by task-only labels and
+removed; cleanup evidence was `V2004_TEST_RESOURCE_CLEANUP=PASS`.
+
+Independent exact-head `codex-auto-review` concurrency/failure/idempotency and
+Terra consumer-authority verdicts remain required before this audit becomes
+accepted. Their findings, repairs, and final verdicts must be appended here.
 
 A missing external V2-004 staging smoke may retain
 `BLOCK_NOT_PRODUCTION_READY`; it does not invalidate a review-clean repository
 consumer contract.
 
-Current audit state: `PENDING_FRESH_CONSUMER_EVIDENCE`.
+Current audit state: `PENDING_INDEPENDENT_REVIEW`.
