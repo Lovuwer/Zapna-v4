@@ -2692,15 +2692,15 @@ test("V2-024 catalog kind primary image request migration rejects every mutation
   }
 });
 
-test("V2-024 catalog kind primary image live exception subsets stay not applicable before wire publication", async () => {
+test("V2-024 catalog publish header migration blocks live publication without external evidence", async () => {
   const checks = await apiGate.checkCompatibility(process.cwd(), "V2-024");
   const compat = checks.find((check) => check.code === "DRIFT-API-COMPAT");
 
-  assert.equal(compat.status, "pass", compat.message);
+  assert.equal(compat.status, "fail", compat.message);
   assert.equal(compat.v2_024_required_response_exception_state, "not_applicable");
   assert.deepEqual(compat.v2_024_required_response_exception_ids, []);
   assert.deepEqual(compat.v2_024_required_response_exception_changes, []);
-  assert.equal(compat.v2_024_publish_header_migration_state, "not_applicable");
+  assert.equal(compat.v2_024_publish_header_migration_state, "blocked");
   assert.deepEqual(compat.v2_024_publish_header_migration_ids, []);
   assert.deepEqual(compat.v2_024_publish_header_migration_changes, []);
   assert.equal(compat.v2_024_publish_request_migration_state, "not_applicable");
