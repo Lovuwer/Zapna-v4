@@ -1,0 +1,117 @@
+{
+  "version": "v1",
+  "cases": [
+    {
+      "name": "source field exact second",
+      "kind": "source_field",
+      "source_reference": "column:stock_observed_at",
+      "original_value": "2026-07-30T09:15:00+05:30",
+      "timezone": "Asia/Kolkata",
+      "precision": "second",
+      "evidence_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_normalized_at": "2026-07-30T03:45:00Z"
+    },
+    {
+      "name": "export metadata date lower bound",
+      "kind": "source_export_metadata",
+      "source_reference": "export:inventory_date",
+      "original_value": "2026-07-29",
+      "timezone": "Asia/Kolkata",
+      "precision": "date",
+      "evidence_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_normalized_at": "2026-07-28T18:30:00Z"
+    },
+    {
+      "name": "operator attested minute lower bound",
+      "kind": "operator_attested",
+      "source_reference": "attestation:inventory-count-20260730",
+      "original_value": "2026-07-30T09:15",
+      "timezone": "Asia/Kolkata",
+      "precision": "minute",
+      "evidence_hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "attested_by_actor_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "expected_normalized_at": "2026-07-30T03:45:00Z"
+    },
+    {
+      "name": "future observation rejected",
+      "kind": "source_field",
+      "source_reference": "column:stock_observed_at",
+      "original_value": "2026-07-30T10:00:01+05:30",
+      "timezone": "Asia/Kolkata",
+      "precision": "second",
+      "evidence_hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_failure_reason": "future_observation"
+    },
+    {
+      "name": "missing timezone rejected",
+      "kind": "source_field",
+      "source_reference": "column:stock_observed_at",
+      "original_value": "2026-07-30T09:15:00",
+      "timezone": "",
+      "precision": "second",
+      "evidence_hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_failure_reason": "timezone_required"
+    },
+    {
+      "name": "mixed timezone rejected",
+      "kind": "source_field",
+      "source_reference": "column:stock_observed_at",
+      "original_value": "2026-07-30T09:15:00Z",
+      "timezone": "Asia/Kolkata",
+      "precision": "second",
+      "evidence_hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "server_received_at": "2026-07-30T10:00:00Z",
+      "expected_failure_reason": "mixed_timezone"
+    },
+    {
+      "name": "ambiguous local time rejected",
+      "kind": "source_export_metadata",
+      "source_reference": "export:inventory_minute",
+      "original_value": "2026-11-01T01:30",
+      "timezone": "America/New_York",
+      "precision": "minute",
+      "evidence_hash": "sha256:abababababababababababababababababababababababababababababababab",
+      "server_received_at": "2026-11-01T08:00:00Z",
+      "expected_failure_reason": "ambiguous_local_time"
+    },
+    {
+      "name": "operator attestation requires actor",
+      "kind": "operator_attested",
+      "source_reference": "attestation:inventory-count-20260730",
+      "original_value": "2026-07-30",
+      "timezone": "Asia/Kolkata",
+      "precision": "date",
+      "evidence_hash": "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_failure_reason": "attester_required"
+    },
+    {
+      "name": "non attested evidence rejects actor",
+      "kind": "source_field",
+      "source_reference": "column:stock_observed_at",
+      "original_value": "2026-07-30T09:15:00+05:30",
+      "timezone": "Asia/Kolkata",
+      "precision": "second",
+      "evidence_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "attested_by_actor_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "expected_failure_reason": "attester_not_allowed"
+    },
+    {
+      "name": "evidence hash required",
+      "kind": "source_export_metadata",
+      "source_reference": "export:inventory_date",
+      "original_value": "2026-07-29",
+      "timezone": "Asia/Kolkata",
+      "precision": "date",
+      "evidence_hash": "",
+      "server_received_at": "2026-07-30T04:00:00Z",
+      "expected_failure_reason": "evidence_hash_required"
+    }
+  ]
+}
