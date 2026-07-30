@@ -20,10 +20,13 @@ verified, and review-clean:
 - V2-025 Plans 01-04;
 - focused V2-068 Plans 01-05;
 - V2-024 Plans 14-15;
-- V2-035 product Plans 01-04 plus its reviewed runtime/contract handoff;
+- V2-035 product Plans 01-05, including the reviewed constructors,
+  configuration, job, observability, and smoke-harness contract handoff;
 - V2-026 Plans 24-25;
 - V2-004 import-control-room consumer audit;
-- V2-039 Plans 09-10, including the thin V2-013 transport handoff.
+- V2-039 Plans 09-10, reviewed against the accepted V2-013 typed
+  port/transport contract. The concrete generated-client adapter remains a
+  post-generation V2-013 Plan 02 consumer and is not a prerequisite cycle.
 
 Record every implementation head, review head, and accepted merge SHA. Before
 generation and again before runtime composition, run
@@ -133,8 +136,23 @@ the legacy route/client registration and proves in-process apply still passes.
 
 ## Verification
 
-Run focused Go handler/httpserver tests, repo OpenAPI checks, generated-client
-typecheck/tests, route-registry checks, and `git diff --check`. Record each
-command separately with exit code, duration, selected count, zero skips, and
-artifact path. The legacy V2-024 staging/cutover attestation is deferred
-release evidence and is not a development failure.
+Run these exact commands from repository root through
+`zapna-cloud-worker`:
+
+```powershell
+Push-Location services/core; go test ./internal/catalogimport ./internal/mapping ./internal/commercialconfig ./internal/httpserver ./cmd/core -run "Test.*(CatalogImport|Mapping|Commercial|OperatorImport|Route|Runtime|Composition|LegacyRouteDeletion)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+corepack pnpm api:generate --report json --spec V2-025
+corepack pnpm api:lint --report json --spec V2-025
+corepack pnpm api:check-drift --report json --spec V2-025
+corepack pnpm api:compat --report json --spec V2-025
+corepack pnpm storefront-api:usage --report json --spec V2-025
+corepack pnpm --filter @zapna/api-client-ts test
+corepack pnpm --filter @zapna/api-client-ts typecheck
+corepack pnpm repo:typecheck --report json
+```
+
+Run `api:generate` a second time and require a clean diff. Each focused test
+command must select at least one test and may not skip. Record every command
+with exit code, duration, selected/pass/fail/skip counts, and artifact path.
+Run `git diff --check` locally. The legacy V2-024 staging/cutover attestation
+is deferred release evidence and is not a development failure.

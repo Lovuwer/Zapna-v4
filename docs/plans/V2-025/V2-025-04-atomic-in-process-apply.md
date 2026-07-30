@@ -68,11 +68,15 @@ The V2-025 `ApplyApprovedImport` implementation owns one
    the V2-024 outlet scope, affected products/listings, compatibility siblings,
    validates compatibility and transactional V2-029 readiness, and computes
    the protected before-state.
-4. Normalize unique affected listing IDs. For each ascending ID, lock
-   `stock_snapshot` then `listing_stock_account`. Reject duplicate/unsorted
-   internal coordinates before SQL.
-5. Call V2-024 `ApplyCatalog`; it writes only catalog rows and returns the
-   exact protected stock inputs expected before finalization.
+4. Call V2-024 `ApplyCatalog`; it writes catalog rows and creates only a
+   zero/unknown V2-024 snapshot for each new listing. The V2-068 coverage
+   mechanism creates the matching zero/unknown account in the same
+   transaction. It returns the exact protected stock inputs expected before
+   finalization.
+5. Normalize all existing and newly created listing IDs. For each ascending
+   ID, lock `stock_snapshot` then `listing_stock_account`. Reject
+   duplicate/unsorted coordinates, missing bootstrap rows, and unexpected
+   versions before rebase.
 6. For each stock row, preserve the
    immutable imported source fact, invoke the V2-068 pure rebase decision, write
    the account, bounded exception, and V2-024 current projection. Never write
@@ -116,6 +120,9 @@ fixed-scale wire/database representation.
   against one ledger;
 - lock-trace assertion for the exact order above;
 - stock rows whose UUID order differs from listing order;
+- brand-new product/listing import, concurrent same-identity creation in both
+  arrival orders, exact zero/unknown snapshot/account bootstrap versions, and
+  rollback at every bootstrap/lock boundary;
 - import versus order admission with barriers, no sleeps and no deadlock;
 - active commitment, release, post-observation consumption boundary,
   pre-observation exclusion, lower-import clamp, exception replay,
