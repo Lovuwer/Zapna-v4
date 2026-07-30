@@ -26,18 +26,19 @@ type StepUpTokenConsumeMetrics interface {
 }
 
 type ProtectedRouteGuardRequest struct {
-	AuthContext    AuthContext
-	RouteMethod    string
-	RoutePattern   string
-	ActionKey      string
-	Capability     string
-	TargetActorID  string
-	TargetType     string
-	TargetID       string
-	CaseID         string
-	ActorTenantIDs []string
-	StepUpToken    string
-	RequestID      string
+	AuthContext     AuthContext
+	RouteMethod     string
+	RoutePattern    string
+	ActionKey       string
+	Capability      string
+	TargetActorID   string
+	TargetType      string
+	TargetID        string
+	CaseID          string
+	ExpectedVersion *uint64
+	ActorTenantIDs  []string
+	StepUpToken     string
+	RequestID       string
 }
 
 func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request ProtectedRouteGuardRequest) (final AuthorizationDecision, err error) {
@@ -205,7 +206,7 @@ func (g *ProtectedRouteGuard) loadTarget(ctx context.Context, request ProtectedR
 		TenantID:           request.AuthContext.TenantID,
 		CandidateTenantIDs: guardActorTenantIDs(request),
 	})
-	return g.TargetLoader.Load(targetCtx, TargetLoadRequest{
+	target, decision, err := g.TargetLoader.Load(targetCtx, TargetLoadRequest{
 		ActionKey:       action.ActionKey,
 		ActorID:         request.AuthContext.ActorID,
 		TenantID:        request.AuthContext.TenantID,
@@ -217,6 +218,14 @@ func (g *ProtectedRouteGuard) loadTarget(ctx context.Context, request ProtectedR
 		ActorTenantIDs:  guardActorTenantIDs(request),
 		Now:             g.now(),
 	})
+	if err != nil || !decision.Allowed {
+		return target, decision, err
+	}
+	target, expectedVersionDecision := bindExpectedVersion(action, target, request.ExpectedVersion)
+	if !expectedVersionDecision.Allowed {
+		return Target{}, expectedVersionDecision, nil
+	}
+	return target, decision, nil
 }
 
 func (g *ProtectedRouteGuard) recordProtectedRouteDenial(ctx context.Context, request ProtectedRouteGuardRequest, claims *StepUpTokenClaims, decision AuthorizationDecision) (AuthorizationDecision, error) {

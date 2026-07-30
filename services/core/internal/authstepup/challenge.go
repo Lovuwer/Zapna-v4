@@ -107,6 +107,7 @@ type StepUpChallengeRequest struct {
 	TargetType         string  `json:"target_type"`
 	TargetID           string  `json:"target_id"`
 	CaseID             *string `json:"case_id"`
+	ExpectedVersion    *uint64 `json:"expected_version,omitempty"`
 	DeviceBindingProof string  `json:"device_binding_proof"`
 
 	Method              string `json:"-"`
@@ -423,6 +424,10 @@ func (s *StepUpChallengeService) createStartedChallenge(ctx context.Context, req
 	}
 	if !targetDecision.Allowed {
 		return StepUpChallengeResponse{}, StepUpChallengeProblem(stepUpChallengeCodeFromAuthorizationDecision(targetDecision), 0, errors.New("step-up target denied"))
+	}
+	target, expectedVersionDecision := bindExpectedVersion(action, target, request.ExpectedVersion)
+	if !expectedVersionDecision.Allowed {
+		return StepUpChallengeResponse{}, StepUpChallengeProblem(stepUpChallengeCodeFromAuthorizationDecision(expectedVersionDecision), 0, errors.New("step-up expected version denied"))
 	}
 	if s.PepperProvider == nil {
 		return StepUpChallengeResponse{}, StepUpChallengeProblem(CodeStepUpUnavailable, 0, errors.New("step-up target pepper unavailable"))

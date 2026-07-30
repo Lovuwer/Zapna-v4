@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-const TargetHashVersion = "auth-target-v1"
+const (
+	TargetHashVersion                  = "auth-target-v1"
+	TargetHashExpectedVersionBindingV2 = "auth-target-v2"
+)
 
 var uuidStringPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -25,6 +28,7 @@ type Target struct {
 	TargetType         string
 	TenantID           string
 	AuthorizedTenantID string
+	ExpectedVersion    *uint64
 }
 
 type ComputedTargetHash struct {
@@ -33,15 +37,16 @@ type ComputedTargetHash struct {
 }
 
 type canonicalTargetObject struct {
-	ActionKey    string  `json:"action_key"`
-	ActorID      string  `json:"actor_id"`
-	Binding      string  `json:"binding"`
-	CaseID       *string `json:"case_id"`
-	OwnerActorID *string `json:"owner_actor_id"`
-	TargetID     string  `json:"target_id"`
-	TargetType   string  `json:"target_type"`
-	TenantID     *string `json:"tenant_id"`
-	Version      string  `json:"v"`
+	ActionKey       string  `json:"action_key"`
+	ActorID         string  `json:"actor_id"`
+	Binding         string  `json:"binding"`
+	CaseID          *string `json:"case_id"`
+	ExpectedVersion *uint64 `json:"expected_version,omitempty"`
+	OwnerActorID    *string `json:"owner_actor_id"`
+	TargetID        string  `json:"target_id"`
+	TargetType      string  `json:"target_type"`
+	TenantID        *string `json:"tenant_id"`
+	Version         string  `json:"v"`
 }
 
 func CanonicalTargetJSON(target Target) (string, error) {
@@ -50,15 +55,16 @@ func CanonicalTargetJSON(target Target) (string, error) {
 		return "", err
 	}
 	payload := canonicalTargetObject{
-		ActionKey:    normalized.ActionKey,
-		ActorID:      normalized.ActorID,
-		Binding:      string(normalized.Binding),
-		CaseID:       nullableString(normalized.CaseID),
-		OwnerActorID: nullableString(normalized.OwnerActorID),
-		TargetID:     normalized.TargetID,
-		TargetType:   normalized.TargetType,
-		TenantID:     nullableString(normalized.TenantID),
-		Version:      TargetHashVersion,
+		ActionKey:       normalized.ActionKey,
+		ActorID:         normalized.ActorID,
+		Binding:         string(normalized.Binding),
+		CaseID:          nullableString(normalized.CaseID),
+		OwnerActorID:    nullableString(normalized.OwnerActorID),
+		TargetID:        normalized.TargetID,
+		TargetType:      normalized.TargetType,
+		TenantID:        nullableString(normalized.TenantID),
+		ExpectedVersion: cloneExpectedVersion(normalized.ExpectedVersion),
+		Version:         targetHashVersion(normalized),
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -127,6 +133,7 @@ func normalizeTarget(target Target) (Target, error) {
 	target.TargetID = lowerUUID(strings.TrimSpace(target.TargetID))
 	target.TargetType = strings.TrimSpace(target.TargetType)
 	target.TenantID = lowerUUID(strings.TrimSpace(target.TenantID))
+	target.ExpectedVersion = cloneExpectedVersion(target.ExpectedVersion)
 	if target.ActionKey == "" {
 		return Target{}, fmt.Errorf("target action_key is required")
 	}
@@ -159,7 +166,42 @@ func normalizeTarget(target Target) (Target, error) {
 			return Target{}, fmt.Errorf("case target binding is invalid")
 		}
 	}
+	if target.Binding != TargetBindingResource && target.ExpectedVersion != nil {
+		return Target{}, fmt.Errorf("expected version requires resource target binding")
+	}
 	return target, nil
+}
+
+func bindExpectedVersion(action StepUpAction, target Target, expectedVersion *uint64) (Target, AuthorizationDecision) {
+	if action.RequiresExpectedVersion() {
+		if expectedVersion == nil {
+			return Target{}, stepUpProofDenied(CodeStepUpProofInvalid, "expected_version_missing")
+		}
+		target.ExpectedVersion = cloneExpectedVersion(expectedVersion)
+	} else if expectedVersion != nil {
+		return Target{}, stepUpProofDenied(CodeStepUpProofInvalid, "expected_version_unexpected")
+	}
+	if _, err := CanonicalTargetJSON(target); err != nil {
+		return Target{}, stepUpProofDenied(CodeStepUpProofInvalid, "expected_version_target_invalid")
+	}
+	return target, allowAuthorization(string(EventAuthStepUpChallengeCreated), map[string]any{
+		"expected_version_bound": target.ExpectedVersion != nil,
+	})
+}
+
+func cloneExpectedVersion(value *uint64) *uint64 {
+	if value == nil {
+		return nil
+	}
+	cloned := *value
+	return &cloned
+}
+
+func targetHashVersion(target Target) string {
+	if target.ExpectedVersion != nil {
+		return TargetHashExpectedVersionBindingV2
+	}
+	return TargetHashVersion
 }
 
 func nullableString(value string) *string {

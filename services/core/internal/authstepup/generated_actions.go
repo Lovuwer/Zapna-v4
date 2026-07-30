@@ -1,17 +1,18 @@
 package authstepup
 
 type GeneratedStepUpActionMetadata struct {
-	ActionKey         string
-	OwnerSpecID       string
-	Capability        string
-	AllowedActorTypes []ActorType
-	ProofPolicy       ProofPolicy
-	TTLSeconds        int
-	TargetBinding     TargetBinding
-	TwoPersonPolicy   TwoPersonPolicy
-	RoutePatterns     []string
-	AuditEvent        string
-	RegistryVersion   int
+	ActionKey               string
+	OwnerSpecID             string
+	Capability              string
+	RequiresExpectedVersion bool
+	AllowedActorTypes       []ActorType
+	ProofPolicy             ProofPolicy
+	TTLSeconds              int
+	TargetBinding           TargetBinding
+	TwoPersonPolicy         TwoPersonPolicy
+	RoutePatterns           []string
+	AuditEvent              string
+	RegistryVersion         int
 }
 
 const (
@@ -80,82 +81,88 @@ var generatedStepUpActionKeys = []string{
 
 var GeneratedStepUpActions = map[string]GeneratedStepUpActionMetadata{
 	StepUpActionCatalogImportApply: {
-		ActionKey:         StepUpActionCatalogImportApply,
-		OwnerSpecID:       "V2-025",
-		Capability:        "catalog.import.apply",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/catalog-import/runs/{import_run_id}/apply"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionCatalogImportApply,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.apply",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/apply"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionCatalogImportApprove: {
-		ActionKey:         StepUpActionCatalogImportApprove,
-		OwnerSpecID:       "V2-025",
-		Capability:        "catalog.import.approve",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/catalog-import/runs/{import_run_id}/approve"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionCatalogImportApprove,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.approve",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/approve"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionCatalogImportRepair: {
-		ActionKey:         StepUpActionCatalogImportRepair,
-		OwnerSpecID:       "V2-025",
-		Capability:        "catalog.import.repair",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/catalog-import/runs/{import_run_id}/repair"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionCatalogImportRepair,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.repair",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/repair"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionCommercialConfigurationActivate: {
-		ActionKey:         StepUpActionCommercialConfigurationActivate,
-		OwnerSpecID:       "V2-039",
-		Capability:        "commercial.configuration.activate",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/operator/commercial-configuration/activations"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionCommercialConfigurationActivate,
+		OwnerSpecID:             "V2-039",
+		Capability:              "commercial.configuration.activate",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/operator/commercial-configuration/activations"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionMappingProfileActivate: {
-		ActionKey:         StepUpActionMappingProfileActivate,
-		OwnerSpecID:       "V2-035",
-		Capability:        "mapping.profile.activate",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/mapping/profiles/{mapping_profile_id}/activate"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionMappingProfileActivate,
+		OwnerSpecID:             "V2-035",
+		Capability:              "mapping.profile.activate",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/mapping/profiles/{mapping_profile_id}/activate"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionMappingProfileRevoke: {
-		ActionKey:         StepUpActionMappingProfileRevoke,
-		OwnerSpecID:       "V2-035",
-		Capability:        "mapping.profile.revoke",
-		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
-		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
-		TTLSeconds:        120,
-		TargetBinding:     TargetBindingResource,
-		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
-		RoutePatterns:     []string{"POST /v1/mapping/profiles/{mapping_profile_id}/revoke"},
-		AuditEvent:        string(EventAuthStepUpDenied),
-		RegistryVersion:   1,
+		ActionKey:               StepUpActionMappingProfileRevoke,
+		OwnerSpecID:             "V2-035",
+		Capability:              "mapping.profile.revoke",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/mapping/profiles/{mapping_profile_id}/revoke"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
 	},
 	StepUpActionAccountDelete: {
 		ActionKey:         StepUpActionAccountDelete,
