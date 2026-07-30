@@ -1,0 +1,77 @@
+package mapping
+
+import (
+	"errors"
+	"sort"
+
+	"github.com/zapna/core/internal/importparser"
+)
+
+const DeterministicRulesVersionV1 = "v2-035-deterministic-v1"
+
+type ReasonCode string
+
+const (
+	ReasonHeaderExact              ReasonCode = "header_dictionary_exact_v1"
+	ReasonHeaderAmbiguous          ReasonCode = "header_dictionary_ambiguous_v1"
+	ReasonFreshProduceMRPOptional  ReasonCode = "fresh_produce_mrp_optional_v1"
+)
+
+func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
+	if _, err := RequirementsFor(input.ImportKind); err != nil {
+		return nil, err
+	}
+	seenRefs := make(map[string]struct{}, len(input.Columns))
+	result := make([]Suggestion, 0, len(input.Columns))
+	for _, column := range input.Columns {
+		if column.SourceRef == "" {
+			return nil, ErrInvalidSuggestion
+		}
+		if _, exists := seenRefs[column.SourceRef]; exists {
+			return nil, errors.New("mapping.duplicate_source_ref")
+		}
+		seenRefs[column.SourceRef] = struct{}{}
+
+		candidates := append([]string(nil), candidateStrings(column.Header.Candidates)...)
+		sort.Strings(candidates)
+		for _, candidateValue := range candidates {
+			target, ok := targetForCandidateString(candidateValue)
+			if !ok {
+				return nil, ErrInvalidSuggestion
+			}
+			reason := ReasonHeaderExact
+			confidence := 100
+			if len(candidates) > 1 {
+				reason = ReasonHeaderAmbiguous
+				confidence = 60
+			}
+			if input.ImportKind == "fresh_produce_sheet" && target == TargetMRPPaise {
+				reason = ReasonFreshProduceMRPOptional
+			}
+			result = append(result, Suggestion{
+				Type: SuggestionTypeColumnMapping, SourceRef: column.SourceRef,
+				Target: target, Confidence: confidence, ReasonCode: reason,
+				ImportKind: input.ImportKind,
+			})
+		}
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].SourceRef != result[j].SourceRef {
+			return result[i].SourceRef < result[j].SourceRef
+		}
+		return result[i].Target < result[j].Target
+	})
+	return result, nil
+}
+
+func candidateStrings(candidates []importparser.CandidateKey) []string {
+	values := make([]string, len(candidates))
+	for index, candidate := range candidates {
+		values[index] = string(candidate)
+	}
+	return values
+}
+
+func targetForCandidateString(candidate string) (TargetField, bool) {
+	return targetForCandidate(importparser.CandidateKey(candidate))
+}
