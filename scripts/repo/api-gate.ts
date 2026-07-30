@@ -36,6 +36,116 @@ const V2_033_REQUIRED_RESPONSE_ADAPTER_PATH = "packages/api-contracts/fixtures/v
 const V2_033_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_033_import_kind_required_response_addition_v1";
 const V2_033_REQUIRED_RESPONSE_FIXTURE_SCHEMA = "v2-033-import-kind-required-response-prechange.v1";
 const V2_033_APPROVED_PLAN_27_HEAD = "b39431b33af49f3ebb6a076e2e35c3c7ceb6843e";
+const V2_024_COMPATIBILITY_FIXTURE_PATH = "scripts/repo/fixtures/v2-024/catalog-compatibility-prechange.v1.json";
+const V2_024_COMPATIBILITY_FIXTURE_SCHEMA = "v2-024-catalog-compatibility-prechange.v1";
+const V2_024_COMPATIBILITY_SOURCE_HEAD = "e83d210b4ab63aeb74098a44a9f7de4b0bfc2662";
+const V2_024_REQUIRED_RESPONSE_EXCEPTION_ID = "v2_024_catalog_compatibility_required_response_addition_v1";
+const V2_024_PUBLISH_HEADER_MIGRATION_ID =
+  "v2_024_catalog_publish_internal_api_version_header_migration_v1";
+const V2_024_PUBLISH_REQUEST_MIGRATION_ID = "v2_024_catalog_kind_primary_image_state_publish_request_migration_v1";
+const V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-header-consumer-inventory.json";
+const V2_024_PUBLISH_HEADER_MIGRATION_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-header-migration.json";
+const V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-body-consumer-inventory.json";
+const V2_024_PUBLISH_BODY_MIGRATION_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-body-migration.json";
+const V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-header-consumer-inventory.schema.json";
+const V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-header-migration.schema.json";
+const V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-body-consumer-inventory.schema.json";
+const V2_024_PUBLISH_BODY_MIGRATION_SCHEMA_PATH =
+  "packages/api-contracts/fixtures/v2-024/catalog-publish-body-migration.schema.json";
+const V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA =
+  "v2-024-catalog-publish-header-consumer-inventory.v1";
+const V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA =
+  "v2-024-catalog-publish-header-migration.v1";
+const V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA =
+  "v2-024-catalog-publish-body-consumer-inventory.v1";
+const V2_024_PUBLISH_BODY_MIGRATION_SCHEMA =
+  "v2-024-catalog-publish-body-migration.v1";
+const V2_024_REQUIRED_PUBLISH_HEADER =
+  "X-Internal-API-Version:1";
+const V2_024_REQUIRED_PUBLISH_REQUEST_SHAPE =
+  "catalog_kind_primary_image_state_required.v1";
+const V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const V2_024_COMPATIBILITY_SOURCE_PATHS = {
+  service: SERVICE_OPENAPI_PATH,
+  storefront: OPENAPI_PATH,
+};
+const V2_024_RESPONSE_OPERATIONS = {
+  service: [
+    ["get", "/v1/catalog/listings", "listCatalogListings"],
+    ["get", "/v1/catalog/listings/{listing_id}", "getCatalogListing"],
+    ["post", "/v1/internal/catalog/listings/{listing_id}/snapshot", "createCatalogListingSnapshot"],
+    ["post", "/v1/internal/catalog/publish", "publishCatalog"],
+    ["post", "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility"],
+  ],
+  storefront: [
+    ["get", "/v1/catalog/listings", "listCatalogListings"],
+    ["get", "/v1/catalog/listings/{listing_id}", "getCatalogListing"],
+    ["post", "/v1/operator/catalog/listings/{listing_id}/visibility", "updateCatalogListingVisibility"],
+  ],
+};
+const V2_024_REQUEST_OPERATIONS = {
+  service: [["post", "/v1/internal/catalog/publish", "publishCatalog"]],
+};
+const V2_024_PUBLISH_HEADER_EVIDENCE = [{
+  surface: "service",
+  message: "post /v1/internal/catalog/publish header parameter X-Internal-API-Version was added as required",
+  path: "/v1/internal/catalog/publish",
+  compatibility_exempt: false,
+}];
+const V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS = [
+  ["CatalogListingProductResponse", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogListingSummary", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogListingDetail", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogSnapshotProductResponse", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogSnapshot", "primary_image_state", "listing_version", ["pending", "ready", "blocked"]],
+  ["CatalogVisibilityListingResponse", "primary_image_state", "version", ["pending", "ready", "blocked"]],
+  ["CatalogPublishApplyResponse", "listing_fanout_updated_count", "mutation_counts", null],
+];
+const V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS = [
+  ["CatalogPublishProductInput", "catalog_kind", "product_id", ["packaged", "fresh_produce"]],
+  ["CatalogPublishListingInput", "primary_image_state", "version", ["pending", "ready", "blocked"]],
+];
+const V2_024_REQUIRED_RESPONSE_EVIDENCE = [
+  ["storefront", "get /v1/catalog/listings response.data.listings[].product.catalog_kind was added as required", "get /v1/catalog/listings response.data.listings[].product", false],
+  ["storefront", "get /v1/catalog/listings response.data.listings[].primary_image_state was added as required", "get /v1/catalog/listings response.data.listings[]", false],
+  ["storefront", "get /v1/catalog/listings/{listing_id} response.data.listing.product.catalog_kind was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing.product", false],
+  ["storefront", "get /v1/catalog/listings/{listing_id} response.data.listing.primary_image_state was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing", false],
+  ["storefront", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing.primary_image_state was added as required", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing", false],
+  ["service", "get /v1/catalog/listings response.data.listings[].product.catalog_kind was added as required", "get /v1/catalog/listings response.data.listings[].product", false],
+  ["service", "get /v1/catalog/listings response.data.listings[].primary_image_state was added as required", "get /v1/catalog/listings response.data.listings[]", false],
+  ["service", "get /v1/catalog/listings/{listing_id} response.data.listing.product.catalog_kind was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing.product", false],
+  ["service", "get /v1/catalog/listings/{listing_id} response.data.listing.primary_image_state was added as required", "get /v1/catalog/listings/{listing_id} response.data.listing", false],
+  ["service", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.product.catalog_kind was added as required", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.product", false],
+  ["service", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot.primary_image_state was added as required", "post /v1/internal/catalog/listings/{listing_id}/snapshot response.data.snapshot", false],
+  ["service", "post /v1/internal/catalog/publish response.data.listing_fanout_updated_count was added as required", "post /v1/internal/catalog/publish response.data", false],
+  ["service", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing.primary_image_state was added as required", "post /v1/operator/catalog/listings/{listing_id}/visibility response.data.listing", false],
+].map(([surface, message, path, compatibilityExempt]) => ({
+  surface,
+  message,
+  path,
+  compatibility_exempt: compatibilityExempt,
+}));
+const V2_024_PUBLISH_REQUEST_EVIDENCE = [
+  {
+    surface: "service",
+    message: "post /v1/internal/catalog/publish request.rows[].listing.primary_image_state was added as required",
+    path: "post /v1/internal/catalog/publish request.rows[].listing",
+    compatibility_exempt: false,
+  },
+  {
+    surface: "service",
+    message: "post /v1/internal/catalog/publish request.rows[].product.catalog_kind was added as required",
+    path: "post /v1/internal/catalog/publish request.rows[].product",
+    compatibility_exempt: false,
+  },
+];
 const V2_033_REQUIRED_RESPONSE_SOURCE_PATHS = {
   service: SERVICE_OPENAPI_PATH,
   storefront: OPENAPI_PATH,
@@ -813,20 +923,42 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     service: serviceCurrent,
     storefront: current,
   });
+  const v2024Compatibility = await classifyLiveV2024Compatibility(root, {
+    service: serviceCurrent,
+    storefront: current,
+  });
   const requiredResponseEvidenceKeys = new Set(
     requiredResponseException.required_response_exception_changes.map(v2033RequiredResponseEvidenceKey),
   );
+  const v2024ResponseEvidenceKeys = new Set(
+    v2024Compatibility.response.required_response_exception_changes.map(v2024CompatibilityEvidenceKey),
+  );
+  const v2024HeaderEvidenceKeys = new Set(
+    v2024Compatibility.header.publish_header_migration_changes.map(v2024CompatibilityEvidenceKey),
+  );
+  const v2024RequestEvidenceKeys = new Set(
+    v2024Compatibility.request.publish_request_migration_changes.map(v2024CompatibilityEvidenceKey),
+  );
   const emergencyAllowed = await emergencyExceptionAllowed(root);
-  const trailerBreakingAllowed = emergencyAllowed.allowed || introducesHigherAPIMajor(baseline, current);
+  const trailerBreakingAllowed = emergencyAllowed.allowed ||
+    introducesHigherAPIMajor(baseline, current) ||
+    v2024Compatibility.header.publish_header_migration_state === "applicable" ||
+    v2024Compatibility.request.publish_request_migration_state === "applicable";
   const enumViolations = findOpenAPIEnumModeViolations(current);
   const blockingChanges = classification.changes.filter((change) =>
     change.change_class === "breaking" &&
     !change.compatibility_exempt &&
-    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "storefront", ...change })));
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "storefront", ...change })) &&
+    !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "storefront", ...change })) &&
+    !v2024HeaderEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "storefront", ...change })) &&
+    !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "storefront", ...change })));
   const blockingServiceChanges = serviceClassification.changes.filter((change) =>
     change.change_class === "breaking" &&
     !change.compatibility_exempt &&
-    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "service", ...change })));
+    !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey({ surface: "service", ...change })) &&
+    !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "service", ...change })) &&
+    !v2024HeaderEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "service", ...change })) &&
+    !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey({ surface: "service", ...change })));
   const failures = [];
   if (serviceArtifactPresent && sha256(baselineText) !== FROZEN_STOREFRONT_COMPAT_BASELINE_SHA256) {
     failures.push("the frozen V2-050 storefront compatibility baseline was refreshed");
@@ -849,6 +981,15 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
   if (requiredResponseException.required_response_exception_state === "blocked") {
     failures.push(`V2-033 required-response exception: ${requiredResponseException.blocking_reason}`);
   }
+  if (v2024Compatibility.response.required_response_exception_state === "blocked") {
+    failures.push(`V2-024 required-response exception: ${v2024Compatibility.response.blocking_reason}`);
+  }
+  if (v2024Compatibility.header.publish_header_migration_state === "blocked") {
+    failures.push(`V2-024 publish-header migration: ${v2024Compatibility.header.blocking_reason}`);
+  }
+  if (v2024Compatibility.request.publish_request_migration_state === "blocked") {
+    failures.push(`V2-024 publish-request migration: ${v2024Compatibility.request.blocking_reason}`);
+  }
 
   const compatPaths = [
     OPENAPI_PATH,
@@ -860,6 +1001,15 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     OLD_CLIENT_COMPAT_FIXTURE_PATH,
     V2_033_REQUIRED_RESPONSE_ADAPTER_PATH,
     V2_033_SEALED_OLD_CLIENT_PATH,
+    V2_024_COMPATIBILITY_FIXTURE_PATH,
+    V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA_PATH,
+    V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA_PATH,
+    V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA_PATH,
+    V2_024_PUBLISH_BODY_MIGRATION_SCHEMA_PATH,
+    V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_PATH,
+    V2_024_PUBLISH_HEADER_MIGRATION_PATH,
+    V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_PATH,
+    V2_024_PUBLISH_BODY_MIGRATION_PATH,
   ];
   if (emergencyAllowed.allowed) {
     compatPaths.push(API_VERSION_EMERGENCY_EXCEPTION_EVIDENCE_PATH);
@@ -871,7 +1021,11 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     ...classification.changes.map((item) => ({ surface: "storefront", ...item })),
     ...serviceClassification.changes.map((item) => ({ surface: "service", ...item })),
   ]
-    .filter((item) => !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)))
+    .filter((item) =>
+      !requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item)) &&
+      !v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey(item)) &&
+      !v2024HeaderEvidenceKeys.has(v2024CompatibilityEvidenceKey(item)) &&
+      !v2024RequestEvidenceKeys.has(v2024CompatibilityEvidenceKey(item)))
     .sort((left, right) => compareUnicodeCodePoints(canonicalJSONString(left), canonicalJSONString(right)));
   if (requiredResponseException.required_response_exception_state === "applicable" &&
       (spec === "V2-050" || spec === "V2-033")) {
@@ -892,7 +1046,9 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     .reduce((detected, item) => {
       const changeClass = requiredResponseEvidenceKeys.has(v2033RequiredResponseEvidenceKey(item))
         ? "additive"
-        : item.change_class;
+        : v2024ResponseEvidenceKeys.has(v2024CompatibilityEvidenceKey(item))
+          ? "additive"
+          : item.change_class;
       return CHANGE_RANK[changeClass] > CHANGE_RANK[detected] ? changeClass : detected;
     }, "none");
   const compatCheck = {
@@ -915,6 +1071,15 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     required_response_exception_state: requiredResponseException.required_response_exception_state,
     required_response_exception_ids: requiredResponseException.required_response_exception_ids,
     required_response_exception_changes: requiredResponseException.required_response_exception_changes,
+    v2_024_required_response_exception_state: v2024Compatibility.response.required_response_exception_state,
+    v2_024_required_response_exception_ids: v2024Compatibility.response.required_response_exception_ids,
+    v2_024_required_response_exception_changes: v2024Compatibility.response.required_response_exception_changes,
+    v2_024_publish_header_migration_state: v2024Compatibility.header.publish_header_migration_state,
+    v2_024_publish_header_migration_ids: v2024Compatibility.header.publish_header_migration_ids,
+    v2_024_publish_header_migration_changes: v2024Compatibility.header.publish_header_migration_changes,
+    v2_024_publish_request_migration_state: v2024Compatibility.request.publish_request_migration_state,
+    v2_024_publish_request_migration_ids: v2024Compatibility.request.publish_request_migration_ids,
+    v2_024_publish_request_migration_changes: v2024Compatibility.request.publish_request_migration_changes,
   };
   const trailerCheck = apiChangeTrailerCheck(root, effectiveChangeClass, trailerBreakingAllowed);
   const oldClientCheck = await checkOldClientCompatibilityFixtures(root);
@@ -922,6 +1087,99 @@ export async function checkCompatibility(root, spec = requestedSpec()) {
     ? await collectV2033ImportParserContractChecks(root, current)
     : [];
   return [compatCheck, trailerCheck, oldClientCheck, ...v2033Checks];
+}
+
+async function classifyLiveV2024Compatibility(root, documents) {
+  const notApplicableResponse = {
+    change_class: "none",
+    required_response_exception_state: "not_applicable",
+    required_response_exception_ids: [],
+    required_response_exception_changes: [],
+    ordinary_compatibility_changes: [],
+  };
+  const notApplicableRequest = {
+    change_class: "none",
+    publish_request_migration_state: "not_applicable",
+    publish_request_migration_ids: [],
+    publish_request_migration_changes: [],
+    ordinary_compatibility_changes: [],
+  };
+  const notApplicableHeader = {
+    change_class: "none",
+    publish_header_migration_state: "not_applicable",
+    publish_header_migration_ids: [],
+    publish_header_migration_changes: [],
+    ordinary_compatibility_changes: [],
+  };
+  const responseExpected = Object.entries(V2_024_RESPONSE_OPERATIONS)
+    .reduce((count, [surface]) =>
+      count + V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS.filter(([schemaName]) =>
+        documents?.[surface]?.components?.schemas?.[schemaName]).length, 0);
+  const responsePresent = Object.entries(V2_024_RESPONSE_OPERATIONS)
+    .reduce((count, [surface]) =>
+      count + V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS.filter(([schemaName, member]) =>
+        documents?.[surface]?.components?.schemas?.[schemaName]?.properties?.[member]).length, 0);
+  let response = notApplicableResponse;
+  if (responsePresent > 0 && responsePresent !== responseExpected) {
+    response = blockedV2024RequiredResponse(
+      `current OpenAPI exposes ${responsePresent} of ${responseExpected} exact V2-024 response schema members`,
+    );
+  } else if (responsePresent === responseExpected && responseExpected > 0) {
+    try {
+      const candidate = {
+        service: projectV2024ResponseOpenAPI(
+          documents.service,
+          "service",
+          V2_024_RESPONSE_OPERATIONS.service,
+        ),
+        storefront: projectV2024ResponseOpenAPI(
+          documents.storefront,
+          "storefront",
+          V2_024_RESPONSE_OPERATIONS.storefront,
+        ),
+      };
+      response = await classifyV2024RequiredResponseException(root, candidate);
+    } catch (error) {
+      response = blockedV2024RequiredResponse(error.message);
+    }
+  }
+
+  const publishOperation = documents?.service?.paths?.["/v1/internal/catalog/publish"]?.post;
+  const publishHeaders = Array.isArray(publishOperation?.parameters)
+    ? publishOperation.parameters.filter((parameter) =>
+      parameter?.in === "header" && parameter?.name === "X-Internal-API-Version")
+    : [];
+  let header = notApplicableHeader;
+  if (publishHeaders.length > 0) {
+    try {
+      const candidate = {
+        service: projectV2024PublishHeaderOpenAPI(documents.service),
+      };
+      header = await classifyV2024PublishHeaderMigration(root, candidate);
+    } catch (error) {
+      header = blockedV2024PublishHeader(error.message);
+    }
+  }
+
+  const requestSchemas = documents?.service?.components?.schemas ?? {};
+  const requestPresent = V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.filter(([schemaName, member]) =>
+    requestSchemas?.[schemaName]?.properties?.[member]).length;
+  let request = notApplicableRequest;
+  if (requestPresent > 0 && requestPresent !== V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length) {
+    request = blockedV2024PublishRequest(
+      `current OpenAPI exposes ${requestPresent} of ${V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length} exact V2-024 publish request members`,
+    );
+  } else if (requestPresent === V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS.length) {
+    try {
+      const candidate = {
+        service: projectV2024PublishRequestOpenAPI(documents.service),
+      };
+      request = await classifyV2024PublishRequestMigration(root, candidate);
+    } catch (error) {
+      request = blockedV2024PublishRequest(error.message);
+    }
+  }
+  return { response, header, request };
 }
 
 async function classifyLiveV2033RequiredResponseException(root, documents) {
@@ -1106,6 +1364,1271 @@ export function classifyOpenAPIChange(baseline, current, spec = "", options = {}
   };
 }
 
+export async function loadV2024CompatibilityAuthority(root) {
+  const authority = await deriveV2024CompatibilityProjections(root);
+  const fixturePath = join(root, V2_024_COMPATIBILITY_FIXTURE_PATH);
+  const fixtureText = await readFile(fixturePath, "utf8");
+  const fixture = parseIJSON(fixtureText, V2_024_COMPATIBILITY_FIXTURE_PATH);
+  const expectedKeys = [
+    "header_exception_id",
+    "header_projection_sha256",
+    "header_scope",
+    "request_exception_id",
+    "request_projection_sha256",
+    "request_scope",
+    "response_exception_id",
+    "response_projection_sha256",
+    "schema_version",
+    "source_head",
+    "source_sha256",
+  ];
+  if (canonicalJSONString(Object.keys(fixture).sort()) !== canonicalJSONString(expectedKeys)) {
+    throw new Error("V2-024 compatibility fixture has missing or extra top-level fields");
+  }
+  if (fixture.schema_version !== V2_024_COMPATIBILITY_FIXTURE_SCHEMA ||
+      fixture.source_head !== V2_024_COMPATIBILITY_SOURCE_HEAD ||
+      fixture.response_exception_id !== V2_024_REQUIRED_RESPONSE_EXCEPTION_ID ||
+      fixture.header_exception_id !== V2_024_PUBLISH_HEADER_MIGRATION_ID ||
+      fixture.request_exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID) {
+    throw new Error("V2-024 compatibility fixture identity is invalid");
+  }
+  const expectedHeaderScope = {
+    header: "X-Internal-API-Version",
+    method: "POST",
+    operation_id: "publishCatalog",
+    path: "/v1/internal/catalog/publish",
+    value: "1",
+  };
+  const expectedRequestScope = {
+    members: [
+      "CatalogPublishListingInput.primary_image_state",
+      "CatalogPublishProductInput.catalog_kind",
+    ],
+    method: "POST",
+    operation_id: "publishCatalog",
+    path: "/v1/internal/catalog/publish",
+  };
+  if (canonicalJSONString(fixture.header_scope) !== canonicalJSONString(expectedHeaderScope) ||
+      canonicalJSONString(fixture.request_scope) !== canonicalJSONString(expectedRequestScope)) {
+    throw new Error("V2-024 publish header or body migration scope is invalid");
+  }
+  if (canonicalJSONString(fixture.source_sha256) !== canonicalJSONString(authority.sourceSha256) ||
+      fixture.response_projection_sha256 !== authority.responseProjectionSha256 ||
+      fixture.header_projection_sha256 !== authority.headerProjectionSha256 ||
+      fixture.request_projection_sha256 !== authority.requestProjectionSha256) {
+    throw new Error("V2-024 compatibility fixture diverges from its Git-derived projections");
+  }
+  if (`${canonicalJSONString(fixture)}\n` !== fixtureText) {
+    throw new Error("V2-024 compatibility fixture bytes are not RFC 8785 canonical JSON");
+  }
+  return { fixture, ...authority };
+}
+
+export async function deriveV2024CompatibilityProjections(root) {
+  const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", V2_024_COMPATIBILITY_SOURCE_HEAD, "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (ancestor.status !== 0) {
+    throw new Error(`V2-024 compatibility source ${V2_024_COMPATIBILITY_SOURCE_HEAD} is not an ancestor`);
+  }
+  const documents = {};
+  const sourceSha256 = {};
+  for (const surface of ["service", "storefront"]) {
+    const sourcePath = V2_024_COMPATIBILITY_SOURCE_PATHS[surface];
+    const blob = spawnSync("git", ["show", `${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (blob.status !== 0) {
+      throw new Error(`cannot read V2-024 compatibility source ${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`);
+    }
+    documents[surface] = parseIJSON(blob.stdout, `${V2_024_COMPATIBILITY_SOURCE_HEAD}:${sourcePath}`);
+    sourceSha256[surface] = sha256(blob.stdout);
+  }
+  const responseProjection = {
+    service: projectV2024ResponseOpenAPI(
+      documents.service,
+      "service",
+      V2_024_RESPONSE_OPERATIONS.service,
+    ),
+    storefront: projectV2024ResponseOpenAPI(
+      documents.storefront,
+      "storefront",
+      V2_024_RESPONSE_OPERATIONS.storefront,
+    ),
+  };
+  const headerProjection = {
+    service: projectV2024PublishHeaderOpenAPI(documents.service),
+  };
+  const requestProjection = {
+    service: projectV2024PublishRequestOpenAPI(documents.service),
+  };
+  assertNoV2024CompatibilityPlacements(responseProjection, headerProjection, requestProjection);
+  return {
+    sourceHead: V2_024_COMPATIBILITY_SOURCE_HEAD,
+    sourceSha256,
+    responseProjection,
+    headerProjection,
+    requestProjection,
+    responseProjectionSha256: sha256(canonicalJSONString(responseProjection)),
+    headerProjectionSha256: sha256(canonicalJSONString(headerProjection)),
+    requestProjectionSha256: sha256(canonicalJSONString(requestProjection)),
+  };
+}
+
+export async function renderV2024CompatibilityFixture(root) {
+  const authority = await deriveV2024CompatibilityProjections(root);
+  return `${canonicalJSONString({
+    schema_version: V2_024_COMPATIBILITY_FIXTURE_SCHEMA,
+    response_exception_id: V2_024_REQUIRED_RESPONSE_EXCEPTION_ID,
+    header_exception_id: V2_024_PUBLISH_HEADER_MIGRATION_ID,
+    request_exception_id: V2_024_PUBLISH_REQUEST_MIGRATION_ID,
+    header_scope: {
+      method: "POST",
+      path: "/v1/internal/catalog/publish",
+      operation_id: "publishCatalog",
+      header: "X-Internal-API-Version",
+      value: "1",
+    },
+    request_scope: {
+      method: "POST",
+      path: "/v1/internal/catalog/publish",
+      operation_id: "publishCatalog",
+      members: [
+        "CatalogPublishListingInput.primary_image_state",
+        "CatalogPublishProductInput.catalog_kind",
+      ],
+    },
+    source_head: authority.sourceHead,
+    source_sha256: authority.sourceSha256,
+    response_projection_sha256: authority.responseProjectionSha256,
+    header_projection_sha256: authority.headerProjectionSha256,
+    request_projection_sha256: authority.requestProjectionSha256,
+  })}\n`;
+}
+
+export function createV2024RequiredResponseCandidate(projection) {
+  const candidate = structuredClone(projection);
+  for (const surface of Object.keys(candidate)) {
+    for (const [schemaName, member, requiredAfter, enumValues] of V2_024_REQUIRED_RESPONSE_SCHEMA_ADDITIONS) {
+      const schema = candidate[surface]?.components?.schemas?.[schemaName];
+      if (!schema) continue;
+      addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues);
+    }
+  }
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "product", "catalog_kind"],
+    "packaged",
+  );
+  setV2024ExampleMember(candidate, "service", "/v1/catalog/listings/{listing_id}", "get", "200", ["listing", "primary_image_state"], "pending");
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/listings/{listing_id}/snapshot",
+    "post",
+    "200",
+    ["snapshot", "product", "catalog_kind"],
+    "fresh_produce",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/listings/{listing_id}/snapshot",
+    "post",
+    "200",
+    ["snapshot", "primary_image_state"],
+    "ready",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/operator/catalog/listings/{listing_id}/visibility",
+    "post",
+    "200",
+    ["listing", "primary_image_state"],
+    "ready",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "service",
+    "/v1/internal/catalog/publish",
+    "post",
+    "202",
+    ["listing_fanout_updated_count"],
+    0,
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "product", "catalog_kind"],
+    "packaged",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/catalog/listings/{listing_id}",
+    "get",
+    "200",
+    ["listing", "primary_image_state"],
+    "pending",
+  );
+  setV2024ExampleMember(
+    candidate,
+    "storefront",
+    "/v1/operator/catalog/listings/{listing_id}/visibility",
+    "post",
+    "200",
+    ["listing", "primary_image_state"],
+    "ready",
+  );
+  return candidate;
+}
+
+export function createV2024PublishRequestCandidate(projection) {
+  const candidate = structuredClone(projection);
+  for (const [schemaName, member, requiredAfter, enumValues] of V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS) {
+    const schema = candidate.service?.components?.schemas?.[schemaName];
+    addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues);
+  }
+  return candidate;
+}
+
+export function createV2024PublishHeaderCandidate(projection) {
+  const candidate = structuredClone(projection);
+  const operation = candidate.service?.paths?.["/v1/internal/catalog/publish"]?.post;
+  if (!operation || operation.operationId !== "publishCatalog") {
+    throw new Error("V2-024 publish header target operation is invalid");
+  }
+  if (!Array.isArray(operation.parameters)) operation.parameters = [];
+  if (operation.parameters.some((parameter) =>
+    parameter?.in === "header" && parameter?.name === "X-Internal-API-Version")) {
+    throw new Error("V2-024 publish header target already declares X-Internal-API-Version");
+  }
+  operation.parameters.push({
+    description: "Closed internal catalog-publish contract version.",
+    in: "header",
+    name: "X-Internal-API-Version",
+    required: true,
+    schema: {
+      description: "Closed internal catalog-publish contract version.",
+      enum: ["1"],
+      type: "string",
+      "x-zapna-enum-mode": "closed",
+    },
+  });
+  return candidate;
+}
+
+export async function classifyV2024RequiredResponseException(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2024CompatibilityAuthority(root);
+  } catch (error) {
+    return blockedV2024RequiredResponse(error.message);
+  }
+  const expected = createV2024RequiredResponseCandidate(authority.responseProjection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2024RequiredResponse("candidate differs from the exact thirteen-record V2-024 response addition");
+  }
+  const ordinary = classifyV2024ProjectionChanges(authority.responseProjection, candidate);
+  if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
+      canonicalJSONString(V2_024_REQUIRED_RESPONSE_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
+    return blockedV2024RequiredResponse("ordinary comparator did not produce the exact thirteen response records", ordinary);
+  }
+  return {
+    change_class: "additive",
+    required_response_exception_state: "applicable",
+    required_response_exception_ids: [V2_024_REQUIRED_RESPONSE_EXCEPTION_ID],
+    required_response_exception_changes: ordinary.map((change) => ({
+      ...change,
+      change_class: "additive",
+      required_response_exception_id: V2_024_REQUIRED_RESPONSE_EXCEPTION_ID,
+    })),
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishHeaderMutation(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2024CompatibilityAuthority(root);
+  } catch (error) {
+    return blockedV2024PublishHeaderMutation(error.message);
+  }
+  const expected = createV2024PublishHeaderCandidate(authority.headerProjection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2024PublishHeaderMutation(
+      "candidate differs from the exact one-parameter V2-024 publish header mutation",
+    );
+  }
+  const ordinary = classifyV2024ProjectionChanges(authority.headerProjection, candidate);
+  if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
+      canonicalJSONString(V2_024_PUBLISH_HEADER_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
+    return blockedV2024PublishHeaderMutation(
+      "ordinary comparator did not produce the exact publish header record",
+      ordinary,
+    );
+  }
+  return {
+    change_class: "breaking",
+    publish_header_mutation_state: "exact",
+    publish_header_mutation_changes: ordinary,
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishHeaderMigration(root, candidate) {
+  const mutation = await classifyV2024PublishHeaderMutation(root, candidate);
+  if (mutation.publish_header_mutation_state !== "exact") {
+    return blockedV2024PublishHeader(
+      mutation.blocking_reason,
+      mutation.ordinary_compatibility_changes,
+    );
+  }
+  const cutover = await validateV2024CatalogPublishHeaderCutover(root);
+  if (!cutover.valid) {
+    return blockedV2024PublishHeader(cutover.reason, mutation.publish_header_mutation_changes);
+  }
+  return {
+    change_class: "breaking",
+    publish_header_migration_state: "applicable",
+    publish_header_migration_ids: [V2_024_PUBLISH_HEADER_MIGRATION_ID],
+    publish_header_migration_changes: mutation.publish_header_mutation_changes.map((change) => ({
+      ...change,
+      publish_header_migration_id: V2_024_PUBLISH_HEADER_MIGRATION_ID,
+    })),
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishRequestMutation(root, candidate) {
+  let authority;
+  try {
+    authority = await loadV2024CompatibilityAuthority(root);
+  } catch (error) {
+    return blockedV2024PublishRequestMutation(error.message);
+  }
+  const expected = createV2024PublishRequestCandidate(authority.requestProjection);
+  if (canonicalJSONString(candidate) !== canonicalJSONString(expected)) {
+    return blockedV2024PublishRequestMutation(
+      "candidate differs from the exact two-member V2-024 publish request mutation",
+    );
+  }
+  const ordinary = classifyV2024ProjectionChanges(authority.requestProjection, candidate);
+  if (canonicalJSONString(ordinary.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints)) !==
+      canonicalJSONString(V2_024_PUBLISH_REQUEST_EVIDENCE.map(v2024CompatibilityEvidenceKey).sort(compareUnicodeCodePoints))) {
+    return blockedV2024PublishRequestMutation(
+      "ordinary comparator did not produce the exact two publish request records",
+      ordinary,
+    );
+  }
+  return {
+    change_class: "breaking",
+    publish_request_mutation_state: "exact",
+    publish_request_mutation_changes: ordinary,
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function classifyV2024PublishRequestMigration(root, candidate) {
+  const mutation = await classifyV2024PublishRequestMutation(root, candidate);
+  if (mutation.publish_request_mutation_state !== "exact") {
+    return blockedV2024PublishRequest(
+      mutation.blocking_reason,
+      mutation.ordinary_compatibility_changes,
+    );
+  }
+  const cutover = await validateV2024CatalogPublishBodyCutover(root);
+  if (!cutover.valid) {
+    return blockedV2024PublishRequest(
+      cutover.reason,
+      mutation.publish_request_mutation_changes,
+    );
+  }
+  return {
+    change_class: "breaking",
+    publish_request_migration_state: "applicable",
+    publish_request_migration_ids: [V2_024_PUBLISH_REQUEST_MIGRATION_ID],
+    publish_request_migration_changes: mutation.publish_request_mutation_changes.map((change) => ({
+      ...change,
+      publish_request_migration_id: V2_024_PUBLISH_REQUEST_MIGRATION_ID,
+    })),
+    ordinary_compatibility_changes: [],
+  };
+}
+
+export async function validateV2024CatalogPublishHeaderCutover(root) {
+  try {
+    const serviceText = await readFile(join(root, SERVICE_OPENAPI_PATH), "utf8");
+    const service = parseIJSON(serviceText, SERVICE_OPENAPI_PATH);
+    validateV2024PublishVersionHeader(service);
+    const currentHead = gitV2024EvidenceObject(root, ["rev-parse", "HEAD"], "current source SHA");
+    const worktreeBlob = gitV2024EvidenceObject(
+      root,
+      ["hash-object", SERVICE_OPENAPI_PATH],
+      "worktree service OpenAPI Git blob",
+    );
+    const currentBlob = gitV2024EvidenceObject(
+      root,
+      ["rev-parse", `HEAD:${SERVICE_OPENAPI_PATH}`],
+      "current service OpenAPI Git blob",
+    );
+    if (worktreeBlob !== currentBlob) {
+      throw new Error("V2-024 header cutover service OpenAPI differs from the current Git object");
+    }
+    const inventory = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_PATH,
+    );
+    const migration = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_HEADER_MIGRATION_PATH,
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA_PATH,
+      inventory,
+      "header consumer inventory",
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA_PATH,
+      migration,
+      "header migration evidence",
+    );
+    const sourceHead = migration?.candidate_source_sha;
+    if (!/^[0-9a-f]{40}$/.test(sourceHead ?? "")) {
+      throw new Error("V2-024 header migration candidate source SHA is invalid");
+    }
+    const ancestor = spawnSync("git", ["merge-base", "--is-ancestor", sourceHead, currentHead], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    if (ancestor.status !== 0) {
+      throw new Error("V2-024 accepted header candidate is not an ancestor of the current source");
+    }
+    const sourceBlob = gitV2024EvidenceObject(
+      root,
+      ["rev-parse", `${sourceHead}:${SERVICE_OPENAPI_PATH}`],
+      "accepted header service OpenAPI Git blob",
+    );
+    const sourceText = spawnSync(
+      "git",
+      ["show", `${sourceHead}:${SERVICE_OPENAPI_PATH}`],
+      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    );
+    if (sourceText.status !== 0) {
+      throw new Error("V2-024 cannot read the accepted header service OpenAPI Git object");
+    }
+    const sourceService = parseIJSON(sourceText.stdout, `${sourceHead}:${SERVICE_OPENAPI_PATH}`);
+    validateV2024PublishVersionHeader(sourceService);
+    validateV2024PublishBodyMembersAbsent(sourceService);
+    const now = Date.now();
+    validateV2024HeaderConsumerInventory(inventory, sourceHead, sourceBlob, now);
+    validateV2024HeaderMigrationEvidence(migration, inventory, sourceHead, sourceBlob, now);
+    return {
+      valid: true,
+      candidate_source_sha: sourceHead,
+      inventory_sha256: migration.inventory_sha256,
+      service_openapi_git_blob: sourceBlob,
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export async function validateV2024CatalogPublishBodyCutover(root) {
+  try {
+    const header = await validateV2024CatalogPublishHeaderCutover(root);
+    if (!header.valid) {
+      throw new Error(`V2-024 body migration requires separately accepted publish header evidence: ${header.reason}`);
+    }
+    const serviceText = await readFile(join(root, SERVICE_OPENAPI_PATH), "utf8");
+    const service = parseIJSON(serviceText, SERVICE_OPENAPI_PATH);
+    validateV2024PublishVersionHeader(service);
+    const requestCandidate = {
+      service: projectV2024PublishRequestOpenAPI(service),
+    };
+    const bodyMutation = await classifyV2024PublishRequestMutation(root, requestCandidate);
+    if (bodyMutation.publish_request_mutation_state !== "exact") {
+      throw new Error(`V2-024 body migration candidate is not exact: ${bodyMutation.blocking_reason}`);
+    }
+
+    const inventory = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_PATH,
+    );
+    const migration = await readCanonicalV2024CutoverEvidence(
+      root,
+      V2_024_PUBLISH_BODY_MIGRATION_PATH,
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA_PATH,
+      inventory,
+      "body consumer inventory",
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_BODY_MIGRATION_SCHEMA_PATH,
+      migration,
+      "body migration evidence",
+    );
+    const sourceHead = gitV2024EvidenceObject(root, ["rev-parse", "HEAD"], "candidate source SHA");
+    const serviceOpenapiGitBlob = gitV2024EvidenceObject(
+      root,
+      ["rev-parse", `HEAD:${SERVICE_OPENAPI_PATH}`],
+      "service OpenAPI Git blob",
+    );
+    const worktreeServiceOpenapiGitBlob = gitV2024EvidenceObject(
+      root,
+      ["hash-object", SERVICE_OPENAPI_PATH],
+      "worktree service OpenAPI Git blob",
+    );
+    if (worktreeServiceOpenapiGitBlob !== serviceOpenapiGitBlob) {
+      throw new Error("V2-024 publish cutover service OpenAPI differs from the candidate Git object");
+    }
+    const now = Date.now();
+
+    validateV2024BodyConsumerInventory(
+      inventory,
+      sourceHead,
+      serviceOpenapiGitBlob,
+      now,
+    );
+    validateV2024BodyMigrationEvidence(
+      migration,
+      inventory,
+      sourceHead,
+      serviceOpenapiGitBlob,
+      now,
+    );
+    return {
+      valid: true,
+      inventory_sha256: migration.inventory_sha256,
+      service_openapi_git_blob: serviceOpenapiGitBlob,
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function validateV2024PublishVersionHeader(service) {
+  const operation = service?.paths?.["/v1/internal/catalog/publish"]?.post;
+  if (operation?.operationId !== "publishCatalog") {
+    throw new Error("V2-024 publish cutover lacks the exact publishCatalog operation");
+  }
+  const parameters = Array.isArray(operation.parameters) ? operation.parameters : [];
+  const headers = parameters.filter((parameter) =>
+    parameter?.in === "header" && parameter?.name === "X-Internal-API-Version");
+  const header = headers[0];
+  if (headers.length !== 1 ||
+      header.required !== true ||
+      header.schema?.type !== "string" ||
+      canonicalJSONString(header.schema?.enum) !== canonicalJSONString(["1"]) ||
+      header.schema?.["x-zapna-enum-mode"] !== "closed") {
+    throw new Error(
+      "V2-024 publish cutover requires exactly one audited X-Internal-API-Version: 1 header contract",
+    );
+  }
+}
+
+function validateV2024PublishBodyMembersAbsent(service) {
+  for (const [schemaName, member] of V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS) {
+    const schema = service?.components?.schemas?.[schemaName];
+    if (schema?.properties?.[member] !== undefined || schema?.required?.includes(member)) {
+      throw new Error(
+        "V2-024 accepted header baseline must not combine header and body migrations",
+      );
+    }
+  }
+}
+
+function validateV2024HeaderConsumerInventory(inventory, sourceHead, serviceOpenapiGitBlob, now) {
+  assertV2024EvidenceKeys(inventory, [
+    "attestation",
+    "candidate_source_sha",
+    "collected_at",
+    "environments",
+    "exception_id",
+    "no_request_or_response_bodies",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+  ], "header consumer inventory");
+  if (inventory.schema_version !== V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA ||
+      inventory.spec_id !== "V2-024" ||
+      inventory.exception_id !== V2_024_PUBLISH_HEADER_MIGRATION_ID ||
+      inventory.candidate_source_sha !== sourceHead ||
+      inventory.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      inventory.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 header consumer inventory identity or Git binding is invalid");
+  }
+  assertV2024CurrentTime(inventory.collected_at, now, "header consumer inventory collected_at");
+  assertV2024EvidenceKeys(
+    inventory.attestation,
+    ["approved_at", "complete", "platform_deployment_owner_ref"],
+    "header consumer inventory attestation",
+  );
+  if (inventory.attestation.complete !== true ||
+      !nonEmptyString(inventory.attestation.platform_deployment_owner_ref)) {
+    throw new Error("V2-024 header inventory requires unregistered-callers-impossible attestation");
+  }
+  assertV2024CurrentTime(
+    inventory.attestation.approved_at,
+    now,
+    "header consumer inventory attestation approved_at",
+  );
+  if (!Array.isArray(inventory.environments) || inventory.environments.length !== 2) {
+    throw new Error("V2-024 header consumer inventory must contain staging and production");
+  }
+  const environments = new Set();
+  const callerIdentities = new Set();
+  for (const environment of inventory.environments) {
+    assertV2024EvidenceKeys(environment, [
+      "attestation",
+      "callers",
+      "cutover_status",
+      "environment",
+      "inventory_evidence_ref",
+      "inventory_evidence_sha256",
+      "inventory_source",
+      "owner_ref",
+      "queue_worker_producers",
+      "unregistered_callers_impossible",
+    ], "header consumer inventory environment");
+    assertV2024EnvironmentAttestation(environment.attestation, now, environment.environment, "header");
+    if (!["staging", "production"].includes(environment.environment) ||
+        environments.has(environment.environment) ||
+        environment.inventory_source !== "deployment-control-plane" ||
+        !/^evidence:[A-Za-z0-9._:-]+$/.test(environment.inventory_evidence_ref ?? "") ||
+        !/^sha256:[0-9a-f]{64}$/.test(environment.inventory_evidence_sha256 ?? "") ||
+        !nonEmptyString(environment.owner_ref) ||
+        environment.cutover_status !== "cut_over" ||
+        environment.unregistered_callers_impossible !== true) {
+      throw new Error("V2-024 header inventory cannot exclude unknown callers");
+    }
+    environments.add(environment.environment);
+    if (!Array.isArray(environment.queue_worker_producers) ||
+        environment.queue_worker_producers.some((producer) => !nonEmptyString(producer)) ||
+        !Array.isArray(environment.callers)) {
+      throw new Error(`V2-024 ${environment.environment} header caller/queue inventory is incomplete`);
+    }
+    for (const caller of environment.callers) {
+      assertV2024EvidenceKeys(caller, [
+        "cutover_status",
+        "deployed_sha",
+        "header_contract",
+        "owner_ref",
+        "service_identity",
+      ], "header consumer inventory caller");
+      if (!nonEmptyString(caller.service_identity) ||
+          callerIdentities.has(caller.service_identity) ||
+          !nonEmptyString(caller.owner_ref) ||
+          !/^[0-9a-f]{40}$/.test(caller.deployed_sha ?? "") ||
+          caller.header_contract !== V2_024_REQUIRED_PUBLISH_HEADER ||
+          caller.cutover_status !== "cut_over") {
+        throw new Error(`V2-024 ${environment.environment} header caller inventory is invalid`);
+      }
+      callerIdentities.add(caller.service_identity);
+    }
+  }
+  if (!environments.has("staging") || !environments.has("production")) {
+    throw new Error("V2-024 header inventory must prove staging and production");
+  }
+}
+
+function validateV2024HeaderMigrationEvidence(
+  migration,
+  inventory,
+  sourceHead,
+  serviceOpenapiGitBlob,
+  now,
+) {
+  assertV2024EvidenceKeys(migration, [
+    "approved_at",
+    "approvals",
+    "candidate_source_sha",
+    "exception_id",
+    "expires_at",
+    "inventory_sha256",
+    "no_request_or_response_bodies",
+    "cutover_drain",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+    "telemetry",
+  ], "header migration evidence");
+  if (migration.schema_version !== V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA ||
+      migration.spec_id !== "V2-024" ||
+      migration.exception_id !== V2_024_PUBLISH_HEADER_MIGRATION_ID ||
+      migration.candidate_source_sha !== sourceHead ||
+      migration.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      migration.inventory_sha256 !== sha256(canonicalJSONString(inventory)) ||
+      migration.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 header migration evidence identity or Git binding is invalid");
+  }
+  const approvedAt = assertV2024CurrentTime(migration.approved_at, now, "header migration approved_at");
+  assertV2024InventoryAttestationOrder(inventory, approvedAt, "header");
+  const expiresAt = Date.parse(migration.expires_at);
+  if (!isValidDateTime(migration.expires_at) ||
+      expiresAt <= now ||
+      expiresAt - approvedAt > V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS) {
+    throw new Error("V2-024 header migration evidence is expired or invalid");
+  }
+  assertV2024EvidenceKeys(migration.telemetry, [
+    "all_callers_emit_required_header",
+    "evidence_ref",
+    "evidence_sha256",
+    "longest_retry_queue_retention_seconds",
+    "observed_duration_seconds",
+    "source",
+    "unknown_caller_count",
+    "window_ended_at",
+    "window_started_at",
+  ], "header migration telemetry");
+  const windowStartedAt = assertV2024CurrentTime(
+    migration.telemetry.window_started_at,
+    now,
+    "header telemetry window_started_at",
+  );
+  const windowEndedAt = assertV2024CurrentTime(
+    migration.telemetry.window_ended_at,
+    now,
+    "header telemetry window_ended_at",
+  );
+  const retention = migration.telemetry.longest_retry_queue_retention_seconds;
+  const observed = migration.telemetry.observed_duration_seconds;
+  const windowDuration = Math.floor((windowEndedAt - windowStartedAt) / 1000);
+  if (migration.telemetry.source !== "catalog-publish-header-telemetry" ||
+      !/^evidence:[A-Za-z0-9._:-]+$/.test(migration.telemetry.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.telemetry.evidence_sha256 ?? "") ||
+      !Number.isInteger(retention) || retention <= 0 ||
+      !Number.isInteger(observed) ||
+      observed < retention ||
+      observed > windowDuration + 1 ||
+      windowDuration < retention ||
+      windowEndedAt > approvedAt ||
+      migration.telemetry.unknown_caller_count !== 0 ||
+      migration.telemetry.all_callers_emit_required_header !== true) {
+    throw new Error("V2-024 header telemetry must cover retry retention with zero unknown callers");
+  }
+  assertV2024EvidenceKeys(migration.cutover_drain, [
+    "evidence_ref",
+    "evidence_sha256",
+    "headerless_connections",
+    "headerless_in_flight_publish_work",
+    "headerless_instances",
+    "headerless_queued_publish_work",
+    "observed_at",
+  ], "header cutover drain evidence");
+  const drainObservedAt = assertV2024CurrentTime(
+    migration.cutover_drain.observed_at,
+    now,
+    "header cutover drain observed_at",
+  );
+  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.cutover_drain.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.cutover_drain.evidence_sha256 ?? "") ||
+      drainObservedAt > approvedAt ||
+      migration.cutover_drain.headerless_connections !== 0 ||
+      migration.cutover_drain.headerless_in_flight_publish_work !== 0 ||
+      migration.cutover_drain.headerless_instances !== 0 ||
+      migration.cutover_drain.headerless_queued_publish_work !== 0) {
+    throw new Error("V2-024 header cutover must prove zero headerless instances, connections, and work");
+  }
+  validateV2024MigrationApprovals(migration.approvals, approvedAt, now, "header");
+}
+
+async function readCanonicalV2024CutoverEvidence(root, path) {
+  let text;
+  try {
+    text = await readFile(join(root, path), "utf8");
+  } catch {
+    throw new Error(`V2-024 publish cutover is missing external evidence ${path}`);
+  }
+  const value = parseIJSON(text, path);
+  if (`${canonicalJSONString(value)}\n` !== text) {
+    throw new Error(`${path} must be RFC 8785 canonical JSON`);
+  }
+  return value;
+}
+
+async function validateV2024EvidenceSchema(root, schemaPath, value, label) {
+  const schemaText = await readFile(join(root, schemaPath), "utf8");
+  const schema = parseIJSON(schemaText, schemaPath);
+  validateV2024JSONSchemaValue(schema, value, "$", schema);
+  if (schema.additionalProperties !== false || schema.type !== "object") {
+    throw new Error(`V2-024 ${label} schema must remain a closed object`);
+  }
+}
+
+function validateV2024JSONSchemaValue(schema, value, path, rootSchema) {
+  if (typeof schema.$ref === "string") {
+    const segments = schema.$ref.match(/^#\/(.+)$/)?.[1]
+      .split("/")
+      .map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
+    let referenced = rootSchema;
+    for (const segment of segments ?? []) referenced = referenced?.[segment];
+    if (!referenced || segments === undefined) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: unsupported $ref`);
+    }
+    validateV2024JSONSchemaValue(referenced, value, path, rootSchema);
+    return;
+  }
+  if (schema.const !== undefined &&
+      canonicalJSONString(value) !== canonicalJSONString(schema.const)) {
+    throw new Error(`V2-024 evidence schema rejected ${path}: const mismatch`);
+  }
+  if (Array.isArray(schema.enum) &&
+      !schema.enum.some((item) => canonicalJSONString(item) === canonicalJSONString(value))) {
+    throw new Error(`V2-024 evidence schema rejected ${path}: enum mismatch`);
+  }
+  if (schema.type === "object") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected object`);
+    }
+    const properties = schema.properties ?? {};
+    for (const key of schema.required ?? []) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) {
+        throw new Error(`V2-024 evidence schema rejected ${path}.${key}: required`);
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+          throw new Error(`V2-024 evidence schema rejected ${path}.${key}: additional property`);
+        }
+      }
+    }
+    for (const [key, child] of Object.entries(properties)) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        validateV2024JSONSchemaValue(child, value[key], `${path}.${key}`, rootSchema);
+      }
+    }
+  } else if (schema.type === "array") {
+    if (!Array.isArray(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected array`);
+    }
+    if (Number.isInteger(schema.minItems) && value.length < schema.minItems) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minItems`);
+    }
+    if (Number.isInteger(schema.maxItems) && value.length > schema.maxItems) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: maxItems`);
+    }
+    if (schema.uniqueItems === true &&
+        new Set(value.map((item) => canonicalJSONString(item))).size !== value.length) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: uniqueItems`);
+    }
+    if (schema.items) {
+      value.forEach((item, index) =>
+        validateV2024JSONSchemaValue(schema.items, item, `${path}[${index}]`, rootSchema));
+    }
+  } else if (schema.type === "string") {
+    if (typeof value !== "string") {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected string`);
+    }
+    if (Number.isInteger(schema.minLength) && value.length < schema.minLength) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minLength`);
+    }
+    if (schema.pattern && !(new RegExp(schema.pattern)).test(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: pattern`);
+    }
+    if (schema.format === "date-time" && !isValidDateTime(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: date-time`);
+    }
+  } else if (schema.type === "integer") {
+    if (!Number.isInteger(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected integer`);
+    }
+    if (typeof schema.minimum === "number" && value < schema.minimum) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minimum`);
+    }
+    if (typeof schema.maximum === "number" && value > schema.maximum) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: maximum`);
+    }
+  } else if (schema.type === "boolean" && typeof value !== "boolean") {
+    throw new Error(`V2-024 evidence schema rejected ${path}: expected boolean`);
+  }
+}
+
+function assertV2024EnvironmentAttestation(attestation, now, environment, label) {
+  assertV2024EvidenceKeys(
+    attestation,
+    ["approved_at", "complete", "platform_deployment_owner_ref"],
+    `${label} ${environment} environment attestation`,
+  );
+  if (attestation.complete !== true ||
+      !nonEmptyString(attestation.platform_deployment_owner_ref)) {
+    throw new Error(`V2-024 ${label} ${environment} attestation is incomplete`);
+  }
+  assertV2024CurrentTime(
+    attestation.approved_at,
+    now,
+    `${label} ${environment} environment attestation approved_at`,
+  );
+}
+
+function assertV2024InventoryAttestationOrder(inventory, migrationApprovedAt, label) {
+  const collectedAt = Date.parse(inventory.collected_at);
+  const attestationTimes = [
+    ["inventory", Date.parse(inventory.attestation.approved_at)],
+    ...inventory.environments.map((environment) => [
+      environment.environment,
+      Date.parse(environment.attestation.approved_at),
+    ]),
+  ];
+  for (const [environment, attestedAt] of attestationTimes) {
+    if (collectedAt > attestedAt || attestedAt > migrationApprovedAt) {
+      throw new Error(
+        `V2-024 ${label} ${environment} attestation must follow collection and precede migration approval`,
+      );
+    }
+  }
+}
+
+function gitV2024EvidenceObject(root, args, label) {
+  const result = spawnSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const value = result.stdout?.trim();
+  if (result.status !== 0 || !/^[0-9a-f]{40}$/.test(value ?? "")) {
+    throw new Error(`V2-024 publish cutover cannot resolve ${label}`);
+  }
+  return value;
+}
+
+function validateV2024BodyConsumerInventory(inventory, sourceHead, serviceOpenapiGitBlob, now) {
+  assertV2024EvidenceKeys(inventory, [
+    "attestation",
+    "candidate_source_sha",
+    "collected_at",
+    "environments",
+    "exception_id",
+    "no_request_or_response_bodies",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+  ], "consumer inventory");
+  if (inventory.schema_version !== V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA ||
+      inventory.spec_id !== "V2-024" ||
+      inventory.exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID ||
+      inventory.candidate_source_sha !== sourceHead ||
+      inventory.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      inventory.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 consumer inventory identity or Git binding is invalid");
+  }
+  assertV2024CurrentTime(inventory.collected_at, now, "consumer inventory collected_at");
+  assertV2024EvidenceKeys(
+    inventory.attestation,
+    ["approved_at", "complete", "platform_deployment_owner_ref"],
+    "consumer inventory attestation",
+  );
+  if (inventory.attestation.complete !== true ||
+      !nonEmptyString(inventory.attestation.platform_deployment_owner_ref)) {
+    throw new Error("V2-024 consumer inventory requires complete deployment-owner attestation");
+  }
+  assertV2024CurrentTime(
+    inventory.attestation.approved_at,
+    now,
+    "consumer inventory attestation approved_at",
+  );
+  if (!Array.isArray(inventory.environments) || inventory.environments.length !== 2) {
+    throw new Error("V2-024 consumer inventory must contain staging and production");
+  }
+  const environments = new Set();
+  const callerIdentities = new Set();
+  for (const environment of inventory.environments) {
+    assertV2024EvidenceKeys(environment, [
+      "attestation",
+      "callers",
+      "cutover_status",
+      "environment",
+      "inventory_evidence_ref",
+      "inventory_evidence_sha256",
+      "inventory_source",
+      "owner_ref",
+      "queue_worker_producers",
+      "unregistered_callers_impossible",
+    ], "consumer inventory environment");
+    assertV2024EnvironmentAttestation(environment.attestation, now, environment.environment, "body");
+    if (!["staging", "production"].includes(environment.environment) ||
+        environments.has(environment.environment)) {
+      throw new Error("V2-024 consumer inventory environments are invalid");
+    }
+    environments.add(environment.environment);
+    if (environment.inventory_source !== "deployment-control-plane" ||
+        !/^evidence:[A-Za-z0-9._:-]+$/.test(environment.inventory_evidence_ref ?? "") ||
+        !/^sha256:[0-9a-f]{64}$/.test(environment.inventory_evidence_sha256 ?? "") ||
+        !nonEmptyString(environment.owner_ref) ||
+        environment.cutover_status !== "cut_over" ||
+        environment.unregistered_callers_impossible !== true) {
+      throw new Error(
+        `V2-024 ${environment.environment} consumer inventory cannot exclude unknown callers`,
+      );
+    }
+    if (!Array.isArray(environment.queue_worker_producers) ||
+        environment.queue_worker_producers.some((producer) => !nonEmptyString(producer))) {
+      throw new Error(`V2-024 ${environment.environment} queue-worker inventory is incomplete`);
+    }
+    if (!Array.isArray(environment.callers)) {
+      throw new Error(`V2-024 ${environment.environment} caller inventory is invalid`);
+    }
+    for (const caller of environment.callers) {
+      assertV2024EvidenceKeys(caller, [
+        "cutover_status",
+        "deployed_sha",
+        "owner_ref",
+        "request_shape",
+        "service_identity",
+      ], "consumer inventory caller");
+      if (!nonEmptyString(caller.service_identity) ||
+          callerIdentities.has(caller.service_identity) ||
+          !nonEmptyString(caller.owner_ref) ||
+          !/^[0-9a-f]{40}$/.test(caller.deployed_sha ?? "") ||
+          caller.request_shape !== V2_024_REQUIRED_PUBLISH_REQUEST_SHAPE ||
+          caller.cutover_status !== "cut_over") {
+        throw new Error(`V2-024 ${environment.environment} caller inventory is invalid`);
+      }
+      callerIdentities.add(caller.service_identity);
+    }
+  }
+  if (!environments.has("staging") || !environments.has("production")) {
+    throw new Error("V2-024 consumer inventory must prove staging and production");
+  }
+}
+
+function validateV2024BodyMigrationEvidence(
+  migration,
+  inventory,
+  sourceHead,
+  serviceOpenapiGitBlob,
+  now,
+) {
+  assertV2024EvidenceKeys(migration, [
+    "approved_at",
+    "approvals",
+    "candidate_source_sha",
+    "exception_id",
+    "expires_at",
+    "inventory_sha256",
+    "no_request_or_response_bodies",
+    "cutover_drain",
+    "schema_version",
+    "service_openapi_git_blob",
+    "spec_id",
+    "telemetry",
+  ], "request migration evidence");
+  const inventorySha256 = sha256(canonicalJSONString(inventory));
+  if (migration.schema_version !== V2_024_PUBLISH_BODY_MIGRATION_SCHEMA ||
+      migration.spec_id !== "V2-024" ||
+      migration.exception_id !== V2_024_PUBLISH_REQUEST_MIGRATION_ID ||
+      migration.candidate_source_sha !== sourceHead ||
+      migration.service_openapi_git_blob !== serviceOpenapiGitBlob ||
+      migration.inventory_sha256 !== inventorySha256 ||
+      migration.no_request_or_response_bodies !== true) {
+    throw new Error("V2-024 request migration evidence identity or Git binding is invalid");
+  }
+  const approvedAt = assertV2024CurrentTime(migration.approved_at, now, "request migration approved_at");
+  assertV2024InventoryAttestationOrder(inventory, approvedAt, "body");
+  const collectedAt = Date.parse(inventory.collected_at);
+  const inventoryApprovedAt = Date.parse(inventory.attestation.approved_at);
+  const expiresAt = Date.parse(migration.expires_at);
+  if (!isValidDateTime(migration.expires_at) ||
+      expiresAt <= now ||
+      expiresAt - approvedAt > V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS) {
+    throw new Error("V2-024 request migration evidence is expired or has an invalid validity window");
+  }
+
+  assertV2024EvidenceKeys(migration.telemetry, [
+    "all_callers_emit_required_shape",
+    "evidence_ref",
+    "evidence_sha256",
+    "longest_retry_queue_retention_seconds",
+    "observed_duration_seconds",
+    "source",
+    "unknown_caller_count",
+    "window_ended_at",
+    "window_started_at",
+  ], "request migration telemetry");
+  const windowStartedAt = assertV2024CurrentTime(
+    migration.telemetry.window_started_at,
+    now,
+    "telemetry window_started_at",
+  );
+  const windowEndedAt = assertV2024CurrentTime(
+    migration.telemetry.window_ended_at,
+    now,
+    "telemetry window_ended_at",
+  );
+  const retention = migration.telemetry.longest_retry_queue_retention_seconds;
+  const observed = migration.telemetry.observed_duration_seconds;
+  const windowDuration = Math.floor((windowEndedAt - windowStartedAt) / 1000);
+  if (migration.telemetry.source !== "catalog-publish-route-telemetry" ||
+      !/^evidence:[A-Za-z0-9._:-]+$/.test(migration.telemetry.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.telemetry.evidence_sha256 ?? "") ||
+      !Number.isInteger(retention) || retention <= 0 ||
+      !Number.isInteger(observed) ||
+      observed < retention ||
+      observed > windowDuration + 1 ||
+      windowDuration < retention ||
+      windowEndedAt > approvedAt ||
+      collectedAt > inventoryApprovedAt ||
+      inventoryApprovedAt > approvedAt ||
+      migration.telemetry.unknown_caller_count !== 0 ||
+      migration.telemetry.all_callers_emit_required_shape !== true) {
+    throw new Error(
+      "V2-024 request migration telemetry must cover retry retention with zero unknown callers",
+    );
+  }
+
+  assertV2024EvidenceKeys(migration.cutover_drain, [
+    "evidence_ref",
+    "evidence_sha256",
+    "legacy_body_connections",
+    "legacy_body_in_flight_publish_work",
+    "legacy_body_instances",
+    "legacy_body_queued_publish_work",
+    "observed_at",
+  ], "body cutover drain evidence");
+  const drainObservedAt = assertV2024CurrentTime(
+    migration.cutover_drain.observed_at,
+    now,
+    "body cutover drain observed_at",
+  );
+  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.cutover_drain.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.cutover_drain.evidence_sha256 ?? "") ||
+      drainObservedAt > approvedAt ||
+      migration.cutover_drain.legacy_body_connections !== 0 ||
+      migration.cutover_drain.legacy_body_in_flight_publish_work !== 0 ||
+      migration.cutover_drain.legacy_body_instances !== 0 ||
+      migration.cutover_drain.legacy_body_queued_publish_work !== 0) {
+    throw new Error("V2-024 body cutover drain evidence must prove zero legacy-body work and instances");
+  }
+
+  validateV2024MigrationApprovals(migration.approvals, approvedAt, now, "body");
+}
+
+function validateV2024MigrationApprovals(approvals, approvedAt, now, label) {
+  assertV2024EvidenceKeys(
+    approvals,
+    ["api_platform_owner", "deployment_owner"],
+    `${label} migration approvals`,
+  );
+  for (const [role, approval] of Object.entries(approvals)) {
+    assertV2024EvidenceKeys(
+      approval,
+      ["approved", "approved_at", "owner_ref"],
+      `${label} ${role} approval`,
+    );
+    if (approval.approved !== true || !nonEmptyString(approval.owner_ref)) {
+      throw new Error(`V2-024 ${label} migration ${role} approval is invalid`);
+    }
+    const roleApprovedAt = assertV2024CurrentTime(
+      approval.approved_at,
+      now,
+      `${label} ${role} approved_at`,
+    );
+    if (roleApprovedAt > approvedAt) {
+      throw new Error(`V2-024 ${label} migration ${role} approval is newer than cutover approval`);
+    }
+  }
+}
+
+function assertV2024EvidenceKeys(value, keys, label) {
+  if (value === null ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      canonicalJSONString(Object.keys(value).sort()) !== canonicalJSONString([...keys].sort())) {
+    throw new Error(`V2-024 ${label} has missing or extra fields`);
+  }
+}
+
+function assertV2024CurrentTime(value, now, label) {
+  const timestamp = Date.parse(value);
+  if (!isValidDateTime(value) ||
+      timestamp > now ||
+      now - timestamp > V2_024_CUTOVER_EVIDENCE_MAX_AGE_MS) {
+    throw new Error(`V2-024 ${label} is stale or invalid`);
+  }
+  return timestamp;
+}
+
+function blockedV2024PublishRequestMutation(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_request_mutation_state: "blocked",
+    publish_request_mutation_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function blockedV2024PublishHeaderMutation(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_header_mutation_state: "blocked",
+    publish_header_mutation_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function blockedV2024PublishHeader(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_header_migration_state: "blocked",
+    publish_header_migration_ids: [],
+    publish_header_migration_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function classifyV2024ProjectionChanges(baseline, current) {
+  return Object.keys(baseline).flatMap((surface) =>
+    classifyOpenAPIChange(baseline[surface], current[surface], "V2-050").changes
+      .map((change) => ({ surface, ...change })));
+}
+
+function blockedV2024RequiredResponse(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    required_response_exception_state: "blocked",
+    required_response_exception_ids: [],
+    required_response_exception_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
+function blockedV2024PublishRequest(reason, ordinary = []) {
+  return {
+    change_class: "breaking",
+    publish_request_migration_state: "blocked",
+    publish_request_migration_ids: [],
+    publish_request_migration_changes: [],
+    ordinary_compatibility_changes: ordinary,
+    blocking_reason: reason,
+  };
+}
+
 export async function loadV2033RequiredResponseAuthority(root) {
   const authority = await deriveV2033RequiredResponseProjection(root);
   const { projection, reviewedHead } = authority;
@@ -1284,6 +2807,143 @@ function v2033RequiredResponseExpectedEvidence() {
 
 function v2033RequiredResponseEvidenceKey(item) {
   return `${item.surface}\u0000${item.message}\u0000${item.path}\u0000${item.compatibility_exempt}`;
+}
+
+function v2024CompatibilityEvidenceKey(item) {
+  return `${item.surface}\u0000${item.message}\u0000${item.path}\u0000${item.compatibility_exempt}`;
+}
+
+function projectV2024CompatibilityOpenAPI(openapi, surface, inventory) {
+  const paths = {};
+  for (const [method, path, operationId] of inventory) {
+    const sourcePathItem = openapi?.paths?.[path];
+    const operation = sourcePathItem?.[method];
+    if (!operation || operation.operationId !== operationId) {
+      throw new Error(`V2-024 ${surface} source lacks exact ${method.toUpperCase()} ${path} ${operationId}`);
+    }
+    if (!paths[path]) {
+      paths[path] = Object.fromEntries(
+        Object.entries(sourcePathItem)
+          .filter(([key]) => !isHTTPMethod(key))
+          .map(([key, value]) => [key, structuredClone(value)]),
+      );
+    }
+    paths[path][method] = structuredClone(operation);
+  }
+  const projection = {
+    openapi: openapi.openapi,
+    info: structuredClone(openapi.info),
+    paths,
+    components: {},
+  };
+  for (const key of ["jsonSchemaDialect", "servers", "tags", "externalDocs"]) {
+    if (openapi[key] !== undefined) projection[key] = structuredClone(openapi[key]);
+  }
+  includeV2033ReferenceClosure(openapi, projection);
+  return projection;
+}
+
+function projectV2024ResponseOpenAPI(openapi, surface, inventory) {
+  const projection = projectV2024CompatibilityOpenAPI(openapi, surface, inventory);
+  stripV2024PublishHeader(projection);
+  stripV2024PublishBodyMembers(projection);
+  return projection;
+}
+
+function projectV2024PublishHeaderOpenAPI(openapi) {
+  const projection = projectV2024CompatibilityOpenAPI(
+    openapi,
+    "service",
+    V2_024_REQUEST_OPERATIONS.service,
+  );
+  stripV2024PublishBodyMembers(projection);
+  return projection;
+}
+
+function projectV2024PublishRequestOpenAPI(openapi) {
+  const projection = projectV2024CompatibilityOpenAPI(
+    openapi,
+    "service",
+    V2_024_REQUEST_OPERATIONS.service,
+  );
+  stripV2024PublishHeader(projection);
+  return projection;
+}
+
+function stripV2024PublishHeader(projection) {
+  const operation = projection.paths?.["/v1/internal/catalog/publish"]?.post;
+  if (Array.isArray(operation?.parameters)) {
+    operation.parameters = operation.parameters.filter((parameter) =>
+      parameter?.in !== "header" || parameter?.name !== "X-Internal-API-Version");
+  }
+}
+
+function stripV2024PublishBodyMembers(projection) {
+  for (const [schemaName, member] of V2_024_PUBLISH_REQUEST_SCHEMA_ADDITIONS) {
+    const schema = projection.components?.schemas?.[schemaName];
+    if (!schema) continue;
+    delete schema.properties?.[member];
+    if (Array.isArray(schema.required)) {
+      schema.required = schema.required.filter((name) => name !== member);
+    }
+  }
+}
+
+function assertNoV2024CompatibilityPlacements(responseProjection, headerProjection, requestProjection) {
+  const responsePlacements = [];
+  const forbiddenResponseMembers = new Set(["catalog_kind", "primary_image_state", "listing_fanout_updated_count"]);
+  walkJSON(responseProjection, (_value, key, path) => {
+    if (forbiddenResponseMembers.has(key)) responsePlacements.push(path);
+  });
+  if (responsePlacements.length > 0) {
+    throw new Error(`V2-024 response pre-change projection already contains compatibility members: ${responsePlacements.join(", ")}`);
+  }
+  const headerPlacements = [];
+  walkJSON(headerProjection, (value, key, path) => {
+    if (key === "name" && value === "X-Internal-API-Version") headerPlacements.push(path);
+  });
+  if (headerPlacements.length > 0) {
+    throw new Error(`V2-024 header pre-change projection already contains migration members: ${headerPlacements.join(", ")}`);
+  }
+  const requestPlacements = [];
+  walkJSON(requestProjection, (_value, key, path) => {
+    if (key === "catalog_kind" || key === "primary_image_state") requestPlacements.push(path);
+  });
+  if (requestPlacements.length > 0) {
+    throw new Error(`V2-024 request pre-change projection already contains compatibility members: ${requestPlacements.join(", ")}`);
+  }
+}
+
+function addV2024RequiredSchemaMember(schema, schemaName, member, requiredAfter, enumValues) {
+  if (!schema || schema.type !== "object" || !schema.properties || !Array.isArray(schema.required)) {
+    throw new Error(`V2-024 target schema ${schemaName} is invalid`);
+  }
+  if (Object.hasOwn(schema.properties, member) || schema.required.includes(member)) {
+    throw new Error(`V2-024 target schema ${schemaName} already contains ${member}`);
+  }
+  const index = schema.required.indexOf(requiredAfter);
+  if (index < 0) {
+    throw new Error(`V2-024 target schema ${schemaName} lacks ${requiredAfter}`);
+  }
+  schema.properties[member] = enumValues
+    ? { type: "string", enum: [...enumValues], "x-zapna-enum-mode": "closed" }
+    : { type: "integer", minimum: 0 };
+  schema.required.splice(index + 1, 0, member);
+}
+
+function setV2024ExampleMember(candidate, surface, path, method, status, memberPath, value) {
+  const operation = candidate?.[surface]?.paths?.[path]?.[method];
+  let current = operation?.responses?.[status]?.content?.["application/json"]?.example?.data;
+  if (!current) {
+    throw new Error(`V2-024 ${surface} ${method.toUpperCase()} ${path} response example is missing`);
+  }
+  for (const segment of memberPath.slice(0, -1)) {
+    current = current?.[segment];
+    if (!current || typeof current !== "object") {
+      throw new Error(`V2-024 ${surface} ${method.toUpperCase()} ${path} example path is missing ${segment}`);
+    }
+  }
+  current[memberPath.at(-1)] = value;
 }
 
 function projectV2033RequiredResponseOpenAPI(openapi, surface) {

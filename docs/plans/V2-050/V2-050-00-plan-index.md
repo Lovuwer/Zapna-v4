@@ -41,6 +41,15 @@
 - [x] Run `docs/plans/V2-050/V2-050-08-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence and no required gate is in report-only mode without the sign-offs defined by the spec.
 - [ ] Run `docs/plans/V2-050/V2-050-09-v2-033-required-response-exception.md` only after V2-033 Plan 27 records `slice_scope_verdict: APPROVE_SLICE_SCOPE` for the exact runtime head. Plan 09 amends the active V2-050 contract and API classifier for the one named, non-emergency exception `v2_033_import_kind_required_response_addition_v1`; it must complete before V2-033 Plan 28 starts.
 - [ ] Run `docs/plans/V2-050/V2-050-10-v2-033-required-response-exception-review.md` against the exact Plan 09 commit. V2-033 Plan 28 remains gated until both independent reviewers return review-clean slice verdicts for that exact head.
+- [ ] Run V2-024 Plan 12 Task 1 from
+  `docs/plans/V2-024/V2-024-12-catalog-kind-primary-image-v2-050-integration.md`
+  before its wire-contract tasks. This V2-050-owned foundation adds only the
+  two literal, non-emergency V2-024 classifier rules, their Git-derived
+  projections, and hostile mutation tests. Both live subsets remain
+  `not_applicable`, empty, and ID-free until the exact wire changes exist.
+- [ ] Independently review the exact V2-024 Plan 12 Task 1 foundation commit
+  before any V2-024 OpenAPI, generated-client, package, or runtime integration
+  consumes it.
 
 ## Parallel Agent Split
 
@@ -74,6 +83,39 @@
 - [x] Rollback must preserve route registry rows, audit events, compatibility aggregates, EAS rollout decisions, and generated-client evidence.
 - [ ] `v2_033_import_kind_required_response_addition_v1` is a named non-emergency classification exception, not a reusable policy: Plan 09 proves it with a canonical projection bound to the exact review-clean Plan 27 head and a byte-identical old client exercised through a response-only adapter; live Plan 09 exception subsets remain `not_applicable`, empty, and ID-free while ordinary baseline additions remain separately visible, and V2-033 Plans 28-29 own the first actual exception-subset assertion after the field is published. It applies atomically to the exact V2-033 response members and operations named in Plan 09, never authorizes a request/parameter/cursor/job/row field, and cannot use the V2-050 emergency-exception path.
 - [ ] The three frozen compatibility baselines and their SHA constants remain immutable. Plan 09 uses a bounded synthetic pre-change fixture because the frozen baselines predate the V2-033 parse routes; neither Plan 09 nor V2-033 Plan 28 may refresh those baselines to manufacture comparison authority.
+- [ ] `v2_024_catalog_compatibility_required_response_addition_v1` is atomic
+  across exactly five storefront and eight full-service operation/member
+  records.
+- [ ] `v2_024_catalog_publish_internal_api_version_header_migration_v1` is a
+  named non-emergency controlled header-parameter migration for only the exact
+  required closed `X-Internal-API-Version: 1` semantic addition on
+  `POST /v1/internal/catalog/publish`. It covers no body, response, route,
+  auth, idempotency, client, generated artifact, or baseline change.
+- [ ] `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`
+  is atomic across exactly two request-body members on
+  `POST /v1/internal/catalog/publish` and is executable only against the
+  separately accepted header-only baseline and evidence.
+- [ ] Neither V2-024 exception is generic, reusable, or emergency authority.
+  The request migration remains unusable without authoritative deployed-caller,
+  telemetry-window, and drain evidence. Repository search does not satisfy
+  that evidence gate.
+- [ ] The V2-024 header and body migration validators consume four separate
+  closed schemas under `packages/api-contracts/fixtures/v2-024/` and RFC 8785
+  canonical external evidence bound to the candidate source SHA and service
+  OpenAPI Git blob. Missing, stale, expired, unknown-caller, short-window, or
+  nonzero pre-cutover drain evidence blocks applicability with no exception ID.
+- [ ] Header and body comparison projections exclude each other. Neither
+  exception can classify a combined header-plus-body mutation, and the body
+  migration cannot apply until a separate header-only commit is accepted and
+  its canonical evidence proves
+  zero headerless instances, connections, queued work, and in-flight work.
+- [ ] Required order is Plan 12A authority, independent review, header-only
+  Huma/runtime commit, accepted header inventory/telemetry/cutover evidence,
+  accepted body preflight, two-member Plan 12B body commit, and Plan 13 final
+  re-verification. Plan 13 never first supplies a Plan 12B prerequisite.
+- [ ] An empty caller or queue-producer array is valid only with complete
+  staging and production attestations, explicit proof that unregistered
+  callers are impossible, matching Git bindings, and zero unknown callers.
 
 ## Spec Coverage Matrix
 
@@ -89,6 +131,7 @@
 | Acceptance criteria, rollout plan, rollback plan, Definition of Done, production enablement, independent readiness decision | `V2-050-08-production-readiness-review.md` |
 | Named non-emergency classification exception for the atomic V2-033 `import_kind` required-response addition, synthetic pre-change authority, and executable old-client parsing proof | `V2-050-09-v2-033-required-response-exception.md` |
 | Independent forensic and source-authority review of the V2-033 required-response exception before V2-033 Plan 28 | `V2-050-10-v2-033-required-response-exception-review.md` |
+| Literal V2-024 13-record catalog response exception and two-member controlled internal publish request migration foundation | `../V2-024/V2-024-12-catalog-kind-primary-image-v2-050-integration.md` Task 1 |
 
 ## Final Verification For V2-050 Plan Set
 

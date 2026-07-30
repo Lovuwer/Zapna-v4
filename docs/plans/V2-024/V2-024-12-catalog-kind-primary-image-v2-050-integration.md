@@ -59,8 +59,22 @@ baselines.
   `api:generate` command and no other client
 - Create: `packages/api-contracts/fixtures/v2-024/catalog-kind-primary-image-old-client.mjs`
 - Create: `packages/api-contracts/fixtures/v2-024/catalog-kind-primary-image-compatibility.json`
-- Create: `packages/api-contracts/fixtures/v2-024/catalog-publish-consumer-inventory.json`
-- Create: `packages/api-contracts/fixtures/v2-024/catalog-publish-request-migration.json`
+- Create schema:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-header-consumer-inventory.schema.json`
+- Create schema:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-header-migration.schema.json`
+- Create schema:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-body-consumer-inventory.schema.json`
+- Create schema:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-body-migration.schema.json`
+- External input:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-header-consumer-inventory.json`
+- External input:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-header-migration.json`
+- External input:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-body-consumer-inventory.json`
+- External input:
+  `packages/api-contracts/fixtures/v2-024/catalog-publish-body-migration.json`
 - Evidence: `docs/release/production-readiness/v2-024/reviews/12-catalog-kind-primary-image-v2-050/verification-commands.json`
 
 ## Contract Surface
@@ -98,21 +112,29 @@ baselines.
   exception. Do not add a `/v2` route: the legacy operation has no safe
   semantics for an orderable listing that omits `primary_image_state`, and
   accepted V2-025 evidence does not bind `catalog_kind`.
-- Amend FR-050-003 with exactly two literal, non-reusable exceptions:
+- Amend FR-050-003 with exactly three literal, non-reusable exceptions:
   `v2_024_catalog_compatibility_required_response_addition_v1` and
+  `v2_024_catalog_publish_internal_api_version_header_migration_v1` and
   `v2_024_catalog_kind_primary_image_state_publish_request_migration_v1`.
 - The response exception is the atomic 13-record cross-artifact inventory:
   the five storefront records and the eight service records named above.
   It covers only those response members and their closed enum schemas; it
   covers no request, parameter, cursor, job, row, route, or unrelated response.
-- The request exception covers only
+- The header exception covers only the semantic addition of required closed
+  `X-Internal-API-Version: 1` to `POST /v1/internal/catalog/publish`. It covers
+  no body, response, route, auth, idempotency, client, generated artifact, or
+  baseline mutation and remains unusable until its own caller, telemetry, and
+  zero-headerless-drain evidence passes.
+- The body request exception covers only
   `POST /v1/internal/catalog/publish`,
-  `X-Internal-API-Version: 1`,
   `CatalogPublishProductInput.catalog_kind`, and
-  `CatalogPublishListingInput.primary_image_state`. It is unusable until
+  `CatalogPublishListingInput.primary_image_state`. It is executable only
+  against the separately accepted header-only baseline/evidence and is
+  unusable until
   authoritative staging and production deployment/service-identity inventory
   proves every caller known and cut over, route telemetry spans the longest
-  retry/queue-retention window, and Plan 13 proves zero old instances,
+  retry/queue-retention window, and a pre-Plan-12B cutover checkpoint proves
+  zero old instances,
   connections, and queued/in-flight publish work.
 - Repository search is not consumer inventory. Missing, unverifiable, or
   unknown deployed callers block the request-wire cutover and route
@@ -134,9 +156,12 @@ baselines.
   pre-change projection. Its live subset remains `not_applicable` before the
   fields are published and becomes applicable only for the exact 13 records
   after Plan 12B.
-- Exercise the exact request exception through a synthetic projection in Plan
-  12A. Its live subset remains `not_applicable` until the two required request
-  members are published after the external cutover preflight passes.
+- Exercise the exact header and body exceptions through separate synthetic
+  projections in Plan 12A. The header projection excludes both body members;
+  the body projection excludes the header. Neither classifier may accept a
+  combined mutation under one exception. Each live subset remains
+  `not_applicable` until its own wire member(s) exist and remains `blocked`
+  with empty IDs until its own external cutover preflight passes.
 - Never refresh or edit frozen compatibility baselines to manufacture a pass.
   They remain byte-identical throughout this checkpoint.
 - Execute the committed old generated client against representative new JSON
@@ -154,15 +179,35 @@ require a failure caused by the absent field/classification. After the minimum
 source change or generated output, rerun it and require exit `0`; retain both
 artifacts.
 
+### Required execution order
+
+1. Commit and independently review Plan 12A's classifier, schema, and evidence
+   authority while all live subsets remain `not_applicable`.
+2. Add the required closed `X-Internal-API-Version: 1` header in a separate
+   header-only Huma/runtime commit that adds neither body member.
+3. Accept canonical external header inventory, telemetry, and `cutover_drain`
+   evidence against that exact header-only Git ancestor and service OpenAPI
+   blob. Caller and queue-producer arrays may be empty when both staging and
+   production attestations are complete and explicitly prove unregistered
+   callers impossible; zero unknown callers remains mandatory.
+4. Accept canonical external body preflight evidence, then execute Plan 12B
+   for only the two required body members against the accepted header
+   ancestor. Body caller and queue-producer arrays have the same attested-zero
+   semantics.
+5. Execute Plan 13 after the combined candidate exists. Plan 13 re-verifies
+   the accepted header and body cutover checkpoints; it never first supplies a
+   prerequisite needed to create Plan 12B.
+
 ### Task 1: Plan 12A — authorize and test the bounded V2-050 rules
 
-- [ ] Amend the active V2-050 spec and Plan 00 index with the two exact named
+- [ ] Amend the active V2-050 spec and Plan 00 index with the three exact named
   exceptions above; do not create a generic exception registry or emergency
   bypass.
-- [ ] Add a Git-derived synthetic pre-change projection and mutation tests for
-  the exact 13 response records and two request members. Frozen compatibility
-  baselines remain byte-identical.
-- [ ] Keep both live exception subsets `not_applicable`, with empty IDs and
+- [ ] Add Git-derived synthetic pre-change projections and mutation tests for
+  the exact 13 response records, one header parameter, and two request-body
+  members. Add hostile combined-live proof that no single exception masks the
+  other. Frozen compatibility baselines remain byte-identical.
+- [ ] Keep all three live exception subsets `not_applicable`, with empty IDs and
   changes, until the corresponding wire members exist. Independently review
   this foundation commit before consuming it.
 
@@ -181,8 +226,10 @@ artifacts.
 - [ ] After the controlled-cutover preflight passes, prove both publish request
   members are required in the service schema and omission fails before storage
   and idempotency. They are internal and do not enter the storefront client.
-- [ ] Prove unknown values cannot enter generated current-client request types
-  or pass server contract validation.
+- [ ] Prove unknown values cannot pass the full-service OpenAPI/Huma request
+  enums. Generated public-client proof is limited to the closed response
+  unions; internal publish request enums and operation types remain absent
+  from the storefront client.
 
 ### Task 3: RED compatibility and old-client tests
 
@@ -203,20 +250,29 @@ artifacts.
 
 ### Task 4: Collect external publish-cutover evidence
 
-- [ ] Treat `catalog-publish-consumer-inventory.json` and
-  `catalog-publish-request-migration.json` as external-evidence inputs. Record
+- [ ] Treat the separate header/body consumer inventories and migration files
+  listed under Owned Shared Files as external-evidence inputs. Record
   inventory source, environment, owner, deployed SHA, collection time,
   telemetry window, request shape, queue/worker producer, and cutover status.
 - [ ] Require platform/deployment-owner attestation that unregistered callers
-  are impossible or are listed. An unknown or unverifiable caller blocks Plan
-  12B.
+  are impossible or are listed. Header evidence must prove the longest
+  retry/queue telemetry window and zero headerless instances, connections,
+  in-flight work, and queued work before the header baseline is accepted.
+  Body evidence must independently prove no legacy-body caller/work remains.
+  Empty caller or queue-producer arrays are valid only when both staging and
+  production are present, their attestations are complete, unregistered
+  callers are explicitly impossible, Git bindings match, and unknown callers
+  remain zero.
+  An unknown or unverifiable caller blocks Plan 12B.
 - [ ] Reproduce ordinary `api:compat` classification. Never refresh a baseline,
   use an emergency exception, substitute repository search for deployment
   evidence, or claim a pass while any consumer is unknown.
 
-### Task 5: Plan 12B — update Huma schemas and route inventory
+### Task 5: Plan 12B — update the two body schemas and route inventory
 
-- [ ] Add the fields and closed enums to existing V2-024 API types and examples.
+- [ ] Starting from the independently accepted header-only ancestor, add only
+  the two body fields and closed enums to existing V2-024 API types and
+  examples. Do not combine or recreate the header migration in this commit.
 - [ ] Keep route paths, operation IDs, auth classes, tenant sources,
   capabilities, idempotency scopes, rate-limit policies, problem codes, and
   audit actions unchanged.
