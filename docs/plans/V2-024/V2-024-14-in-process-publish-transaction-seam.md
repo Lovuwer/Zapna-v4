@@ -64,15 +64,22 @@ V2-025, and V2-068 files are forbidden.
   before-state; `ApplyCatalog` validates and writes V2-024-owned catalog rows
   and ensures each newly created listing has a zero/unknown V2-024
   `stock_snapshot` but does not publish imported availability; `Finalize`
-  verifies V2-068's transaction-local
-  projection result, computes the protected after-state, and writes the
-  V2-024 receipt and catalog audit facts.
+  verifies persisted transaction-local stock projection results through a
+  catalog-owned narrow verification input, computes the protected after-state,
+  and writes the V2-024 receipt and catalog audit facts. The verifier accepts
+  the existing legacy V2-024 projection result or, later, a V2-068 rebase
+  result only by checking the same persisted scoped listing/version/quantity
+  facts; it does not import, invoke, or require V2-068.
 - [ ] The opaque prepared value is single-use, bound to the same transaction,
   scope, expected version, and input hash. Callers cannot skip validation,
   substitute counts/hashes, finalize twice, or finalize before all expected
   stock projection results exist.
 - [ ] The staged functions never start, commit, or roll back a transaction,
   write V2-025 idempotency/apply ledgers, or invoke V2-068 themselves.
+- [ ] Define the transaction-bound projection verification value inside
+  V2-024. It contains only scoped listing IDs, expected persisted snapshot
+  versions/quantities, and source fact digests. It cannot write projection
+  state or identify the producing implementation.
 - [ ] Preserve error classes, hashes, versions, audit payloads, ordering, and
   privacy behavior byte-for-byte where externally observable.
 
@@ -81,7 +88,8 @@ V2-025, and V2-068 files are forbidden.
 - [ ] Keep the existing HTTP handler’s authorization, canonical request,
   idempotency, and `WithTenant` transaction wrapper.
 - [ ] Inside that transaction, bind the capability and call
-  Prepare/ApplyCatalog/the legacy V2-024 stock projection/Finalize, retaining
+  Prepare/ApplyCatalog/the legacy V2-024 stock projection/catalog-owned
+  verification/Finalize, retaining
   the accepted receipt/audit/same-transaction stored-response behavior.
 - [ ] Prove the handler begins exactly one transaction and the extracted
   operation begins none.
@@ -103,7 +111,12 @@ V2-025, and V2-068 files are forbidden.
   the exact rows/versions or returns the stable concurrent-change result; it
   never creates an orphan, duplicate, or unlocked rebase.
 - [ ] Prove direct legacy stock upsert cannot be reached from the composed
-  V2-025 seam and a missing/mismatched V2-068 result blocks Finalize.
+  V2-025 seam and a missing/mismatched persisted projection result blocks
+  Finalize regardless of whether the producer is the legacy V2-024 path or the
+  later V2-068 rebase.
+- [ ] Prove Plan 14 compiles and its legacy route tests pass before V2-068
+  exists, while a narrow fake can later supply an equivalent verified
+  persisted result without adding a V2-068 dependency.
 - [ ] Add new-listing and concurrent-create barrier tests, expected
   snapshot/account version assertions, and rollback after each bootstrap,
   lock, rebase, and finalize boundary.
