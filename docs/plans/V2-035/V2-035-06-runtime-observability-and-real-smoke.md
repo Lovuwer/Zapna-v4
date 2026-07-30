@@ -1,8 +1,9 @@
 # V2-035 Plan 06: Runtime, Observability, And Real Gemini Smoke
 
-## Runtime handoff
+## Post-integration boundary
 
-After Plan 05, only the combined V2-050 integration lane may modify:
+Plan 05 first supplies a review-clean product/runtime contract. The combined
+V2-050 integration lane then composes it and is the only lane that may modify:
 
 - `services/core/internal/httpserver/**`
 - `services/core/cmd/core/**`
@@ -10,14 +11,14 @@ After Plan 05, only the combined V2-050 integration lane may modify:
 - `services/core/internal/observability/**`
 - secure backend configuration/secret injection path
 
-The V2-035 product checkpoint supplies typed constructors/config validation,
-provider behavior, safe event types, and job handler. It does not register
-routes/jobs or edit central composition.
+This plan starts only after that combined checkpoint is merged and
+review-clean. It verifies composition and runs the product-owned harness; it
+does not reopen shared files.
 
 ## Tasks
 
-- [ ] Hand the mapping store/service/worker constructors and distinct V2-035
-  service identity to the combined lane; prove that lane composes them once.
+- [ ] Prove the combined lane composes the reviewed mapping
+  store/service/worker constructors and distinct V2-035 service identity once.
 - [ ] Keep provider/model/endpoint configuration backend-owned, guard default
   off, deadlines bounded, cancellation propagated, and provider I/O outside
   transactions.
@@ -52,12 +53,18 @@ readiness only; it does not block the disabled fake-verified repository slice.
 
 ## Verification
 
-Run focused runtime, worker, cancellation, observability, secret-leak, config,
-and smoke-harness tests through the worker, plus:
+Run through `zapna-cloud-worker` from repository root. The first command must
+select at least one test and may not skip:
 
 ```powershell
+Push-Location services/core; go test ./internal/mapping ./internal/httpserver ./cmd/core -run "Test.*(Runtime|Worker|Cancellation|Observability|Secret|Config|Smoke|Composition)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm repo:observability -- --spec V2-035 --report json
 corepack pnpm repo:security -- --spec V2-035 --report json
 ```
 
-Commit runtime and safe smoke evidence separately.
+Record exact exits, selected/pass/fail/skip counts (zero skips required),
+durations, and report paths. Run the fake-provider smoke unconditionally.
+Run the real-provider smoke only when the external credential gate is
+available; an unavailable real credential is recorded as external evidence,
+never as a fake pass. Commit post-composition verification and safe smoke
+evidence separately.
