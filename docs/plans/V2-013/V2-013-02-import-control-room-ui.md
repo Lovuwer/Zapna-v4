@@ -22,6 +22,8 @@ V2-050 clients.
   package manifest, and test configuration only as minimally required.
 - Create the framework-native `/operator/imports` route and components under
   `apps/operator-dashboard/src/imports/`.
+- Create the concrete import-control-room adapter over the newly generated
+  V2-050 client and extend the existing `src/api-client.ts` wrapper minimally.
 - Create focused component, accessibility, interaction, and responsive tests.
 
 Product services, SQL, backend state machines, shared OpenAPI, generated
@@ -31,6 +33,8 @@ clients, and central runtime wiring are forbidden.
 
 ### Task 1: Build the route shell
 
+- [ ] Implement Plan 01’s port exclusively through the generated V2-050 client;
+  add no URL strings, `fetch`, Axios instance, or parallel transport layer.
 - [ ] Reuse existing auth/routing/query/error/component patterns.
 - [ ] Add only the minimum navigation needed to reach `/operator/imports`.
 - [ ] Use semantic landmarks and a clear page heading; provide skip link and
