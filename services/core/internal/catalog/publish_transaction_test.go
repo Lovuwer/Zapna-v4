@@ -138,6 +138,50 @@ func TestCatalogPublishTransactionPreparedValueIsSingleUseAndTransactionBound(t 
 	}
 }
 
+func TestCatalogPublishTransactionCopyCannotBypassSingleUseLifecycle(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+
+	applyCopy := *prepared
+	if err := publisher.ApplyCatalog(context.Background(), &applyCopy); err != nil {
+		t.Fatalf("apply through copied handle: %v", err)
+	}
+	if err := publisher.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("original handle repeated apply error = %v, want invalid stage", err)
+	}
+
+	projectionCopy := *prepared
+	verification, err := publisher.applyLegacyStockProjection(context.Background(), &projectionCopy)
+	if err != nil {
+		t.Fatalf("legacy projection through copied handle: %v", err)
+	}
+	if _, err := publisher.applyLegacyStockProjection(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("original handle repeated legacy projection error = %v, want invalid stage", err)
+	}
+
+	finalizeCopy := *prepared
+	response, err := publisher.Finalize(context.Background(), &finalizeCopy, verification)
+	if err != nil {
+		t.Fatalf("finalize through copied handle: %v", err)
+	}
+	if response.MutationCounts.Created.Category != 1 ||
+		response.MutationCounts.Created.Product != 1 ||
+		response.MutationCounts.Created.Listing != 1 ||
+		response.MutationCounts.Created.Stock != 1 {
+		t.Fatalf("copied-handle mutation counts = %#v, want shared created counts", response.MutationCounts)
+	}
+	if _, err := publisher.Finalize(context.Background(), prepared, verification); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("original handle repeated finalize error = %v, want invalid stage", err)
+	}
+}
+
 func TestCatalogPublishTransactionConcurrentApplyAllowsOneWriter(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	request := validCatalogPublishRequest()

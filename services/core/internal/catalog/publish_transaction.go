@@ -69,22 +69,26 @@ type catalogPublishTransactionIdentity struct {
 // PreparedCatalogPublish is an opaque, single-use catalog operation bound to
 // the transaction that prepared it.
 type PreparedCatalogPublish struct {
-	owner                *catalogPublishTransactionIdentity
+	owner          *catalogPublishTransactionIdentity
+	lifecycle      *catalogPublishLifecycle
+	inputHash      string
+	request        PublishApplyRequest
+	scope          PublishApplyScope
+	params         publishApplyParams
+	beforeHash     string
+	ledgerID       string
+	appliedAt      time.Time
+	rowCounts      PublishApplyRowCounts
+	warnings       []PublishApplyWarning
+	productsBefore map[string]coredb.CatalogProduct
+	listingsBefore map[string]coredb.CatalogListing
+	siblings       []coredb.CatalogProductSiblingListingID
+	stockExisted   map[string]bool
+}
+
+type catalogPublishLifecycle struct {
 	stage                atomic.Uint32
-	inputHash            string
-	request              PublishApplyRequest
-	scope                PublishApplyScope
-	params               publishApplyParams
-	beforeHash           string
-	ledgerID             string
-	appliedAt            time.Time
-	rowCounts            PublishApplyRowCounts
 	mutationCounts       PublishMutationCounts
-	warnings             []PublishApplyWarning
-	productsBefore       map[string]coredb.CatalogProduct
-	listingsBefore       map[string]coredb.CatalogListing
-	siblings             []coredb.CatalogProductSiblingListingID
-	stockExisted         map[string]bool
 	legacyProjectionUsed bool
 }
 
@@ -283,6 +287,7 @@ func (transaction *CatalogPublishTransaction) Prepare(
 	}
 	prepared := &PreparedCatalogPublish{
 		owner:          transaction.identity,
+		lifecycle:      &catalogPublishLifecycle{},
 		inputHash:      catalogPublishInputHash(scope, request),
 		request:        request,
 		scope:          scope,
@@ -297,7 +302,7 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		siblings:       append([]coredb.CatalogProductSiblingListingID(nil), siblings...),
 		stockExisted:   make(map[string]bool, len(params.stocks)),
 	}
-	prepared.stage.Store(uint32(catalogPublishStagePrepared))
+	prepared.lifecycle.stage.Store(uint32(catalogPublishStagePrepared))
 	return prepared, nil
 }
 
@@ -337,9 +342,10 @@ func (transaction *CatalogPublishTransaction) beginStage(
 	to catalogPublishStage,
 ) error {
 	if transaction == nil || transaction.identity == nil || prepared == nil ||
+		prepared.lifecycle == nil ||
 		prepared.owner != transaction.identity ||
 		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request) ||
-		!prepared.stage.CompareAndSwap(uint32(from), uint32(to)) {
+		!prepared.lifecycle.stage.CompareAndSwap(uint32(from), uint32(to)) {
 		return ErrCatalogPublishInvalidStage
 	}
 	return nil
@@ -350,8 +356,8 @@ func completeCatalogPublishStage(
 	from catalogPublishStage,
 	to catalogPublishStage,
 ) {
-	if prepared != nil {
-		prepared.stage.CompareAndSwap(uint32(from), uint32(to))
+	if prepared != nil && prepared.lifecycle != nil {
+		prepared.lifecycle.stage.CompareAndSwap(uint32(from), uint32(to))
 	}
 }
 
@@ -375,7 +381,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 		if err != nil {
 			return err
 		}
-		prepared.mutationCounts.add(PublishEntityCategory, exists)
+		prepared.lifecycle.mutationCounts.add(PublishEntityCategory, exists)
 		if _, err := queries.UpsertCatalogCategory(ctx, category); err != nil {
 			return err
 		}
@@ -383,7 +389,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 	productCompatibilityChanged := make(map[string]bool, len(prepared.params.products))
 	for _, product := range prepared.params.products {
 		prior, exists := prepared.productsBefore[product.ProductID]
-		prepared.mutationCounts.add(PublishEntityProduct, exists)
+		prepared.lifecycle.mutationCounts.add(PublishEntityProduct, exists)
 		productCompatibilityChanged[product.ProductID] = exists && publishProductCompatibilityChanged(prior, product)
 		if _, err := queries.UpsertCatalogProduct(ctx, product); err != nil {
 			return err
@@ -391,7 +397,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 	}
 	for _, listing := range prepared.params.listings {
 		_, exists := prepared.listingsBefore[listing.ListingID]
-		prepared.mutationCounts.add(PublishEntityListing, exists)
+		prepared.lifecycle.mutationCounts.add(PublishEntityListing, exists)
 		listing.ForceVisibleVersionBump = productCompatibilityChanged[listing.ProductID]
 		if _, err := queries.UpsertCatalogListing(ctx, listing); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -435,7 +441,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 		if len(updated) != len(siblingIDs) {
 			return errPublishStaleVersion
 		}
-		prepared.mutationCounts.listingFanoutUpdated += int32(len(updated))
+		prepared.lifecycle.mutationCounts.listingFanoutUpdated += int32(len(updated))
 	}
 	for _, stock := range prepared.params.stocks {
 		exists, err := queries.CatalogPublishEntityExists(ctx, scope, PublishEntityStock, stock.ListingID)
@@ -443,7 +449,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 			return err
 		}
 		prepared.stockExisted[stock.ListingID] = exists
-		prepared.mutationCounts.add(PublishEntityStock, exists)
+		prepared.lifecycle.mutationCounts.add(PublishEntityStock, exists)
 		if exists {
 			continue
 		}
@@ -472,12 +478,12 @@ func (transaction *CatalogPublishTransaction) applyLegacyStockProjection(
 	); err != nil {
 		return CatalogStockProjectionVerification{}, ErrCatalogPublishInvalidStage
 	}
-	if prepared.legacyProjectionUsed {
+	if prepared.lifecycle.legacyProjectionUsed {
 		completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageCatalogApplied)
 		return CatalogStockProjectionVerification{}, ErrCatalogPublishInvalidStage
 	}
 	defer func() {
-		if prepared.stage.Load() == uint32(catalogPublishStageLegacyProjecting) {
+		if prepared.lifecycle.stage.Load() == uint32(catalogPublishStageLegacyProjecting) {
 			completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageFailed)
 		}
 	}()
@@ -501,7 +507,7 @@ func (transaction *CatalogPublishTransaction) applyLegacyStockProjection(
 	if err != nil {
 		return CatalogStockProjectionVerification{}, err
 	}
-	prepared.legacyProjectionUsed = true
+	prepared.lifecycle.legacyProjectionUsed = true
 	completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageCatalogApplied)
 	return verification, nil
 }
@@ -613,7 +619,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		prepared.ledgerID,
 		classification,
 		prepared.rowCounts,
-		prepared.mutationCounts,
+		prepared.lifecycle.mutationCounts,
 		prepared.beforeHash,
 		afterHash,
 	)); err != nil {
@@ -625,7 +631,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		prepared.ledgerID,
 		classification,
 		prepared.rowCounts,
-		prepared.mutationCounts,
+		prepared.lifecycle.mutationCounts,
 		prepared.beforeHash,
 		afterHash,
 		transaction.auditNow().UTC(),
@@ -641,7 +647,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		BeforeHash:        prepared.beforeHash,
 		AfterHash:         afterHash,
 		RowCounts:         prepared.rowCounts,
-		MutationCounts:    prepared.mutationCounts,
+		MutationCounts:    prepared.lifecycle.mutationCounts,
 		Warnings:          append([]PublishApplyWarning(nil), prepared.warnings...),
 		AppliedAt:         prepared.appliedAt.Format(time.RFC3339),
 	}, nil
