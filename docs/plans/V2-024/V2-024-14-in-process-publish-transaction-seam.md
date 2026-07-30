@@ -30,9 +30,9 @@ production readiness.
 
 - Modify: `services/core/internal/catalog/publish.go`
 - Modify: `services/core/internal/catalog/publish_test.go`
-- Modify: `services/core/internal/catalog/publish_postgres.go`
-- Modify: `services/core/internal/catalog/publish_postgres_test.go`
-- Modify: `services/core/internal/catalog/publish_postgres_integration_test.go`
+- Modify: `services/core/internal/catalog/postgres_store.go`
+- Modify the existing focused PostgreSQL/catalog integration tests that cover
+  `postgres_store.go`
 - Create: `services/core/internal/catalog/publish_transaction.go`
 - Create: `services/core/internal/catalog/publish_transaction_test.go`
 
@@ -50,16 +50,27 @@ V2-025, and V2-068 files are forbidden.
 - [ ] Record the current catalog query surface and prove it is transaction
   bound by the existing `WithTenant` adapter.
 
-### Task 2: Extract the transaction-bound operation
+### Task 2: Bind and stage the transaction-bound operation
 
-- [ ] Add a narrow catalog-owned interface containing only the catalog
-  operations required by publish.
+- [ ] In `postgres_store.go`, add a catalog-owned binder that accepts the
+  caller's existing `coredb.Tx` and returns an opaque narrow
+  transaction-bound catalog capability. It may not accept a pool or call
+  `WithTenant`; no `pgx.Tx` is exported.
 - [ ] Add a typed command/result that contains trusted tenant scope and
   approved catalog input but no caller-controlled authorization, SQL handle,
   stock mutation, idempotency ownership, or transport concerns.
-- [ ] Move the accepted publish body into a function that consumes the narrow
-  transaction-bound interface and never starts, commits, or rolls back a
-  transaction.
+- [ ] Split the accepted body into a staged catalog operation:
+  `Prepare` locks/rechecks approval/readiness and computes the protected
+  before-state; `ApplyCatalog` validates and writes V2-024-owned catalog rows
+  but does not upsert stock; `Finalize` verifies V2-068's transaction-local
+  projection result, computes the protected after-state, and writes the
+  V2-024 receipt and catalog audit facts.
+- [ ] The opaque prepared value is single-use, bound to the same transaction,
+  scope, expected version, and input hash. Callers cannot skip validation,
+  substitute counts/hashes, finalize twice, or finalize before all expected
+  stock projection results exist.
+- [ ] The staged functions never start, commit, or roll back a transaction,
+  write V2-025 idempotency/apply ledgers, or invoke V2-068 themselves.
 - [ ] Preserve error classes, hashes, versions, audit payloads, ordering, and
   privacy behavior byte-for-byte where externally observable.
 
@@ -67,15 +78,21 @@ V2-025, and V2-068 files are forbidden.
 
 - [ ] Keep the existing HTTP handler’s authorization, canonical request,
   idempotency, and `WithTenant` transaction wrapper.
-- [ ] Inside that transaction, call the extracted catalog operation and retain
-  the accepted same-transaction stored-response behavior.
+- [ ] Inside that transaction, bind the capability and call
+  Prepare/ApplyCatalog/the legacy V2-024 stock projection/Finalize, retaining
+  the accepted receipt/audit/same-transaction stored-response behavior.
 - [ ] Prove the handler begins exactly one transaction and the extracted
   operation begins none.
 
 ### Task 4: Prove composition safety
 
 - [ ] Add a transaction-scoped test double proving a caller can invoke catalog
-  publish between other operations and a later error rolls back all work.
+  Prepare/ApplyCatalog, then a transaction-bound V2-068 fake, then Finalize,
+  and that a later error rolls back all work.
+- [ ] Prove V2-025 can bind the actual capability to its existing transaction,
+  V2-068 projection occurs before Finalize, and no nested `WithTenant` occurs.
+- [ ] Prove direct legacy stock upsert cannot be reached from the composed
+  V2-025 seam and a missing/mismatched V2-068 result blocks Finalize.
 - [ ] Prove catalog validation failure performs no writes.
 - [ ] Prove audit failure rolls back catalog rows and publication state.
 - [ ] Prove identical legacy replay and ambiguous-commit recovery remain
