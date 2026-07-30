@@ -42,7 +42,7 @@ func TestCatalogVisibilityRouteReplaysAndRejectsKeyReuse(t *testing.T) {
 	state := catalogVisibilityRouteState()
 	store := catalog.NewMemoryVisibilityDataSource()
 	store.SetListing(state)
-	idempotencyStore := &capturingIdempotencyStore{delegate: idempotency.NewMemoryStore()}
+	idempotencyStore := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                            api.EnvironmentLocal,
 		Listener:                               api.ListenerPublic,
@@ -139,7 +139,7 @@ func TestCatalogVisibilityRouteDeniesActionCapabilityBeforeIdempotency(t *testin
 	state := catalogVisibilityRouteState()
 	store := catalog.NewMemoryVisibilityDataSource()
 	store.SetListing(state)
-	idempotencyStore := &capturingIdempotencyStore{delegate: idempotency.NewMemoryStore()}
+	idempotencyStore := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                            api.EnvironmentLocal,
 		Listener:                               api.ListenerPublic,
