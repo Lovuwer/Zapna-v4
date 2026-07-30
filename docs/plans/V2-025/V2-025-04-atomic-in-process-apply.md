@@ -134,10 +134,20 @@ receipt, and reconciles only durable facts:
   republish, rebase, manufacture a receipt, or infer success from transport
   timeout.
 
+Before any recovery CAS, insert one immutable
+`catalog_apply_recovery_evidence` row in the same transaction. It binds the
+locked scope/ledger/run/prior versions, closed durable-outcome classification,
+target transition, protected-action audit digest, actor, new V2-004
+attempt/fence coordinate digest, and exact receipt/result fact digest when
+applicable. The CAS names that evidence ID; the database trigger independently
+requires every bound coordinate to match. No raw step-up proof, idempotency
+key, response, catalog/stock fact, or secret is persisted.
+
 Every repair transition requires expected ledger/run versions, the exact
 `catalog.import.repair` capability and step-up proof, actor/audit facts,
-canonical request hash, and durable V2-004 exact-response completion.
-Concurrent repair/apply and repeat repair are CAS/idempotency safe.
+canonical request hash, immutable matching recovery evidence, and durable
+V2-004 exact-response completion. Concurrent repair/apply and repeat repair are
+CAS/idempotency safe.
 
 ## Required tests
 
@@ -162,6 +172,8 @@ Concurrent repair/apply and repeat repair are CAS/idempotency safe.
 - confirmed rollback retry, confirmed committed exact replay, ambiguous/mixed
   fact denial, protected repair CAS, concurrent repair/apply, audit failure,
   response-completion failure, and proof of no duplicate catalog/stock effect.
+- missing, forged, stale, reused, wrong-scope, or mismatched recovery evidence
+  cannot authorize a transition; concurrent attempt fences produce one winner.
 
 ## Focused verification
 
