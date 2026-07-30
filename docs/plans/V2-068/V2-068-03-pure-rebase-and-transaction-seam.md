@@ -76,7 +76,18 @@ source-version conflict, exception replay/conflict, overflow, and whole-pack
 rejection. Live tests prove query lock order, expected-version CAS, rollback,
 RLS, and exact projection agreement.
 
-Run focused `orderroot` and `db` tests, Go vet, SQLC twice/no drift, and
-local `git diff --check`; record exact evidence. Independent
+Run these exact commands through `zapna-cloud-worker` from repository root,
+passing each complete block as
+`& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand '<block>'`:
+
+```powershell
+Push-Location services/core; go test -count=1 -v ./internal/orderroot ./internal/db -run '^TestV2068(StockRebase|StockAccountQuery|StockLockOrder|StockRebaseRollback)$'; $code=$LASTEXITCODE; if ($code -eq 0) { go vet ./internal/orderroot ./internal/db; $code=$LASTEXITCODE }; if ($code -eq 0) { sqlc generate; $code=$LASTEXITCODE }; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -count=1 -v ./internal/db -run '^TestV2068(StockAccountQuery|StockLockOrder|StockRebaseRollback)Integration$'; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+Require `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`. Run `sqlc generate` a second time
+and require no diff. Zero selected tests or any selected skip blocks
+completion. Record cwd, exact exits, selected/pass/fail/skip counts, durations,
+and report paths. Run local `git diff --check`. Independent
 `codex-auto-review` at `xhigh` reviews arithmetic, replay, failure, and query
 safety.
