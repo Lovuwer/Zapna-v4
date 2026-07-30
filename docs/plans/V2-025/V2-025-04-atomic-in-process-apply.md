@@ -64,21 +64,25 @@ The V2-025 `ApplyApprovedImport` implementation owns one
 2. Lock import run, active approval evidence, pending apply ledger, then
    approved decisions in stable staged-row order. Recheck exact versions,
    hashes, actors, counts, provenance, guard snapshot, and `approved` state.
-3. Lock the V2-024 outlet publish scope. Lock affected products and listings in
-   ascending ID; discover and lock compatibility fanout siblings before hashes.
+3. Bind V2-024 Plan 14 to the current transaction and call `Prepare`; it locks
+   the V2-024 outlet scope, affected products/listings, compatibility siblings,
+   validates compatibility and transactional V2-029 readiness, and computes
+   the protected before-state.
 4. Normalize unique affected listing IDs. For each ascending ID, lock
    `stock_snapshot` then `listing_stock_account`. Reject duplicate/unsorted
    internal coordinates before SQL.
-5. Compute before hash after locks. Validate V2-024 compatibility and
-   transactional V2-029 image readiness through the V2-024 seam.
-6. Apply category/product/listing mutations. For each stock row, preserve the
+5. Call V2-024 `ApplyCatalog`; it writes only catalog rows and returns the
+   exact protected stock inputs expected before finalization.
+6. For each stock row, preserve the
    immutable imported source fact, invoke the V2-068 pure rebase decision, write
    the account, bounded exception, and V2-024 current projection. Never write
    approved imported on-hand directly into `quantity_available`.
-7. Compute after hash. Insert one V2-024 receipt carrying `apply_ledger_id`.
-   Transition the V2-025 ledger/run to applied, append safe audit, seal exact
-   bytes, prepare and `CompleteStoredResponseTx`.
-8. Commit, publish prepared completion, and return the same sealed bytes.
+7. Pass the exact V2-068 projection results to V2-024 `Finalize`; it rejects
+   any missing/mismatched result, computes the protected after-state, and
+   inserts one V2-024 receipt carrying `apply_ledger_id`.
+8. Transition the V2-025 ledger/run to applied, append the V2-025 safe audit,
+   seal exact bytes, prepare and `CompleteStoredResponseTx`.
+9. Commit, publish prepared completion, and return the same sealed bytes.
 
 The V2-068 formula is:
 
@@ -119,6 +123,8 @@ fixed-scale wire/database representation.
 - rollback after every write boundary and commit-failure response suppression;
 - two tenants/wrong store/outlet RLS;
 - one-to-one V2-025 ledger/V2-024 receipt and exact count/hash agreement;
+- staged V2-024 Prepare/ApplyCatalog/V2-068/Finalize order, finalization
+  mismatch denial, single-use prepared value, and no nested `WithTenant`;
 - deletion test proving apply works without the legacy HTTP route/client.
 
 ## Focused verification

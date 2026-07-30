@@ -1,8 +1,9 @@
 # V2-025 V2-050 API And Runtime Integration Plan
 
-**Goal:** Add thin authenticated `/v1/catalog-import` adapters, generated
-contracts/clients, route metadata, guards, and runtime wiring over the reviewed
-workflow and in-process publisher.
+**Goal:** In the single queue-owned
+`codex/operator-import-v2-050-integration` worktree, add every stable
+V2-035/V2-025/V2-039 operator route, OpenAPI contract, generated client, route
+metadata, and central runtime composition required by `/operator/imports`.
 
 **Architecture:** HTTP performs transport decoding, V2-026
 authentication/capability checks, request fingerprinting, and exact problem
@@ -15,17 +16,26 @@ record inside the domain transaction.
 
 Plans 01-04 and focused V2-068 are merged, verified, and review-clean.
 
-Likely owned paths:
+This is the only plan/worktree allowed to edit shared V2-050 and runtime
+composition paths. Product-owned typed handlers may be supplied by their
+reviewed product checkpoints; this lane registers them.
+
+Complete shared-file manifest:
 
 - `services/core/internal/catalogimport/handlers.go`
 - `services/core/internal/catalogimport/handlers_test.go`
 - `services/core/internal/httpserver/server.go`
+- `services/core/internal/api/route_record.go`
+- `services/core/internal/api/openapi.go`
+- `services/core/internal/api/problem.go`
+- shared route/security registry sources and generated metadata
 - focused route inventory/security tests under `internal/httpserver`
 - `services/core/cmd/core/main.go`
 - `packages/api-contracts/openapi/core.v1.json`
 - required compatibility baseline through the repository-owned workflow
 - `packages/api-client-ts/src/generated/core.ts`
 - `packages/api-client-ts/openapi-client-manifest.json`
+- V2-050-owned compatibility, usage, and generation fixtures
 - one V2-025-owned route-registry migration only if V2-050/V2-004 policy
   requires database registration; reserve it separately before creation
 
@@ -41,17 +51,27 @@ Implement the spec routes:
 - `POST /v1/catalog-import/rows/{decision_id}`
 - `POST /v1/catalog-import/runs/{import_run_id}/approve`
 - `POST /v1/catalog-import/runs/{import_run_id}/apply`
+- `POST /v1/catalog-import/runs/{import_run_id}/repair`
 
-Mutations require `Idempotency-Key`; decision/approve/apply requests carry the
-expected version. Scope comes only from trusted auth/action context, never the
-body. Apply authorization and the apply guard are checked before entering the
-deep facade, but the final approval/version/guard recheck happens under its
-transaction locks.
+Also register the complete reviewed V2-035 mapping operations, V2-039
+commercial current-facts/activation operations, existing upload/parse reads,
+and published catalog/stock confirmation operations consumed by V2-013. One
+generation checkpoint covers the combined stable contract.
+
+Mutations require `Idempotency-Key`; decision/approve/apply/repair requests
+carry the expected version. Scope comes only from trusted auth/action context,
+never the body. Apply authorization and the apply guard are checked before
+entering the deep facade, but the final approval/version/guard recheck happens
+under its transaction locks. Repair requires `repair_required`, exact failed
+apply/ledger version, the protected `catalog.import.repair` action and step-up
+proof, and may only select the accepted forward-repair or rollback-compatible
+recovery command.
 
 ## Security and guard rules
 
-- Bind create/validate/decision/approve/apply to exact V2-026 capabilities;
-  approval/apply use protected publish capability and accepted step-up policy.
+- Bind create/validate/decision/approve/apply/repair to exact V2-026
+  capabilities; approval/apply/repair use their exact protected actions and
+  accepted step-up policy.
 - Preserve approval/apply actor separation.
 - Wire the four V2-025 guards plus emergency pause as a closed, default-off
   snapshot. Do not import V2-048 runtime/SDK.
@@ -77,12 +97,15 @@ Replay headers are derived from the returned durable replay.
 - Run repository OpenAPI composition, compatibility, route inventory,
   generated-client, and manifest drift gates.
 - Run generation twice and require the second run to produce no diff.
-- Add compile/contract tests using the generated client for every route and
+- Add compile/contract tests using the generated client for every V2-035,
+  V2-025 (including repair), V2-039, and dashboard-read route and
   stable problem.
 
 ## Runtime wiring and deletion tests
 
-Inject one `catalogimport.Service` and one `catalog.ApprovedImportPublisher`.
+Inject one `catalogimport.Service` and one V2-025
+`catalogimport.ApprovedImportApplier`, composed with the transaction-bound
+V2-024 catalog and V2-068 rebase seams.
 Fail startup when an enabled action lacks its durable dependency. Default-off
 startup may retain the legacy V2-024 internal route, but V2-025 must operate
 without any internal network path. Add a deletion test that removes/replaces

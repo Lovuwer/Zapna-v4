@@ -40,8 +40,9 @@ count, zero skips, and artifact/report path for:
 6. barrier-controlled import/admission, lock order, commitment/consumption
    preservation, lower import, suppression, overcommit exception, and rollback;
 7. one-to-one ledger/receipt agreement and repair-state evidence;
-8. OpenAPI compatibility, route inventory, generation twice/no drift,
-   client typecheck/tests, and forbidden dependency scans;
+8. OpenAPI compatibility, route inventory including protected repair,
+   combined V2-035/V2-025/V2-039 generation twice/no drift, client
+   typecheck/tests, and forbidden dependency scans;
 9. deletion proof for internal HTTP/provider/nested transaction absence;
 10. observability, runbook, rollback/forward-fix, ownership, and release
     readiness.
