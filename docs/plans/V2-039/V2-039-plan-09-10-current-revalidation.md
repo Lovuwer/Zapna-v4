@@ -20,7 +20,9 @@ execution base.
 
 ## Exact handoff
 
-- V2-013 owns a thin generated-client transport adapter and no persistence.
+- V2-013 Plan 01 owns the accepted thin typed port/transport contract and no
+  persistence. Its concrete generated-client adapter follows serialized
+  V2-050 generation and is reviewed later under V2-013 Plan 03.
 - V2-026 owns the exact capability string
   `commercial.configuration.activate`, canonical authorization result, and
   protected step-up action.
@@ -39,6 +41,11 @@ Plan 10’s concurrency, RLS, rollback, exact replay, actor/scope, and
 append-only checks remain sufficient. The required forensic reviewer is
 `codex-auto-review` at `xhigh` when Luna is unavailable; Terra remains the
 architecture/source-authority reviewer.
+
+Plan 10 is hereby clarified to review Plan 09 against the accepted V2-013
+Plan 01 typed port/transport contract and V2-026 authorization entry point,
+not against a concrete generated-client adapter that cannot exist until the
+later serialized V2-050 lane.
 
 Revalidation verdict: `APPROVE_PLAN_SET`.
 
