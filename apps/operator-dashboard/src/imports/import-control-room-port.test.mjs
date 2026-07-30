@@ -85,10 +85,26 @@ test("fake rejects unbounded page requests before consuming backend state", asyn
     serverVersion: 1
   };
   const fake = new InMemoryImportControlRoomPort({
-    listParseRows: [response]
+    listParseRows: [response, response]
   });
 
-  for (const pageSize of [-1, 0, 101, Number.MAX_SAFE_INTEGER, 1.5, Number.NaN]) {
+  await assert.rejects(
+    fake.listParseRows({ parseRunId: "parse-run-1" }),
+    /requires a page size from 1 through 100/
+  );
+  for (const pageSize of [
+    undefined,
+    null,
+    "10",
+    -1,
+    0,
+    101,
+    Number.MAX_SAFE_INTEGER,
+    1.5,
+    Number.NaN,
+    Number.NEGATIVE_INFINITY,
+    Number.POSITIVE_INFINITY
+  ]) {
     await assert.rejects(
       fake.listParseRows({ parseRunId: "parse-run-1", pageSize }),
       /requires a page size from 1 through 100/
@@ -96,9 +112,45 @@ test("fake rejects unbounded page requests before consuming backend state", asyn
   }
   assert.deepEqual(fake.callsFor("listParseRows"), []);
   assert.equal(
+    await fake.listParseRows({ parseRunId: "parse-run-1", pageSize: 1 }),
+    response
+  );
+  assert.equal(
     await fake.listParseRows({ parseRunId: "parse-run-1", pageSize: 100 }),
     response
   );
+});
+
+test("mapping run creation derives import kind from its trusted parse run", async () => {
+  const response = {
+    ok: true,
+    data: {
+      mappingRunId: "mapping-run-1",
+      parseRunId: "parse-run-1",
+      importKind: "fresh_produce_sheet",
+      state: "created"
+    },
+    serverVersion: 1
+  };
+  const fake = new InMemoryImportControlRoomPort({
+    createMappingRun: [response]
+  });
+
+  assert.equal(
+    await fake.createMappingRun({
+      parseRunId: "parse-run-1",
+      providerMode: "provider_if_available",
+      expectedVersion: 0,
+      idempotencyKey: "mapping-create-1"
+    }),
+    response
+  );
+  assert.deepEqual(fake.callsFor("createMappingRun"), [{
+    method: "createMappingRun",
+    resourceId: "parse-run-1",
+    expectedVersion: 0,
+    idempotencySupplied: true
+  }]);
 });
 
 test("fake returns only scripted backend facts and never manufactures success or scope", async () => {

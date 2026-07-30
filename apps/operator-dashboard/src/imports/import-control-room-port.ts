@@ -227,7 +227,6 @@ export interface ImportControlRoomPort {
   listParseRows(input: PageRequest & { readonly parseRunId: string }): Promise<PortResult<Page<SafeStagedRow>>>;
   createMappingRun(input: MutationControl & {
     readonly parseRunId: string;
-    readonly importKind: ImportKind;
     readonly providerMode: MappingProviderMode;
   }): Promise<PortResult<MappingRunSummary>>;
   readMappingRun(input: RequestControl & { readonly mappingRunId: string }): Promise<PortResult<MappingRunSummary>>;
@@ -329,6 +328,12 @@ const protectedMutationMethods = new Set<ImportControlRoomPortMethod>([
   "applyImportRun",
   "repairImportRun",
   "activateCommercialFacts"
+]);
+
+const pagedMethods = new Set<ImportControlRoomPortMethod>([
+  "listParseRows",
+  "listMappingSuggestions",
+  "readImportPreview"
 ]);
 
 const importControlRoomPageSizeMin = 1;
@@ -435,7 +440,7 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
 }
 
 function validateControls(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): void {
-  if ("pageSize" in input &&
+  if (pagedMethods.has(method) &&
     (!Number.isSafeInteger(input.pageSize) ||
       Number(input.pageSize) < importControlRoomPageSizeMin ||
       Number(input.pageSize) > importControlRoomPageSizeMax)) {
