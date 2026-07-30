@@ -60,6 +60,18 @@ Create tenant/store/outlet-scoped tables:
      before/after hashes, actor, version, timestamps;
    - pending rows have no publish outcome; applied rows require complete
      outcome fields.
+4. `catalog_apply_recovery_evidence`
+   - immutable tenant/store/outlet-scoped evidence keyed by
+     `recovery_evidence_id`, with composite FK to the exact apply ledger/run;
+   - binds prior ledger/run versions and state, closed classification
+     `confirmed_rollback|ambiguous_or_mismatch|confirmed_committed`,
+     protected-action audit reference/digest, actor, V2-004 idempotency
+     attempt/fence coordinate digest, exact linked receipt/result fact digest
+     when applicable, target transition, and database statement time;
+   - contains no raw step-up proof, raw idempotency key, raw response, raw
+     catalog/stock facts, secret, or cross-tenant identifier;
+   - unique constraints prevent reuse for another ledger version, target
+     transition, or attempt fence; update/delete are forbidden.
 
 Extend `catalog_publish_approval_evidence` additively with nullable legacy-safe
 V2-025 fields: import-run version, preview hash, approved decision-set hash,
@@ -78,17 +90,22 @@ Add a security-invoker transition trigger on `catalog_apply_ledger` that:
   `failed -> pending|repair_required`,
   `repair_required -> pending|rolled_forward`, and no transition out of
   `applied|rolled_forward`;
-- permits entry to `failed` only after a caller-owned durable proof that the
-  apply transaction rolled back with no linked receipt/domain effect;
-- permits entry to `repair_required` only after an ambiguous/mismatched
-  outcome or failed durable proof, never from a transport timeout alone;
+- permits entry to `failed` only when a matching scoped immutable
+  `confirmed_rollback` recovery-evidence row binds the locked prior
+  ledger/run versions, attempt fence, protected action, target state, and
+  proof that no linked receipt/domain effect exists;
+- permits entry to `repair_required` only when a matching
+  `ambiguous_or_mismatch` recovery-evidence row binds the same coordinates,
+  never from a transport timeout alone;
 - permits `failed|repair_required -> pending` only through Plan 04's protected
-  `RepairApply`, with expected ledger/run versions, a new V2-004 attempt fence,
-  unchanged approval/preview/row/provenance hashes, and proof that no linked
+  `RepairApply`, with a matching scoped `confirmed_rollback` evidence row,
+  expected ledger/run versions, a new V2-004 attempt fence, unchanged
+  approval/preview/row/provenance hashes, and proof that no linked
   receipt/domain effect exists;
 - permits `repair_required -> rolled_forward` only after exact linked receipt,
   domain hashes/counts, audit, and stored-response agreement proves the atomic
-  transaction committed; it may fill only missing V2-025 workflow metadata;
+  transaction committed and a matching `confirmed_committed` evidence row
+  binds those fact digests; it may fill only missing V2-025 workflow metadata;
 - increments version exactly once;
 - on entry to `applied`, verifies exactly one scoped V2-024 receipt links the
   apply ledger and its source run, actors, approved count, before/after hashes,
@@ -126,6 +143,9 @@ Generate typed queries for:
   freezing all approved evidence;
 - CAS `repair_required` to `rolled_forward` only with the exact linked
   receipt/reconciliation proof.
+- insert/read the immutable recovery-evidence row and perform the transition
+  CAS in the same caller-owned transaction; transition queries require the
+  exact `recovery_evidence_id` and matching scoped/version/fence coordinates.
 
 Every mutation query includes tenant/store/outlet coordinates. Queries used by
 Plan 04 accept the caller-owned transaction through generated query binding;
@@ -146,7 +166,10 @@ they do not begin or commit.
 7. RED/GREEN failed/repair-required entry authority, protected fenced recovery
    to pending, rolled-forward reconciliation, stale CAS, wrong-tenant denial,
    and proof that applied/rolled-forward are terminal.
-8. Run SQLC generation, then prove a second generation produces no diff.
+8. RED/GREEN missing/forged/stale/reused/cross-tenant recovery evidence,
+   mismatched protected-action/attempt fence/receipt digest, concurrent fences,
+   direct transition-query bypass attempts, and evidence immutability.
+9. Run SQLC generation, then prove a second generation produces no diff.
 
 ## Verification
 
