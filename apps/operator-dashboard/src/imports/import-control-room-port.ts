@@ -192,7 +192,7 @@ export interface ImportControlRoomPort {
     readonly mappingRunId: string;
     readonly suggestionId: string;
     readonly decision: MappingDecision;
-    readonly targetField?: string;
+    readonly targetField?: MappingTargetField;
   }): Promise<PortResult<MappingRunSummary>>;
   createImportRun(input: MutationControl & {
     readonly parseRunId: string;
