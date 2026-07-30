@@ -61,8 +61,16 @@ dashboard slice.
 
 Run the real focused import tests (never the historical report-only deferred
 gate), all plan-required dashboard typecheck/build/accessibility checks,
-and the one final combined milestone gate through the worker. Required commands
-that do not run are blockers.
+and exactly one final combined milestone gate through the worker. The root
+coordinator runs the following single command once from the final candidate:
+
+```powershell
+Push-Location services/core; go test ./internal/mapping ./internal/catalogimport ./internal/commercialconfig ./internal/catalog ./internal/db ./internal/httpserver ./cmd/core -run "Test.*(Mapping|CatalogImport|Commercial|Publish|Stock|OperatorImport|Route|Runtime|Composition)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }; corepack pnpm api:lint --report json --spec V2-025; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm api:check-drift --report json --spec V2-025; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm api:compat --report json --spec V2-025; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm --filter @zapna/api-client-ts test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm --filter @zapna/operator-dashboard test:imports; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm --filter @zapna/operator-dashboard test:imports:accessibility; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm --filter @zapna/operator-dashboard typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm --filter @zapna/operator-dashboard build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm repo:spec; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm repo:docs
+```
+
+Every selected focused suite must execute at least one test and report zero
+skips. Record exact exit, selected/pass/fail/skip counts, duration, and report
+paths for every sub-gate. Required commands that do not run are blockers.
 
 Final slice verdict is `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`. Terra also
 returns `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` for this

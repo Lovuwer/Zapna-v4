@@ -16,7 +16,8 @@ adds the concrete generated-client adapter before rendering the page.
 The later V2-050 integration must expose generated operations for:
 
 - existing upload create/finalize/metadata and parse-run create/summary/rows;
-- V2-035 mapping-run create/read and mapping-decision write;
+- V2-035 mapping-run create/read, cursor-paged suggestion-list, and
+  mapping-decision write;
 - V2-025 import-run create/read, validate/preview, row-decision write,
   approval, apply, repair, and published-result read;
 - V2-039 current-commercial-facts read and append-only activation;
@@ -85,6 +86,13 @@ here.
   status parsing.
 - [ ] Accept abort signals and include server versions so the later adapter can
   prevent stale responses from replacing newer projections.
+- [ ] Give suggestion-list an explicit typed page request containing the
+  mapping-run ID, bounded page size, and optional opaque cursor. Return
+  backend-owned suggestions plus the opaque continuation cursor; never derive
+  suggestions or continuation state from the mapping-run summary.
+- [ ] Add a focused port/fake test that retrieves successive suggestion pages
+  through that method and proves the second page uses only the server-returned
+  cursor.
 - [ ] Include the thin V2-039 activation method with no local capability or
   business validation.
 

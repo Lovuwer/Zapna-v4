@@ -35,6 +35,8 @@ clients, and central runtime wiring are forbidden.
 
 - [ ] Implement Plan 01’s port exclusively through the generated V2-050 client;
   add no URL strings, `fetch`, Axios instance, or parallel transport layer.
+- [ ] Render and page mapping suggestions only through Plan 01's typed
+  suggestion-list method; never infer the feed from the mapping-run summary.
 - [ ] Reuse existing auth/routing/query/error/component patterns.
 - [ ] Add only the minimum navigation needed to reach `/operator/imports`.
 - [ ] Use semantic landmarks and a clear page heading; provide skip link and
@@ -67,8 +69,20 @@ raw prompts/responses, secrets, signed URLs, or unnecessary sensitive rows.
 
 ### Task 4: Verify and commit
 
-- [ ] Run focused dashboard unit/component/accessibility/typecheck/build gates
-  through `zapna-cloud-worker`.
+- [ ] Run these exact commands through `zapna-cloud-worker` from repository
+  root; the focused suite must select real tests and report zero skips:
+
+```powershell
+corepack pnpm --filter @zapna/operator-dashboard test:imports
+corepack pnpm --filter @zapna/operator-dashboard test:imports:accessibility
+corepack pnpm --filter @zapna/operator-dashboard typecheck
+corepack pnpm --filter @zapna/operator-dashboard build
+```
+
+- [ ] The implementation owns adding the focused `test:imports` and
+  `test:imports:accessibility` scripts and their smallest existing-framework
+  test dependencies if they do not yet exist. Report exit codes, selected
+  counts, pass/fail/skip counts, durations, and artifacts.
 - [ ] Run `git diff --check` locally.
 - [ ] Commit as `feat(v2-013): build operator import control room`.
 - [ ] Continue directly to Plan 03.
