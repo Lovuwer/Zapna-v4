@@ -4,7 +4,7 @@ contract_status: accepted_by_project_owner_for_exact_hash
 production_enablement_status: BLOCKED_PENDING_ACCEPTANCE_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
 base_spec: specs/V2-004-storefront-api-base-scaffold.md
 proposal_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
-updated_at: 2026-07-29
+updated_at: 2026-07-30
 
 # V2-004 Dedicated Migration Authority Amendment Proposal
 
@@ -50,7 +50,7 @@ observability, rollback, and one-supermarket Phase 1 rule remains unchanged.
 
 | Principal | Exact attributes | Membership and authority |
 | --- | --- | --- |
-| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, V2-029 upload tables, the V2-050 namespace and route registries, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. Its sole non-reference privilege on an application-owned dependency is the exact non-grantable `SELECT` on `public.auth_actor_capability` required by the closed V2-033 raw-value function. |
+| `zapna_core_owner` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Owns the target database, `public` schema, `goose_db_version`, the cut-over V2-024 source, V2-029 upload tables, the V2-050 namespace and route registries, and new post-cutover objects. It has no memberships. Forced RLS applies when it executes security-definer code. Its only non-reference privileges on application-owned dependencies are the exact non-grantable `SELECT` on `public.auth_actor_capability` required by the closed V2-033 raw-value function and the exact column ACL on `public.auth_step_up_action` required by the immutable V2-026 import-control-room registry migration. |
 | `zapna_core_migrator` | `LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Has only `zapna_core_owner WITH ADMIN FALSE, INHERIT FALSE, SET TRUE`. It is an authenticated one-shot deployment identity, never an object or function owner. |
 | `zapna_core_runtime` | `NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT` | Existing runtime ACL group. It is not a member of owner or migrator. |
 | Application login | `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION INHERIT` | Inherits only `zapna_core_runtime WITH ADMIN FALSE, INHERIT TRUE, SET FALSE`; it cannot assume runtime, owner, or migrator. |
@@ -257,6 +257,105 @@ V2-033 rows, constraints, triggers, function behavior, and lifecycle history
 remain unchanged. This is not blanket legacy ownership conversion and grants
 no authority over another existing or future object other than the single
 closed, non-grantable owner dependency privilege above.
+
+### V2-026 application-owned protected-action registry
+
+The V2-026 import-control-room permissions migration
+`202607300026_v2_026_import_control_room_permissions.sql` is accepted at exact
+SHA-256
+`3D32E403308478494454703274644E3F8F7ED3654E164326A5A6C4B5D87729D8`.
+Its bytes remain unchanged. V2-026 retains ownership of
+`public.auth_step_up_action`, its rows, constraints, indexes, activation
+semantics, and consumer behavior. V2-004 owns only the deployment authority
+needed for the non-bypass `zapna_core_owner` to execute that immutable
+consumer migration.
+
+The cutover accepts exactly two authority phases for
+`public.auth_step_up_action`. In the legacy phase the application-owned table
+has RLS disabled, FORCE RLS false, zero policies, and no non-owner relation or
+column ACL for `zapna_core_owner`. In the exact phase it has RLS enabled,
+FORCE RLS false, the single exact row policy below, zero non-owner relation
+ACL, and the exact column ACL below. Any partial, excess, broad, grantable,
+differently granteed, default-derived, or policy/RLS-drifted authority fails
+before mutation. The legacy phase converges transactionally to the exact
+phase; the exact phase is idempotent.
+
+The only permanent `zapna_core_owner` authority on this application-owned
+table is non-grantable:
+
+- `INSERT` on `action_key`, `owner_spec_id`, `capability`,
+  `allowed_actor_types`, `proof_policy`, `ttl_seconds`, `target_binding`,
+  `two_person_policy`, `route_patterns`, `audit_event`, `enabled`,
+  `enforcement_mode`, and `registry_version`;
+- `UPDATE` on `owner_spec_id`, `capability`, `allowed_actor_types`,
+  `proof_policy`, `ttl_seconds`, `target_binding`, `two_person_policy`,
+  `route_patterns`, `audit_event`, `enabled`, `enforcement_mode`,
+  `registry_version`, `disabled_at`, `disabled_reason`, and
+  `disabled_by_actor_id`; and
+- `SELECT` on `action_key`, `owner_spec_id`, `capability`,
+  `allowed_actor_types`, `proof_policy`, `ttl_seconds`, `target_binding`,
+  `two_person_policy`, `route_patterns`, `audit_event`, `enabled`,
+  `enforcement_mode`, and `registry_version`.
+
+The exact row barrier is one permissive `FOR ALL` policy named
+`auth_step_up_action_v2026_import_control_room_owner`, granted only to
+`zapna_core_owner`. Its normalized `USING` and `WITH CHECK` predicates are
+identical and each allows exactly these six `action_key` literals:
+
+1. `catalog_import_apply`
+2. `catalog_import_approve`
+3. `catalog_import_repair`
+4. `commercial_configuration_activate`
+5. `mapping_profile_activate`
+6. `mapping_profile_revoke`
+
+No wildcard, prefix, owner-spec, capability, route-pattern, registry-version,
+or caller-supplied predicate is equivalent. The V2-026 application role
+remains table owner; because FORCE RLS stays false, that owner retains its
+pre-cutover owner behavior and is not constrained by the deployment-only
+policy. `zapna_core_owner` is not the table owner and is therefore constrained
+by the exact policy.
+
+`zapna_core_owner` receives no table-level privilege and no column privilege
+outside that matrix. In particular it receives no broad relation `SELECT`,
+`INSERT`, or `UPDATE`, and no `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, or
+grant option. `PUBLIC`, the runtime group, the application login, the
+permanent migrator, raw executor, maintenance, and unknown roles receive no
+new relation, column, schema, role, or default privilege. Existing V2-026
+application-role ownership and authority remain unchanged.
+
+Cutover preflight, postflight, every migration snapshot, and the unmanaged
+authority validator inventory the registry owner, relation ACL, ordered
+column ACL, RLS/FORCE-RLS flags, constraints, indexes, triggers, and exact
+application-owner identity. They also inventory the complete normalized policy
+set: exact name, permissiveness, `FOR ALL` command, sole
+`zapna_core_owner` role, and exact normalized `USING` and `WITH CHECK`
+expressions. The non-RLS catalog security fingerprint and registry rows must
+be unchanged by cutover; the only accepted security transition is the legacy
+RLS/policy state to the exact state above. A missing table, unexpected owner,
+relation-level grant, column-order/type drift, constraint/index/trigger drift,
+missing or extra policy, wrong policy role/command/permissiveness/predicate,
+FORCE RLS, default ACL, or authority outside the exact matrix fails closed.
+The owner-wide unmanaged-authority query treats only this exact column matrix
+as managed and rejects every other owner relation or column privilege.
+
+The policy, RLS enablement, and grants are installed inside the existing
+one-transaction authority cutover. Failure before commit rolls back all three
+plus evidence state; retry from the legacy phase converges once, and retry from
+the exact phase is a no-op after validation. Post-commit evidence failure
+retains the existing `committed_evidence_pending` behavior and must revalidate
+the exact RLS, policy, and ACL matrix before evidence is re-emitted. Two
+independent repository-head fixtures must execute the unchanged V2-026
+migration through the existing V2-004 owner-switching runner. The first starts
+at the legacy boundary and proves head application creates the six exact
+protected-action rows. The second starts at the legacy boundary, pre-seeds
+those six keys as the V2-026 application owner with deliberately stale but
+constraint-valid values, performs cutover, and proves head application
+converges every row through the real `ON CONFLICT DO UPDATE` path. A direct
+owner-session attempt to insert, update, select, or conflict-update any
+unrelated action key must be denied and must mutate zero rows. Both paths must
+leave the permanent RLS, policy, and ACL matrix exact and must prove the V2-026
+application login's behavior is unchanged.
 
 Fresh databases apply the accepted pre-cutover baseline through
 `202607190050` with the existing non-bypass application owner before runtime
