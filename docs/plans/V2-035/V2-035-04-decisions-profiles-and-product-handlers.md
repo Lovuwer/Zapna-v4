@@ -21,8 +21,13 @@ runtime wiring are forbidden here.
 - [ ] Revoke through the protected action; only an exact reviewed predecessor
   may be restored, with no AI call or mapping edit.
 - [ ] Provide an internal, tenant-scoped active-profile read for V2-025.
-- [ ] Add product-owned typed handlers for run create/read, suggestion review,
-  profile create/activate/read/revoke, and internal worker/profile reads.
+- [ ] Add product-owned typed handlers for run create/read, a bounded
+  cursor-paged suggestion list, suggestion review, profile
+  create/activate/read/revoke, and internal worker/profile reads.
+- [ ] The suggestion list uses an opaque scope/run/version-bound cursor,
+  stable typed-column ordering, an explicit maximum page size, safe reason
+  codes/provider metadata only, and no raw prompt/response or unneeded sample
+  values.
 - [ ] Use exact V2-026 capability constants and V2-004 idempotency; reject
   auth/scope/malformed input before idempotency/database work.
 - [ ] Prove Gemini never runs during review, activation, revoke, or read and
@@ -31,7 +36,7 @@ runtime wiring are forbidden here.
 ## Focused verification
 
 ```powershell
-Push-Location services/core; go test ./internal/mapping -run "Test.*(Decision|Profile|Activate|Revoke|Handler|Idempotency|Authorization|Tenant)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; go test ./internal/mapping -run "Test.*(Decision|SuggestionList|Cursor|Profile|Activate|Revoke|Handler|Idempotency|Authorization|Tenant)" -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
 Run through the worker; local `git diff --check`. Commit as
