@@ -127,7 +127,7 @@ func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, [
 		if header.Value != "" {
 			columns = append(columns, ColumnSample{
 				SourceRef: "column:" + strconv.Itoa(index+1),
-				Header: dictionary.Resolve(header.Value),
+				Header:    dictionary.Resolve(header.Value),
 			})
 		}
 	}

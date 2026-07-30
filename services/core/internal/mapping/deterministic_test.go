@@ -151,7 +151,7 @@ func trustedSample(kind importparser.ImportKind) importparser.ParseRunSample {
 		InputSnapshotHash: "sha256:input",
 		Rows: []importparser.ScrubbedSampleRow{{
 			StagedRowRef: "00000000-0000-4000-8000-000000000133",
-			RowHash: "sha256:row",
+			RowHash:      "sha256:row",
 			Headers: []importparser.SafeDownstreamValue{
 				{Name: "source_header", Value: "Name"},
 				{Name: "source_header", Value: "Rate"},

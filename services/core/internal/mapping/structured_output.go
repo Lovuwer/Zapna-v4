@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"slices"
-
 )
 
 type structuredOutput struct {
