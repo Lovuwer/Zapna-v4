@@ -22,6 +22,9 @@ function Invoke-Git {
 function Write-AuditOutput {
     param([string]$Name, [string[]]$Lines)
     $path = Join-Path $OutputDirectory $Name
+    while ($Lines.Count -gt 0 -and $Lines[-1] -eq '') {
+        $Lines = @($Lines | Select-Object -First ($Lines.Count - 1))
+    }
     [System.IO.File]::WriteAllText(
         $path,
         (($Lines -join "`n") + "`n"),
@@ -35,6 +38,14 @@ if (Test-Path -LiteralPath $OutputDirectory) {
 New-Item -ItemType Directory -Path $OutputDirectory | Out-Null
 
 Write-AuditOutput 'audit-base.txt' (Invoke-Git rev-parse $acceptedSha)
+Write-AuditOutput 'git-status-short.txt' (Invoke-Git status --short)
+Write-AuditOutput 'git-branch-avv.txt' (Invoke-Git branch -avv)
+Write-AuditOutput 'git-worktree-list-porcelain.txt' (
+    Invoke-Git worktree list --porcelain
+)
+Write-AuditOutput 'git-for-each-ref.txt' (
+    Invoke-Git for-each-ref '--format=%(refname)'
+)
 Write-AuditOutput 'merge-base.txt' (Invoke-Git merge-base $acceptedSha $staleSha)
 Write-AuditOutput 'stale-log.txt' (
     Invoke-Git log '--format=%H %s' "$acceptedSha..$staleSha"

@@ -48,8 +48,12 @@ Terra records:
 - `production_readiness_verdict`: always `BLOCK_NOT_PRODUCTION_READY` for full
   V2-068 under this focused plan set.
 
-The slice is blocked by unknown migration state, missing owner/migration
-authority, failed RLS/backfill/concurrency evidence, or missing required
-commands. Absence of the later orderroot commitment schema blocks its
-integration lane and full V2-068 readiness; it does not authorize weakened
-tables, inferred counters, or conditional approval.
+The slice is blocked by missing owner/migration authority, failed
+RLS/backfill/concurrency evidence, or missing required commands. Unknown
+external migration state blocks application to every persistent, shared,
+staging, preview, or production database and blocks full production readiness;
+it does not block bounded source implementation and evidence on disposable
+databases under the reserved forward-only migration. Absence of the later
+orderroot commitment schema blocks its integration lane and full V2-068
+readiness; it does not authorize weakened tables, inferred counters, or
+conditional approval.
