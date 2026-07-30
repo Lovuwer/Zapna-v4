@@ -30,6 +30,9 @@ Prefer these small additions/edits:
 - `services/core/internal/catalogimport/apply_postgres.go`
 - `services/core/internal/catalogimport/apply_test.go`
 - `services/core/internal/catalogimport/apply_postgres_integration_test.go`
+- `services/core/internal/catalogimport/recovery.go`
+- `services/core/internal/catalogimport/recovery_test.go`
+- `services/core/internal/catalogimport/recovery_postgres_integration_test.go`
 - minimal V2-025 query/store additions required for run, approval, ledger,
   audit, and exact response ownership
 - transaction-bound adapter tests proving delegation to V2-024 and V2-068
@@ -113,6 +116,29 @@ fixed-scale wire/database representation.
 - A retryable failure transition requires caller-owned durable proof that the
   whole transaction did not commit.
 
+Implement a protected `RepairApply` command before exposing the repair route.
+It owns no alternate catalog/stock path. In a tenant transaction it binds
+V2-004 idempotency, locks run/approval/apply ledger and the linked V2-024
+receipt, and reconciles only durable facts:
+
+- confirmed rollback with no receipt/domain effects may CAS
+  `repair_required|failed` to a fresh pending attempt using a new attempt
+  fence while preserving the frozen approval hashes;
+- a confirmed committed receipt whose scope/run/ledger, hashes, counts, audit,
+  and stored response all agree returns the exact durable replay and CASes the
+  workflow to its committed terminal state without repeating effects;
+- absent, partial, mismatched, or ambiguous facts remain
+  `repair_required` and fail closed for operator escalation;
+- a protected roll-forward may only complete missing V2-025 workflow metadata
+  after proving the catalog/stock transaction committed atomically; it may not
+  republish, rebase, manufacture a receipt, or infer success from transport
+  timeout.
+
+Every repair transition requires expected ledger/run versions, the exact
+`catalog.import.repair` capability and step-up proof, actor/audit facts,
+canonical request hash, and durable V2-004 exact-response completion.
+Concurrent repair/apply and repeat repair are CAS/idempotency safe.
+
 ## Required tests
 
 - approval revoked/hash drift/row-version drift immediately before apply;
@@ -133,6 +159,9 @@ fixed-scale wire/database representation.
 - staged V2-024 Prepare/ApplyCatalog/V2-068/Finalize order, finalization
   mismatch denial, single-use prepared value, and no nested `WithTenant`;
 - deletion test proving apply works without the legacy HTTP route/client.
+- confirmed rollback retry, confirmed committed exact replay, ambiguous/mixed
+  fact denial, protected repair CAS, concurrent repair/apply, audit failure,
+  response-completion failure, and proof of no duplicate catalog/stock effect.
 
 ## Focused verification
 
@@ -147,8 +176,18 @@ Pop-Location
 if ($code -ne 0) { exit $code }
 ```
 
-Run the live Postgres/race variants required by the repository plan on a
-serialized database resource. Run `git diff --check` locally. Independent
+Run these additional exact commands through `zapna-cloud-worker`, with
+`ZAPNA_AUTHORITY_TEST_CLUSTER_URL` present and selected skips treated as
+failures. Pass each complete block as
+`& 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1' run -RemoteCommand '<block>'`:
+
+```powershell
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -tags=integration -p=1 -count=1 -v ./internal/catalogimport ./internal/catalog ./internal/orderroot -run 'Test(ApprovedImport|RepairApply|CatalogPublish|StockRebase|Concurrent|Rollback|Ambiguous)'; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -tags=integration -p=1 -count=1 -v ./internal/catalogimport ./internal/orderroot -run 'Test(ApprovedImport|RepairApply|ImportAdmission|Concurrent|Rollback|Ambiguous)'; $code=$LASTEXITCODE; Remove-Item Env:ZAPNA_REQUIRE_INTEGRATION_DB; Pop-Location; if ($code -ne 0) { exit $code }
+```
+
+Record exact commands, cwd, exits, selected/pass/fail/skip counts (zero skips),
+durations, and report paths. Run `git diff --check` locally. Independent
 `codex-auto-review` at `xhigh` must cover
 concurrency/failure/security; use xhigh for RLS/privacy/migration findings.
 Terra adjudicates source ownership. Valid P0-P2 findings restart repair,
