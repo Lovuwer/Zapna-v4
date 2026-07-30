@@ -36,6 +36,11 @@ func TestPromptSafetyRejectsInjectionAndEncodedInstruction(t *testing.T) {
 			t.Errorf("header %q error=%v", value, err)
 		}
 	}
+	input := providerTestInput()
+	input.ImportKind = "forged"
+	if err := ValidatePromptInput(input); err != ErrProviderConfiguration {
+		t.Fatalf("forged import kind error=%v", err)
+	}
 }
 
 func TestStructuredOutputStrictSchema(t *testing.T) {

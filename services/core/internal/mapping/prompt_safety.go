@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/zapna/core/internal/importparser"
 )
 
 var suspiciousPromptPatterns = []*regexp.Regexp{
@@ -20,6 +22,9 @@ func ValidatePromptInput(input ProviderInput) error {
 	if input.SchemaVersion != ResponseSchemaVersionV1 ||
 		input.RulesVersion != DeterministicRulesVersionV1 ||
 		len(input.Columns) == 0 || len(input.Columns) > 512 {
+		return ErrProviderConfiguration
+	}
+	if _, err := RequirementsFor(importparser.ImportKind(input.ImportKind)); err != nil {
 		return ErrProviderConfiguration
 	}
 	seenRefs := make(map[string]struct{}, len(input.Columns))

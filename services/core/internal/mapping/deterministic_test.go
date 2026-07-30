@@ -120,6 +120,30 @@ func TestValidationRejectsMissingDuplicateAndUnknownTarget(t *testing.T) {
 	}
 }
 
+func TestRunAndProfileTransitionsFailClosed(t *testing.T) {
+	if !CanTransitionRun(RunStateCreated, RunStateDeterministicSuggested) ||
+		!CanTransitionRun(RunStateDeterministicSuggested, RunStateReviewReady) {
+		t.Fatal("legal run transition rejected")
+	}
+	for _, transition := range [][2]RunState{
+		{RunStateCreated, RunStateReviewReady},
+		{RunStateReviewReady, RunStateProviderPending},
+		{RunStateFailedProvider, RunStateReviewReady},
+	} {
+		if CanTransitionRun(transition[0], transition[1]) {
+			t.Fatalf("illegal run transition allowed: %v", transition)
+		}
+	}
+	if !CanTransitionProfile(ProfileStateCandidate, ProfileStateApproved) ||
+		!CanTransitionProfile(ProfileStateActive, ProfileStateSuperseded) {
+		t.Fatal("legal profile transition rejected")
+	}
+	if CanTransitionProfile(ProfileStateCandidate, ProfileStateActive) ||
+		CanTransitionProfile(ProfileStateRevoked, ProfileStateActive) {
+		t.Fatal("illegal profile transition allowed")
+	}
+}
+
 func contains(values []TargetField, wanted TargetField) bool {
 	for _, value := range values {
 		if value == wanted {
