@@ -44,12 +44,15 @@ migration later in the serialized V2-050 lane.
 2. Plan 02 — prompt safety and fake/Gemini provider seam.
 3. Plan 03 — schema, RLS, store, run service, and worker recovery.
 4. Plan 04 — decisions, profiles, and product-owned handlers.
-5. Plan 05 — serialized V2-050 routes/OpenAPI/generated clients.
-6. Plan 06 — serialized runtime, jobs, observability, and real smoke.
-7. Plan 07 — final evidence and independent review.
+5. Plan 05 — product-owned runtime/observability contract handoff.
+6. The queue-owned V2-050 plan — serialized routes, OpenAPI, generated
+   clients, central runtime/job composition, and route registration.
+7. Plan 06 — post-integration runtime verification and real smoke.
+8. Plan 07 — final evidence and independent review.
 
-Plans 01-02 may run in parallel on disjoint files. Migrations, shared
-contracts, generation, runtime wiring, and database verification are serial.
+Plan 02 starts only after Plan 01 freezes its allowlists, target types, and
+schema versions. Migrations, shared contracts, generation, runtime wiring, and
+database verification are serial.
 
 ## Forbidden scope
 
