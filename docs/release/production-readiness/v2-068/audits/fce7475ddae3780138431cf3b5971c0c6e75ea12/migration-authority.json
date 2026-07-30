@@ -92,7 +92,7 @@
       "working_directory": "repository root",
       "script": "git log --format='%H %s' main..codex/v2-068-integration | Out-File -LiteralPath $auditOut -Encoding utf8; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
       "exit_code": 0,
-      "safe_summary": "29 stale-only commits; stale head 5acb6bd7460441831fc7976d849dd430417d4ae3",
+      "safe_summary": "28 stale-only commits; stale head 5acb6bd7460441831fc7976d849dd430417d4ae3",
       "output_sha256": "b9231d55d15c7a94f45d254877470f7713ca0a6217d2ad41c5e33025648c0e7d"
     },
     {
