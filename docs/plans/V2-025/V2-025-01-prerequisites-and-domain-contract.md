@@ -56,13 +56,16 @@ const (
     ImportRunCreated          ImportRunState = "created"
     ImportRunValidating       ImportRunState = "validating"
     ImportRunPreviewReady     ImportRunState = "preview_ready"
-    ImportRunAwaitingApproval ImportRunState = "awaiting_approval"
+    ImportRunReviewInProgress ImportRunState = "review_in_progress"
     ImportRunApproved         ImportRunState = "approved"
     ImportRunApplying         ImportRunState = "applying"
     ImportRunApplied          ImportRunState = "applied"
-    ImportRunFailed           ImportRunState = "failed"
+    ImportRunValidationFailed ImportRunState = "validation_failed"
+    ImportRunApplyFailed      ImportRunState = "apply_failed"
+    ImportRunRepairRequired   ImportRunState = "repair_required"
     ImportRunCancelled        ImportRunState = "cancelled"
     ImportRunApprovalRevoked  ImportRunState = "approval_revoked"
+    ImportRunSuperseded       ImportRunState = "superseded"
 )
 
 type RowDecision string
@@ -80,7 +83,7 @@ type GuardSnapshot struct {
 }
 
 type ObservationProvenance struct {
-    Kind, SourceReference, OriginalValue, Timezone, Precision string
+    Kind, SourceReference, OriginalValue, Timezone, Precision, EvidenceHash string
     NormalizedAt, ServerReceivedAt time.Time
     AttestedByActorID string
 }
@@ -118,7 +121,8 @@ V2-024 types. Do not introduce floats or an alternative money/quantity type.
   observation-provenance hash, and the exact summary counts.
 - Build each approved-row hash and `approved_rows_hash` with separate
   domain/version prefixes and the same unambiguous encoding.
-- A hash change caused by row edit, decision version, provenance, mapping
+- A hash change caused by row edit, decision version, provenance evidence
+  hash, mapping
   version, image readiness, or staged evidence makes approval stale.
 
 ## Observation provenance rules
@@ -126,7 +130,8 @@ V2-024 types. Do not introduce floats or an alternative money/quantity type.
 - Accept only `source_field`, `source_export_metadata`, or
   `operator_attested`.
 - Freeze original value, timezone, precision, normalized instant, source
-  reference, evidence hash, and attester when required.
+  reference, `EvidenceHash`, and attester when required. Include the evidence
+  hash in canonical provenance, row, preview, approval, and apply hashes.
 - Date-only/interval evidence normalizes to the earliest possible instant.
 - Reject future observation relative to recorded server receipt, missing or
   mixed timezone, unparseable values, ambiguity, and unverified source-clock
@@ -163,11 +168,15 @@ provenance reference, or tenant coordinate enters a problem safe-facts map.
 ## TDD work order
 
 1. Add strict fixture loaders and invalid-fixture tests.
-2. RED/GREEN legal/illegal run transitions and row-decision validation.
+2. RED/GREEN the exact primary graph
+   `created -> validating -> preview_ready -> review_in_progress -> approved
+   -> applying -> applied`, every typed exception state, and illegal
+   transitions.
 3. RED/GREEN preview stability under map order, input row order, timezone
    formatting, and repeated execution.
 4. RED/GREEN hash drift for every approval-bound field.
-5. RED/GREEN provenance acceptance and every rejection case.
+5. RED/GREEN provenance acceptance, evidence-hash drift at every approval/apply
+   boundary, and every rejection case.
 6. RED/GREEN whole-pack/paise overflow and invalid quantity behavior using
    existing V2-024 values.
 7. RED/GREEN guard matrix and PII-safe problem facts.
