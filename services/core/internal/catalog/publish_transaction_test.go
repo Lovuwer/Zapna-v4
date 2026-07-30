@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zapna/core/internal/audit"
+	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
 
@@ -134,6 +136,138 @@ func TestCatalogPublishTransactionPreparedValueIsSingleUseAndTransactionBound(t 
 	if _, err := second.Finalize(context.Background(), prepared, CatalogStockProjectionVerification{}); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("cross-transaction finalize error = %v, want invalid stage", err)
 	}
+}
+
+func TestCatalogPublishTransactionConcurrentApplyAllowsOneWriter(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	barrier := &catalogPublishStageBarrierQueries{
+		PublishApplyQueries: queries,
+		applyEntered:        make(chan struct{}),
+		applyRelease:        make(chan struct{}),
+	}
+	applyReleased := false
+	defer func() {
+		if !applyReleased {
+			close(barrier.applyRelease)
+		}
+	}()
+	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID })
+	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	firstResult := make(chan error, 1)
+	go func() {
+		firstResult <- publisher.ApplyCatalog(context.Background(), prepared)
+	}()
+	<-barrier.applyEntered
+
+	if err := publisher.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("competing apply error = %v, want invalid stage", err)
+	}
+	if calls := barrier.applyCalls.Load(); calls != 1 {
+		t.Fatalf("query entries before first apply release = %d, want exactly one", calls)
+	}
+	close(barrier.applyRelease)
+	applyReleased = true
+	if err := <-firstResult; err != nil {
+		t.Fatalf("winning apply: %v", err)
+	}
+}
+
+func TestCatalogPublishTransactionConcurrentFinalizeAllowsOneReceiptWriter(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	barrier := &catalogPublishStageBarrierQueries{PublishApplyQueries: queries}
+	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID })
+	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+		t.Fatalf("apply catalog: %v", err)
+	}
+	projected, err := barrier.UpsertStockSnapshot(context.Background(), prepared.params.stocks[0])
+	if err != nil {
+		t.Fatalf("project stock: %v", err)
+	}
+	verification, err := NewCatalogStockProjectionVerification(
+		prepared.catalogScope(),
+		[]CatalogStockProjectionResult{catalogStockProjectionResult(projected)},
+	)
+	if err != nil {
+		t.Fatalf("projection verification: %v", err)
+	}
+	barrier.finalizeEntered = make(chan struct{})
+	barrier.finalizeRelease = make(chan struct{})
+	finalizeReleased := false
+	defer func() {
+		if !finalizeReleased {
+			close(barrier.finalizeRelease)
+		}
+	}()
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := publisher.Finalize(context.Background(), prepared, verification)
+		firstResult <- err
+	}()
+	<-barrier.finalizeEntered
+
+	if _, err := publisher.Finalize(context.Background(), prepared, verification); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("competing finalize error = %v, want invalid stage", err)
+	}
+	if calls := barrier.finalizeCalls.Load(); calls != 1 {
+		t.Fatalf("projection reads before first finalize release = %d, want exactly one", calls)
+	}
+	close(barrier.finalizeRelease)
+	finalizeReleased = true
+	if err := <-firstResult; err != nil {
+		t.Fatalf("winning finalize: %v", err)
+	}
+}
+
+type catalogPublishStageBarrierQueries struct {
+	PublishApplyQueries
+	applyEntered    chan struct{}
+	applyRelease    chan struct{}
+	applyCalls      atomic.Int32
+	finalizeEntered chan struct{}
+	finalizeRelease chan struct{}
+	finalizeCalls   atomic.Int32
+}
+
+func (queries *catalogPublishStageBarrierQueries) CatalogPublishEntityExists(
+	ctx context.Context,
+	scope CatalogScope,
+	kind PublishEntityKind,
+	id string,
+) (bool, error) {
+	if queries.applyEntered != nil {
+		if queries.applyCalls.Add(1) == 1 {
+			close(queries.applyEntered)
+			<-queries.applyRelease
+		}
+	}
+	return queries.PublishApplyQueries.CatalogPublishEntityExists(ctx, scope, kind, id)
+}
+
+func (queries *catalogPublishStageBarrierQueries) ReadCatalogStockProjection(
+	ctx context.Context,
+	scope CatalogScope,
+	listingID string,
+) (coredb.StockSnapshot, error) {
+	if queries.finalizeEntered != nil {
+		if queries.finalizeCalls.Add(1) == 1 {
+			close(queries.finalizeEntered)
+			<-queries.finalizeRelease
+		}
+	}
+	return queries.PublishApplyQueries.ReadCatalogStockProjection(ctx, scope, listingID)
 }
 
 func TestCatalogPublishTransactionPublicSurfaceCannotMutateLegacyStock(t *testing.T) {

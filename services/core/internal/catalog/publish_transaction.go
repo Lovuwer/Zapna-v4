@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zapna/core/internal/api"
@@ -27,6 +28,7 @@ const (
 	catalogPublishStagePrepared catalogPublishStage = iota + 1
 	catalogPublishStageApplying
 	catalogPublishStageCatalogApplied
+	catalogPublishStageLegacyProjecting
 	catalogPublishStageFinalizing
 	catalogPublishStageFinalized
 	catalogPublishStageFailed
@@ -68,7 +70,7 @@ type catalogPublishTransactionIdentity struct {
 // the transaction that prepared it.
 type PreparedCatalogPublish struct {
 	owner                *catalogPublishTransactionIdentity
-	stage                catalogPublishStage
+	stage                atomic.Uint32
 	inputHash            string
 	request              PublishApplyRequest
 	scope                PublishApplyScope
@@ -279,9 +281,8 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		Listing:  publishRowCount(len(params.listings)),
 		Stock:    publishRowCount(len(params.stocks)),
 	}
-	return &PreparedCatalogPublish{
+	prepared := &PreparedCatalogPublish{
 		owner:          transaction.identity,
-		stage:          catalogPublishStagePrepared,
 		inputHash:      catalogPublishInputHash(scope, request),
 		request:        request,
 		scope:          scope,
@@ -295,7 +296,9 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		listingsBefore: listingsBefore,
 		siblings:       append([]coredb.CatalogProductSiblingListingID(nil), siblings...),
 		stockExisted:   make(map[string]bool, len(params.stocks)),
-	}, nil
+	}
+	prepared.stage.Store(uint32(catalogPublishStagePrepared))
+	return prepared, nil
 }
 
 func publishApplyErrorFromValidation(issue ValidationIssue) error {
@@ -328,29 +331,40 @@ func (prepared *PreparedCatalogPublish) catalogScope() CatalogScope {
 	}
 }
 
-func (transaction *CatalogPublishTransaction) requireStage(
+func (transaction *CatalogPublishTransaction) beginStage(
 	prepared *PreparedCatalogPublish,
-	stage catalogPublishStage,
+	from catalogPublishStage,
+	to catalogPublishStage,
 ) error {
 	if transaction == nil || transaction.identity == nil || prepared == nil ||
-		prepared.owner != transaction.identity || prepared.stage != stage ||
-		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request) {
+		prepared.owner != transaction.identity ||
+		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request) ||
+		!prepared.stage.CompareAndSwap(uint32(from), uint32(to)) {
 		return ErrCatalogPublishInvalidStage
 	}
 	return nil
+}
+
+func completeCatalogPublishStage(
+	prepared *PreparedCatalogPublish,
+	from catalogPublishStage,
+	to catalogPublishStage,
+) {
+	if prepared != nil {
+		prepared.stage.CompareAndSwap(uint32(from), uint32(to))
+	}
 }
 
 func (transaction *CatalogPublishTransaction) ApplyCatalog(
 	ctx context.Context,
 	prepared *PreparedCatalogPublish,
 ) (err error) {
-	if err := transaction.requireStage(prepared, catalogPublishStagePrepared); err != nil {
+	if err := transaction.beginStage(prepared, catalogPublishStagePrepared, catalogPublishStageApplying); err != nil {
 		return err
 	}
-	prepared.stage = catalogPublishStageApplying
 	defer func() {
 		if err != nil {
-			prepared.stage = catalogPublishStageFailed
+			completeCatalogPublishStage(prepared, catalogPublishStageApplying, catalogPublishStageFailed)
 		}
 	}()
 	scope := prepared.catalogScope()
@@ -443,7 +457,7 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 			return err
 		}
 	}
-	prepared.stage = catalogPublishStageCatalogApplied
+	completeCatalogPublishStage(prepared, catalogPublishStageApplying, catalogPublishStageCatalogApplied)
 	return nil
 }
 
@@ -451,13 +465,22 @@ func (transaction *CatalogPublishTransaction) applyLegacyStockProjection(
 	ctx context.Context,
 	prepared *PreparedCatalogPublish,
 ) (CatalogStockProjectionVerification, error) {
-	if err := transaction.requireStage(prepared, catalogPublishStageCatalogApplied); err != nil {
-		return CatalogStockProjectionVerification{}, err
-	}
-	if prepared.legacyProjectionUsed {
+	if err := transaction.beginStage(
+		prepared,
+		catalogPublishStageCatalogApplied,
+		catalogPublishStageLegacyProjecting,
+	); err != nil {
 		return CatalogStockProjectionVerification{}, ErrCatalogPublishInvalidStage
 	}
-	prepared.legacyProjectionUsed = true
+	if prepared.legacyProjectionUsed {
+		completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageCatalogApplied)
+		return CatalogStockProjectionVerification{}, ErrCatalogPublishInvalidStage
+	}
+	defer func() {
+		if prepared.stage.Load() == uint32(catalogPublishStageLegacyProjecting) {
+			completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageFailed)
+		}
+	}()
 	results := make([]CatalogStockProjectionResult, 0, len(prepared.params.stocks))
 	for _, stock := range prepared.params.stocks {
 		var (
@@ -474,7 +497,13 @@ func (transaction *CatalogPublishTransaction) applyLegacyStockProjection(
 		}
 		results = append(results, catalogStockProjectionResult(projected))
 	}
-	return NewCatalogStockProjectionVerification(prepared.catalogScope(), results)
+	verification, err := NewCatalogStockProjectionVerification(prepared.catalogScope(), results)
+	if err != nil {
+		return CatalogStockProjectionVerification{}, err
+	}
+	prepared.legacyProjectionUsed = true
+	completeCatalogPublishStage(prepared, catalogPublishStageLegacyProjecting, catalogPublishStageCatalogApplied)
+	return verification, nil
 }
 
 func CatalogStockSourceFactDigest(sourceImportRunID string, freshnessAt time.Time) string {
@@ -535,13 +564,12 @@ func (transaction *CatalogPublishTransaction) Finalize(
 	prepared *PreparedCatalogPublish,
 	verification CatalogStockProjectionVerification,
 ) (response PublishApplyResponse, err error) {
-	if err := transaction.requireStage(prepared, catalogPublishStageCatalogApplied); err != nil {
+	if err := transaction.beginStage(prepared, catalogPublishStageCatalogApplied, catalogPublishStageFinalizing); err != nil {
 		return PublishApplyResponse{}, err
 	}
-	prepared.stage = catalogPublishStageFinalizing
 	defer func() {
 		if err != nil {
-			prepared.stage = catalogPublishStageFailed
+			completeCatalogPublishStage(prepared, catalogPublishStageFinalizing, catalogPublishStageFailed)
 		}
 	}()
 	scope := prepared.catalogScope()
@@ -605,7 +633,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 	if err := transaction.queries.AppendAudit(ctx, auditEntry); err != nil {
 		return PublishApplyResponse{}, err
 	}
-	prepared.stage = catalogPublishStageFinalized
+	completeCatalogPublishStage(prepared, catalogPublishStageFinalizing, catalogPublishStageFinalized)
 	return PublishApplyResponse{
 		PublishLedgerID:   prepared.ledgerID,
 		SourceImportRunID: prepared.request.SourceImportRunID,
