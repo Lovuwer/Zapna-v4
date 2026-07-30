@@ -32,7 +32,7 @@ type ProviderInput struct {
 	allowedTargets    []TargetField
 }
 
-func NewProviderInput(sample importparser.ParseRunSample, columns []ProviderColumn, allowedTargets []TargetField) (ProviderInput, error) {
+func newProviderInput(sample importparser.ParseRunSample, columns []ProviderColumn, allowedTargets []TargetField) (ProviderInput, error) {
 	if sample.ParseRunID == "" || sample.SampleHash == "" || sample.InputSnapshotHash == "" {
 		return ProviderInput{}, ErrProviderConfiguration
 	}

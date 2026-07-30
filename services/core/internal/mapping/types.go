@@ -85,7 +85,7 @@ type DeterministicInput struct {
 	columns           []ColumnSample
 }
 
-func NewDeterministicInput(sample importparser.ParseRunSample, columns []ColumnSample) (DeterministicInput, error) {
+func newDeterministicInput(sample importparser.ParseRunSample, columns []ColumnSample) (DeterministicInput, error) {
 	if sample.ParseRunID == "" || sample.SampleHash == "" || sample.InputSnapshotHash == "" {
 		return DeterministicInput{}, ErrInvalidSuggestion
 	}

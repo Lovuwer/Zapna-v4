@@ -46,7 +46,7 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 		{SourceRef: "column:1", Header: dictionary.Resolve("Name")},
 		{SourceRef: "column:3", Header: dictionary.Resolve("MRP")},
 	}
-	stockInput, err := NewDeterministicInput(trustedSample(importparser.ImportKindStockSheet), columns)
+	stockInput, err := newDeterministicInput(trustedSample(importparser.ImportKindStockSheet), columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 		}
 	}
 
-	freshInput, err := NewDeterministicInput(trustedSample(importparser.ImportKindFreshProduceSheet), columns)
+	freshInput, err := newDeterministicInput(trustedSample(importparser.ImportKindFreshProduceSheet), columns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +91,13 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 
 func TestDeterministicRejectsForgedImportKindAndDuplicateRefs(t *testing.T) {
 	dictionary := importparser.DefaultHeaderDictionary()
-	if _, err := NewDeterministicInput(
+	if _, err := newDeterministicInput(
 		trustedSample(importparser.ImportKind("forged")),
 		[]ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
 	); err == nil {
 		t.Fatal("forged import kind accepted")
 	}
-	input, err := NewDeterministicInput(
+	input, err := newDeterministicInput(
 		trustedSample(importparser.ImportKindStockSheet),
 		[]ColumnSample{
 			{SourceRef: "column:1", Header: dictionary.Resolve("Name")},

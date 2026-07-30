@@ -13,7 +13,7 @@ import (
 )
 
 func providerTestInput() ProviderInput {
-	input, err := NewProviderInput(
+	input, err := newProviderInput(
 		trustedSample(importparser.ImportKindStockSheet),
 		[]ProviderColumn{{SourceRef: "column:1", Header: "Item Name"}},
 		[]TargetField{TargetDisplayName},
@@ -41,7 +41,7 @@ func TestPromptSafetyRejectsInjectionAndEncodedInstruction(t *testing.T) {
 			t.Errorf("header %q error=%v", value, err)
 		}
 	}
-	_, err := NewProviderInput(
+	_, err := newProviderInput(
 		trustedSample(importparser.ImportKind("forged")),
 		[]ProviderColumn{{SourceRef: "column:1", Header: "Name"}},
 		[]TargetField{TargetDisplayName},
