@@ -65,6 +65,11 @@ type StepUpAction struct {
 	DisabledByActorID string
 }
 
+func (a StepUpAction) RequiresExpectedVersion() bool {
+	generated, ok := GeneratedStepUpActionMetadataByKey(strings.TrimSpace(a.ActionKey))
+	return ok && generated.RequiresExpectedVersion
+}
+
 func ValidateStepUpAction(action StepUpAction) error {
 	if strings.TrimSpace(action.ActionKey) == "" {
 		return errors.New("step-up action key is required")

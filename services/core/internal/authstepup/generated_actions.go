@@ -1,54 +1,67 @@
 package authstepup
 
 type GeneratedStepUpActionMetadata struct {
-	ActionKey         string
-	OwnerSpecID       string
-	Capability        string
-	AllowedActorTypes []ActorType
-	ProofPolicy       ProofPolicy
-	TTLSeconds        int
-	TargetBinding     TargetBinding
-	TwoPersonPolicy   TwoPersonPolicy
-	RoutePatterns     []string
-	AuditEvent        string
-	RegistryVersion   int
+	ActionKey               string
+	OwnerSpecID             string
+	Capability              string
+	RequiresExpectedVersion bool
+	AllowedActorTypes       []ActorType
+	ProofPolicy             ProofPolicy
+	TTLSeconds              int
+	TargetBinding           TargetBinding
+	TwoPersonPolicy         TwoPersonPolicy
+	RoutePatterns           []string
+	AuditEvent              string
+	RegistryVersion         int
 }
 
 const (
-	StepUpActionAccountDelete              = "account_delete"
-	StepUpActionAddressDelete              = "address_delete"
-	StepUpActionComplianceQueryRun         = "compliance_query_run"
-	StepUpActionCSAMEvidenceView           = "csam_evidence_view"
-	StepUpActionCustomerDataExportDownload = "customer_data_export_download"
-	StepUpActionCustomerDataExportOnBehalf = "customer_data_export_on_behalf"
-	StepUpActionGSTNCredentialUpdate       = "gstn_credential_update" // #nosec G101 -- action key name, not credential material.
-	StepUpActionLegalHoldWrite             = "legal_hold_write"
-	StepUpActionNetworkPolicyChange        = "network_policy_change"
-	StepUpActionPaymentMethodRemove        = "payment_method_remove"
-	StepUpActionPayoutConfigChange         = "payout_config_change"
-	StepUpActionPhoneNumberChangeCommit    = "phone_number_change_commit"
-	StepUpActionPlatformConfigPricingWrite = "platform_config_pricing_write"
-	StepUpActionRiskListWrite              = "risk_list_write"
-	StepUpActionSessionLogoutAll           = "session_logout_all"
-	StepUpActionSessionReadAny             = "session_read_any"
-	StepUpActionSessionRevokeAny           = "session_revoke_any"
-	StepUpActionSupportRecoveryRiskUnlock  = "support_recovery_risk_unlock"
-	StepUpActionTeamMemberSuspend          = "team_member_suspend"
-	StepUpActionTenantDataExportDownload   = "tenant_data_export_download"
-	StepUpActionTwoPersonApprove           = "two_person_approve"
-	StepUpActionV2029UploadDisasterRestore = "v2_029_upload_disaster_restore"
-	StepUpActionV2029UploadSupportCaseBind = "v2_029_upload_support_case_bind"
+	StepUpActionAccountDelete                   = "account_delete"
+	StepUpActionAddressDelete                   = "address_delete"
+	StepUpActionCatalogImportApply              = "catalog_import_apply"
+	StepUpActionCatalogImportApprove            = "catalog_import_approve"
+	StepUpActionCatalogImportRepair             = "catalog_import_repair"
+	StepUpActionCommercialConfigurationActivate = "commercial_configuration_activate"
+	StepUpActionComplianceQueryRun              = "compliance_query_run"
+	StepUpActionCSAMEvidenceView                = "csam_evidence_view"
+	StepUpActionCustomerDataExportDownload      = "customer_data_export_download"
+	StepUpActionCustomerDataExportOnBehalf      = "customer_data_export_on_behalf"
+	StepUpActionGSTNCredentialUpdate            = "gstn_credential_update" // #nosec G101 -- action key name, not credential material.
+	StepUpActionLegalHoldWrite                  = "legal_hold_write"
+	StepUpActionMappingProfileActivate          = "mapping_profile_activate"
+	StepUpActionMappingProfileRevoke            = "mapping_profile_revoke"
+	StepUpActionNetworkPolicyChange             = "network_policy_change"
+	StepUpActionPaymentMethodRemove             = "payment_method_remove"
+	StepUpActionPayoutConfigChange              = "payout_config_change"
+	StepUpActionPhoneNumberChangeCommit         = "phone_number_change_commit"
+	StepUpActionPlatformConfigPricingWrite      = "platform_config_pricing_write"
+	StepUpActionRiskListWrite                   = "risk_list_write"
+	StepUpActionSessionLogoutAll                = "session_logout_all"
+	StepUpActionSessionReadAny                  = "session_read_any"
+	StepUpActionSessionRevokeAny                = "session_revoke_any"
+	StepUpActionSupportRecoveryRiskUnlock       = "support_recovery_risk_unlock"
+	StepUpActionTeamMemberSuspend               = "team_member_suspend"
+	StepUpActionTenantDataExportDownload        = "tenant_data_export_download"
+	StepUpActionTwoPersonApprove                = "two_person_approve"
+	StepUpActionV2029UploadDisasterRestore      = "v2_029_upload_disaster_restore"
+	StepUpActionV2029UploadSupportCaseBind      = "v2_029_upload_support_case_bind"
 )
 
 var generatedStepUpActionKeys = []string{
 	StepUpActionAccountDelete,
 	StepUpActionAddressDelete,
+	StepUpActionCatalogImportApply,
+	StepUpActionCatalogImportApprove,
+	StepUpActionCatalogImportRepair,
+	StepUpActionCommercialConfigurationActivate,
 	StepUpActionComplianceQueryRun,
 	StepUpActionCSAMEvidenceView,
 	StepUpActionCustomerDataExportDownload,
 	StepUpActionCustomerDataExportOnBehalf,
 	StepUpActionGSTNCredentialUpdate,
 	StepUpActionLegalHoldWrite,
+	StepUpActionMappingProfileActivate,
+	StepUpActionMappingProfileRevoke,
 	StepUpActionNetworkPolicyChange,
 	StepUpActionPaymentMethodRemove,
 	StepUpActionPayoutConfigChange,
@@ -67,6 +80,90 @@ var generatedStepUpActionKeys = []string{
 }
 
 var GeneratedStepUpActions = map[string]GeneratedStepUpActionMetadata{
+	StepUpActionCatalogImportApply: {
+		ActionKey:               StepUpActionCatalogImportApply,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.apply",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/apply"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
+	StepUpActionCatalogImportApprove: {
+		ActionKey:               StepUpActionCatalogImportApprove,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.approve",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/approve"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
+	StepUpActionCatalogImportRepair: {
+		ActionKey:               StepUpActionCatalogImportRepair,
+		OwnerSpecID:             "V2-025",
+		Capability:              "catalog.import.repair",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/catalog-import/runs/{import_run_id}/repair"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
+	StepUpActionCommercialConfigurationActivate: {
+		ActionKey:               StepUpActionCommercialConfigurationActivate,
+		OwnerSpecID:             "V2-039",
+		Capability:              "commercial.configuration.activate",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/operator/commercial-configuration/activations"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
+	StepUpActionMappingProfileActivate: {
+		ActionKey:               StepUpActionMappingProfileActivate,
+		OwnerSpecID:             "V2-035",
+		Capability:              "mapping.profile.activate",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/mapping/profiles/{mapping_profile_id}/activate"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
+	StepUpActionMappingProfileRevoke: {
+		ActionKey:               StepUpActionMappingProfileRevoke,
+		OwnerSpecID:             "V2-035",
+		Capability:              "mapping.profile.revoke",
+		RequiresExpectedVersion: true,
+		AllowedActorTypes:       []ActorType{ActorTypeTenantMember},
+		ProofPolicy:             ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:              120,
+		TargetBinding:           TargetBindingResource,
+		TwoPersonPolicy:         TwoPersonPolicyNotRequired,
+		RoutePatterns:           []string{"POST /v1/mapping/profiles/{mapping_profile_id}/revoke"},
+		AuditEvent:              string(EventAuthStepUpDenied),
+		RegistryVersion:         1,
+	},
 	StepUpActionAccountDelete: {
 		ActionKey:         StepUpActionAccountDelete,
 		OwnerSpecID:       "V2-027",

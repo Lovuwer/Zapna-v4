@@ -1,7 +1,9 @@
 package authz
 
 import (
+	"errors"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -179,5 +181,134 @@ func TestUploadCapabilityProvisioningMatrixReturnsDeepCopy(t *testing.T) {
 	second := UploadCapabilityProvisioningMatrix()
 	if second[0].Subject != UploadSubjectOwnerTenantAssignment || second[0].Capabilities[0] != CapabilityUploadRequest {
 		t.Fatalf("UploadCapabilityProvisioningMatrix() shared mutable state: %#v", second[0])
+	}
+}
+
+func TestImportControlRoomCapabilityContractIsExactAndStable(t *testing.T) {
+	want := []string{
+		"mapping.run.create",
+		"mapping.run.read",
+		"mapping.suggestion.review",
+		"mapping.profile.create",
+		"mapping.profile.activate",
+		"mapping.profile.read",
+		"mapping.profile.revoke",
+		"catalog.import.run.create",
+		"catalog.import.run.read",
+		"catalog.import.validate",
+		"catalog.import.decision.write",
+		"catalog.import.approve",
+		"catalog.import.apply",
+		"catalog.import.repair",
+		"commercial.configuration.activate",
+	}
+	constants := []string{
+		CapabilityMappingRunCreate,
+		CapabilityMappingRunRead,
+		CapabilityMappingSuggestionReview,
+		CapabilityMappingProfileCreate,
+		CapabilityMappingProfileActivate,
+		CapabilityMappingProfileRead,
+		CapabilityMappingProfileRevoke,
+		CapabilityCatalogImportRunCreate,
+		CapabilityCatalogImportRunRead,
+		CapabilityCatalogImportValidate,
+		CapabilityCatalogImportDecisionWrite,
+		CapabilityCatalogImportApprove,
+		CapabilityCatalogImportApply,
+		CapabilityCatalogImportRepair,
+		CapabilityCommercialConfigurationActivate,
+	}
+	if !reflect.DeepEqual(constants, want) {
+		t.Fatalf("import control room constants = %#v, want %#v", constants, want)
+	}
+	if got := ImportControlRoomCapabilities(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ImportControlRoomCapabilities() = %#v, want %#v", got, want)
+	}
+
+	got := ImportControlRoomCapabilities()
+	got[0] = "tampered"
+	if second := ImportControlRoomCapabilities(); second[0] != CapabilityMappingRunCreate {
+		t.Fatalf("ImportControlRoomCapabilities() shared mutable state: %#v", second)
+	}
+}
+
+func TestImportControlRoomCapabilityProvisioningMatrixIsLeastPrivilege(t *testing.T) {
+	all := ImportControlRoomCapabilities()
+	operator := []string{
+		CapabilityMappingRunCreate,
+		CapabilityMappingRunRead,
+		CapabilityMappingSuggestionReview,
+		CapabilityMappingProfileCreate,
+		CapabilityMappingProfileRead,
+		CapabilityCatalogImportRunCreate,
+		CapabilityCatalogImportRunRead,
+		CapabilityCatalogImportValidate,
+		CapabilityCatalogImportDecisionWrite,
+		CapabilityCatalogImportApprove,
+		CapabilityCatalogImportApply,
+		CapabilityCatalogImportRepair,
+		CapabilityCommercialConfigurationActivate,
+	}
+	want := []ImportControlRoomCapabilityProvision{
+		{Subject: ImportControlRoomSubjectOwnerTenantAssignment, Capabilities: all},
+		{Subject: ImportControlRoomSubjectOperatorTenantAssignment, Capabilities: operator},
+		{Subject: ImportControlRoomSubjectPickerTenantAssignment, Capabilities: nil},
+		{Subject: ImportControlRoomSubjectRiderTenantAssignment, Capabilities: nil},
+	}
+
+	got := ImportControlRoomCapabilityProvisioningMatrix()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ImportControlRoomCapabilityProvisioningMatrix() = %#v, want %#v", got, want)
+	}
+
+	seenSubjects := make(map[ImportControlRoomCapabilitySubject]struct{}, len(got))
+	for _, provision := range got {
+		if _, duplicate := seenSubjects[provision.Subject]; duplicate {
+			t.Fatalf("duplicate import control room subject %q", provision.Subject)
+		}
+		seenSubjects[provision.Subject] = struct{}{}
+		seenCapabilities := make(map[string]struct{}, len(provision.Capabilities))
+		for _, capability := range provision.Capabilities {
+			if capability == "*" || capability == "public.*" || capability == "public.read" {
+				t.Fatalf("subject %q received wildcard/public capability %q", provision.Subject, capability)
+			}
+			if _, duplicate := seenCapabilities[capability]; duplicate {
+				t.Fatalf("subject %q received duplicate capability %q", provision.Subject, capability)
+			}
+			seenCapabilities[capability] = struct{}{}
+		}
+	}
+	if slices.Contains(operator, CapabilityMappingProfileActivate) ||
+		slices.Contains(operator, CapabilityMappingProfileRevoke) {
+		t.Fatalf("operator received owner-only mapping profile authority: %#v", operator)
+	}
+
+	got[0].Subject = "tampered"
+	got[0].Capabilities[0] = "tampered"
+	second := ImportControlRoomCapabilityProvisioningMatrix()
+	if second[0].Subject != ImportControlRoomSubjectOwnerTenantAssignment ||
+		second[0].Capabilities[0] != CapabilityMappingRunCreate {
+		t.Fatalf("ImportControlRoomCapabilityProvisioningMatrix() shared mutable state: %#v", second[0])
+	}
+}
+
+func TestImportControlRoomCapabilityCannotBeElevatedByRoleOrWildcard(t *testing.T) {
+	for _, actor := range []Actor{
+		{Type: "owner"},
+		{Type: "operator", Capabilities: []string{"operator"}},
+		{Type: "owner", Capabilities: []string{"*"}},
+		{Type: "owner", Capabilities: []string{"public.*"}},
+		{Type: "owner", Capabilities: []string{"mapping.profile.*"}},
+	} {
+		if err := RequireCapability(actor, CapabilityMappingProfileActivate); !errors.Is(err, ErrCapabilityMissing) {
+			t.Fatalf("actor %#v elevated without exact capability: %v", actor, err)
+		}
+	}
+	if err := RequireCapability(Actor{
+		Type:         "owner",
+		Capabilities: []string{CapabilityMappingProfileActivate},
+	}, CapabilityMappingProfileActivate); err != nil {
+		t.Fatalf("trusted exact capability denied: %v", err)
 	}
 }
