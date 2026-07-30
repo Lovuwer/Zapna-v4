@@ -66,7 +66,7 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 
 	fresh, err := DeterministicSuggestions(DeterministicInput{
 		ImportKind: importparser.ImportKindFreshProduceSheet,
-		Columns: columns,
+		Columns:    columns,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ func TestDeterministicRejectsForgedImportKindAndDuplicateRefs(t *testing.T) {
 	dictionary := importparser.DefaultHeaderDictionary()
 	if _, err := DeterministicSuggestions(DeterministicInput{
 		ImportKind: "forged",
-		Columns: []ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
+		Columns:    []ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
 	}); err == nil {
 		t.Fatal("forged import kind accepted")
 	}

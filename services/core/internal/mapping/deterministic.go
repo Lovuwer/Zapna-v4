@@ -12,9 +12,9 @@ const DeterministicRulesVersionV1 = "v2-035-deterministic-v1"
 type ReasonCode string
 
 const (
-	ReasonHeaderExact              ReasonCode = "header_dictionary_exact_v1"
-	ReasonHeaderAmbiguous          ReasonCode = "header_dictionary_ambiguous_v1"
-	ReasonFreshProduceMRPOptional  ReasonCode = "fresh_produce_mrp_optional_v1"
+	ReasonHeaderExact             ReasonCode = "header_dictionary_exact_v1"
+	ReasonHeaderAmbiguous         ReasonCode = "header_dictionary_ambiguous_v1"
+	ReasonFreshProduceMRPOptional ReasonCode = "fresh_produce_mrp_optional_v1"
 )
 
 func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {

@@ -13,8 +13,8 @@ import (
 func providerTestInput() ProviderInput {
 	return ProviderInput{
 		ImportKind: "stock_sheet", SchemaVersion: ResponseSchemaVersionV1,
-		RulesVersion: DeterministicRulesVersionV1,
-		Columns: []ProviderColumn{{SourceRef: "column:1", Header: "Item Name"}},
+		RulesVersion:   DeterministicRulesVersionV1,
+		Columns:        []ProviderColumn{{SourceRef: "column:1", Header: "Item Name"}},
 		AllowedTargets: []TargetField{TargetDisplayName},
 	}
 }
@@ -113,8 +113,8 @@ func TestGeminiProviderSendsKeyOnlyInHeaderAndValidatesOutput(t *testing.T) {
 			quoteJSON(validStructuredOutput()) + `}]}}]}`
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Body: io.NopCloser(strings.NewReader(body)),
-			Header: make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Header:     make(http.Header),
 		}, nil
 	})
 	provider, err := NewGeminiProvider(GeminiConfig{

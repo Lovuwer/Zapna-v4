@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	geminiHost            = "generativelanguage.googleapis.com"
+	geminiHost             = "generativelanguage.googleapis.com"
 	maxGeminiResponseBytes = 1 << 20
 )
 

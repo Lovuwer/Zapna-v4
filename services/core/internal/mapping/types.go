@@ -63,13 +63,13 @@ const (
 )
 
 type Suggestion struct {
-	Type          SuggestionType
-	SourceRef     string
-	Target        TargetField
+	Type           SuggestionType
+	SourceRef      string
+	Target         TargetField
 	SuggestedValue string
-	Confidence    int
-	ReasonCode    ReasonCode
-	ImportKind    importparser.ImportKind
+	Confidence     int
+	ReasonCode     ReasonCode
+	ImportKind     importparser.ImportKind
 }
 
 type ColumnSample struct {
