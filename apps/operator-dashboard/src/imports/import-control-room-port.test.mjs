@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  IMPORT_CONTROL_ROOM_PORT_METHODS,
+  InMemoryImportControlRoomPort
+} from "./import-control-room-port.ts";
+
+const expectedMethods = [
+  "createUpload",
+  "finalizeUpload",
+  "readUploadMetadata",
+  "createParseRun",
+  "readParseRunSummary",
+  "listParseRows",
+  "createMappingRun",
+  "readMappingRun",
+  "listMappingSuggestions",
+  "writeMappingDecision",
+  "createImportRun",
+  "readImportRun",
+  "validateImportRun",
+  "readImportPreview",
+  "writeImportRowDecision",
+  "approveImportRun",
+  "applyImportRun",
+  "repairImportRun",
+  "readPublishedImportResult",
+  "readCurrentCommercialFacts",
+  "activateCommercialFacts",
+  "readPublishedCatalogStockConfirmation"
+];
+
+test("typed port publishes one explicit method for every accepted operation", () => {
+  assert.deepEqual(IMPORT_CONTROL_ROOM_PORT_METHODS, expectedMethods);
+  const fake = new InMemoryImportControlRoomPort({});
+  for (const method of expectedMethods) assert.equal(typeof fake[method], "function", method);
+  assert.equal("request" in fake, false);
+  assert.equal("fetch" in fake, false);
+  assert.equal("url" in fake, false);
+});
+
+test("deterministic fake pages mapping suggestions only with the backend cursor", async () => {
+  const fake = new InMemoryImportControlRoomPort({
+    listMappingSuggestions: [
+      {
+        ok: true,
+        data: {
+          items: [{ suggestionId: "suggestion-1", suggestionType: "column_mapping", sourceColumn: "Item", targetField: "product_name", confidence: "high", reasonCode: "header.exact" }],
+          nextCursor: "opaque-server-cursor"
+        },
+        serverVersion: 7
+      },
+      {
+        ok: true,
+        data: {
+          items: [{ suggestionId: "suggestion-2", suggestionType: "column_mapping", sourceColumn: "MRP", targetField: "selling_price_paise", confidence: "medium", reasonCode: "header.alias" }]
+        },
+        serverVersion: 7
+      }
+    ]
+  });
+
+  const first = await fake.listMappingSuggestions({
+    mappingRunId: "mapping-run-1",
+    pageSize: 1
+  });
+  assert.equal(first.ok, true);
+  const second = await fake.listMappingSuggestions({
+    mappingRunId: "mapping-run-1",
+    pageSize: 1,
+    cursor: first.ok ? first.data.nextCursor : undefined
+  });
+
+  assert.equal(second.ok, true);
+  assert.deepEqual(fake.callsFor("listMappingSuggestions"), [
+    { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1 },
+    { method: "listMappingSuggestions", resourceId: "mapping-run-1", pageSize: 1, cursor: "opaque-server-cursor" }
+  ]);
+});
+
+test("fake returns only scripted backend facts and never manufactures success or scope", async () => {
+  const queued = {
+    ok: true,
+    data: { importRunId: "import-run-1", state: "awaiting_approval", projectionHash: "hash-1" },
+    serverVersion: 11
+  };
+  const fake = new InMemoryImportControlRoomPort({ readImportRun: [queued] });
+
+  assert.equal(await fake.readImportRun({ importRunId: "import-run-1" }), queued);
+  await assert.rejects(
+    fake.readImportRun({ importRunId: "import-run-1" }),
+    /No scripted response for readImportRun/
+  );
+  assert.deepEqual(fake.callsFor("readImportRun"), [
+    { method: "readImportRun", resourceId: "import-run-1" },
+    { method: "readImportRun", resourceId: "import-run-1" }
+  ]);
+  assert.equal(JSON.stringify(fake.calls()).includes("tenant"), false);
+  assert.equal(JSON.stringify(fake.calls()).includes("outlet"), false);
+});
+
+test("mutation calls retain concurrency controls while the fake call log redacts keys and proof", async () => {
+  const fake = new InMemoryImportControlRoomPort({
+    approveImportRun: [{
+      ok: true,
+      data: { importRunId: "import-run-1", state: "approved", projectionHash: "hash-1" },
+      serverVersion: 12
+    }]
+  });
+
+  await fake.approveImportRun({
+    importRunId: "import-run-1",
+    expectedVersion: 11,
+    idempotencyKey: "secret-idempotency-key",
+    stepUpProof: {
+      opaqueProof: "secret-step-up-proof",
+      action: "catalog.import.approve",
+      actorReference: "actor-reference",
+      scopeReference: "scope-reference",
+      targetHash: "hash-1",
+      expectedVersion: 11,
+      expiresAt: "2026-07-30T10:05:00.000Z"
+    }
+  });
+
+  const serialized = JSON.stringify(fake.callsFor("approveImportRun"));
+  assert.deepEqual(fake.callsFor("approveImportRun"), [{
+    method: "approveImportRun",
+    resourceId: "import-run-1",
+    expectedVersion: 11,
+    idempotencySupplied: true,
+    stepUpProofSupplied: true
+  }]);
+  assert.equal(serialized.includes("secret-idempotency-key"), false);
+  assert.equal(serialized.includes("secret-step-up-proof"), false);
+  assert.equal(serialized.includes("actor-reference"), false);
+  assert.equal(serialized.includes("scope-reference"), false);
+});
+
+test("fake honors an already-aborted signal without consuming backend state", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const fake = new InMemoryImportControlRoomPort({
+    readUploadMetadata: [{
+      ok: true,
+      data: { uploadId: "upload-1", state: "uploaded" },
+      serverVersion: 1
+    }]
+  });
+
+  await assert.rejects(
+    fake.readUploadMetadata({ uploadId: "upload-1", signal: controller.signal }),
+    (error) => error?.name === "AbortError"
+  );
+  assert.equal(fake.callsFor("readUploadMetadata").length, 0);
+  const result = await fake.readUploadMetadata({ uploadId: "upload-1" });
+  assert.equal(result.ok, true);
+});

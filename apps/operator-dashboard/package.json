@@ -8,6 +8,7 @@
     "lint": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/operator-dashboard:lint V2-001-03 Web",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/operator-dashboard:test V2-001-03 Web",
+    "test:imports": "node --experimental-strip-types --test src/imports/*.test.mjs",
     "build": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/operator-dashboard:build V2-001-03 Web"
   },
   "zapna": {
