@@ -167,18 +167,6 @@ func TestPlan11MaterialRepairRecoveryRequiresOpaqueAmbiguousOutcomeProof(t *test
 }
 
 func TestPlan11MaterialRepairPostgresCommitAckSeamMintsOnlyAmbiguousFailure(t *testing.T) {
-	sentinel := errors.New("commit acknowledgement lost")
-	dataSource := NewPublishApplyPostgresDataSource(commitAckFailureBeginner{
-		tx: &commitAckFailureTx{commitErr: sentinel},
-	})
-	err := dataSource.WithTenant(context.Background(), coredb.TenantContext{
-		TenantID: publishTenantID, RequestID: publishRequestID, ActorID: publishActorID,
-	}, func(context.Context, PublishApplyQueries) error {
-		return nil
-	})
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("commit error = %v, want %v", err, sentinel)
-	}
 	request := validCatalogPublishRequest()
 	completion := idempotency.StoredResponseCompletion{
 		TenantID: publishTenantID, Scope: "catalog.publish.apply.v1",
@@ -186,12 +174,62 @@ func TestPlan11MaterialRepairPostgresCommitAckSeamMintsOnlyAmbiguousFailure(t *t
 		ResponseStatus: http.StatusAccepted, ResponseBody: []byte(`{"ok":true}`),
 	}
 	scope, _ := testPublishScopeResolver(nil)
-	if _, ok := publishRecoveryEvidenceFromFailure(scope, publishLedgerID, completion, err); !ok {
-		t.Fatal("post-callback commit acknowledgement error did not mint opaque proof")
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "transaction rolled back", err: pgx.ErrTxCommitRollback},
+		{name: "transaction already closed", err: pgx.ErrTxClosed},
+		{name: "context canceled", err: context.Canceled},
+		{name: "context deadline exceeded", err: context.DeadlineExceeded},
+		{name: "server rejected commit", err: &pgconn.PgError{Code: "23505", Message: "deferred constraint rejected"}},
+		{name: "failed before commit was sent", err: safeToRetryCommitError{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := NewPublishApplyPostgresDataSource(commitAckFailureBeginner{
+				tx: &commitAckFailureTx{commitErr: test.err},
+			}).WithTenant(context.Background(), coredb.TenantContext{
+				TenantID: publishTenantID, RequestID: publishRequestID, ActorID: publishActorID,
+			}, func(context.Context, PublishApplyQueries) error {
+				return nil
+			})
+			if !errors.Is(err, test.err) {
+				t.Fatalf("commit error = %v, want %v", err, test.err)
+			}
+			if _, ok := publishRecoveryEvidenceFromFailure(scope, publishLedgerID, completion, err); ok {
+				t.Fatalf("definitive commit failure minted ambiguous outcome proof: %v", err)
+			}
+		})
 	}
 
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "unknown acknowledgement", err: errors.New("commit acknowledgement lost")},
+		{name: "transaction resolution unknown", err: &pgconn.PgError{Code: "08007", Message: "transaction resolution unknown"}},
+		{name: "statement completion unknown", err: &pgconn.PgError{Code: "40003", Message: "statement completion unknown"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := NewPublishApplyPostgresDataSource(commitAckFailureBeginner{
+				tx: &commitAckFailureTx{commitErr: test.err},
+			}).WithTenant(context.Background(), coredb.TenantContext{
+				TenantID: publishTenantID, RequestID: publishRequestID, ActorID: publishActorID,
+			}, func(context.Context, PublishApplyQueries) error {
+				return nil
+			})
+			if !errors.Is(err, test.err) {
+				t.Fatalf("commit error = %v, want %v", err, test.err)
+			}
+			if _, ok := publishRecoveryEvidenceFromFailure(scope, publishLedgerID, completion, err); !ok {
+				t.Fatalf("ambiguous commit failure did not mint opaque proof: %v", err)
+			}
+		})
+	}
+
+	sentinel := errors.New("commit acknowledgement lost")
 	callbackErr := errors.New("ordinary callback failure")
-	err = NewPublishApplyPostgresDataSource(commitAckFailureBeginner{
+	err := NewPublishApplyPostgresDataSource(commitAckFailureBeginner{
 		tx: &commitAckFailureTx{commitErr: sentinel},
 	}).WithTenant(context.Background(), coredb.TenantContext{
 		TenantID: publishTenantID, RequestID: publishRequestID, ActorID: publishActorID,
@@ -288,6 +326,11 @@ func (b commitAckFailureBeginner) Begin(context.Context) (coredb.Tx, error) {
 type commitAckFailureTx struct {
 	commitErr error
 }
+
+type safeToRetryCommitError struct{}
+
+func (safeToRetryCommitError) Error() string     { return "commit not sent" }
+func (safeToRetryCommitError) SafeToRetry() bool { return true }
 
 type plan11SnapshotRowDataSource struct {
 	row coredb.CheckoutListingSnapshot

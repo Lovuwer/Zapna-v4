@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
@@ -73,10 +75,26 @@ func (s publishApplyPostgresDataSource) WithTenant(ctx context.Context, tenant c
 		workCompleted = true
 		return nil
 	})
-	if err != nil && workCompleted {
+	if workCompleted && publishCommitOutcomeAmbiguous(err) {
 		return newPublishCommitAcknowledgementError(err)
 	}
 	return err
+}
+
+func publishCommitOutcomeAmbiguous(err error) bool {
+	if err == nil ||
+		errors.Is(err, pgx.ErrTxCommitRollback) ||
+		errors.Is(err, pgx.ErrTxClosed) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		pgconn.SafeToRetry(err) {
+		return false
+	}
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		return postgresError.Code == "08007" || postgresError.Code == "40003"
+	}
+	return true
 }
 
 func (s publishApplyPostgresDataSource) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
