@@ -1794,6 +1794,18 @@ export async function validateV2024CatalogPublishHeaderCutover(root) {
       root,
       V2_024_PUBLISH_HEADER_MIGRATION_PATH,
     );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_HEADER_CONSUMER_INVENTORY_SCHEMA_PATH,
+      inventory,
+      "header consumer inventory",
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_HEADER_MIGRATION_SCHEMA_PATH,
+      migration,
+      "header migration evidence",
+    );
     const sourceHead = migration?.candidate_source_sha;
     if (!/^[0-9a-f]{40}$/.test(sourceHead ?? "")) {
       throw new Error("V2-024 header migration candidate source SHA is invalid");
@@ -1862,6 +1874,18 @@ export async function validateV2024CatalogPublishBodyCutover(root) {
     const migration = await readCanonicalV2024CutoverEvidence(
       root,
       V2_024_PUBLISH_BODY_MIGRATION_PATH,
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_BODY_CONSUMER_INVENTORY_SCHEMA_PATH,
+      inventory,
+      "body consumer inventory",
+    );
+    await validateV2024EvidenceSchema(
+      root,
+      V2_024_PUBLISH_BODY_MIGRATION_SCHEMA_PATH,
+      migration,
+      "body migration evidence",
     );
     const sourceHead = gitV2024EvidenceObject(root, ["rev-parse", "HEAD"], "candidate source SHA");
     const serviceOpenapiGitBlob = gitV2024EvidenceObject(
@@ -1978,6 +2002,7 @@ function validateV2024HeaderConsumerInventory(inventory, sourceHead, serviceOpen
   const callerIdentities = new Set();
   for (const environment of inventory.environments) {
     assertV2024EvidenceKeys(environment, [
+      "attestation",
       "callers",
       "cutover_status",
       "environment",
@@ -1988,6 +2013,7 @@ function validateV2024HeaderConsumerInventory(inventory, sourceHead, serviceOpen
       "queue_worker_producers",
       "unregistered_callers_impossible",
     ], "header consumer inventory environment");
+    assertV2024EnvironmentAttestation(environment.attestation, now, environment.environment, "header");
     if (!["staging", "production"].includes(environment.environment) ||
         environments.has(environment.environment) ||
         environment.inventory_source !== "deployment-control-plane" ||
@@ -2142,6 +2168,121 @@ async function readCanonicalV2024CutoverEvidence(root, path) {
   return value;
 }
 
+async function validateV2024EvidenceSchema(root, schemaPath, value, label) {
+  const schemaText = await readFile(join(root, schemaPath), "utf8");
+  const schema = parseIJSON(schemaText, schemaPath);
+  validateV2024JSONSchemaValue(schema, value, "$", schema);
+  if (schema.additionalProperties !== false || schema.type !== "object") {
+    throw new Error(`V2-024 ${label} schema must remain a closed object`);
+  }
+}
+
+function validateV2024JSONSchemaValue(schema, value, path, rootSchema) {
+  if (typeof schema.$ref === "string") {
+    const segments = schema.$ref.match(/^#\/(.+)$/)?.[1]
+      .split("/")
+      .map((segment) => segment.replaceAll("~1", "/").replaceAll("~0", "~"));
+    let referenced = rootSchema;
+    for (const segment of segments ?? []) referenced = referenced?.[segment];
+    if (!referenced || segments === undefined) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: unsupported $ref`);
+    }
+    validateV2024JSONSchemaValue(referenced, value, path, rootSchema);
+    return;
+  }
+  if (schema.const !== undefined &&
+      canonicalJSONString(value) !== canonicalJSONString(schema.const)) {
+    throw new Error(`V2-024 evidence schema rejected ${path}: const mismatch`);
+  }
+  if (Array.isArray(schema.enum) &&
+      !schema.enum.some((item) => canonicalJSONString(item) === canonicalJSONString(value))) {
+    throw new Error(`V2-024 evidence schema rejected ${path}: enum mismatch`);
+  }
+  if (schema.type === "object") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected object`);
+    }
+    const properties = schema.properties ?? {};
+    for (const key of schema.required ?? []) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) {
+        throw new Error(`V2-024 evidence schema rejected ${path}.${key}: required`);
+      }
+    }
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(value)) {
+        if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+          throw new Error(`V2-024 evidence schema rejected ${path}.${key}: additional property`);
+        }
+      }
+    }
+    for (const [key, child] of Object.entries(properties)) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        validateV2024JSONSchemaValue(child, value[key], `${path}.${key}`, rootSchema);
+      }
+    }
+  } else if (schema.type === "array") {
+    if (!Array.isArray(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected array`);
+    }
+    if (Number.isInteger(schema.minItems) && value.length < schema.minItems) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minItems`);
+    }
+    if (Number.isInteger(schema.maxItems) && value.length > schema.maxItems) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: maxItems`);
+    }
+    if (schema.uniqueItems === true &&
+        new Set(value.map((item) => canonicalJSONString(item))).size !== value.length) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: uniqueItems`);
+    }
+    if (schema.items) {
+      value.forEach((item, index) =>
+        validateV2024JSONSchemaValue(schema.items, item, `${path}[${index}]`, rootSchema));
+    }
+  } else if (schema.type === "string") {
+    if (typeof value !== "string") {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected string`);
+    }
+    if (Number.isInteger(schema.minLength) && value.length < schema.minLength) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minLength`);
+    }
+    if (schema.pattern && !(new RegExp(schema.pattern)).test(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: pattern`);
+    }
+    if (schema.format === "date-time" && !isValidDateTime(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: date-time`);
+    }
+  } else if (schema.type === "integer") {
+    if (!Number.isInteger(value)) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: expected integer`);
+    }
+    if (typeof schema.minimum === "number" && value < schema.minimum) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: minimum`);
+    }
+    if (typeof schema.maximum === "number" && value > schema.maximum) {
+      throw new Error(`V2-024 evidence schema rejected ${path}: maximum`);
+    }
+  } else if (schema.type === "boolean" && typeof value !== "boolean") {
+    throw new Error(`V2-024 evidence schema rejected ${path}: expected boolean`);
+  }
+}
+
+function assertV2024EnvironmentAttestation(attestation, now, environment, label) {
+  assertV2024EvidenceKeys(
+    attestation,
+    ["approved_at", "complete", "platform_deployment_owner_ref"],
+    `${label} ${environment} environment attestation`,
+  );
+  if (attestation.complete !== true ||
+      !nonEmptyString(attestation.platform_deployment_owner_ref)) {
+    throw new Error(`V2-024 ${label} ${environment} attestation is incomplete`);
+  }
+  assertV2024CurrentTime(
+    attestation.approved_at,
+    now,
+    `${label} ${environment} environment attestation approved_at`,
+  );
+}
+
 function gitV2024EvidenceObject(root, args, label) {
   const result = spawnSync("git", args, {
     cwd: root,
@@ -2196,6 +2337,7 @@ function validateV2024BodyConsumerInventory(inventory, sourceHead, serviceOpenap
   const callerIdentities = new Set();
   for (const environment of inventory.environments) {
     assertV2024EvidenceKeys(environment, [
+      "attestation",
       "callers",
       "cutover_status",
       "environment",
@@ -2206,6 +2348,7 @@ function validateV2024BodyConsumerInventory(inventory, sourceHead, serviceOpenap
       "queue_worker_producers",
       "unregistered_callers_impossible",
     ], "consumer inventory environment");
+    assertV2024EnvironmentAttestation(environment.attestation, now, environment.environment, "body");
     if (!["staging", "production"].includes(environment.environment) ||
         environments.has(environment.environment)) {
       throw new Error("V2-024 consumer inventory environments are invalid");

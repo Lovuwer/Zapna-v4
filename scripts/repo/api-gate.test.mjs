@@ -2350,6 +2350,18 @@ test("V2-024 catalog kind primary image request migration requires canonical cur
     true,
     "attested zero header consumers are valid",
   );
+  const headerSchemaPath = join(
+    fixture.root,
+    "packages/api-contracts/fixtures/v2-024/catalog-publish-header-consumer-inventory.schema.json",
+  );
+  const headerSchemaText = await readFile(headerSchemaPath, "utf8");
+  const hostileHeaderSchema = JSON.parse(headerSchemaText);
+  hostileHeaderSchema.properties.environments.items.properties.callers.minItems = 1;
+  await writeFile(headerSchemaPath, `${JSON.stringify(hostileHeaderSchema, null, 2)}\n`);
+  const schemaDrift = await apiGate.validateV2024CatalogPublishHeaderCutover(fixture.root);
+  assert.equal(schemaDrift.valid, false, "live cutover must enforce the declared schema");
+  assert.match(schemaDrift.reason, /schema.*minItems/i);
+  await writeFile(headerSchemaPath, headerSchemaText);
   await writeV2024HeaderEvidence(
     fixture.root,
     fixture.headerInventory,
@@ -2393,6 +2405,10 @@ test("V2-024 catalog kind primary image request migration requires canonical cur
       inventory.environments[1].unregistered_callers_impossible = false;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
     }, /caller|inventory/i],
+    ["missing production attestation", async ({ inventory, migration }) => {
+      delete inventory.environments[1].attestation;
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation|required/i],
     ["short telemetry", async ({ migration }) => {
       migration.telemetry.observed_duration_seconds = 60;
     }, /telemetry|retention/i],
@@ -2458,6 +2474,10 @@ test("V2-024 catalog publish header migration requires its own caller telemetry 
       inventory.environments[0].unregistered_callers_impossible = false;
       migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
     }, /unknown callers|inventory/i],
+    ["missing staging attestation", ({ inventory, migration }) => {
+      delete inventory.environments[0].attestation;
+      migration.inventory_sha256 = sha256Test(canonicalTestJSON(inventory));
+    }, /attestation|required/i],
     ["short header telemetry", ({ migration }) => {
       migration.telemetry.observed_duration_seconds = 60;
     }, /telemetry|retention/i],
@@ -4121,6 +4141,11 @@ async function v2024CutoverFixtureRoot() {
     candidate_source_sha: headerCandidateSourceSha,
     collected_at: new Date(now - 180_000).toISOString(),
     environments: ["staging", "production"].map((environment) => ({
+      attestation: {
+        approved_at: approvedAt,
+        complete: true,
+        platform_deployment_owner_ref: `owner:${environment}-deployment`,
+      },
       callers: [{
         cutover_status: "cut_over",
         deployed_sha: headerCandidateSourceSha,
@@ -4204,6 +4229,11 @@ async function v2024CutoverFixtureRoot() {
     candidate_source_sha: candidateSourceSha,
     collected_at: new Date(now - 180_000).toISOString(),
     environments: ["staging", "production"].map((environment) => ({
+      attestation: {
+        approved_at: approvedAt,
+        complete: true,
+        platform_deployment_owner_ref: `owner:${environment}-deployment`,
+      },
       callers: [{
         cutover_status: "cut_over",
         deployed_sha: candidateSourceSha,

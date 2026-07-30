@@ -37,6 +37,28 @@
       "items": {
         "additionalProperties": false,
         "properties": {
+          "attestation": {
+            "additionalProperties": false,
+            "properties": {
+              "approved_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "complete": {
+                "const": true
+              },
+              "platform_deployment_owner_ref": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "approved_at",
+              "complete",
+              "platform_deployment_owner_ref"
+            ],
+            "type": "object"
+          },
           "callers": {
             "items": {
               "additionalProperties": false,
@@ -108,6 +130,7 @@
           }
         },
         "required": [
+          "attestation",
           "callers",
           "cutover_status",
           "environment",
