@@ -6,9 +6,10 @@
 
 ## Goal
 
-Create thin, framework-native typed adapters for the bounded import control
-room. They translate view intents to generated V2-050 client calls and
-backend-owned projections; they contain no product rules or persistence.
+Create the thin, framework-native typed port and backend-projection models for
+the bounded import control room before the new generated V2-050 operations
+exist. This plan performs no HTTP. After serialized V2-050 generation, Plan 02
+adds the concrete generated-client adapter before rendering the page.
 
 ## Exact transport contract
 
@@ -39,26 +40,28 @@ version allocation, SQL, audit, transaction, and stored response.
 
 ## Owned files
 
-- Modify: `apps/operator-dashboard/src/api-client.ts`
-- Create: `apps/operator-dashboard/src/imports/import-control-room-adapter.ts`
-- Create: `apps/operator-dashboard/src/imports/import-control-room-adapter.test.ts`
+- Create: `apps/operator-dashboard/src/imports/import-control-room-port.ts`
+- Create: `apps/operator-dashboard/src/imports/import-control-room-port.test.ts`
 - Create: `apps/operator-dashboard/src/imports/import-control-room-model.ts`
 - Create: `apps/operator-dashboard/src/imports/import-control-room-model.test.ts`
 - Create only minimal existing-dashboard test fixtures required by these
   adapters.
 
-No routes, OpenAPI, generated clients, backend runtime, product package,
-browser persistence, or UI screen is owned here.
+No HTTP request, `api-client.ts` change, routes, OpenAPI, generated clients,
+backend runtime, product package, browser persistence, or UI screen is owned
+here.
 
 ## Tasks
 
-### Task 1: Characterize generated-client usage
+### Task 1: Freeze the future generated-client boundary
 
-- [ ] Add failing tests proving all requests pass through the existing
-  generated-client wrapper.
-- [ ] Prove mutations require explicit expected version and idempotency key;
-  protected operations additionally require a supplied step-up proof.
-- [ ] Prove the adapter cannot manufacture tenant/outlet scope, success state,
+- [ ] Define one UI-facing port whose method inputs require explicit
+  server-issued expected version and idempotency key; protected operation
+  inputs additionally require a supplied step-up proof.
+- [ ] Define no generic request/URL method and no transport DTO that competes
+  with the future generated client.
+- [ ] Add a deterministic in-memory fake used only by model/component tests.
+- [ ] Prove the port cannot manufacture tenant/outlet scope, success state,
   versions, hashes, audit facts, or progress.
 
 ### Task 2: Define backend projection models
@@ -71,13 +74,15 @@ browser persistence, or UI screen is owned here.
 - [ ] Map unknown server enum members to one bounded incompatible-contract
   failure rather than guessing.
 
-### Task 3: Implement typed adapters
+### Task 3: Prove the typed port
 
-- [ ] Add the minimum request adapters for the operations listed above.
-- [ ] Preserve generated problem details and retryability.
-- [ ] Accept abort signals and prevent stale responses from replacing newer
-  server versions.
-- [ ] Add the thin V2-039 activation adapter with no local capability or
+- [ ] Cover every operation listed above as an explicit method with closed
+  inputs and backend-owned results.
+- [ ] Model generated problem details and retryability without defining HTTP
+  status parsing.
+- [ ] Accept abort signals and include server versions so the later adapter can
+  prevent stale responses from replacing newer projections.
+- [ ] Include the thin V2-039 activation method with no local capability or
   business validation.
 
 ### Task 4: Verify and commit
@@ -85,7 +90,7 @@ browser persistence, or UI screen is owned here.
 - [ ] Run through the cloud worker:
 
 ```powershell
-corepack pnpm --filter @zapna/operator-dashboard test -- --runInBand
+corepack pnpm --filter @zapna/operator-dashboard test
 corepack pnpm --filter @zapna/operator-dashboard typecheck
 corepack pnpm repo:spec
 corepack pnpm repo:docs
@@ -98,5 +103,5 @@ corepack pnpm repo:docs
 
 ## Stop boundary
 
-Stop before shared route/OpenAPI/client/runtime changes and before rendering
-`/operator/imports`.
+Stop before any HTTP adapter, shared route/OpenAPI/client/runtime changes, and
+before rendering `/operator/imports`.
