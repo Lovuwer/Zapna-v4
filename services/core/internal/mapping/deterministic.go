@@ -15,8 +15,12 @@ const (
 	ReasonHeaderExact             ReasonCode = "header_dictionary_exact_v1"
 	ReasonHeaderAmbiguous         ReasonCode = "header_dictionary_ambiguous_v1"
 	ReasonFreshProduceMRPOptional ReasonCode = "fresh_produce_mrp_optional_v1"
+	ReasonNormalizedCandidate     ReasonCode = "normalized_candidate_v1"
+	ReasonParserWarning           ReasonCode = "parser_warning_v1"
 	ReasonProviderHeaderMatch     ReasonCode = "provider_header_match_v1"
 	ReasonProviderHeaderAmbiguous ReasonCode = "provider_header_ambiguous_v1"
+	ReasonProviderRowSuspicious   ReasonCode = "provider_row_suspicious_v1"
+	ReasonProviderNormalizedValue ReasonCode = "provider_normalized_value_v1"
 )
 
 func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
@@ -60,6 +64,39 @@ func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
 			})
 		}
 	}
+	for _, row := range input.rows {
+		if len(row.ParserErrorCodes) > 0 {
+			for _, code := range row.ParserErrorCodes {
+				if code == "" {
+					return nil, ErrInvalidSuggestion
+				}
+			}
+			if row.SourceRef == "" {
+				return nil, ErrInvalidSuggestion
+			}
+			result = append(result, Suggestion{
+				Type: SuggestionTypeRowWarning, SourceRef: row.SourceRef,
+				Confidence: 100, ReasonCode: ReasonParserWarning,
+				ImportKind: input.importKind,
+			})
+		}
+		targets := make([]TargetField, 0, len(row.Values))
+		for target := range row.Values {
+			targets = append(targets, target)
+		}
+		sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
+		for _, target := range targets {
+			suggestionType, ok := normalizedSuggestionType(target)
+			if !ok {
+				continue
+			}
+			result = append(result, Suggestion{
+				Type: suggestionType, SourceRef: row.SourceRef, Target: target,
+				SuggestedValue: row.Values[target], Confidence: 100,
+				ReasonCode: ReasonNormalizedCandidate, ImportKind: input.importKind,
+			})
+		}
+	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].SourceRef != result[j].SourceRef {
 			return result[i].SourceRef < result[j].SourceRef
@@ -67,6 +104,19 @@ func DeterministicSuggestions(input DeterministicInput) ([]Suggestion, error) {
 		return result[i].Target < result[j].Target
 	})
 	return result, nil
+}
+
+func normalizedSuggestionType(target TargetField) (SuggestionType, bool) {
+	switch target {
+	case TargetDisplayName:
+		return SuggestionTypeDisplayName, true
+	case TargetCategory:
+		return SuggestionTypeCategory, true
+	case TargetPackSize, TargetUnit:
+		return SuggestionTypePackUOM, true
+	default:
+		return "", false
+	}
 }
 
 func candidateStrings(candidates []importparser.CandidateKey) []string {

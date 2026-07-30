@@ -1,6 +1,11 @@
 package mapping
 
-import "github.com/zapna/core/internal/importparser"
+import (
+	"reflect"
+	"strconv"
+
+	"github.com/zapna/core/internal/importparser"
+)
 
 type RunState string
 type ReviewState string
@@ -83,18 +88,80 @@ type DeterministicInput struct {
 	sampleHash        string
 	inputSnapshotHash string
 	columns           []ColumnSample
+	rows              []sampleRow
 }
 
-func newDeterministicInput(sample importparser.ParseRunSample, columns []ColumnSample) (DeterministicInput, error) {
-	if sample.ParseRunID == "" || sample.SampleHash == "" || sample.InputSnapshotHash == "" {
-		return DeterministicInput{}, ErrInvalidSuggestion
-	}
-	if _, err := RequirementsFor(sample.ImportKind); err != nil {
+type sampleRow struct {
+	SourceRef        string
+	Values           map[TargetField]string
+	ParserErrorCodes []string
+}
+
+func newDeterministicInput(sample importparser.ParseRunSample) (DeterministicInput, error) {
+	columns, rows, err := deriveSampleMaterial(sample)
+	if err != nil {
 		return DeterministicInput{}, err
 	}
 	return DeterministicInput{
 		importKind: sample.ImportKind, parseRunID: sample.ParseRunID,
 		sampleHash: sample.SampleHash, inputSnapshotHash: sample.InputSnapshotHash,
-		columns: append([]ColumnSample(nil), columns...),
+		columns: columns, rows: rows,
 	}, nil
+}
+
+func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, []sampleRow, error) {
+	if sample.ParseRunID == "" || sample.SampleHash == "" ||
+		sample.InputSnapshotHash == "" || len(sample.Rows) == 0 {
+		return nil, nil, ErrInvalidSuggestion
+	}
+	if _, err := RequirementsFor(sample.ImportKind); err != nil {
+		return nil, nil, err
+	}
+	dictionary := importparser.DefaultHeaderDictionary()
+	firstHeaders := sample.Rows[0].Headers
+	columns := make([]ColumnSample, 0, len(firstHeaders))
+	for index, header := range firstHeaders {
+		if header.Name != "source_header" {
+			return nil, nil, ErrInvalidSuggestion
+		}
+		if header.Value != "" {
+			columns = append(columns, ColumnSample{
+				SourceRef: "column:" + strconv.Itoa(index+1),
+				Header: dictionary.Resolve(header.Value),
+			})
+		}
+	}
+	rows := make([]sampleRow, 0, len(sample.Rows))
+	seenRows := make(map[string]struct{}, len(sample.Rows))
+	for _, row := range sample.Rows {
+		if row.StagedRowRef == "" || row.RowHash == "" ||
+			!reflect.DeepEqual(firstHeaders, row.Headers) {
+			return nil, nil, ErrInvalidSuggestion
+		}
+		sourceRef := "row:" + row.StagedRowRef
+		if _, exists := seenRows[sourceRef]; exists {
+			return nil, nil, ErrInvalidSuggestion
+		}
+		seenRows[sourceRef] = struct{}{}
+		values := make(map[TargetField]string)
+		seenTargets := make(map[TargetField]struct{}, len(row.Candidates))
+		for _, candidate := range row.Candidates {
+			target, ok := targetForCandidate(importparser.CandidateKey(candidate.Name))
+			if !ok {
+				return nil, nil, ErrInvalidSuggestion
+			}
+			if _, exists := seenTargets[target]; exists {
+				return nil, nil, ErrInvalidSuggestion
+			}
+			seenTargets[target] = struct{}{}
+			if candidate.Value != "" {
+				values[target] = candidate.Value
+			}
+		}
+		rows = append(rows, sampleRow{
+			SourceRef: sourceRef, Values: values,
+			ParserErrorCodes: append([]string(nil), row.ParserErrorCodes...),
+		})
+	}
+	return columns, rows, nil
 }

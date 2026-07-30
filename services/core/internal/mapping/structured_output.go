@@ -46,10 +46,7 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 	seen := make(map[string]struct{}, len(output.Suggestions))
 	result := make([]Suggestion, 0, len(output.Suggestions))
 	for _, proposed := range output.Suggestions {
-		if _, ok := allowedRefs[proposed.SourceRef]; !ok ||
-			!slices.Contains(input.allowedTargets, proposed.Target) ||
-			proposed.Type != SuggestionTypeColumnMapping ||
-			proposed.SuggestedValue != "" {
+		if !providerSuggestionAllowed(proposed, input, allowedRefs) {
 			return nil, ErrStructuredOutputInvalid
 		}
 		key := proposed.SourceRef + "\x00" + string(proposed.Type) + "\x00" + string(proposed.Target)
@@ -69,6 +66,37 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 		result = append(result, suggestion)
 	}
 	return result, nil
+}
+
+func providerSuggestionAllowed(
+	proposed structuredSuggestion,
+	input ProviderInput,
+	columnRefs map[string]struct{},
+) bool {
+	switch proposed.Type {
+	case SuggestionTypeColumnMapping:
+		_, ok := columnRefs[proposed.SourceRef]
+		return ok && slices.Contains(input.allowedTargets, proposed.Target) &&
+			proposed.SuggestedValue == ""
+	case SuggestionTypeRowWarning:
+		_, ok := input.allowedValues[proposed.SourceRef]
+		return ok && proposed.Target == "" && proposed.SuggestedValue == "" &&
+			proposed.ReasonCode == ReasonProviderRowSuspicious
+	case SuggestionTypeDisplayName, SuggestionTypeCategory, SuggestionTypePackUOM:
+		valuesByTarget, ok := input.allowedValues[proposed.SourceRef]
+		if !ok || !slices.Contains(input.allowedTargets, proposed.Target) ||
+			proposed.ReasonCode != ReasonProviderNormalizedValue {
+			return false
+		}
+		allowed, ok := valuesByTarget[proposed.Target]
+		if !ok {
+			return false
+		}
+		_, ok = allowed[proposed.SuggestedValue]
+		return ok
+	default:
+		return false
+	}
 }
 
 func requireJSONEOF(decoder *json.Decoder) error {

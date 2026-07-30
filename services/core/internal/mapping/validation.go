@@ -84,9 +84,32 @@ func validSuggestionType(value SuggestionType) bool {
 
 func ValidateSuggestion(suggestion Suggestion) error {
 	if !validSuggestionType(suggestion.Type) || suggestion.SourceRef == "" ||
-		!suggestion.Target.Valid() || suggestion.Confidence < 0 ||
+		suggestion.Confidence < 0 ||
 		suggestion.Confidence > 100 || !validReasonCode(suggestion.ReasonCode) {
 		return ErrInvalidSuggestion
+	}
+	switch suggestion.Type {
+	case SuggestionTypeColumnMapping:
+		if !suggestion.Target.Valid() || suggestion.SuggestedValue != "" {
+			return ErrInvalidSuggestion
+		}
+	case SuggestionTypeRowWarning:
+		if suggestion.Target != "" || suggestion.SuggestedValue != "" {
+			return ErrInvalidSuggestion
+		}
+	case SuggestionTypeDisplayName:
+		if suggestion.Target != TargetDisplayName || suggestion.SuggestedValue == "" {
+			return ErrInvalidSuggestion
+		}
+	case SuggestionTypeCategory:
+		if suggestion.Target != TargetCategory || suggestion.SuggestedValue == "" {
+			return ErrInvalidSuggestion
+		}
+	case SuggestionTypePackUOM:
+		if (suggestion.Target != TargetPackSize && suggestion.Target != TargetUnit) ||
+			suggestion.SuggestedValue == "" {
+			return ErrInvalidSuggestion
+		}
 	}
 	if _, err := RequirementsFor(suggestion.ImportKind); err != nil {
 		return err
@@ -97,6 +120,8 @@ func ValidateSuggestion(suggestion Suggestion) error {
 func validReasonCode(reason ReasonCode) bool {
 	return slices.Contains([]ReasonCode{
 		ReasonHeaderExact, ReasonHeaderAmbiguous, ReasonFreshProduceMRPOptional,
-		ReasonProviderHeaderMatch, ReasonProviderHeaderAmbiguous,
+		ReasonNormalizedCandidate, ReasonParserWarning, ReasonProviderHeaderMatch,
+		ReasonProviderHeaderAmbiguous, ReasonProviderRowSuspicious,
+		ReasonProviderNormalizedValue,
 	}, reason)
 }

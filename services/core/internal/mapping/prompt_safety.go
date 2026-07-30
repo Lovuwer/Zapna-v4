@@ -16,6 +16,7 @@ var suspiciousPromptPatterns = []*regexp.Regexp{
 
 var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{40,}={0,2})`)
 var opaqueColumnRefPattern = regexp.MustCompile(`^column:[A-Za-z0-9._-]{1,96}$`)
+var opaqueRowRefPattern = regexp.MustCompile(`^row:[A-Za-z0-9._-]{1,128}$`)
 
 func ValidatePromptInput(input ProviderInput) error {
 	if input.parseRunID == "" || input.sampleHash == "" ||
@@ -38,6 +39,22 @@ func ValidatePromptInput(input ProviderInput) error {
 		seenRefs[column.SourceRef] = struct{}{}
 		if suspiciousText(column.Header) {
 			return ErrPromptInjectionDetected
+		}
+	}
+	seenRows := make(map[string]struct{}, len(input.rows))
+	for _, row := range input.rows {
+		if !opaqueRowRefPattern.MatchString(row.SourceRef) {
+			return ErrPromptInjectionDetected
+		}
+		if _, exists := seenRows[row.SourceRef]; exists {
+			return ErrPromptInjectionDetected
+		}
+		seenRows[row.SourceRef] = struct{}{}
+		for _, value := range row.Values {
+			if !value.Target.Valid() || len(value.Value) > 512 ||
+				!utf8.ValidString(value.Value) || suspiciousText(value.Value) {
+				return ErrPromptInjectionDetected
+			}
 		}
 	}
 	if len(input.allowedTargets) == 0 || len(input.allowedTargets) > len(TargetFields()) {

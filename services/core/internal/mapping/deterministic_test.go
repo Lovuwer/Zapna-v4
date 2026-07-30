@@ -40,13 +40,7 @@ func TestProfileKindRequirements(t *testing.T) {
 }
 
 func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
-	dictionary := importparser.DefaultHeaderDictionary()
-	columns := []ColumnSample{
-		{SourceRef: "column:2", Header: dictionary.Resolve("Rate")},
-		{SourceRef: "column:1", Header: dictionary.Resolve("Name")},
-		{SourceRef: "column:3", Header: dictionary.Resolve("MRP")},
-	}
-	stockInput, err := newDeterministicInput(trustedSample(importparser.ImportKindStockSheet), columns)
+	stockInput, err := newDeterministicInput(trustedSample(importparser.ImportKindStockSheet))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +61,7 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 		}
 	}
 
-	freshInput, err := newDeterministicInput(trustedSample(importparser.ImportKindFreshProduceSheet), columns)
+	freshInput, err := newDeterministicInput(trustedSample(importparser.ImportKindFreshProduceSheet))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,25 +84,13 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 }
 
 func TestDeterministicRejectsForgedImportKindAndDuplicateRefs(t *testing.T) {
-	dictionary := importparser.DefaultHeaderDictionary()
-	if _, err := newDeterministicInput(
-		trustedSample(importparser.ImportKind("forged")),
-		[]ColumnSample{{SourceRef: "column:1", Header: dictionary.Resolve("Name")}},
-	); err == nil {
+	if _, err := newDeterministicInput(trustedSample(importparser.ImportKind("forged"))); err == nil {
 		t.Fatal("forged import kind accepted")
 	}
-	input, err := newDeterministicInput(
-		trustedSample(importparser.ImportKindStockSheet),
-		[]ColumnSample{
-			{SourceRef: "column:1", Header: dictionary.Resolve("Name")},
-			{SourceRef: "column:1", Header: dictionary.Resolve("Rate")},
-		},
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DeterministicSuggestions(input); err == nil {
-		t.Fatal("duplicate source ref accepted")
+	sample := trustedSample(importparser.ImportKindStockSheet)
+	sample.Rows = append(sample.Rows, sample.Rows[0])
+	if _, err := newDeterministicInput(sample); err == nil {
+		t.Fatal("duplicate staged row ref accepted")
 	}
 }
 
@@ -167,5 +149,23 @@ func trustedSample(kind importparser.ImportKind) importparser.ParseRunSample {
 		ParseRunID: "00000000-0000-4000-8000-000000000035",
 		ImportKind: kind, SampleHash: "sha256:sample",
 		InputSnapshotHash: "sha256:input",
+		Rows: []importparser.ScrubbedSampleRow{{
+			StagedRowRef: "00000000-0000-4000-8000-000000000133",
+			RowHash: "sha256:row",
+			Headers: []importparser.SafeDownstreamValue{
+				{Name: "source_header", Value: "Name"},
+				{Name: "source_header", Value: "Rate"},
+				{Name: "source_header", Value: "MRP"},
+				{Name: "source_header", Value: "Pack"},
+				{Name: "source_header", Value: "Unit"},
+			},
+			Candidates: []importparser.SafeDownstreamValue{
+				{Name: string(importparser.CandidateDisplayName), Value: "Tomato"},
+				{Name: string(importparser.CandidateCategory), Value: "Vegetables"},
+				{Name: string(importparser.CandidatePackSize), Value: "1"},
+				{Name: string(importparser.CandidateUnit), Value: "kg"},
+			},
+			ParserErrorCodes: []string{"ambiguous_price"},
+		}},
 	}
 }
