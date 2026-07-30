@@ -1,0 +1,28 @@
+5acb6bd7460441831fc7976d849dd430417d4ae3 docs(v2-068): record schema slice review
+771eb4ab9a5ce3db987bdda275a824b6c62693bb fix(v2-068): harden order root schema security
+d8a17e189982ab6547536997083642f682f78801 docs(v2-068): harden schema ACL invariants
+0a9bf94c36be23643ec16c27b135f4e89cd9d6b6 feat(v2-068): add order root schema
+fa60e7a5a35af73864a2486035cf948398160216 docs(v2-068): guard generated outbox hash
+316854adcd6a2a586d18739f84894abca70ee843 docs(v2-068): delimit goose function bodies
+15e33b4321967fbe6fdea837838eccd62b64bf03 docs(v2-068): record contract slice review
+d70d31443703560c0cbaf5d29a00f1be48df3de5 fix(v2-068): preserve replay request fingerprint
+6c0969764b6b6af13c4d54ad02eba404eb049c43 docs(v2-068): preserve request replay fingerprint
+32797c4870591005640cc7513914ac611bdf2f53 fix(v2-068): reuse admission and fact authority
+d05b400f8aa2782f650d99b5de17128bb328e50c docs(v2-068): bind admission and fact replay authority
+639a40f690f5a72414bf5fd2ab924a06c0ab427a fix(v2-068): decouple request replay identity
+3848d78f3b5714eaf430e137d2a7c7678ddead3a docs(v2-068): make replay oracles independent
+8f64cd8c3bcb517c34f2225f3e3ec4e5a3fcf6ba fix(v2-068): separate fact fingerprint authority
+95cd40a63e45f2f9decf5796afc91fd18a2a64b7 docs(v2-068): separate fact fingerprint authority
+76bcefd0c2304977541a9a3fa61fe2b8845275ea fix(v2-068): bind applied fact replays
+d2bcaf2295b21d346d7c88e0bcd2fbd1727d9b80 docs(v2-068): bind applied fact replay records
+5aace37b4913b1ba875fbd5c13972cc9885407d3 fix(v2-068): separate fixture replay identities
+5b56e62967bb2eeb6ea63f7880a42171eb3e9e66 docs(v2-068): separate replay identities
+2af52d9a3a41db85dd6edea8d921362297c146df fix(v2-068): enforce fixture replay effects
+3de5d78804bed92825ebeadabccc84e3d2263d32 docs(v2-068): close replay and effect invariants
+25f961cc3e0f5222200dcf6cf075bf871e3aed95 fix(v2-068): reuse lifecycle fixture authority
+9d13cdf4f70be9f48a5916d81b542ddd748ae802 docs(v2-068): bind lifecycle fixture authority
+5d65905e2a0fcbf95a1903eb8b3ef1792a7e4130 docs(v2-068): harden fixture execution invariants
+f0469bec4f0798a5b855e53123d5046146824b5c fix(v2-068): make order fixtures executable
+68675eec7940a08acf93bef9facc480959e83e83 feat(v2-068): publish orderroot contract
+cc163992522f5a166f0c5d533aafa8e5122683b0 merge: reconcile V2-003 and V2-033 foundations
+6fc728282c504df4e8b7ca2445cdbf2ba485f949 docs(v2-068): add executable plan set

@@ -1,0 +1,275 @@
+worktree C:/Users/Joel/Documents/Zapna-v3-master
+HEAD c0ac17668c6b2487607ca80045ce34794cc55b43
+branch refs/heads/main
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/opauth
+HEAD 32c5991587face5d6f5eec7237ed6ab4e5e3c1a4
+branch refs/heads/codex/operator-import-prerequisite-audits
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/opint
+HEAD c0ac17668c6b2487607ca80045ce34794cc55b43
+branch refs/heads/codex/operator-import-control-room-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2004r
+HEAD 5c4076e05c7b47a1509b9376a033a7afbe9cf1a5
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2013impl
+HEAD fc09820c73ea961cf9c3aed4b9757cf1e1b4d10e
+branch refs/heads/codex/v2-013-import-control-room-adapters-impl
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2013plan
+HEAD 31eb825faf163c6f9fde71f4e0086659195edfc5
+branch refs/heads/codex/v2-013-import-control-room-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2024tximpl
+HEAD 444b99426083a91bdf9aac05a1fa5b186dcb0e07
+branch refs/heads/codex/v2-024-in-process-publish-impl
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2024txplan
+HEAD a7475d9dad848553d5ac52a22f35e3718c1b2a96
+branch refs/heads/codex/v2-024-in-process-publish-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2025impl
+HEAD 5f7b709786e616e78151e19d2dddd79c9d1c0864
+branch refs/heads/codex/v2-025-domain-impl
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2025plan
+HEAD 2348077ef0e01d6114a445e076b0b3b5bd70b8c2
+branch refs/heads/codex/v2-025-current-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2026impl
+HEAD 43512fdb4632e5626d816bc160d1b76e28a61909
+branch refs/heads/codex/v2-026-import-control-room-permissions-impl
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2026perm
+HEAD b3198751ee7ac2e2f9cdbc21f5e5a14567bea455
+branch refs/heads/codex/v2-026-import-control-room-permissions-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2035backend
+HEAD c0ac17668c6b2487607ca80045ce34794cc55b43
+branch refs/heads/codex/v2-035-persistence-handlers
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2035impl
+HEAD bef897b0dbdf349a7a992af51675c1a94789b973
+branch refs/heads/codex/v2-035-mapping-impl
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2035plan
+HEAD f2234c5d1487ead2503e69bb2aa48475784ad474
+branch refs/heads/codex/v2-035-current-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2050p
+HEAD b01d9d8bcde14a5f38c8a7048a3e4f56511cf057
+branch refs/heads/codex/v2-050-v2-033-required-response-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2068audit
+HEAD f77d976955df9c63febda9d0ebca932b0868dcf6
+branch refs/heads/codex/v2-068-migration-audit
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/z/v2068plan
+HEAD 5fcae9dede586d8bae94d692deb87107c1e35c85
+branch refs/heads/codex/v2-068-import-rebase-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-composition-hardening
+HEAD 46bfc3d42bc31c97012c382292ee9e3defff9844
+branch refs/heads/codex/spec-worktree-orchestration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-phase1-rich-commerce-specs
+HEAD 65c5ba5f969a532ec815ff330be2a3eb6df4dbbf
+branch refs/heads/codex/phase1-rich-commerce-specs
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-001-repair
+HEAD 775d83d9b747034c22caa37bb769a4a3e9695c5f
+branch refs/heads/codex/v2-001-repair
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-024-pr
+HEAD 279cc5be6ef9d33b2b8770351971e32c16f8c0a3
+branch refs/heads/codex/v2-024-pr
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-completion
+HEAD 9c482dd4980508e153355dd4c8940e5e83ad4358
+branch refs/heads/codex/v2-029-completion
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-main-integration
+HEAD 209041191e9e4c24a3beb2cba68b4c7d7776205c
+branch refs/heads/codex/v2-029-main-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-upload
+HEAD 3502dfa0d1cc97513857036f42b411f41bc5ae92
+branch refs/heads/codex/v2-029-upload
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-upload-plans
+HEAD 94651eed432337e12ecfc4833af975016b36c964
+branch refs/heads/codex/v2-029-upload-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-033-parser-staging
+HEAD a9540723081d310d20d1cf540e702ac62e07cfb1
+branch refs/heads/codex/v2-033-parser-staging
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-completed-integration
+HEAD 543c5293782019d5ac2e238b01abbb8c7bdca6b8
+branch refs/heads/codex/phase1-completed-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-execution-program
+HEAD 9db96b8df3f0341b61c9ad2e88d3954fd3a74cef
+branch refs/heads/codex/phase1-execution-program
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-reconciled-trunk
+HEAD 4d29f1b151f61e8dcdda5a7a8500f16f0a5f438e
+branch refs/heads/codex/phase1-reconciled-trunk
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-003
+HEAD 94b2167779dbf63eb20602caab4c892a73d9a47a
+branch refs/heads/codex/v2-003-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-authority-boundary
+HEAD f1210f72187086696440653ac548f049973fbd6b
+branch refs/heads/codex/v2-004-authority-boundary-remediation
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-forward-integration
+HEAD dc08ad27b8e0082734c80a9a25bf02dd788af540
+branch refs/heads/codex/v2-004-forward-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-idempotency-followup
+HEAD a2409e224d42e3782a3cea5263917d4af9edc147
+branch refs/heads/codex/v2-004-idempotency-followup-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority
+HEAD 56768a6d9f083856ebf7c8268f8af26c46a4cd1b
+branch refs/heads/codex/v2-004-migration-authority-implementation
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority-evidence-74d9f107
+HEAD 74d9f107a7598d3aa5c578f135b58373caf8e642
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority-evidence-eb28d438
+HEAD eb28d438474334456fe030a6667776fdc377dbdb
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority-final-evidence-345e05b
+HEAD 345e05b8c49b48a24004abba2dffa54c81759929
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority-final-evidence-778604c
+HEAD 778604cd22ceebc20f773e4e0bb140052db6e2bf
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority-final-evidence-8aebbd8
+HEAD 8aebbd8b7bd7442df681bb9c16c27739d35ddf9e
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-remediation-plans
+HEAD a507270071695e55d5a95200d35f02c1e519c106
+branch refs/heads/codex/v2-004-remediation-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-012
+HEAD 1119b0051b7f89eee66f61897f63f0e6c09727ea
+branch refs/heads/codex/v2-012-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-012-exact-head-fixture
+HEAD 5027a1722e384c5857fabd835956e14a250b617d
+branch refs/heads/codex/v2-012-exact-head-fixture-remediation
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-014-serviceability-plans
+HEAD 4eb7119e62e527696b549546ef0d42e80b89f872
+branch refs/heads/codex/v2-014-serviceability-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-016
+HEAD cd6150d2083ee8065f5cb534de4ad80b4139df5f
+branch refs/heads/codex/v2-016-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-current-review
+HEAD c057a227738faec37cd1eba155cdc16c53b7d48a
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-evidence
+HEAD 4f86f81c72477d732a14c63cd6fbe0e5505e8ee0
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-final-review
+HEAD d2510850b858eef61e67634560fa27bce26543c5
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-final-verify
+HEAD 75d1b7e83a0c7af866d1543b45935baa062790ad
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-remediation-evidence
+HEAD 7b5bae38edcf04066d06c520267a4a6d4d4648fd
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-remediation-review
+HEAD b0aae6a5dc7283770d9c351876fbd68903126327
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-024-08-review
+HEAD bbbee56795eb5b5a5dfe3bc1ece52eae353a92bd
+detached
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-024-current-spec-compatibility
+HEAD fd3b479389fbfc75f4895daf53cd1a247f643912
+branch refs/heads/codex/v2-024-current-spec-compatibility
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-024-plan12a-v2050
+HEAD 265c66ac92db187649feecb3f3ac1312a4eb23c1
+branch refs/heads/codex/v2-024-plan12a-v2050
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-fresh-produce-execution
+HEAD 39490235d8c0f4e856608b2eea081e5a9ddf0d35
+branch refs/heads/codex/v2-029-fresh-produce-execution
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-fresh-produce-plan
+HEAD 4e3c95e5402cfccdc3c2917ee959df0524afca31
+branch refs/heads/codex/v2-029-fresh-produce-plan
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-preflight-owner
+HEAD 839ed91f099ffa81237d63fbb729a995b6b0d2cc
+branch refs/heads/codex/v2-029-preflight-owner-review
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-queue-integration
+HEAD c15e18b7d1cacf907942e8c15556e34233805a4e
+branch refs/heads/codex/v2-029-queue-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-032-01-guardrail-registry
+HEAD d641d40f9a0a42033faf9d9ea11f4e1ab147b400
+branch refs/heads/codex/v2-032-01-guardrail-registry
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-033-current-spec-compatibility
+HEAD cfccbb11ae9a245886cb35b202a8f4904ea8f1cf
+branch refs/heads/codex/v2-033-current-spec-compatibility
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-038
+HEAD 9a1be2586c0014903eefe54edd8f442c8d2d6135
+branch refs/heads/codex/v2-038-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-039-commercial-config-plans
+HEAD 23bcde6e3ce76e1c5745bf7043887fd696750e26
+branch refs/heads/codex/v2-039-commercial-config-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-039-plan-review-current
+HEAD 3280e261131257b0e436a6c62aea4bd5f9b6079f
+branch refs/heads/codex/v2-039-plan-review-current
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-067-customer-address-plans
+HEAD 4e6d7669a655cbb9e086c9b4de9ab580dd1edbfc
+branch refs/heads/codex/v2-067-customer-address-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-068
+HEAD 5acb6bd7460441831fc7976d849dd430417d4ae3
+branch refs/heads/codex/v2-068-integration
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-071
+HEAD 18a35b01696e7e39b520ed476969858ec11f5ff8
+branch refs/heads/codex/v2-071-plans
+
+worktree C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-071-bounded-fixture-owner
+HEAD 9bc9d99733186b78646ba84d9faad1e5d49f2523
+branch refs/heads/codex/v2-071-bounded-fixture-owner-review
+
+worktree C:/Users/Joel/AppData/Local/Temp/zapna-gate-wt-14da709ec62e4f068cd1ee1be7171185
+HEAD 2d089762365b8e44315fa2e33fba59cb3682ca2d
+detached
+
+worktree C:/Users/Joel/AppData/Local/Temp/zapna-review-10d7-fb3be8359e07431695778fe0d249101f
+HEAD 10d7f15ebff6f16479ca13f17bc6af9e545cf848
+detached

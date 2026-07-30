@@ -1,0 +1,12 @@
+migration_name_matches=0
+manifest	release-manifest.fixture-v2-001.json	staging	absent	local-uncommitted
+manifest	release-manifest.fixture-v2-004.json	staging	absent	local-uncommitted
+manifest	release-manifest.v2-004-staging-candidate-001.json	staging	gated	25bceb85c4e866c26719cb576b527e3bde98b33a
+manifest	release-manifest.v2-050-staging-candidate-001.json	staging	gated	9bef50feeef63a5db6cd890498258f1ee8063745
+v2-004-candidate	0fe399159e1e2683824f894c7d24a6965ec50725	202607190050	202607190050	0
+v2-004-candidate	4849ad2d54fb1094d0088172fddad3ee500e560f	202607190050	202607190050	0
+v2-004-candidate	48d8255f91ce924d8a7641b9b27a5552eda9b1ed	202607190050	202607190050	0
+v2-004-candidate	5a4599a3b1c152662cb27e6157cc251085fa77a6	202607190050	202607190050	0
+v2-004-candidate	7cd818837c7ff3a7cbe834ec615cc20798e9075a	202607190050	202607190050	0
+v2-004-candidate	8d6460a88b644fd1fa24fa44282d24057a0264c0	absent	absent	absent
+v2-004-candidate	fca16fe1750b9cd845fe445565ae967424cfc5a8	202607190050	202607190050	0

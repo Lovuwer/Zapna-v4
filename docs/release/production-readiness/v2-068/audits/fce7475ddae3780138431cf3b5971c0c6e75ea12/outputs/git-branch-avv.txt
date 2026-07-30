@@ -1,0 +1,78 @@
+  codex/execute-v2-024-catalog                      6321e3fb baseline: worktree snapshot for parallel plan execution
+  codex/execute-v2-029-upload                       6321e3fb baseline: worktree snapshot for parallel plan execution
+  codex/execute-v2-033-parser                       6321e3fb baseline: worktree snapshot for parallel plan execution
+  codex/execute-v2-035-mapping                      6321e3fb baseline: worktree snapshot for parallel plan execution
++ codex/operator-import-control-room-integration    c0ac1766 (C:/Users/Joel/.config/superpowers/worktrees/z/opint) merge: add V2-024 in-process catalog publishing
++ codex/operator-import-prerequisite-audits         32c59915 (C:/Users/Joel/.config/superpowers/worktrees/z/opauth) docs(imports): close forensic prerequisite evidence
++ codex/phase1-completed-integration                543c5293 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-completed-integration) docs: refresh Phase 1 execution checkpoint
++ codex/phase1-execution-program                    9db96b8d (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-execution-program) docs: add Phase 1 execution program
++ codex/phase1-reconciled-trunk                     4d29f1b1 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/phase1-reconciled-trunk) [origin/main: ahead 83] merge: accept V2-004 migration authority amendment
++ codex/phase1-rich-commerce-specs                  65c5ba5f (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-phase1-rich-commerce-specs) [origin/codex/phase1-rich-commerce-specs] docs: apply deep-module design to commerce specs
+  codex/phase1-rich-commerce-specs-pre-rebase       4afe449b docs: define rich commerce contracts
+  codex/preserve-main-migration-tests-20260725      3d06e084 wip: preserve local migration authority tests
++ codex/spec-worktree-orchestration                 46bfc3d4 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-composition-hardening) docs: orchestrate spec worktree execution
++ codex/v2-001-repair                               775d83d9 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-001-repair) fix: enforce repository lint and CI contexts
++ codex/v2-003-plans                                94b21677 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-003) review(v2-003): approve lifecycle rule slice
++ codex/v2-004-authority-boundary-remediation       f1210f72 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-authority-boundary) fix(v2-004): close migration namespace authority
+  codex/v2-004-authority-fixture-lease              f62bc543 test(v2-004): derive repository fixture head
++ codex/v2-004-forward-integration                  dc08ad27 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-forward-integration) docs(v2-004): record replacement migration authority review
++ codex/v2-004-idempotency-followup-plan            a2409e22 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-idempotency-followup) docs(v2-004): plan idempotency retry restart
++ codex/v2-004-migration-authority-implementation   56768a6d (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-migration-authority) docs(v2-004): record migration authority review
+  codex/v2-004-migration-authority-plan             4e7174c3 docs(v2-004): publish migration authority plans
++ codex/v2-004-remediation-plans                    a5072700 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-004-remediation-plans) docs(v2-004): plan forward migration authority remediation
+  codex/v2-004-v2-068-rls-spec-amendment            9989debf docs(v2): propose migration authority amendments
++ codex/v2-012-exact-head-fixture-remediation       5027a172 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-012-exact-head-fixture) test(v2-012): restore exact-head postgres coverage
++ codex/v2-012-plans                                1119b005 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-012) feat: add V2-012 Razorpay adapter primitives
++ codex/v2-013-import-control-room-adapters-impl    fc09820c (C:/Users/Joel/.config/superpowers/worktrees/z/v2013impl) fix(operator): preserve mapping review decisions
++ codex/v2-013-import-control-room-plan             31eb825f (C:/Users/Joel/.config/superpowers/worktrees/z/v2013plan) docs(v2-013): make control room plan executable
++ codex/v2-014-serviceability-plans                 4eb7119e (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-014-serviceability-plans) docs: plan V2-014 serviceability core
++ codex/v2-016-plans                                cd6150d2 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-016) feat(auth): add picker outlet membership
++ codex/v2-024-current-spec-compatibility           fd3b4793 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-024-current-spec-compatibility) test(v2-024): preserve retry-store route coverage
++ codex/v2-024-in-process-publish-impl              444b9942 (C:/Users/Joel/.config/superpowers/worktrees/z/v2024tximpl) fix(v2-024): share publish lifecycle across copies
++ codex/v2-024-in-process-publish-plan              a7475d9d (C:/Users/Joel/.config/superpowers/worktrees/z/v2024txplan) docs(v2-024): generalize staged projection verification
++ codex/v2-024-plan12a-v2050                        265c66ac (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-024-plan12a-v2050) fix(v2-050): order catalog cutover attestations
++ codex/v2-024-pr                                   279cc5be (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-024-pr) [origin/codex/v2-024-pr] Refresh V2-024 review evidence
++ codex/v2-025-current-plan                         2348077e (C:/Users/Joel/.config/superpowers/worktrees/z/v2025plan) docs(v2-025): bind recovery transitions to durable evidence
++ codex/v2-025-domain-impl                          5f7b7097 (C:/Users/Joel/.config/superpowers/worktrees/z/v2025impl) merge: integrate recovery evidence plan closure
++ codex/v2-026-import-control-room-permissions-impl 43512fdb (C:/Users/Joel/.config/superpowers/worktrees/z/v2026impl) fix(v2-026): bind protected actions to expected versions
++ codex/v2-026-import-control-room-permissions-plan b3198751 (C:/Users/Joel/.config/superpowers/worktrees/z/v2026perm) docs(v2-026): enumerate protected metadata
++ codex/v2-029-completion                           9c482dd4 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-completion) [origin/codex/v2-029-completion: ahead 38] feat(v2-029): complete upload recovery evidence
++ codex/v2-029-fresh-produce-execution              39490235 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-fresh-produce-execution) docs(v2-029): record final compatibility reviews
++ codex/v2-029-fresh-produce-plan                   4e3c95e5 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-fresh-produce-plan) docs(v2-029): plan fresh produce compatibility
++ codex/v2-029-main-integration                     20904119 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-main-integration) merge: preserve main V2-029 plan normalization
++ codex/v2-029-preflight-owner-review               839ed91f (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-preflight-owner) docs(v2-029): own migration credential preflight
++ codex/v2-029-queue-integration                    c15e18b7 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-029-queue-integration) merge: V2-029 fresh produce compatibility
++ codex/v2-029-upload                               3502dfa0 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-upload) [origin/codex/v2-029-upload] merge: integrate main into V2-029
++ codex/v2-029-upload-plans                         94651eed (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-029-upload-plans) [origin/codex/v2-029-upload-plans: ahead 1] docs: define V2-029 delivery workflow
+  codex/v2-029-wave0-gate-repair                    8f3e784a fix: conservatively track V2-029 execute assignments
++ codex/v2-032-01-guardrail-registry                d641d40f (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/v2-032-01-guardrail-registry) feat: complete V2-032 source truth guardrails
+  codex/v2-032-v2-033-wave0-gates                   8f277bd6 docs(v2-033): clarify staged route prohibitions
++ codex/v2-033-current-spec-compatibility           cfccbb11 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-033-current-spec-compatibility) docs(v2-033): record final compatibility review
++ codex/v2-033-parser-staging                       a9540723 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/codex-v2-033-parser-staging) [origin/codex/v2-033-parser-staging] docs: record V2-033 final review verdict
++ codex/v2-035-current-plan                         f2234c5d (C:/Users/Joel/.config/superpowers/worktrees/z/v2035plan) docs(v2-035): isolate product runtime handoff
++ codex/v2-035-mapping-impl                         bef897b0 (C:/Users/Joel/.config/superpowers/worktrees/z/v2035impl) fix(v2-035): reject encoded provider actions
++ codex/v2-035-persistence-handlers                 c0ac1766 (C:/Users/Joel/.config/superpowers/worktrees/z/v2035backend) merge: add V2-024 in-process catalog publishing
+  codex/v2-035-worker-formatted                     19d5d9e1 style(v2-035): format mapping package
+  codex/v2-035-worker-formatted-final               15dcca92 style(v2-035): format trusted sample mapping
++ codex/v2-038-plans                                9a1be258 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-038) docs(v2-038): add executable refund plans
++ codex/v2-039-commercial-config-plans              23bcde6e (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-039-commercial-config-plans) docs(v2-039): plan commercial configuration facts
++ codex/v2-039-plan-review-current                  3280e261 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-039-plan-review-current) feat(v2-039): read and lock commercial facts
++ codex/v2-050-v2-033-required-response-plan        b01d9d8b (C:/Users/Joel/.config/superpowers/worktrees/z/v2050p) docs(v2-050): record required response exception review
++ codex/v2-067-customer-address-plans               4e6d7669 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-067-customer-address-plans) docs(v2-067): plan customer address core
++ codex/v2-068-import-rebase-plan                   5fcae9de (C:/Users/Joel/.config/superpowers/worktrees/z/v2068plan) docs(v2-068): remove apply dependency cycle
++ codex/v2-068-integration                          5acb6bd7 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-068) docs(v2-068): record schema slice review
++ codex/v2-068-migration-audit                      f77d9769 (C:/Users/Joel/.config/superpowers/worktrees/z/v2068audit) docs(v2-068): remove audit replay ambiguity
+  codex/v2-068-plans                                6fc72828 docs(v2-068): add executable plan set
+  codex/v2-068-rls-backfill-amendment               c4f21a0c docs(v2-068): plan all-tenant RLS backfill authority
+  codex/v2-068-wave1-integration                    e6484422 test(v2-068): make duplicate cart digest explicit
++ codex/v2-071-bounded-fixture-owner-review         9bc9d997 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-071-bounded-fixture-owner) docs(v2-071): own bounded migration fixture
++ codex/v2-071-plans                                18a35b01 (C:/Users/Joel/.config/superpowers/worktrees/Zapna-v3-master/V2-071) docs(v2-071): record advisory configuration review
+* main                                              c0ac1766 [origin/main: ahead 380] merge: add V2-024 in-process catalog publishing
+  remotes/origin/HEAD                               -> origin/main
+  remotes/origin/codex/phase1-rich-commerce-specs   65c5ba5f docs: apply deep-module design to commerce specs
+  remotes/origin/codex/v2-024-pr                    279cc5be Refresh V2-024 review evidence
+  remotes/origin/codex/v2-029-completion            c80f5038 docs: optimize V2-029 completion workflow
+  remotes/origin/codex/v2-029-upload                3502dfa0 merge: integrate main into V2-029
+  remotes/origin/codex/v2-029-upload-plans          5203d4b5 docs: add V2-029 upload plans
+  remotes/origin/codex/v2-033-parser-staging        a9540723 docs: record V2-033 final review verdict
+  remotes/origin/main                               b528df50 Merge pull request #4 from Lovuwer/codex/v2-033-parser-staging

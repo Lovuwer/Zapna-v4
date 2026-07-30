@@ -17,9 +17,13 @@ Plan 01 must prove:
 - the new migration ID is reserved and collision-free;
 - V2-004 dedicated migration authority is merged/accepted;
 - the V2-068 owner accepted the current all-tenant proposal/hash;
-- the legal old-migration reconciliation path is known.
+- the legal old-migration reconciliation path is known before any persistent,
+  shared, staging, preview, or production application.
 
-Any missing fact blocks this plan.
+Missing authority, owner acceptance, or migration-ID reservation blocks this
+plan. Unknown external applied state blocks deployment, not reviewable source
+development on disposable databases, because this plan uses only a new
+forward-only migration and preserves the blocker until reconciliation.
 
 ## Owned files
 

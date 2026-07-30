@@ -1,0 +1,122 @@
+{
+  "schema_version": "v2-068.migration-authority-audit.v1",
+  "audit_timestamp": "2026-07-30T16:35:00Z",
+  "evidence_refresh": {
+    "started_at": "2026-07-30T17:24:05Z",
+    "completed_at": "2026-07-30T17:41:38Z",
+    "source_worktree": "C:/Users/Joel/Documents/Zapna-v3-master",
+    "actual_head_sha": "c0ac17668c6b2487607ca80045ce34794cc55b43",
+    "purpose": "retain the previously omitted raw Plan 01 Git command outputs after the original audit"
+  },
+  "accepted_main_sha": "fce7475ddae3780138431cf3b5971c0c6e75ea12",
+  "audit_base_sha": "fce7475ddae3780138431cf3b5971c0c6e75ea12",
+  "stale_branch": {
+    "name": "codex/v2-068-integration",
+    "head_sha": "5acb6bd7460441831fc7976d849dd430417d4ae3",
+    "merge_base_sha": "94b2167779dbf63eb20602caab4c892a73d9a47a",
+    "accepted_ancestor": false,
+    "migration_path": "services/core/migrations/202607200068_v2_068_order_root.sql",
+    "migration_sha256": "2a5fde9969a1990cbe12ff34582b33a21358220969b5e70b0423cc036942c233",
+    "decision": "rejected_for_merge_or_copy"
+  },
+  "authority_hashes": {
+    "v2_068_spec_sha256": "2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b",
+    "v2_025_spec_sha256": "1e2280222f8782f181acff857fc52d2a469b3390bca70e28d37fdcf5bef45bdc",
+    "v2_024_spec_sha256": "72cd535925b15c3f00c7bea3fcc5553c3c4feb649cc2f4c9eaccfaa796c77038",
+    "phase1_program_sha256": "daad419e7cd6278b619724d0d4eff1a0070a179857be48a9699552fb59491e4c"
+  },
+  "v2_004_authority": {
+    "plans_08_09_merged": true,
+    "accepted_review_commit": "dc08ad27b8e0082734c80a9a25bf02dd788af540",
+    "current_review_evidence_commit": "5c4076e05c7b47a1509b9376a033a7afbe9cf1a5",
+    "candidate_sha": "0fe399159e1e2683824f894c7d24a6965ec50725",
+    "foundation_result": "passed",
+    "production_readiness": "blocked_on_trusted_staging_and_rollback"
+  },
+  "owner_acceptance": {
+    "decision": "accepted_for_bounded_source_development",
+    "reference": "root coordinator instruction 2026-07-30: implement focused V2-068 stock rebase and commitment preservation after reserving a new forward-only migration",
+    "scope": "current hashed all-tenant conservative bootstrap proposal only",
+    "proposal_spec_sha256": "2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b"
+  },
+  "dependency_router_decision": {
+    "authority": "project owner acting as root coordinator and dependency-router owner",
+    "decision": "record the accepted V2-004 migration-authority prerequisite and authorize the exact hashed V2-068 bounded source proposal",
+    "reference": "coordinator instruction 2026-07-30: audit V2-004 merged idempotency evidence, reserve a new forward-only V2-068 migration, and implement focused stock rebase and commitment preservation",
+    "accepted_v2_004_review_commit": "dc08ad27b8e0082734c80a9a25bf02dd788af540",
+    "current_v2_004_evidence_commit": "5c4076e05c7b47a1509b9376a033a7afbe9cf1a5",
+    "v2_068_proposal_spec_sha256": "2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b",
+    "scope": "bounded source implementation and disposable-database evidence only; no persistent, shared, staging, preview, or production migration application"
+  },
+  "environment_categories_checked": [
+    {
+      "category": "accepted_trunk_and_release_candidate_refs",
+      "result": "old migration absent; stale and verification refs only"
+    },
+    {
+      "category": "local_worktrees",
+      "result": "old migration present only in stale V2-068 worktrees; new identifier absent"
+    },
+    {
+      "category": "committed_release_manifests",
+      "result": "no accepted manifest contains either V2-068 migration; recorded staging candidate is gated"
+    },
+    {
+      "category": "committed_v2_004_migration_authority_evidence",
+      "result": "latest accepted disposable authority candidate ends at 202607190050 and excludes V2-068"
+    },
+    {
+      "category": "external_persistent_shared_staging_preview_production_ledgers",
+      "result": "no authoritative ledger endpoint or trusted staging evidence is registered in the repository"
+    }
+  ],
+  "old_migration_state": "unknown",
+  "reservation_authority": {
+    "authority": "project owner acting as root coordinator",
+    "decision": "reserve 202607300068 for the bounded current-head V2-068 source slice",
+    "reference": "coordinator instruction 2026-07-30: audit V2-068 migration history and reserve a new forward-only migration",
+    "record_scope": "repository migration namespace only",
+    "does_not_claim": "absence or non-application in an unregistered external database"
+  },
+  "new_migration": {
+    "path": "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql",
+    "collision_result": "clear_across_refs_and_worktrees",
+    "reservation": "coordinator_reserved_for_current_bounded_v2_068_source_slice"
+  },
+  "selected_path": "develop_and_review_only_the_new_forward_migration_on_disposable_databases",
+  "blockers": [
+    {
+      "class": "external_release_evidence",
+      "scope": "persistent/shared/staging/preview/production migration application",
+      "requirement": "query each environment goose ledger and reconcile any applied 202607200068 bytes before deployment"
+    }
+  ],
+  "replay": {
+    "working_directory": "repository root",
+    "command": "powershell -NoProfile -File docs/release/production-readiness/v2-068/audits/fce7475ddae3780138431cf3b5971c0c6e75ea12/replay-audit.ps1 -OutputDirectory <new-empty-directory>",
+    "script_sha256": "73e56f7cf3a05bf2e9483e60d29de0b02d5d0ff1c33be804a2e0c92d90635802",
+    "exit_code": 0,
+    "output_contract": "UTF-8 without BOM, LF line endings, final newline"
+  },
+  "retained_output_sha256": {
+    "outputs/audit-base.txt": "88448aadcb79b599fc53f183a4d27f73700ea3309d3b26190e54b10cb18c6e30",
+    "outputs/authority-hashes.txt": "bd955112643cec16592b8df0ab2f43e6e6aee051dce41eede9fdebe98adebbd8",
+    "outputs/git-branch-avv.txt": "be7096e90c341b27a1525fc99f73d655a3eac48c461813983a012ed2557840b1",
+    "outputs/git-for-each-ref.txt": "7b789bffb0a40a920b16bdfa7f307d3040bb899843e2ff0c1903ebb89b1c4399",
+    "outputs/git-head.txt": "5e8ae46d3d1c0697ea6690e056b8c881bf63ad635f80cf292300b4816e3d916e",
+    "outputs/git-status-short.txt": "d49a26cccff941bf9055a624ce06be2720d1c8eb687322a25f26ba99ae54eec7",
+    "outputs/git-worktree-list-porcelain.txt": "c5322d39f5c8eb6caac8f1782439dd9cffec08bf606c7fd16fe8320864bb5c3e",
+    "outputs/merge-base.txt": "02b58a2719cad6b8e1fc63e5e36611938eb38248101b61f161f9f9be649cf65f",
+    "outputs/ref-migration-inventory.txt": "dfc4b7c7cded1ed577158a9057c761765be2287d3d6bd59180e5253f0991c9e4",
+    "outputs/release-evidence-inventory.txt": "72c2bb5802cf0c7d4e89532ee58f5f8222ef5365ed41d29fe0193fca7f6e0a78",
+    "outputs/stale-log.txt": "e02b2bd07145e32e3cc74205fe1c8324a07fc74ec8ecca7887e6c3d73db3f930",
+    "outputs/stale-migration-diff.txt": "0ea568d4f7ca734d331b5c27cf80747239a58732d2a28cc7e41c1872be9b3ec2",
+    "outputs/stale-migration-source-sha256.txt": "4e9650125ad86643d61e53f21bd026917d7aa882b982aae02386812bb1f79288",
+    "outputs/worktree-migration-inventory.txt": "2c1f7696c58edd9f35089d1b6a8b13f5613ecc00f90a06b7b4922f71492b7316"
+  },
+  "replay_notes": [
+    "SHA-pinned accepted-source, stale-source, authority, release, merge-base, log, and migration-diff outputs must reproduce byte-identically.",
+    "Raw HEAD, status, branch, ref, and worktree outputs and the derived inventories are retained evidence-refresh snapshots, distinct from the original audit timestamp; a later replay may differ as worktrees and refs change, but any 202607300068 match outside this accepted slice blocks implementation.",
+    "No external database endpoint is inferred or queried. The project-owner reservation controls only the repository namespace; external Goose reconciliation remains a deployment blocker."
+  ]
+}
