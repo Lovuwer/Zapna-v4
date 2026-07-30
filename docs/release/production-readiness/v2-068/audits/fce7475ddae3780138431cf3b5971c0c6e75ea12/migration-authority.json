@@ -54,10 +54,17 @@
     }
   ],
   "old_migration_state": "unknown",
+  "reservation_authority": {
+    "authority": "project owner acting as root coordinator",
+    "decision": "reserve 202607300068 for the bounded current-head V2-068 source slice",
+    "reference": "coordinator instruction 2026-07-30: audit V2-068 migration history and reserve a new forward-only migration",
+    "record_scope": "repository migration namespace only",
+    "does_not_claim": "absence or non-application in an unregistered external database"
+  },
   "new_migration": {
     "path": "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql",
     "collision_result": "clear_across_refs_and_worktrees",
-    "reservation": "reserved_for_current_bounded_v2_068_slice"
+    "reservation": "coordinator_reserved_for_current_bounded_v2_068_source_slice"
   },
   "selected_path": "develop_and_review_only_the_new_forward_migration_on_disposable_databases",
   "blockers": [
@@ -67,88 +74,27 @@
       "requirement": "query each environment goose ledger and reconcile any applied 202607200068 bytes before deployment"
     }
   ],
-  "commands": [
-    {
-      "id": "audit_base",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "git rev-parse fce7475ddae3780138431cf3b5971c0c6e75ea12 | Out-File -LiteralPath $auditOut -Encoding utf8; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
-      "exit_code": 0,
-      "safe_summary": "fce7475ddae3780138431cf3b5971c0c6e75ea12",
-      "output_sha256": "2d5e75aad3c48d184f0109298e8e74a20e26b826161a4c8eec561bec3d5ab5ef"
-    },
-    {
-      "id": "stale_merge_base",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "git merge-base main codex/v2-068-integration | Out-File -LiteralPath $auditOut -Encoding utf8; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
-      "exit_code": 0,
-      "safe_summary": "94b2167779dbf63eb20602caab4c892a73d9a47a",
-      "output_sha256": "a07be2c5a61be8b5d056453fd4759e9c602153311318b06a3a9b78977aa75718"
-    },
-    {
-      "id": "stale_commit_inventory",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "git log --format='%H %s' main..codex/v2-068-integration | Out-File -LiteralPath $auditOut -Encoding utf8; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
-      "exit_code": 0,
-      "safe_summary": "28 stale-only commits; stale head 5acb6bd7460441831fc7976d849dd430417d4ae3",
-      "output_sha256": "b9231d55d15c7a94f45d254877470f7713ca0a6217d2ad41c5e33025648c0e7d"
-    },
-    {
-      "id": "stale_migration_diff",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "git diff --name-status main...codex/v2-068-integration -- services/core/migrations | Out-File -LiteralPath $auditOut -Encoding utf8; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }",
-      "exit_code": 0,
-      "safe_summary": "one stale-only V2-068 migration; no accepted-trunk V2-068 migration",
-      "output_sha256": "bd14287adcbb710721d55a610539992a7ddc34b15dd86c7fd6dfd72afd597081"
-    },
-    {
-      "id": "all_ref_migration_inventory",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "$rows=@(); foreach($ref in (git for-each-ref --format='%(refname)' | Sort-Object)){ if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; foreach($path in (git ls-tree -r --name-only $ref -- services/core/migrations | Select-String -Pattern '202607(20|30)0068' | ForEach-Object Line | Sort-Object)){ if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; $rows += \"$ref`t$path\" } }; $rows | Out-File -LiteralPath $auditOut -Encoding utf8",
-      "exit_code": 0,
-      "safe_summary": "12 matching ref/path rows; all are stale or verification history for 202607200068; zero 202607300068 rows",
-      "output_sha256": "4b9539d58054144cc57f568fbdd905beffecdd8cfeefa71854ce61fd204bc34e"
-    },
-    {
-      "id": "worktree_inventory",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "$porcelain=git worktree list --porcelain; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; $paths=$porcelain | Where-Object { $_ -like 'worktree *' } | ForEach-Object { $_.Substring(9) }; $rows=@(); foreach($path in ($paths | Sort-Object)){ $head=(git -C $path rev-parse HEAD); if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; $old=Test-Path -LiteralPath (Join-Path $path 'services/core/migrations/202607200068_v2_068_order_root.sql'); $new=Test-Path -LiteralPath (Join-Path $path 'services/core/migrations/202607300068_v2_068_stock_account_rebase.sql'); $rows += \"$head`told=$($old.ToString().ToLower())`tnew=$($new.ToString().ToLower())\" }; $rows | Out-File -LiteralPath $auditOut -Encoding utf8",
-      "exit_code": 0,
-      "safe_summary": "68 worktrees; old migration present in one stale worktree; new migration absent",
-      "output_sha256": "a45a043cdb9fa99272c4276624440128c6983802583a7d7816d7747685e50922"
-    },
-    {
-      "id": "authority_hashes",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "Get-FileHash 'docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md','docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md','docs/specs/V2-024-universal-catalog-data-model.md','docs/plans/phase1-execution-program.md' -Algorithm SHA256 | Sort-Object Path | ForEach-Object { \"$($_.Hash.ToLower())`t$($_.Path.Substring((Get-Location).Path.Length+1).Replace('\\','/'))\" } | Out-File -LiteralPath $auditOut -Encoding utf8",
-      "exit_code": 0,
-      "safe_summary": "four authority hashes match Plan 00",
-      "output_sha256": "a629065778ed2b3d1d0f4e97006a313fd8ae047544c7373889ba710392d8c1fa"
-    },
-    {
-      "id": "release_and_migration_evidence_inventory",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "$rows=@(); $matches=rg -n --glob '*.json' --glob '!**/v2-068/audits/**' '202607(20|30)0068' docs/release 2>$null; $rgExit=$LASTEXITCODE; if($rgExit -notin 0,1){exit $rgExit}; $rows += \"migration_name_matches_excluding_current_audit=$(@($matches).Count)\"; Get-ChildItem 'docs/release' -Recurse -Filter 'release-manifest*.json' | Sort-Object FullName | ForEach-Object { $json=Get-Content -Raw $_.FullName | ConvertFrom-Json; $status=if($json.production_enablement){$json.production_enablement.status}else{'absent'}; $rows += \"manifest`t$($_.Name)`t$($json.environment)`t$status`t$($json.commit_sha)\" }; Get-ChildItem 'docs/release/production-readiness/v2-004/evidence/migration-authority/candidates' -Recurse -Filter 'migration.json' | Sort-Object FullName | ForEach-Object { $json=Get-Content -Raw $_.FullName | ConvertFrom-Json; $candidate=Split-Path (Split-Path $_.DirectoryName -Parent) -Leaf; $rows += \"v2-004-candidate`t$candidate`t$($json.prior_goose_version)`t$($json.final_goose_version)`t$($json.exit_code)\" }; $rows | Out-File -LiteralPath $auditOut -Encoding utf8",
-      "exit_code": 0,
-      "safe_summary": "zero V2-068 migration matches outside this audit; two fixture manifests, two gated staging manifests, six passed V2-004 migration ledgers ending at 202607190050, and one schema-different candidate record",
-      "output_sha256": "dd7999d408372c6ad2d6a3014cf065e5c7a79fab3586d156e4dcc8b3053781f1"
-    },
-    {
-      "id": "stale_migration_source_hash",
-      "shell": "Windows PowerShell 5.1",
-      "working_directory": "repository root",
-      "script": "New-Item -ItemType Directory -Path $auditExtract | Out-Null; git archive --format=tar --output=$auditTar codex/v2-068-integration services/core/migrations/202607200068_v2_068_order_root.sql; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; tar -xf $auditTar -C $auditExtract; if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}; Get-FileHash (Join-Path $auditExtract 'services/core/migrations/202607200068_v2_068_order_root.sql') -Algorithm SHA256",
-      "exit_code": 0,
-      "safe_summary": "committed stale migration blob hash matches the audit record",
-      "output_sha256": "2a5fde9969a1990cbe12ff34582b33a21358220969b5e70b0423cc036942c233"
-    }
-  ],
-  "evidence_encoding": "PowerShell Out-File UTF-8 as emitted by Windows PowerShell 5.1; output hashes bind complete files including encoding and line endings"
+  "replay": {
+    "working_directory": "repository root",
+    "command": "powershell -NoProfile -File docs/release/production-readiness/v2-068/audits/fce7475ddae3780138431cf3b5971c0c6e75ea12/replay-audit.ps1 -OutputDirectory <new-empty-directory>",
+    "script_sha256": "3a0afa10172dcabf1a667bc24d083ee1323a7d44eab651ca65dcbda907ced25b",
+    "exit_code": 0,
+    "output_contract": "UTF-8 without BOM, LF line endings, final newline"
+  },
+  "retained_output_sha256": {
+    "outputs/audit-base.txt": "88448aadcb79b599fc53f183a4d27f73700ea3309d3b26190e54b10cb18c6e30",
+    "outputs/authority-hashes.txt": "bd955112643cec16592b8df0ab2f43e6e6aee051dce41eede9fdebe98adebbd8",
+    "outputs/merge-base.txt": "02b58a2719cad6b8e1fc63e5e36611938eb38248101b61f161f9f9be649cf65f",
+    "outputs/ref-migration-inventory.txt": "dfc4b7c7cded1ed577158a9057c761765be2287d3d6bd59180e5253f0991c9e4",
+    "outputs/release-evidence-inventory.txt": "e2a1b67c12f9b0856b14bd9d3527ff5a6cf9697c5114bf30047bcbde83b95302",
+    "outputs/stale-log.txt": "e02b2bd07145e32e3cc74205fe1c8324a07fc74ec8ecca7887e6c3d73db3f930",
+    "outputs/stale-migration-diff.txt": "0ea568d4f7ca734d331b5c27cf80747239a58732d2a28cc7e41c1872be9b3ec2",
+    "outputs/stale-migration-source-sha256.txt": "4e9650125ad86643d61e53f21bd026917d7aa882b982aae02386812bb1f79288",
+    "outputs/worktree-migration-inventory.txt": "2c1f7696c58edd9f35089d1b6a8b13f5613ecc00f90a06b7b4922f71492b7316"
+  },
+  "replay_notes": [
+    "SHA-pinned accepted-source, stale-source, authority, release, merge-base, log, and migration-diff outputs must reproduce byte-identically.",
+    "Ref and worktree inventories are retained audit-time snapshots; a later replay may add rows, but any 202607300068 match outside this accepted slice blocks implementation.",
+    "No external database endpoint is inferred or queried. The project-owner reservation controls only the repository namespace; external Goose reconciliation remains a deployment blocker."
+  ]
 }

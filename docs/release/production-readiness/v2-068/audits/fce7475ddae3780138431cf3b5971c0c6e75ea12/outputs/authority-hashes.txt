@@ -1,0 +1,4 @@
+daad419e7cd6278b619724d0d4eff1a0070a179857be48a9699552fb59491e4c	docs/plans/phase1-execution-program.md
+72cd535925b15c3f00c7bea3fcc5553c3c4feb649cc2f4c9eaccfaa796c77038	docs/specs/V2-024-universal-catalog-data-model.md
+1e2280222f8782f181acff857fc52d2a469b3390bca70e28d37fdcf5bef45bdc	docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md
+2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b	docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md
