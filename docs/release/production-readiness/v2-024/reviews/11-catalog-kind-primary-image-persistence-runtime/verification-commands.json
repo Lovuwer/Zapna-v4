@@ -216,6 +216,221 @@
       ]
     }
   },
+  "material_repair_checkpoint": {
+    "source_commits": [
+      "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349",
+      "56c1ca51aae5225168703b16df779c9080525574"
+    ],
+    "final_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+    "remote_snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210",
+    "local_remote_file_hashes_matched": true,
+    "final_file_hashes": {
+      "services/core/internal/catalog/postgres_store.go": "67cf13af037e79a2a8391c7011d0e521db3322377a88dfcfe667a2f0232ce545",
+      "services/core/internal/catalog/postgres_store_integration_test.go": "9240112fc97551e116cba01d4457828ef8664829c56555374856a1da193749df",
+      "services/core/internal/catalog/publish.go": "8610c3cb6b499f9b634885ee01b88a26b42574a604486b2b7fefb81eb940bb69",
+      "services/core/internal/catalog/publish_models.go": "efca8cf15c141d4a76ce20337b79ab9ba9e907d6be70f626707c309d284d67a4",
+      "services/core/internal/catalog/publish_recovery.go": "5ab7c44dd5dda7e72e0613c291d47bd5c988c33de1dd0117674a4fc5c13cb51c",
+      "services/core/internal/catalog/publish_recovery_test.go": "4545838bd877bed4c3083caf8e60c84373aa0466e99fbe949ff90b013405f87a",
+      "services/core/internal/catalog/publish_test.go": "6d1652fc51fcdbc959a0e9fe72194c06032170c23840416414230c70ac647061",
+      "services/core/internal/catalog/read_handlers.go": "08ca4e88c1c98b30c31215c42e87c0ae15c8198e619f7cb37cb8158faa9a1d10",
+      "services/core/internal/catalog/read_handlers_test.go": "cec86a2394c3a08106adf3e46ed1db845d4214e2e9cbd1bc13eba08fee2c76b4",
+      "services/core/internal/catalog/snapshot.go": "2cba619d90f9dbf367a66fbe4d28c182ffb8891d6ff1992ea46324c8a92824e2",
+      "services/core/internal/catalog/plan11_material_repair_test.go": "80b2fb217a1f9158825bd6184cf50fc9712e970bb765bd5e8fd73e0ffc43d74a"
+    },
+    "verification": [
+      {
+        "phase": "red",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepair\" -count=1",
+        "exit_code": 1,
+        "summary": "The focused material-repair suite reproduced raw approved-row count being collapsed to the normalized listing count.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-takeover-red.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-takeover-red.exit"
+      },
+      {
+        "phase": "green",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepair\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.024s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-takeover-green.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-takeover-green.exit"
+      },
+      {
+        "phase": "green",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepairV1PublishWireStaysFrozenAndDeepFactsFailClosed\" -count=1",
+        "exit_code": 0,
+        "summary": "The byte-exact pre-Plan 11 request and response wire golden passed and deep compatibility facts remained fail-closed.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-byte-golden.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-byte-golden.exit"
+      },
+      {
+        "phase": "affected",
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL 16.8 resource and is redacted.",
+        "command": "cd services/core && go test ./internal/catalog ./internal/db -run \"Test.*(CatalogKind|PrimaryImage|Compatibility|ImageReadiness|Publish|Snapshot|Visibility)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 6.671s; ok github.com/zapna/core/internal/db 3.074s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-catalog-db-affected.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-catalog-db-affected.exit"
+      },
+      {
+        "phase": "affected",
+        "command": "cd services/core && go test ./internal/uploads ./internal/testsupport/uploadfixture -run \"Test.*ProductImageReadiness\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/uploads 0.023s; ok github.com/zapna/core/internal/testsupport/uploadfixture 0.008s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-uploads-affected.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-uploads-affected.exit"
+      },
+      {
+        "phase": "live",
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL 16.8 resource and is redacted.",
+        "command": "cd services/core && go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run \"Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/db 12.486s; ok github.com/zapna/core/internal/catalog 10.342s; ok github.com/zapna/core/internal/uploads 0.020s [no tests to run]",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-live-postgres.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-live-postgres.exit"
+      },
+      {
+        "phase": "migration",
+        "command": "corepack pnpm db:migration:check --report json --spec V2-024",
+        "exit_code": 0,
+        "summary": "V2-024 database migration gate passed: 8 passed, 0 failed, 0 warnings.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-migration-check.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-final-migration-check.exit"
+      },
+      {
+        "phase": "p2_red",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepairPostgresCommitAckSeamMintsOnlyAmbiguousFailure$\" -count=1",
+        "exit_code": 1,
+        "summary": "The forensic P2 was reproduced: definitive rollback, closed transaction, cancellation, deadline, server rejection, and guaranteed pre-send failures all minted ambiguous proof.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-commit-classification-red.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-commit-classification-red.exit"
+      },
+      {
+        "phase": "p2_green",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepairPostgresCommitAckSeamMintsOnlyAmbiguousFailure$\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.020s; definitive outcomes cannot mint proof while unknown acknowledgement and SQLSTATE 08007/40003 remain eligible.",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-commit-classification-green.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-commit-classification-green.exit"
+      },
+      {
+        "phase": "p2_green",
+        "command": "cd services/core && go test ./internal/catalog -run \"TestPlan11MaterialRepair\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 0.025s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-full-focused-green.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-full-focused-green.exit"
+      },
+      {
+        "phase": "p2_affected",
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL 16.8 resource and is redacted.",
+        "command": "cd services/core && go test ./internal/catalog ./internal/db -run \"Test.*(CatalogKind|PrimaryImage|Compatibility|ImageReadiness|Publish|Snapshot|Visibility)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/catalog 6.560s; ok github.com/zapna/core/internal/db 2.066s",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-catalog-db-affected.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-catalog-db-affected.exit"
+      },
+      {
+        "phase": "p2_live",
+        "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL 16.8 resource and is redacted.",
+        "command": "cd services/core && go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run \"Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)\" -count=1",
+        "exit_code": 0,
+        "summary": "ok github.com/zapna/core/internal/db 11.220s; ok github.com/zapna/core/internal/catalog 8.599s; ok github.com/zapna/core/internal/uploads 0.024s [no tests to run]",
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.exit"
+      },
+      {
+        "phase": "final_local",
+        "command": "git diff --check",
+        "exit_code": 0,
+        "summary": "No whitespace errors."
+      },
+      {
+        "phase": "final_local",
+        "command": "git diff --exit-code -- services/core/migrations/202607090024_v2_024_catalog_core.sql services/core/migrations/202607100029_v2_029_uploads.sql",
+        "exit_code": 0,
+        "summary": "No immutable predecessor migration diff."
+      },
+      {
+        "phase": "evidence_validation",
+        "command": "PowerShell ConvertFrom-Json for verification-commands.json, live-postgres-report.json, finding-resolution.json, and review-verdict.json",
+        "exit_code": 0,
+        "summary": "All four Plan 11 evidence documents parsed successfully with schema version 1 and the expected plan identifier."
+      },
+      {
+        "phase": "evidence_validation",
+        "command": "Remote test -s for every material-repair RED, GREEN, affected, live, migration, and environment-diagnostic log/exit pair",
+        "exit_code": 0,
+        "summary": "All 16 referenced material-repair artifact log/exit pairs exist and are non-empty."
+      },
+      {
+        "phase": "evidence_validation",
+        "command": "git status --short and scoped path assertion",
+        "exit_code": 0,
+        "summary": "Only the four Plan 11 evidence files were modified or added."
+      }
+    ],
+    "environment_diagnostics": [
+      {
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog.exit",
+        "exit_code": 1,
+        "classification": "environment_only",
+        "summary": "Initial affected attempt omitted the mandatory authority cluster URL."
+      },
+      {
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live.exit",
+        "exit_code": 1,
+        "classification": "environment_only",
+        "summary": "The first retained database used a non-canonical HBA boundary and failed the authority preflight."
+      },
+      {
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live-hba.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live-hba.exit",
+        "exit_code": 1,
+        "classification": "environment_only",
+        "summary": "The canonical-HBA database was first addressed with the other retained container's credential and failed SASL authentication before code assertions."
+      },
+      {
+        "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live-hba-corrected.log",
+        "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-affected-catalog-live-hba-corrected.exit",
+        "exit_code": 0,
+        "classification": "corrected_environment",
+        "summary": "The corrected canonical-HBA affected catalog run passed in 4.672s."
+      }
+    ],
+    "independent_reviews": [
+      {
+        "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_forensic_review",
+        "model": "codex-auto-review",
+        "reasoning_effort": "xhigh",
+        "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+        "p0_findings": 0,
+        "p1_findings": 0,
+        "p2_findings": 0,
+        "p3_findings": 0,
+        "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+        "forensic_review_verdict": "APPROVE_FORENSIC_REVIEW"
+      },
+      {
+        "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_authority_review",
+        "model": "gpt-5.6-terra",
+        "reasoning_effort": "xhigh",
+        "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+        "p0_findings": 0,
+        "p1_findings": 0,
+        "p2_findings": 0,
+        "p3_findings": 0,
+        "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+        "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+        "blocker_class": "external_evidence",
+        "blocker_at_review_time": "The committed Plan 11 evidence still referenced the pre-repair runtime source."
+      }
+    ],
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "production_blocker": "A fresh independent evidence-only Terra review must adjudicate this committed evidence update; the historical Terra verdict is not rewritten."
+  },
   "privacy": {
     "classification": "internal-safe-metadata",
     "raw_credentials_logged": false,

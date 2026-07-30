@@ -3,13 +3,17 @@
   "spec_id": "V2-024",
   "plan": "11-catalog-kind-primary-image-persistence-runtime",
   "checkpoint": "runtime-final",
-  "source_base_sha": "f6d9656cd4356851edf2a3d9945682c45cb262f4",
+  "source_base_sha": "56c1ca51aae5225168703b16df779c9080525574",
+  "material_repair_source_commits": [
+    "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349",
+    "56c1ca51aae5225168703b16df779c9080525574"
+  ],
   "repair_input_sha": "44b275f41841512ddc0a18ebf33ba228b2b2bc40",
   "worker": {
     "project": "project-af259118-12be-4c1f-ad9",
     "zone": "asia-south1-a",
     "instance": "zapna-v2-029-test",
-    "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4"
+    "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210"
   },
   "test_resource": {
     "name": "v2-024-plan11-runtime-pg-0323ffd",
@@ -27,11 +31,12 @@
     "state_after_checkpoint": "running and retained for the root coordinator's final serialized cleanup"
   },
   "live_command": {
-    "environment": "GOFLAGS=-p=1; ZAPNA_REQUIRE_INTEGRATION_DB=1; ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the isolated loopback-only test resource and is redacted",
+    "environment": "ZAPNA_AUTHORITY_TEST_CLUSTER_URL targeted the retained canonical-HBA, loopback-only, test-only PostgreSQL resource and is redacted",
     "command": "cd services/core && go test -tags=integration ./internal/db ./internal/catalog ./internal/uploads -run \"Test.*(V2024CatalogKindImageState|CatalogImageReadiness|CatalogRLS)\" -count=1",
     "exit_code": 0,
-    "summary": "The exact tagged live selector passed for database, catalog, and uploads packages.",
-    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-runtime-red-47468e4/artifacts/plan11-final-required-tagged-live-postgres.log"
+    "summary": "Post-P2 exact tagged selector: db 11.220s; catalog 8.599s; uploads 0.024s [no tests to run].",
+    "artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.log",
+    "exit_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.exit"
   },
   "outcomes": {
     "legacy_upgrade": {
@@ -149,7 +154,73 @@
       "catalog_mutations_not_repeated": true,
       "fenced_ledger_facts_preserved": true,
       "mismatched_replay_proof_rejected": true
+    },
+    "material_repair": {
+      "passed": true,
+      "cross_scope_oracle": {
+        "detail_wrong_store_or_outlet_response_equivalent_to_not_found": true,
+        "snapshot_wrong_store_or_outlet_response_equivalent_to_not_found": true,
+        "live_forced_rls_equivalence_proved": true
+      },
+      "pre_plan12_wire": {
+        "request_catalog_kind_absent": true,
+        "request_primary_image_state_absent": true,
+        "response_listing_fanout_absent": true,
+        "deep_command_compatibility_seam_fail_closed": true,
+        "byte_exact_v1_golden_passed": true
+      },
+      "recovery_authority": {
+        "proof_package_opaque": true,
+        "known_success_rejected": true,
+        "ordinary_callback_failure_rejected": true,
+        "definitive_commit_rollback_rejected": true,
+        "closed_transaction_rejected": true,
+        "context_cancellation_and_deadline_rejected": true,
+        "server_rejection_rejected": true,
+        "guaranteed_pre_send_failure_rejected": true,
+        "unknown_acknowledgement_accepted": true,
+        "sqlstate_08007_and_40003_accepted": true,
+        "same_ledger_compare_and_swap_preserved": true
+      },
+      "entity_normalization": {
+        "duplicate_entities_normalized_by_id_before_hash_and_mutation": true,
+        "conflicting_duplicates_rejected_before_mutation": true,
+        "multi_listing_same_product_combined_once": true,
+        "entity_row_counts_unique": true,
+        "approved_row_count_preserves_raw_approved_input_rows": true
+      },
+      "post_p2_affected_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-catalog-db-affected.log",
+      "post_p2_live_artifact": "/home/jtkongogle25_gmail_com/v2-024-plan11-material-repair-takeover-e83d210/artifacts/plan11-material-repair-p2-final-live-postgres.log"
     }
+  },
+  "independent_review": {
+    "reviewed_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+    "forensic": {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_forensic_review",
+      "model": "codex-auto-review",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "forensic_review_verdict": "APPROVE_FORENSIC_REVIEW"
+    },
+    "authority": {
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_authority_review",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+      "blocker_at_review_time": "Plan 11 committed evidence was stale before this evidence-only update."
+    },
+    "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+    "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+    "next_gate": "Fresh independent evidence-only Terra review; the historical verdict is preserved."
   },
   "security": {
     "migration_authority_commit": "3fce4f179fb29f637d333cbb4a08c12252f5fc4b",

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-024",
+  "plan": "11-catalog-kind-primary-image-persistence-runtime",
+  "checkpoint": "material-repair-final-review",
+  "reviewed_source_commits": [
+    "5a3bb339f9e6c75ef32cc6d33c9a4bf12b541349",
+    "56c1ca51aae5225168703b16df779c9080525574"
+  ],
+  "final_source_commit": "56c1ca51aae5225168703b16df779c9080525574",
+  "reviewers": [
+    {
+      "role": "forensic",
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_forensic_review",
+      "model": "codex-auto-review",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "forensic_review_verdict": "APPROVE_FORENSIC_REVIEW"
+    },
+    {
+      "role": "architecture_authority",
+      "actor": "/root/v2024_sqlc_design_flexible/v2024_plan11_authority_review",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "xhigh",
+      "p0_findings": 0,
+      "p1_findings": 0,
+      "p2_findings": 0,
+      "p3_findings": 0,
+      "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+      "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+      "blocker_class": "external_evidence",
+      "blocker_at_review_time": "The committed Plan 11 evidence still referenced the pre-repair runtime source."
+    }
+  ],
+  "finding_counts": {
+    "p0": 0,
+    "p1": 0,
+    "p2": 0,
+    "p3": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "The historical Terra review blocked only on stale committed evidence. This file records that verdict without converting it; a fresh independent evidence-only Terra review is required after the evidence commit.",
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "credentials_logged": false,
+    "customer_or_upload_payloads_logged": false
+  }
+}
