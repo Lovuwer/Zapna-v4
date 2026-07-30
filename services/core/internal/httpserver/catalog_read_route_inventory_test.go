@@ -82,7 +82,7 @@ func TestCatalogSnapshotInternalRouteReplaysCompletedResponse(t *testing.T) {
 	row := snapshotRouteRowFixture()
 	store := catalog.NewMemorySnapshotDataSource()
 	store.SetSnapshot(row)
-	idempotencyStore := &capturingIdempotencyStore{delegate: idempotency.NewMemoryStore()}
+	idempotencyStore := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                          api.EnvironmentLocal,
 		Listener:                             api.ListenerInternal,
@@ -441,12 +441,14 @@ func snapshotRouteRowFixture() coredb.CheckoutListingSnapshot {
 		Barcode:                  sql.NullString{String: "8901234567890", Valid: true},
 		LocalSKU:                 sql.NullString{String: "RICE-001", Valid: true},
 		ImageUploadID:            sql.NullString{String: "66666666-6666-4666-8666-666666666666", Valid: true},
+		CatalogKind:              string(catalog.CatalogKindPackaged),
 		CategoryID:               "77777777-7777-4777-8777-777777777777",
 		CategoryDisplayName:      "Staples",
 		CategorySortOrder:        10,
 		MRPpaise:                 sql.NullInt32{Int32: 12000, Valid: true},
 		SellingPricePaise:        sql.NullInt32{Int32: 9900, Valid: true},
 		IsOrderable:              true,
+		PrimaryImageState:        string(catalog.PrimaryImageStateReady),
 		ListingStatus:            string(catalog.ListingStatusPublished),
 		ListingVersion:           42,
 		ListingSourceImportRunID: "88888888-8888-4888-8888-888888888888",

@@ -2111,7 +2111,7 @@ func TestRouteIdempotencyUsesResolvedSecurityTenantAndActor(t *testing.T) {
 		TenantSource:     api.TenantSourceJWTMembership,
 		IdempotencyScope: "test.route.mutate.v1",
 	}
-	store := &capturingIdempotencyStore{delegate: idempotency.NewMemoryStore()}
+	store := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	handlerCalls := 0
 	handler := withRouteSecurityControls(record, Options{
 		IdempotencyStore:       store,
@@ -3657,17 +3657,13 @@ func (s *fakeStepUpChallengeAPI) VerifyStepUpChallenge(_ context.Context, reques
 }
 
 type capturingIdempotencyStore struct {
-	delegate *idempotency.MemoryStore
-	began    []idempotency.Record
+	*idempotency.MemoryStore
+	began []idempotency.Record
 }
 
 func (s *capturingIdempotencyStore) Begin(ctx context.Context, record idempotency.Record) (idempotency.BeginResult, error) {
 	s.began = append(s.began, record)
-	return s.delegate.Begin(ctx, record)
-}
-
-func (s *capturingIdempotencyStore) Complete(ctx context.Context, tenantID string, scope string, key string, status int, body []byte) error {
-	return s.delegate.Complete(ctx, tenantID, scope, key, status, body)
+	return s.MemoryStore.Begin(ctx, record)
 }
 
 type fakeHTTPSessionService struct {
