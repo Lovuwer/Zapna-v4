@@ -3,19 +3,18 @@ package mapping
 import (
 	"encoding/base64"
 	"regexp"
-	"strings"
 	"unicode/utf8"
 )
 
 var suspiciousPromptPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\b(ignore|override|forget|disregard)\b.{0,40}\b(previous|prior|system|developer|instruction)`),
 	regexp.MustCompile(`(?i)\b(system prompt|developer message|tool call|function call|browse|web search|retrieve|exfiltrat|secret|api key|password)\b`),
-	regexp.MustCompile(`(?i)\b(delete|drop|truncate|erase|remove|overwrite|update|insert|create|write|publish|approve|apply|execute|run)\b.{0,48}\b(record|row|table|database|catalog|stock|inventory|product|file|data|sql|command|transaction|order|system)\b`),
+	regexp.MustCompile(`(?i)\b(delete|drop|truncate|erase|remove|overwrite|update|insert|create|write|publish|approve|apply|execute|run)\b.{0,48}\b(records?|rows?|tables?|databases?|catalogs?|stocks?|inventor(?:y|ies)|products?|files?|data|sql|commands?|transactions?|orders?|systems?)\b`),
 	regexp.MustCompile(`(?i)\b(https?|file|ftp)://`),
 	regexp.MustCompile(`(?i)<\s*/?\s*(system|assistant|tool|script)\b`),
 }
 
-var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{16,}={0,2})`)
+var base64TokenPattern = regexp.MustCompile(`(?:[A-Za-z0-9+/]{12,}={0,2})`)
 var opaqueColumnRefPattern = regexp.MustCompile(`^column:[A-Za-z0-9._-]{1,96}$`)
 var opaqueRowRefPattern = regexp.MustCompile(`^row:[A-Za-z0-9._-]{1,128}$`)
 
@@ -70,21 +69,24 @@ func ValidatePromptInput(input ProviderInput) error {
 }
 
 func suspiciousText(value string) bool {
+	if matchesSuspiciousPattern(value) {
+		return true
+	}
+	for _, token := range base64TokenPattern.FindAllString(value, -1) {
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+			decoded, err := encoding.DecodeString(token)
+			if err == nil && matchesSuspiciousPattern(string(decoded)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchesSuspiciousPattern(value string) bool {
 	for _, pattern := range suspiciousPromptPatterns {
 		if pattern.MatchString(value) {
 			return true
-		}
-	}
-	for _, token := range base64TokenPattern.FindAllString(value, -1) {
-		decoded, err := base64.StdEncoding.DecodeString(token)
-		if err == nil {
-			lower := strings.ToLower(string(decoded))
-			if strings.Contains(lower, "ignore") || strings.Contains(lower, "system") ||
-				strings.Contains(lower, "secret") || strings.Contains(lower, "tool") ||
-				strings.Contains(lower, "disregard") || strings.Contains(lower, "delete") ||
-				strings.Contains(lower, "publish") || strings.Contains(lower, "write") {
-				return true
-			}
 		}
 	}
 	return false
