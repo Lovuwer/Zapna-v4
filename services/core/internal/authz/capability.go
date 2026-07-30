@@ -33,6 +33,22 @@ const (
 	CapabilityImportParserSupportSummaryRead = "import.parser.support.summary.read"
 	CapabilityImportParserRawValuesRead      = "import.parser.raw_values.read"
 
+	CapabilityMappingRunCreate                = "mapping.run.create"
+	CapabilityMappingRunRead                  = "mapping.run.read"
+	CapabilityMappingSuggestionReview         = "mapping.suggestion.review"
+	CapabilityMappingProfileCreate            = "mapping.profile.create"
+	CapabilityMappingProfileActivate          = "mapping.profile.activate"
+	CapabilityMappingProfileRead              = "mapping.profile.read"
+	CapabilityMappingProfileRevoke            = "mapping.profile.revoke"
+	CapabilityCatalogImportRunCreate          = "catalog.import.run.create"
+	CapabilityCatalogImportRunRead            = "catalog.import.run.read"
+	CapabilityCatalogImportValidate           = "catalog.import.validate"
+	CapabilityCatalogImportDecisionWrite      = "catalog.import.decision.write"
+	CapabilityCatalogImportApprove            = "catalog.import.approve"
+	CapabilityCatalogImportApply              = "catalog.import.apply"
+	CapabilityCatalogImportRepair             = "catalog.import.repair"
+	CapabilityCommercialConfigurationActivate = "commercial.configuration.activate"
+
 	CapabilityUploadRequest               = "upload.request"
 	CapabilityUploadFinalizeRequest       = "upload.finalize.request"
 	CapabilityUploadFinalize              = "upload.finalize"
@@ -46,6 +62,71 @@ const (
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
 	CapabilityUploadBackup                = "upload.backup"
 )
+
+type ImportControlRoomCapabilitySubject string
+
+const (
+	ImportControlRoomSubjectOwnerTenantAssignment    ImportControlRoomCapabilitySubject = "owner_tenant_assignment"
+	ImportControlRoomSubjectOperatorTenantAssignment ImportControlRoomCapabilitySubject = "operator_tenant_assignment"
+	ImportControlRoomSubjectPickerTenantAssignment   ImportControlRoomCapabilitySubject = "picker_tenant_assignment"
+	ImportControlRoomSubjectRiderTenantAssignment    ImportControlRoomCapabilitySubject = "rider_tenant_assignment"
+)
+
+// ImportControlRoomCapabilityProvision is a provisioning-time assignment
+// fixture. It is not accepted as runtime role or authorization evidence.
+type ImportControlRoomCapabilityProvision struct {
+	Subject      ImportControlRoomCapabilitySubject
+	Capabilities []string
+}
+
+var importControlRoomCapabilities = [...]string{
+	CapabilityMappingRunCreate,
+	CapabilityMappingRunRead,
+	CapabilityMappingSuggestionReview,
+	CapabilityMappingProfileCreate,
+	CapabilityMappingProfileActivate,
+	CapabilityMappingProfileRead,
+	CapabilityMappingProfileRevoke,
+	CapabilityCatalogImportRunCreate,
+	CapabilityCatalogImportRunRead,
+	CapabilityCatalogImportValidate,
+	CapabilityCatalogImportDecisionWrite,
+	CapabilityCatalogImportApprove,
+	CapabilityCatalogImportApply,
+	CapabilityCatalogImportRepair,
+	CapabilityCommercialConfigurationActivate,
+}
+
+var importControlRoomCapabilityProvisioningMatrix = [...]ImportControlRoomCapabilityProvision{
+	{
+		Subject:      ImportControlRoomSubjectOwnerTenantAssignment,
+		Capabilities: importControlRoomCapabilities[:],
+	},
+	{
+		Subject: ImportControlRoomSubjectOperatorTenantAssignment,
+		Capabilities: []string{
+			CapabilityMappingRunCreate,
+			CapabilityMappingRunRead,
+			CapabilityMappingSuggestionReview,
+			CapabilityMappingProfileCreate,
+			CapabilityMappingProfileRead,
+			CapabilityCatalogImportRunCreate,
+			CapabilityCatalogImportRunRead,
+			CapabilityCatalogImportValidate,
+			CapabilityCatalogImportDecisionWrite,
+			CapabilityCatalogImportApprove,
+			CapabilityCatalogImportApply,
+			CapabilityCatalogImportRepair,
+			CapabilityCommercialConfigurationActivate,
+		},
+	},
+	{
+		Subject: ImportControlRoomSubjectPickerTenantAssignment,
+	},
+	{
+		Subject: ImportControlRoomSubjectRiderTenantAssignment,
+	},
+}
 
 type UploadCapabilitySubject string
 
@@ -193,6 +274,24 @@ func ImportParserCapabilities() []string {
 		CapabilityImportParserSupportSummaryRead,
 		CapabilityImportParserRawValuesRead,
 	}
+}
+
+// ImportControlRoomCapabilities returns the exact V2-026 vocabulary for the
+// bounded operator import milestone in stable contract order.
+func ImportControlRoomCapabilities() []string {
+	return append([]string(nil), importControlRoomCapabilities[:]...)
+}
+
+// ImportControlRoomCapabilityProvisioningMatrix returns a deep copy of the
+// least-privilege assignment fixture. Runtime authorization still requires a
+// trusted capability snapshot and tenant/outlet/object predicates.
+func ImportControlRoomCapabilityProvisioningMatrix() []ImportControlRoomCapabilityProvision {
+	matrix := make([]ImportControlRoomCapabilityProvision, len(importControlRoomCapabilityProvisioningMatrix))
+	for index, provision := range importControlRoomCapabilityProvisioningMatrix {
+		matrix[index] = provision
+		matrix[index].Capabilities = append([]string(nil), provision.Capabilities...)
+	}
+	return matrix
 }
 
 // UploadCapabilities returns the exact V2-029 capability vocabulary in stable

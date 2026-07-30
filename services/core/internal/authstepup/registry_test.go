@@ -10,7 +10,7 @@ import (
 
 func TestRegistryRowsMatchCanonicalGeneratedMetadata(t *testing.T) {
 	rows := expectedStepUpRegistryRows()
-	if got, want := len(rows), 23; got != want {
+	if got, want := len(rows), 29; got != want {
 		t.Fatalf("registry row count = %d, want %d", got, want)
 	}
 
@@ -38,6 +38,48 @@ func TestRegistryRowsMatchCanonicalGeneratedMetadata(t *testing.T) {
 		if _, exists := seen[blocked]; exists {
 			t.Fatalf("blocked action key %q must not be active", blocked)
 		}
+	}
+}
+
+func TestImportControlRoomProtectedActionMetadataIsExact(t *testing.T) {
+	tests := []struct {
+		actionKey  string
+		owner      string
+		capability string
+		route      string
+	}{
+		{StepUpActionMappingProfileActivate, "V2-035", "mapping.profile.activate", "POST /v1/mapping/profiles/{mapping_profile_id}/activate"},
+		{StepUpActionMappingProfileRevoke, "V2-035", "mapping.profile.revoke", "POST /v1/mapping/profiles/{mapping_profile_id}/revoke"},
+		{StepUpActionCatalogImportApprove, "V2-025", "catalog.import.approve", "POST /v1/catalog-import/runs/{import_run_id}/approve"},
+		{StepUpActionCatalogImportApply, "V2-025", "catalog.import.apply", "POST /v1/catalog-import/runs/{import_run_id}/apply"},
+		{StepUpActionCatalogImportRepair, "V2-025", "catalog.import.repair", "POST /v1/catalog-import/runs/{import_run_id}/repair"},
+		{StepUpActionCommercialConfigurationActivate, "V2-039", "commercial.configuration.activate", "POST /v1/operator/commercial-configuration/activations"},
+	}
+	for _, test := range tests {
+		t.Run(test.actionKey, func(t *testing.T) {
+			row := registryRowByKey(t, test.actionKey)
+			if row.OwnerSpecID != test.owner ||
+				row.Capability != test.capability ||
+				!slices.Equal(row.AllowedActorTypes, []ActorType{ActorTypeTenantMember}) ||
+				row.ProofPolicy != ProofPolicyStaffTOTPOrWebAuthn ||
+				row.TTLSeconds != 120 ||
+				row.TargetBinding != TargetBindingResource ||
+				row.TwoPersonPolicy != TwoPersonPolicyNotRequired ||
+				!slices.Equal(row.RoutePatterns, []string{test.route}) ||
+				row.AuditEvent != string(EventAuthStepUpDenied) ||
+				row.RegistryVersion != 1 {
+				t.Fatalf("protected action metadata drifted: %#v", row)
+			}
+			if row.Enabled || row.EnforcementMode != EnforcementModeShadow {
+				t.Fatalf("protected action must seed disabled/shadow: %#v", row)
+			}
+			if decision := row.EvaluateChallengeCreation(ActorTypeTenantMember, "POST /v1/wrong"); decision.Allowed || decision.Code != CodeStepUpActionNotRegistered {
+				t.Fatalf("route/action mismatch decision = %#v", decision)
+			}
+			if decision := row.EvaluateChallengeCreation(ActorTypePlatformMember, test.route); decision.Allowed || decision.Code != CodePermissionDenied {
+				t.Fatalf("wrong actor decision = %#v", decision)
+			}
+		})
 	}
 }
 
@@ -232,6 +274,12 @@ func registryRowByKey(t *testing.T, key string) StepUpAction {
 func expectedStepUpRegistryRows() []StepUpAction {
 	rows := expectedV2026BaseStepUpRegistryRows()
 	return append(rows,
+		expectedRegistryRow(StepUpActionCatalogImportApply, "V2-025", "catalog.import.apply", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/catalog-import/runs/{import_run_id}/apply"),
+		expectedRegistryRow(StepUpActionCatalogImportApprove, "V2-025", "catalog.import.approve", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/catalog-import/runs/{import_run_id}/approve"),
+		expectedRegistryRow(StepUpActionCatalogImportRepair, "V2-025", "catalog.import.repair", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/catalog-import/runs/{import_run_id}/repair"),
+		expectedRegistryRow(StepUpActionCommercialConfigurationActivate, "V2-039", "commercial.configuration.activate", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/operator/commercial-configuration/activations"),
+		expectedRegistryRow(StepUpActionMappingProfileActivate, "V2-035", "mapping.profile.activate", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/mapping/profiles/{mapping_profile_id}/activate"),
+		expectedRegistryRow(StepUpActionMappingProfileRevoke, "V2-035", "mapping.profile.revoke", []ActorType{ActorTypeTenantMember}, ProofPolicyStaffTOTPOrWebAuthn, 120, TargetBindingResource, TwoPersonPolicyNotRequired, "POST /v1/mapping/profiles/{mapping_profile_id}/revoke"),
 		StepUpAction{
 			ActionKey:         StepUpActionV2029UploadSupportCaseBind,
 			OwnerSpecID:       "V2-029",

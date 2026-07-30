@@ -91,13 +91,20 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | catalog.image_enrichment.run.write | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.image_enrichment.takedown.read | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.image_enrichment.takedown.write | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
+| catalog.import.apply | V2-025 | ready_for_immediate_implementation | Protected current operator import milestone apply |
+| catalog.import.approve | V2-025 | ready_for_immediate_implementation | Protected current operator import milestone approval |
 | catalog.import.batch.cancel | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.import.batch.create | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.import.batch.read | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.import.batch.retry | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
+| catalog.import.decision.write | V2-025 | ready_for_immediate_implementation | Write staged-row operator decisions |
 | catalog.import.extract.create | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.import.health.read | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
+| catalog.import.repair | V2-025 | ready_for_immediate_implementation | Protected current operator import milestone recovery |
 | catalog.import.row.read | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
+| catalog.import.run.create | V2-025 | ready_for_immediate_implementation | Create a current operator import run |
+| catalog.import.run.read | V2-025 | ready_for_immediate_implementation | Read scoped current operator import projections |
+| catalog.import.validate | V2-025 | ready_for_immediate_implementation | Validate and freeze a current operator import preview |
 | catalog.index.dlq.replay | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
 | catalog.index.rebuild.write | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
 | catalog.index.settings.write | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
@@ -123,6 +130,7 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | cold_chain_delivery_customer_decisions | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
 | cold_chain_dispatch_blocking | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
 | cold_chain_pack_and_dispatch_timers | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
+| commercial.configuration.activate | V2-039 | ready_for_immediate_implementation | Protected append-only commercial activation |
 | cold_chain_rto_discard_or_restock_inputs | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
 | compliance.artifact.download | V2-052 | dependency_or_open_question_gated | blocked_by_legal_decision |
 | compliance.case.approve | V2-052 | dependency_or_open_question_gated | blocked_by_legal_decision |
@@ -336,6 +344,13 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | magic_list.job.create | V2-022 | deferred_or_future_scope | deferred_production_contract_candidate_dependency_gated |
 | magic_list.job.read_own | V2-022 | deferred_or_future_scope | deferred_production_contract_candidate_dependency_gated |
 | magic_list.job.read_redacted_support | V2-022 | deferred_or_future_scope | deferred_production_contract_candidate_dependency_gated |
+| mapping.profile.activate | V2-035 | ready_for_immediate_implementation | Protected activation of a reviewed kind-scoped profile |
+| mapping.profile.create | V2-035 | ready_for_immediate_implementation | Create a reviewed kind-scoped profile candidate |
+| mapping.profile.read | V2-035 | ready_for_immediate_implementation | Read the active kind-scoped profile |
+| mapping.profile.revoke | V2-035 | ready_for_immediate_implementation | Protected revoke of a reviewed kind-scoped profile |
+| mapping.run.create | V2-035 | ready_for_immediate_implementation | Start deterministic or optional-provider suggestions |
+| mapping.run.read | V2-035 | ready_for_immediate_implementation | Read scoped mapping runs and safe suggestion metadata |
+| mapping.suggestion.review | V2-035 | ready_for_immediate_implementation | Accept, edit, or reject advisory suggestions |
 | merchant_qr.admin.moderate | V2-064 | first_stable_default_off_build_start_gated | Default-off admin suspend/revoke/abuse transition; production gated |
 | merchant_qr.admin.read | V2-064 | first_stable_default_off_build_start_gated | Default-off platform QR health/governance read; production gated |
 | merchant_qr.analytics.read | V2-064 | first_stable_default_off_build_start_gated | Default-off thresholded aggregate analytics; V2-064-GATE-004 required |
