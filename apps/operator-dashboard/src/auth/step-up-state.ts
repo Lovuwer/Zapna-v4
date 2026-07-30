@@ -53,7 +53,7 @@ const forbiddenWebCacheKeys: Record<string, string> = {
 
 const allowedWebDisplayCacheKeys = new Set(["action_key", "expires_at", "retry_after_seconds", "proof_method", "high_text_scale_enabled"]);
 
-const allowedActionKeys = new Set(ZAPNA_STEP_UP_ACTION_KEYS);
+const allowedActionKeys = new Set<string>(ZAPNA_STEP_UP_ACTION_KEYS);
 
 const allowedProofMethods = new Set(["otp", "totp", "webauthn", "passkey"]);
 
