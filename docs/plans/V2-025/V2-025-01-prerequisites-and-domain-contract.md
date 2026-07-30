@@ -77,6 +77,12 @@ const (
     DecisionHold       RowDecision = "hold"
 )
 
+type RowCoordinate struct {
+    SourceSheetName string
+    SourceRowNumber uint64
+    StagedRowID, RowSHA256 string
+}
+
 type GuardSnapshot struct {
     CreateEnabled, ValidateEnabled, ApproveEnabled, ApplyEnabled bool
     EmergencyPaused bool
@@ -105,8 +111,20 @@ V2-024 types. Do not introduce floats or an alternative money/quantity type.
 
 ## Deterministic preview contract
 
-- Sort staged rows by `(source_sheet_index, source_row_number, staged_row_id)`.
+- Authority correction (2026-07-30): the earlier Plan 01 draft named a
+  `source_sheet_index` that V2-033 does not persist. Use V2-033's immutable
+  exact `source_sheet_name`, 1-based `source_row_number`, and `staged_row_id`;
+  do not add a V2-033 migration or derive a parallel sheet index. Preserve the
+  sheet-name bytes without text normalization and validate only V2-033's
+  existing PostgreSQL constraint
+  `length(btrim(source_sheet_name)) BETWEEN 1 AND 128`.
+- Sort staged rows by
+  `(source_sheet_name bytewise UTF-8 lexical order, source_row_number,
+  staged_row_id)`.
 - Preserve the V2-033 immutable `row_sha256` and exact staged-row coordinate.
+  V2-033 guarantees stable staged-row identity but does not guarantee that
+  `(source_sheet_name, source_row_number)` is unique, so distinct staged row
+  IDs at the same sheet/row position remain valid and ordered by staged ID.
 - Normalize strings with the existing import/parser conventions; never use
   locale-dependent formatting.
 - Emit closed issue codes for missing required field, duplicate identity,
@@ -135,7 +153,8 @@ V2-024 types. Do not introduce floats or an alternative money/quantity type.
 - Date-only/interval evidence normalizes to the earliest possible instant.
 - Reject future observation relative to recorded server receipt, missing or
   mixed timezone, unparseable values, ambiguity, and unverified source-clock
-  offset.
+  offset. Detect repeated local values from the exact adjacent IANA zone
+  periods; do not cap ambiguity checks to ordinary daylight-saving shifts.
 - Never substitute upload, parse, validation, approval, apply, or server
   receipt time.
 - Non-stock facts may continue only in an explicitly separate atomic
