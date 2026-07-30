@@ -47,7 +47,8 @@ After all backend, client, runtime, and design work is integrated:
 
 ## Focused and final verification
 
-Run all plan-required dashboard tests, typecheck, build, accessibility checks,
+Run the real focused import tests (never the historical report-only deferred
+gate), all plan-required dashboard typecheck/build/accessibility checks,
 and the one final combined milestone gate through the worker. Required commands
 that do not run are blockers.
 
