@@ -41,9 +41,12 @@ version allocation, SQL, audit, transaction, and stored response.
 ## Owned files
 
 - Create: `apps/operator-dashboard/src/imports/import-control-room-port.ts`
-- Create: `apps/operator-dashboard/src/imports/import-control-room-port.test.ts`
+- Create: `apps/operator-dashboard/src/imports/import-control-room-port.test.mjs`
 - Create: `apps/operator-dashboard/src/imports/import-control-room-model.ts`
-- Create: `apps/operator-dashboard/src/imports/import-control-room-model.test.ts`
+- Create: `apps/operator-dashboard/src/imports/import-control-room-model.test.mjs`
+- Modify: `apps/operator-dashboard/package.json` only to add a real focused
+  `test:imports` Node test command; do not replace the historical deferred
+  full-dashboard gate.
 - Create only minimal existing-dashboard test fixtures required by these
   adapters.
 
@@ -90,7 +93,7 @@ here.
 - [ ] Run through the cloud worker:
 
 ```powershell
-corepack pnpm --filter @zapna/operator-dashboard test
+corepack pnpm --filter @zapna/operator-dashboard test:imports
 corepack pnpm --filter @zapna/operator-dashboard typecheck
 corepack pnpm repo:spec
 corepack pnpm repo:docs
