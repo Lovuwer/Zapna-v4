@@ -32,7 +32,6 @@
               "required": [ "cutover_status", "deployed_sha", "header_contract", "owner_ref", "service_identity" ],
               "type": "object"
             },
-            "minItems": 1,
             "type": "array"
           },
           "cutover_status": { "const": "cut_over" },
@@ -43,7 +42,6 @@
           "owner_ref": { "minLength": 1, "type": "string" },
           "queue_worker_producers": {
             "items": { "minLength": 1, "type": "string" },
-            "minItems": 1,
             "type": "array",
             "uniqueItems": true
           },

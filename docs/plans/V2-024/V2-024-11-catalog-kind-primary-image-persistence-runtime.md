@@ -140,7 +140,8 @@ mixed-version, and re-enable proof after Plan 12 stabilizes the wire.
   fails validation rather than silently publishing.
 - Product/listing upserts, mutation counts, before/after hashes, audit facts,
   deep request facts, and stored response include both resolved fields. Plan 12
-  owns route-level normalized-body idempotency canonicalization.
+  requires both explicit wire values before idempotency begins and hashes only
+  that canonical explicit request; omission is never replay-equivalent.
 - Listing version increments for catalog-kind, primary-image-state,
   image-reference, or derived-orderability changes and remains stable for
   identical replay. Add one explicit `force_visible_version_bump` input to the

@@ -133,7 +133,8 @@ baselines.
   unusable until
   authoritative staging and production deployment/service-identity inventory
   proves every caller known and cut over, route telemetry spans the longest
-  retry/queue-retention window, and Plan 13 proves zero old instances,
+  retry/queue-retention window, and a pre-Plan-12B cutover checkpoint proves
+  zero old instances,
   connections, and queued/in-flight publish work.
 - Repository search is not consumer inventory. Missing, unverifiable, or
   unknown deployed callers block the request-wire cutover and route
@@ -178,6 +179,25 @@ require a failure caused by the absent field/classification. After the minimum
 source change or generated output, rerun it and require exit `0`; retain both
 artifacts.
 
+### Required execution order
+
+1. Commit and independently review Plan 12A's classifier, schema, and evidence
+   authority while all live subsets remain `not_applicable`.
+2. Add the required closed `X-Internal-API-Version: 1` header in a separate
+   header-only Huma/runtime commit that adds neither body member.
+3. Accept canonical external header inventory, telemetry, and `cutover_drain`
+   evidence against that exact header-only Git ancestor and service OpenAPI
+   blob. Caller and queue-producer arrays may be empty when both staging and
+   production attestations are complete and explicitly prove unregistered
+   callers impossible; zero unknown callers remains mandatory.
+4. Accept canonical external body preflight evidence, then execute Plan 12B
+   for only the two required body members against the accepted header
+   ancestor. Body caller and queue-producer arrays have the same attested-zero
+   semantics.
+5. Execute Plan 13 after the combined candidate exists. Plan 13 re-verifies
+   the accepted header and body cutover checkpoints; it never first supplies a
+   prerequisite needed to create Plan 12B.
+
 ### Task 1: Plan 12A — authorize and test the bounded V2-050 rules
 
 - [ ] Amend the active V2-050 spec and Plan 00 index with the three exact named
@@ -206,8 +226,10 @@ artifacts.
 - [ ] After the controlled-cutover preflight passes, prove both publish request
   members are required in the service schema and omission fails before storage
   and idempotency. They are internal and do not enter the storefront client.
-- [ ] Prove unknown values cannot enter generated current-client request types
-  or pass server contract validation.
+- [ ] Prove unknown values cannot pass the full-service OpenAPI/Huma request
+  enums. Generated public-client proof is limited to the closed response
+  unions; internal publish request enums and operation types remain absent
+  from the storefront client.
 
 ### Task 3: RED compatibility and old-client tests
 
@@ -237,14 +259,20 @@ artifacts.
   retry/queue telemetry window and zero headerless instances, connections,
   in-flight work, and queued work before the header baseline is accepted.
   Body evidence must independently prove no legacy-body caller/work remains.
+  Empty caller or queue-producer arrays are valid only when both staging and
+  production are present, their attestations are complete, unregistered
+  callers are explicitly impossible, Git bindings match, and unknown callers
+  remain zero.
   An unknown or unverifiable caller blocks Plan 12B.
 - [ ] Reproduce ordinary `api:compat` classification. Never refresh a baseline,
   use an emergency exception, substitute repository search for deployment
   evidence, or claim a pass while any consumer is unknown.
 
-### Task 5: Plan 12B — update Huma schemas and route inventory
+### Task 5: Plan 12B — update the two body schemas and route inventory
 
-- [ ] Add the fields and closed enums to existing V2-024 API types and examples.
+- [ ] Starting from the independently accepted header-only ancestor, add only
+  the two body fields and closed enums to existing V2-024 API types and
+  examples. Do not combine or recreate the header migration in this commit.
 - [ ] Keep route paths, operation IDs, auth classes, tenant sources,
   capabilities, idempotency scopes, rate-limit policies, problem codes, and
   audit actions unchanged.

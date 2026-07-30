@@ -41,7 +41,7 @@
     "no_request_or_response_bodies": {
       "const": true
     },
-    "plan_13_drain": {
+    "cutover_drain": {
       "additionalProperties": false,
       "properties": {
         "evidence_ref": {
@@ -149,7 +149,7 @@
     "expires_at",
     "inventory_sha256",
     "no_request_or_response_bodies",
-    "plan_13_drain",
+    "cutover_drain",
     "schema_version",
     "service_openapi_git_blob",
     "spec_id",

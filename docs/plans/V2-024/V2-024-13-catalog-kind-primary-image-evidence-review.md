@@ -53,7 +53,8 @@ separately and do not invalidate a safe bounded-slice merge.
 - Product behavior: both kinds, all image states, optional fresh MRP, pending/
   blocked non-orderability, current readiness on publish/read/snapshot/unhide.
 - Idempotency/failure: identical stored-response replay, conflicting replay,
-  normalized omission/explicit-equivalent replay, batch rollback, crash/retry,
+  omission rejected before idempotency, identical explicit canonical replay,
+  conflicting explicit replay, batch rollback, crash/retry,
   exact-response completion in the same `coredb.Tx`, zero ledger for
   pre-write/ordinary-completion/rolled-back failure, and idempotent CAS
   reclassification of the same applied ledger only for a proved ambiguous
@@ -121,6 +122,10 @@ separately and do not invalidate a safe bounded-slice merge.
 
 ### Task 3: Disabled rollout, rollback, and mixed-version drill
 
+- [ ] Re-verify the already accepted header-only and body cutover evidence,
+  including its exact Git/OpenAPI bindings, complete staging and production
+  attestations, zero unknown callers, and zero drain counters. This task never
+  first supplies a prerequisite required to construct Plan 12B.
 - [ ] Recreate a pre-compatibility test DB and start the old deployment only
   against that old schema. Disable every catalog/ordering guard and prove the
   established denial on category/list/detail/publish/snapshot/visibility
@@ -134,9 +139,10 @@ separately and do not invalidate a safe bounded-slice merge.
   artifact after DDL.
 - [ ] Deploy the combined Plan 11+12 binary against the expanded schema while
   every guard remains disabled. Prove startup fails closed without the V2-029
-  resolver, the V2-004 same-transaction stored-response completion authority,
-  or the normalized-body canonicalizer required by the selected wire path;
-  then prove healthy injection and guarded-route denials.
+  resolver or the V2-004 same-transaction stored-response completion
+  authority; then prove healthy injection and guarded-route denials. Prove
+  omitted or blank body members fail before idempotency begins and that no
+  omission-normalizing canonicalizer or old-request equivalence exists.
 - [ ] Re-enable in order: published reads, operator visibility, publish apply
   only after consumer-cutover/default proof, and ordering last. At each step
   prove health, bounded errors, current readiness, and no stale row.

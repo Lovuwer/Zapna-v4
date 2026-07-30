@@ -103,11 +103,19 @@
   closed schemas under `packages/api-contracts/fixtures/v2-024/` and RFC 8785
   canonical external evidence bound to the candidate source SHA and service
   OpenAPI Git blob. Missing, stale, expired, unknown-caller, short-window, or
-  nonzero Plan 13 drain evidence blocks applicability with no exception ID.
+  nonzero pre-cutover drain evidence blocks applicability with no exception ID.
 - [ ] Header and body comparison projections exclude each other. Neither
   exception can classify a combined header-plus-body mutation, and the body
-  migration cannot apply until the separately accepted header evidence proves
+  migration cannot apply until a separate header-only commit is accepted and
+  its canonical evidence proves
   zero headerless instances, connections, queued work, and in-flight work.
+- [ ] Required order is Plan 12A authority, independent review, header-only
+  Huma/runtime commit, accepted header inventory/telemetry/cutover evidence,
+  accepted body preflight, two-member Plan 12B body commit, and Plan 13 final
+  re-verification. Plan 13 never first supplies a Plan 12B prerequisite.
+- [ ] An empty caller or queue-producer array is valid only with complete
+  staging and production attestations, explicit proof that unregistered
+  callers are impossible, matching Git bindings, and zero unknown callers.
 
 ## Spec Coverage Matrix
 

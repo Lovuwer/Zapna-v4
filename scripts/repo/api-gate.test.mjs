@@ -2337,6 +2337,48 @@ test("V2-024 catalog kind primary image request migration requires canonical cur
   assert.equal(applicable.publish_request_migration_state, "applicable");
   assert.equal(applicable.publish_request_migration_changes.length, 2);
 
+  const zeroHeaderInventory = structuredClone(fixture.headerInventory);
+  for (const environment of zeroHeaderInventory.environments) {
+    environment.callers = [];
+    environment.queue_worker_producers = [];
+  }
+  const zeroHeaderMigration = structuredClone(fixture.headerMigration);
+  zeroHeaderMigration.inventory_sha256 = sha256Test(canonicalTestJSON(zeroHeaderInventory));
+  await writeV2024HeaderEvidence(fixture.root, zeroHeaderInventory, zeroHeaderMigration);
+  assert.equal(
+    (await apiGate.validateV2024CatalogPublishHeaderCutover(fixture.root)).valid,
+    true,
+    "attested zero header consumers are valid",
+  );
+  await writeV2024HeaderEvidence(
+    fixture.root,
+    fixture.headerInventory,
+    fixture.headerMigration,
+  );
+
+  const zeroBodyInventory = structuredClone(fixture.inventory);
+  for (const environment of zeroBodyInventory.environments) {
+    environment.callers = [];
+    environment.queue_worker_producers = [];
+  }
+  const zeroBodyMigration = structuredClone(fixture.migration);
+  zeroBodyMigration.inventory_sha256 = sha256Test(canonicalTestJSON(zeroBodyInventory));
+  await writeV2024CutoverFixture(fixture.root, {
+    service: fixture.service,
+    inventory: zeroBodyInventory,
+    migration: zeroBodyMigration,
+  });
+  assert.equal(
+    (await apiGate.validateV2024CatalogPublishBodyCutover(fixture.root)).valid,
+    true,
+    "attested zero body consumers are valid",
+  );
+  await writeV2024CutoverFixture(fixture.root, {
+    service: fixture.service,
+    inventory: fixture.inventory,
+    migration: fixture.migration,
+  });
+
   const cases = [
     ["missing header", async ({ service }) => {
       service.paths["/v1/internal/catalog/publish"].post.parameters =
@@ -2362,9 +2404,9 @@ test("V2-024 catalog kind primary image request migration requires canonical cur
     ["expired evidence", async ({ migration }) => {
       migration.expires_at = new Date(Date.now() - 60_000).toISOString();
     }, /expired/i],
-    ["missing Plan 13 drain", async ({ migration }) => {
-      migration.plan_13_drain.legacy_body_instances = 1;
-    }, /Plan 13|drain|instances/i],
+    ["legacy body instance remains", async ({ migration }) => {
+      migration.cutover_drain.legacy_body_instances = 1;
+    }, /cutover|drain|instances/i],
     ["wrong candidate SHA", async ({ inventory, migration }) => {
       inventory.candidate_source_sha = "0".repeat(40);
       migration.candidate_source_sha = "0".repeat(40);
@@ -2420,8 +2462,8 @@ test("V2-024 catalog publish header migration requires its own caller telemetry 
       migration.telemetry.observed_duration_seconds = 60;
     }, /telemetry|retention/i],
     ["headerless instance remains", ({ migration }) => {
-      migration.plan_13_drain.headerless_instances = 1;
-    }, /headerless|Plan 13/i],
+      migration.cutover_drain.headerless_instances = 1;
+    }, /headerless|cutover/i],
   ];
   for (const [name, mutate, reason] of cases) {
     const inventory = structuredClone(fixture.headerInventory);
@@ -2439,6 +2481,44 @@ test("V2-024 catalog publish header migration requires its own caller telemetry 
   const missing = await apiGate.validateV2024CatalogPublishHeaderCutover(fixture.root);
   assert.equal(missing.valid, false);
   assert.match(missing.reason, /missing.*evidence/i);
+});
+
+test("V2-024 cutover plans keep accepted header evidence before body migration and final review", async () => {
+  const [plan11, plan12, plan13, planIndex, spec] = await Promise.all([
+    readFile("docs/plans/V2-024/V2-024-11-catalog-kind-primary-image-persistence-runtime.md", "utf8"),
+    readFile("docs/plans/V2-024/V2-024-12-catalog-kind-primary-image-v2-050-integration.md", "utf8"),
+    readFile("docs/plans/V2-024/V2-024-13-catalog-kind-primary-image-evidence-review.md", "utf8"),
+    readFile("docs/plans/V2-050/V2-050-00-plan-index.md", "utf8"),
+    readFile(
+      "specs/V2-050-api-versioning-policy-deprecation-lifecycle-and-mobile-app-long-tail-support.md",
+      "utf8",
+    ),
+  ]);
+
+  const sequence = [
+    "Plan 12A's classifier",
+    "header-only Huma/runtime commit",
+    "Accept canonical external header inventory",
+    "Accept canonical external body preflight evidence",
+    "Execute Plan 13 after the combined candidate exists",
+  ];
+  let previous = -1;
+  for (const marker of sequence) {
+    const current = plan12.indexOf(marker);
+    assert.ok(current > previous, `missing or out-of-order V2-024 cutover marker: ${marker}`);
+    previous = current;
+  }
+
+  assert.match(plan12, /full-service OpenAPI\/Huma request\s+enums/i);
+  assert.match(plan12, /Generated public-client proof is limited to the closed response\s+unions/i);
+  assert.doesNotMatch(plan12, /generated current-client request types/i);
+  assert.match(plan13, /never\s+first supplies a prerequisite required to construct Plan 12B/i);
+  assert.doesNotMatch(
+    `${plan11}\n${plan12}\n${plan13}`,
+    /normalized omission|explicit-equivalent replay|normalized-body canonicalizer/i,
+  );
+  assert.match(planIndex, /Plan 13 never first supplies a Plan 12B prerequisite/i);
+  assert.match(spec, /Plan 13 re-verifies those accepted cutover checkpoints/i);
 });
 
 test("V2-024 catalog kind primary image required response exception rejects partial and broad mutations", async () => {
@@ -4074,8 +4154,8 @@ async function v2024CutoverFixtureRoot() {
     expires_at: new Date(now + 3_600_000).toISOString(),
     inventory_sha256: sha256Test(canonicalTestJSON(headerInventory)),
     no_request_or_response_bodies: true,
-    plan_13_drain: {
-      evidence_ref: "evidence:v2-024-plan13-headerless-drain-test",
+    cutover_drain: {
+      evidence_ref: "evidence:v2-024-headerless-cutover-drain-test",
       evidence_sha256: `sha256:${"7".repeat(64)}`,
       headerless_connections: 0,
       headerless_in_flight_publish_work: 0,
@@ -4165,8 +4245,8 @@ async function v2024CutoverFixtureRoot() {
     expires_at: new Date(now + 3_600_000).toISOString(),
     inventory_sha256: sha256Test(canonicalTestJSON(inventory)),
     no_request_or_response_bodies: true,
-    plan_13_drain: {
-      evidence_ref: "evidence:v2-024-plan13-drain-test",
+    cutover_drain: {
+      evidence_ref: "evidence:v2-024-body-cutover-drain-test",
       evidence_sha256: `sha256:${"4".repeat(64)}`,
       legacy_body_connections: 0,
       legacy_body_in_flight_publish_work: 0,

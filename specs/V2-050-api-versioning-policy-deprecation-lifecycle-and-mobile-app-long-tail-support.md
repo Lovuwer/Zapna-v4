@@ -356,7 +356,8 @@ The header live state is `not_applicable`, empty, and ID-free while the header
 is absent. Once present it remains `blocked`, empty, and ID-free until canonical
 external staging and production inventory proves every caller emits version
 `1`, unregistered callers are impossible, telemetry spans the longest retry or
-queue-retention window with zero unknown callers, and Plan 13 proves zero
+queue-retention window with zero unknown callers, and a pre-body-cutover
+checkpoint proves zero
 headerless instances, connections, in-flight work, and queued publish work.
 The accepted header evidence binds to a header-only candidate Git ancestor and
 its service OpenAPI blob; a candidate that also adds either body member cannot
@@ -389,7 +390,7 @@ canonicalizer, inference, or old-request equivalence.
 The exception is unusable until authoritative staging and production
 deployment/service-identity inventory proves every caller known and cut over,
 route telemetry spans the longest retry or queue-retention window, and the
-V2-024 final evidence plan proves zero old instances, connections, and
+pre-Plan-12B body cutover checkpoint proves zero old instances, connections, and
 queued/in-flight publish work. Repository search is not deployment inventory.
 Missing, unknown, or unverifiable callers block the wire cutover. Before both
 body members exist, the live migration subset is `not_applicable`, empty, and
@@ -407,16 +408,26 @@ documents bind to the candidate source SHA, the current service OpenAPI Git
 blob, and each other by SHA-256; expire within 24 hours; contain no request or
 response bodies; and prove exact staging and production identities, queue
 producers, a telemetry window at least as long as the longest retained retry,
-zero unknown callers, two explicit owner approvals, and Plan 13 zero-drain
+zero unknown callers, two explicit owner approvals, and pre-cutover zero-drain
 evidence. They are external cutover facts, not example fixtures and not
 repository-generated claims.
 
 Each live classifier remains `blocked`, empty, and ID-free when its own evidence
 is missing or noncanonical, a Git binding differs, a caller is unknown,
-telemetry is short or stale, evidence is expired, or its Plan 13 drain is
+telemetry is short or stale, evidence is expired, or its pre-cutover drain is
 nonzero. The body classifier additionally blocks unless the independently
 accepted header-only Git baseline and header evidence validate. A combined
 header-plus-body candidate cannot be classified by either single exception.
+
+The required execution order is the review-clean Plan 12A authority, a
+separate header-only Huma/runtime commit, acceptance of canonical header
+inventory/telemetry/`cutover_drain` evidence against that exact ancestor,
+acceptance of body preflight evidence, and then the two-member Plan 12B body
+commit. Plan 13 re-verifies those accepted cutover checkpoints and never first
+supplies a prerequisite for Plan 12B. Caller and queue-producer arrays may be
+empty only when both staging and production attestations are complete,
+unregistered callers are explicitly impossible, Git bindings match, and
+unknown callers are zero.
 
 Any different route, method, operation ID, header/version, request member,
 request type, enum, parameter, response, route metadata, emergency evidence,

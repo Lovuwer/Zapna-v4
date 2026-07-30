@@ -18,7 +18,7 @@
     "expires_at": { "format": "date-time", "type": "string" },
     "inventory_sha256": { "pattern": "^sha256:[0-9a-f]{64}$", "type": "string" },
     "no_request_or_response_bodies": { "const": true },
-    "plan_13_drain": {
+    "cutover_drain": {
       "additionalProperties": false,
       "properties": {
         "evidence_ref": { "pattern": "^evidence:[A-Za-z0-9._:-]+$", "type": "string" },
@@ -78,7 +78,7 @@
     "expires_at",
     "inventory_sha256",
     "no_request_or_response_bodies",
-    "plan_13_drain",
+    "cutover_drain",
     "schema_version",
     "service_openapi_git_blob",
     "spec_id",

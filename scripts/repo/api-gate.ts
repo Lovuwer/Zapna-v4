@@ -2000,10 +2000,8 @@ function validateV2024HeaderConsumerInventory(inventory, sourceHead, serviceOpen
     }
     environments.add(environment.environment);
     if (!Array.isArray(environment.queue_worker_producers) ||
-        environment.queue_worker_producers.length === 0 ||
         environment.queue_worker_producers.some((producer) => !nonEmptyString(producer)) ||
-        !Array.isArray(environment.callers) ||
-        environment.callers.length === 0) {
+        !Array.isArray(environment.callers)) {
       throw new Error(`V2-024 ${environment.environment} header caller/queue inventory is incomplete`);
     }
     for (const caller of environment.callers) {
@@ -2045,7 +2043,7 @@ function validateV2024HeaderMigrationEvidence(
     "expires_at",
     "inventory_sha256",
     "no_request_or_response_bodies",
-    "plan_13_drain",
+    "cutover_drain",
     "schema_version",
     "service_openapi_git_blob",
     "spec_id",
@@ -2104,7 +2102,7 @@ function validateV2024HeaderMigrationEvidence(
       migration.telemetry.all_callers_emit_required_header !== true) {
     throw new Error("V2-024 header telemetry must cover retry retention with zero unknown callers");
   }
-  assertV2024EvidenceKeys(migration.plan_13_drain, [
+  assertV2024EvidenceKeys(migration.cutover_drain, [
     "evidence_ref",
     "evidence_sha256",
     "headerless_connections",
@@ -2112,20 +2110,20 @@ function validateV2024HeaderMigrationEvidence(
     "headerless_instances",
     "headerless_queued_publish_work",
     "observed_at",
-  ], "header Plan 13 drain evidence");
+  ], "header cutover drain evidence");
   const drainObservedAt = assertV2024CurrentTime(
-    migration.plan_13_drain.observed_at,
+    migration.cutover_drain.observed_at,
     now,
-    "header Plan 13 drain observed_at",
+    "header cutover drain observed_at",
   );
-  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.plan_13_drain.evidence_ref ?? "") ||
-      !/^sha256:[0-9a-f]{64}$/.test(migration.plan_13_drain.evidence_sha256 ?? "") ||
+  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.cutover_drain.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.cutover_drain.evidence_sha256 ?? "") ||
       drainObservedAt > approvedAt ||
-      migration.plan_13_drain.headerless_connections !== 0 ||
-      migration.plan_13_drain.headerless_in_flight_publish_work !== 0 ||
-      migration.plan_13_drain.headerless_instances !== 0 ||
-      migration.plan_13_drain.headerless_queued_publish_work !== 0) {
-    throw new Error("V2-024 Plan 13 must prove zero headerless instances, connections, and work");
+      migration.cutover_drain.headerless_connections !== 0 ||
+      migration.cutover_drain.headerless_in_flight_publish_work !== 0 ||
+      migration.cutover_drain.headerless_instances !== 0 ||
+      migration.cutover_drain.headerless_queued_publish_work !== 0) {
+    throw new Error("V2-024 header cutover must prove zero headerless instances, connections, and work");
   }
   validateV2024MigrationApprovals(migration.approvals, approvedAt, now, "header");
 }
@@ -2224,12 +2222,11 @@ function validateV2024BodyConsumerInventory(inventory, sourceHead, serviceOpenap
       );
     }
     if (!Array.isArray(environment.queue_worker_producers) ||
-        environment.queue_worker_producers.length === 0 ||
         environment.queue_worker_producers.some((producer) => !nonEmptyString(producer))) {
       throw new Error(`V2-024 ${environment.environment} queue-worker inventory is incomplete`);
     }
-    if (!Array.isArray(environment.callers) || environment.callers.length === 0) {
-      throw new Error(`V2-024 ${environment.environment} caller inventory is empty`);
+    if (!Array.isArray(environment.callers)) {
+      throw new Error(`V2-024 ${environment.environment} caller inventory is invalid`);
     }
     for (const caller of environment.callers) {
       assertV2024EvidenceKeys(caller, [
@@ -2270,7 +2267,7 @@ function validateV2024BodyMigrationEvidence(
     "expires_at",
     "inventory_sha256",
     "no_request_or_response_bodies",
-    "plan_13_drain",
+    "cutover_drain",
     "schema_version",
     "service_openapi_git_blob",
     "spec_id",
@@ -2338,7 +2335,7 @@ function validateV2024BodyMigrationEvidence(
     );
   }
 
-  assertV2024EvidenceKeys(migration.plan_13_drain, [
+  assertV2024EvidenceKeys(migration.cutover_drain, [
     "evidence_ref",
     "evidence_sha256",
     "legacy_body_connections",
@@ -2346,20 +2343,20 @@ function validateV2024BodyMigrationEvidence(
     "legacy_body_instances",
     "legacy_body_queued_publish_work",
     "observed_at",
-  ], "Plan 13 drain evidence");
+  ], "body cutover drain evidence");
   const drainObservedAt = assertV2024CurrentTime(
-    migration.plan_13_drain.observed_at,
+    migration.cutover_drain.observed_at,
     now,
-    "Plan 13 drain observed_at",
+    "body cutover drain observed_at",
   );
-  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.plan_13_drain.evidence_ref ?? "") ||
-      !/^sha256:[0-9a-f]{64}$/.test(migration.plan_13_drain.evidence_sha256 ?? "") ||
+  if (!/^evidence:[A-Za-z0-9._:-]+$/.test(migration.cutover_drain.evidence_ref ?? "") ||
+      !/^sha256:[0-9a-f]{64}$/.test(migration.cutover_drain.evidence_sha256 ?? "") ||
       drainObservedAt > approvedAt ||
-      migration.plan_13_drain.legacy_body_connections !== 0 ||
-      migration.plan_13_drain.legacy_body_in_flight_publish_work !== 0 ||
-      migration.plan_13_drain.legacy_body_instances !== 0 ||
-      migration.plan_13_drain.legacy_body_queued_publish_work !== 0) {
-    throw new Error("V2-024 Plan 13 drain evidence must prove zero legacy-body work and instances");
+      migration.cutover_drain.legacy_body_connections !== 0 ||
+      migration.cutover_drain.legacy_body_in_flight_publish_work !== 0 ||
+      migration.cutover_drain.legacy_body_instances !== 0 ||
+      migration.cutover_drain.legacy_body_queued_publish_work !== 0) {
+    throw new Error("V2-024 body cutover drain evidence must prove zero legacy-body work and instances");
   }
 
   validateV2024MigrationApprovals(migration.approvals, approvedAt, now, "body");
