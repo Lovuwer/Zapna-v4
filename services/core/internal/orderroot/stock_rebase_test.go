@@ -105,6 +105,12 @@ func testV2068StockRebaseReplayConflictAndMonotonicity(t *testing.T) {
 		t.Fatalf("replay changed versions: %+v", replay)
 	}
 
+	persistedReplay := base
+	persistedReplay.CurrentSource.Fact.ObservationPrecision = ""
+	if replay, err := DecideStockRebase(persistedReplay, v2068RebaseNow); err != nil || !replay.Replay {
+		t.Fatalf("replay from persisted account fact = %+v, %v", replay, err)
+	}
+
 	conflict := base
 	conflict.ImportedOnHand = "9.000"
 	if _, err := DecideStockRebase(conflict, v2068RebaseNow); !IsStockRebaseProblem(err, StockRebaseFactConflict) {
@@ -139,19 +145,7 @@ func testV2068StockRebaseRejectsInvalidFacts(t *testing.T) {
 		{"non UTC observation", func(input *StockRebaseInput) {
 			input.Source.ObservedAt = input.Source.ObservedAt.In(time.FixedZone("IST", 19800))
 		}, StockRebaseAmbiguousObservation},
-		{"missing server receipt", func(input *StockRebaseInput) {
-			input.Source.ServerReceivedAt = time.Time{}
-		}, StockRebaseAmbiguousObservation},
-		{"non UTC server receipt", func(input *StockRebaseInput) {
-			input.Source.ServerReceivedAt = input.Source.ServerReceivedAt.In(time.FixedZone("IST", 19800))
-		}, StockRebaseAmbiguousObservation},
 		{"future observation", func(input *StockRebaseInput) { input.Source.ObservedAt = v2068RebaseNow.Add(time.Nanosecond) }, StockRebaseFutureObservation},
-		{"observation after receipt", func(input *StockRebaseInput) {
-			input.Source.ObservedAt = input.Source.ServerReceivedAt.Add(time.Nanosecond)
-		}, StockRebaseFutureObservation},
-		{"future server receipt", func(input *StockRebaseInput) {
-			input.Source.ServerReceivedAt = v2068RebaseNow.Add(time.Nanosecond)
-		}, StockRebaseFutureObservation},
 		{"quantity representation overflow", func(input *StockRebaseInput) {
 			input.ActiveUnfulfilledCommitments = "9223372036854775807.000"
 		}, StockRebaseInvalidQuantity},
@@ -221,7 +215,6 @@ func testV2068StockConsumptionBoundary(t *testing.T) {
 func v2068SourceFact(id string, version int64, observedAt time.Time) StockSourceFact {
 	return StockSourceFact{
 		ObservedAt:           observedAt,
-		ServerReceivedAt:     observedAt.Add(30 * time.Minute),
 		ObservationPrecision: "instant",
 		ProvenanceKind:       "source_field",
 		ProvenanceHash:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

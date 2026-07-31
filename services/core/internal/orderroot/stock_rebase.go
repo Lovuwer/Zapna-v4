@@ -39,7 +39,6 @@ func IsStockRebaseProblem(err error, problem StockRebaseProblem) bool {
 
 type StockSourceFact struct {
 	ObservedAt           time.Time
-	ServerReceivedAt     time.Time
 	ObservationPrecision string
 	ProvenanceKind       string
 	ProvenanceHash       string
@@ -116,7 +115,7 @@ func DecideStockRebase(input StockRebaseInput, now time.Time) (StockRebaseDecisi
 	if input.AccountVersion <= 0 || input.ProjectionVersion <= 0 {
 		return StockRebaseDecision{}, stockRebaseError(StockRebaseInvalidCurrentAccount)
 	}
-	if err := validateStockSourceFact(input.Source, now); err != nil {
+	if err := validateIncomingStockSourceFact(input.Source, now); err != nil {
 		return StockRebaseDecision{}, err
 	}
 
@@ -126,7 +125,7 @@ func DecideStockRebase(input StockRebaseInput, now time.Time) (StockRebaseDecisi
 		if err != nil {
 			return StockRebaseDecision{}, stockRebaseError(StockRebaseInvalidCurrentAccount)
 		}
-		if err := validateStockSourceFact(input.CurrentSource.Fact, now); err != nil {
+		if err := validatePersistedStockSourceFact(input.CurrentSource.Fact, now); err != nil {
 			return StockRebaseDecision{}, stockRebaseError(StockRebaseInvalidCurrentAccount)
 		}
 		if input.Source.FactID == input.CurrentSource.Fact.FactID {
@@ -222,16 +221,20 @@ func buildStockRebaseDecision(
 	}, nil
 }
 
-func validateStockSourceFact(fact StockSourceFact, now time.Time) error {
+func validateIncomingStockSourceFact(fact StockSourceFact, now time.Time) error {
 	if fact.ObservedAt.IsZero() ||
-		fact.ServerReceivedAt.IsZero() ||
 		!validStockObservationPrecision(fact.ObservationPrecision) ||
-		fact.ObservedAt.Location() != time.UTC ||
-		fact.ServerReceivedAt.Location() != time.UTC {
+		fact.ObservedAt.Location() != time.UTC {
 		return stockRebaseError(StockRebaseAmbiguousObservation)
 	}
-	if fact.ObservedAt.After(fact.ServerReceivedAt) ||
-		fact.ServerReceivedAt.After(now.UTC()) {
+	return validatePersistedStockSourceFact(fact, now)
+}
+
+func validatePersistedStockSourceFact(fact StockSourceFact, now time.Time) error {
+	if fact.ObservedAt.IsZero() || fact.ObservedAt.Location() != time.UTC {
+		return stockRebaseError(StockRebaseAmbiguousObservation)
+	}
+	if fact.ObservedAt.After(now.UTC()) {
 		return stockRebaseError(StockRebaseFutureObservation)
 	}
 	switch fact.ProvenanceKind {
@@ -249,8 +252,6 @@ func validateStockSourceFact(fact StockSourceFact, now time.Time) error {
 
 func sameStockSourceFact(left, right StockSourceFact) bool {
 	return left.ObservedAt.Equal(right.ObservedAt) &&
-		left.ServerReceivedAt.Equal(right.ServerReceivedAt) &&
-		left.ObservationPrecision == right.ObservationPrecision &&
 		left.ProvenanceKind == right.ProvenanceKind &&
 		left.ProvenanceHash == right.ProvenanceHash &&
 		left.FactID == right.FactID &&
