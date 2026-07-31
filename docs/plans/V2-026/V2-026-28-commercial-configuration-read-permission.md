@@ -76,6 +76,8 @@ revision existence or version.
 - Modify: `services/core/internal/authz/capability.go`
 - Modify: `services/core/internal/authz/capability_test.go`
 - Modify only the established V2-026 provisioning fixture if duplicated there.
+- Modify this plan only for the reviewed executability correction that keeps
+  later route-security verification with its V2-039/V2-050 owner.
 
 Forbidden: commercialconfig, API/httpserver/runtime, step-up registry/generated
 actions, migrations, OpenAPI/generated TypeScript, and V2-013.
@@ -137,21 +139,39 @@ Pop-Location
 if ($code -ne 0) { exit $code }
 ```
 
-## Task 3: Prove downstream no-oracle integration
+## Deferred V2-039/V2-050 no-oracle integration handoff
 
 **Files:**
 - Test only in later V2-039/V2-050 integration-owned paths.
 
-- [ ] **Step 1: Add route-security tests**
+This is not a current Plan 28 implementation task or acceptance gate. After
+V2-039 Plan 11 product read and serialized V2-050 route/runtime integration
+exist, that integration owner must add exact-name route-security tests proving
+capability denial precedes object/facts lookup, wrong scope is concealed, and
+an exact owner/operator membership reaches the injected reader.
 
-Prove capability denial precedes object/facts lookup, wrong scope is concealed,
-and an exact owner/operator membership reaches the injected reader.
+The later owner must publish a focused selector over those exact test names;
+it must not reuse broad fragments such as `Capability`, `Conceal`, or
+`RouteSecurity` across unrelated packages.
 
-- [ ] **Step 2: Run the combined gate**
+The removed broad combined selector was not executable at accepted base
+`322f30acfcaf2b2a248edda8cfe21adb2cc8a062`: it selected three unchanged
+auth-step-up support-session failures and two unchanged auth-step-up
+integration tests requiring authority-cluster configuration. All five test
+files are byte-identical to that base and are outside Plan 28 ownership. This
+capability-only checkpoint neither repairs those inherited failures nor
+creates their database resources.
+
+## Verification, review, and stop boundary
+
+- Run Go/pnpm through `zapna-cloud-worker`; run `git diff --check` locally.
+- The current checkpoint's required final Go gates are exactly:
 
 ```powershell
 Push-Location services/core
-go test ./internal/authz ./internal/authstepup ./internal/commercialconfig ./internal/httpserver -run 'Test.*(CommercialConfigurationRead|Capability|Conceal|RouteSecurity)' -count=1
+go test ./internal/authz -run 'Test.*(CommercialConfigurationRead|Capability|Provision)' -count=1
+if ($LASTEXITCODE -ne 0) { Pop-Location; exit $LASTEXITCODE }
+go vet ./internal/authz
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
@@ -159,9 +179,6 @@ corepack pnpm repo:spec
 corepack pnpm repo:docs
 ```
 
-## Verification, review, and stop boundary
-
-- Run Go/pnpm through `zapna-cloud-worker`; run `git diff --check` locally.
 - Record exact exits, selected/pass/fail/skip counts, durations, artifacts,
   source SHA, and worker lifecycle state. The root serialized queue owns
   termination and may retain the worker for the next queued checkpoint.

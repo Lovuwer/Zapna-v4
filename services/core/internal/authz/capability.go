@@ -47,6 +47,7 @@ const (
 	CapabilityCatalogImportApprove            = "catalog.import.approve"
 	CapabilityCatalogImportApply              = "catalog.import.apply"
 	CapabilityCatalogImportRepair             = "catalog.import.repair"
+	CapabilityCommercialConfigurationRead     = "commercial.configuration.read"
 	CapabilityCommercialConfigurationActivate = "commercial.configuration.activate"
 
 	CapabilityUploadRequest               = "upload.request"
@@ -94,6 +95,7 @@ var importControlRoomCapabilities = [...]string{
 	CapabilityCatalogImportApprove,
 	CapabilityCatalogImportApply,
 	CapabilityCatalogImportRepair,
+	CapabilityCommercialConfigurationRead,
 	CapabilityCommercialConfigurationActivate,
 }
 
@@ -117,6 +119,7 @@ var importControlRoomCapabilityProvisioningMatrix = [...]ImportControlRoomCapabi
 			CapabilityCatalogImportApprove,
 			CapabilityCatalogImportApply,
 			CapabilityCatalogImportRepair,
+			CapabilityCommercialConfigurationRead,
 			CapabilityCommercialConfigurationActivate,
 		},
 	},

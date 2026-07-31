@@ -200,6 +200,7 @@ func TestImportControlRoomCapabilityContractIsExactAndStable(t *testing.T) {
 		"catalog.import.approve",
 		"catalog.import.apply",
 		"catalog.import.repair",
+		"commercial.configuration.read",
 		"commercial.configuration.activate",
 	}
 	constants := []string{
@@ -217,6 +218,7 @@ func TestImportControlRoomCapabilityContractIsExactAndStable(t *testing.T) {
 		CapabilityCatalogImportApprove,
 		CapabilityCatalogImportApply,
 		CapabilityCatalogImportRepair,
+		CapabilityCommercialConfigurationRead,
 		CapabilityCommercialConfigurationActivate,
 	}
 	if !reflect.DeepEqual(constants, want) {
@@ -248,6 +250,7 @@ func TestImportControlRoomCapabilityProvisioningMatrixIsLeastPrivilege(t *testin
 		CapabilityCatalogImportApprove,
 		CapabilityCatalogImportApply,
 		CapabilityCatalogImportRepair,
+		CapabilityCommercialConfigurationRead,
 		CapabilityCommercialConfigurationActivate,
 	}
 	want := []ImportControlRoomCapabilityProvision{
@@ -311,4 +314,131 @@ func TestImportControlRoomCapabilityCannotBeElevatedByRoleOrWildcard(t *testing.
 	}, CapabilityMappingProfileActivate); err != nil {
 		t.Fatalf("trusted exact capability denied: %v", err)
 	}
+}
+
+func TestCommercialConfigurationReadCapabilityIsExactAndIndependent(t *testing.T) {
+	if CapabilityCommercialConfigurationRead != "commercial.configuration.read" {
+		t.Fatalf("CapabilityCommercialConfigurationRead = %q", CapabilityCommercialConfigurationRead)
+	}
+	if CapabilityCommercialConfigurationRead == CapabilityCommercialConfigurationActivate {
+		t.Fatal("commercial read aliases activation")
+	}
+	count := 0
+	for _, capability := range ImportControlRoomCapabilities() {
+		if capability == CapabilityCommercialConfigurationRead {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("commercial read registry count = %d, want 1", count)
+	}
+
+	readActor := Actor{
+		Type:                "operator",
+		TenantID:            "tenant-a",
+		MembershipTenantIDs: []string{"tenant-a"},
+		Capabilities:        []string{CapabilityCommercialConfigurationRead},
+	}
+	if err := RequireCapability(readActor, CapabilityCommercialConfigurationRead); err != nil {
+		t.Fatalf("exact commercial read denied: %v", err)
+	}
+	if err := RequireCapability(readActor, CapabilityCommercialConfigurationActivate); !errors.Is(err, ErrCapabilityMissing) {
+		t.Fatalf("commercial read authorized activation: %v", err)
+	}
+
+	activationActor := readActor
+	activationActor.Capabilities = []string{CapabilityCommercialConfigurationActivate}
+	if err := RequireCapability(activationActor, CapabilityCommercialConfigurationRead); !errors.Is(err, ErrCapabilityMissing) {
+		t.Fatalf("commercial activation authorized read: %v", err)
+	}
+}
+
+func TestCommercialConfigurationReadProvisioningIsOwnerOperatorOnly(t *testing.T) {
+	matrix := ImportControlRoomCapabilityProvisioningMatrix()
+	for _, subject := range []ImportControlRoomCapabilitySubject{
+		ImportControlRoomSubjectOwnerTenantAssignment,
+		ImportControlRoomSubjectOperatorTenantAssignment,
+	} {
+		if capabilities := importControlRoomCapabilitiesForSubject(t, matrix, subject); !slices.Contains(capabilities, CapabilityCommercialConfigurationRead) {
+			t.Fatalf("subject %q missing commercial read: %#v", subject, capabilities)
+		}
+	}
+	for _, subject := range []ImportControlRoomCapabilitySubject{
+		ImportControlRoomSubjectPickerTenantAssignment,
+		ImportControlRoomSubjectRiderTenantAssignment,
+	} {
+		if capabilities := importControlRoomCapabilitiesForSubject(t, matrix, subject); slices.Contains(capabilities, CapabilityCommercialConfigurationRead) {
+			t.Fatalf("subject %q received commercial read: %#v", subject, capabilities)
+		}
+	}
+
+	ownerCapabilities := importControlRoomCapabilitiesForSubject(t, matrix, ImportControlRoomSubjectOwnerTenantAssignment)
+	readIndex := slices.Index(ownerCapabilities, CapabilityCommercialConfigurationRead)
+	if readIndex < 0 {
+		t.Fatal("owner commercial read missing before defensive-copy test")
+	}
+	ownerCapabilities[readIndex] = "tampered"
+	second := ImportControlRoomCapabilityProvisioningMatrix()
+	if capabilities := importControlRoomCapabilitiesForSubject(t, second, ImportControlRoomSubjectOwnerTenantAssignment); !slices.Contains(capabilities, CapabilityCommercialConfigurationRead) {
+		t.Fatalf("commercial read provisioning aliases returned state: %#v", capabilities)
+	}
+}
+
+func TestCommercialConfigurationReadRejectsUntrustedAndWrongScopeClaims(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor Actor
+	}{
+		{name: "anonymous", actor: Actor{}},
+		{name: "absent", actor: Actor{Type: "operator", TenantID: "tenant-a"}},
+		{name: "caller authored role", actor: Actor{Type: "operator", TenantID: "tenant-a", Capabilities: []string{"role:operator"}}},
+		{name: "wildcard", actor: Actor{Type: "owner", TenantID: "tenant-a", Capabilities: []string{"*"}}},
+		{name: "commercial wildcard", actor: Actor{Type: "owner", TenantID: "tenant-a", Capabilities: []string{"commercial.configuration.*"}}},
+		{name: "picker", actor: Actor{Type: "picker", TenantID: "tenant-a"}},
+		{name: "rider", actor: Actor{Type: "rider", TenantID: "tenant-a"}},
+		{name: "unprovisioned service", actor: Actor{Type: "service", TenantID: "tenant-a"}},
+		{name: "platform default", actor: Actor{Type: "platform_member", PlatformAdmin: true, TenantID: "tenant-a"}},
+		{name: "support default", actor: Actor{Type: "support", TenantID: "tenant-a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := RequireCapability(tc.actor, CapabilityCommercialConfigurationRead); !errors.Is(err, ErrCapabilityMissing) {
+				t.Fatalf("untrusted actor authorized commercial read: actor=%#v err=%v", tc.actor, err)
+			}
+		})
+	}
+
+	wrongTenant := Actor{
+		Type:                "operator",
+		TenantID:            "tenant-a",
+		MembershipTenantIDs: []string{"tenant-a"},
+		Capabilities:        []string{CapabilityCommercialConfigurationRead},
+	}
+	if authorized := wrongTenant.HasTenantMembership("tenant-b") &&
+		RequireCapability(wrongTenant, CapabilityCommercialConfigurationRead) == nil; authorized {
+		t.Fatalf("wrong-tenant commercial read membership accepted: %#v", wrongTenant)
+	}
+
+	callerAuthoredExactClaim := Actor{
+		Type:         "anonymous",
+		Capabilities: []string{"commercial.configuration.read"},
+	}
+	if authorized := callerAuthoredExactClaim.HasTenantMembership("tenant-a") &&
+		RequireCapability(callerAuthoredExactClaim, CapabilityCommercialConfigurationRead) == nil; authorized {
+		t.Fatalf("caller-authored exact capability without trusted membership accepted: %#v", callerAuthoredExactClaim)
+	}
+}
+
+func importControlRoomCapabilitiesForSubject(
+	t *testing.T,
+	matrix []ImportControlRoomCapabilityProvision,
+	subject ImportControlRoomCapabilitySubject,
+) []string {
+	t.Helper()
+	for _, provision := range matrix {
+		if provision.Subject == subject {
+			return provision.Capabilities
+		}
+	}
+	t.Fatalf("missing import control room subject %q", subject)
+	return nil
 }
