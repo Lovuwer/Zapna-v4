@@ -1,0 +1,42 @@
+[
+  {
+    "name": "zero stock",
+    "imported": "0.000",
+    "commitments": "0.000",
+    "consumption": "0.000",
+    "suppressed": false,
+    "available": 0,
+    "projected": 0,
+    "overcommitted": false
+  },
+  {
+    "name": "lower import preserves active commitments",
+    "imported": "2.000",
+    "commitments": "3.000",
+    "consumption": "0.000",
+    "suppressed": false,
+    "available": 0,
+    "projected": 0,
+    "overcommitted": true
+  },
+  {
+    "name": "post observation consumption is deducted",
+    "imported": "12.000",
+    "commitments": "3.000",
+    "consumption": "4.000",
+    "suppressed": false,
+    "available": 5,
+    "projected": 5,
+    "overcommitted": false
+  },
+  {
+    "name": "suppression keeps online projection at zero",
+    "imported": "12.000",
+    "commitments": "3.000",
+    "consumption": "4.000",
+    "suppressed": true,
+    "available": 5,
+    "projected": 0,
+    "overcommitted": false
+  }
+]

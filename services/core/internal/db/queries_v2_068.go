@@ -101,6 +101,147 @@ func (q *Queries) GetV2068StockAccount(ctx context.Context, db DBTX, arg GetV206
 	return i, err
 }
 
+const getV2068StockOvercommitmentExceptionBySource = `-- name: GetV2068StockOvercommitmentExceptionBySource :one
+SELECT exception_id, listing_id, source_fact_id, source_provenance_hash,
+  imported_on_hand, active_unfulfilled_commitments,
+  fulfilled_consumption_after_source_observed_at, detected_at
+FROM public.stock_overcommitment_exception
+WHERE tenant_id = $1
+  AND store_id = $2
+  AND outlet_id = $3
+  AND listing_id = $4
+  AND source_fact_id = $5
+`
+
+type GetV2068StockOvercommitmentExceptionBySourceParams struct {
+	TenantID     pgtype.UUID
+	StoreID      pgtype.UUID
+	OutletID     pgtype.UUID
+	ListingID    pgtype.UUID
+	SourceFactID string
+}
+
+type GetV2068StockOvercommitmentExceptionBySourceRow struct {
+	ExceptionID                               pgtype.UUID
+	ListingID                                 pgtype.UUID
+	SourceFactID                              string
+	SourceProvenanceHash                      string
+	ImportedOnHand                            int64
+	ActiveUnfulfilledCommitments              int64
+	FulfilledConsumptionAfterSourceObservedAt int64
+	DetectedAt                                pgtype.Timestamptz
+}
+
+func (q *Queries) GetV2068StockOvercommitmentExceptionBySource(ctx context.Context, db DBTX, arg GetV2068StockOvercommitmentExceptionBySourceParams) (GetV2068StockOvercommitmentExceptionBySourceRow, error) {
+	row := db.QueryRow(ctx, getV2068StockOvercommitmentExceptionBySource,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+		arg.SourceFactID,
+	)
+	var i GetV2068StockOvercommitmentExceptionBySourceRow
+	err := row.Scan(
+		&i.ExceptionID,
+		&i.ListingID,
+		&i.SourceFactID,
+		&i.SourceProvenanceHash,
+		&i.ImportedOnHand,
+		&i.ActiveUnfulfilledCommitments,
+		&i.FulfilledConsumptionAfterSourceObservedAt,
+		&i.DetectedAt,
+	)
+	return i, err
+}
+
+const insertV2068StockOvercommitmentException = `-- name: InsertV2068StockOvercommitmentException :one
+INSERT INTO public.stock_overcommitment_exception (
+  tenant_id,
+  store_id,
+  outlet_id,
+  exception_id,
+  listing_id,
+  source_fact_id,
+  source_provenance_hash,
+  imported_on_hand,
+  active_unfulfilled_commitments,
+  fulfilled_consumption_after_source_observed_at
+)
+VALUES (
+  $1::uuid,
+  $2::uuid,
+  $3::uuid,
+  $4::uuid,
+  $5::uuid,
+  $6::text,
+  $7::text,
+  $8::bigint,
+  $9::bigint,
+  $10::bigint
+)
+ON CONFLICT (
+  tenant_id,
+  store_id,
+  outlet_id,
+  listing_id,
+  source_fact_id
+) DO NOTHING
+RETURNING exception_id, listing_id, source_fact_id, source_provenance_hash,
+  imported_on_hand, active_unfulfilled_commitments,
+  fulfilled_consumption_after_source_observed_at, detected_at
+`
+
+type InsertV2068StockOvercommitmentExceptionParams struct {
+	TenantID                                  pgtype.UUID
+	StoreID                                   pgtype.UUID
+	OutletID                                  pgtype.UUID
+	ExceptionID                               pgtype.UUID
+	ListingID                                 pgtype.UUID
+	SourceFactID                              string
+	SourceProvenanceHash                      string
+	ImportedOnHand                            int64
+	ActiveUnfulfilledCommitments              int64
+	FulfilledConsumptionAfterSourceObservedAt int64
+}
+
+type InsertV2068StockOvercommitmentExceptionRow struct {
+	ExceptionID                               pgtype.UUID
+	ListingID                                 pgtype.UUID
+	SourceFactID                              string
+	SourceProvenanceHash                      string
+	ImportedOnHand                            int64
+	ActiveUnfulfilledCommitments              int64
+	FulfilledConsumptionAfterSourceObservedAt int64
+	DetectedAt                                pgtype.Timestamptz
+}
+
+func (q *Queries) InsertV2068StockOvercommitmentException(ctx context.Context, db DBTX, arg InsertV2068StockOvercommitmentExceptionParams) (InsertV2068StockOvercommitmentExceptionRow, error) {
+	row := db.QueryRow(ctx, insertV2068StockOvercommitmentException,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ExceptionID,
+		arg.ListingID,
+		arg.SourceFactID,
+		arg.SourceProvenanceHash,
+		arg.ImportedOnHand,
+		arg.ActiveUnfulfilledCommitments,
+		arg.FulfilledConsumptionAfterSourceObservedAt,
+	)
+	var i InsertV2068StockOvercommitmentExceptionRow
+	err := row.Scan(
+		&i.ExceptionID,
+		&i.ListingID,
+		&i.SourceFactID,
+		&i.SourceProvenanceHash,
+		&i.ImportedOnHand,
+		&i.ActiveUnfulfilledCommitments,
+		&i.FulfilledConsumptionAfterSourceObservedAt,
+		&i.DetectedAt,
+	)
+	return i, err
+}
+
 const listV2068StockOvercommitmentExceptions = `-- name: ListV2068StockOvercommitmentExceptions :many
 SELECT
   tenant_id::uuid AS tenant_id,
@@ -268,6 +409,330 @@ func (q *Queries) LockV2068StockAccount(ctx context.Context, db DBTX, arg LockV2
 		&i.OnlineSuppressionSourceFactID,
 		&i.Version,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockV2068StockSnapshot = `-- name: LockV2068StockSnapshot :one
+SELECT
+  stock_snapshot_id,
+  listing_id,
+  quantity_available,
+  stock_state,
+  source_import_run_id,
+  freshness_at,
+  version
+FROM public.stock_snapshot
+WHERE tenant_id = $1
+  AND store_id = $2
+  AND outlet_id = $3
+  AND listing_id = $4
+FOR UPDATE
+`
+
+type LockV2068StockSnapshotParams struct {
+	TenantID  pgtype.UUID
+	StoreID   pgtype.UUID
+	OutletID  pgtype.UUID
+	ListingID pgtype.UUID
+}
+
+type LockV2068StockSnapshotRow struct {
+	StockSnapshotID   pgtype.UUID
+	ListingID         pgtype.UUID
+	QuantityAvailable string
+	StockState        string
+	SourceImportRunID pgtype.UUID
+	FreshnessAt       pgtype.Timestamptz
+	Version           int64
+}
+
+func (q *Queries) LockV2068StockSnapshot(ctx context.Context, db DBTX, arg LockV2068StockSnapshotParams) (LockV2068StockSnapshotRow, error) {
+	row := db.QueryRow(ctx, lockV2068StockSnapshot,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i LockV2068StockSnapshotRow
+	err := row.Scan(
+		&i.StockSnapshotID,
+		&i.ListingID,
+		&i.QuantityAvailable,
+		&i.StockState,
+		&i.SourceImportRunID,
+		&i.FreshnessAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const updateV2068StockAccountRebase = `-- name: UpdateV2068StockAccountRebase :one
+UPDATE public.listing_stock_account
+SET
+  imported_on_hand = $1::bigint,
+  available_to_sell = $2::bigint,
+  source_observed_at = $3::timestamptz,
+  source_provenance_kind = $4::text,
+  source_provenance_hash = $5::text,
+  source_fact_id = $6::text,
+  source_version = $7::bigint,
+  version = version + 1,
+  updated_at = $8::timestamptz
+WHERE tenant_id = $9
+  AND store_id = $10
+  AND outlet_id = $11
+  AND listing_id = $12
+  AND version = $13::bigint
+  AND active_unfulfilled_commitments = $14::bigint
+  AND fulfilled_consumption_after_source_observed_at =
+    $15::bigint
+RETURNING
+  imported_on_hand,
+  active_unfulfilled_commitments,
+  fulfilled_consumption_after_source_observed_at,
+  available_to_sell,
+  source_observed_at,
+  source_provenance_kind,
+  source_provenance_hash,
+  source_fact_id,
+  source_version,
+  online_suppressed_at,
+  online_suppression_reason,
+  online_suppression_source_producer,
+  online_suppression_source_fact_id,
+  version,
+  updated_at
+`
+
+type UpdateV2068StockAccountRebaseParams struct {
+	ImportedOnHand                                     int64
+	AvailableToSell                                    int64
+	SourceObservedAt                                   pgtype.Timestamptz
+	SourceProvenanceKind                               string
+	SourceProvenanceHash                               string
+	SourceFactID                                       string
+	SourceVersion                                      int64
+	UpdatedAt                                          pgtype.Timestamptz
+	TenantID                                           pgtype.UUID
+	StoreID                                            pgtype.UUID
+	OutletID                                           pgtype.UUID
+	ListingID                                          pgtype.UUID
+	ExpectedVersion                                    int64
+	PreservedActiveUnfulfilledCommitments              int64
+	PreservedFulfilledConsumptionAfterSourceObservedAt int64
+}
+
+type UpdateV2068StockAccountRebaseRow struct {
+	ImportedOnHand                            int64
+	ActiveUnfulfilledCommitments              int64
+	FulfilledConsumptionAfterSourceObservedAt int64
+	AvailableToSell                           int64
+	SourceObservedAt                          pgtype.Timestamptz
+	SourceProvenanceKind                      pgtype.Text
+	SourceProvenanceHash                      pgtype.Text
+	SourceFactID                              pgtype.Text
+	SourceVersion                             pgtype.Int8
+	OnlineSuppressedAt                        pgtype.Timestamptz
+	OnlineSuppressionReason                   pgtype.Text
+	OnlineSuppressionSourceProducer           pgtype.Text
+	OnlineSuppressionSourceFactID             pgtype.Text
+	Version                                   int64
+	UpdatedAt                                 pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateV2068StockAccountRebase(ctx context.Context, db DBTX, arg UpdateV2068StockAccountRebaseParams) (UpdateV2068StockAccountRebaseRow, error) {
+	row := db.QueryRow(ctx, updateV2068StockAccountRebase,
+		arg.ImportedOnHand,
+		arg.AvailableToSell,
+		arg.SourceObservedAt,
+		arg.SourceProvenanceKind,
+		arg.SourceProvenanceHash,
+		arg.SourceFactID,
+		arg.SourceVersion,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+		arg.ExpectedVersion,
+		arg.PreservedActiveUnfulfilledCommitments,
+		arg.PreservedFulfilledConsumptionAfterSourceObservedAt,
+	)
+	var i UpdateV2068StockAccountRebaseRow
+	err := row.Scan(
+		&i.ImportedOnHand,
+		&i.ActiveUnfulfilledCommitments,
+		&i.FulfilledConsumptionAfterSourceObservedAt,
+		&i.AvailableToSell,
+		&i.SourceObservedAt,
+		&i.SourceProvenanceKind,
+		&i.SourceProvenanceHash,
+		&i.SourceFactID,
+		&i.SourceVersion,
+		&i.OnlineSuppressedAt,
+		&i.OnlineSuppressionReason,
+		&i.OnlineSuppressionSourceProducer,
+		&i.OnlineSuppressionSourceFactID,
+		&i.Version,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateV2068StockProjection = `-- name: UpdateV2068StockProjection :one
+UPDATE public.stock_snapshot
+SET
+  quantity_available = $1::text,
+  stock_state = $2::text,
+  version = version + 1,
+  updated_at = $3::timestamptz
+WHERE tenant_id = $4
+  AND store_id = $5
+  AND outlet_id = $6
+  AND listing_id = $7
+  AND version = $8::bigint
+RETURNING stock_snapshot_id, listing_id, quantity_available, stock_state,
+  source_import_run_id, freshness_at, version, updated_at
+`
+
+type UpdateV2068StockProjectionParams struct {
+	QuantityAvailable string
+	StockState        string
+	UpdatedAt         pgtype.Timestamptz
+	TenantID          pgtype.UUID
+	StoreID           pgtype.UUID
+	OutletID          pgtype.UUID
+	ListingID         pgtype.UUID
+	ExpectedVersion   int64
+}
+
+type UpdateV2068StockProjectionRow struct {
+	StockSnapshotID   pgtype.UUID
+	ListingID         pgtype.UUID
+	QuantityAvailable string
+	StockState        string
+	SourceImportRunID pgtype.UUID
+	FreshnessAt       pgtype.Timestamptz
+	Version           int64
+	UpdatedAt         pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateV2068StockProjection(ctx context.Context, db DBTX, arg UpdateV2068StockProjectionParams) (UpdateV2068StockProjectionRow, error) {
+	row := db.QueryRow(ctx, updateV2068StockProjection,
+		arg.QuantityAvailable,
+		arg.StockState,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+		arg.ExpectedVersion,
+	)
+	var i UpdateV2068StockProjectionRow
+	err := row.Scan(
+		&i.StockSnapshotID,
+		&i.ListingID,
+		&i.QuantityAvailable,
+		&i.StockState,
+		&i.SourceImportRunID,
+		&i.FreshnessAt,
+		&i.Version,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const verifyV2068StockRebaseResult = `-- name: VerifyV2068StockRebaseResult :one
+SELECT
+  account.imported_on_hand,
+  account.active_unfulfilled_commitments,
+  account.fulfilled_consumption_after_source_observed_at,
+  account.available_to_sell,
+  account.source_observed_at,
+  account.source_provenance_kind,
+  account.source_provenance_hash,
+  account.source_fact_id,
+  account.source_version,
+  account.online_suppressed_at,
+  account.online_suppression_reason,
+  account.online_suppression_source_producer,
+  account.online_suppression_source_fact_id,
+  account.version AS account_version,
+  snapshot.quantity_available,
+  snapshot.stock_state,
+  snapshot.source_import_run_id,
+  snapshot.freshness_at,
+  snapshot.version AS projection_version
+FROM public.listing_stock_account AS account
+JOIN public.stock_snapshot AS snapshot
+  ON snapshot.tenant_id = account.tenant_id
+  AND snapshot.store_id = account.store_id
+  AND snapshot.outlet_id = account.outlet_id
+  AND snapshot.listing_id = account.listing_id
+WHERE account.tenant_id = $1
+  AND account.store_id = $2
+  AND account.outlet_id = $3
+  AND account.listing_id = $4
+`
+
+type VerifyV2068StockRebaseResultParams struct {
+	TenantID  pgtype.UUID
+	StoreID   pgtype.UUID
+	OutletID  pgtype.UUID
+	ListingID pgtype.UUID
+}
+
+type VerifyV2068StockRebaseResultRow struct {
+	ImportedOnHand                            int64
+	ActiveUnfulfilledCommitments              int64
+	FulfilledConsumptionAfterSourceObservedAt int64
+	AvailableToSell                           int64
+	SourceObservedAt                          pgtype.Timestamptz
+	SourceProvenanceKind                      pgtype.Text
+	SourceProvenanceHash                      pgtype.Text
+	SourceFactID                              pgtype.Text
+	SourceVersion                             pgtype.Int8
+	OnlineSuppressedAt                        pgtype.Timestamptz
+	OnlineSuppressionReason                   pgtype.Text
+	OnlineSuppressionSourceProducer           pgtype.Text
+	OnlineSuppressionSourceFactID             pgtype.Text
+	AccountVersion                            int64
+	QuantityAvailable                         string
+	StockState                                string
+	SourceImportRunID                         pgtype.UUID
+	FreshnessAt                               pgtype.Timestamptz
+	ProjectionVersion                         int64
+}
+
+func (q *Queries) VerifyV2068StockRebaseResult(ctx context.Context, db DBTX, arg VerifyV2068StockRebaseResultParams) (VerifyV2068StockRebaseResultRow, error) {
+	row := db.QueryRow(ctx, verifyV2068StockRebaseResult,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i VerifyV2068StockRebaseResultRow
+	err := row.Scan(
+		&i.ImportedOnHand,
+		&i.ActiveUnfulfilledCommitments,
+		&i.FulfilledConsumptionAfterSourceObservedAt,
+		&i.AvailableToSell,
+		&i.SourceObservedAt,
+		&i.SourceProvenanceKind,
+		&i.SourceProvenanceHash,
+		&i.SourceFactID,
+		&i.SourceVersion,
+		&i.OnlineSuppressedAt,
+		&i.OnlineSuppressionReason,
+		&i.OnlineSuppressionSourceProducer,
+		&i.OnlineSuppressionSourceFactID,
+		&i.AccountVersion,
+		&i.QuantityAvailable,
+		&i.StockState,
+		&i.SourceImportRunID,
+		&i.FreshnessAt,
+		&i.ProjectionVersion,
 	)
 	return i, err
 }
