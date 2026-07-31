@@ -19,6 +19,7 @@ SET apply_state = $1::text, version=version+1,
 WHERE tenant_id = $4::uuid AND store_id = $5::uuid
   AND outlet_id = $6::uuid AND apply_ledger_id = $7::uuid
   AND import_run_id = $8::uuid AND apply_state='pending'
+  AND $1::text IN ('failed','repair_required')
   AND version = $9::bigint AND attempt_fence_digest = $10::text
 RETURNING apply_ledger_id, apply_state, version, updated_at
 `

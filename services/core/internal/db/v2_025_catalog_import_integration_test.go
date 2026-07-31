@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -277,8 +278,28 @@ func TestV2025CatalogApplyLedger(t *testing.T) {
 	v2025SeedApply(t, ctx, pool)
 	v2025SeedApproval(t, ctx, pool)
 	v2025AssertApprovalLockSerializesRevoke(t, ctx, pool)
-
 	err := WithTenant(ctx, pool, TenantContext{
+		TenantID: v2025Tenant, RequestID: "v2-025-invalid-failure-target", ActorID: "service:apply",
+	}, func(ctx context.Context, tx Tx) error {
+		_, err := New(nil).ClassifyCatalogApplyFailure(ctx, tx, ClassifyCatalogApplyFailureParams{
+			TargetApplyState:        "applied",
+			ProtectedActionAuditRef: "audit:v2-025-invalid-target",
+			RecoveryEvidenceID:      v2025UUID(t, v2025Evidence),
+			TenantID:                v2025UUID(t, v2025Tenant),
+			StoreID:                 v2025UUID(t, v2025Store),
+			OutletID:                v2025UUID(t, v2025Outlet),
+			ApplyLedgerID:           v2025UUID(t, v2025Apply),
+			ImportRunID:             v2025UUID(t, v2025Import),
+			ExpectedVersion:         1,
+			AttemptFenceDigest:      v2025Hash("f"),
+		})
+		return err
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("invalid failure target error=%v, want pgx.ErrNoRows", err)
+	}
+
+	err = WithTenant(ctx, pool, TenantContext{
 		TenantID: v2025Tenant, RequestID: "v2-025-mismatched-receipt-run", ActorID: "service:apply",
 	}, func(ctx context.Context, tx Tx) error {
 		_, err := tx.Exec(ctx, `

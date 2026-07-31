@@ -359,6 +359,7 @@ SET apply_state = @target_apply_state::text, version=version+1,
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND apply_ledger_id = @apply_ledger_id::uuid
   AND import_run_id = @import_run_id::uuid AND apply_state='pending'
+  AND @target_apply_state::text IN ('failed','repair_required')
   AND version = @expected_version::bigint AND attempt_fence_digest = @attempt_fence_digest::text
 RETURNING apply_ledger_id, apply_state, version, updated_at;
 
