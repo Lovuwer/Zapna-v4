@@ -1492,7 +1492,11 @@ test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and re
     {
       name: "historical receipt rewrite",
       code: "DRIFT-DB-V2-025-ADDITIVE-ONLY",
-      source: `${v2025CatalogImportMigrationSource}\nUPDATE public.catalog_publish_ledger SET apply_ledger_id=NULL;\n`,
+      source: v2025CatalogImportMigrationSource.replace(
+        "-- +goose Down",
+        "UPDATE public.catalog_publish_ledger SET apply_ledger_id=NULL;\n\n" +
+          "-- +goose Down",
+      ),
     },
   ];
 

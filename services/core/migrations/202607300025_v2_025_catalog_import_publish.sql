@@ -1,6 +1,7 @@
 -- +goose Up
 
 -- V2-025 is additive. Existing V2-024 evidence and receipts remain valid.
+-- +goose StatementBegin
 DO $$
 BEGIN
   IF to_regrole('zapna_core_runtime') IS NULL THEN
@@ -8,6 +9,7 @@ BEGIN
   END IF;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TABLE public.catalog_import_run (
   tenant_id uuid NOT NULL,
@@ -294,6 +296,7 @@ CREATE POLICY catalog_apply_recovery_evidence_tenant_isolation ON public.catalog
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
   WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 
+-- +goose StatementBegin
 CREATE FUNCTION public.enforce_catalog_import_run_state_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -343,11 +346,13 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER catalog_import_run_state_guard
 BEFORE INSERT OR UPDATE ON public.catalog_import_run
 FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_import_run_state_v1();
 
+-- +goose StatementBegin
 CREATE FUNCTION public.enforce_catalog_import_row_decision_write_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -384,11 +389,13 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER catalog_import_row_decision_write_guard
 BEFORE INSERT OR UPDATE ON public.catalog_import_row_decision
 FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_import_row_decision_write_v1();
 
+-- +goose StatementBegin
 CREATE FUNCTION public.reject_catalog_apply_recovery_evidence_mutation_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -399,11 +406,13 @@ BEGIN
   RAISE EXCEPTION 'catalog_apply_recovery_evidence_immutable';
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER catalog_apply_recovery_evidence_immutable
 BEFORE UPDATE OR DELETE ON public.catalog_apply_recovery_evidence
 FOR EACH ROW EXECUTE FUNCTION public.reject_catalog_apply_recovery_evidence_mutation_v1();
 
+-- +goose StatementBegin
 CREATE FUNCTION public.enforce_catalog_apply_ledger_initial_state_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -418,11 +427,13 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER catalog_apply_ledger_initial_state_guard
 BEFORE INSERT ON public.catalog_apply_ledger
 FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_apply_ledger_initial_state_v1();
 
+-- +goose StatementBegin
 CREATE FUNCTION public.enforce_catalog_apply_ledger_transition_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -432,7 +443,7 @@ AS $$
 DECLARE
   evidence public.catalog_apply_recovery_evidence%ROWTYPE;
   receipt_count integer;
-  receipt public.catalog_publish_ledger%ROWTYPE;
+  linked_receipt public.catalog_publish_ledger%ROWTYPE;
 BEGIN
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
      OR NEW.store_id IS DISTINCT FROM OLD.store_id
@@ -503,23 +514,23 @@ BEGIN
     IF receipt_count <> 1 THEN
       RAISE EXCEPTION 'catalog_apply_receipt_count_mismatch';
     END IF;
-    SELECT * INTO receipt
+    SELECT * INTO linked_receipt
       FROM public.catalog_publish_ledger r
      WHERE r.tenant_id = OLD.tenant_id AND r.store_id = OLD.store_id
        AND r.outlet_id = OLD.outlet_id AND r.apply_ledger_id = OLD.apply_ledger_id;
-    IF receipt.source_import_run_id IS DISTINCT FROM OLD.import_run_id
-       OR receipt.actor_id IS DISTINCT FROM OLD.applied_by_actor_id
-       OR receipt.approved_by_actor_id IS DISTINCT FROM OLD.approved_by_actor_id
-       OR receipt.approved_row_count IS DISTINCT FROM OLD.approved_row_count
-       OR receipt.before_hash IS DISTINCT FROM NEW.before_hash
-       OR receipt.after_hash IS DISTINCT FROM NEW.after_hash
-       OR receipt.product_created_count IS DISTINCT FROM NEW.created_product_count
-       OR receipt.listing_updated_count + receipt.listing_fanout_updated_count IS DISTINCT FROM NEW.updated_listing_count
-       OR receipt.stock_created_count + receipt.stock_updated_count IS DISTINCT FROM NEW.updated_stock_count THEN
+    IF linked_receipt.source_import_run_id IS DISTINCT FROM OLD.import_run_id
+       OR linked_receipt.actor_id IS DISTINCT FROM OLD.applied_by_actor_id
+       OR linked_receipt.approved_by_actor_id IS DISTINCT FROM OLD.approved_by_actor_id
+       OR linked_receipt.approved_row_count IS DISTINCT FROM OLD.approved_row_count
+       OR linked_receipt.before_hash IS DISTINCT FROM NEW.before_hash
+       OR linked_receipt.after_hash IS DISTINCT FROM NEW.after_hash
+       OR linked_receipt.product_created_count IS DISTINCT FROM NEW.created_product_count
+       OR linked_receipt.listing_updated_count + linked_receipt.listing_fanout_updated_count IS DISTINCT FROM NEW.updated_listing_count
+       OR linked_receipt.stock_created_count + linked_receipt.stock_updated_count IS DISTINCT FROM NEW.updated_stock_count THEN
       RAISE EXCEPTION 'catalog_apply_receipt_fact_mismatch';
     END IF;
     IF NEW.apply_state = 'rolled_forward'
-       AND evidence.linked_publish_ledger_id IS DISTINCT FROM receipt.publish_ledger_id THEN
+       AND evidence.linked_publish_ledger_id IS DISTINCT FROM linked_receipt.publish_ledger_id THEN
       RAISE EXCEPTION 'catalog_apply_committed_receipt_mismatch';
     END IF;
   END IF;
@@ -527,11 +538,13 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE TRIGGER catalog_apply_ledger_transition_guard
 BEFORE UPDATE ON public.catalog_apply_ledger
 FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_apply_ledger_transition_v1();
 
+-- +goose StatementBegin
 CREATE FUNCTION public.enforce_catalog_publish_receipt_apply_state_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -554,6 +567,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 CREATE CONSTRAINT TRIGGER catalog_publish_receipt_apply_state_guard
 AFTER INSERT OR UPDATE OF apply_ledger_id ON public.catalog_publish_ledger

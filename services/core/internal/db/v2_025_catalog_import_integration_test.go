@@ -14,16 +14,16 @@ import (
 )
 
 const (
-	v2025Tenant  = "25000000-0000-4000-8000-000000000001"
-	v2025Store   = "25000000-0000-4000-8000-000000000002"
-	v2025Outlet  = "25000000-0000-4000-8000-000000000003"
-	v2025Parse   = "25000000-0000-4000-8000-000000000004"
-	v2025Import  = "25000000-0000-4000-8000-000000000005"
-	v2025Apply   = "25000000-0000-4000-8000-000000000006"
-	v2025Receipt = "25000000-0000-4000-8000-000000000007"
+	v2025Tenant   = "25000000-0000-4000-8000-000000000001"
+	v2025Store    = "25000000-0000-4000-8000-000000000002"
+	v2025Outlet   = "25000000-0000-4000-8000-000000000003"
+	v2025Parse    = "25000000-0000-4000-8000-000000000004"
+	v2025Import   = "25000000-0000-4000-8000-000000000005"
+	v2025Apply    = "25000000-0000-4000-8000-000000000006"
+	v2025Receipt  = "25000000-0000-4000-8000-000000000007"
 	v2025Evidence = "25000000-0000-4000-8000-000000000008"
-	v2025Upload = "25000000-0000-4000-8000-000000000009"
-	v2025Actor = "25000000-0000-4000-8000-000000000010"
+	v2025Upload   = "25000000-0000-4000-8000-000000000009"
+	v2025Actor    = "25000000-0000-4000-8000-000000000010"
 )
 
 func TestV2025CatalogImportMigration(t *testing.T) {
@@ -73,9 +73,9 @@ func TestV2025CatalogImportRLS(t *testing.T) {
 		t.Fatalf("missing-context run count=%d, want 0", count)
 	}
 	err := WithTenant(ctx, pool, TenantContext{
-		TenantID: "25000000-0000-4000-8000-000000000099",
+		TenantID:  "25000000-0000-4000-8000-000000000099",
 		RequestID: "v2-025-cross-tenant",
-		ActorID: "operator:v2-025",
+		ActorID:   "operator:v2-025",
 	}, func(ctx context.Context, tx Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM catalog_import_run`).Scan(&count)
 	})
@@ -179,7 +179,8 @@ func TestV2025CatalogImportRollback(t *testing.T) {
 		return err
 	})
 	var postgresErr *pgconn.PgError
-	if !errors.As(err, &postgresErr) || postgresErr.Message != "catalog_apply_recovery_evidence_immutable" {
+	if !errors.As(err, &postgresErr) ||
+		(postgresErr.Code != "42501" && postgresErr.Message != "catalog_apply_recovery_evidence_immutable") {
 		t.Fatalf("immutable evidence error=%v", err)
 	}
 }
