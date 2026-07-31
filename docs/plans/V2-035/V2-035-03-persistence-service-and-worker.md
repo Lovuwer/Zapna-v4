@@ -3,7 +3,7 @@
 ## Migration and owned files
 
 After a fresh global/applied-ledger scan, create
-`services/core/migrations/202607300035_v2_035_mapping_suggestions.sql`.
+`services/core/migrations/202607310035_v2_035_mapping_suggestions.sql`.
 
 Create:
 
@@ -57,6 +57,12 @@ review history, deterministic results, and recovery.
 - [ ] Guard disable/read/recovery behavior.
 
 ## Focused verification
+
+The Plan 03 slice also registers an exact V2-035 profile in the shared
+database migration gate. Its focused tests must prove the profile accepts the
+owned migration/query surface and rejects drift in the worker resolver,
+forced-RLS contract, and provider-recovery queries. This serialized expansion
+must preserve every existing spec profile.
 
 ```powershell
 corepack pnpm db:migration:check --report json --spec V2-035

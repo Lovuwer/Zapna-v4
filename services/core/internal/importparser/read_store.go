@@ -116,51 +116,77 @@ func (store *PostgresParseRunReadStore) Rows(ctx context.Context, request ParseR
 }
 
 func (store *PostgresParseRunReadStore) SampleInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (sample ParseRunSample, err error) {
+	err = store.withTenant(ctx, store.runtime, request, func(ctx context.Context, tx coredb.Tx) error {
+		var readErr error
+		sample, readErr = store.SampleInputTx(ctx, tx, request, parseRunID, limit, writer, entry)
+		return readErr
+	})
+	return sample, err
+}
+
+// SampleInputTx reads the same scrubbed V2-033 sample as SampleInput while
+// participating in a caller-owned tenant transaction. The mandatory audit
+// write commits or rolls back with the caller's mapping mutation.
+func (store *PostgresParseRunReadStore) SampleInputTx(
+	ctx context.Context,
+	tx coredb.Tx,
+	request ParseRunReadRequest,
+	parseRunID string,
+	limit int,
+	writer audit.TxWriter,
+	entry audit.Entry,
+) (ParseRunSample, error) {
+	if store == nil || tx == nil {
+		return ParseRunSample{}, ErrParseRunReadConfiguration
+	}
 	limitCount, conversionErr := safecast.FromInt[int32](limit)
 	if conversionErr != nil || limitCount < 1 {
 		return ParseRunSample{}, ErrParseRunReadRequest
 	}
-	err = store.withTenantAudit(ctx, request, writer, entry, func(ctx context.Context, tx coredb.Tx) error {
-		queries := coredb.New(tx)
-		lineageRow, err := queries.GetImportParserHandoffCountsV2(ctx, tx, downstreamCountsParams(request, parseRunID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrParseRunReadNotFound
-		}
-		if err != nil {
-			return err
-		}
-		lineage, err := parseRunDownstreamLineageFromDB(lineageRow)
-		if err != nil {
-			return err
-		}
-		rows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, coredb.ListImportParserScrubbedSampleInputParams{
-			TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
-			ParseRunID: parseRunUUID(parseRunID), LimitCount: limitCount,
-		})
-		if err != nil {
-			return err
-		}
-		if len(rows) >= limit {
-			return ErrParseRunHandoffIntegrity
-		}
-		inputs := make([]ParseRunSampleInput, 0, len(rows))
-		for _, row := range rows {
-			input, err := parseRunSampleInputFromDB(row)
-			if err != nil {
-				return err
-			}
-			if input.RowState != RowStateStaged {
-				continue
-			}
-			inputs = append(inputs, input)
-			if len(inputs) == parseRunSampleMaxRows {
-				break
-			}
-		}
-		sample, err = buildScrubbedSample(lineage, inputs)
-		return err
+	queries := coredb.New(tx)
+	lineageRow, err := queries.GetImportParserHandoffCountsV2(ctx, tx, downstreamCountsParams(request, parseRunID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ParseRunSample{}, ErrParseRunReadNotFound
+	}
+	if err != nil {
+		return ParseRunSample{}, err
+	}
+	lineage, err := parseRunDownstreamLineageFromDB(lineageRow)
+	if err != nil {
+		return ParseRunSample{}, err
+	}
+	rows, err := queries.ListImportParserScrubbedSampleInput(ctx, tx, coredb.ListImportParserScrubbedSampleInputParams{
+		TenantID: parseRunUUID(request.Scope.TenantID), StoreID: parseRunUUID(request.Scope.StoreID), OutletID: parseRunUUID(request.Scope.OutletID),
+		ParseRunID: parseRunUUID(parseRunID), LimitCount: limitCount,
 	})
-	return sample, err
+	if err != nil {
+		return ParseRunSample{}, err
+	}
+	if len(rows) >= limit {
+		return ParseRunSample{}, ErrParseRunHandoffIntegrity
+	}
+	inputs := make([]ParseRunSampleInput, 0, len(rows))
+	for _, row := range rows {
+		input, err := parseRunSampleInputFromDB(row)
+		if err != nil {
+			return ParseRunSample{}, err
+		}
+		if input.RowState != RowStateStaged {
+			continue
+		}
+		inputs = append(inputs, input)
+		if len(inputs) == parseRunSampleMaxRows {
+			break
+		}
+	}
+	sample, err := buildScrubbedSample(lineage, inputs)
+	if err != nil {
+		return ParseRunSample{}, err
+	}
+	if err := audit.RequiredWriteTx(ctx, writer, tx, entry); err != nil {
+		return ParseRunSample{}, ErrParseRunReadAudit
+	}
+	return sample, nil
 }
 
 func (store *PostgresParseRunReadStore) HandoffInput(ctx context.Context, request ParseRunReadRequest, parseRunID string, limit int, writer audit.TxWriter, entry audit.Entry) (handoff ParseRunHandoff, err error) {
