@@ -583,7 +583,7 @@ const v2026ImportControlRoomPermissionsMigrationPath = `${migrationDir}/20260730
 const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
 const v2068StockAccountMigrationPath = `${migrationDir}/202607300068_v2_068_stock_account_rebase.sql`;
 const v2068StockAccountMigrationSHA256 =
-  "95a599621dd5c0b86ecb5277203eda1eba01f8d346c5fc71df9f4493d818f015";
+  "f2a2406b1c0a454df849f13a44157e439483606900dcf41f622592009f69cb7c";
 const v2068BoundedPreflightBodySHA256 =
   "3f7da8b8aefd3b8fc613b643052872b1aadb94c289b927b55604e8dd20078caa";
 const v2068BoundedScanBodySHA256 =
@@ -593,7 +593,7 @@ const v2068BoundedPostflightBodySHA256 =
 const v2068FinalInvariantsBodySHA256 =
   "1842ca36cc65c05a607b97048f2970e591dccf6bd26689b083244ffc077a38fd";
 const v2068StockAccountTableBodySHA256 =
-  "2868f8b055bf9a07ef3d826408d17047018a60a5165020215aea9eb0ff8238fa";
+  "a3667b953c5d97d87dbb91c9dc467967ee7a2c5081cfa5616d0cb0033c7f4179";
 const v2068OvercommitmentTableBodySHA256 =
   "0833372b204d6c96829cf46ff45ca99e22c9237f7638853454c65a3032f8a90e";
 const v2050Tables = [
