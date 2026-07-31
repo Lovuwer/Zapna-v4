@@ -273,6 +273,7 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 		{"goose owner", func(s *migrationSnapshot) { s.Owners["table:goose_db_version"] = "application" }},
 		{"goose sequence owner", func(s *migrationSnapshot) { s.Owners["sequence:goose_db_version_id_seq"] = "application" }},
 		{"source owner", func(s *migrationSnapshot) { s.Owners["table:stock_snapshot"] = "application" }},
+		{"outlet owner", func(s *migrationSnapshot) { s.Owners["table:outlet"] = "application" }},
 		{"schema acl", func(s *migrationSnapshot) {
 			s.SchemaACL = append(s.SchemaACL, aclState{Grantee: runtimeRole, Privilege: "CREATE"})
 		}},
@@ -281,6 +282,12 @@ func TestValidateMigrationSnapshotRejectsContractDrift(t *testing.T) {
 		}},
 		{"reference acl", func(s *migrationSnapshot) {
 			s.ReferenceACL["listing"] = append(s.ReferenceACL["listing"], aclState{Grantee: ownerRole, Privilege: "UPDATE"})
+		}},
+		{"outlet acl", func(s *migrationSnapshot) {
+			s.ReferenceACL["outlet"] = append(
+				s.ReferenceACL["outlet"],
+				aclState{Grantee: runtimeRole, Privilege: "DELETE"},
+			)
 		}},
 		{"missing V2-033 dependency acl", func(s *migrationSnapshot) { s.V2033DependencyACL = nil }},
 		{"excess V2-033 dependency acl", func(s *migrationSnapshot) {
@@ -342,6 +349,12 @@ func TestValidateMigrationSnapshotAllowsOnlyPublicOwnerOwnedAdditiveFunctions(t 
 	pinnedDefiner.Functions[0].ConfigurationSettings = []string{"search_path=pg_catalog, public"}
 	if err := validateMigrationSnapshot(pinnedDefiner, migrationPhaseAuthenticated); err != nil {
 		t.Fatalf("pinned owner-owned security definer rejected: %v", err)
+	}
+	hardenedDefiner := base.clone()
+	hardenedDefiner.Functions[0].SecurityDefiner = true
+	hardenedDefiner.Functions[0].ConfigurationSettings = []string{"search_path=pg_catalog, pg_temp"}
+	if err := validateMigrationSnapshot(hardenedDefiner, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("hardened owner-owned security definer rejected: %v", err)
 	}
 
 	for _, test := range []struct {
@@ -429,10 +442,13 @@ func TestValidateMigrationSnapshotRejectsEveryRoleFlagAndMembershipOptionDrift(t
 func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	if !(cutoverOwnershipLegacy < cutoverOwnershipRegistryAdoption &&
 		cutoverOwnershipRegistryAdoption < cutoverOwnershipV2033Adoption &&
-		cutoverOwnershipV2033Adoption < cutoverOwnershipRegistryReadoption &&
+		cutoverOwnershipV2033Adoption < cutoverOwnershipV2033OutletReadoption &&
+		cutoverOwnershipV2033OutletReadoption < cutoverOwnershipRegistryReadoption &&
 		cutoverOwnershipRegistryReadoption < cutoverOwnershipCatalogAdoption &&
-		cutoverOwnershipComplete-cutoverOwnershipCatalogAdoption == 2) {
-		t.Fatal("cutover ownership phases are not ordered through the V2-025 approval-evidence adoption")
+		cutoverOwnershipCatalogAdoption < cutoverOwnershipV2025ApprovalEvidenceAdoption &&
+		cutoverOwnershipV2025ApprovalEvidenceAdoption < cutoverOwnershipOutletAdoption &&
+		cutoverOwnershipOutletAdoption < cutoverOwnershipComplete) {
+		t.Fatal("cutover ownership phases are not ordered through the outlet adoption")
 	}
 	legacy := withCatalogMigrationCutoverOwner(withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
@@ -452,6 +468,17 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	if phase, err := validateCutoverOwners(cutover, "application"); err != nil || phase != cutoverOwnershipComplete {
 		t.Fatalf("idempotent owner set rejected: %v", err)
 	}
+	priorAccepted := mapsClone(cutover)
+	priorAccepted["table:outlet"] = "application"
+	if phase, err := validateCutoverOwners(priorAccepted, "application"); err != nil ||
+		phase != cutoverOwnershipOutletAdoption {
+		t.Fatalf("prior accepted outlet-owner authority state rejected or mistaken for complete: phase=%d err=%v", phase, err)
+	}
+	hostileOutletOwner := mapsClone(cutover)
+	hostileOutletOwner["table:outlet"] = "hostile"
+	if _, err := validateCutoverOwners(hostileOutletOwner, "application"); err == nil {
+		t.Fatal("hostile outlet owner state was accepted")
+	}
 	registryAdoption := mapsClone(cutover)
 	registryAdoption["table:api_namespace_registry"] = "application"
 	registryAdoption["table:api_route_version"] = "application"
@@ -463,25 +490,44 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	registryReadoption := mapsClone(cutover)
 	registryReadoption["table:api_namespace_registry"] = "application"
 	registryReadoption["table:api_route_version"] = "application"
+	registryReadoption["table:outlet"] = "application"
 	registryReadoption["table:catalog_publish_approval_evidence"] = "application"
 	if phase, err := validateCutoverOwners(registryReadoption, "application"); err != nil || phase != cutoverOwnershipRegistryReadoption {
 		t.Fatalf("exact registry-readoption owner set rejected: %v", err)
 	}
 	v2033Adoption := withV2033CutoverOwner(mapsClone(cutover), "application")
+	v2033Adoption["table:outlet"] = "application"
 	v2033Adoption["table:catalog_publish_approval_evidence"] = "application"
 	if phase, err := validateCutoverOwners(v2033Adoption, "application"); err != nil || phase != cutoverOwnershipV2033Adoption {
 		t.Fatalf("exact V2-033-adoption owner set rejected: %v", err)
+	}
+	v2033OutletReadoption := withV2033CutoverOwner(mapsClone(cutover), "application")
+	v2033OutletReadoption["table:catalog_publish_approval_evidence"] = "application"
+	phase, err := validateCutoverOwners(v2033OutletReadoption, "application")
+	if err != nil || phase != cutoverOwnershipV2033OutletReadoption {
+		t.Fatalf("exact post-outlet V2-033-readoption owner set rejected: phase=%d err=%v", phase, err)
+	}
+	ownerFor := catalogMigrationOwnerForCutoverPhase(phase, "application")
+	if ownerFor("product") != ownerRole ||
+		ownerFor("outlet") != ownerRole ||
+		ownerFor(v2025ApprovalEvidenceRelation) != "application" {
+		t.Fatal("post-outlet V2-033-readoption catalog owner mapping drifted")
 	}
 	catalogAdoption := withCatalogMigrationCutoverOwner(mapsClone(cutover), "application")
 	if phase, err := validateCutoverOwners(catalogAdoption, "application"); err != nil || phase != cutoverOwnershipCatalogAdoption {
 		t.Fatalf("exact catalog-adoption owner set rejected: %v", err)
 	}
 	v2025ApprovalEvidenceAdoption := mapsClone(cutover)
+	v2025ApprovalEvidenceAdoption["table:outlet"] = "application"
 	v2025ApprovalEvidenceAdoption["table:catalog_publish_approval_evidence"] = "application"
 	if phase, err := validateCutoverOwners(v2025ApprovalEvidenceAdoption, "application"); err != nil ||
-		phase <= cutoverOwnershipCatalogAdoption ||
-		phase >= cutoverOwnershipComplete {
+		phase != cutoverOwnershipV2025ApprovalEvidenceAdoption {
 		t.Fatalf("exact V2-025 approval-evidence adoption owner set rejected: %v", err)
+	}
+	partialOutletAdoption := mapsClone(priorAccepted)
+	partialOutletAdoption["table:product"] = "application"
+	if _, err := validateCutoverOwners(partialOutletAdoption, "application"); err == nil {
+		t.Fatal("partial outlet-adoption owner state was accepted")
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
@@ -497,6 +543,16 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	partialV2033Adoption["table:stock_import_parse_run"] = ownerRole
 	if _, err := validateCutoverOwners(partialV2033Adoption, "application"); err == nil {
 		t.Fatal("partial V2-033-adoption owner state was accepted")
+	}
+	partialV2033OutletReadoption := mapsClone(v2033OutletReadoption)
+	partialV2033OutletReadoption["table:product"] = "application"
+	if _, err := validateCutoverOwners(partialV2033OutletReadoption, "application"); err == nil {
+		t.Fatal("partial post-outlet V2-033-readoption owner state was accepted")
+	}
+	hostileV2033OutletReadoption := mapsClone(v2033OutletReadoption)
+	hostileV2033OutletReadoption["table:outlet"] = "hostile"
+	if _, err := validateCutoverOwners(hostileV2033OutletReadoption, "application"); err == nil {
+		t.Fatal("hostile post-outlet V2-033-readoption owner state was accepted")
 	}
 	partialCatalogAdoption := mapsClone(catalogAdoption)
 	partialCatalogAdoption["table:listing"] = ownerRole
@@ -624,24 +680,65 @@ func TestV2033CutoverFunctionInventoryAndOwnerNormalization(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "unrelated pg_temp path",
+			name: "unrelated hardened pg_temp path",
 			function: functionInventoryState{
 				Identity:              "public.unrelated_function()",
 				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
 			},
-			want: false,
+			want: true,
 		},
 		{
-			name: "future overload pg_temp path",
+			name: "future overload hardened pg_temp path",
 			function: functionInventoryState{
 				Identity:              "public.import_parser_errors_are_safe(value text)",
 				ConfigurationSettings: []string{"search_path=pg_catalog, pg_temp"},
 			},
-			want: false,
+			want: true,
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			if got := hasAcceptedSecurityDefinerSearchPath(testCase.function); got != testCase.want {
+				t.Fatalf("hasAcceptedSecurityDefinerSearchPath() = %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestSecurityDefinerSearchPathAcceptsOnlyExactCatalogFirstForms(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		settings []string
+		want     bool
+	}{
+		{name: "legacy public", settings: []string{"search_path=pg_catalog, public"}, want: true},
+		{name: "hardened temporary schema", settings: []string{"search_path=pg_catalog, pg_temp"}, want: true},
+		{name: "missing", settings: nil},
+		{name: "public only", settings: []string{"search_path=public"}},
+		{name: "temporary only", settings: []string{"search_path=pg_temp"}},
+		{name: "public first", settings: []string{"search_path=public, pg_catalog"}},
+		{name: "temporary first", settings: []string{"search_path=pg_temp, pg_catalog"}},
+		{name: "extra public", settings: []string{"search_path=pg_catalog, pg_temp, public"}},
+		{name: "extra temporary", settings: []string{"search_path=pg_catalog, public, pg_temp"}},
+		{name: "writable user schema", settings: []string{"search_path=pg_catalog, app_private"}},
+		{name: "user alias", settings: []string{"search_path=pg_catalog, \"$user\""}},
+		{name: "temporary alias", settings: []string{"search_path=pg_catalog, temp"}},
+		{name: "session temporary schema", settings: []string{"search_path=pg_catalog, pg_temp_3"}},
+		{name: "ambiguous duplicate settings", settings: []string{
+			"search_path=pg_catalog, public",
+			"search_path=pg_catalog, pg_temp",
+		}},
+		{name: "extra configuration", settings: []string{
+			"search_path=pg_catalog, pg_temp",
+			"statement_timeout=1s",
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			function := functionInventoryState{
+				Identity:              "public.hardened_security_definer()",
+				SecurityDefiner:       true,
+				ConfigurationSettings: testCase.settings,
+			}
+			if got := hasAcceptedSecurityDefinerSearchPath(function); got != testCase.want {
 				t.Fatalf("hasAcceptedSecurityDefinerSearchPath() = %t, want %t", got, testCase.want)
 			}
 		})
@@ -1549,7 +1646,8 @@ func validMigrationSnapshot() migrationSnapshot {
 			"database": ownerRole, "schema:public": ownerRole,
 			"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 			"table:stock_snapshot": ownerRole, "table:product": ownerRole, "table:listing": ownerRole,
-			"table:catalog_publish_ledger": ownerRole, "table:catalog_publish_approval_evidence": ownerRole,
+			"table:outlet": ownerRole, "table:catalog_publish_ledger": ownerRole,
+			"table:catalog_publish_approval_evidence": ownerRole,
 		},
 		DatabaseACL:     []aclState{{Grantee: migratorRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "TEMPORARY"}},
 		SchemaACL:       []aclState{{Grantee: migratorRole, Privilege: "USAGE"}, {Grantee: runtimeRole, Privilege: "USAGE"}},
@@ -1562,8 +1660,12 @@ func validMigrationSnapshot() migrationSnapshot {
 			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
 		},
 		ReferenceACL: map[string][]aclState{
-			"store":  {{Grantee: ownerRole, Privilege: "REFERENCES"}},
-			"outlet": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"outlet": {
+				{Grantee: runtimeRole, Privilege: "INSERT"},
+				{Grantee: runtimeRole, Privilege: "SELECT"},
+				{Grantee: runtimeRole, Privilege: "UPDATE"},
+			},
 			"listing": {
 				{Grantee: ownerRole, Privilege: "DELETE"},
 				{Grantee: ownerRole, Privilege: "INSERT"},
