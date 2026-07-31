@@ -645,6 +645,8 @@ const v2024CatalogTables = [
 ];
 const v2025CatalogImportMigrationPath =
   `${migrationDir}/202607300025_v2_025_catalog_import_publish.sql`;
+const v2025WorkflowFoundationRepairMigrationPath =
+  `${migrationDir}/202607310025_v2_025_workflow_foundation_repair.sql`;
 const v2025CatalogImportTables = [
   "catalog_import_run",
   "catalog_import_row_decision",
@@ -881,6 +883,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2025CatalogImportMigrationSQL = await readTextIfExists(
     root,
     v2025CatalogImportMigrationPath,
+  );
+  const v2025WorkflowFoundationRepairMigrationSQL = await readTextIfExists(
+    root,
+    v2025WorkflowFoundationRepairMigrationPath,
   );
   const v2025MigrationNames = await readMigrationNamesMatching(
     root,
@@ -2598,6 +2604,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   checks.push(
     ...v2025CatalogImportChecks(
       v2025CatalogImportMigrationSQL,
+      v2025WorkflowFoundationRepairMigrationSQL,
       v2025MigrationNames,
     ),
   );
@@ -6457,17 +6464,34 @@ function v2024CatalogChecks(sql) {
   ];
 }
 
-function v2025CatalogImportChecks(migrationSQL, migrationNames) {
-  const expectedName = "202607300025_v2_025_catalog_import_publish.sql";
+function v2025CatalogImportChecks(
+  migrationSQL,
+  workflowRepairSQL,
+  migrationNames,
+) {
+  const expectedNames = [
+    "202607300025_v2_025_catalog_import_publish.sql",
+    "202607310025_v2_025_workflow_foundation_repair.sql",
+  ];
   return [
     check(
-      migrationNames.length === 1
-        && migrationNames[0] === expectedName
+      migrationNames.length === expectedNames.length
+        && migrationNames.every((name, index) => name === expectedNames[index])
         && migrationSQL.trim() !== "",
       "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
-      "V2-025 Plan02 uses the one reserved catalog-import persistence migration path.",
-      `Keep exactly one V2-025 migration candidate at ${v2025CatalogImportMigrationPath}; do not split, renumber, or duplicate the reserved Plan02 migration.`,
-      [v2025CatalogImportMigrationPath],
+      "V2-025 uses the reserved Plan02 persistence migration and one exact additive workflow-foundation repair.",
+      `Keep exactly the reserved Plan02 migration and additive repair at ${v2025CatalogImportMigrationPath} and ${v2025WorkflowFoundationRepairMigrationPath}.`,
+      [
+        v2025CatalogImportMigrationPath,
+        v2025WorkflowFoundationRepairMigrationPath,
+      ],
+    ),
+    check(
+      v2025WorkflowFoundationRepairIsStrict(workflowRepairSQL),
+      "DRIFT-DB-V2-025-WORKFLOW-FOUNDATION-REPAIR",
+      "The V2-025 workflow repair enforces one active parse owner and approval-safe unapproved decision replacement.",
+      "Restore the exact partial active-parse unique index, security-invoker delete guard, bounded runtime DELETE grant, and expand-only rollback.",
+      [v2025WorkflowFoundationRepairMigrationPath],
     ),
     check(
       v2025ForwardSchemaIsStrict(migrationSQL),
@@ -6498,6 +6522,27 @@ function v2025CatalogImportChecks(migrationSQL, migrationNames) {
       [v2025CatalogImportMigrationPath],
     ),
   ];
+}
+
+function v2025WorkflowFoundationRepairIsStrict(sql) {
+  const required = [
+    "CREATE UNIQUE INDEX catalog_import_run_v2_025_active_parse_generation_unique",
+    "state NOT IN ('applied', 'cancelled', 'superseded')",
+    "CREATE OR REPLACE FUNCTION public.enforce_catalog_import_row_decision_write_v1()",
+    "SECURITY INVOKER",
+    "TG_OP = 'DELETE'",
+    "catalog_import_decision_approval_active",
+    "BEFORE INSERT OR UPDATE OR DELETE ON public.catalog_import_row_decision",
+    "GRANT DELETE ON public.catalog_import_row_decision TO zapna_core_runtime",
+    "REVOKE ALL ON FUNCTION public.enforce_catalog_import_row_decision_write_v1()",
+    "v2_025_workflow_foundation_repair_expand_only",
+  ];
+  const upper = sql.toUpperCase();
+  return sql.trim() !== ""
+    && required.every((fragment) => sql.includes(fragment))
+    && !["SECURITY DEFINER", "DROP TABLE", "TRUNCATE"].some(
+      (fragment) => upper.includes(fragment),
+    );
 }
 
 function v2025ForwardSchemaIsStrict(sql) {

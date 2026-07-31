@@ -836,6 +836,13 @@ const v2025CatalogImportMigrationSource = await readFile(
   ),
   "utf8",
 );
+const v2025WorkflowFoundationRepairMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202607310025_v2_025_workflow_foundation_repair.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
 test("V2-033 database gate spec profile excludes unrelated product checks", () => {
   const checks = [
@@ -1431,9 +1438,13 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
   assert.deepEqual(failedCodes(v2033Checks), []);
 });
 
-test("V2-025 database gate accepts only the Plan02 additive persistence candidate", async () => {
+test("V2-025 database gate accepts Plan02 plus the additive workflow repair", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2025-valid");
   await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+  await writeV2025WorkflowRepairMigration(
+    root,
+    v2025WorkflowFoundationRepairMigrationSource,
+  );
 
   const checks = (await dbGate.collectDatabaseMigrationChecks(root)).filter(
     (check) => check.code.startsWith("DRIFT-DB-V2-025-"),
@@ -1443,6 +1454,7 @@ test("V2-025 database gate accepts only the Plan02 additive persistence candidat
     checks.map((check) => check.code),
     [
       "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
+      "DRIFT-DB-V2-025-WORKFLOW-FOUNDATION-REPAIR",
       "DRIFT-DB-V2-025-FORWARD-SCHEMA",
       "DRIFT-DB-V2-025-RLS",
       "DRIFT-DB-V2-025-ACL",
@@ -1463,6 +1475,10 @@ test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and re
       code: "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
       mutate: async (root) => {
         await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+        await writeV2025WorkflowRepairMigration(
+          root,
+          v2025WorkflowFoundationRepairMigrationSource,
+        );
         await writeFile(
           join(
             root,
@@ -1516,6 +1532,10 @@ test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and re
     } else {
       assert.notEqual(drift.source, v2025CatalogImportMigrationSource);
       await writeV2025Migration(root, drift.source);
+      await writeV2025WorkflowRepairMigration(
+        root,
+        v2025WorkflowFoundationRepairMigrationSource,
+      );
     }
     const checks = await dbGate.collectDatabaseMigrationChecks(root);
     assert.ok(
@@ -7349,6 +7369,16 @@ async function writeV2025Migration(root, sql) {
     join(
       root,
       "services/core/migrations/202607300025_v2_025_catalog_import_publish.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2025WorkflowRepairMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607310025_v2_025_workflow_foundation_repair.sql",
     ),
     sql,
   );

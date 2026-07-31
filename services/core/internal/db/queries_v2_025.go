@@ -207,6 +207,49 @@ func (q *Queries) CreateCatalogImportRun(ctx context.Context, db DBTX, arg Creat
 	return i, err
 }
 
+const deleteUnapprovedCatalogImportDecisions = `-- name: DeleteUnapprovedCatalogImportDecisions :execrows
+DELETE FROM catalog_import_row_decision decision
+WHERE decision.tenant_id = $1::uuid
+  AND decision.store_id = $2::uuid
+  AND decision.outlet_id = $3::uuid
+  AND decision.import_run_id = $4::uuid
+  AND EXISTS (
+    SELECT 1
+    FROM catalog_import_run run
+    WHERE run.tenant_id=decision.tenant_id AND run.store_id=decision.store_id
+      AND run.outlet_id=decision.outlet_id AND run.import_run_id=decision.import_run_id
+      AND run.state IN ('preview_ready','review_in_progress')
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM catalog_publish_approval_evidence evidence
+    WHERE evidence.tenant_id=decision.tenant_id AND evidence.store_id=decision.store_id
+      AND evidence.outlet_id=decision.outlet_id
+      AND evidence.source_import_run_id=decision.import_run_id
+      AND evidence.state='approved'
+  )
+`
+
+type DeleteUnapprovedCatalogImportDecisionsParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+}
+
+func (q *Queries) DeleteUnapprovedCatalogImportDecisions(ctx context.Context, db DBTX, arg DeleteUnapprovedCatalogImportDecisionsParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteUnapprovedCatalogImportDecisions,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCatalogApplyOutcome = `-- name: GetCatalogApplyOutcome :one
 SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.version,
        apply.approved_preview_hash, apply.approved_decision_set_hash,
@@ -936,6 +979,53 @@ func (q *Queries) ListCatalogImportPreviewRows(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockActiveCatalogImportRunByParseGeneration = `-- name: LockActiveCatalogImportRunByParseGeneration :one
+SELECT import_run_id, parse_run_id, parse_run_version, state, version
+FROM catalog_import_run
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND parse_run_id = $4::uuid
+  AND parse_run_version = $5::bigint
+  AND state NOT IN ('applied', 'cancelled', 'superseded')
+ORDER BY import_run_id
+LIMIT 1
+FOR UPDATE
+`
+
+type LockActiveCatalogImportRunByParseGenerationParams struct {
+	TenantID        pgtype.UUID
+	StoreID         pgtype.UUID
+	OutletID        pgtype.UUID
+	ParseRunID      pgtype.UUID
+	ParseRunVersion int64
+}
+
+type LockActiveCatalogImportRunByParseGenerationRow struct {
+	ImportRunID     pgtype.UUID
+	ParseRunID      pgtype.UUID
+	ParseRunVersion int64
+	State           string
+	Version         int64
+}
+
+func (q *Queries) LockActiveCatalogImportRunByParseGeneration(ctx context.Context, db DBTX, arg LockActiveCatalogImportRunByParseGenerationParams) (LockActiveCatalogImportRunByParseGenerationRow, error) {
+	row := db.QueryRow(ctx, lockActiveCatalogImportRunByParseGeneration,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+		arg.ParseRunVersion,
+	)
+	var i LockActiveCatalogImportRunByParseGenerationRow
+	err := row.Scan(
+		&i.ImportRunID,
+		&i.ParseRunID,
+		&i.ParseRunVersion,
+		&i.State,
+		&i.Version,
+	)
+	return i, err
 }
 
 const lockCatalogImportApprovalAndPendingApply = `-- name: LockCatalogImportApprovalAndPendingApply :one

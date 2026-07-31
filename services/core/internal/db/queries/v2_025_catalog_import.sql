@@ -13,6 +13,17 @@ INSERT INTO catalog_import_run (
 )
 RETURNING import_run_id, parse_run_id, state, version, created_at, updated_at;
 
+-- name: LockActiveCatalogImportRunByParseGeneration :one
+SELECT import_run_id, parse_run_id, parse_run_version, state, version
+FROM catalog_import_run
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND parse_run_id = @parse_run_id::uuid
+  AND parse_run_version = @parse_run_version::bigint
+  AND state NOT IN ('applied', 'cancelled', 'superseded')
+ORDER BY import_run_id
+LIMIT 1
+FOR UPDATE;
+
 -- name: LockCatalogImportRun :one
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
@@ -121,6 +132,28 @@ WHERE catalog_import_row_decision.row_version = @expected_row_version::bigint
       AND run.state IN ('preview_ready','review_in_progress')
   )
 RETURNING decision_id, staged_row_id, decision, row_version, row_hash, updated_at;
+
+-- name: DeleteUnapprovedCatalogImportDecisions :execrows
+DELETE FROM catalog_import_row_decision decision
+WHERE decision.tenant_id = @tenant_id::uuid
+  AND decision.store_id = @store_id::uuid
+  AND decision.outlet_id = @outlet_id::uuid
+  AND decision.import_run_id = @import_run_id::uuid
+  AND EXISTS (
+    SELECT 1
+    FROM catalog_import_run run
+    WHERE run.tenant_id=decision.tenant_id AND run.store_id=decision.store_id
+      AND run.outlet_id=decision.outlet_id AND run.import_run_id=decision.import_run_id
+      AND run.state IN ('preview_ready','review_in_progress')
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM catalog_publish_approval_evidence evidence
+    WHERE evidence.tenant_id=decision.tenant_id AND evidence.store_id=decision.store_id
+      AND evidence.outlet_id=decision.outlet_id
+      AND evidence.source_import_run_id=decision.import_run_id
+      AND evidence.state='approved'
+  );
 
 -- name: LockCatalogImportApprovalAndPendingApply :one
 WITH input AS (
