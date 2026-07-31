@@ -184,7 +184,7 @@ func (q *Queries) GetActiveDeviceBinding(ctx context.Context, arg GetActiveDevic
 		       attestation_status, app_version, runtime_version, status, last_seen_ip_hash, last_seen_at
 		FROM auth_device_binding
 		WHERE id = $1
-		  AND actor_id = $2
+		  AND auth_device_binding.actor_id = $2
 		  AND status = 'active'
 		  AND attestation_status IN ('verified', 'unsupported')
 		  AND (
@@ -233,7 +233,7 @@ func (q *Queries) UpdateDeviceBindingStatus(ctx context.Context, arg UpdateDevic
 		SET status = $3,
 		    last_seen_at = COALESCE($4, last_seen_at)
 		WHERE id = $1
-		  AND actor_id = $2
+		  AND auth_device_binding.actor_id = $2
 		  AND status = 'active'
 		  AND $3 IN ('rotated', 'lost', 'revoked', 'risk_locked')
 		  AND (
