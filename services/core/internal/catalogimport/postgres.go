@@ -17,6 +17,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/uploads"
 )
 
 const (
@@ -369,9 +370,15 @@ func (store *PostgresStore) Validate(
 		if parseRun.State != "staged" || parseRun.Version != locked.ParseRunVersion {
 			return parseRunNotStagedProblem()
 		}
-		if err := validateStagedEvidence(ctx, tx, queries, ids, locked.ParseRunID, preview.Rows); err != nil {
+		trustedPreview, err := deriveTrustedPreview(ctx, tx, queries, ids, locked)
+		if err != nil {
 			return err
 		}
+		if trustedPreview.PreviewHash != preview.PreviewHash ||
+			trustedPreview.ApprovedRowsHash != preview.ApprovedRowsHash {
+			return stalePreviewProblem()
+		}
+		preview = trustedPreview
 		if _, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
 			ids,
 			importRunID,
@@ -661,6 +668,7 @@ func (store *PostgresStore) Approve(
 			uint64Bytes(command.ExpectedRunVersion),
 			[]byte(command.ExpectedPreviewHash),
 			[]byte(command.ApprovalEvidenceRef),
+			[]byte(command.authorizationHash),
 		)
 		if err != nil {
 			return err
@@ -719,7 +727,7 @@ func (store *PostgresStore) Approve(
 		if err != nil {
 			return err
 		}
-		if run.CreatedByActorID == scope.ActorID || !scope.hasCapability(CapabilityApprove) {
+		if run.CreatedByActorID == scope.ActorID {
 			return approvalProblem()
 		}
 		lockedRows, err := tx.Query(ctx, `
@@ -1025,7 +1033,7 @@ func (store *PostgresStore) endApproval(
 			Action: "catalog_import." + string(targetState), TargetType: "catalog_import_run",
 			TargetID: command.ImportRunID, Decision: "allow", Reason: "protected_approval_end",
 			IdempotencyScope: idempotencyScope,
-			SafeOld:          map[string]any{"state": ImportRunApproved, "run_version": command.ExpectedRunVersion},
+			SafeOld:          map[string]any{"state": runState, "run_version": command.ExpectedRunVersion},
 			SafeNew:          map[string]any{"state": targetState, "run_version": transitioned.Version},
 			RetentionClass:   audit.RetentionClassOperationalAudit, CreatedAt: store.currentTime(),
 			OperationID: "catalog_import." + string(targetState), HighRiskAbortable: true,
@@ -1317,52 +1325,149 @@ func previewProvenanceHash(preview Preview) (string, error) {
 	return domainHash("zapna.catalog-import.preview-provenance.v1", fields...)
 }
 
-func validateStagedEvidence(
+const stagedEvidencePageSize int32 = 200
+
+func deriveTrustedPreview(
 	ctx context.Context,
 	tx db.Tx,
 	queries *db.Queries,
 	ids postgresScope,
-	parseRunID pgtype.UUID,
-	previewRows []PreviewRow,
-) error {
-	if len(previewRows) >= math.MaxInt32 {
-		return stalePreviewProblem()
+	run db.LockCatalogImportRunRow,
+) (Preview, error) {
+	if run.MappingProfileID.Valid {
+		return Preview{}, mappingProfileRequiredProblem()
 	}
-	rows, err := queries.ListImportParserScrubbedSampleInput(
-		ctx,
-		tx,
-		db.ListImportParserScrubbedSampleInputParams{
-			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
-			ParseRunID: parseRunID, LimitCount: int32(len(previewRows) + 1),
-		},
-	)
-	if err != nil {
-		return err
+	input := PreviewInput{
+		TenantID:          postgresUUIDString(ids.tenantID),
+		StoreID:           postgresUUIDString(ids.storeID),
+		OutletID:          postgresUUIDString(ids.outletID),
+		ParseRunID:        postgresUUIDString(run.ParseRunID),
+		ParseRunVersion:   uint64(run.ParseRunVersion),
+		StockMutationMode: StockMutationMode(run.StockMutationMode),
 	}
-	staged := make(map[string]RowCoordinate, len(previewRows))
-	for _, row := range rows {
-		if row.RowState != "staged" && row.RowState != "parser_error" {
-			continue
+	cursor := db.ListImportStagedRowsSafeParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ParseRunID: run.ParseRunID, AfterStagedRowID: zeroPostgresUUID(),
+		LimitCount: stagedEvidencePageSize,
+	}
+	for {
+		rows, err := queries.ListImportStagedRowsSafe(ctx, tx, cursor)
+		if err != nil {
+			return Preview{}, err
 		}
-		coordinate := RowCoordinate{
+		for _, row := range rows {
+			if row.RowState != "staged" && row.RowState != "parser_error" {
+				continue
+			}
+			previewRow, err := trustedPreviewRow(ctx, tx, ids, row)
+			if err != nil {
+				return Preview{}, err
+			}
+			input.Rows = append(input.Rows, previewRow)
+		}
+		if len(rows) < int(stagedEvidencePageSize) {
+			break
+		}
+		last := rows[len(rows)-1]
+		cursor.AfterSourceSheetName = last.SourceSheetName
+		cursor.AfterSourceRowNumber = last.SourceRowNumber
+		cursor.AfterStagedRowID = last.StagedRowID
+	}
+	return BuildPreview(input)
+}
+
+func trustedPreviewRow(
+	ctx context.Context,
+	tx db.Tx,
+	ids postgresScope,
+	row db.ListImportStagedRowsSafeRow,
+) (PreviewRow, error) {
+	decoder := json.NewDecoder(bytes.NewReader(row.NormalizedValuesJson))
+	decoder.DisallowUnknownFields()
+	var fields map[CandidateField]string
+	if err := decoder.Decode(&fields); err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	var trailing struct{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	candidate, err := NormalizeCandidate(NormalizedCandidate{Fields: fields})
+	if err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	delete(candidate.Fields, CandidateFieldPrimaryImageState)
+	delete(candidate.Fields, CandidateFieldImageReadinessHash)
+	if imageUploadID := candidate.Fields[CandidateFieldImageUploadID]; imageUploadID != "" {
+		readiness, err := uploads.NewProductImageReadinessResolver(tx).Resolve(
+			ctx,
+			uploads.Scope{
+				TenantID: postgresUUIDString(ids.tenantID),
+				StoreID:  postgresUUIDString(ids.storeID),
+				OutletID: postgresUUIDString(ids.outletID),
+			},
+			imageUploadID,
+			uploads.ProductImageReadinessPurposeCatalogPublish,
+		)
+		if err != nil {
+			problem, _ := NewProblem(ProblemUnsafeImage, ProblemFieldImage, ProblemReasonUnsafeImage)
+			return PreviewRow{}, problem
+		}
+		readinessHash, err := trustedImageReadinessHash(readiness)
+		if err != nil {
+			return PreviewRow{}, err
+		}
+		candidate.Fields[CandidateFieldPrimaryImageState] = "ready"
+		candidate.Fields[CandidateFieldImageReadinessHash] = readinessHash
+	}
+	var parserErrors []json.RawMessage
+	if err := json.Unmarshal(row.ParserErrorsJson, &parserErrors); err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	var issues []IssueCode
+	if len(parserErrors) > 0 {
+		issues = []IssueCode{IssueMissingRequiredField}
+	}
+	return PreviewRow{
+		Coordinate: RowCoordinate{
 			StagedRowID:     postgresUUIDString(row.StagedRowID),
 			SourceSheetName: row.SourceSheetName,
 			SourceRowNumber: uint64(row.SourceRowNumber),
 			RowSHA256:       row.RowHash,
-		}
-		staged[coordinate.StagedRowID] = coordinate
+		},
+		Candidate: candidate, Issues: issues,
+		Decision: DecisionHold, DecisionVersion: 1,
+	}, nil
+}
+
+func trustedImageReadinessHash(readiness uploads.ProductImageReadiness) (string, error) {
+	encoded, err := json.Marshal(struct {
+		TenantID      string                          `json:"tenant_id"`
+		StoreID       string                          `json:"store_id"`
+		OutletID      string                          `json:"outlet_id"`
+		UploadID      string                          `json:"upload_id"`
+		ContentSHA256 string                          `json:"content_sha256"`
+		ReadyAt       time.Time                       `json:"ready_at"`
+		Variants      []uploads.ImageReadinessVariant `json:"variants"`
+	}{
+		TenantID: readiness.Scope.TenantID, StoreID: readiness.Scope.StoreID,
+		OutletID: readiness.Scope.OutletID, UploadID: readiness.UploadID,
+		ContentSHA256: readiness.ContentSHA256, ReadyAt: readiness.ReadyAt.UTC(),
+		Variants: readiness.Variants,
+	})
+	if err != nil {
+		return "", err
 	}
-	if len(staged) != len(previewRows) {
-		return stalePreviewProblem()
-	}
-	for _, row := range previewRows {
-		coordinate, ok := staged[row.Coordinate.StagedRowID]
-		if !ok || compareRowCoordinate(coordinate, row.Coordinate) != 0 ||
-			coordinate.RowSHA256 != row.Coordinate.RowSHA256 {
-			return stalePreviewProblem()
-		}
-	}
-	return nil
+	return domainHash("zapna.catalog-import.image-readiness.v1", encoded)
+}
+
+func mappingProfileRequiredProblem() error {
+	problem, _ := NewProblem(
+		ProblemMappingProfileRequired,
+		ProblemFieldMappingProfile,
+		ProblemReasonMappingRequired,
+	)
+	return problem
 }
 
 func approvalSourceEvidence(preview Preview) ([]byte, pgtype.Timestamptz, error) {

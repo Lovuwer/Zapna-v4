@@ -3,8 +3,9 @@ package catalogimport
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
+
+	"github.com/zapna/core/internal/authstepup"
 )
 
 type Capability string
@@ -20,12 +21,11 @@ const (
 var ErrCapabilityRequired = errors.New("catalog import capability required")
 
 type Scope struct {
-	TenantID     string
-	StoreID      string
-	OutletID     string
-	RequestID    string
-	ActorID      string
-	Capabilities []Capability
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	RequestID string
+	ActorID   string
 }
 
 func (scope Scope) normalize() (Scope, error) {
@@ -44,19 +44,16 @@ func (scope Scope) normalize() (Scope, error) {
 	if scope.RequestID == "" || scope.ActorID == "" {
 		return Scope{}, invalidDomainValue("scope", "request_and_actor_required")
 	}
-	scope.Capabilities = append([]Capability(nil), scope.Capabilities...)
 	return scope, nil
 }
 
-func (scope Scope) hasCapability(capability Capability) bool {
-	return slices.Contains(scope.Capabilities, capability)
-}
-
-func (scope Scope) requireCapability(capability Capability) error {
-	if !scope.hasCapability(capability) {
-		return ErrCapabilityRequired
-	}
-	return nil
+type TenantCapabilityAuthorizer interface {
+	LookupTenantCapability(
+		context.Context,
+		authstepup.ActorBinding,
+		string,
+		string,
+	) (authstepup.AuthorizationDecision, error)
 }
 
 type Guards interface {
@@ -92,17 +89,53 @@ type Service interface {
 type workflowService struct {
 	store  WorkflowStore
 	guards Guards
+	authz  TenantCapabilityAuthorizer
 }
 
-func NewService(store WorkflowStore, guards Guards) Service {
-	return &workflowService{store: store, guards: guards}
+func NewService(store WorkflowStore, guards Guards, authorizers ...TenantCapabilityAuthorizer) Service {
+	var authorizer TenantCapabilityAuthorizer
+	if len(authorizers) == 1 {
+		authorizer = authorizers[0]
+	}
+	return &workflowService{store: store, guards: guards, authz: authorizer}
 }
 
-func (service *workflowService) guardedScope(ctx context.Context, scope Scope, action GuardedAction) (Scope, error) {
+func (service *workflowService) guardedScope(
+	ctx context.Context,
+	scope Scope,
+	action GuardedAction,
+	capability Capability,
+) (Scope, error) {
 	normalized, err := scope.normalize()
 	if err != nil {
 		return Scope{}, err
 	}
+	if service == nil || service.authz == nil {
+		return Scope{}, ErrCapabilityRequired
+	}
+	decision, err := service.authz.LookupTenantCapability(
+		ctx,
+		authstepup.ActorBinding{
+			ActorID:   normalized.ActorID,
+			ActorType: authstepup.ActorTypeTenantMember,
+		},
+		normalized.TenantID,
+		string(capability),
+	)
+	if err != nil {
+		return Scope{}, err
+	}
+	if !decision.Allowed {
+		return Scope{}, ErrCapabilityRequired
+	}
+	return service.guardNormalizedScope(ctx, normalized, action)
+}
+
+func (service *workflowService) guardNormalizedScope(
+	ctx context.Context,
+	normalized Scope,
+	action GuardedAction,
+) (Scope, error) {
 	if service.store == nil || service.guards == nil {
 		return Scope{}, guardProblem(GuardReasonDisabled)
 	}

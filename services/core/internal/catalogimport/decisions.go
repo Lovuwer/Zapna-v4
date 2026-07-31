@@ -23,11 +23,8 @@ type DecisionResult struct {
 }
 
 func (service *workflowService) Decide(ctx context.Context, scope Scope, command DecisionCommand) (DecisionResult, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate, CapabilityDecisionWrite)
 	if err != nil {
-		return DecisionResult{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityDecisionWrite); err != nil {
 		return DecisionResult{}, err
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {

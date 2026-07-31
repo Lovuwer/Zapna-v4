@@ -23,11 +23,8 @@ type ImportRun struct {
 }
 
 func (service *workflowService) Create(ctx context.Context, scope Scope, command CreateCommand) (ImportRun, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionCreate)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionCreate, CapabilityRunCreate)
 	if err != nil {
-		return ImportRun{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityRunCreate); err != nil {
 		return ImportRun{}, err
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {

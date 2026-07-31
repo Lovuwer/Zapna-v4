@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
@@ -41,19 +42,55 @@ func (rejectingWorkflowStore) Supersede(context.Context, Scope, SupersedeCommand
 func TestCreateDefaultDenyBeforeRepository(t *testing.T) {
 	service := NewService(rejectingWorkflowStore{}, StaticGuards{})
 	_, err := service.Create(context.Background(), validScope(), CreateCommand{})
-	assertProblemCode(t, err, ProblemFeatureDisabled)
+	if !errors.Is(err, ErrCapabilityRequired) {
+		t.Fatalf("create error = %v, want route authorization denial", err)
+	}
 }
 
 func TestValidateDefaultDenyBeforeRepository(t *testing.T) {
 	service := NewService(rejectingWorkflowStore{}, StaticGuards{})
 	_, err := service.Validate(context.Background(), validScope(), ValidateCommand{})
-	assertProblemCode(t, err, ProblemFeatureDisabled)
+	if !errors.Is(err, ErrCapabilityRequired) {
+		t.Fatalf("validate error = %v, want route authorization denial", err)
+	}
 }
 
 func TestApproveDefaultDenyBeforeRepository(t *testing.T) {
-	service := NewService(rejectingWorkflowStore{}, StaticGuards{})
+	guards := &recordingGuards{}
+	service := NewService(rejectingWorkflowStore{}, guards)
 	_, err := service.Approve(context.Background(), validScope(), ApprovalCommand{})
-	assertProblemCode(t, err, ProblemFeatureDisabled)
+	assertProblemCode(t, err, ProblemApprovalRequired)
+	if guards.calls != 0 {
+		t.Fatalf("tenant guard calls = %d, want authorization denial first", guards.calls)
+	}
+}
+
+func TestApproveRejectsZeroProtectedAuthorizationBeforeGuardAndRepository(t *testing.T) {
+	guards := &recordingGuards{snapshot: GuardSnapshot{ApproveEnabled: true}}
+	store := &recordingWorkflowStore{}
+	service := NewService(store, guards)
+	_, err := service.Approve(context.Background(), validScope(), ApprovalCommand{
+		ImportRunID:         "44444444-4444-4444-8444-444444444444",
+		ExpectedRunVersion:  2,
+		ExpectedPreviewHash: validHash(),
+		IdempotencyKey:      "approve-zero-authorization",
+		ApprovalEvidenceRef: "approval:evidence",
+		Authorization:       authstepup.ProtectedResourceRouteAuthorization{},
+	})
+	assertProblemCode(t, err, ProblemApprovalRequired)
+	if guards.calls != 0 || store.approval.ImportRunID != "" {
+		t.Fatalf("authorization denial reached guard/repository: guards=%d approval=%#v", guards.calls, store.approval)
+	}
+}
+
+type recordingGuards struct {
+	snapshot GuardSnapshot
+	calls    int
+}
+
+func (guards *recordingGuards) Snapshot(context.Context, Scope) (GuardSnapshot, error) {
+	guards.calls++
+	return guards.snapshot, nil
 }
 
 func TestWorkflowCapabilitiesUseAcceptedV2026Vocabulary(t *testing.T) {
@@ -78,7 +115,7 @@ func TestWorkflowCapabilitiesUseAcceptedV2026Vocabulary(t *testing.T) {
 
 func TestCreateRequiresTrustedCapabilityBeforeRepository(t *testing.T) {
 	service := NewService(rejectingWorkflowStore{}, StaticGuards{CreateEnabled: true})
-	_, err := service.Create(context.Background(), validScopeWithoutCapabilities(), validCreateCommand())
+	_, err := service.Create(context.Background(), validScope(), validCreateCommand())
 	if !errors.Is(err, ErrCapabilityRequired) {
 		t.Fatalf("create error = %v, want capability required", err)
 	}
@@ -86,7 +123,7 @@ func TestCreateRequiresTrustedCapabilityBeforeRepository(t *testing.T) {
 
 func TestPreviewRequiresTrustedReadCapabilityBeforeRepository(t *testing.T) {
 	service := NewService(rejectingWorkflowStore{}, StaticGuards{})
-	_, err := service.Preview(context.Background(), validScopeWithoutCapabilities(), PreviewQuery{
+	_, err := service.Preview(context.Background(), validScope(), PreviewQuery{
 		ImportRunID: "44444444-4444-4444-8444-444444444444",
 		Limit:       1,
 	})
@@ -100,7 +137,7 @@ func TestMutationCapabilitiesAreRequiredBeforeRepository(t *testing.T) {
 		ValidateEnabled: true,
 		ApproveEnabled:  true,
 	})
-	scope := validScopeWithoutCapabilities()
+	scope := validScope()
 	tests := []struct {
 		name string
 		call func() error
@@ -138,6 +175,61 @@ func TestMutationCapabilitiesAreRequiredBeforeRepository(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if err := test.call(); !errors.Is(err, ErrCapabilityRequired) {
 				t.Fatalf("error = %v, want capability required", err)
+			}
+		})
+	}
+}
+
+func TestNonProtectedRoutesRequestExactCapabilityFromAcceptedAuthority(t *testing.T) {
+	scope := validScope()
+	tests := []struct {
+		name       string
+		capability Capability
+		call       func(Service) error
+	}{
+		{name: "create", capability: CapabilityRunCreate, call: func(service Service) error {
+			_, err := service.Create(context.Background(), scope, CreateCommand{})
+			return err
+		}},
+		{name: "validate", capability: CapabilityValidate, call: func(service Service) error {
+			_, err := service.Validate(context.Background(), scope, ValidateCommand{})
+			return err
+		}},
+		{name: "preview", capability: CapabilityRunRead, call: func(service Service) error {
+			_, err := service.Preview(context.Background(), scope, PreviewQuery{})
+			return err
+		}},
+		{name: "decision", capability: CapabilityDecisionWrite, call: func(service Service) error {
+			_, err := service.Decide(context.Background(), scope, DecisionCommand{})
+			return err
+		}},
+		{name: "revoke", capability: CapabilityApprove, call: func(service Service) error {
+			_, err := service.Revoke(context.Background(), scope, RevokeCommand{})
+			return err
+		}},
+		{name: "supersede", capability: CapabilityApprove, call: func(service Service) error {
+			_, err := service.Supersede(context.Background(), scope, SupersedeCommand{})
+			return err
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			authorizer := &recordingTenantCapabilityAuthorizer{}
+			service := NewService(rejectingWorkflowStore{}, StaticGuards{}, authorizer)
+			err := test.call(service)
+			if !errors.Is(err, ErrCapabilityRequired) {
+				t.Fatalf("route error = %v, want authority denial", err)
+			}
+			if authorizer.actor.ActorID != scope.ActorID ||
+				authorizer.actor.ActorType != authstepup.ActorTypeTenantMember ||
+				authorizer.tenantID != scope.TenantID ||
+				authorizer.capability != string(test.capability) {
+				t.Fatalf(
+					"authority request = %#v, tenant=%q capability=%q",
+					authorizer.actor,
+					authorizer.tenantID,
+					authorizer.capability,
+				)
 			}
 		})
 	}
@@ -347,16 +439,16 @@ func testWorkflowIdempotencyRecord(
 	requestHash string,
 ) idempotency.Record {
 	return idempotency.Record{
-		TenantID:    scope.TenantID,
-		Scope:       idempotencyScope,
-		Key:         key,
-		RequestHash: requestHash,
+		TenantID:     scope.TenantID,
+		Scope:        idempotencyScope,
+		Key:          key,
+		RequestHash:  requestHash,
 		ResourceType: "catalog_import_run",
-		ResourceID:  "44444444-4444-4444-8444-444444444444",
-		ActorType:   "tenant_member",
-		ActorID:     scope.ActorID,
-		RequestID:   "77777777-7777-4777-8777-777777777777",
-		ExpiresAt:   time.Now().UTC().Add(time.Hour),
+		ResourceID:   "44444444-4444-4444-8444-444444444444",
+		ActorType:    "tenant_member",
+		ActorID:      scope.ActorID,
+		RequestID:    "77777777-7777-4777-8777-777777777777",
+		ExpiresAt:    time.Now().UTC().Add(time.Hour),
 	}
 }
 
@@ -367,20 +459,40 @@ func validScope() Scope {
 		OutletID:  "33333333-3333-4333-8333-333333333333",
 		RequestID: "request-1",
 		ActorID:   "actor-1",
-		Capabilities: []Capability{
-			CapabilityRunCreate,
-			CapabilityRunRead,
-			CapabilityValidate,
-			CapabilityDecisionWrite,
-			CapabilityApprove,
-		},
 	}
 }
 
 func validScopeWithoutCapabilities() Scope {
-	scope := validScope()
-	scope.Capabilities = nil
-	return scope
+	return validScope()
+}
+
+type allowingRouteAuthorizer struct{}
+
+func (allowingRouteAuthorizer) LookupTenantCapability(
+	context.Context,
+	authstepup.ActorBinding,
+	string,
+	string,
+) (authstepup.AuthorizationDecision, error) {
+	return authstepup.AuthorizationDecision{Allowed: true}, nil
+}
+
+type recordingTenantCapabilityAuthorizer struct {
+	actor      authstepup.ActorBinding
+	tenantID   string
+	capability string
+}
+
+func (authorizer *recordingTenantCapabilityAuthorizer) LookupTenantCapability(
+	_ context.Context,
+	actor authstepup.ActorBinding,
+	tenantID string,
+	capability string,
+) (authstepup.AuthorizationDecision, error) {
+	authorizer.actor = actor
+	authorizer.tenantID = tenantID
+	authorizer.capability = capability
+	return authstepup.AuthorizationDecision{Allowed: false}, nil
 }
 
 func validCreateCommand() CreateCommand {

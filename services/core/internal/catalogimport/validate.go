@@ -29,11 +29,8 @@ type PreviewPage struct {
 }
 
 func (service *workflowService) Validate(ctx context.Context, scope Scope, command ValidateCommand) (ImportRun, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate, CapabilityValidate)
 	if err != nil {
-		return ImportRun{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityValidate); err != nil {
 		return ImportRun{}, err
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {
@@ -59,11 +56,8 @@ func (service *workflowService) Validate(ctx context.Context, scope Scope, comma
 }
 
 func (service *workflowService) Preview(ctx context.Context, scope Scope, query PreviewQuery) (PreviewPage, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionPreviewRead)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionPreviewRead, CapabilityRunRead)
 	if err != nil {
-		return PreviewPage{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityRunRead); err != nil {
 		return PreviewPage{}, err
 	}
 	if query.ImportRunID, err = normalizeUUID("import_run_id", query.ImportRunID); err != nil {

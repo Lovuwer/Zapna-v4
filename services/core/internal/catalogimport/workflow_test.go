@@ -43,7 +43,7 @@ func (store *recordingWorkflowStore) Supersede(_ context.Context, _ Scope, comma
 
 func TestCreateNormalizesScopeAndCommand(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{CreateEnabled: true})
+	service := NewService(store, StaticGuards{CreateEnabled: true}, allowingRouteAuthorizer{})
 	command := CreateCommand{
 		ImportRunID:       "44444444-4444-4444-8444-444444444444",
 		ParseRunID:        "55555555-5555-4555-8555-555555555555",
@@ -62,7 +62,7 @@ func TestCreateNormalizesScopeAndCommand(t *testing.T) {
 
 func TestValidateBuildsDeterministicPreview(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ValidateEnabled: true})
+	service := NewService(store, StaticGuards{ValidateEnabled: true}, allowingRouteAuthorizer{})
 	input := validPreviewInput()
 	_, err := service.Validate(context.Background(), validScope(), ValidateCommand{
 		ImportRunID:        "44444444-4444-4444-8444-444444444444",
@@ -84,7 +84,7 @@ func TestValidateBuildsDeterministicPreview(t *testing.T) {
 
 func TestDecisionEditAcceptStoresFullyNormalizedCandidate(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ValidateEnabled: true})
+	service := NewService(store, StaticGuards{ValidateEnabled: true}, allowingRouteAuthorizer{})
 	_, err := service.Decide(context.Background(), validScope(), DecisionCommand{
 		ImportRunID:        "44444444-4444-4444-8444-444444444444",
 		StagedRowID:        "66666666-6666-4666-8666-666666666666",
@@ -110,7 +110,7 @@ func TestDecisionEditAcceptStoresFullyNormalizedCandidate(t *testing.T) {
 
 func TestApproveRequiresCapabilityBeforeRepository(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ApproveEnabled: true})
+	service := NewService(store, StaticGuards{ApproveEnabled: true}, allowingRouteAuthorizer{})
 	command := ApprovalCommand{
 		ImportRunID:        "44444444-4444-4444-8444-444444444444",
 		ExpectedRunVersion: 2,
@@ -125,17 +125,16 @@ func TestApproveRequiresCapabilityBeforeRepository(t *testing.T) {
 func TestApproveRepositoryFailureRollsBackToCaller(t *testing.T) {
 	injected := errors.New("injected approval transaction rollback")
 	store := failureWorkflowStore{err: injected}
-	service := NewService(store, StaticGuards{ApproveEnabled: true})
-	_, err := service.Approve(context.Background(), Scope{
+	service := NewService(store, StaticGuards{ApproveEnabled: true}, allowingRouteAuthorizer{})
+	scope := Scope{
 		TenantID: validScope().TenantID, StoreID: validScope().StoreID,
-		OutletID: validScope().OutletID, RequestID: "approve-failure", ActorID: "actor-approver",
-		Capabilities: []Capability{CapabilityApprove},
-	}, ApprovalCommand{
-		ImportRunID:        "44444444-4444-4444-8444-444444444444",
-		ExpectedRunVersion: 2, ExpectedPreviewHash: validHash(),
-		IdempotencyKey: "approve-failure-key",
-		ApprovalEvidenceRef: "approval:failure",
-	})
+		OutletID: validScope().OutletID, RequestID: "approve-failure",
+		ActorID: "77777777-7777-4777-8777-777777777777",
+	}
+	command := validApprovalCommand(t, scope, "44444444-4444-4444-8444-444444444444", 2)
+	command.IdempotencyKey = "approve-failure-key"
+	command.ApprovalEvidenceRef = "approval:failure"
+	_, err := service.Approve(context.Background(), scope, command)
 	if !errors.Is(err, injected) {
 		t.Fatalf("approval failure=%v, want injected rollback", err)
 	}
@@ -143,13 +142,12 @@ func TestApproveRepositoryFailureRollsBackToCaller(t *testing.T) {
 
 func TestApproveRequiresCurrentPreviewHashBeforeRepository(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ApproveEnabled: true})
-	_, err := service.Approve(context.Background(), validScope(), ApprovalCommand{
-		ImportRunID:         "44444444-4444-4444-8444-444444444444",
-		ExpectedRunVersion:  2,
-		IdempotencyKey:      "approve-no-preview-hash",
-		ApprovalEvidenceRef: "approval:evidence",
-	})
+	service := NewService(store, StaticGuards{ApproveEnabled: true}, allowingRouteAuthorizer{})
+	scope := validScope()
+	scope.ActorID = "77777777-7777-4777-8777-777777777777"
+	command := validApprovalCommand(t, scope, "44444444-4444-4444-8444-444444444444", 2)
+	command.ExpectedPreviewHash = ""
+	_, err := service.Approve(context.Background(), scope, command)
 	if !errors.Is(err, ErrInvalidDomainValue) {
 		t.Fatalf("approval error = %v, want invalid preview hash", err)
 	}
@@ -193,7 +191,7 @@ func TestApprovalAndSupersedeStateEligibility(t *testing.T) {
 
 func TestDecisionRejectCannotCarryPublishCandidate(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ValidateEnabled: true})
+	service := NewService(store, StaticGuards{ValidateEnabled: true}, allowingRouteAuthorizer{})
 	_, err := service.Decide(context.Background(), validScope(), DecisionCommand{
 		ImportRunID:        "44444444-4444-4444-8444-444444444444",
 		StagedRowID:        "66666666-6666-4666-8666-666666666666",
@@ -217,7 +215,7 @@ func TestEveryWorkflowMutationRequiresIdempotencyKeyBeforeRepository(t *testing.
 		CreateEnabled:   true,
 		ValidateEnabled: true,
 		ApproveEnabled:  true,
-	})
+	}, allowingRouteAuthorizer{})
 	scope := validScope()
 	tests := []struct {
 		name string
@@ -284,7 +282,7 @@ func TestEveryWorkflowMutationRequiresIdempotencyKeyBeforeRepository(t *testing.
 
 func TestRevokePassesExpectedVersion(t *testing.T) {
 	store := &recordingWorkflowStore{}
-	service := NewService(store, StaticGuards{ApproveEnabled: true})
+	service := NewService(store, StaticGuards{ApproveEnabled: true}, allowingRouteAuthorizer{})
 	result, err := service.Revoke(context.Background(), validScope(), RevokeCommand{
 		ImportRunID:        "44444444-4444-4444-8444-444444444444",
 		ExpectedRunVersion: 3,
@@ -315,7 +313,7 @@ func validPreviewInput() PreviewInput {
 				RowSHA256:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			},
 			Candidate:       NormalizedCandidate{Fields: map[CandidateField]string{CandidateFieldProductName: "Chai"}},
-			Decision:        DecisionAccept,
+			Decision:        DecisionHold,
 			DecisionVersion: 1,
 		}},
 	}

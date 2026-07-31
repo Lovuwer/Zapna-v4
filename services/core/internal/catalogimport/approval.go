@@ -3,6 +3,9 @@ package catalogimport
 import (
 	"context"
 	"strings"
+
+	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 type ApprovalCommand struct {
@@ -11,6 +14,8 @@ type ApprovalCommand struct {
 	ExpectedPreviewHash string
 	IdempotencyKey      string
 	ApprovalEvidenceRef string
+	Authorization       authstepup.ProtectedResourceRouteAuthorization
+	authorizationHash   string
 }
 
 type ApprovalResult struct {
@@ -30,14 +35,38 @@ type RevokeCommand struct {
 type SupersedeCommand RevokeCommand
 
 func (service *workflowService) Approve(ctx context.Context, scope Scope, command ApprovalCommand) (ApprovalResult, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionApprove)
+	normalizedScope, err := scope.normalize()
 	if err != nil {
 		return ApprovalResult{}, err
 	}
-	if !normalizedScope.hasCapability(CapabilityApprove) {
+	snapshot, authorized := command.Authorization.Snapshot()
+	if !authorized {
 		return ApprovalResult{}, approvalProblem()
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {
+		return ApprovalResult{}, err
+	}
+	expectedScope := tenantscope.Scope{
+		TenantID: normalizedScope.TenantID,
+		StoreID:  normalizedScope.StoreID,
+		OutletID: normalizedScope.OutletID,
+	}
+	if snapshot.ActionKey != authstepup.StepUpActionCatalogImportApprove ||
+		snapshot.Capability != string(CapabilityApprove) ||
+		snapshot.ActorID != normalizedScope.ActorID ||
+		snapshot.ActorType != authstepup.ActorTypeTenantMember ||
+		snapshot.Scope != expectedScope ||
+		snapshot.TargetType != "catalog_import_run" ||
+		snapshot.TargetID != command.ImportRunID ||
+		snapshot.ExpectedVersion != command.ExpectedRunVersion {
+		return ApprovalResult{}, approvalProblem()
+	}
+	if _, err := authstepup.ParseTargetHash(snapshot.TargetHash); err != nil {
+		return ApprovalResult{}, approvalProblem()
+	}
+	command.authorizationHash = snapshot.TargetHash
+	normalizedScope, err = service.guardNormalizedScope(ctx, normalizedScope, GuardedActionApprove)
+	if err != nil {
 		return ApprovalResult{}, err
 	}
 	command.IdempotencyKey = strings.TrimSpace(command.IdempotencyKey)
@@ -54,11 +83,8 @@ func (service *workflowService) Approve(ctx context.Context, scope Scope, comman
 }
 
 func (service *workflowService) Revoke(ctx context.Context, scope Scope, command RevokeCommand) (ImportRun, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionApprove)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionApprove, CapabilityApprove)
 	if err != nil {
-		return ImportRun{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityApprove); err != nil {
 		return ImportRun{}, err
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {
@@ -83,11 +109,8 @@ func (service *workflowService) Supersede(
 	scope Scope,
 	command SupersedeCommand,
 ) (ImportRun, error) {
-	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionApprove)
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionApprove, CapabilityApprove)
 	if err != nil {
-		return ImportRun{}, err
-	}
-	if err := normalizedScope.requireCapability(CapabilityApprove); err != nil {
 		return ImportRun{}, err
 	}
 	normalized := RevokeCommand(command)
