@@ -413,7 +413,14 @@ func exercisePlan04ConcurrentInvariants(t *testing.T) {
 		t, state, "mapping.profile.revoked", active.MappingProfileID,
 		MappingProfileRevokeIdempotencyScope, revokeKeys[:], 1, 1,
 	)
-	assertPlan04CrossTenantRLS(t, state)
+	assertPlan04CrossTenantRLS(t, state, plan04CrossTenantRows{
+		SuggestionID:     target.SuggestionID,
+		ProfileID:        active.MappingProfileID,
+		IdempotencyScope: MappingProfileCreateIdempotencyScope,
+		IdempotencyKey:   createKey,
+		AuditAction:      "mapping.profile.created",
+		AuditTargetID:    profile.MappingProfileID,
+	})
 }
 
 type plan04ContenderResult[T any] struct {
@@ -649,30 +656,82 @@ func assertPlan04ProfileState(
 	}
 }
 
-func assertPlan04CrossTenantRLS(t *testing.T, state plan04LiveState) {
+type plan04CrossTenantRows struct {
+	SuggestionID     string
+	ProfileID        string
+	IdempotencyScope string
+	IdempotencyKey   string
+	AuditAction      string
+	AuditTargetID    string
+}
+
+func assertPlan04CrossTenantRLS(
+	t *testing.T,
+	state plan04LiveState,
+	rows plan04CrossTenantRows,
+) {
 	t.Helper()
-	other := state
-	other.request.Scope.TenantID = uuid.NewString()
-	other.request.RequestID = uuid.NewString()
-	for _, query := range []string{
-		`SELECT count(*) FROM public.mapping_suggestion
-		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`,
-		`SELECT count(*) FROM public.mapping_profile
-		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`,
-		`SELECT count(*) FROM public.idempotency_record
-		 WHERE tenant_id=$1::uuid AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
-		`SELECT count(*) FROM public.api_audit_log
-		 WHERE tenant_id=$1::uuid AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
-	} {
+	originalTenantID := state.request.Scope.TenantID
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+	}{
+		{
+			name: "suggestion",
+			query: `SELECT count(*) FROM public.mapping_suggestion
+			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			   AND suggestion_id=$4::uuid`,
+			args: []any{
+				originalTenantID,
+				state.request.Scope.StoreID,
+				state.request.Scope.OutletID,
+				rows.SuggestionID,
+			},
+		},
+		{
+			name: "profile",
+			query: `SELECT count(*) FROM public.mapping_profile
+			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			   AND mapping_profile_id=$4::uuid`,
+			args: []any{
+				originalTenantID,
+				state.request.Scope.StoreID,
+				state.request.Scope.OutletID,
+				rows.ProfileID,
+			},
+		},
+		{
+			name: "idempotency",
+			query: `SELECT count(*) FROM public.idempotency_record
+			 WHERE tenant_id=$1::uuid AND scope=$2 AND key=$3`,
+			args: []any{originalTenantID, rows.IdempotencyScope, rows.IdempotencyKey},
+		},
+		{
+			name: "audit",
+			query: `SELECT count(*) FROM public.api_audit_log
+			 WHERE tenant_id=$1::uuid AND action=$2 AND target_id=$3`,
+			args: []any{originalTenantID, rows.AuditAction, rows.AuditTargetID},
+		},
+	}
+	for _, check := range checks {
+		if count := plan04TenantCount(t, state, check.query, check.args...); count != 1 {
+			t.Fatalf("original-tenant %s positive control count=%d, want 1", check.name, count)
+		}
+	}
+
+	hostile := state
+	hostile.request.Scope.TenantID = uuid.NewString()
+	hostile.request.RequestID = uuid.NewString()
+	for _, check := range checks {
 		if count := plan04TenantCount(
-			t,
-			other,
-			query,
-			other.request.Scope.TenantID,
-			other.request.Scope.StoreID,
-			other.request.Scope.OutletID,
+			t, hostile, check.query, check.args...,
 		); count != 0 {
-			t.Fatalf("cross-tenant RLS query exposed %d rows: %s", count, query)
+			t.Fatalf(
+				"hostile tenant exposed %d original-tenant %s rows",
+				count,
+				check.name,
+			)
 		}
 	}
 }
