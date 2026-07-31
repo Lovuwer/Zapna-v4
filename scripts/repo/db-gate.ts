@@ -628,6 +628,14 @@ const v2024CatalogTables = [
   "catalog_publish_ledger",
   "catalog_publish_approval_evidence",
 ];
+const v2025CatalogImportMigrationPath =
+  `${migrationDir}/202607300025_v2_025_catalog_import_publish.sql`;
+const v2025CatalogImportTables = [
+  "catalog_import_run",
+  "catalog_import_row_decision",
+  "catalog_apply_ledger",
+  "catalog_apply_recovery_evidence",
+];
 const v2033ImportParserMigrationPaths = [
   `${migrationDir}/202607110033_v2_033_import_parser.sql`,
   `${migrationDir}/202607160033_v2_033_parse_worker.sql`,
@@ -855,6 +863,14 @@ const v2032GuardrailCodes = [
 
 export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const sql = await readMigrations(root);
+  const v2025CatalogImportMigrationSQL = await readTextIfExists(
+    root,
+    v2025CatalogImportMigrationPath,
+  );
+  const v2025MigrationNames = await readMigrationNamesMatching(
+    root,
+    (entry) => /_v2_025_/i.test(entry),
+  );
   const v2033ImportParserQueries = await readTextIfExists(
     root,
     v2033ImportParserQueryPath,
@@ -2554,6 +2570,12 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     ),
   );
   checks.push(...v2024CatalogChecks(sql));
+  checks.push(
+    ...v2025CatalogImportChecks(
+      v2025CatalogImportMigrationSQL,
+      v2025MigrationNames,
+    ),
+  );
   checks.push(...v2033SqlContractChecks(
     v2033ImportParserMigrations,
     v2033ImportParserQueries,
@@ -2635,6 +2657,16 @@ async function readMigrationsMatching(root, predicate) {
     sqlFiles.map((entry) => readFile(join(root, migrationDir, entry), "utf8")),
   );
   return contents.join("\n\n");
+}
+
+async function readMigrationNamesMatching(root, predicate) {
+  try {
+    return (await readdir(join(root, migrationDir)))
+      .filter((entry) => entry.endsWith(".sql") && predicate(entry))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 async function readJsonIfExists(root, path) {
@@ -6398,6 +6430,153 @@ function v2024CatalogChecks(sql) {
       [v2024CatalogMigrationPath],
     ),
   ];
+}
+
+function v2025CatalogImportChecks(migrationSQL, migrationNames) {
+  const expectedName = "202607300025_v2_025_catalog_import_publish.sql";
+  return [
+    check(
+      migrationNames.length === 1
+        && migrationNames[0] === expectedName
+        && migrationSQL.trim() !== "",
+      "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
+      "V2-025 Plan02 uses the one reserved catalog-import persistence migration path.",
+      `Keep exactly one V2-025 migration candidate at ${v2025CatalogImportMigrationPath}; do not split, renumber, or duplicate the reserved Plan02 migration.`,
+      [v2025CatalogImportMigrationPath],
+    ),
+    check(
+      v2025ForwardSchemaIsStrict(migrationSQL),
+      "DRIFT-DB-V2-025-FORWARD-SCHEMA",
+      "V2-025 Plan02 declares the scoped import, decision, apply, recovery, approval, and receipt linkage schema.",
+      "Restore the four scoped V2-025 tables, exact V2-033/V2-024 composite links, closed apply/recovery states, nullable legacy-safe approval fields, unique receipt link, and transaction-bound transition guards.",
+      [v2025CatalogImportMigrationPath],
+    ),
+    check(
+      v2025RLSIsStrict(migrationSQL),
+      "DRIFT-DB-V2-025-RLS",
+      "Every new V2-025 table enables and forces exact app.tenant_id RLS.",
+      "Enable and force RLS on every new V2-025 table and add strict tenant isolation policies with both USING and WITH CHECK.",
+      [v2025CatalogImportMigrationPath],
+    ),
+    check(
+      v2025ACLIsStrict(migrationSQL),
+      "DRIFT-DB-V2-025-ACL",
+      "V2-025 Plan02 preserves owner authority, security-invoker guards, bounded runtime DML, and immutable recovery evidence.",
+      "Use only security-invoker V2-025 guards, revoke function access from PUBLIC/runtime, grant bounded runtime table DML, and forbid recovery-evidence update/delete.",
+      [v2025CatalogImportMigrationPath],
+    ),
+    check(
+      v2025MigrationIsAdditiveOnly(migrationSQL),
+      "DRIFT-DB-V2-025-ADDITIVE-ONLY",
+      "V2-025 Plan02 is forward-only and does not rewrite immutable predecessor data or introduce V2-068 stock authority.",
+      "Remove historical data rewrites, destructive DDL, predecessor-table mutation, V2-068 schema, or executable rollback from the V2-025 Plan02 candidate.",
+      [v2025CatalogImportMigrationPath],
+    ),
+  ];
+}
+
+function v2025ForwardSchemaIsStrict(sql) {
+  if (
+    !v2025CatalogImportTables.every((table) =>
+      new RegExp(`CREATE\\s+TABLE\\s+public\\.${table}\\s*\\(`, "i").test(sql),
+    )
+  ) {
+    return false;
+  }
+  const required = [
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*import_run_id\s*\)/i,
+    /REFERENCES\s+public\.stock_import_parse_run\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*\)/i,
+    /REFERENCES\s+public\.stock_import_staged_row\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*parse_run_id\s*,\s*staged_row_id\s*\)/i,
+    /apply_state\s+text\s+NOT\s+NULL[\s\S]*?pending[\s\S]*?applied[\s\S]*?failed[\s\S]*?repair_required[\s\S]*?rolled_forward/i,
+    /classification\s+text\s+NOT\s+NULL[\s\S]*?confirmed_rollback[\s\S]*?ambiguous_or_mismatch[\s\S]*?confirmed_committed/i,
+    /ALTER\s+TABLE\s+public\.catalog_publish_approval_evidence[\s\S]*?ADD\s+COLUMN\s+v2_025_import_run_version[\s\S]*?ADD\s+COLUMN\s+v2_025_preview_hash[\s\S]*?ADD\s+COLUMN\s+v2_025_approved_decision_set_hash[\s\S]*?ADD\s+COLUMN\s+v2_025_provenance_hash[\s\S]*?ADD\s+COLUMN\s+v2_025_apply_ledger_id/i,
+    /ALTER\s+TABLE\s+public\.catalog_publish_ledger\s+ADD\s+COLUMN\s+apply_ledger_id\s+uuid/i,
+    /CREATE\s+UNIQUE\s+INDEX\s+catalog_publish_ledger_v2_025_apply_unique[\s\S]*?WHERE\s+apply_ledger_id\s+IS\s+NOT\s+NULL/i,
+    /CREATE\s+TRIGGER\s+catalog_apply_ledger_transition_guard/i,
+    /CREATE\s+CONSTRAINT\s+TRIGGER\s+catalog_publish_receipt_apply_state_guard[\s\S]*?DEFERRABLE\s+INITIALLY\s+DEFERRED/i,
+    /v2_025_catalog_import_publish_expand_only/i,
+  ];
+  return required.every((pattern) => pattern.test(sql));
+}
+
+function v2025RLSIsStrict(sql) {
+  return v2025CatalogImportTables.every((table) => {
+    const qualified = `public\\.${table}`;
+    const policy = policyDefinition(
+      sql,
+      `${table}_tenant_isolation`,
+      `public.${table}`,
+    );
+    return (
+      new RegExp(
+        `ALTER\\s+TABLE\\s+${qualified}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(sql)
+      && new RegExp(
+        `ALTER\\s+TABLE\\s+${qualified}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(sql)
+      && tenantPolicyEnforcesCurrentTenant(policy)
+    );
+  });
+}
+
+function v2025ACLIsStrict(sql) {
+  const functions = [
+    "enforce_catalog_import_run_state_v1",
+    "enforce_catalog_import_row_decision_write_v1",
+    "reject_catalog_apply_recovery_evidence_mutation_v1",
+    "enforce_catalog_apply_ledger_initial_state_v1",
+    "enforce_catalog_apply_ledger_transition_v1",
+    "enforce_catalog_publish_receipt_apply_state_v1",
+  ];
+  return (
+    !/\bSECURITY\s+DEFINER\b/i.test(sql)
+    && functions.every((name) =>
+      new RegExp(
+        `CREATE\\s+FUNCTION\\s+public\\.${name}\\s*\\(\\s*\\)[\\s\\S]*?SECURITY\\s+INVOKER`,
+        "i",
+      ).test(sql),
+    )
+    && functions.every((name) =>
+      new RegExp(
+        `REVOKE\\s+ALL\\s+ON\\s+FUNCTION\\s+public\\.${name}\\s*\\(\\s*\\)\\s+FROM\\s+PUBLIC\\s*,\\s*zapna_core_runtime`,
+        "i",
+      ).test(sql),
+    )
+    && /GRANT\s+SELECT\s*,\s*INSERT\s*,\s*UPDATE\s+ON\s+public\.catalog_import_run\s*,\s*public\.catalog_import_row_decision\s*,\s*public\.catalog_apply_ledger\s+TO\s+zapna_core_runtime/i.test(
+      oneLine(sql),
+    )
+    && /GRANT\s+SELECT\s*,\s*INSERT\s+ON\s+public\.catalog_apply_recovery_evidence\s+TO\s+zapna_core_runtime/i.test(
+      oneLine(sql),
+    )
+    && /REVOKE\s+UPDATE\s*,\s*DELETE\s+ON\s+public\.catalog_apply_recovery_evidence\s+FROM\s+zapna_core_runtime/i.test(
+      oneLine(sql),
+    )
+    && !/\bGRANT\s+(?:ALL|DELETE|TRUNCATE)\b/i.test(sql)
+  );
+}
+
+function v2025MigrationIsAdditiveOnly(sql) {
+  const active = stripSQLComments(stripGooseDownSections(sql));
+  return (
+    active.trim() !== ""
+    && !/(?:^|;)\s*(?:UPDATE|DELETE\s+FROM|TRUNCATE)\b/i.test(
+      active,
+    )
+    && !/\b(?:DROP\s+(?:TABLE|COLUMN|CONSTRAINT)|ALTER\s+COLUMN|RENAME\s+(?:TABLE|COLUMN))\b/i.test(
+      active,
+    )
+    && !/\b(?:stock_commitment|stock_consumption|available_to_sell|inventory_account|v2_068)\b/i.test(
+      active,
+    )
+    && !/ALTER\s+TABLE\s+public\.(?:stock_import_parse_run|stock_import_staged_row)\b/i.test(
+      active,
+    )
+    && /--\s*\+goose\s+Down[\s\S]*?RAISE\s+EXCEPTION\s+'v2_025_catalog_import_publish_expand_only'/i.test(
+      sql,
+    )
+  );
 }
 
 const v2033ContractCodes = [

@@ -1,0 +1,347 @@
+-- name: CreateCatalogImportRun :one
+INSERT INTO catalog_import_run (
+  tenant_id, store_id, outlet_id, import_run_id, parse_run_id,
+  parse_run_version, mapping_profile_id, mapping_profile_version,
+  stock_mutation_mode, state, version, created_by_actor_id
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
+  @parse_run_id::uuid, @parse_run_version::bigint,
+  sqlc.narg('mapping_profile_id')::uuid,
+  sqlc.narg('mapping_profile_version')::bigint,
+  @stock_mutation_mode::text, 'created', 1,
+  @created_by_actor_id::text
+)
+RETURNING import_run_id, parse_run_id, state, version, created_at, updated_at;
+
+-- name: LockCatalogImportRun :one
+SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
+       mapping_profile_version, stock_mutation_mode, state, version,
+       preview_hash, approved_decision_set_hash, provenance_hash,
+       approved_by_actor_id, approved_at, applied_at
+FROM catalog_import_run
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND import_run_id=@import_run_id::uuid
+FOR UPDATE;
+
+-- name: GetCatalogImportRun :one
+SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
+       mapping_profile_version, stock_mutation_mode, state, version,
+       preview_hash, approved_decision_set_hash, provenance_hash,
+       preview_summary_json, accepted_row_count, needs_review_row_count,
+       rejected_row_count, duplicate_candidate_count, missing_price_count,
+       missing_stock_count, suspicious_unit_count, price_above_mrp_count,
+       unsafe_image_count, inactive_row_count, created_by_actor_id,
+       approved_by_actor_id, approved_at, applied_at, created_at, updated_at
+FROM catalog_import_run
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND import_run_id=@import_run_id::uuid;
+
+-- name: TransitionCatalogImportRun :one
+UPDATE catalog_import_run
+SET state=@new_state::text,
+    version=version+1,
+    preview_hash=sqlc.narg('preview_hash')::text,
+    approved_decision_set_hash=sqlc.narg('approved_decision_set_hash')::text,
+    provenance_hash=sqlc.narg('provenance_hash')::text,
+    preview_summary_json=sqlc.narg('preview_summary_json')::jsonb,
+    accepted_row_count=@accepted_row_count::integer,
+    needs_review_row_count=@needs_review_row_count::integer,
+    rejected_row_count=@rejected_row_count::integer,
+    duplicate_candidate_count=@duplicate_candidate_count::integer,
+    missing_price_count=@missing_price_count::integer,
+    missing_stock_count=@missing_stock_count::integer,
+    suspicious_unit_count=@suspicious_unit_count::integer,
+    price_above_mrp_count=@price_above_mrp_count::integer,
+    unsafe_image_count=@unsafe_image_count::integer,
+    inactive_row_count=@inactive_row_count::integer,
+    approved_by_actor_id=sqlc.narg('approved_by_actor_id')::text,
+    approved_at=sqlc.narg('approved_at')::timestamptz,
+    applied_at=sqlc.narg('applied_at')::timestamptz
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND import_run_id=@import_run_id::uuid
+  AND version=@expected_version::bigint
+RETURNING import_run_id, state, version, preview_hash,
+          approved_decision_set_hash, provenance_hash, updated_at;
+
+-- name: ListCatalogImportPreviewRows :many
+SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
+       staged.normalized_values_json, staged.parser_errors_json, staged.row_hash,
+       decision.decision_id, decision.decision, decision.normalized_approved_json,
+       decision.validation_errors_json, decision.warnings_json,
+       decision.observation_provenance_json, decision.observation_provenance_hash,
+       decision.reviewed_by_actor_id, decision.row_version
+FROM catalog_import_run run
+JOIN stock_import_staged_row staged
+  ON staged.tenant_id=run.tenant_id AND staged.store_id=run.store_id
+ AND staged.outlet_id=run.outlet_id AND staged.parse_run_id=run.parse_run_id
+LEFT JOIN catalog_import_row_decision decision
+  ON decision.tenant_id=run.tenant_id AND decision.store_id=run.store_id
+ AND decision.outlet_id=run.outlet_id AND decision.import_run_id=run.import_run_id
+ AND decision.staged_row_id=staged.staged_row_id
+WHERE run.tenant_id=@tenant_id::uuid AND run.store_id=@store_id::uuid
+  AND run.outlet_id=@outlet_id::uuid AND run.import_run_id=@import_run_id::uuid
+  AND (staged.source_sheet_name, staged.source_row_number, staged.staged_row_id)
+      > (@after_source_sheet_name::text, @after_source_row_number::integer,
+         @after_staged_row_id::uuid)
+ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
+LIMIT @limit_count::integer;
+
+-- name: UpsertCatalogImportRowDecision :one
+INSERT INTO catalog_import_row_decision (
+  tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
+  staged_row_id, decision, normalized_approved_json, validation_errors_json,
+  warnings_json, observation_provenance_json, observation_provenance_hash,
+  reviewed_by_actor_id, row_version, row_hash
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
+  @parse_run_id::uuid, @decision_id::uuid, @staged_row_id::uuid, @decision::text,
+  @normalized_approved_json::jsonb, @validation_errors_json::jsonb,
+  @warnings_json::jsonb, @observation_provenance_json::jsonb,
+  @observation_provenance_hash::text,
+  sqlc.narg('reviewed_by_actor_id')::text, 1,
+  @row_hash::text
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)
+DO UPDATE SET
+  decision=EXCLUDED.decision,
+  normalized_approved_json=EXCLUDED.normalized_approved_json,
+  validation_errors_json=EXCLUDED.validation_errors_json,
+  warnings_json=EXCLUDED.warnings_json,
+  observation_provenance_json=EXCLUDED.observation_provenance_json,
+  observation_provenance_hash=EXCLUDED.observation_provenance_hash,
+  reviewed_by_actor_id=EXCLUDED.reviewed_by_actor_id,
+  row_version=catalog_import_row_decision.row_version+1,
+  row_hash=EXCLUDED.row_hash,
+  updated_at=statement_timestamp()
+WHERE catalog_import_row_decision.row_version=@expected_row_version::bigint
+  AND EXISTS (
+    SELECT 1 FROM catalog_import_run run
+    WHERE run.tenant_id=EXCLUDED.tenant_id AND run.store_id=EXCLUDED.store_id
+      AND run.outlet_id=EXCLUDED.outlet_id AND run.import_run_id=EXCLUDED.import_run_id
+      AND run.state IN ('preview_ready','review_in_progress')
+  )
+RETURNING decision_id, staged_row_id, decision, row_version, row_hash, updated_at;
+
+-- name: LockCatalogImportApprovalAndPendingApply :one
+SELECT run.import_run_id, run.version AS import_run_version, run.state,
+       run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.approved_by_actor_id, run.approved_at,
+       apply.apply_ledger_id, apply.apply_state, apply.version AS apply_version,
+       apply.attempt_fence_digest
+FROM catalog_import_run run
+LEFT JOIN LATERAL (
+  SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
+         ledger.attempt_fence_digest
+  FROM catalog_apply_ledger ledger
+  WHERE ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
+    AND ledger.outlet_id=run.outlet_id AND ledger.import_run_id=run.import_run_id
+    AND ledger.apply_state='pending'
+  FOR UPDATE
+) apply ON true
+WHERE run.tenant_id=@tenant_id::uuid AND run.store_id=@store_id::uuid
+  AND run.outlet_id=@outlet_id::uuid AND run.import_run_id=@import_run_id::uuid
+FOR UPDATE OF run;
+
+-- name: InsertCatalogImportApprovalEvidence :one
+INSERT INTO catalog_publish_approval_evidence (
+  tenant_id, store_id, outlet_id, source_import_run_id, approved_evidence_ref,
+  approved_evidence_hash, approved_rows_hash, approved_by_actor_id, approved_at,
+  approved_row_count, state, v2_025_import_run_version, v2_025_preview_hash,
+  v2_025_approved_decision_set_hash, v2_025_provenance_hash,
+  v2_025_apply_ledger_id
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
+  @approved_evidence_ref::text, @approved_evidence_hash::text,
+  @approved_rows_hash::text, @approved_by_actor_id::text, @approved_at::timestamptz,
+  @approved_row_count::integer, 'approved', @import_run_version::bigint,
+  @preview_hash::text, @approved_decision_set_hash::text, @provenance_hash::text,
+  @apply_ledger_id::uuid
+)
+RETURNING approved_evidence_ref, state, created_at;
+
+-- name: RevokeCatalogImportApprovalEvidence :one
+UPDATE catalog_publish_approval_evidence
+SET state='revoked'
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND source_import_run_id=@import_run_id::uuid
+  AND approved_evidence_ref=@approved_evidence_ref::text AND state='approved'
+  AND v2_025_apply_ledger_id=@apply_ledger_id::uuid
+RETURNING approved_evidence_ref, state;
+
+-- name: SupersedeCatalogImportApprovalEvidence :one
+UPDATE catalog_publish_approval_evidence
+SET state='superseded'
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND source_import_run_id=@import_run_id::uuid
+  AND approved_evidence_ref=@approved_evidence_ref::text AND state='approved'
+  AND v2_025_apply_ledger_id=@apply_ledger_id::uuid
+RETURNING approved_evidence_ref, state;
+
+-- name: CreateCatalogApplyLedger :one
+INSERT INTO catalog_apply_ledger (
+  tenant_id, store_id, outlet_id, apply_ledger_id, import_run_id,
+  import_run_version, apply_state, approved_preview_hash,
+  approved_decision_set_hash, approved_provenance_hash, approved_row_count,
+  source_observed_at, source_observed_at_provenance, source_observation_digest,
+  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @apply_ledger_id::uuid,
+  @import_run_id::uuid, @import_run_version::bigint, 'pending',
+  @approved_preview_hash::text, @approved_decision_set_hash::text,
+  @approved_provenance_hash::text, @approved_row_count::integer,
+  sqlc.narg('source_observed_at')::timestamptz,
+  @source_observed_at_provenance::jsonb,
+  @source_observation_digest::text, @applied_by_actor_id::text,
+  @approved_by_actor_id::text, @attempt_fence_digest::text
+)
+RETURNING apply_ledger_id, import_run_id, apply_state, version, created_at;
+
+-- name: ListCatalogImportApprovedRows :many
+SELECT decision.decision_id, decision.staged_row_id, decision.decision,
+       decision.normalized_approved_json, decision.observation_provenance_json,
+       decision.observation_provenance_hash, decision.row_version,
+       decision.row_hash, run.preview_hash, run.approved_decision_set_hash,
+       run.provenance_hash
+FROM catalog_import_row_decision decision
+JOIN catalog_import_run run
+  ON run.tenant_id=decision.tenant_id AND run.store_id=decision.store_id
+ AND run.outlet_id=decision.outlet_id AND run.import_run_id=decision.import_run_id
+WHERE decision.tenant_id=@tenant_id::uuid AND decision.store_id=@store_id::uuid
+  AND decision.outlet_id=@outlet_id::uuid
+  AND decision.import_run_id=@import_run_id::uuid
+  AND run.state IN ('approved','applying')
+  AND decision.decision IN ('accept','edit_accept')
+ORDER BY decision.staged_row_id, decision.decision_id;
+
+-- name: InsertCatalogApplyPublishReceipt :one
+INSERT INTO catalog_publish_ledger (
+  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+  actor_id, approved_by_actor_id, approved_at, classification,
+  before_hash, after_hash, approved_row_count, category_row_count,
+  product_row_count, listing_row_count, stock_row_count, category_created_count,
+  category_updated_count, product_created_count, product_updated_count,
+  listing_created_count, listing_updated_count, listing_fanout_updated_count,
+  stock_created_count, stock_updated_count, idempotency_key_hash,
+  apply_ledger_id, created_at
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @publish_ledger_id::uuid,
+  @import_run_id::uuid, @actor_id::text, @approved_by_actor_id::text,
+  @approved_at::timestamptz, 'applied', @before_hash::text, @after_hash::text,
+  @approved_row_count::integer, @category_row_count::integer,
+  @product_row_count::integer, @listing_row_count::integer,
+  @stock_row_count::integer, @category_created_count::integer,
+  @category_updated_count::integer, @product_created_count::integer,
+  @product_updated_count::integer, @listing_created_count::integer,
+  @listing_updated_count::integer, @listing_fanout_updated_count::integer,
+  @stock_created_count::integer, @stock_updated_count::integer,
+  @idempotency_key_hash::text, @apply_ledger_id::uuid, statement_timestamp()
+)
+RETURNING publish_ledger_id, source_import_run_id, classification,
+          before_hash, after_hash, approved_row_count, apply_ledger_id, created_at;
+
+-- name: LinkCatalogApplyOutcome :one
+UPDATE catalog_apply_ledger
+SET apply_state='applied', version=version+1,
+    created_product_count=@created_product_count::integer,
+    updated_listing_count=@updated_listing_count::integer,
+    updated_stock_count=@updated_stock_count::integer,
+    stock_rebase_exception_count=@stock_rebase_exception_count::integer,
+    before_hash=@before_hash::text, after_hash=@after_hash::text,
+    applied_at=@applied_at::timestamptz
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND apply_ledger_id=@apply_ledger_id::uuid
+  AND import_run_id=@import_run_id::uuid AND apply_state='pending'
+  AND version=@expected_version::bigint
+RETURNING apply_ledger_id, apply_state, version, before_hash, after_hash, applied_at;
+
+-- name: GetCatalogApplyOutcome :one
+SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.version,
+       apply.approved_preview_hash, apply.approved_decision_set_hash,
+       apply.approved_provenance_hash, apply.approved_row_count,
+       apply.created_product_count, apply.updated_listing_count,
+       apply.updated_stock_count, apply.stock_rebase_exception_count,
+       apply.before_hash, apply.after_hash, apply.applied_at,
+       receipt.publish_ledger_id, receipt.classification
+FROM catalog_apply_ledger apply
+LEFT JOIN catalog_publish_ledger receipt
+  ON receipt.tenant_id=apply.tenant_id AND receipt.store_id=apply.store_id
+ AND receipt.outlet_id=apply.outlet_id AND receipt.apply_ledger_id=apply.apply_ledger_id
+WHERE apply.tenant_id=@tenant_id::uuid AND apply.store_id=@store_id::uuid
+  AND apply.outlet_id=@outlet_id::uuid AND apply.apply_ledger_id=@apply_ledger_id::uuid;
+
+-- name: InsertCatalogApplyRecoveryEvidence :one
+INSERT INTO catalog_apply_recovery_evidence (
+  tenant_id, store_id, outlet_id, recovery_evidence_id, apply_ledger_id,
+  import_run_id, prior_ledger_version, prior_import_run_version,
+  prior_apply_state, classification, protected_action_audit_ref,
+  protected_action_audit_digest, asserted_by_actor_id, attempt_fence_digest,
+  linked_publish_ledger_id, result_fact_digest, target_apply_state
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid,
+  @recovery_evidence_id::uuid, @apply_ledger_id::uuid, @import_run_id::uuid,
+  @prior_ledger_version::bigint, @prior_import_run_version::bigint,
+  @prior_apply_state::text, @classification::text,
+  @protected_action_audit_ref::text, @protected_action_audit_digest::text,
+  @asserted_by_actor_id::text, @attempt_fence_digest::text,
+  sqlc.narg('linked_publish_ledger_id')::uuid,
+  sqlc.narg('result_fact_digest')::text,
+  @target_apply_state::text
+)
+RETURNING recovery_evidence_id, apply_ledger_id, classification,
+          target_apply_state, statement_at;
+
+-- name: GetCatalogApplyRecoveryEvidence :one
+SELECT recovery_evidence_id, apply_ledger_id, import_run_id,
+       prior_ledger_version, prior_import_run_version, prior_apply_state,
+       classification, protected_action_audit_ref,
+       protected_action_audit_digest, asserted_by_actor_id,
+       attempt_fence_digest, linked_publish_ledger_id, result_fact_digest,
+       target_apply_state, statement_at
+FROM catalog_apply_recovery_evidence
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid
+  AND recovery_evidence_id=@recovery_evidence_id::uuid;
+
+-- name: ClassifyCatalogApplyFailure :one
+UPDATE catalog_apply_ledger
+SET apply_state=@target_apply_state::text, version=version+1,
+    protected_action_audit_ref=@protected_action_audit_ref::text,
+    transition_recovery_evidence_id=@recovery_evidence_id::uuid
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND apply_ledger_id=@apply_ledger_id::uuid
+  AND import_run_id=@import_run_id::uuid AND apply_state='pending'
+  AND version=@expected_version::bigint AND attempt_fence_digest=@attempt_fence_digest::text
+RETURNING apply_ledger_id, apply_state, version, updated_at;
+
+-- name: RetryCatalogApply :one
+UPDATE catalog_apply_ledger
+SET apply_state='pending', version=version+1,
+    attempt_fence_digest=@new_attempt_fence_digest::text,
+    protected_action_audit_ref=@protected_action_audit_ref::text,
+    transition_recovery_evidence_id=@recovery_evidence_id::uuid,
+    created_product_count=NULL, updated_listing_count=NULL, updated_stock_count=NULL,
+    stock_rebase_exception_count=NULL, before_hash=NULL, after_hash=NULL, applied_at=NULL
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND apply_ledger_id=@apply_ledger_id::uuid
+  AND import_run_id=@import_run_id::uuid
+  AND apply_state IN ('failed','repair_required')
+  AND version=@expected_version::bigint
+  AND attempt_fence_digest=@prior_attempt_fence_digest::text
+RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest, updated_at;
+
+-- name: RollForwardCatalogApply :one
+UPDATE catalog_apply_ledger
+SET apply_state='rolled_forward', version=version+1,
+    created_product_count=@created_product_count::integer,
+    updated_listing_count=@updated_listing_count::integer,
+    updated_stock_count=@updated_stock_count::integer,
+    stock_rebase_exception_count=@stock_rebase_exception_count::integer,
+    before_hash=@before_hash::text, after_hash=@after_hash::text,
+    applied_at=@applied_at::timestamptz,
+    protected_action_audit_ref=@protected_action_audit_ref::text,
+    transition_recovery_evidence_id=@recovery_evidence_id::uuid
+WHERE tenant_id=@tenant_id::uuid AND store_id=@store_id::uuid
+  AND outlet_id=@outlet_id::uuid AND apply_ledger_id=@apply_ledger_id::uuid
+  AND import_run_id=@import_run_id::uuid AND apply_state='repair_required'
+  AND version=@expected_version::bigint AND attempt_fence_digest=@attempt_fence_digest::text
+RETURNING apply_ledger_id, apply_state, version, before_hash, after_hash, applied_at;
