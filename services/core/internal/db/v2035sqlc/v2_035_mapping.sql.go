@@ -109,6 +109,69 @@ func (q *Queries) CountV2035MappingSuggestionsByProvider(ctx context.Context, db
 	return column_1, err
 }
 
+const createV2035MappingProfile = `-- name: CreateV2035MappingProfile :one
+INSERT INTO public.mapping_profile (
+  tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id,
+  import_kind, profile_version, field_map_json, created_from_run_id,
+  approved_by_actor_id, state, state_version, created_at, updated_at
+) VALUES (
+  $1::uuid, $2::uuid, $3::uuid,
+  $4::uuid, $5::uuid, $6::text,
+  $7::bigint, $8::jsonb,
+  $9::uuid, $10::text,
+  'approved', 1, $11::timestamptz, $11::timestamptz
+)
+RETURNING tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+`
+
+type CreateV2035MappingProfileParams struct {
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	MappingProfileID  string
+	ParseRunID        string
+	ImportKind        string
+	ProfileVersion    int64
+	FieldMapJson      []byte
+	CreatedFromRunID  string
+	ApprovedByActorID string
+	CreatedAt         time.Time
+}
+
+func (q *Queries) CreateV2035MappingProfile(ctx context.Context, db DBTX, arg CreateV2035MappingProfileParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, createV2035MappingProfile,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingProfileID,
+		arg.ParseRunID,
+		arg.ImportKind,
+		arg.ProfileVersion,
+		arg.FieldMapJson,
+		arg.CreatedFromRunID,
+		arg.ApprovedByActorID,
+		arg.CreatedAt,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createV2035MappingRun = `-- name: CreateV2035MappingRun :one
 INSERT INTO public.mapping_run (
   tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id,
@@ -189,6 +252,95 @@ func (q *Queries) CreateV2035MappingRun(ctx context.Context, db DBTX, arg Create
 	return i, err
 }
 
+const getV2035ActiveMappingProfile = `-- name: GetV2035ActiveMappingProfile :one
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND import_kind = $4::text
+  AND state = 'active'
+`
+
+type GetV2035ActiveMappingProfileParams struct {
+	TenantID   string
+	StoreID    string
+	OutletID   string
+	ImportKind string
+}
+
+func (q *Queries) GetV2035ActiveMappingProfile(ctx context.Context, db DBTX, arg GetV2035ActiveMappingProfileParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, getV2035ActiveMappingProfile,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportKind,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getV2035ActiveMappingProfileForUpdate = `-- name: GetV2035ActiveMappingProfileForUpdate :one
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND import_kind = $4::text
+  AND state = 'active'
+FOR UPDATE
+`
+
+type GetV2035ActiveMappingProfileForUpdateParams struct {
+	TenantID   string
+	StoreID    string
+	OutletID   string
+	ImportKind string
+}
+
+func (q *Queries) GetV2035ActiveMappingProfileForUpdate(ctx context.Context, db DBTX, arg GetV2035ActiveMappingProfileForUpdateParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, getV2035ActiveMappingProfileForUpdate,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportKind,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getV2035MappingGuardSnapshot = `-- name: GetV2035MappingGuardSnapshot :many
 SELECT guard_key, enabled, version
 FROM public.mapping_guard_policy
@@ -234,6 +386,50 @@ func (q *Queries) GetV2035MappingGuardSnapshot(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	return items, nil
+}
+
+const getV2035MappingProfileForUpdate = `-- name: GetV2035MappingProfileForUpdate :one
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND mapping_profile_id = $4::uuid
+FOR UPDATE
+`
+
+type GetV2035MappingProfileForUpdateParams struct {
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	MappingProfileID string
+}
+
+func (q *Queries) GetV2035MappingProfileForUpdate(ctx context.Context, db DBTX, arg GetV2035MappingProfileForUpdateParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, getV2035MappingProfileForUpdate,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingProfileID,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const getV2035MappingRun = `-- name: GetV2035MappingRun :one
@@ -337,6 +533,106 @@ func (q *Queries) GetV2035MappingRunForUpdate(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const getV2035MappingSuggestionForUpdate = `-- name: GetV2035MappingSuggestionForUpdate :one
+SELECT tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
+FROM public.mapping_suggestion
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND suggestion_id = $4::uuid
+FOR UPDATE
+`
+
+type GetV2035MappingSuggestionForUpdateParams struct {
+	TenantID     string
+	StoreID      string
+	OutletID     string
+	SuggestionID string
+}
+
+func (q *Queries) GetV2035MappingSuggestionForUpdate(ctx context.Context, db DBTX, arg GetV2035MappingSuggestionForUpdateParams) (MappingSuggestion, error) {
+	row := db.QueryRow(ctx, getV2035MappingSuggestionForUpdate,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.SuggestionID,
+	)
+	var i MappingSuggestion
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingRunID,
+		&i.ParseRunID,
+		&i.SuggestionID,
+		&i.SuggestionKey,
+		&i.ProviderKey,
+		&i.ProviderResultHash,
+		&i.SuggestionType,
+		&i.SourceRefKind,
+		&i.SourceColumnIndex,
+		&i.StagedRowID,
+		&i.TargetField,
+		&i.SuggestedValue,
+		&i.Confidence,
+		&i.ReasonCode,
+		&i.ReviewState,
+		&i.ReviewedByActorID,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getV2035PriorMappingProfileForUpdate = `-- name: GetV2035PriorMappingProfileForUpdate :one
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND import_kind = $4::text
+  AND profile_version = $5::bigint
+  AND state = 'superseded'
+FOR UPDATE
+`
+
+type GetV2035PriorMappingProfileForUpdateParams struct {
+	TenantID       string
+	StoreID        string
+	OutletID       string
+	ImportKind     string
+	ProfileVersion int64
+}
+
+func (q *Queries) GetV2035PriorMappingProfileForUpdate(ctx context.Context, db DBTX, arg GetV2035PriorMappingProfileForUpdateParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, getV2035PriorMappingProfileForUpdate,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportKind,
+		arg.ProfileVersion,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const insertV2035MappingSuggestion = `-- name: InsertV2035MappingSuggestion :exec
 INSERT INTO public.mapping_suggestion (
   tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id,
@@ -404,6 +700,219 @@ func (q *Queries) InsertV2035MappingSuggestion(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const listV2035MappingSuggestionsForProfile = `-- name: ListV2035MappingSuggestionsForProfile :many
+SELECT tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
+FROM public.mapping_suggestion
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND mapping_run_id = $4::uuid
+ORDER BY suggestion_id
+FOR UPDATE
+`
+
+type ListV2035MappingSuggestionsForProfileParams struct {
+	TenantID     string
+	StoreID      string
+	OutletID     string
+	MappingRunID string
+}
+
+func (q *Queries) ListV2035MappingSuggestionsForProfile(ctx context.Context, db DBTX, arg ListV2035MappingSuggestionsForProfileParams) ([]MappingSuggestion, error) {
+	rows, err := db.Query(ctx, listV2035MappingSuggestionsForProfile,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingRunID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MappingSuggestion{}
+	for rows.Next() {
+		var i MappingSuggestion
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.MappingRunID,
+			&i.ParseRunID,
+			&i.SuggestionID,
+			&i.SuggestionKey,
+			&i.ProviderKey,
+			&i.ProviderResultHash,
+			&i.SuggestionType,
+			&i.SourceRefKind,
+			&i.SourceColumnIndex,
+			&i.StagedRowID,
+			&i.TargetField,
+			&i.SuggestedValue,
+			&i.Confidence,
+			&i.ReasonCode,
+			&i.ReviewState,
+			&i.ReviewedByActorID,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listV2035MappingSuggestionsPage = `-- name: ListV2035MappingSuggestionsPage :many
+SELECT tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
+FROM public.mapping_suggestion
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND mapping_run_id = $4::uuid
+  AND (
+    NOT $5::boolean
+    OR (
+      source_ref_kind,
+      COALESCE(source_column_index, 0),
+      COALESCE(staged_row_id, '00000000-0000-0000-0000-000000000000'::uuid),
+      suggestion_id
+    ) > (
+      $6::text,
+      $7::integer,
+      COALESCE(NULLIF($8::text, '')::uuid,
+        '00000000-0000-0000-0000-000000000000'::uuid),
+      COALESCE(NULLIF($9::text, '')::uuid,
+        '00000000-0000-0000-0000-000000000000'::uuid)
+    )
+  )
+ORDER BY source_ref_kind,
+  COALESCE(source_column_index, 0),
+  COALESCE(staged_row_id, '00000000-0000-0000-0000-000000000000'::uuid),
+  suggestion_id
+LIMIT $10::integer
+`
+
+type ListV2035MappingSuggestionsPageParams struct {
+	TenantID               string
+	StoreID                string
+	OutletID               string
+	MappingRunID           string
+	HasCursor              bool
+	AfterSourceKind        string
+	AfterSourceColumnIndex int32
+	AfterStagedRowID       string
+	AfterSuggestionID      string
+	PageLimit              int32
+}
+
+func (q *Queries) ListV2035MappingSuggestionsPage(ctx context.Context, db DBTX, arg ListV2035MappingSuggestionsPageParams) ([]MappingSuggestion, error) {
+	rows, err := db.Query(ctx, listV2035MappingSuggestionsPage,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingRunID,
+		arg.HasCursor,
+		arg.AfterSourceKind,
+		arg.AfterSourceColumnIndex,
+		arg.AfterStagedRowID,
+		arg.AfterSuggestionID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MappingSuggestion{}
+	for rows.Next() {
+		var i MappingSuggestion
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.MappingRunID,
+			&i.ParseRunID,
+			&i.SuggestionID,
+			&i.SuggestionKey,
+			&i.ProviderKey,
+			&i.ProviderResultHash,
+			&i.SuggestionType,
+			&i.SourceRefKind,
+			&i.SourceColumnIndex,
+			&i.StagedRowID,
+			&i.TargetField,
+			&i.SuggestedValue,
+			&i.Confidence,
+			&i.ReasonCode,
+			&i.ReviewState,
+			&i.ReviewedByActorID,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockV2035MappingProfileScope = `-- name: LockV2035MappingProfileScope :one
+SELECT outlet_id
+FROM public.outlet
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+FOR UPDATE
+`
+
+type LockV2035MappingProfileScopeParams struct {
+	TenantID string
+	StoreID  string
+	OutletID string
+}
+
+func (q *Queries) LockV2035MappingProfileScope(ctx context.Context, db DBTX, arg LockV2035MappingProfileScopeParams) (string, error) {
+	row := db.QueryRow(ctx, lockV2035MappingProfileScope, arg.TenantID, arg.StoreID, arg.OutletID)
+	var outlet_id string
+	err := row.Scan(&outlet_id)
+	return outlet_id, err
+}
+
+const nextV2035MappingProfileVersion = `-- name: NextV2035MappingProfileVersion :one
+SELECT (COALESCE(MAX(profile_version), 0) + 1)::bigint
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND import_kind = $4::text
+`
+
+type NextV2035MappingProfileVersionParams struct {
+	TenantID   string
+	StoreID    string
+	OutletID   string
+	ImportKind string
+}
+
+func (q *Queries) NextV2035MappingProfileVersion(ctx context.Context, db DBTX, arg NextV2035MappingProfileVersionParams) (int64, error) {
+	row := db.QueryRow(ctx, nextV2035MappingProfileVersion,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportKind,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const resolveV2035MappingWorkerScope = `-- name: ResolveV2035MappingWorkerScope :one
 SELECT resolved.tenant_id::uuid AS tenant_id,
   resolved.store_id::uuid AS store_id,
@@ -435,6 +944,77 @@ func (q *Queries) ResolveV2035MappingWorkerScope(ctx context.Context, db DBTX, m
 	return i, err
 }
 
+const reviewV2035MappingSuggestion = `-- name: ReviewV2035MappingSuggestion :one
+UPDATE public.mapping_suggestion
+SET review_state = $1::text,
+    reviewed_by_actor_id = $2::text,
+    suggested_value = CASE
+      WHEN $1::text = 'edited' THEN $3::text
+      ELSE suggested_value
+    END,
+    version = version + 1,
+    updated_at = $4::timestamptz
+WHERE tenant_id = $5::uuid
+  AND store_id = $6::uuid
+  AND outlet_id = $7::uuid
+  AND suggestion_id = $8::uuid
+  AND review_state = 'suggested'
+  AND version = $9::bigint
+RETURNING tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
+`
+
+type ReviewV2035MappingSuggestionParams struct {
+	ReviewState       string
+	ReviewedByActorID string
+	EditedValue       string
+	UpdatedAt         time.Time
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	SuggestionID      string
+	ExpectedVersion   int64
+}
+
+func (q *Queries) ReviewV2035MappingSuggestion(ctx context.Context, db DBTX, arg ReviewV2035MappingSuggestionParams) (MappingSuggestion, error) {
+	row := db.QueryRow(ctx, reviewV2035MappingSuggestion,
+		arg.ReviewState,
+		arg.ReviewedByActorID,
+		arg.EditedValue,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.SuggestionID,
+		arg.ExpectedVersion,
+	)
+	var i MappingSuggestion
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingRunID,
+		&i.ParseRunID,
+		&i.SuggestionID,
+		&i.SuggestionKey,
+		&i.ProviderKey,
+		&i.ProviderResultHash,
+		&i.SuggestionType,
+		&i.SourceRefKind,
+		&i.SourceColumnIndex,
+		&i.StagedRowID,
+		&i.TargetField,
+		&i.SuggestedValue,
+		&i.Confidence,
+		&i.ReasonCode,
+		&i.ReviewState,
+		&i.ReviewedByActorID,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setV2035MappingWorkerContext = `-- name: SetV2035MappingWorkerContext :exec
 SELECT set_config('app.mapping_run_id', $1::text, true)
 `
@@ -442,6 +1022,62 @@ SELECT set_config('app.mapping_run_id', $1::text, true)
 func (q *Queries) SetV2035MappingWorkerContext(ctx context.Context, db DBTX, mappingRunID string) error {
 	_, err := db.Exec(ctx, setV2035MappingWorkerContext, mappingRunID)
 	return err
+}
+
+const transitionV2035MappingProfile = `-- name: TransitionV2035MappingProfile :one
+UPDATE public.mapping_profile
+SET state = $1::text,
+    state_version = state_version + 1,
+    updated_at = $2::timestamptz
+WHERE tenant_id = $3::uuid
+  AND store_id = $4::uuid
+  AND outlet_id = $5::uuid
+  AND mapping_profile_id = $6::uuid
+  AND state = $7::text
+  AND state_version = $8::bigint
+RETURNING tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+`
+
+type TransitionV2035MappingProfileParams struct {
+	ToState              string
+	UpdatedAt            time.Time
+	TenantID             string
+	StoreID              string
+	OutletID             string
+	MappingProfileID     string
+	FromState            string
+	ExpectedStateVersion int64
+}
+
+func (q *Queries) TransitionV2035MappingProfile(ctx context.Context, db DBTX, arg TransitionV2035MappingProfileParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, transitionV2035MappingProfile,
+		arg.ToState,
+		arg.UpdatedAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingProfileID,
+		arg.FromState,
+		arg.ExpectedStateVersion,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const transitionV2035MappingRun = `-- name: TransitionV2035MappingRun :one

@@ -166,6 +166,30 @@ SELECT 1;
 SELECT 1;
 -- name: ResolveV2035MappingWorkerScope :one
 SELECT * FROM public.resolve_mapping_run_worker_scope_v1(NULL);
+-- name: GetV2035MappingSuggestionForUpdate :one
+SELECT 1;
+-- name: ReviewV2035MappingSuggestion :one
+SELECT 1;
+-- name: ListV2035MappingSuggestionsPage :many
+SELECT 1;
+-- name: ListV2035MappingSuggestionsForProfile :many
+SELECT 1;
+-- name: LockV2035MappingProfileScope :one
+SELECT 1;
+-- name: NextV2035MappingProfileVersion :one
+SELECT 1;
+-- name: CreateV2035MappingProfile :one
+SELECT 1;
+-- name: GetV2035MappingProfileForUpdate :one
+SELECT 1;
+-- name: GetV2035ActiveMappingProfileForUpdate :one
+SELECT 1;
+-- name: GetV2035PriorMappingProfileForUpdate :one
+SELECT 1;
+-- name: TransitionV2035MappingProfile :one
+SELECT 1;
+-- name: GetV2035ActiveMappingProfile :one
+SELECT 1;
 `;
 const v2068MigrationRelativePath =
   "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql";

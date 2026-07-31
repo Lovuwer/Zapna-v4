@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+type MappingProfile struct {
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	MappingProfileID  string
+	ParseRunID        string
+	ImportKind        string
+	ProfileVersion    int64
+	FieldMapJson      []byte
+	CreatedFromRunID  string
+	ApprovedByActorID sql.NullString
+	State             string
+	StateVersion      int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
 type MappingRun struct {
 	TenantID                  string
 	StoreID                   string
@@ -31,4 +48,29 @@ type MappingRun struct {
 	ProviderLeaseExpiresAt    sql.NullTime
 	CreatedAt                 time.Time
 	UpdatedAt                 time.Time
+}
+
+type MappingSuggestion struct {
+	TenantID           string
+	StoreID            string
+	OutletID           string
+	MappingRunID       string
+	ParseRunID         string
+	SuggestionID       string
+	SuggestionKey      string
+	ProviderKey        string
+	ProviderResultHash sql.NullString
+	SuggestionType     string
+	SourceRefKind      string
+	SourceColumnIndex  sql.NullInt32
+	StagedRowID        sql.NullString
+	TargetField        sql.NullString
+	SuggestedValue     sql.NullString
+	Confidence         int32
+	ReasonCode         string
+	ReviewState        string
+	ReviewedByActorID  sql.NullString
+	Version            int64
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }

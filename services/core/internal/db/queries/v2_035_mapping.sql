@@ -131,3 +131,151 @@ FROM public.resolve_mapping_run_worker_scope_v1(
 ) AS resolved(
   tenant_id, store_id, outlet_id, result_mapping_run_id
 );
+
+-- name: GetV2035MappingSuggestionForUpdate :one
+SELECT *
+FROM public.mapping_suggestion
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND suggestion_id = @suggestion_id::uuid
+FOR UPDATE;
+
+-- name: ReviewV2035MappingSuggestion :one
+UPDATE public.mapping_suggestion
+SET review_state = @review_state::text,
+    reviewed_by_actor_id = @reviewed_by_actor_id::text,
+    suggested_value = CASE
+      WHEN @review_state::text = 'edited' THEN @edited_value::text
+      ELSE suggested_value
+    END,
+    version = version + 1,
+    updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND suggestion_id = @suggestion_id::uuid
+  AND review_state = 'suggested'
+  AND version = @expected_version::bigint
+RETURNING *;
+
+-- name: ListV2035MappingSuggestionsPage :many
+SELECT *
+FROM public.mapping_suggestion
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_run_id = @mapping_run_id::uuid
+  AND (
+    NOT @has_cursor::boolean
+    OR (
+      source_ref_kind,
+      COALESCE(source_column_index, 0),
+      COALESCE(staged_row_id, '00000000-0000-0000-0000-000000000000'::uuid),
+      suggestion_id
+    ) > (
+      @after_source_kind::text,
+      @after_source_column_index::integer,
+      COALESCE(NULLIF(@after_staged_row_id::text, '')::uuid,
+        '00000000-0000-0000-0000-000000000000'::uuid),
+      COALESCE(NULLIF(@after_suggestion_id::text, '')::uuid,
+        '00000000-0000-0000-0000-000000000000'::uuid)
+    )
+  )
+ORDER BY source_ref_kind,
+  COALESCE(source_column_index, 0),
+  COALESCE(staged_row_id, '00000000-0000-0000-0000-000000000000'::uuid),
+  suggestion_id
+LIMIT @page_limit::integer;
+
+-- name: ListV2035MappingSuggestionsForProfile :many
+SELECT *
+FROM public.mapping_suggestion
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_run_id = @mapping_run_id::uuid
+ORDER BY suggestion_id
+FOR UPDATE;
+
+-- name: LockV2035MappingProfileScope :one
+SELECT outlet_id
+FROM public.outlet
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+FOR UPDATE;
+
+-- name: NextV2035MappingProfileVersion :one
+SELECT (COALESCE(MAX(profile_version), 0) + 1)::bigint
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND import_kind = @import_kind::text;
+
+-- name: CreateV2035MappingProfile :one
+INSERT INTO public.mapping_profile (
+  tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id,
+  import_kind, profile_version, field_map_json, created_from_run_id,
+  approved_by_actor_id, state, state_version, created_at, updated_at
+) VALUES (
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid,
+  @mapping_profile_id::uuid, @parse_run_id::uuid, @import_kind::text,
+  @profile_version::bigint, @field_map_json::jsonb,
+  @created_from_run_id::uuid, @approved_by_actor_id::text,
+  'approved', 1, @created_at::timestamptz, @created_at::timestamptz
+)
+RETURNING *;
+
+-- name: GetV2035MappingProfileForUpdate :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_profile_id = @mapping_profile_id::uuid
+FOR UPDATE;
+
+-- name: GetV2035ActiveMappingProfileForUpdate :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND import_kind = @import_kind::text
+  AND state = 'active'
+FOR UPDATE;
+
+-- name: GetV2035PriorMappingProfileForUpdate :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND import_kind = @import_kind::text
+  AND profile_version = @profile_version::bigint
+  AND state = 'superseded'
+FOR UPDATE;
+
+-- name: TransitionV2035MappingProfile :one
+UPDATE public.mapping_profile
+SET state = @to_state::text,
+    state_version = state_version + 1,
+    updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_profile_id = @mapping_profile_id::uuid
+  AND state = @from_state::text
+  AND state_version = @expected_state_version::bigint
+RETURNING *;
+
+-- name: GetV2035ActiveMappingProfile :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND import_kind = @import_kind::text
+  AND state = 'active';

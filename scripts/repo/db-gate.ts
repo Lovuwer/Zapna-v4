@@ -6862,6 +6862,18 @@ export function v2035MappingDatabaseChecks(
     "CountV2035MappingSuggestionsByProvider:one",
     "SetV2035MappingWorkerContext:exec",
     "ResolveV2035MappingWorkerScope:one",
+    "GetV2035MappingSuggestionForUpdate:one",
+    "ReviewV2035MappingSuggestion:one",
+    "ListV2035MappingSuggestionsPage:many",
+    "ListV2035MappingSuggestionsForProfile:many",
+    "LockV2035MappingProfileScope:one",
+    "NextV2035MappingProfileVersion:one",
+    "CreateV2035MappingProfile:one",
+    "GetV2035MappingProfileForUpdate:one",
+    "GetV2035ActiveMappingProfileForUpdate:one",
+    "GetV2035PriorMappingProfileForUpdate:one",
+    "TransitionV2035MappingProfile:one",
+    "GetV2035ActiveMappingProfile:one",
   ];
   const actualQueries = Array.from(
     querySQL.matchAll(/--\s+name:\s*([A-Za-z0-9_]+)\s+:(one|many|exec|execrows)\b/g),
