@@ -225,7 +225,12 @@ func exercisePlan04RollbackInvariants(t *testing.T) {
 			`SELECT review_state, version FROM public.mapping_suggestion
 			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
 			   AND suggestion_id=$4::uuid`,
-			[]any{target.SuggestionID},
+			[]any{
+				state.request.Scope.TenantID,
+				state.request.Scope.StoreID,
+				state.request.Scope.OutletID,
+				target.SuggestionID,
+			},
 			&reviewState, &version,
 		)
 		if reviewState != string(ReviewStateSuggested) || version != target.Version {
@@ -256,6 +261,9 @@ func exercisePlan04RollbackInvariants(t *testing.T) {
 			`SELECT count(*) FROM public.mapping_profile
 			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
 			   AND mapping_profile_id=$4::uuid`,
+			state.request.Scope.TenantID,
+			state.request.Scope.StoreID,
+			state.request.Scope.OutletID,
 			profileID,
 		); count != 0 {
 			t.Fatalf("failed profile create left %d profiles", count)
@@ -565,16 +573,16 @@ func assertPlan04IdempotencyAndAuditCount(
 	if count := plan04TenantCount(
 		t, state,
 		`SELECT count(*) FROM public.idempotency_record
-		 WHERE tenant_id=$1::uuid AND scope=$4 AND key=$5`,
-		scope, key,
+		 WHERE tenant_id=$1::uuid AND scope=$2 AND key=$3`,
+		state.request.Scope.TenantID, scope, key,
 	); count != wantIdempotency {
 		t.Fatalf("idempotency residue %s/%s = %d, want %d", scope, key, count, wantIdempotency)
 	}
 	if count := plan04TenantCount(
 		t, state,
 		`SELECT count(*) FROM public.api_audit_log
-		 WHERE tenant_id=$1::uuid AND action=$4 AND target_id=$5`,
-		action, targetID,
+		 WHERE tenant_id=$1::uuid AND action=$2 AND target_id=$3`,
+		state.request.Scope.TenantID, action, targetID,
 	); count != wantAudit {
 		t.Fatalf("audit residue %s/%s = %d, want %d", action, targetID, count, wantAudit)
 	}
@@ -596,8 +604,8 @@ func assertPlan04ActionResidue(
 		idempotencyCount += plan04TenantCount(
 			t, state,
 			`SELECT count(*) FROM public.idempotency_record
-			 WHERE tenant_id=$1::uuid AND scope=$4 AND key=$5`,
-			scope, key,
+			 WHERE tenant_id=$1::uuid AND scope=$2 AND key=$3`,
+			state.request.Scope.TenantID, scope, key,
 		)
 	}
 	if idempotencyCount != wantIdempotency {
@@ -606,8 +614,8 @@ func assertPlan04ActionResidue(
 	if count := plan04TenantCount(
 		t, state,
 		`SELECT count(*) FROM public.api_audit_log
-		 WHERE tenant_id=$1::uuid AND action=$4 AND target_id=$5`,
-		action, targetID,
+		 WHERE tenant_id=$1::uuid AND action=$2 AND target_id=$3`,
+		state.request.Scope.TenantID, action, targetID,
 	); count != wantAudit {
 		t.Fatalf("concurrent audit residue %s/%s = %d, want %d", action, targetID, count, wantAudit)
 	}
@@ -628,7 +636,12 @@ func assertPlan04ProfileState(
 		`SELECT state, state_version FROM public.mapping_profile
 		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
 		   AND mapping_profile_id=$4::uuid`,
-		[]any{profileID},
+		[]any{
+			state.request.Scope.TenantID,
+			state.request.Scope.StoreID,
+			state.request.Scope.OutletID,
+			profileID,
+		},
 		&gotState, &gotVersion,
 	)
 	if gotState != string(wantState) || gotVersion != wantVersion {
@@ -651,7 +664,14 @@ func assertPlan04CrossTenantRLS(t *testing.T, state plan04LiveState) {
 		`SELECT count(*) FROM public.api_audit_log
 		 WHERE tenant_id=$1::uuid AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
 	} {
-		if count := plan04TenantCount(t, other, query); count != 0 {
+		if count := plan04TenantCount(
+			t,
+			other,
+			query,
+			other.request.Scope.TenantID,
+			other.request.Scope.StoreID,
+			other.request.Scope.OutletID,
+		); count != 0 {
 			t.Fatalf("cross-tenant RLS query exposed %d rows: %s", count, query)
 		}
 	}
@@ -661,11 +681,11 @@ func plan04TenantCount(
 	t *testing.T,
 	state plan04LiveState,
 	query string,
-	extra ...any,
+	args ...any,
 ) int {
 	t.Helper()
 	var count int
-	plan04TenantScan(t, state, query, extra, &count)
+	plan04TenantScan(t, state, query, args, &count)
 	return count
 }
 
@@ -673,7 +693,7 @@ func plan04TenantScan(
 	t *testing.T,
 	state plan04LiveState,
 	query string,
-	extra []any,
+	args []any,
 	destinations ...any,
 ) {
 	t.Helper()
@@ -685,12 +705,6 @@ func plan04TenantScan(
 			ActorID:  state.request.ActorID, RequestID: uuid.NewString(),
 		},
 		func(ctx context.Context, tx coredb.Tx) error {
-			args := []any{
-				state.request.Scope.TenantID,
-				state.request.Scope.StoreID,
-				state.request.Scope.OutletID,
-			}
-			args = append(args, extra...)
 			return tx.QueryRow(ctx, query, args...).Scan(destinations...)
 		},
 	)
