@@ -60,6 +60,92 @@ var catalogMigrationCutoverRelations = []string{
 	"catalog_publish_ledger",
 }
 
+var v2026RegistryActionKeys = []string{
+	"catalog_import_apply",
+	"catalog_import_approve",
+	"catalog_import_repair",
+	"commercial_configuration_activate",
+	"mapping_profile_activate",
+	"mapping_profile_revoke",
+}
+
+var v2026RegistryColumnPrivileges = []struct {
+	Privilege string
+	Columns   []string
+}{
+	{
+		Privilege: "INSERT",
+		Columns: []string{
+			"action_key", "owner_spec_id", "capability", "allowed_actor_types",
+			"proof_policy", "ttl_seconds", "target_binding", "two_person_policy",
+			"route_patterns", "audit_event", "enabled", "enforcement_mode",
+			"registry_version",
+		},
+	},
+	{
+		Privilege: "UPDATE",
+		Columns: []string{
+			"owner_spec_id", "capability", "allowed_actor_types", "proof_policy",
+			"ttl_seconds", "target_binding", "two_person_policy", "route_patterns",
+			"audit_event", "enabled", "enforcement_mode", "registry_version",
+			"disabled_at", "disabled_reason", "disabled_by_actor_id",
+		},
+	},
+	{
+		Privilege: "SELECT",
+		Columns: []string{
+			"action_key", "owner_spec_id", "capability", "allowed_actor_types",
+			"proof_policy", "ttl_seconds", "target_binding", "two_person_policy",
+			"route_patterns", "audit_event", "enabled", "enforcement_mode",
+			"registry_version",
+		},
+	},
+}
+
+var expectedV2026RegistryColumns = []v2026RegistryColumnState{
+	{Name: "action_key", Type: "text", NotNull: true},
+	{Name: "owner_spec_id", Type: "text", NotNull: true},
+	{Name: "capability", Type: "text", NotNull: true},
+	{Name: "allowed_actor_types", Type: "text[]", NotNull: true},
+	{Name: "proof_policy", Type: "text", NotNull: true},
+	{Name: "ttl_seconds", Type: "integer", NotNull: true},
+	{Name: "target_binding", Type: "text", NotNull: true},
+	{Name: "two_person_policy", Type: "text", NotNull: true},
+	{Name: "route_patterns", Type: "text[]", NotNull: true},
+	{Name: "audit_event", Type: "text", NotNull: true},
+	{Name: "enabled", Type: "boolean", NotNull: true},
+	{Name: "enforcement_mode", Type: "text", NotNull: true},
+	{Name: "registry_version", Type: "integer", NotNull: true},
+	{Name: "disabled_at", Type: "timestamp with time zone"},
+	{Name: "disabled_reason", Type: "text"},
+	{Name: "disabled_by_actor_id", Type: "uuid"},
+}
+
+var expectedV2026RegistryConstraintNames = []string{
+	"auth_step_up_action_allowed_actor_types_check",
+	"auth_step_up_action_audit_event_check",
+	"auth_step_up_action_capability_check",
+	"auth_step_up_action_disabled_by_actor_id_fkey",
+	"auth_step_up_action_disabled_metadata_check",
+	"auth_step_up_action_enforcement_mode_check",
+	"auth_step_up_action_key_check",
+	"auth_step_up_action_owner_spec_check",
+	"auth_step_up_action_pkey",
+	"auth_step_up_action_proof_policy_check",
+	"auth_step_up_action_registry_version_check",
+	"auth_step_up_action_route_patterns_check",
+	"auth_step_up_action_route_patterns_no_blank_check",
+	"auth_step_up_action_target_binding_check",
+	"auth_step_up_action_ttl_seconds_check",
+	"auth_step_up_action_two_person_policy_check",
+}
+
+var expectedV2026RegistryIndexNames = []string{
+	"auth_step_up_action_pkey",
+	"auth_step_up_action_registry_version_idx",
+	"auth_step_up_action_route_patterns_idx",
+}
+
 var v2033CutoverFunctionSignatures = []string{
 	"import_parser_jsonb_string_array(jsonb)",
 	"import_parser_jsonb_string_object(jsonb)",
@@ -201,6 +287,13 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil {
 		return prior, nil, false, err
 	}
+	v2026RegistryPhase, err := validateV2026RegistryAuthority(
+		legacy.V2026RegistryAuthority,
+		config.ApplicationRole,
+	)
+	if err != nil {
+		return prior, nil, false, err
+	}
 	if legacy.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
 		return prior, nil, false, fmt.Errorf("accepted function inventory drifted: got %s", legacy.FunctionInventorySHA256)
 	}
@@ -222,11 +315,11 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil || validateStockPolicy(stockPolicy) != nil {
 		return prior, nil, false, errors.New("stock snapshot policy contract failed")
 	}
+	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction, v2026RegistryPhase); err != nil {
+		return prior, nil, false, err
+	}
 	if ownershipPhase == cutoverOwnershipLegacy {
 		if err := validateLegacyCutoverACL(ctx, transaction); err != nil {
-			return prior, nil, false, err
-		}
-		if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
 			return prior, nil, false, err
 		}
 	} else {
@@ -282,6 +375,11 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err := applyV2033ImportParserOwnership(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
+	if v2026RegistryPhase == v2026RegistryAuthorityLegacy {
+		if err := applyV2026RegistryAuthority(ctx, transaction, config); err != nil {
+			return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+		}
+	}
 	if err := validateManagedUploadAuthority(ctx, transaction); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
@@ -315,7 +413,17 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if v2033SecuritySHA256 != legacy.V2033SecuritySHA256 {
 		return prior, nil, false, fmt.Errorf("%w: V2-033 RLS, ACL, policy, or trigger drifted", errPostflightContract)
 	}
-	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction); err != nil {
+	v2026Registry, err := loadV2026RegistryAuthority(ctx, transaction)
+	if err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
+	}
+	if phase, err := validateV2026RegistryAuthority(v2026Registry, config.ApplicationRole); err != nil || phase != v2026RegistryAuthorityExact {
+		return prior, nil, false, fmt.Errorf("%w: V2-026 registry exact authority contract failed: %v", errPostflightContract, err)
+	}
+	if v2026Registry.CatalogSecuritySHA256 != legacy.V2026RegistryAuthority.CatalogSecuritySHA256 {
+		return prior, nil, false, fmt.Errorf("%w: V2-026 registry catalog security drifted", errPostflightContract)
+	}
+	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction, v2026RegistryAuthorityExact); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	unchangedRelations, err := loadUnrelatedRelationInventory(ctx, transaction)
@@ -389,6 +497,7 @@ type cutoverPreflight struct {
 	DefaultACL              []defaultACLState
 	EffectiveOwnerDefaults  []defaultACLState
 	V2033DependencySecurity v2033DependencySecurityState
+	V2026RegistryAuthority  v2026RegistryAuthorityState
 }
 
 func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationRole string) (cutoverPreflight, error) {
@@ -475,6 +584,13 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 		return result, err
 	}
 	if err := validateV2033DependencySecurity(result.V2033DependencySecurity, applicationRole); err != nil {
+		return result, err
+	}
+	result.V2026RegistryAuthority, err = loadV2026RegistryAuthority(ctx, transaction)
+	if err != nil {
+		return result, err
+	}
+	if _, err := validateV2026RegistryAuthority(result.V2026RegistryAuthority, applicationRole); err != nil {
 		return result, err
 	}
 	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction)
@@ -1128,6 +1244,273 @@ func validateV2033DependencySecurity(state v2033DependencySecurityState, applica
 	return nil
 }
 
+type v2026RegistryAuthorityPhase uint8
+
+const (
+	v2026RegistryAuthorityLegacy v2026RegistryAuthorityPhase = iota
+	v2026RegistryAuthorityExact
+)
+
+type v2026RegistryColumnState struct {
+	Name    string
+	Type    string
+	NotNull bool
+}
+
+type v2026RegistryPolicyState struct {
+	Name       string
+	Command    string
+	Permissive bool
+	Roles      []string
+	Using      string
+	WithCheck  string
+}
+
+type v2026RegistryAuthorityState struct {
+	Owner                 string
+	RelationACL           []aclState
+	ColumnACL             []columnACLState
+	RLSEnabled            bool
+	RLSForced             bool
+	Columns               []v2026RegistryColumnState
+	Constraints           []string
+	Indexes               []string
+	Triggers              []string
+	Policies              []v2026RegistryPolicyState
+	CatalogSecuritySHA256 string
+}
+
+func (state v2026RegistryAuthorityState) clone() v2026RegistryAuthorityState {
+	clone := state
+	clone.RelationACL = slices.Clone(state.RelationACL)
+	clone.ColumnACL = slices.Clone(state.ColumnACL)
+	clone.Columns = slices.Clone(state.Columns)
+	clone.Constraints = slices.Clone(state.Constraints)
+	clone.Indexes = slices.Clone(state.Indexes)
+	clone.Triggers = slices.Clone(state.Triggers)
+	clone.Policies = slices.Clone(state.Policies)
+	for index := range clone.Policies {
+		clone.Policies[index].Roles = slices.Clone(state.Policies[index].Roles)
+	}
+	return clone
+}
+
+func expectedV2026RegistryOwnerColumnACL() []columnACLState {
+	result := make([]columnACLState, 0, 41)
+	for _, grant := range v2026RegistryColumnPrivileges {
+		for _, column := range grant.Columns {
+			result = append(result, columnACLState{
+				Column: column, Grantee: ownerRole, Privilege: grant.Privilege,
+			})
+		}
+	}
+	return result
+}
+
+func validateV2026RegistryOwnerColumnACL(relationACL []aclState, columnACL []columnACLState) error {
+	if len(relationACL) != 0 || !sameColumnACL(columnACL, expectedV2026RegistryOwnerColumnACL()) {
+		return errors.New("V2-026 registry owner ACL contract failed")
+	}
+	return nil
+}
+
+func expectedV2026RegistryPredicate() string {
+	quoted := make([]string, len(v2026RegistryActionKeys))
+	for index, actionKey := range v2026RegistryActionKeys {
+		quoted[index] = quoteLiteral(actionKey) + "::text"
+	}
+	return "(action_key = ANY (ARRAY[" + strings.Join(quoted, ", ") + "]))"
+}
+
+func expectedV2026RegistryPolicy() v2026RegistryPolicyState {
+	predicate := expectedV2026RegistryPredicate()
+	return v2026RegistryPolicyState{
+		Name:       "auth_step_up_action_v2026_import_control_room_owner",
+		Command:    "*",
+		Permissive: true,
+		Roles:      []string{ownerRole},
+		Using:      predicate,
+		WithCheck:  predicate,
+	}
+}
+
+func v2026RegistryInventoryNames(inventory []string) []string {
+	result := make([]string, len(inventory))
+	for index, entry := range inventory {
+		name, _, _ := strings.Cut(entry, "\x1f")
+		result[index] = name
+	}
+	return result
+}
+
+func hashV2026RegistryCatalogSecurity(state v2026RegistryAuthorityState) string {
+	digest := sha256.New()
+	_, _ = fmt.Fprintf(digest, "%s\x1e", state.Owner)
+	for _, column := range state.Columns {
+		_, _ = fmt.Fprintf(digest, "%s\x1f%s\x1f%t\x1e", column.Name, column.Type, column.NotNull)
+	}
+	for _, inventory := range [][]string{state.Constraints, state.Indexes, state.Triggers} {
+		for _, entry := range inventory {
+			_, _ = fmt.Fprintf(digest, "%s\x1e", entry)
+		}
+		_, _ = digest.Write([]byte{0})
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
+}
+
+func validateV2026RegistryAuthority(state v2026RegistryAuthorityState, applicationRole string) (v2026RegistryAuthorityPhase, error) {
+	expectedPolicy := expectedV2026RegistryPolicy()
+	if state.Owner != applicationRole || state.RLSForced ||
+		!slices.Equal(state.Columns, expectedV2026RegistryColumns) ||
+		!slices.Equal(v2026RegistryInventoryNames(state.Constraints), expectedV2026RegistryConstraintNames) ||
+		!slices.Equal(v2026RegistryInventoryNames(state.Indexes), expectedV2026RegistryIndexNames) ||
+		len(state.Triggers) != 0 ||
+		state.CatalogSecuritySHA256 != hashV2026RegistryCatalogSecurity(state) {
+		return 0, errors.New("V2-026 registry catalog security contract failed")
+	}
+	if !state.RLSEnabled && len(state.Policies) == 0 &&
+		len(state.RelationACL) == 0 && len(state.ColumnACL) == 0 {
+		return v2026RegistryAuthorityLegacy, nil
+	}
+	if state.RLSEnabled && len(state.Policies) == 1 &&
+		state.Policies[0].Name == expectedPolicy.Name &&
+		state.Policies[0].Command == expectedPolicy.Command &&
+		state.Policies[0].Permissive == expectedPolicy.Permissive &&
+		slices.Equal(state.Policies[0].Roles, expectedPolicy.Roles) &&
+		state.Policies[0].Using == expectedPolicy.Using &&
+		state.Policies[0].WithCheck == expectedPolicy.WithCheck &&
+		validateV2026RegistryOwnerColumnACL(state.RelationACL, state.ColumnACL) == nil {
+		return v2026RegistryAuthorityExact, nil
+	}
+	return 0, errors.New("V2-026 registry authority must be exactly legacy or exact")
+}
+
+func loadV2026RegistryAuthority(ctx context.Context, database catalogQuerier) (v2026RegistryAuthorityState, error) {
+	var state v2026RegistryAuthorityState
+	var relationCount int
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*), pg_catalog.min(pg_catalog.pg_get_userbyid(class.relowner)),
+			pg_catalog.bool_or(class.relrowsecurity), pg_catalog.bool_or(class.relforcerowsecurity)
+		FROM pg_catalog.pg_class AS class
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		WHERE namespace.nspname = 'public'
+			AND class.relname = 'auth_step_up_action'
+			AND class.relkind IN ('r', 'p')
+	`).Scan(&relationCount, &state.Owner, &state.RLSEnabled, &state.RLSForced); err != nil {
+		return state, fmt.Errorf("inspect V2-026 registry identity: %w", err)
+	}
+	if relationCount != 1 {
+		return state, errors.New("V2-026 registry identity drifted")
+	}
+	var err error
+	state.RelationACL, err = loadRelationACL(ctx, database, "auth_step_up_action")
+	if err != nil {
+		return state, err
+	}
+	state.ColumnACL, err = loadColumnACL(ctx, database, "auth_step_up_action")
+	if err != nil {
+		return state, err
+	}
+	rows, err := database.QueryContext(ctx, `
+		SELECT attribute.attname, pg_catalog.format_type(attribute.atttypid, attribute.atttypmod),
+			attribute.attnotnull
+		FROM pg_catalog.pg_attribute AS attribute
+		WHERE attribute.attrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+			AND attribute.attnum > 0
+			AND NOT attribute.attisdropped
+		ORDER BY attribute.attnum
+	`)
+	if err != nil {
+		return state, fmt.Errorf("inspect V2-026 registry columns: %w", err)
+	}
+	for rows.Next() {
+		var column v2026RegistryColumnState
+		if err := rows.Scan(&column.Name, &column.Type, &column.NotNull); err != nil {
+			_ = rows.Close()
+			return state, err
+		}
+		state.Columns = append(state.Columns, column)
+	}
+	if err := rows.Close(); err != nil {
+		return state, err
+	}
+	for destination, query := range map[*[]string]string{
+		&state.Constraints: `
+			SELECT constraint_entry.conname || E'\x1f' || pg_catalog.pg_get_constraintdef(constraint_entry.oid, true)
+			FROM pg_catalog.pg_constraint AS constraint_entry
+			WHERE constraint_entry.conrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+			ORDER BY constraint_entry.conname
+		`,
+		&state.Indexes: `
+			SELECT index_class.relname || E'\x1f' || pg_catalog.pg_get_indexdef(index_class.oid)
+			FROM pg_catalog.pg_index AS index_entry
+			JOIN pg_catalog.pg_class AS index_class ON index_class.oid = index_entry.indexrelid
+			WHERE index_entry.indrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+			ORDER BY index_class.relname
+		`,
+		&state.Triggers: `
+			SELECT trigger_entry.tgname || E'\x1f' || pg_catalog.pg_get_triggerdef(trigger_entry.oid, true)
+			FROM pg_catalog.pg_trigger AS trigger_entry
+			WHERE trigger_entry.tgrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+				AND NOT trigger_entry.tgisinternal
+			ORDER BY trigger_entry.tgname
+		`,
+	} {
+		rows, err := database.QueryContext(ctx, query)
+		if err != nil {
+			return state, fmt.Errorf("inspect V2-026 registry catalog security: %w", err)
+		}
+		for rows.Next() {
+			var entry string
+			if err := rows.Scan(&entry); err != nil {
+				_ = rows.Close()
+				return state, err
+			}
+			*destination = append(*destination, entry)
+		}
+		if err := rows.Close(); err != nil {
+			return state, err
+		}
+	}
+	rows, err = database.QueryContext(ctx, `
+		SELECT policy.polname, policy.polcmd, policy.polpermissive,
+			pg_catalog.to_jsonb(ARRAY(
+				SELECT CASE WHEN role_oid = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(role_oid) END
+				FROM pg_catalog.unnest(policy.polroles) AS role_oid
+				ORDER BY 1
+			))::text,
+			COALESCE(pg_catalog.pg_get_expr(policy.polqual, policy.polrelid), ''),
+			COALESCE(pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+		FROM pg_catalog.pg_policy AS policy
+		WHERE policy.polrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+		ORDER BY policy.polname
+	`)
+	if err != nil {
+		return state, fmt.Errorf("inspect V2-026 registry policies: %w", err)
+	}
+	for rows.Next() {
+		var policy v2026RegistryPolicyState
+		var rolesJSON string
+		if err := rows.Scan(
+			&policy.Name, &policy.Command, &policy.Permissive, &rolesJSON,
+			&policy.Using, &policy.WithCheck,
+		); err != nil {
+			_ = rows.Close()
+			return state, err
+		}
+		if err := decodeCatalogJSON(rolesJSON, &policy.Roles); err != nil {
+			_ = rows.Close()
+			return state, err
+		}
+		state.Policies = append(state.Policies, policy)
+	}
+	if err := rows.Close(); err != nil {
+		return state, err
+	}
+	state.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(state)
+	return state, nil
+}
+
 func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQuerier) error {
 	rows, err := database.QueryContext(ctx, `
 		SELECT class.relname, policy.polname, policy.polcmd, policy.polpermissive,
@@ -1176,7 +1559,11 @@ func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQu
 	return nil
 }
 
-func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQuerier) error {
+func validateOwnerHasNoUnmanagedAuthority(
+	ctx context.Context,
+	database catalogQuerier,
+	registryPhase v2026RegistryAuthorityPhase,
+) error {
 	var count int
 	err := database.QueryRowContext(ctx, `
 		SELECT pg_catalog.count(*)
@@ -1222,7 +1609,86 @@ func validateOwnerHasNoUnmanagedAuthority(ctx context.Context, database catalogQ
 	if count != 0 {
 		return errors.New("unmanaged legacy owner authority detected")
 	}
+	columnACL, err := loadOwnerColumnACL(ctx, database)
+	if err != nil {
+		return err
+	}
+	wantColumnACL := []relationColumnACLState(nil)
+	if registryPhase == v2026RegistryAuthorityExact {
+		for _, acl := range expectedV2026RegistryOwnerColumnACL() {
+			wantColumnACL = append(wantColumnACL, relationColumnACLState{
+				Relation: "public.auth_step_up_action",
+				ACL:      acl,
+			})
+		}
+	} else if registryPhase != v2026RegistryAuthorityLegacy {
+		return errors.New("unknown V2-026 registry authority phase")
+	}
+	if !sameRelationColumnACL(columnACL, wantColumnACL) {
+		return errors.New("unmanaged owner column authority detected")
+	}
 	return nil
+}
+
+func loadOwnerColumnACL(ctx context.Context, database catalogQuerier) ([]relationColumnACLState, error) {
+	rows, err := database.QueryContext(ctx, `
+		SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname),
+			attribute.attname, pg_catalog.pg_get_userbyid(acl.grantee),
+			acl.privilege_type, acl.is_grantable
+		FROM pg_catalog.pg_attribute AS attribute
+		JOIN pg_catalog.pg_class AS class ON class.oid = attribute.attrelid
+		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
+		CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS acl
+		WHERE attribute.attnum > 0
+			AND NOT attribute.attisdropped
+			AND class.relkind IN ('r', 'p', 'v', 'm', 'f')
+			AND namespace.nspname <> 'pg_catalog'
+			AND namespace.nspname <> 'information_schema'
+			AND namespace.nspname !~ '^pg_toast'
+			AND namespace.nspname !~ '^pg_temp_'
+			AND acl.grantee = (
+				SELECT role.oid FROM pg_catalog.pg_roles AS role
+				WHERE role.rolname = 'zapna_core_owner'
+			)
+		ORDER BY 1, 2, 3, 4, 5
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("inspect owner column authority: %w", err)
+	}
+	defer rows.Close()
+	var result []relationColumnACLState
+	for rows.Next() {
+		var value relationColumnACLState
+		if err := rows.Scan(
+			&value.Relation, &value.ACL.Column, &value.ACL.Grantee,
+			&value.ACL.Privilege, &value.ACL.Grantable,
+		); err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, rows.Err()
+}
+
+func sameRelationColumnACL(got, want []relationColumnACLState) bool {
+	key := func(value relationColumnACLState) string {
+		return fmt.Sprintf(
+			"%s\x00%s\x00%s\x00%s\x00%t",
+			value.Relation, value.ACL.Column, value.ACL.Grantee,
+			value.ACL.Privilege, value.ACL.Grantable,
+		)
+	}
+	gotKeys := make([]string, len(got))
+	wantKeys := make([]string, len(want))
+	for index := range got {
+		gotKeys[index] = key(got[index])
+	}
+	for index := range want {
+		wantKeys[index] = key(want[index])
+	}
+	slices.Sort(gotKeys)
+	slices.Sort(wantKeys)
+	return slices.Equal(gotKeys, wantKeys)
 }
 
 func validateLegacyPrivilegeState(ctx context.Context, database catalogQuerier, applicationRole string, alreadyCutOver bool) error {
@@ -1406,7 +1872,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
 				'import_parser_guard_policy', 'store', 'outlet', 'product', 'listing', 'catalog_publish_ledger',
-				'auth_actor_capability'
+				'auth_actor_capability', 'auth_step_up_action'
 			))
 		ORDER BY 1
 	`)
@@ -1634,6 +2100,50 @@ func applyV2033ImportParserOwnership(ctx context.Context, transaction *sql.Tx, c
 	return afterAuthorityMutation(config, "v2_033_ownership")
 }
 
+func applyV2026RegistryAuthority(ctx context.Context, transaction *sql.Tx, config AuthorityConfig) error {
+	quotedKeys := make([]string, len(v2026RegistryActionKeys))
+	for index, actionKey := range v2026RegistryActionKeys {
+		quotedKeys[index] = quoteLiteral(actionKey)
+	}
+	predicate := "action_key IN (" + strings.Join(quotedKeys, ", ") + ")"
+	if _, err := transaction.ExecContext(ctx, `
+		CREATE POLICY auth_step_up_action_v2026_import_control_room_owner
+		ON public.auth_step_up_action
+		AS PERMISSIVE
+		FOR ALL
+		TO zapna_core_owner
+		USING (`+predicate+`)
+		WITH CHECK (`+predicate+`)
+	`); err != nil {
+		return err
+	}
+	if err := afterAuthorityMutation(config, "v2_026_registry_policy"); err != nil {
+		return err
+	}
+	if _, err := transaction.ExecContext(
+		ctx,
+		"ALTER TABLE public.auth_step_up_action ENABLE ROW LEVEL SECURITY",
+	); err != nil {
+		return err
+	}
+	if err := afterAuthorityMutation(config, "v2_026_registry_rls"); err != nil {
+		return err
+	}
+	for _, grant := range v2026RegistryColumnPrivileges {
+		quotedColumns := make([]string, len(grant.Columns))
+		for index, column := range grant.Columns {
+			quotedColumns[index] = quoteIdentifier(column)
+		}
+		if _, err := transaction.ExecContext(
+			ctx,
+			"GRANT "+grant.Privilege+" ("+strings.Join(quotedColumns, ", ")+") ON public.auth_step_up_action TO "+ownerRole,
+		); err != nil {
+			return err
+		}
+	}
+	return afterAuthorityMutation(config, "v2_026_registry_acl")
+}
+
 func afterAuthorityMutation(config AuthorityConfig, class string) error {
 	if config.afterMutation == nil {
 		return nil
@@ -1702,6 +2212,11 @@ type columnACLState struct {
 	Grantee   string
 	Privilege string
 	Grantable bool
+}
+
+type relationColumnACLState struct {
+	Relation string
+	ACL      columnACLState
 }
 
 type policyState struct {
@@ -1784,6 +2299,7 @@ type migrationSnapshot struct {
 	ReferenceACL              map[string][]aclState
 	V2033DependencyACL        []aclState
 	V2033DependencySecurity   v2033DependencySecurityState
+	V2026RegistryAuthority    v2026RegistryAuthorityState
 	StockRLSEnabled           bool
 	StockRLSForced            bool
 	StockPolicy               policyState
@@ -1825,6 +2341,7 @@ func (s migrationSnapshot) clone() migrationSnapshot {
 		clone.ReferenceACL[key] = slices.Clone(value)
 	}
 	clone.V2033DependencyACL = slices.Clone(s.V2033DependencyACL)
+	clone.V2026RegistryAuthority = s.V2026RegistryAuthority.clone()
 	clone.SecurityDefiners = slices.Clone(s.SecurityDefiners)
 	clone.Functions = slices.Clone(s.Functions)
 	for index := range clone.Functions {
@@ -2194,6 +2711,9 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 	}
 	if err := validateV2033DependencySecurity(snapshot.V2033DependencySecurity, snapshot.ApplicationRole); err != nil {
 		return err
+	}
+	if phase, err := validateV2026RegistryAuthority(snapshot.V2026RegistryAuthority, snapshot.ApplicationRole); err != nil || phase != v2026RegistryAuthorityExact {
+		return fmt.Errorf("V2-026 registry exact authority contract failed: %v", err)
 	}
 	for _, function := range snapshot.SecurityDefiners {
 		if function.OwnerBypassRLS {
@@ -2756,6 +3276,10 @@ func loadMigrationSnapshot(ctx context.Context, database catalogQuerier) (migrat
 	}
 	snapshot.V2033DependencySecurity.PolicyCount = len(v2033DependencyPolicies)
 	snapshot.V2033DependencySecurity.PolicySHA256 = hashV2033DependencyPolicies(v2033DependencyPolicies)
+	snapshot.V2026RegistryAuthority, err = loadV2026RegistryAuthority(ctx, database)
+	if err != nil {
+		return snapshot, err
+	}
 	var functions []functionInventoryState
 	if err := decodeCatalogJSON(functionsJSON, &functions); err != nil {
 		return snapshot, err

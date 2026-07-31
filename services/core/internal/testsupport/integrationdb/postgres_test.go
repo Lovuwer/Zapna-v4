@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,7 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 	if migrationHead != expectedHead {
 		t.Fatalf("OpenMigratedHead head = %d, want %d", migrationHead, expectedHead)
 	}
+	assertV2026HeadAuthority(t, ctx, pool, applicationRole)
 
 	if err := cleanup(ctx); err != nil {
 		t.Fatal(err)
@@ -139,6 +141,161 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 			postgresDatabaseExists,
 			runtimeRoleExists,
 		)
+	}
+}
+
+func assertV2026HeadAuthority(t *testing.T, ctx context.Context, pool *pgxpool.Pool, applicationRole string) {
+	t.Helper()
+	var owner string
+	var rlsEnabled, rlsForced, exactColumnACL bool
+	var relationACLCount, policyCount, registryRows int
+	var policyName, policyCommand, policyUsing, policyCheck string
+	var policyPermissive, policyOwnerOnly bool
+	if err := pool.QueryRow(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner),
+			class.relrowsecurity,
+			class.relforcerowsecurity,
+			(
+				SELECT pg_catalog.count(*)
+				FROM pg_catalog.aclexplode(COALESCE(class.relacl, pg_catalog.acldefault('r', class.relowner))) AS acl
+				WHERE acl.grantee <> class.relowner
+			),
+			(
+				SELECT pg_catalog.count(*)
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT policy.polname
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT policy.polcmd
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT policy.polpermissive
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT policy.polroles = ARRAY[
+					(SELECT role.oid FROM pg_catalog.pg_roles AS role WHERE role.rolname = 'zapna_core_owner')
+				]
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT pg_catalog.pg_get_expr(policy.polqual, policy.polrelid)
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				SELECT pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+				FROM pg_catalog.pg_policy AS policy
+				WHERE policy.polrelid = class.oid
+			),
+			(
+				WITH expected(privilege, columns) AS (VALUES
+					('INSERT', ARRAY[
+						'action_key', 'owner_spec_id', 'capability', 'allowed_actor_types',
+						'proof_policy', 'ttl_seconds', 'target_binding', 'two_person_policy',
+						'route_patterns', 'audit_event', 'enabled', 'enforcement_mode',
+						'registry_version'
+					]::text[]),
+					('UPDATE', ARRAY[
+						'owner_spec_id', 'capability', 'allowed_actor_types', 'proof_policy',
+						'ttl_seconds', 'target_binding', 'two_person_policy', 'route_patterns',
+						'audit_event', 'enabled', 'enforcement_mode', 'registry_version',
+						'disabled_at', 'disabled_reason', 'disabled_by_actor_id'
+					]::text[]),
+					('SELECT', ARRAY[
+						'action_key', 'owner_spec_id', 'capability', 'allowed_actor_types',
+						'proof_policy', 'ttl_seconds', 'target_binding', 'two_person_policy',
+						'route_patterns', 'audit_event', 'enabled', 'enforcement_mode',
+						'registry_version'
+					]::text[])
+				), observed AS (
+					SELECT acl.privilege_type AS privilege,
+						pg_catalog.array_agg(attribute.attname::text ORDER BY attribute.attname) AS columns,
+						pg_catalog.bool_and(
+							acl.grantee = (
+								SELECT role.oid FROM pg_catalog.pg_roles AS role
+								WHERE role.rolname = 'zapna_core_owner'
+							)
+							AND NOT acl.is_grantable
+						) AS safe
+					FROM pg_catalog.pg_attribute AS attribute
+					CROSS JOIN LATERAL pg_catalog.aclexplode(attribute.attacl) AS acl
+					WHERE attribute.attrelid = class.oid
+						AND attribute.attnum > 0
+						AND NOT attribute.attisdropped
+					GROUP BY acl.privilege_type
+				)
+				SELECT pg_catalog.count(*) = 3
+					AND pg_catalog.bool_and(observed.columns = (
+						SELECT pg_catalog.array_agg(expected_column.column_name ORDER BY expected_column.column_name)
+						FROM pg_catalog.unnest(expected.columns) AS expected_column(column_name)
+					))
+					AND pg_catalog.bool_and(observed.safe)
+					AND NOT EXISTS (
+						SELECT 1
+						FROM observed AS unmanaged
+						LEFT JOIN expected AS allowed USING (privilege)
+						WHERE allowed.privilege IS NULL
+					)
+				FROM observed
+				JOIN expected USING (privilege)
+			),
+			(
+				SELECT pg_catalog.count(*)
+				FROM public.auth_step_up_action AS action
+				WHERE action.action_key = ANY($1::text[])
+					AND NOT action.enabled
+					AND action.enforcement_mode = 'shadow'
+					AND action.registry_version = 1
+			)
+		FROM pg_catalog.pg_class AS class
+		WHERE class.oid = 'public.auth_step_up_action'::pg_catalog.regclass
+	`, `{catalog_import_apply,catalog_import_approve,catalog_import_repair,commercial_configuration_activate,mapping_profile_activate,mapping_profile_revoke}`).Scan(
+		&owner,
+		&rlsEnabled,
+		&rlsForced,
+		&relationACLCount,
+		&policyCount,
+		&policyName,
+		&policyCommand,
+		&policyPermissive,
+		&policyOwnerOnly,
+		&policyUsing,
+		&policyCheck,
+		&exactColumnACL,
+		&registryRows,
+	); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{
+		"catalog_import_apply",
+		"catalog_import_approve",
+		"catalog_import_repair",
+		"commercial_configuration_activate",
+		"mapping_profile_activate",
+		"mapping_profile_revoke",
+	}
+	quotedKeys := make([]string, len(keys))
+	for index, key := range keys {
+		quotedKeys[index] = "'" + key + "'::text"
+	}
+	expectedPredicate := "(action_key = ANY (ARRAY[" + strings.Join(quotedKeys, ", ") + "]))"
+	if owner != applicationRole || !rlsEnabled || rlsForced || relationACLCount != 0 ||
+		policyCount != 1 ||
+		policyName != "auth_step_up_action_v2026_import_control_room_owner" ||
+		policyCommand != "*" || !policyPermissive || !policyOwnerOnly ||
+		policyUsing != expectedPredicate || policyCheck != expectedPredicate ||
+		!exactColumnACL || registryRows != len(keys) {
+		t.Fatalf("V2-026 repository-head authority contract drifted")
 	}
 }
 

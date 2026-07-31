@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -60,6 +61,201 @@ func TestAuthorityCutoverUpgradesHostileBaselineAndIsIdempotent(t *testing.T) {
 	}
 	assertAuthorityCatalogContract(t, harness)
 	assertRuntimeStockContinuityAndAuthorityIsolation(t, harness)
+}
+
+func TestAuthorityCutoverGrantsExactV2026RegistryBarrierAndIsIdempotent(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	beforeRows := v2026RegistryRowsJSON(t, harness)
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over V2-026 registry authority: %v", err)
+	}
+	assertV2026RegistryExactState(t, harness)
+	if afterRows := v2026RegistryRowsJSON(t, harness); afterRows != beforeRows {
+		t.Fatal("V2-026 registry rows changed during authority cutover")
+	}
+	config := harness.authorityConfig()
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("idempotent V2-026 registry authority cutover: %v", err)
+	}
+	assertV2026RegistryExactState(t, harness)
+	if afterRows := v2026RegistryRowsJSON(t, harness); afterRows != beforeRows {
+		t.Fatal("V2-026 registry rows changed during idempotent cutover")
+	}
+}
+
+func TestAuthorityCutoverRejectsV2026RegistryAuthorityDriftWithoutMutation(t *testing.T) {
+	tests := []struct {
+		name      string
+		exact     bool
+		statement func(*authorityIntegrationHarness) string
+	}{
+		{name: "broad relation SELECT", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation INSERT", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT INSERT ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation UPDATE", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT UPDATE ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation DELETE", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT DELETE ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation TRUNCATE", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT TRUNCATE ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation REFERENCES", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT REFERENCES ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "relation TRIGGER", statement: func(*authorityIntegrationHarness) string {
+			return `GRANT TRIGGER ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "legacy RLS enabled", statement: func(*authorityIntegrationHarness) string {
+			return `ALTER TABLE public.auth_step_up_action ENABLE ROW LEVEL SECURITY`
+		}},
+		{name: "legacy FORCE RLS", statement: func(*authorityIntegrationHarness) string {
+			return `ALTER TABLE public.auth_step_up_action FORCE ROW LEVEL SECURITY`
+		}},
+		{name: "legacy extra policy", statement: func(*authorityIntegrationHarness) string {
+			return `CREATE POLICY auth_step_up_action_hostile ON public.auth_step_up_action USING (true)`
+		}},
+		{name: "partial column ACL", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `REVOKE SELECT (action_key) ON public.auth_step_up_action FROM zapna_core_owner`
+		}},
+		{name: "excess column ACL", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT (disabled_at) ON public.auth_step_up_action TO zapna_core_owner`
+		}},
+		{name: "column grant option", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT (action_key) ON public.auth_step_up_action TO zapna_core_owner WITH GRANT OPTION`
+		}},
+		{name: "wrong column grantee", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `GRANT SELECT (action_key) ON public.auth_step_up_action TO zapna_core_runtime`
+		}},
+		{name: "default ACL", statement: func(harness *authorityIntegrationHarness) string {
+			return `ALTER DEFAULT PRIVILEGES FOR ROLE ` + quoteIdentifier(harness.applicationRole) +
+				` GRANT SELECT ON TABLES TO zapna_core_owner`
+		}},
+		{name: "RLS disabled exact", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER TABLE public.auth_step_up_action DISABLE ROW LEVEL SECURITY`
+		}},
+		{name: "FORCE RLS exact", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER TABLE public.auth_step_up_action FORCE ROW LEVEL SECURITY`
+		}},
+		{name: "missing policy", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `DROP POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action`
+		}},
+		{name: "extra policy", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `CREATE POLICY auth_step_up_action_hostile ON public.auth_step_up_action USING (true)`
+		}},
+		{name: "wrong policy name", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action RENAME TO auth_step_up_action_hostile`
+		}},
+		{name: "wrong policy role", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action TO zapna_core_runtime`
+		}},
+		{name: "wrong policy command", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `DROP POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action;
+				CREATE POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action
+				AS PERMISSIVE FOR SELECT TO zapna_core_owner USING (true)`
+		}},
+		{name: "restrictive policy", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `DROP POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action;
+				CREATE POLICY auth_step_up_action_v2026_import_control_room_owner ON public.auth_step_up_action
+				AS RESTRICTIVE FOR ALL TO zapna_core_owner USING (true) WITH CHECK (true)`
+		}},
+		{name: "widened predicate", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER POLICY auth_step_up_action_v2026_import_control_room_owner
+				ON public.auth_step_up_action USING (true) WITH CHECK (true)`
+		}},
+		{name: "mismatched predicate", exact: true, statement: func(*authorityIntegrationHarness) string {
+			return `ALTER POLICY auth_step_up_action_v2026_import_control_room_owner
+				ON public.auth_step_up_action USING (action_key = 'catalog_import_apply')
+				WITH CHECK (action_key = 'catalog_import_approve')`
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if testCase.exact {
+				if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+					t.Fatalf("establish exact V2-026 registry authority: %v", err)
+				}
+			}
+			execAuthorityAdmin(t, harness, testCase.statement(harness))
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+		})
+	}
+}
+
+func TestV2026RegistryOwnerPolicyAllowsSixKeysAndDeniesUnrelatedRows(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("cut over V2-026 registry authority: %v", err)
+	}
+	assertV2026RegistryOwnerPolicy(t, harness)
+}
+
+func TestAuthorityCutoverRollsBackV2026RegistryBarrierAndRetries(t *testing.T) {
+	for _, mutationClass := range []string{
+		"v2_026_registry_policy",
+		"v2_026_registry_rls",
+		"v2_026_registry_acl",
+	} {
+		t.Run(mutationClass, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			before := authorityStateFingerprint(t, harness)
+			config := harness.authorityConfig()
+			config.afterMutation = func(observed string) error {
+				if observed == mutationClass {
+					return errInjectedAuthorityMutation
+				}
+				return nil
+			}
+			if err := Cutover(context.Background(), config); !errors.Is(err, errInjectedAuthorityMutation) {
+				t.Fatalf("injected %s failure = %v", mutationClass, err)
+			}
+			if after := authorityStateFingerprint(t, harness); after != before {
+				t.Fatalf("%s failure did not roll back V2-026 policy, RLS, ACL, rows, and evidence state", mutationClass)
+			}
+			config.afterMutation = nil
+			if err := Cutover(context.Background(), config); err != nil {
+				t.Fatalf("retry %s V2-026 registry cutover: %v", mutationClass, err)
+			}
+			assertV2026RegistryExactState(t, harness)
+		})
+	}
+}
+
+func TestV2026ImportPermissionsRepositoryHeadFreshAndConflictConvergence(t *testing.T) {
+	for _, preseed := range []bool{false, true} {
+		name := "fresh"
+		if preseed {
+			name = "application-owner-preseeded"
+		}
+		t.Run(name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if preseed {
+				preseedV2026RegistryRows(t, harness)
+			}
+			unrelatedBefore := v2026RegistryUnrelatedRowsJSON(t, harness)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("cut over V2-026 registry authority: %v", err)
+			}
+			assertV2026RegistryExactState(t, harness)
+			if err := Up(context.Background(), harness.migratorURL(), harness.migrationDirectory); err != nil {
+				t.Fatalf("migrate V2-026 registry fixture to repository head: %v", err)
+			}
+			assertV2026RepositoryHeadRows(t, harness)
+			assertV2026RegistryExactState(t, harness)
+			assertV2026RegistryOwnerPolicy(t, harness)
+			if unrelatedAfter := v2026RegistryUnrelatedRowsJSON(t, harness); unrelatedAfter != unrelatedBefore {
+				t.Fatal("repository-head convergence mutated unrelated V2-026 registry rows")
+			}
+			assertV2026MigrationHash(t, harness.migrationDirectory)
+		})
+	}
 }
 
 func TestAuthorityCutoverAdoptsHistoricalCatalogMigrationOwnership(t *testing.T) {
@@ -1877,6 +2073,293 @@ func (h *authorityIntegrationHarness) cleanup(t *testing.T) {
 	}
 	if _, err := admin.Exec(ctx, `REVOKE zapna_core_owner FROM zapna_core_migrator`); err != nil {
 		t.Errorf("restore authority-test cluster membership baseline: %v", err)
+	}
+}
+
+func assertV2026RegistryExactState(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	state, err := loadV2026RegistryAuthority(context.Background(), database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	phase, err := validateV2026RegistryAuthority(state, harness.applicationRole)
+	if err != nil || phase != v2026RegistryAuthorityExact {
+		t.Fatalf("V2-026 registry exact authority phase=%v err=%v", phase, err)
+	}
+}
+
+func v2026RegistryRowsJSON(t *testing.T, harness *authorityIntegrationHarness) string {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var rows string
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(action) ORDER BY action.action_key), '[]'::jsonb)::text
+		FROM public.auth_step_up_action AS action
+	`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func v2026RegistryUnrelatedRowsJSON(t *testing.T, harness *authorityIntegrationHarness) string {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var rows string
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(action) ORDER BY action.action_key), '[]'::jsonb)::text
+		FROM public.auth_step_up_action AS action
+		WHERE action.action_key <> ALL($1::text[])
+	`, pqTextArray(v2026RegistryActionKeys)).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func preseedV2026RegistryRows(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	for _, actionKey := range v2026RegistryActionKeys {
+		if _, err := database.ExecContext(context.Background(), `
+			INSERT INTO public.auth_step_up_action (
+				action_key, owner_spec_id, capability, allowed_actor_types, proof_policy,
+				ttl_seconds, target_binding, two_person_policy, route_patterns, audit_event,
+				enabled, enforcement_mode, registry_version
+			) VALUES (
+				$1, 'V2-999', 'stale.capability', ARRAY['tenant_member']::text[],
+				'customer_otp_device', 60, 'none', 'not_required',
+				ARRAY['POST /stale']::text[], 'auth.step_up.denied', false, 'shadow', 99
+			)
+		`, actionKey); err != nil {
+			t.Fatalf("preseed stale V2-026 registry row %s: %v", actionKey, err)
+		}
+	}
+}
+
+func assertV2026RepositoryHeadRows(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	database, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var head int64
+	if err := database.QueryRowContext(context.Background(), `
+		SELECT pg_catalog.max(version_id) FILTER (WHERE is_applied)
+		FROM public.goose_db_version
+	`).Scan(&head); err != nil || head != 202607300026 {
+		t.Fatalf("repository migration head=%d err=%v, want 202607300026", head, err)
+	}
+	var exactRows int
+	if err := database.QueryRowContext(context.Background(), `
+		WITH expected (
+			action_key, owner_spec_id, capability, route_pattern
+		) AS (VALUES
+			('catalog_import_apply', 'V2-025', 'catalog.import.apply', 'POST /v1/catalog-import/runs/{import_run_id}/apply'),
+			('catalog_import_approve', 'V2-025', 'catalog.import.approve', 'POST /v1/catalog-import/runs/{import_run_id}/approve'),
+			('catalog_import_repair', 'V2-025', 'catalog.import.repair', 'POST /v1/catalog-import/runs/{import_run_id}/repair'),
+			('commercial_configuration_activate', 'V2-039', 'commercial.configuration.activate', 'POST /v1/operator/commercial-configuration/activations'),
+			('mapping_profile_activate', 'V2-035', 'mapping.profile.activate', 'POST /v1/mapping/profiles/{mapping_profile_id}/activate'),
+			('mapping_profile_revoke', 'V2-035', 'mapping.profile.revoke', 'POST /v1/mapping/profiles/{mapping_profile_id}/revoke')
+		)
+		SELECT pg_catalog.count(*)
+		FROM expected
+		JOIN public.auth_step_up_action AS action USING (action_key)
+		WHERE action.owner_spec_id = expected.owner_spec_id
+			AND action.capability = expected.capability
+			AND action.allowed_actor_types = ARRAY['tenant_member']::text[]
+			AND action.proof_policy = 'staff_totp_or_webauthn'
+			AND action.ttl_seconds = 120
+			AND action.target_binding = 'resource'
+			AND action.two_person_policy = 'not_required'
+			AND action.route_patterns = ARRAY[expected.route_pattern]::text[]
+			AND action.audit_event = 'auth.step_up.denied'
+			AND NOT action.enabled
+			AND action.enforcement_mode = 'shadow'
+			AND action.registry_version = 1
+			AND action.disabled_at IS NULL
+			AND action.disabled_reason IS NULL
+			AND action.disabled_by_actor_id IS NULL
+	`).Scan(&exactRows); err != nil || exactRows != len(v2026RegistryActionKeys) {
+		t.Fatalf("exact V2-026 repository-head rows=%d err=%v, want %d", exactRows, err, len(v2026RegistryActionKeys))
+	}
+}
+
+func assertV2026MigrationHash(t *testing.T, migrationDirectory string) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(
+		migrationDirectory,
+		"202607300026_v2_026_import_control_room_permissions.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprintf("%X", sha256.Sum256(body))
+	const want = "3D32E403308478494454703274644E3F8F7ED3654E164326A5A6C4B5D87729D8"
+	if got != want {
+		t.Fatalf("immutable V2-026 migration SHA-256=%s, want %s", got, want)
+	}
+}
+
+func assertV2026RegistryOwnerPolicy(t *testing.T, harness *authorityIntegrationHarness) {
+	t.Helper()
+	ctx := context.Background()
+	application, err := sql.Open("pgx", harness.applicationURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer application.Close()
+	var unrelatedKey string
+	if err := application.QueryRowContext(ctx, `
+		SELECT action_key
+		FROM public.auth_step_up_action
+		WHERE action_key <> ALL($1::text[])
+		ORDER BY action_key
+		LIMIT 1
+	`, pqTextArray(v2026RegistryActionKeys)).Scan(&unrelatedKey); err != nil {
+		t.Fatalf("select application-owner unrelated V2-026 registry row: %v", err)
+	}
+
+	owner, err := sql.Open("pgx", harness.migratorURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	owner.SetMaxOpenConns(1)
+	owner.SetMaxIdleConns(1)
+	for _, statement := range []string{
+		"SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED",
+		"SET search_path TO pg_catalog, public, pg_temp",
+		"SET row_security = on",
+		"SET ROLE " + ownerRole,
+	} {
+		if _, err := owner.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("prepare V2-026 owner-policy session: %v", err)
+		}
+	}
+	upsert := `
+		INSERT INTO public.auth_step_up_action (
+			action_key, owner_spec_id, capability, allowed_actor_types, proof_policy,
+			ttl_seconds, target_binding, two_person_policy, route_patterns, audit_event,
+			enabled, enforcement_mode, registry_version
+		) VALUES (
+			$1, 'V2-999', 'registry.policy.probe', ARRAY['tenant_member']::text[],
+			'staff_totp_or_webauthn', 120, 'resource', 'not_required',
+			ARRAY['POST /registry-policy-probe']::text[], 'auth.step_up.denied',
+			false, 'shadow', 1
+		)
+		ON CONFLICT (action_key) DO UPDATE
+		SET owner_spec_id = EXCLUDED.owner_spec_id,
+			capability = EXCLUDED.capability,
+			allowed_actor_types = EXCLUDED.allowed_actor_types,
+			proof_policy = EXCLUDED.proof_policy,
+			ttl_seconds = EXCLUDED.ttl_seconds,
+			target_binding = EXCLUDED.target_binding,
+			two_person_policy = EXCLUDED.two_person_policy,
+			route_patterns = EXCLUDED.route_patterns,
+			audit_event = EXCLUDED.audit_event,
+			enabled = EXCLUDED.enabled,
+			enforcement_mode = EXCLUDED.enforcement_mode,
+			registry_version = EXCLUDED.registry_version,
+			disabled_at = NULL,
+			disabled_reason = NULL,
+			disabled_by_actor_id = NULL
+	`
+	transaction, err := owner.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, actionKey := range v2026RegistryActionKeys {
+		if _, err := transaction.ExecContext(ctx, upsert, actionKey); err != nil {
+			_ = transaction.Rollback()
+			t.Fatalf("insert allowed V2-026 registry key %s: %v", actionKey, err)
+		}
+		if _, err := transaction.ExecContext(ctx, upsert, actionKey); err != nil {
+			_ = transaction.Rollback()
+			t.Fatalf("conflict-update allowed V2-026 registry key %s: %v", actionKey, err)
+		}
+	}
+	var visible int
+	if err := transaction.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*) FROM public.auth_step_up_action
+	`).Scan(&visible); err != nil {
+		_ = transaction.Rollback()
+		t.Fatal(err)
+	}
+	if visible != len(v2026RegistryActionKeys) {
+		_ = transaction.Rollback()
+		t.Fatalf("V2-026 owner visible rows=%d, want %d", visible, len(v2026RegistryActionKeys))
+	}
+	if _, err := transaction.ExecContext(ctx, `
+		UPDATE public.auth_step_up_action
+		SET capability = capability
+		WHERE action_key = ANY($1::text[])
+	`, pqTextArray(v2026RegistryActionKeys)); err != nil {
+		_ = transaction.Rollback()
+		t.Fatalf("update allowed V2-026 registry keys: %v", err)
+	}
+	if err := transaction.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	var unrelatedVisible int
+	if err := owner.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*) FROM public.auth_step_up_action WHERE action_key = $1
+	`, unrelatedKey).Scan(&unrelatedVisible); err != nil || unrelatedVisible != 0 {
+		t.Fatalf("owner unrelated visibility=%d err=%v, want zero", unrelatedVisible, err)
+	}
+	result, err := owner.ExecContext(ctx, `
+		UPDATE public.auth_step_up_action SET capability = 'hostile.update' WHERE action_key = $1
+	`, unrelatedKey)
+	if err != nil {
+		t.Fatalf("RLS-hidden unrelated update returned unexpected error: %v", err)
+	}
+	if affected, err := result.RowsAffected(); err != nil || affected != 0 {
+		t.Fatalf("unrelated update rows=%d err=%v, want zero", affected, err)
+	}
+	err = func() error {
+		_, err := owner.ExecContext(ctx, upsert, "v2026_unrelated_new")
+		return err
+	}()
+	assertIntegrationSQLState(t, err, "42501", "unrelated V2-026 registry insert")
+	err = func() error {
+		_, err := owner.ExecContext(ctx, upsert, unrelatedKey)
+		return err
+	}()
+	assertIntegrationSQLState(t, err, "42501", "unrelated V2-026 registry conflict update")
+
+	var applicationVisible int
+	if err := application.QueryRowContext(ctx, `
+		SELECT pg_catalog.count(*) FROM public.auth_step_up_action WHERE action_key = $1
+	`, unrelatedKey).Scan(&applicationVisible); err != nil || applicationVisible != 1 {
+		t.Fatalf("application-owner unrelated visibility=%d err=%v, want one", applicationVisible, err)
+	}
+	applicationTransaction, err := application.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applicationTransaction.ExecContext(ctx, upsert, "v2026_application_owner_probe"); err != nil {
+		_ = applicationTransaction.Rollback()
+		t.Fatalf("application-owner insert behavior changed: %v", err)
+	}
+	if err := applicationTransaction.Rollback(); err != nil {
+		t.Fatal(err)
 	}
 }
 

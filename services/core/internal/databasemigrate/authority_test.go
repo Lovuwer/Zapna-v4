@@ -864,6 +864,231 @@ func TestCatalogMigrationColumnACLRequiresEmptyInventory(t *testing.T) {
 	}
 }
 
+func TestV2026RegistryOwnerColumnACLRequiresExactMatrix(t *testing.T) {
+	want := expectedV2026RegistryOwnerColumnACL()
+	if len(want) != 41 {
+		t.Fatalf("V2-026 registry owner column ACL count = %d, want 41", len(want))
+	}
+	if err := validateV2026RegistryOwnerColumnACL(nil, want); err != nil {
+		t.Fatalf("exact V2-026 registry owner ACL rejected: %v", err)
+	}
+
+	tests := []struct {
+		name            string
+		relationACL     []aclState
+		mutateColumnACL func([]columnACLState) []columnACLState
+	}{
+		{
+			name: "missing one entry",
+			mutateColumnACL: func(values []columnACLState) []columnACLState {
+				return slices.Delete(values, 0, 1)
+			},
+		},
+		{
+			name: "excess column",
+			mutateColumnACL: func(values []columnACLState) []columnACLState {
+				return append(values, columnACLState{
+					Column: "disabled_at", Grantee: ownerRole, Privilege: "SELECT",
+				})
+			},
+		},
+		{
+			name: "wrong privilege",
+			mutateColumnACL: func(values []columnACLState) []columnACLState {
+				values[0].Privilege = "REFERENCES"
+				return values
+			},
+		},
+		{
+			name: "grant option",
+			mutateColumnACL: func(values []columnACLState) []columnACLState {
+				values[0].Grantable = true
+				return values
+			},
+		},
+		{
+			name: "wrong grantee",
+			mutateColumnACL: func(values []columnACLState) []columnACLState {
+				values[0].Grantee = runtimeRole
+				return values
+			},
+		},
+	}
+	for _, privilege := range []string{
+		"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER",
+	} {
+		tests = append(tests, struct {
+			name            string
+			relationACL     []aclState
+			mutateColumnACL func([]columnACLState) []columnACLState
+		}{
+			name:        "relation-level " + privilege,
+			relationACL: []aclState{{Grantee: ownerRole, Privilege: privilege}},
+		})
+	}
+	tests = append(tests, struct {
+		name            string
+		relationACL     []aclState
+		mutateColumnACL func([]columnACLState) []columnACLState
+	}{
+		name:        "broad SELECT",
+		relationACL: []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
+	})
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := slices.Clone(want)
+			if testCase.mutateColumnACL != nil {
+				got = testCase.mutateColumnACL(got)
+			}
+			if err := validateV2026RegistryOwnerColumnACL(testCase.relationACL, got); err == nil {
+				t.Fatal("inexact V2-026 registry owner ACL was accepted")
+			}
+		})
+	}
+}
+
+func TestV2026RegistryAuthorityAcceptsOnlyLegacyOrExactPhase(t *testing.T) {
+	legacy := validV2026RegistryAuthorityState(v2026RegistryAuthorityLegacy)
+	if phase, err := validateV2026RegistryAuthority(legacy, "application"); err != nil || phase != v2026RegistryAuthorityLegacy {
+		t.Fatalf("legacy V2-026 registry authority rejected: phase=%v err=%v", phase, err)
+	}
+	exact := validV2026RegistryAuthorityState(v2026RegistryAuthorityExact)
+	if phase, err := validateV2026RegistryAuthority(exact, "application"); err != nil || phase != v2026RegistryAuthorityExact {
+		t.Fatalf("exact V2-026 registry authority rejected: phase=%v err=%v", phase, err)
+	}
+
+	partial := exact.clone()
+	partial.RLSEnabled = false
+	if _, err := validateV2026RegistryAuthority(partial, "application"); err == nil {
+		t.Fatal("RLS-disabled exact V2-026 registry authority was accepted")
+	}
+	partial = legacy.clone()
+	partial.ColumnACL = slices.Clone(exact.ColumnACL)
+	if _, err := validateV2026RegistryAuthority(partial, "application"); err == nil {
+		t.Fatal("partial V2-026 registry column authority was accepted")
+	}
+	partial = legacy.clone()
+	partial.Policies = slices.Clone(exact.Policies)
+	if _, err := validateV2026RegistryAuthority(partial, "application"); err == nil {
+		t.Fatal("legacy V2-026 registry state with a policy was accepted")
+	}
+}
+
+func TestV2026RegistryPolicyRequiresExactSixKeyBarrier(t *testing.T) {
+	exact := validV2026RegistryAuthorityState(v2026RegistryAuthorityExact)
+	if _, err := validateV2026RegistryAuthority(exact, "application"); err != nil {
+		t.Fatalf("exact V2-026 registry policy rejected: %v", err)
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*v2026RegistryPolicyState)
+	}{
+		{name: "different name", mutate: func(policy *v2026RegistryPolicyState) { policy.Name += "_drift" }},
+		{name: "wrong command", mutate: func(policy *v2026RegistryPolicyState) { policy.Command = "r" }},
+		{name: "restrictive", mutate: func(policy *v2026RegistryPolicyState) { policy.Permissive = false }},
+		{name: "wrong role", mutate: func(policy *v2026RegistryPolicyState) { policy.Roles = []string{runtimeRole} }},
+		{name: "widened USING", mutate: func(policy *v2026RegistryPolicyState) { policy.Using = "true" }},
+		{name: "mismatched WITH CHECK", mutate: func(policy *v2026RegistryPolicyState) { policy.WithCheck = "false" }},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			hostile := exact.clone()
+			testCase.mutate(&hostile.Policies[0])
+			if _, err := validateV2026RegistryAuthority(hostile, "application"); err == nil {
+				t.Fatal("inexact V2-026 registry policy was accepted")
+			}
+		})
+	}
+	excess := exact.clone()
+	excess.Policies = append(excess.Policies, excess.Policies[0])
+	excess.Policies[1].Name += "_extra"
+	if _, err := validateV2026RegistryAuthority(excess, "application"); err == nil {
+		t.Fatal("excess V2-026 registry policy was accepted")
+	}
+}
+
+func TestValidateMigrationSnapshotRejectsV2026RegistryAuthorityDrift(t *testing.T) {
+	snapshot := validMigrationSnapshot()
+	if err := validateMigrationSnapshot(snapshot, migrationPhaseAuthenticated); err != nil {
+		t.Fatalf("valid migration snapshot rejected: %v", err)
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*v2026RegistryAuthorityState)
+	}{
+		{name: "wrong owner", mutate: func(state *v2026RegistryAuthorityState) { state.Owner = ownerRole }},
+		{name: "relation ACL", mutate: func(state *v2026RegistryAuthorityState) {
+			state.RelationACL = []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}
+		}},
+		{name: "FORCE RLS", mutate: func(state *v2026RegistryAuthorityState) { state.RLSForced = true }},
+		{name: "policy drift", mutate: func(state *v2026RegistryAuthorityState) { state.Policies[0].Using = "true" }},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			hostile := snapshot.clone()
+			testCase.mutate(&hostile.V2026RegistryAuthority)
+			if err := validateMigrationSnapshot(hostile, migrationPhaseAuthenticated); err == nil {
+				t.Fatal("migration snapshot with V2-026 registry authority drift was accepted")
+			}
+		})
+	}
+}
+
+func TestValidateOwnerHasNoUnmanagedV2026RegistryAuthority(t *testing.T) {
+	want := make([]relationColumnACLState, 0, 41)
+	for _, acl := range expectedV2026RegistryOwnerColumnACL() {
+		want = append(want, relationColumnACLState{
+			Relation: "public.auth_step_up_action",
+			ACL:      acl,
+		})
+	}
+	if !sameRelationColumnACL(want, want) {
+		t.Fatal("exact managed V2-026 registry column authority was rejected")
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func([]relationColumnACLState) []relationColumnACLState
+	}{
+		{name: "partial", mutate: func(values []relationColumnACLState) []relationColumnACLState {
+			return slices.Delete(values, 0, 1)
+		}},
+		{name: "excess", mutate: func(values []relationColumnACLState) []relationColumnACLState {
+			return append(values, relationColumnACLState{
+				Relation: "public.unmanaged",
+				ACL: columnACLState{
+					Column: "secret", Grantee: ownerRole, Privilege: "SELECT",
+				},
+			})
+		}},
+		{name: "wrong grantee", mutate: func(values []relationColumnACLState) []relationColumnACLState {
+			values[0].ACL.Grantee = runtimeRole
+			return values
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if sameRelationColumnACL(testCase.mutate(slices.Clone(want)), want) {
+				t.Fatal("unmanaged V2-026 registry column authority was accepted")
+			}
+		})
+	}
+
+	relationGrant := validV2026RegistryAuthorityState(v2026RegistryAuthorityExact)
+	relationGrant.RelationACL = []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}
+	if _, err := validateV2026RegistryAuthority(relationGrant, "application"); err == nil {
+		t.Fatal("relation-level V2-026 registry authority was accepted")
+	}
+
+	defaultGrant := validMigrationSnapshot()
+	defaultGrant.DefaultACL = append(defaultGrant.DefaultACL, defaultACLState{
+		Owner: "application", Namespace: "<global>", ObjectType: "tables",
+		Entries: []defaultACLEntryState{{
+			Grantor: "application", Grantee: ownerRole, Privilege: "SELECT",
+		}},
+	})
+	if err := validateCatalogSnapshot(defaultGrant); err == nil {
+		t.Fatal("default-derived owner authority was accepted")
+	}
+}
+
 func withV2033CutoverOwner(owners map[string]string, owner string) map[string]string {
 	for _, relation := range []string{
 		"stock_import_parse_run",
@@ -1275,12 +1500,37 @@ func validMigrationSnapshot() migrationSnapshot {
 		},
 		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
 		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},
+		V2026RegistryAuthority:  validV2026RegistryAuthorityState(v2026RegistryAuthorityExact),
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},
 		Schemas:                 validSchemaAuthority(),
 		DefaultACL:              defaults,
 		EffectiveOwnerDefaults:  effectiveDefaults,
 		FunctionInventorySHA256: acceptedFunctionInventorySHA256,
 	}
+}
+
+func validV2026RegistryAuthorityState(phase v2026RegistryAuthorityPhase) v2026RegistryAuthorityState {
+	state := v2026RegistryAuthorityState{
+		Owner:       "application",
+		Columns:     slices.Clone(expectedV2026RegistryColumns),
+		Constraints: appendRegistryInventoryDefinitions(expectedV2026RegistryConstraintNames),
+		Indexes:     appendRegistryInventoryDefinitions(expectedV2026RegistryIndexNames),
+	}
+	if phase == v2026RegistryAuthorityExact {
+		state.RLSEnabled = true
+		state.ColumnACL = expectedV2026RegistryOwnerColumnACL()
+		state.Policies = []v2026RegistryPolicyState{expectedV2026RegistryPolicy()}
+	}
+	state.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(state)
+	return state
+}
+
+func appendRegistryInventoryDefinitions(names []string) []string {
+	result := make([]string, len(names))
+	for index, name := range names {
+		result[index] = name + "\x1ftest definition"
+	}
+	return result
 }
 
 func validSchemaAuthority() []schemaAuthorityState {
