@@ -610,6 +610,32 @@ AFTER INSERT OR UPDATE OF apply_ledger_id ON public.catalog_publish_ledger
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION public.enforce_catalog_publish_receipt_apply_state_v1();
 
+-- +goose StatementBegin
+CREATE FUNCTION public.reject_catalog_apply_publish_receipt_mutation_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.apply_ledger_id IS NOT NULL THEN
+      RAISE EXCEPTION 'catalog_apply_publish_receipt_immutable';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF OLD.apply_ledger_id IS NOT NULL OR NEW.apply_ledger_id IS NOT NULL THEN
+    RAISE EXCEPTION 'catalog_apply_publish_receipt_immutable';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER catalog_apply_publish_receipt_immutable
+BEFORE UPDATE OR DELETE ON public.catalog_publish_ledger
+FOR EACH ROW EXECUTE FUNCTION public.reject_catalog_apply_publish_receipt_mutation_v1();
+
 REVOKE ALL ON public.catalog_import_run, public.catalog_import_row_decision,
   public.catalog_apply_ledger, public.catalog_apply_recovery_evidence FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON public.catalog_import_run, public.catalog_import_row_decision,
@@ -622,6 +648,7 @@ REVOKE ALL ON FUNCTION public.enforce_catalog_import_row_decision_write_v1() FRO
 REVOKE ALL ON FUNCTION public.enforce_catalog_apply_ledger_initial_state_v1() FROM PUBLIC, zapna_core_runtime;
 REVOKE ALL ON FUNCTION public.enforce_catalog_apply_ledger_transition_v1() FROM PUBLIC, zapna_core_runtime;
 REVOKE ALL ON FUNCTION public.enforce_catalog_publish_receipt_apply_state_v1() FROM PUBLIC, zapna_core_runtime;
+REVOKE ALL ON FUNCTION public.reject_catalog_apply_publish_receipt_mutation_v1() FROM PUBLIC, zapna_core_runtime;
 
 -- +goose Down
 -- +goose StatementBegin

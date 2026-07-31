@@ -396,6 +396,31 @@ func TestV2025CatalogApplyLedger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-transaction receipt and applied transition: %v", err)
 	}
+
+	for _, mutation := range []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "reclassify",
+			sql:  "UPDATE catalog_publish_ledger SET classification='repair_required' WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND publish_ledger_id=$4::uuid",
+		},
+		{
+			name: "unlink",
+			sql:  "UPDATE catalog_publish_ledger SET apply_ledger_id=NULL WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND publish_ledger_id=$4::uuid",
+		},
+	} {
+		err = WithTenant(ctx, pool, TenantContext{
+			TenantID: v2025Tenant, RequestID: "v2-025-receipt-" + mutation.name, ActorID: "service:apply",
+		}, func(ctx context.Context, tx Tx) error {
+			_, err := tx.Exec(ctx, mutation.sql, v2025Tenant, v2025Store, v2025Outlet, v2025Receipt)
+			return err
+		})
+		postgresErr = nil
+		if !errors.As(err, &postgresErr) || postgresErr.Message != "catalog_apply_publish_receipt_immutable" {
+			t.Fatalf("%s linked receipt error=%v", mutation.name, err)
+		}
+	}
 }
 
 func TestV2025CatalogImportRollback(t *testing.T) {
