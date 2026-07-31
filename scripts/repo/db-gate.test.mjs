@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,782 @@ import {
 } from "../../tools/gate-runner/src/sql-contract/mutations.mjs";
 
 const dbGate = await import("./db-gate.ts");
+const v2068MigrationRelativePath =
+  "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql";
+const v2068ReviewedMigrationSHA256 =
+  "95a599621dd5c0b86ecb5277203eda1eba01f8d346c5fc71df9f4493d818f015";
+const v2068ReviewedMigrationSource = String.raw`-- +goose Up
+CREATE TABLE public.listing_stock_account (
+  tenant_id UUID NOT NULL,
+  store_id UUID NOT NULL,
+  outlet_id UUID NOT NULL,
+  listing_id UUID NOT NULL,
+  imported_on_hand BIGINT NOT NULL DEFAULT 0,
+  active_unfulfilled_commitments BIGINT NOT NULL DEFAULT 0,
+  fulfilled_consumption_after_source_observed_at BIGINT NOT NULL DEFAULT 0,
+  available_to_sell BIGINT NOT NULL DEFAULT 0,
+  source_observed_at TIMESTAMPTZ,
+  source_provenance_kind TEXT,
+  source_provenance_hash TEXT,
+  source_fact_id TEXT,
+  source_version BIGINT,
+  online_suppressed_at TIMESTAMPTZ,
+  online_suppression_reason TEXT,
+  online_suppression_source_producer TEXT,
+  online_suppression_source_fact_id TEXT,
+  version BIGINT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, store_id, outlet_id, listing_id),
+  CONSTRAINT listing_stock_account_listing_fkey
+    FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id)
+    REFERENCES public.listing (tenant_id, store_id, outlet_id, listing_id),
+  CONSTRAINT listing_stock_account_counts_nonnegative_check CHECK (
+    imported_on_hand >= 0
+    AND active_unfulfilled_commitments >= 0
+    AND fulfilled_consumption_after_source_observed_at >= 0
+    AND available_to_sell >= 0
+  ),
+  CONSTRAINT listing_stock_account_available_exact_check CHECK (
+    available_to_sell = GREATEST(
+      imported_on_hand::NUMERIC
+        - active_unfulfilled_commitments::NUMERIC
+        - fulfilled_consumption_after_source_observed_at::NUMERIC,
+      0::NUMERIC
+    )
+  ),
+  CONSTRAINT listing_stock_account_source_complete_check CHECK (
+    (
+      source_observed_at IS NULL
+      AND source_provenance_kind IS NULL
+      AND source_provenance_hash IS NULL
+      AND source_fact_id IS NULL
+      AND source_version IS NULL
+      AND imported_on_hand = 0
+    )
+    OR
+    (
+      source_observed_at IS NOT NULL
+      AND source_provenance_kind IN (
+        'source_field',
+        'source_export_metadata',
+        'operator_attested'
+      )
+      AND source_provenance_hash ~ '^sha256:[0-9a-f]{64}$'
+      AND source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
+      AND source_version > 0
+    )
+  ),
+  CONSTRAINT listing_stock_account_suppression_complete_check CHECK (
+    (
+      online_suppressed_at IS NULL
+      AND online_suppression_reason IS NULL
+      AND online_suppression_source_producer IS NULL
+      AND online_suppression_source_fact_id IS NULL
+    )
+    OR
+    (
+      online_suppressed_at IS NOT NULL
+      AND online_suppression_reason = 'picker_unavailable'
+      AND online_suppression_source_producer ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$'
+      AND online_suppression_source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
+    )
+  ),
+  CONSTRAINT listing_stock_account_version_positive_check CHECK (version > 0)
+);
+
+CREATE TABLE public.stock_overcommitment_exception (
+  tenant_id UUID NOT NULL,
+  store_id UUID NOT NULL,
+  outlet_id UUID NOT NULL,
+  exception_id UUID NOT NULL,
+  listing_id UUID NOT NULL,
+  source_fact_id TEXT NOT NULL,
+  source_provenance_hash TEXT NOT NULL,
+  imported_on_hand BIGINT NOT NULL,
+  active_unfulfilled_commitments BIGINT NOT NULL,
+  fulfilled_consumption_after_source_observed_at BIGINT NOT NULL,
+  detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, store_id, outlet_id, exception_id),
+  CONSTRAINT stock_overcommitment_exception_account_fkey
+    FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id)
+    REFERENCES public.listing_stock_account (tenant_id, store_id, outlet_id, listing_id),
+  CONSTRAINT stock_overcommitment_exception_source_unique
+    UNIQUE (tenant_id, store_id, outlet_id, listing_id, source_fact_id),
+  CONSTRAINT stock_overcommitment_exception_source_fact_check
+    CHECK (source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'),
+  CONSTRAINT stock_overcommitment_exception_provenance_hash_check
+    CHECK (source_provenance_hash ~ '^sha256:[0-9a-f]{64}$'),
+  CONSTRAINT stock_overcommitment_exception_counts_nonnegative_check CHECK (
+    imported_on_hand >= 0
+    AND active_unfulfilled_commitments >= 0
+    AND fulfilled_consumption_after_source_observed_at >= 0
+  ),
+  CONSTRAINT stock_overcommitment_exception_is_overcommitted_check CHECK (
+    active_unfulfilled_commitments::NUMERIC
+      + fulfilled_consumption_after_source_observed_at::NUMERIC
+      > imported_on_hand::NUMERIC
+  )
+);
+
+CREATE INDEX listing_stock_account_source_fact_idx
+  ON public.listing_stock_account (
+    tenant_id,
+    store_id,
+    outlet_id,
+    source_fact_id
+  )
+  WHERE source_fact_id IS NOT NULL;
+
+CREATE INDEX stock_overcommitment_exception_listing_detected_idx
+  ON public.stock_overcommitment_exception (
+    tenant_id,
+    store_id,
+    outlet_id,
+    listing_id,
+    detected_at DESC
+  );
+
+ALTER TABLE public.listing_stock_account ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.listing_stock_account FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.stock_overcommitment_exception ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.stock_overcommitment_exception FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY listing_stock_account_tenant_isolation
+  ON public.listing_stock_account
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID
+  );
+
+CREATE POLICY stock_overcommitment_exception_tenant_isolation
+  ON public.stock_overcommitment_exception
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID
+  );
+
+REVOKE ALL ON TABLE public.listing_stock_account
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+REVOKE ALL ON TABLE public.stock_overcommitment_exception
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.listing_stock_account
+  TO zapna_core_runtime;
+GRANT SELECT, INSERT ON TABLE public.stock_overcommitment_exception
+  TO zapna_core_runtime;
+
+-- +goose StatementBegin
+CREATE FUNCTION public.v2_068_reject_overcommitment_exception_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  RAISE EXCEPTION 'stock_overcommitment_exception is immutable'
+    USING
+      ERRCODE = '23514',
+      CONSTRAINT = 'stock_overcommitment_exception_immutable';
+END
+$$;
+-- +goose StatementEnd
+
+CREATE TRIGGER stock_overcommitment_exception_immutable
+BEFORE UPDATE OR DELETE ON public.stock_overcommitment_exception
+FOR EACH ROW
+EXECUTE FUNCTION public.v2_068_reject_overcommitment_exception_mutation();
+
+-- The ordinary Goose transaction must already be executing as the V2-004
+-- non-bypass object owner on the dedicated owner-switching connection.
+-- +goose StatementBegin
+DO $v2_068_bounded_preflight$
+DECLARE
+  source_security_fingerprint TEXT;
+BEGIN
+  IF session_user <> 'zapna_core_migrator'
+     OR current_user <> 'zapna_core_owner'
+     OR current_setting('transaction_isolation') <> 'read committed'
+     OR current_setting('row_security') <> 'on'
+     OR current_setting('search_path') <> 'pg_catalog, public, pg_temp'
+     OR NOT EXISTS (
+       SELECT 1
+       FROM pg_catalog.pg_class AS source_relation
+       JOIN pg_catalog.pg_namespace AS source_namespace
+         ON source_namespace.oid = source_relation.relnamespace
+       JOIN pg_catalog.pg_roles AS owner_role
+         ON owner_role.oid = source_relation.relowner
+       WHERE source_namespace.nspname = 'public'
+         AND source_relation.relname = 'stock_snapshot'
+         AND source_relation.relkind = 'r'
+         AND owner_role.rolname = 'zapna_core_owner'
+         AND source_relation.relrowsecurity
+         AND source_relation.relforcerowsecurity
+     )
+  THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap requires the accepted V2-004 migration authority'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT concat_ws(
+      '|',
+      owner_role.rolname,
+      source_relation.relrowsecurity::TEXT,
+      source_relation.relforcerowsecurity::TEXT,
+      COALESCE(source_relation.relacl::TEXT, '<null>'),
+      COALESCE(
+        (
+          SELECT string_agg(
+            concat_ws(
+              ':',
+              policy.polname,
+              policy.polpermissive::TEXT,
+              policy.polcmd,
+              policy.polroles::TEXT,
+              pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+              pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+            ),
+            ','
+            ORDER BY policy.polname
+          )
+          FROM pg_catalog.pg_policy AS policy
+          WHERE policy.polrelid = source_relation.oid
+        ),
+        '<none>'
+      )
+    )
+    INTO source_security_fingerprint
+    FROM pg_catalog.pg_class AS source_relation
+    JOIN pg_catalog.pg_namespace AS source_namespace
+      ON source_namespace.oid = source_relation.relnamespace
+    JOIN pg_catalog.pg_roles AS owner_role
+      ON owner_role.oid = source_relation.relowner
+    WHERE source_namespace.nspname = 'public'
+      AND source_relation.relname = 'stock_snapshot'
+      AND source_relation.relkind = 'r';
+
+  PERFORM pg_catalog.set_config(
+    'zapna.v2_068_source_security_fingerprint',
+    source_security_fingerprint,
+    true
+  );
+
+  LOCK TABLE public.stock_snapshot IN SHARE ROW EXCLUSIVE MODE;
+
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap requires READ COMMITTED'
+      USING ERRCODE = '25001';
+  END IF;
+END
+$v2_068_bounded_preflight$;
+-- +goose StatementEnd
+
+GRANT SELECT ON TABLE public.stock_snapshot TO zapna_core_migrator;
+GRANT SELECT, INSERT ON TABLE public.listing_stock_account TO zapna_core_migrator;
+
+SET LOCAL ROLE NONE;
+
+-- +goose StatementBegin
+DO $v2_068_bounded_scan$
+DECLARE
+  source_count BIGINT;
+  inserted_count BIGINT;
+  final_count BIGINT;
+  missing_count BIGINT;
+  unexpected_count BIGINT;
+  exact_temporary_grant_count INTEGER;
+  unexpected_temporary_grant_count INTEGER;
+BEGIN
+  IF session_user <> 'zapna_core_migrator'
+     OR current_user <> 'zapna_core_migrator'
+     OR NOT COALESCE(
+       (
+         SELECT role_state.rolbypassrls
+         FROM pg_catalog.pg_roles AS role_state
+         WHERE role_state.rolname = current_user
+       ),
+       false
+     )
+     OR current_setting('transaction_isolation') <> 'read committed'
+     OR current_setting('row_security') <> 'on'
+     OR current_setting('search_path') <> 'pg_catalog, public, pg_temp'
+  THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap did not enter the migrator boundary'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT
+    count(*) FILTER (
+      WHERE (
+        relation.oid = 'public.stock_snapshot'::regclass
+        AND privilege.privilege_type = 'SELECT'
+      ) OR (
+        relation.oid = 'public.listing_stock_account'::regclass
+        AND privilege.privilege_type IN ('SELECT', 'INSERT')
+      )
+    ),
+    count(*) FILTER (
+      WHERE NOT (
+        (
+          relation.oid = 'public.stock_snapshot'::regclass
+          AND privilege.privilege_type = 'SELECT'
+        ) OR (
+          relation.oid = 'public.listing_stock_account'::regclass
+          AND privilege.privilege_type IN ('SELECT', 'INSERT')
+        )
+      )
+      OR privilege.is_grantable
+    )
+    INTO exact_temporary_grant_count, unexpected_temporary_grant_count
+    FROM pg_catalog.pg_class AS relation
+    CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS privilege
+    JOIN pg_catalog.pg_roles AS grantee
+      ON grantee.oid = privilege.grantee
+    WHERE relation.oid IN (
+      'public.stock_snapshot'::regclass,
+      'public.listing_stock_account'::regclass
+    )
+      AND grantee.rolname = 'zapna_core_migrator';
+
+  IF exact_temporary_grant_count <> 3
+     OR unexpected_temporary_grant_count <> 0
+  THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap temporary grants are not exact'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(*) INTO source_count
+    FROM public.stock_snapshot;
+
+  WITH inserted AS (
+    INSERT INTO public.listing_stock_account (
+      tenant_id,
+      store_id,
+      outlet_id,
+      listing_id,
+      imported_on_hand,
+      active_unfulfilled_commitments,
+      fulfilled_consumption_after_source_observed_at,
+      available_to_sell,
+      version
+    )
+    SELECT
+      snapshot.tenant_id,
+      snapshot.store_id,
+      snapshot.outlet_id,
+      snapshot.listing_id,
+      0,
+      0,
+      0,
+      0,
+      1
+    FROM public.stock_snapshot AS snapshot
+    ORDER BY
+      snapshot.tenant_id,
+      snapshot.store_id,
+      snapshot.outlet_id,
+      snapshot.listing_id
+    RETURNING 1
+  )
+  SELECT count(*) INTO inserted_count FROM inserted;
+
+  SELECT count(*) INTO final_count
+    FROM public.listing_stock_account;
+
+  SELECT count(*) INTO missing_count
+    FROM public.stock_snapshot AS snapshot
+    LEFT JOIN public.listing_stock_account AS account
+      USING (tenant_id, store_id, outlet_id, listing_id)
+    WHERE account.listing_id IS NULL;
+
+  SELECT count(*) INTO unexpected_count
+    FROM public.listing_stock_account AS account
+    LEFT JOIN public.stock_snapshot AS snapshot
+      USING (tenant_id, store_id, outlet_id, listing_id)
+    WHERE snapshot.listing_id IS NULL;
+
+  IF inserted_count <> source_count
+     OR final_count <> source_count
+     OR missing_count <> 0
+     OR unexpected_count <> 0
+  THEN
+    RAISE EXCEPTION 'V2-068 stock-account bootstrap parity failed'
+      USING ERRCODE = '23514';
+  END IF;
+END
+$v2_068_bounded_scan$;
+-- +goose StatementEnd
+
+SET LOCAL ROLE zapna_core_owner;
+
+REVOKE SELECT ON TABLE public.stock_snapshot FROM zapna_core_migrator;
+REVOKE SELECT, INSERT ON TABLE public.listing_stock_account
+  FROM zapna_core_migrator;
+
+-- +goose StatementBegin
+DO $v2_068_bounded_postflight$
+DECLARE
+  temporary_grant_count INTEGER;
+  relation_security_count INTEGER;
+  policy_count INTEGER;
+  forbidden_direct_grant_count INTEGER;
+  grant_option_count INTEGER;
+  column_grant_count INTEGER;
+  source_security_fingerprint TEXT;
+BEGIN
+  IF session_user <> 'zapna_core_migrator'
+     OR current_user <> 'zapna_core_owner'
+     OR current_setting('transaction_isolation') <> 'read committed'
+     OR current_setting('row_security') <> 'on'
+     OR current_setting('search_path') <> 'pg_catalog, public, pg_temp'
+  THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap did not restore owner authority'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(*)
+    INTO temporary_grant_count
+    FROM pg_catalog.pg_class AS relation
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(relation.relacl, pg_catalog.acldefault('r', relation.relowner))
+    ) AS privilege
+    JOIN pg_catalog.pg_roles AS grantee
+      ON grantee.oid = privilege.grantee
+    WHERE relation.oid IN (
+      'public.stock_snapshot'::regclass,
+      'public.listing_stock_account'::regclass
+    )
+      AND grantee.rolname = 'zapna_core_migrator';
+
+  IF temporary_grant_count <> 0 THEN
+    RAISE EXCEPTION 'V2-068 bounded bootstrap temporary grants remain'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT concat_ws(
+      '|',
+      owner_role.rolname,
+      source_relation.relrowsecurity::TEXT,
+      source_relation.relforcerowsecurity::TEXT,
+      COALESCE(source_relation.relacl::TEXT, '<null>'),
+      COALESCE(
+        (
+          SELECT string_agg(
+            concat_ws(
+              ':',
+              policy.polname,
+              policy.polpermissive::TEXT,
+              policy.polcmd,
+              policy.polroles::TEXT,
+              pg_catalog.pg_get_expr(policy.polqual, policy.polrelid),
+              pg_catalog.pg_get_expr(policy.polwithcheck, policy.polrelid)
+            ),
+            ','
+            ORDER BY policy.polname
+          )
+          FROM pg_catalog.pg_policy AS policy
+          WHERE policy.polrelid = source_relation.oid
+        ),
+        '<none>'
+      )
+    )
+    INTO source_security_fingerprint
+    FROM pg_catalog.pg_class AS source_relation
+    JOIN pg_catalog.pg_namespace AS source_namespace
+      ON source_namespace.oid = source_relation.relnamespace
+    JOIN pg_catalog.pg_roles AS owner_role
+      ON owner_role.oid = source_relation.relowner
+    WHERE source_namespace.nspname = 'public'
+      AND source_relation.relname = 'stock_snapshot'
+      AND source_relation.relkind = 'r';
+
+  IF source_security_fingerprint IS DISTINCT FROM current_setting(
+    'zapna.v2_068_source_security_fingerprint',
+    true
+  ) THEN
+    RAISE EXCEPTION 'V2-068 stock_snapshot source security changed'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT count(*)
+    INTO relation_security_count
+    FROM pg_catalog.pg_class AS relation
+    JOIN pg_catalog.pg_namespace AS namespace
+      ON namespace.oid = relation.relnamespace
+    JOIN pg_catalog.pg_roles AS owner_role
+      ON owner_role.oid = relation.relowner
+    WHERE namespace.nspname = 'public'
+      AND relation.relname IN (
+        'listing_stock_account',
+        'stock_overcommitment_exception'
+      )
+      AND relation.relkind = 'r'
+      AND owner_role.rolname = 'zapna_core_owner'
+      AND relation.relrowsecurity
+      AND relation.relforcerowsecurity;
+
+  SELECT count(*)
+    INTO policy_count
+    FROM pg_catalog.pg_policy AS policy
+    WHERE (
+      (
+        policy.polrelid = 'public.listing_stock_account'::regclass
+        AND policy.polname = 'listing_stock_account_tenant_isolation'
+      ) OR (
+        policy.polrelid = 'public.stock_overcommitment_exception'::regclass
+        AND policy.polname = 'stock_overcommitment_exception_tenant_isolation'
+      )
+    )
+      AND policy.polpermissive
+      AND policy.polcmd = '*'
+      AND policy.polroles = ARRAY[0::OID]
+      AND policy.polqual IS NOT NULL
+      AND policy.polwithcheck IS NOT NULL;
+
+  SELECT count(*)
+    INTO forbidden_direct_grant_count
+    FROM pg_catalog.pg_class AS relation
+    CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS privilege
+    LEFT JOIN pg_catalog.pg_roles AS grantee
+      ON grantee.oid = privilege.grantee
+    WHERE relation.oid IN (
+      'public.listing_stock_account'::regclass,
+      'public.stock_overcommitment_exception'::regclass
+    )
+      AND (
+        privilege.grantee = 0
+        OR grantee.rolname = 'zapna_core_migrator'
+      );
+
+  SELECT count(*)
+    INTO grant_option_count
+    FROM pg_catalog.pg_class AS relation
+    CROSS JOIN LATERAL pg_catalog.aclexplode(relation.relacl) AS privilege
+    WHERE relation.oid IN (
+      'public.listing_stock_account'::regclass,
+      'public.stock_overcommitment_exception'::regclass
+    )
+      AND privilege.is_grantable;
+
+  SELECT count(*)
+    INTO column_grant_count
+    FROM pg_catalog.pg_attribute AS attribute
+    WHERE attribute.attrelid IN (
+      'public.listing_stock_account'::regclass,
+      'public.stock_overcommitment_exception'::regclass
+    )
+      AND attribute.attacl IS NOT NULL;
+
+  IF relation_security_count <> 2
+     OR policy_count <> 2
+     OR forbidden_direct_grant_count <> 0
+     OR grant_option_count <> 0
+     OR column_grant_count <> 0
+     OR NOT has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'SELECT'
+     )
+     OR NOT has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'INSERT'
+     )
+     OR NOT has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'UPDATE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'DELETE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'TRUNCATE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'REFERENCES'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.listing_stock_account',
+       'TRIGGER'
+     )
+     OR NOT has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'SELECT'
+     )
+     OR NOT has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'INSERT'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'UPDATE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'DELETE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'TRUNCATE'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'REFERENCES'
+     )
+     OR has_table_privilege(
+       'zapna_core_runtime',
+       'public.stock_overcommitment_exception',
+       'TRIGGER'
+     )
+  THEN
+    RAISE EXCEPTION 'V2-068 target owner, RLS, policy, or ACL invariant failed'
+      USING ERRCODE = '42501';
+  END IF;
+END
+$v2_068_bounded_postflight$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION public.v2_068_cover_stock_snapshot_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+  INSERT INTO public.listing_stock_account (
+    tenant_id,
+    store_id,
+    outlet_id,
+    listing_id,
+    imported_on_hand,
+    active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at,
+    available_to_sell,
+    version
+  )
+  VALUES (
+    NEW.tenant_id,
+    NEW.store_id,
+    NEW.outlet_id,
+    NEW.listing_id,
+    0,
+    0,
+    0,
+    0,
+    1
+  )
+  ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO NOTHING;
+
+  RETURN NEW;
+END
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation()
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+REVOKE ALL ON FUNCTION public.v2_068_cover_stock_snapshot_insert()
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+
+CREATE TRIGGER stock_snapshot_v2_068_account_coverage
+AFTER INSERT ON public.stock_snapshot
+FOR EACH ROW
+EXECUTE FUNCTION public.v2_068_cover_stock_snapshot_insert();
+
+-- +goose StatementBegin
+DO $v2_068_final_invariants$
+DECLARE
+  trigger_count INTEGER;
+  function_count INTEGER;
+  forbidden_function_grant_count INTEGER;
+BEGIN
+  SELECT count(*)
+    INTO trigger_count
+    FROM pg_catalog.pg_trigger AS trigger
+    WHERE (
+      (
+        trigger.tgrelid = 'public.stock_overcommitment_exception'::regclass
+        AND trigger.tgname = 'stock_overcommitment_exception_immutable'
+      ) OR (
+        trigger.tgrelid = 'public.stock_snapshot'::regclass
+        AND trigger.tgname = 'stock_snapshot_v2_068_account_coverage'
+      )
+    )
+      AND NOT trigger.tgisinternal
+      AND trigger.tgenabled = 'O';
+
+  SELECT count(*)
+    INTO function_count
+    FROM pg_catalog.pg_proc AS function
+    JOIN pg_catalog.pg_namespace AS namespace
+      ON namespace.oid = function.pronamespace
+    JOIN pg_catalog.pg_roles AS owner_role
+      ON owner_role.oid = function.proowner
+    WHERE namespace.nspname = 'public'
+      AND function.proname IN (
+        'v2_068_reject_overcommitment_exception_mutation',
+        'v2_068_cover_stock_snapshot_insert'
+      )
+      AND function.pronargs = 0
+      AND owner_role.rolname = 'zapna_core_owner'
+      AND NOT function.prosecdef
+      AND function.proconfig = ARRAY['search_path=pg_catalog, public']::TEXT[];
+
+  SELECT count(*)
+    INTO forbidden_function_grant_count
+    FROM pg_catalog.pg_proc AS function
+    CROSS JOIN LATERAL pg_catalog.aclexplode(function.proacl) AS privilege
+    LEFT JOIN pg_catalog.pg_roles AS grantee
+      ON grantee.oid = privilege.grantee
+    WHERE function.oid IN (
+      'public.v2_068_reject_overcommitment_exception_mutation()'::regprocedure,
+      'public.v2_068_cover_stock_snapshot_insert()'::regprocedure
+    )
+      AND (
+        privilege.grantee = 0
+        OR grantee.rolname IN ('zapna_core_runtime', 'zapna_core_migrator')
+      );
+
+  IF trigger_count <> 2
+     OR function_count <> 2
+     OR forbidden_function_grant_count <> 0
+  THEN
+    RAISE EXCEPTION 'V2-068 trigger or function security invariant failed'
+      USING ERRCODE = '42501';
+  END IF;
+END
+$v2_068_final_invariants$;
+-- +goose StatementEnd
+
+-- +goose Down
+-- Expand-only V2-068 stock-account history is preserved. Any rollback or
+-- repair requires a new reviewed forward migration.
+`;
+const v2068CheckCodes = [
+  "DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA",
+  "DRIFT-DB-V2-068-TENANT-RLS",
+  "DRIFT-DB-V2-068-RUNTIME-ACL",
+  "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
+  "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
+];
 const v2029UploadMigrationSource = await readFile(
   new URL("../../services/core/migrations/202607100029_v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -107,6 +884,511 @@ test("database gate spec argument fails closed when present without one exact va
     () => dbGate.selectDatabaseMigrationChecks(checks, "V2-999"),
     /no checks/i,
   );
+});
+
+test("V2-068 database gate accepts only the reviewed stock-account candidate", async () => {
+  assert.equal(
+    sha256(v2068ReviewedMigrationSource),
+    v2068ReviewedMigrationSHA256,
+    "embedded reviewed fixture must remain independently pinned",
+  );
+  const checks = await collectV2068Files([
+    [v2068MigrationRelativePath, v2068ReviewedMigrationSource],
+  ]);
+  const selected = dbGate.selectDatabaseMigrationChecks(checks, "v2-068");
+
+  assert.deepEqual(selected.map((check) => check.code), v2068CheckCodes);
+  assert.deepEqual(failedCodes(selected), []);
+});
+
+test("V2-068 SQL shape preserves UTF-16 offsets across non-BMP decoys", () => {
+  const source =
+    "CREATE TABLE public.offset_probe (" +
+    "padding TEXT DEFAULT '🥭🥭constraint decoy', " +
+    "required_column BIGINT NOT NULL" +
+    ");";
+  const shape = dbGate.sqlCodeShapeForTest(source);
+
+  assert.equal(shape.length, source.length);
+  assert.doesNotMatch(shape, /constraint decoy/i);
+  assert.match(shape, /required_column BIGINT NOT NULL/);
+});
+
+test("V2-068 database gate rejects absent, wrong-path, and stale decoy candidates", async () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const stale = reviewed.replace(
+    "CREATE TABLE public.listing_stock_account",
+    "CREATE TABLE public.listing_stock_account_stale",
+  );
+  assert.notEqual(stale, reviewed);
+
+  for (const files of [
+    [],
+    [["services/core/migrations/202607300069_v2_068_stock_account_rebase.sql", reviewed]],
+    [
+      [v2068MigrationRelativePath, stale],
+      ["services/core/migrations/202607300067_v2_068_reviewed_decoy.sql", reviewed],
+    ],
+  ]) {
+    assertV2068AllFail(await collectV2068Files(files));
+  }
+});
+
+test("V2-068 database gate ignores quoted and tagged-dollar RLS decoys", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const required =
+    "ALTER TABLE public.stock_overcommitment_exception FORCE ROW LEVEL SECURITY;";
+  for (const decoy of [
+    `'${required}'`,
+    `$v2_068_decoy$${required}$v2_068_decoy$`,
+  ]) {
+    const changed = insertIntoV2068Preflight(
+      reviewed.replace(`${required}\n`, ""),
+      `PERFORM ${decoy};`,
+    );
+    assert.notEqual(changed, reviewed);
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      v2068CheckCodes,
+    );
+  }
+});
+
+test("V2-068 database gate rejects OR TRUE integrity bypasses", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const changed = reviewed.replace(
+    "AND imported_on_hand = 0",
+    "AND (imported_on_hand = 0 OR TRUE)",
+  );
+  assert.notEqual(changed, reviewed);
+
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(changed),
+    ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+  );
+});
+
+test("V2-068 database gate rejects missing required fields and indexes", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const missingField = reviewed.replace("  source_fact_id TEXT,\n", "");
+  const missingIndex = reviewed.replace(
+    /CREATE INDEX listing_stock_account_source_fact_idx[\s\S]*?WHERE source_fact_id IS NOT NULL;\n/,
+    "",
+  );
+  assert.notEqual(missingField, reviewed);
+  assert.notEqual(missingIndex, reviewed);
+
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(missingField),
+    ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+  );
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(missingIndex),
+    v2068CheckCodes,
+  );
+});
+
+test("V2-068 database gate ignores a quoted schema-index decoy", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const required =
+    /CREATE INDEX listing_stock_account_source_fact_idx[\s\S]*?WHERE source_fact_id IS NOT NULL;\n/;
+  const changed = insertIntoV2068Preflight(
+    reviewed.replace(required, ""),
+    "PERFORM 'CREATE INDEX listing_stock_account_source_fact_idx " +
+      "ON public.listing_stock_account " +
+      "(tenant_id, store_id, outlet_id, source_fact_id) " +
+      "WHERE source_fact_id IS NOT NULL;';",
+  );
+  assert.notEqual(changed, reviewed);
+
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(changed),
+    v2068CheckCodes,
+  );
+});
+
+test("V2-068 database gate ignores a tagged-dollar table ACL decoy", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const required =
+    "REVOKE ALL ON TABLE public.stock_overcommitment_exception\n" +
+    "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;";
+  const decoy = required.replace(/\s+/g, " ");
+  const changed = insertIntoV2068Preflight(
+    reviewed.replace(`${required}\n`, ""),
+    `PERFORM $v2_068_decoy$${decoy}$v2_068_decoy$;`,
+  );
+  assert.notEqual(changed, reviewed);
+
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(changed),
+    v2068CheckCodes,
+  );
+});
+
+test("V2-068 database gate rejects later broad table privileges", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  for (const statement of [
+    "GRANT ALL ON TABLE public.stock_overcommitment_exception TO zapna_core_runtime;",
+    "GRANT TRUNCATE ON TABLE public.listing_stock_account TO zapna_core_runtime;",
+    "GRANT REFERENCES ON TABLE public.listing_stock_account TO zapna_core_runtime;",
+  ]) {
+    const changed = insertBeforeV2068Down(reviewed, statement);
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      v2068CheckCodes,
+    );
+  }
+});
+
+test("V2-068 database gate rejects later security and bootstrap weakening", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const mutations = [
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."listing_stock_account" DISABLE ROW LEVEL SECURITY;',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE);",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'DROP POLICY IF EXISTS "stock_overcommitment_exception_tenant_isolation" ON "public"."stock_overcommitment_exception";',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP INDEX public.listing_stock_account_source_fact_idx;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'DROP INDEX IF EXISTS "public"."listing_stock_account_source_fact_idx";',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP INDEX CONCURRENTLY IF EXISTS public.listing_stock_account_source_fact_idx;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP CONSTRAINT listing_stock_account_source_complete_check;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."listing_stock_account" DROP CONSTRAINT IF EXISTS "listing_stock_account_source_complete_check";',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP CONSTRAINT IF EXISTS listing_stock_account_source_complete_check CASCADE;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP TABLE public.listing_stock_account CASCADE;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP COLUMN imported_on_hand;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "TRUNCATE TABLE public.listing_stock_account;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "UPDATE public.listing_stock_account SET imported_on_hand = 0;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "REVOKE UPDATE ON TABLE public.listing_stock_account FROM zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT ALL ON ALL TABLES IN SCHEMA public TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT ALL ON public.listing_stock_account TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."stock_snapshot" DISABLE TRIGGER stock_snapshot_v2_068_account_coverage;',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace(
+        "REVOKE ALL ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation()\n" +
+          "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
+        "",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace(
+        "REVOKE ALL ON FUNCTION public.v2_068_cover_stock_snapshot_insert()\n" +
+          "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
+        "",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT EXECUTE ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation() TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT EXECUTE ON FUNCTION public.v2_068_cover_stock_snapshot_insert() TO PUBLIC;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace(
+        /  IF inserted_count <> source_count[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_scan\$;/,
+        "END\n$v2_068_bounded_scan$;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed
+        .replace(
+          "  LOCK TABLE public.stock_snapshot IN SHARE ROW EXCLUSIVE MODE;\n\n",
+          "",
+        )
+        .replace(
+          /  IF current_setting\('transaction_isolation'\) <> 'read committed' THEN[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_preflight\$;/,
+          "END\n$v2_068_bounded_preflight$;",
+        ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068BoundedScanEnd(
+        reviewed,
+        "UPDATE public.listing_stock_account SET version = version + 1;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace(
+        /  IF inserted_count <> source_count[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_scan\$;/,
+        "  IF FALSE THEN\n" +
+          "    IF inserted_count <> source_count\n" +
+          "       OR final_count <> source_count\n" +
+          "       OR missing_count <> 0\n" +
+          "       OR unexpected_count <> 0\n" +
+          "    THEN\n" +
+          "      RAISE EXCEPTION 'dead parity decoy' USING ERRCODE = '23514';\n" +
+          "    END IF;\n" +
+          "  END IF;\n" +
+          "END\n$v2_068_bounded_scan$;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "EXECUTE 'ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE)';",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "EXECUTE 'GRANT ALL ON TABLE public.listing_stock_account TO zapna_core_runtime';",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE);",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "GRANT ALL ON TABLE public.listing_stock_account TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace("  source_fact_id TEXT,\n", "  source_fact_id TEXT NOT NULL,\n"),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      reviewed.replace(
+        "  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),",
+        "  updated_at BIGINT NOT NULL DEFAULT 0,",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      reviewed.replace(
+        "  detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),",
+        "  detected_at BIGINT NOT NULL DEFAULT 0,",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+  ];
+
+  for (const [changed, expectedCodes] of mutations) {
+    assert.notEqual(changed, reviewed);
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      expectedCodes,
+    );
+  }
+});
+
+test("V2-068 database gate rejects early-return and business-rebase coverage bodies", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const earlyReturn = reviewed.replace(
+    "AS $$\nBEGIN\n  INSERT INTO public.listing_stock_account (",
+    () =>
+      "AS $$\nBEGIN\n  RETURN NEW;\n  INSERT INTO public.listing_stock_account (",
+  );
+  const businessRebase = reviewed.replace(
+    "    NEW.listing_id,\n    0,\n    0,\n    0,\n    0,\n    1",
+    "    NEW.listing_id,\n    NEW.quantity_available,\n    0,\n    0,\n    NEW.quantity_available,\n    2",
+  );
+  assert.notEqual(earlyReturn, reviewed);
+  assert.notEqual(businessRebase, reviewed);
+
+  for (const changed of [earlyReturn, businessRebase]) {
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+    );
+  }
+});
+
+test("V2-068 database gate rejects later trigger drop and disable statements", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  for (const statement of [
+    "DROP TRIGGER stock_overcommitment_exception_immutable ON public.stock_overcommitment_exception;",
+    "ALTER TABLE public.stock_snapshot DISABLE TRIGGER stock_snapshot_v2_068_account_coverage;",
+  ]) {
+    const changed = insertBeforeV2068Down(reviewed, statement);
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      v2068CheckCodes,
+    );
+  }
+});
+
+test("V2-068 database gate requires balanced executable Goose statement blocks", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const missingEnd = reviewed.replace(
+    "$$;\n-- +goose StatementEnd\n\nCREATE TRIGGER stock_overcommitment_exception_immutable",
+    "$$;\n\nCREATE TRIGGER stock_overcommitment_exception_immutable",
+  );
+  const unwrappedCoverage = reviewed
+    .replace(
+      "-- +goose StatementBegin\nCREATE FUNCTION public.v2_068_cover_stock_snapshot_insert()",
+      "CREATE FUNCTION public.v2_068_cover_stock_snapshot_insert()",
+    )
+    .replace(
+      "$$;\n-- +goose StatementEnd\n\nREVOKE ALL ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation()",
+      "$$;\n\nREVOKE ALL ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation()",
+    );
+  const emptyBlock = insertBeforeV2068Down(
+    reviewed,
+    "-- +goose StatementBegin\n-- +goose StatementEnd",
+  );
+
+  for (const changed of [missingEnd, unwrappedCoverage, emptyBlock]) {
+    assert.notEqual(changed, reviewed);
+    assertV2068AllFail(collectV2068SemanticChecks(changed));
+  }
+});
+
+test("V2-068 database gate requires review for byte changes and equivalent retagging", async () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const byteMutation = reviewed.replace(
+    "-- Expand-only V2-068 stock-account history is preserved.",
+    "--  Expand-only V2-068 stock-account history is preserved.",
+  );
+  const retagged = reviewed.replaceAll(
+    "$v2_068_final_invariants$",
+    "$v2_068_final_invariants_retagged$",
+  );
+  assert.notEqual(byteMutation, reviewed);
+  assert.notEqual(retagged, reviewed);
+  assert.deepEqual(
+    failedCodes(collectV2068SemanticChecks(byteMutation)),
+    [],
+    "test-only SHA rebinding must let byte-only mutations reach semantic checks",
+  );
+
+  for (const changed of [byteMutation, retagged]) {
+    const checks = await collectV2068Files([
+      [v2068MigrationRelativePath, changed],
+    ]);
+    assertV2068AllFail(checks);
+    assert.ok(
+      checks
+        .filter((check) => v2068CheckCodes.includes(check.code))
+        .every((check) => /coordinated gate hash update and fresh review/i.test(check.action)),
+    );
+  }
 });
 
 test("V2-033 database gate accepts the parser staging boundary", async () => {
@@ -5933,6 +7215,96 @@ async function writeV2024Migration(root, sql) {
       "services/core/migrations/202607090024_v2_024_catalog_core.sql",
     ),
     sql,
+  );
+}
+
+async function collectV2068Files(files) {
+  const root = await fixtureRoot("zapna-db-gate-v2068");
+  await Promise.all(
+    files.map(([path, source]) => writeSourceFile(root, path, source)),
+  );
+  return dbGate.collectDatabaseMigrationChecks(root);
+}
+
+function collectV2068SemanticChecks(source) {
+  return dbGate.collectV2068StockAccountChecksForTest(
+    source,
+    sha256(source),
+  );
+}
+
+function sha256(source) {
+  return createHash("sha256").update(source, "utf8").digest("hex");
+}
+
+function assertV2068AllFail(checks) {
+  const selected = checks.filter((check) =>
+    v2068CheckCodes.includes(check.code),
+  );
+  assert.deepEqual(selected.map((check) => check.code), v2068CheckCodes);
+  assert.deepEqual(
+    selected.map((check) => check.status),
+    v2068CheckCodes.map(() => "fail"),
+  );
+}
+
+function assertV2068FailsOnly(checks, expectedCodes) {
+  const selected = checks.filter((check) =>
+    v2068CheckCodes.includes(check.code),
+  );
+  assert.deepEqual(selected.map((check) => check.code), v2068CheckCodes);
+  assert.deepEqual(failedCodes(selected), expectedCodes);
+}
+
+function insertBeforeV2068Down(source, statement) {
+  const marker = "-- +goose Down";
+  assert.equal(source.split(marker).length, 2, "reviewed candidate needs one Down marker");
+  return source.replace(marker, `${statement}\n\n${marker}`);
+}
+
+function insertIntoV2068Preflight(source, statement) {
+  const marker =
+    "DO $v2_068_bounded_preflight$\n" +
+    "DECLARE\n" +
+    "  source_security_fingerprint TEXT;\n" +
+    "BEGIN\n" +
+    "  IF session_user <> 'zapna_core_migrator'\n" +
+    "     OR current_user <> 'zapna_core_owner'";
+  assert.equal(
+    source.split(marker).length,
+    2,
+    "reviewed candidate needs one bounded preflight body",
+  );
+  return source.replace(
+    marker,
+    "DO $v2_068_bounded_preflight$\n" +
+      "DECLARE\n" +
+      "  source_security_fingerprint TEXT;\n" +
+      `BEGIN\n  ${statement}\n  IF session_user <> 'zapna_core_migrator'\n` +
+      "     OR current_user <> 'zapna_core_owner'",
+  );
+}
+
+function insertBeforeV2068BoundedScanEnd(source, statement) {
+  const marker = "END\n$v2_068_bounded_scan$;";
+  assert.equal(
+    source.split(marker).length,
+    2,
+    "reviewed candidate needs one bounded scan body",
+  );
+  return source.replace(marker, `  ${statement}\nEND\n$v2_068_bounded_scan$;`);
+}
+
+function insertBeforeV2068FinalInvariantsEnd(source, statement) {
+  const marker = "END\n$v2_068_final_invariants$;";
+  assert.equal(
+    source.split(marker).length,
+    2,
+    "reviewed candidate needs one final invariants body",
+  );
+  return source.replace(
+    marker,
+    `  ${statement}\nEND\n$v2_068_final_invariants$;`,
   );
 }
 
