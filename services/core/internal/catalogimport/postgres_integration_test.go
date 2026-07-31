@@ -4,6 +4,7 @@ package catalogimport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -377,6 +378,17 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 	reusedCreate.StockMutationMode = StockMutationModeApply
 	_, err = service.Create(ctx, creator, reusedCreate)
 	assertIdempotencyKeyReuse(t, "concurrent matrix create", err)
+	loserIndex := 1 - winnerIndex
+	assertCreateIdempotencyMatrixLedger(
+		t,
+		ctx,
+		pool,
+		creator,
+		createCommand,
+		created,
+		createScopes[loserIndex],
+		createCommands[loserIndex],
+	)
 
 	validated := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
 		return service.Validate(ctx, integrationScope(integrationCreator, "matrix-validate"), ValidateCommand{
@@ -586,6 +598,92 @@ func assertIdempotencyKeyReuse(t *testing.T, operation string, err error) {
 	t.Helper()
 	if !errors.Is(err, idempotency.ErrWrongRequestHash) {
 		t.Fatalf("%s idempotency key reuse error=%v, want wrong request hash", operation, err)
+	}
+}
+
+func assertCreateIdempotencyMatrixLedger(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	winnerScope Scope,
+	winnerCommand CreateCommand,
+	created ImportRun,
+	loserScope Scope,
+	loserCommand CreateCommand,
+) {
+	t.Helper()
+	requestHash := func(scope Scope, command CreateCommand) (string, error) {
+		fields := [][]byte{
+			[]byte(command.ImportRunID),
+			[]byte(command.ParseRunID),
+			uint64Bytes(command.ParseRunVersion),
+			[]byte(command.StockMutationMode),
+		}
+		fields = append(fields, canonicalMappingFields(command.MappingProfile)...)
+		return workflowRequestHash("zapna.catalog-import.create-request.v1", scope, fields...)
+	}
+	winnerRequestHash, err := requestHash(winnerScope, winnerCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loserRequestHash, err := requestHash(loserScope, loserCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedResponse, err := json.Marshal(created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: winnerScope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		record, err := queries.LookupIdempotencyReplay(ctx, coredb.LookupIdempotencyReplayParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: winnerCommand.IdempotencyKey, RequestHash: winnerRequestHash,
+		})
+		if err != nil {
+			return fmt.Errorf("load winning create idempotency record: %w", err)
+		}
+		if record.TenantID != integrationTenant ||
+			record.Scope != createIdempotencyScope ||
+			record.Key != winnerCommand.IdempotencyKey ||
+			record.RequestHash != winnerRequestHash ||
+			record.State != idempotency.StateCompleted ||
+			!record.ResponseStatus.Valid ||
+			record.ResponseStatus.Int32 != 201 ||
+			!record.ResponseBody.Valid ||
+			record.ResponseBody.String != string(expectedResponse) ||
+			record.ResourceType.Valid ||
+			record.ResourceID.Valid ||
+			record.ActorType != "tenant_member" ||
+			record.ActorID != winnerScope.ActorID {
+			return errors.New("winning create idempotency record does not match the sealed response contract")
+		}
+		_, err = queries.LookupIdempotencyReplay(ctx, coredb.LookupIdempotencyReplayParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: loserCommand.IdempotencyKey, RequestHash: loserRequestHash,
+		})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			if err == nil {
+				return errors.New("losing create request left an exact durable idempotency record")
+			}
+			return fmt.Errorf("check losing create exact idempotency record: %w", err)
+		}
+		_, err = queries.LookupIdempotencyMismatch(ctx, coredb.LookupIdempotencyMismatchParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: loserCommand.IdempotencyKey, RequestHash: loserRequestHash,
+		})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			if err == nil {
+				return errors.New("losing create request left a mismatched durable idempotency record")
+			}
+			return fmt.Errorf("check losing create mismatched idempotency record: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
