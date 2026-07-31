@@ -77,9 +77,21 @@ SET search_path = pg_catalog, pg_temp
 AS $function$
 DECLARE
   configured_tenant_id uuid;
+  configured_mapping_run_id uuid;
+  configured_request_id uuid;
 BEGIN
-  configured_tenant_id :=
-    NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  BEGIN
+    configured_tenant_id :=
+      NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+    configured_mapping_run_id :=
+      NULLIF(current_setting('app.mapping_run_id', true), '')::uuid;
+    configured_request_id :=
+      NULLIF(current_setting('app.request_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid platform context for mapping worker resolution'
+      USING ERRCODE = '42501';
+  END;
+
   IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
     OR configured_tenant_id IS DISTINCT FROM
       '00000000-0000-0000-0000-000000000000'::uuid
@@ -87,9 +99,15 @@ BEGIN
       'service:v2-035-mapping-worker'
     OR current_setting('app.platform_action', true) IS DISTINCT FROM
       'v2_035_mapping_run_resolve'
+    OR configured_request_id IS NULL
+    OR configured_mapping_run_id IS DISTINCT FROM p_mapping_run_id
+    OR p_mapping_run_id IS NULL
   THEN
-    RAISE EXCEPTION 'exact runtime platform authority required';
+    RAISE EXCEPTION
+      'exact runtime platform authority required for mapping worker resolution'
+      USING ERRCODE = '42501';
   END IF;
+
   RETURN QUERY
   SELECT run.tenant_id, run.store_id, run.outlet_id, run.mapping_run_id
   FROM public.mapping_run AS run
@@ -1619,6 +1637,14 @@ test("V2-035 database gate rejects resolver, RLS, recovery-query, and Down drift
       migration: v2035MappingMigrationFixture.replace(
         "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
         "IF FALSE /* outer /* pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER') */ nested */",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "PERFORM pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER');\n  IF FALSE",
       ),
       query: v2035MappingQueryFixture,
     },

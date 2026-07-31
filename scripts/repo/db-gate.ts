@@ -6828,26 +6828,21 @@ export function v2035MappingDatabaseChecks(
   );
   const resolverStatement = resolverStatements[0] ?? "";
   const resolverBodies = sqlDollarQuotedBodies(resolverStatement);
-  const resolverExecutableBody = resolverBodies.length === 1
-    ? stripSQLComments(resolverBodies[0] ?? "")
+  const normalizedResolverBody = resolverBodies.length === 1
+    ? oneLine(stripSQLComments(resolverBodies[0] ?? ""))
     : "";
+  const resolverBodySHA256 = createHash("sha256")
+    .update(normalizedResolverBody, "utf8")
+    .digest("hex");
   const resolverHeaderIsStrict =
     /^CREATE\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\s*\(\s*p_mapping_run_id\s+uuid\s*\)\s+RETURNS\s+TABLE\s*\([\s\S]*?\)\s+LANGUAGE\s+plpgsql\s+STABLE\s+SECURITY\s+DEFINER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*pg_temp\s+AS\s+\$function\$/i
       .test(resolverStatement);
-  const resolverAuthorityPatterns = [
-    /\bpg_has_role\s*\(\s*session_user\s*,\s*'zapna_core_runtime'\s*,\s*'MEMBER'\s*\)/i,
-    /\bconfigured_tenant_id\s+IS\s+DISTINCT\s+FROM\s+'00000000-0000-0000-0000-000000000000'::uuid\b/i,
-    /\bcurrent_setting\s*\(\s*'app\.actor_id'\s*,\s*true\s*\)\s+IS\s+DISTINCT\s+FROM\s+'service:v2-035-mapping-worker'/i,
-    /\bcurrent_setting\s*\(\s*'app\.platform_action'\s*,\s*true\s*\)\s+IS\s+DISTINCT\s+FROM\s+'v2_035_mapping_run_resolve'/i,
-    /\bFROM\s+public\.mapping_run\s+AS\s+run\s+WHERE\s+run\.mapping_run_id\s*=\s*p_mapping_run_id\b/i,
-  ];
   const resolverIsStrict =
     resolverStatements.length === 1
     && resolverBodies.length === 1
     && resolverHeaderIsStrict
-    && resolverAuthorityPatterns.every((pattern) =>
-      pattern.test(resolverExecutableBody)
-    )
+    && resolverBodySHA256 ===
+      "da1fb6f4c53f897b9c3c1f809908667e45deb7a0719960d9c8f325b20e7adc8f"
     && statements.some((statement) =>
       /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\s*\(\s*uuid\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime$/i
         .test(oneLine(statement))
