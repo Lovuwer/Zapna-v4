@@ -1287,6 +1287,24 @@ test("V2-068 database gate rejects later security and bootstrap weakening", () =
       ),
       ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
     ],
+    [
+      reviewed.replace(
+        "    AND active_unfulfilled_commitments >= 0",
+        "    AND (active_unfulfilled_commitments >= 0 OR TRUE)",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      reviewed.replace(
+        "    AND fulfilled_consumption_after_source_observed_at >= 0\n" +
+          "  ),\n" +
+          "  CONSTRAINT stock_overcommitment_exception_is_overcommitted_check",
+        "    AND (fulfilled_consumption_after_source_observed_at >= 0 OR TRUE)\n" +
+          "  ),\n" +
+          "  CONSTRAINT stock_overcommitment_exception_is_overcommitted_check",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
   ];
 
   for (const [changed, expectedCodes] of mutations) {
