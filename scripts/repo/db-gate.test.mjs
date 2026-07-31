@@ -901,6 +901,19 @@ test("V2-068 database gate accepts only the reviewed stock-account candidate", a
   assert.deepEqual(failedCodes(selected), []);
 });
 
+test("V2-068 SQL shape preserves UTF-16 offsets across non-BMP decoys", () => {
+  const source =
+    "CREATE TABLE public.offset_probe (" +
+    "padding TEXT DEFAULT '🥭🥭constraint decoy', " +
+    "required_column BIGINT NOT NULL" +
+    ");";
+  const shape = dbGate.sqlCodeShapeForTest(source);
+
+  assert.equal(shape.length, source.length);
+  assert.doesNotMatch(shape, /constraint decoy/i);
+  assert.match(shape, /required_column BIGINT NOT NULL/);
+});
+
 test("V2-068 database gate rejects absent, wrong-path, and stale decoy candidates", async () => {
   const reviewed = v2068ReviewedMigrationSource;
   const stale = reviewed.replace(
@@ -936,7 +949,7 @@ test("V2-068 database gate ignores quoted and tagged-dollar RLS decoys", () => {
     assert.notEqual(changed, reviewed);
     assertV2068FailsOnly(
       collectV2068SemanticChecks(changed),
-      ["DRIFT-DB-V2-068-TENANT-RLS"],
+      v2068CheckCodes,
     );
   }
 });
@@ -965,12 +978,14 @@ test("V2-068 database gate rejects missing required fields and indexes", () => {
   assert.notEqual(missingField, reviewed);
   assert.notEqual(missingIndex, reviewed);
 
-  for (const changed of [missingField, missingIndex]) {
-    assertV2068FailsOnly(
-      collectV2068SemanticChecks(changed),
-      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
-    );
-  }
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(missingField),
+    ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+  );
+  assertV2068FailsOnly(
+    collectV2068SemanticChecks(missingIndex),
+    v2068CheckCodes,
+  );
 });
 
 test("V2-068 database gate ignores a quoted schema-index decoy", () => {
@@ -988,7 +1003,7 @@ test("V2-068 database gate ignores a quoted schema-index decoy", () => {
 
   assertV2068FailsOnly(
     collectV2068SemanticChecks(changed),
-    ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    v2068CheckCodes,
   );
 });
 
@@ -1006,7 +1021,7 @@ test("V2-068 database gate ignores a tagged-dollar table ACL decoy", () => {
 
   assertV2068FailsOnly(
     collectV2068SemanticChecks(changed),
-    ["DRIFT-DB-V2-068-RUNTIME-ACL"],
+    v2068CheckCodes,
   );
 });
 
@@ -1020,7 +1035,7 @@ test("V2-068 database gate rejects later broad table privileges", () => {
     const changed = insertBeforeV2068Down(reviewed, statement);
     assertV2068FailsOnly(
       collectV2068SemanticChecks(changed),
-      ["DRIFT-DB-V2-068-RUNTIME-ACL"],
+      v2068CheckCodes,
     );
   }
 });
@@ -1033,38 +1048,126 @@ test("V2-068 database gate rejects later security and bootstrap weakening", () =
         reviewed,
         'ALTER TABLE "public"."listing_stock_account" DISABLE ROW LEVEL SECURITY;',
       ),
-      ["DRIFT-DB-V2-068-TENANT-RLS"],
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE);",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'DROP POLICY IF EXISTS "stock_overcommitment_exception_tenant_isolation" ON "public"."stock_overcommitment_exception";',
+      ),
+      v2068CheckCodes,
     ],
     [
       insertBeforeV2068Down(
         reviewed,
         "DROP INDEX public.listing_stock_account_source_fact_idx;",
       ),
-      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'DROP INDEX IF EXISTS "public"."listing_stock_account_source_fact_idx";',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP INDEX CONCURRENTLY IF EXISTS public.listing_stock_account_source_fact_idx;",
+      ),
+      v2068CheckCodes,
     ],
     [
       insertBeforeV2068Down(
         reviewed,
         "ALTER TABLE public.listing_stock_account DROP CONSTRAINT listing_stock_account_source_complete_check;",
       ),
-      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."listing_stock_account" DROP CONSTRAINT IF EXISTS "listing_stock_account_source_complete_check";',
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP CONSTRAINT IF EXISTS listing_stock_account_source_complete_check CASCADE;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP TABLE public.listing_stock_account CASCADE;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP COLUMN imported_on_hand;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "TRUNCATE TABLE public.listing_stock_account;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "UPDATE public.listing_stock_account SET imported_on_hand = 0;",
+      ),
+      v2068CheckCodes,
     ],
     [
       insertBeforeV2068Down(
         reviewed,
         "REVOKE UPDATE ON TABLE public.listing_stock_account FROM zapna_core_runtime;",
       ),
-      ["DRIFT-DB-V2-068-RUNTIME-ACL"],
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT ALL ON ALL TABLES IN SCHEMA public TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT ALL ON public.listing_stock_account TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
     ],
     [
       insertBeforeV2068Down(
         reviewed,
         'ALTER TABLE "public"."stock_snapshot" DISABLE TRIGGER stock_snapshot_v2_068_account_coverage;',
       ),
-      [
-        "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
-        "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
-      ],
+      v2068CheckCodes,
     ],
     [
       reviewed.replace(
@@ -1072,7 +1175,7 @@ test("V2-068 database gate rejects later security and bootstrap weakening", () =
           "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
         "",
       ),
-      ["DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION"],
+      v2068CheckCodes,
     ],
     [
       reviewed.replace(
@@ -1080,14 +1183,28 @@ test("V2-068 database gate rejects later security and bootstrap weakening", () =
           "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
         "",
       ),
-      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT EXECUTE ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation() TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "GRANT EXECUTE ON FUNCTION public.v2_068_cover_stock_snapshot_insert() TO PUBLIC;",
+      ),
+      v2068CheckCodes,
     ],
     [
       reviewed.replace(
         /  IF inserted_count <> source_count[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_scan\$;/,
         "END\n$v2_068_bounded_scan$;",
       ),
-      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+      v2068CheckCodes,
     ],
     [
       reviewed
@@ -1099,17 +1216,75 @@ test("V2-068 database gate rejects later security and bootstrap weakening", () =
           /  IF current_setting\('transaction_isolation'\) <> 'read committed' THEN[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_preflight\$;/,
           "END\n$v2_068_bounded_preflight$;",
         ),
-      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+      v2068CheckCodes,
     ],
     [
       insertBeforeV2068BoundedScanEnd(
         reviewed,
         "UPDATE public.listing_stock_account SET version = version + 1;",
       ),
-      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+      v2068CheckCodes,
+    ],
+    [
+      reviewed.replace(
+        /  IF inserted_count <> source_count[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_scan\$;/,
+        "  IF FALSE THEN\n" +
+          "    IF inserted_count <> source_count\n" +
+          "       OR final_count <> source_count\n" +
+          "       OR missing_count <> 0\n" +
+          "       OR unexpected_count <> 0\n" +
+          "    THEN\n" +
+          "      RAISE EXCEPTION 'dead parity decoy' USING ERRCODE = '23514';\n" +
+          "    END IF;\n" +
+          "  END IF;\n" +
+          "END\n$v2_068_bounded_scan$;",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "EXECUTE 'ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE)';",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "EXECUTE 'GRANT ALL ON TABLE public.listing_stock_account TO zapna_core_runtime';",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "ALTER POLICY listing_stock_account_tenant_isolation ON public.listing_stock_account USING (TRUE) WITH CHECK (TRUE);",
+      ),
+      v2068CheckCodes,
+    ],
+    [
+      insertBeforeV2068FinalInvariantsEnd(
+        reviewed,
+        "GRANT ALL ON TABLE public.listing_stock_account TO zapna_core_runtime;",
+      ),
+      v2068CheckCodes,
     ],
     [
       reviewed.replace("  source_fact_id TEXT,\n", "  source_fact_id TEXT NOT NULL,\n"),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      reviewed.replace(
+        "  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),",
+        "  updated_at BIGINT NOT NULL DEFAULT 0,",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      reviewed.replace(
+        "  detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),",
+        "  detected_at BIGINT NOT NULL DEFAULT 0,",
+      ),
       ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
     ],
   ];
@@ -1154,10 +1329,7 @@ test("V2-068 database gate rejects later trigger drop and disable statements", (
     const changed = insertBeforeV2068Down(reviewed, statement);
     assertV2068FailsOnly(
       collectV2068SemanticChecks(changed),
-      [
-        "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
-        "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
-      ],
+      v2068CheckCodes,
     );
   }
 });
@@ -7121,6 +7293,19 @@ function insertBeforeV2068BoundedScanEnd(source, statement) {
     "reviewed candidate needs one bounded scan body",
   );
   return source.replace(marker, `  ${statement}\nEND\n$v2_068_bounded_scan$;`);
+}
+
+function insertBeforeV2068FinalInvariantsEnd(source, statement) {
+  const marker = "END\n$v2_068_final_invariants$;";
+  assert.equal(
+    source.split(marker).length,
+    2,
+    "reviewed candidate needs one final invariants body",
+  );
+  return source.replace(
+    marker,
+    `  ${statement}\nEND\n$v2_068_final_invariants$;`,
+  );
 }
 
 async function readV2033Contract() {

@@ -584,6 +584,14 @@ const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_
 const v2068StockAccountMigrationPath = `${migrationDir}/202607300068_v2_068_stock_account_rebase.sql`;
 const v2068StockAccountMigrationSHA256 =
   "95a599621dd5c0b86ecb5277203eda1eba01f8d346c5fc71df9f4493d818f015";
+const v2068BoundedPreflightBodySHA256 =
+  "3f7da8b8aefd3b8fc613b643052872b1aadb94c289b927b55604e8dd20078caa";
+const v2068BoundedScanBodySHA256 =
+  "4bf9a0376a11dfabbcca86179dbda34934d343698b46219cbd1d88871c67c73f";
+const v2068BoundedPostflightBodySHA256 =
+  "dd5a83fcdfac68334cd1e768be14cf277a3e68cd6517d901183ab8848d271ca1";
+const v2068FinalInvariantsBodySHA256 =
+  "1842ca36cc65c05a607b97048f2970e591dccf6bd26689b083244ffc077a38fd";
 const v2050Tables = [
   "api_namespace_registry",
   "api_route_version",
@@ -7829,7 +7837,9 @@ function sqlCodeShape(
   preserveLineComments = false,
   preserveQuotedIdentifiers = false,
 ) {
-  const output = Array.from(sql);
+  // Parser offsets are UTF-16 code-unit indexes. Preserve that exact length so
+  // source/shape fragments cannot be desynchronized by astral characters.
+  const output = sql.split("");
   const blank = (start, end) => {
     for (let index = start; index < end; index += 1) {
       if (!/[\r\n]/.test(output[index] ?? "")) {
@@ -8157,6 +8167,70 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
   const activeSQL = stripSQLComments(activeSection);
   const activeStatements = topLevelSQLStatements(activeSQL);
   const statementRecords = v2068StatementRecords(activeStatements);
+  const requiredDoBodies = [
+    {
+      tag: "$v2_068_bounded_preflight$",
+      sha256: v2068BoundedPreflightBodySHA256,
+    },
+    {
+      tag: "$v2_068_bounded_scan$",
+      sha256: v2068BoundedScanBodySHA256,
+    },
+    {
+      tag: "$v2_068_bounded_postflight$",
+      sha256: v2068BoundedPostflightBodySHA256,
+    },
+    {
+      tag: "$v2_068_final_invariants$",
+      sha256: v2068FinalInvariantsBodySHA256,
+    },
+  ].map(({ tag, sha256 }) => {
+    const statement = v2068OnlyRawStatement(
+      statementRecords,
+      new RegExp(`^DO\\s+${escapeRegExp(tag)}`, "i"),
+    );
+    return {
+      body: v2068DollarBody(statement.source, /^DO\s*/i, tag),
+      sha256,
+    };
+  });
+  const requiredDoBodiesAreReviewed =
+    requiredDoBodies.every(({ body }) => body !== "") &&
+    requiredDoBodies.every(
+      ({ body, sha256 }) =>
+        !/\bEXECUTE\b/i.test(sqlCodeShape(body)) &&
+        createHash("sha256").update(body, "utf8").digest("hex") === sha256,
+    );
+  const topLevelStatementSetIsReviewed =
+    statementRecords.length === 30 &&
+    statementRecords.every((record) => {
+      const statement = oneLine(record.shape);
+      return (
+        /^CREATE\s+TABLE\s+public\.(?:listing_stock_account|stock_overcommitment_exception)\s*\(/i.test(
+          statement,
+        ) ||
+        /^CREATE\s+INDEX\s+(?:listing_stock_account_source_fact_idx|stock_overcommitment_exception_listing_detected_idx)\s+ON\b/i.test(
+          statement,
+        ) ||
+        /^ALTER\s+TABLE\s+public\.(?:listing_stock_account|stock_overcommitment_exception)\s+(?:ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
+          statement,
+        ) ||
+        /^CREATE\s+POLICY\s+(?:listing_stock_account_tenant_isolation|stock_overcommitment_exception_tenant_isolation)\s+ON\b/i.test(
+          statement,
+        ) ||
+        /^(?:GRANT|REVOKE)\b/i.test(statement) ||
+        /^CREATE\s+FUNCTION\s+public\.(?:v2_068_reject_overcommitment_exception_mutation|v2_068_cover_stock_snapshot_insert)\s*\(/i.test(
+          statement,
+        ) ||
+        /^CREATE\s+TRIGGER\s+(?:stock_overcommitment_exception_immutable|stock_snapshot_v2_068_account_coverage)\b/i.test(
+          statement,
+        ) ||
+        /^DO\s+\$v2_068_(?:bounded_preflight|bounded_scan|bounded_postflight|final_invariants)\$/i.test(
+          record.source.trim(),
+        ) ||
+        /^SET\s+LOCAL\s+ROLE\s+(?:NONE|zapna_core_owner)$/i.test(statement)
+      );
+    });
   const activeSectionParses =
     activeSQL.trim() !== "" &&
     activeStatements.length > 0 &&
@@ -8169,7 +8243,11 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
     createHash("sha256").update(sql, "utf8").digest("hex") ===
       expectedSHA256;
   const candidateIsReviewed =
-    candidateBytesAreReviewed && gooseSectionsAreExact && activeSectionParses;
+    candidateBytesAreReviewed &&
+    gooseSectionsAreExact &&
+    activeSectionParses &&
+    topLevelStatementSetIsReviewed &&
+    requiredDoBodiesAreReviewed;
   const candidateReviewAction =
     `Restore the exact reviewed ${v2068StockAccountMigrationPath} bytes ` +
     `(SHA-256 ${v2068StockAccountMigrationSHA256}); semantically equivalent ` +
@@ -8240,7 +8318,7 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       v2068TableColumnMatches(
         accountTable,
         column,
-        "BIGINT\\s+NOT\\s+NULL\\b",
+        "BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+0\\b",
       ),
     ) &&
     v2068TableColumnMatches(
@@ -8346,6 +8424,11 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       "version",
       "BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\b",
     ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "updated_at",
+      "TIMESTAMPTZ\\s+NOT\\s+NULL\\s+DEFAULT\\s+now\\s*\\(\\s*\\)",
+    ) &&
     /listing_stock_account_version_positive_check\s+CHECK\s*\(\s*version\s*>\s*0\s*\)/i.test(
       accountTable.shape,
     ) &&
@@ -8381,6 +8464,22 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       "source_provenance_hash",
       "TEXT\\s+NOT\\s+NULL\\b",
     ) &&
+    [
+      "imported_on_hand",
+      "active_unfulfilled_commitments",
+      "fulfilled_consumption_after_source_observed_at",
+    ].every((column) =>
+      v2068TableColumnMatches(
+        exceptionTable,
+        column,
+        "BIGINT\\s+NOT\\s+NULL\\b",
+      ),
+    ) &&
+    v2068TableColumnMatches(
+      exceptionTable,
+      "detected_at",
+      "TIMESTAMPTZ\\s+NOT\\s+NULL\\s+DEFAULT\\s+now\\s*\\(\\s*\\)",
+    ) &&
     v2068StringLiteralAfter(
       exceptionHash,
       /\bsource_provenance_hash\s*~/i,
@@ -8407,11 +8506,30 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
     ).source !== "" &&
     !statementRecords.some((record) => {
       const statement = oneLine(record.shape);
+      const targetsV2068Relation =
+        /\b(?:public\.)?(?:listing_stock_account|stock_overcommitment_exception)\b/i.test(
+          statement,
+        );
+      const isRLSAlter =
+        /^ALTER\s+TABLE\s+public\.(?:listing_stock_account|stock_overcommitment_exception)\s+(?:ENABLE|DISABLE|FORCE|NO\s+FORCE)\s+ROW\s+LEVEL\s+SECURITY$/i.test(
+          statement,
+        );
+      const isPolicyMutation = /^(?:ALTER|DROP)\s+POLICY\b/i.test(
+        statement,
+      );
+      const isDestructiveTargetMutation =
+        targetsV2068Relation &&
+        !isRLSAlter &&
+        !isPolicyMutation &&
+        /^(?:DROP\b|TRUNCATE\b|DELETE\b|UPDATE\b|INSERT\b|MERGE\b|ALTER\s+(?:TABLE|INDEX)\b)/i.test(
+          statement,
+        );
       return (
-        /^DROP\s+INDEX\s+(?:public\.)?(?:listing_stock_account_source_fact_idx|stock_overcommitment_exception_listing_detected_idx)$/i.test(
+        isDestructiveTargetMutation ||
+        /^DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(?:public\.)?(?:listing_stock_account_source_fact_idx|stock_overcommitment_exception_listing_detected_idx)(?:\s+(?:CASCADE|RESTRICT))?$/i.test(
           statement,
         ) ||
-        /^ALTER\s+TABLE\s+(?:public\.)?(?:listing_stock_account|stock_overcommitment_exception)\s+DROP\s+CONSTRAINT\s+(?:listing_stock_account_source_complete_check|listing_stock_account_suppression_complete_check|stock_overcommitment_exception_provenance_hash_check)$/i.test(
+        /^ALTER\s+TABLE\s+(?:public\.)?(?:listing_stock_account|stock_overcommitment_exception)\s+DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(?:listing_stock_account_source_complete_check|listing_stock_account_suppression_complete_check|stock_overcommitment_exception_provenance_hash_check)(?:\s+(?:CASCADE|RESTRICT))?$/i.test(
           statement,
         )
       );
@@ -8468,7 +8586,12 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       oneLine(exceptionPolicy.shape),
     ) &&
     tenantPolicyEnforcesCurrentTenant(accountPolicy.source) &&
-    tenantPolicyEnforcesCurrentTenant(exceptionPolicy.source);
+    tenantPolicyEnforcesCurrentTenant(exceptionPolicy.source) &&
+    !statementRecords.some((record) =>
+      /^(?:ALTER\s+POLICY|DROP\s+POLICY(?:\s+IF\s+EXISTS)?)\s+(?:listing_stock_account_tenant_isolation|stock_overcommitment_exception_tenant_isolation)\b/i.test(
+        oneLine(record.shape),
+      ),
+    );
 
   const topLevelTableACLStatements = statementRecords
     .map((record) => oneLine(record.shape))
@@ -8478,8 +8601,15 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
         /\bON\s+TABLE\b/i.test(statement),
     )
     .map((statement) => statement.toLowerCase());
+  const topLevelACLStatements = statementRecords
+    .map((record) => oneLine(record.shape).toLowerCase())
+    .filter((statement) =>
+      /^(?:grant|revoke|alter\s+default\s+privileges)\b/i.test(
+        statement,
+      ),
+    );
   const runtimeACLIsExact =
-    exactStringSet(topLevelTableACLStatements, [
+    exactStringSet(topLevelACLStatements, [
       "revoke all on table public.listing_stock_account from public, zapna_core_runtime, zapna_core_migrator",
       "revoke all on table public.stock_overcommitment_exception from public, zapna_core_runtime, zapna_core_migrator",
       "grant select, insert, update on table public.listing_stock_account to zapna_core_runtime",
@@ -8488,6 +8618,8 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       "grant select, insert on table public.listing_stock_account to zapna_core_migrator",
       "revoke select on table public.stock_snapshot from zapna_core_migrator",
       "revoke select, insert on table public.listing_stock_account from zapna_core_migrator",
+      "revoke all on function public.v2_068_reject_overcommitment_exception_mutation() from public, zapna_core_runtime, zapna_core_migrator",
+      "revoke all on function public.v2_068_cover_stock_snapshot_insert() from public, zapna_core_runtime, zapna_core_migrator",
     ]) &&
     topLevelTableACLStatements
       .filter((statement) => statement.startsWith("grant "))
@@ -8534,16 +8666,31 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
     statementRecords,
     /^CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\s+AFTER\s+INSERT\s+ON\s+public\.stock_snapshot\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.v2_068_cover_stock_snapshot_insert\s*\(\s*\)$/i,
   );
-  const immutableFunctionACLIsExact =
-    v2068OnlyStatement(
-      statementRecords,
-      /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator$/i,
-    ).source !== "";
-  const coverageFunctionACLIsExact =
-    v2068OnlyStatement(
-      statementRecords,
-      /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator$/i,
-    ).source !== "";
+  const functionACLStatementsFor = (functionName) =>
+    statementRecords
+      .map((record) => oneLine(record.shape).toLowerCase())
+      .filter(
+        (statement) =>
+          /^(?:grant|revoke)\b/i.test(statement) &&
+          new RegExp(
+            `\\bON\\s+FUNCTION\\s+public\\.${escapeRegExp(functionName)}\\s*\\(\\s*\\)(?:\\s|$)`,
+            "i",
+          ).test(statement),
+      );
+  const immutableFunctionACLIsExact = exactStringSet(
+    functionACLStatementsFor(
+      "v2_068_reject_overcommitment_exception_mutation",
+    ),
+    [
+      "revoke all on function public.v2_068_reject_overcommitment_exception_mutation() from public, zapna_core_runtime, zapna_core_migrator",
+    ],
+  );
+  const coverageFunctionACLIsExact = exactStringSet(
+    functionACLStatementsFor("v2_068_cover_stock_snapshot_insert"),
+    [
+      "revoke all on function public.v2_068_cover_stock_snapshot_insert() from public, zapna_core_runtime, zapna_core_migrator",
+    ],
+  );
   const finalTriggersRemainEnabled =
     immutableTrigger.source !== "" &&
     coverageTrigger.source !== "" &&
@@ -8603,6 +8750,9 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
     sqlCodeShape(boundedPreflightBody).replace(/\bpublic\./gi, ""),
   );
   const boundedPreflightIsStrict =
+    createHash("sha256")
+      .update(boundedPreflightBody, "utf8")
+      .digest("hex") === v2068BoundedPreflightBodySHA256 &&
     /\bIF\s+session_user\s*<>\s+OR\s+current_user\s*<>\s+OR\s+current_setting\s*\(\s*\)\s*<>\s+OR\s+current_setting\s*\(\s*\)\s*<>\s+OR\s+current_setting\s*\(\s*\)\s*<>/i.test(
       boundedPreflightShape,
     ) &&
@@ -8629,6 +8779,9 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
       bootstrapShape,
     )?.[0] ?? "";
   const bootstrapParityIsStrict =
+    createHash("sha256")
+      .update(boundedScanBody, "utf8")
+      .digest("hex") === v2068BoundedScanBodySHA256 &&
     /\bIF\s+inserted_count\s*<>\s*source_count\s+OR\s+final_count\s*<>\s*source_count\s+OR\s+missing_count\s*<>\s*0\s+OR\s+unexpected_count\s*<>\s*0\s+THEN\s+RAISE\s+EXCEPTION\s+USING\s+ERRCODE\s*=\s*;\s*END\s+IF\b/i.test(
       bootstrapShape,
     ) &&
@@ -8711,6 +8864,13 @@ export function collectV2068StockAccountChecksForTest(
     );
   }
   return v2068StockAccountChecks(sql, expectedSHA256);
+}
+
+export function sqlCodeShapeForTest(sql) {
+  if (typeof sql !== "string") {
+    throw new TypeError("SQL code-shape tests require a string.");
+  }
+  return sqlCodeShape(sql, false, true);
 }
 
 function check(condition, code, passMessage, failAction, paths) {
