@@ -645,6 +645,8 @@ const v2024CatalogTables = [
 ];
 const v2025CatalogImportMigrationPath =
   `${migrationDir}/202607300025_v2_025_catalog_import_publish.sql`;
+const v2025WorkflowFoundationRepairMigrationPath =
+  `${migrationDir}/202607310025_v2_025_workflow_foundation_repair.sql`;
 const v2025CatalogImportTables = [
   "catalog_import_run",
   "catalog_import_row_decision",
@@ -881,6 +883,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2025CatalogImportMigrationSQL = await readTextIfExists(
     root,
     v2025CatalogImportMigrationPath,
+  );
+  const v2025WorkflowFoundationRepairMigrationSQL = await readTextIfExists(
+    root,
+    v2025WorkflowFoundationRepairMigrationPath,
   );
   const v2025MigrationNames = await readMigrationNamesMatching(
     root,
@@ -2598,6 +2604,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   checks.push(
     ...v2025CatalogImportChecks(
       v2025CatalogImportMigrationSQL,
+      v2025WorkflowFoundationRepairMigrationSQL,
       v2025MigrationNames,
     ),
   );
@@ -6457,17 +6464,34 @@ function v2024CatalogChecks(sql) {
   ];
 }
 
-function v2025CatalogImportChecks(migrationSQL, migrationNames) {
-  const expectedName = "202607300025_v2_025_catalog_import_publish.sql";
+function v2025CatalogImportChecks(
+  migrationSQL,
+  workflowRepairSQL,
+  migrationNames,
+) {
+  const expectedNames = [
+    "202607300025_v2_025_catalog_import_publish.sql",
+    "202607310025_v2_025_workflow_foundation_repair.sql",
+  ];
   return [
     check(
-      migrationNames.length === 1
-        && migrationNames[0] === expectedName
+      migrationNames.length === expectedNames.length
+        && migrationNames.every((name, index) => name === expectedNames[index])
         && migrationSQL.trim() !== "",
       "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
-      "V2-025 Plan02 uses the one reserved catalog-import persistence migration path.",
-      `Keep exactly one V2-025 migration candidate at ${v2025CatalogImportMigrationPath}; do not split, renumber, or duplicate the reserved Plan02 migration.`,
-      [v2025CatalogImportMigrationPath],
+      "V2-025 uses the reserved Plan02 persistence migration and one exact additive workflow-foundation repair.",
+      `Keep exactly the reserved Plan02 migration and additive repair at ${v2025CatalogImportMigrationPath} and ${v2025WorkflowFoundationRepairMigrationPath}.`,
+      [
+        v2025CatalogImportMigrationPath,
+        v2025WorkflowFoundationRepairMigrationPath,
+      ],
+    ),
+    check(
+      v2025WorkflowFoundationRepairIsStrict(workflowRepairSQL),
+      "DRIFT-DB-V2-025-WORKFLOW-FOUNDATION-REPAIR",
+      "The V2-025 workflow repair enforces one active parse owner and approval-safe unapproved decision replacement.",
+      "Restore the exact partial active-parse unique index, security-invoker delete guard, bounded runtime DELETE grant, and expand-only rollback.",
+      [v2025WorkflowFoundationRepairMigrationPath],
     ),
     check(
       v2025ForwardSchemaIsStrict(migrationSQL),
@@ -6498,6 +6522,69 @@ function v2025CatalogImportChecks(migrationSQL, migrationNames) {
       [v2025CatalogImportMigrationPath],
     ),
   ];
+}
+
+function v2025WorkflowFoundationRepairIsStrict(sql) {
+  const active = stripSQLComments(stripGooseDownSections(sql));
+  const statements = topLevelSQLStatements(active);
+  if (
+    statements.length !== 6
+    || statements.some((statement) => statement.startsWith("__unparsed_sql__"))
+    || !namedIndexMatches(active, {
+      name: "catalog_import_run_v2_025_active_parse_generation_unique",
+      table: "public.catalog_import_run",
+      unique: true,
+      columns: ["tenant_id", "store_id", "outlet_id", "parse_run_id"],
+      predicate: "state NOT IN ('applied', 'cancelled', 'superseded')",
+    })
+  ) {
+    return false;
+  }
+
+  const functionStatement = statements[1] ?? "";
+  const functionHeader = oneLine(stripSQLStringLiterals(functionStatement));
+  const functionBodies = sqlDollarQuotedBodies(functionStatement);
+  const normalizedFunctionBody =
+    functionBodies.length === 1
+      ? oneLine(stripSQLComments(functionBodies[0] ?? ""))
+      : "";
+  const statementPatterns = [
+    /^CREATE\s+UNIQUE\s+INDEX\s+catalog_import_run_v2_025_active_parse_generation_unique\s+ON\s+public\.catalog_import_run\b/i,
+    /^CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)\s+RETURNS\s+trigger\s+LANGUAGE\s+plpgsql\s+SECURITY\s+INVOKER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*pg_temp\s+AS$/i,
+    /^DROP\s+TRIGGER\s+catalog_import_row_decision_write_guard\s+ON\s+public\.catalog_import_row_decision$/i,
+    /^CREATE\s+TRIGGER\s+catalog_import_row_decision_write_guard\s+BEFORE\s+INSERT\s+OR\s+UPDATE\s+OR\s+DELETE\s+ON\s+public\.catalog_import_row_decision\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)$/i,
+    /^GRANT\s+DELETE\s+ON\s+public\.catalog_import_row_decision\s+TO\s+zapna_core_runtime$/i,
+    /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime$/i,
+  ];
+  if (
+    !statements.every((statement, index) =>
+      statementPatterns[index]?.test(
+        index === 1 ? functionHeader : oneLine(statement),
+      ),
+    )
+    || createHash("sha256")
+      .update(normalizedFunctionBody, "utf8")
+      .digest("hex") !==
+      "1177882cf62d298016535936e415a55c85e279c4c1671b76a848ca6faaf4281c"
+  ) {
+    return false;
+  }
+
+  const downStatements = topLevelSQLStatements(
+    stripSQLComments(gooseDownSection(sql)),
+  );
+  if (downStatements.length !== 1) {
+    return false;
+  }
+  const downStatement = downStatements[0] ?? "";
+  const downBodies = sqlDollarQuotedBodies(downStatement);
+  return (
+    /^DO$/i.test(oneLine(stripSQLStringLiterals(downStatement)))
+    && downBodies.length === 1
+    && /^BEGIN\s+RAISE\s+EXCEPTION\s+'v2_025_workflow_foundation_repair_expand_only'\s*;\s*END\s*;$/i.test(
+      oneLine(stripSQLComments(downBodies[0] ?? "")),
+    )
+  );
 }
 
 function v2025ForwardSchemaIsStrict(sql) {

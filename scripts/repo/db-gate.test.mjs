@@ -836,6 +836,13 @@ const v2025CatalogImportMigrationSource = await readFile(
   ),
   "utf8",
 );
+const v2025WorkflowFoundationRepairMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202607310025_v2_025_workflow_foundation_repair.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
 test("V2-033 database gate spec profile excludes unrelated product checks", () => {
   const checks = [
@@ -1431,9 +1438,13 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
   assert.deepEqual(failedCodes(v2033Checks), []);
 });
 
-test("V2-025 database gate accepts only the Plan02 additive persistence candidate", async () => {
+test("V2-025 database gate accepts Plan02 plus the additive workflow repair", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2025-valid");
   await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+  await writeV2025WorkflowRepairMigration(
+    root,
+    v2025WorkflowFoundationRepairMigrationSource,
+  );
 
   const checks = (await dbGate.collectDatabaseMigrationChecks(root)).filter(
     (check) => check.code.startsWith("DRIFT-DB-V2-025-"),
@@ -1443,6 +1454,7 @@ test("V2-025 database gate accepts only the Plan02 additive persistence candidat
     checks.map((check) => check.code),
     [
       "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
+      "DRIFT-DB-V2-025-WORKFLOW-FOUNDATION-REPAIR",
       "DRIFT-DB-V2-025-FORWARD-SCHEMA",
       "DRIFT-DB-V2-025-RLS",
       "DRIFT-DB-V2-025-ACL",
@@ -1456,6 +1468,101 @@ test("V2-025 database gate accepts only the Plan02 additive persistence candidat
   );
 });
 
+test("V2-025 workflow repair gate rejects non-executable and semantic drift", async () => {
+  const grant =
+    "GRANT DELETE ON public.catalog_import_row_decision TO zapna_core_runtime;";
+  const mutations = [
+    {
+      name: "comments only",
+      source: `-- +goose Up
+-- CREATE UNIQUE INDEX catalog_import_run_v2_025_active_parse_generation_unique
+-- state NOT IN ('applied', 'cancelled', 'superseded')
+-- CREATE OR REPLACE FUNCTION public.enforce_catalog_import_row_decision_write_v1()
+-- SECURITY INVOKER
+-- TG_OP = 'DELETE'
+-- catalog_import_decision_approval_active
+-- BEFORE INSERT OR UPDATE OR DELETE ON public.catalog_import_row_decision
+-- GRANT DELETE ON public.catalog_import_row_decision TO zapna_core_runtime
+-- REVOKE ALL ON FUNCTION public.enforce_catalog_import_row_decision_write_v1()
+-- +goose Down
+-- v2_025_workflow_foundation_repair_expand_only
+`,
+    },
+    {
+      name: "wrong index target",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        "ON public.catalog_import_run (",
+        "ON public.catalog_import_row_decision (",
+      ),
+    },
+    {
+      name: "wrong statement order",
+      source: v2025WorkflowFoundationRepairMigrationSource
+        .replace(`${grant}\n`, "")
+        .replace(
+          "DROP TRIGGER catalog_import_row_decision_write_guard",
+          `${grant}\n\nDROP TRIGGER catalog_import_row_decision_write_guard`,
+        ),
+    },
+    {
+      name: "wrong active predicate",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        "WHERE state NOT IN ('applied', 'cancelled', 'superseded');",
+        "WHERE state NOT IN ('applied', 'cancelled');",
+      ),
+    },
+    {
+      name: "missing trigger drop",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        "DROP TRIGGER catalog_import_row_decision_write_guard\n" +
+          "  ON public.catalog_import_row_decision;\n",
+        "",
+      ),
+    },
+    {
+      name: "altered delete acl",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        grant,
+        "GRANT DELETE ON public.catalog_import_run TO zapna_core_runtime;",
+      ),
+    },
+    {
+      name: "altered approval guard",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        "AND evidence.state='approved'",
+        "AND evidence.state='revoked'",
+      ),
+    },
+    {
+      name: "executable down",
+      source: v2025WorkflowFoundationRepairMigrationSource.replace(
+        "RAISE EXCEPTION 'v2_025_workflow_foundation_repair_expand_only';",
+        "DROP INDEX public.catalog_import_run_v2_025_active_parse_generation_unique;\n" +
+          "  -- v2_025_workflow_foundation_repair_expand_only",
+      ),
+    },
+  ];
+
+  for (const mutation of mutations) {
+    assert.notEqual(
+      mutation.source,
+      v2025WorkflowFoundationRepairMigrationSource,
+      `${mutation.name} must change the repair`,
+    );
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2025-repair-${mutation.name.replaceAll(" ", "-")}`,
+    );
+    await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+    await writeV2025WorkflowRepairMigration(root, mutation.source);
+
+    const check = (await dbGate.collectDatabaseMigrationChecks(root)).find(
+      (candidate) =>
+        candidate.code === "DRIFT-DB-V2-025-WORKFLOW-FOUNDATION-REPAIR",
+    );
+    assert.equal(check?.status, "fail", mutation.name);
+  }
+});
+
 test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and rewrite drift", async () => {
   const cases = [
     {
@@ -1463,6 +1570,10 @@ test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and re
       code: "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
       mutate: async (root) => {
         await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+        await writeV2025WorkflowRepairMigration(
+          root,
+          v2025WorkflowFoundationRepairMigrationSource,
+        );
         await writeFile(
           join(
             root,
@@ -1516,6 +1627,10 @@ test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and re
     } else {
       assert.notEqual(drift.source, v2025CatalogImportMigrationSource);
       await writeV2025Migration(root, drift.source);
+      await writeV2025WorkflowRepairMigration(
+        root,
+        v2025WorkflowFoundationRepairMigrationSource,
+      );
     }
     const checks = await dbGate.collectDatabaseMigrationChecks(root);
     assert.ok(
@@ -7349,6 +7464,16 @@ async function writeV2025Migration(root, sql) {
     join(
       root,
       "services/core/migrations/202607300025_v2_025_catalog_import_publish.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2025WorkflowRepairMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607310025_v2_025_workflow_foundation_repair.sql",
     ),
     sql,
   );
