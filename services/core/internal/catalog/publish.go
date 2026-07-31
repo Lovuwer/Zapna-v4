@@ -824,7 +824,7 @@ func publishAcceptedAuditEntry(scope PublishApplyScope, request PublishApplyRequ
 	}
 }
 
-func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string) coredb.InsertCatalogPublishLedgerParams {
+func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, applyLedgerID string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
 		TenantID:                  scope.TenantID,
 		StoreID:                   scope.StoreID,
@@ -852,6 +852,7 @@ func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, l
 		StockUpdatedCount:         mutationCounts.Updated.Stock,
 		ApprovedRowCount:          publishRowCount(len(request.Rows)),
 		IdempotencyKeyHash:        request.IdempotencyKeyHash,
+		ApplyLedgerID:             sql.NullString{String: applyLedgerID, Valid: applyLedgerID != ""},
 	}
 }
 
@@ -1745,6 +1746,7 @@ func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context
 		StockUpdatedCount:         arg.StockUpdatedCount,
 		ApprovedRowCount:          arg.ApprovedRowCount,
 		IdempotencyKeyHash:        arg.IdempotencyKeyHash,
+		ApplyLedgerID:             arg.ApplyLedgerID,
 	}
 	q.ledgers = append(q.ledgers, ledger)
 	return ledger, nil

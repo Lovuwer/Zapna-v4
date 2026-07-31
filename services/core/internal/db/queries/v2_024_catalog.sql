@@ -576,7 +576,8 @@ INSERT INTO catalog_publish_ledger (
   product_row_count, listing_row_count, stock_row_count, category_created_count,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, listing_fanout_updated_count,
-  stock_created_count, stock_updated_count, idempotency_key_hash, created_at
+  stock_created_count, stock_updated_count, idempotency_key_hash,
+  apply_ledger_id, created_at
 )
 VALUES (
   @tenant_id, @store_id, @outlet_id, @publish_ledger_id, @source_import_run_id,
@@ -585,7 +586,8 @@ VALUES (
   @product_row_count, @listing_row_count, @stock_row_count, @category_created_count,
   @category_updated_count, @product_created_count, @product_updated_count,
   @listing_created_count, @listing_updated_count, @listing_fanout_updated_count,
-  @stock_created_count, @stock_updated_count, @idempotency_key_hash, now()
+  @stock_created_count, @stock_updated_count, @idempotency_key_hash,
+  sqlc.narg('apply_ledger_id')::uuid, now()
 )
 RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -594,7 +596,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count;
+  listing_fanout_updated_count, apply_ledger_id;
 
 -- name: GetCatalogPublishLedgersBySourceImportRun :many
 SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
@@ -604,7 +606,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = @tenant_id
   AND store_id = @store_id
@@ -620,7 +622,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = @tenant_id
   AND store_id = @store_id
@@ -636,7 +638,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = @tenant_id
   AND store_id = @store_id
@@ -673,7 +675,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count;
+  listing_fanout_updated_count, apply_ledger_id;
 
 -- name: RecoverCatalogPublishLedgerApplied :one
 UPDATE catalog_publish_ledger
@@ -696,4 +698,4 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count;
+  listing_fanout_updated_count, apply_ledger_id;

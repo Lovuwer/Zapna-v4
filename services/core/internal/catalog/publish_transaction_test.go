@@ -2,15 +2,187 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
+
+const publishApplyLedgerID = "abababab-abab-4bab-8bab-abababababab"
+
+func TestCatalogPublishTransactionExposesImmutableSortedRebaseInputsOnlyAfterCatalogApply(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := catalogPublishRequestWithReverseListingOrder()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+
+	if _, err := publisher.StockRebaseInputs(prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("pre-apply rebase inputs error = %v, want invalid stage", err)
+	}
+	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+		t.Fatalf("apply catalog: %v", err)
+	}
+	inputs, err := publisher.StockRebaseInputs(prepared)
+	if err != nil {
+		t.Fatalf("stock rebase inputs: %v", err)
+	}
+	if len(inputs) != 2 || inputs[0].ListingID >= inputs[1].ListingID {
+		t.Fatalf("rebase inputs = %#v, want two unique ascending listing IDs", inputs)
+	}
+	for _, input := range inputs {
+		if input.StockSnapshotID == "" ||
+			input.ImportedQuantity == "" ||
+			input.SourceImportRunID != publishImportRunID ||
+			input.SourceObservedAt.IsZero() ||
+			input.ExpectedSnapshotVersion != 1 ||
+			input.ExpectedSnapshotState != string(StockStateUnknown) {
+			t.Fatalf("protected rebase input = %#v", input)
+		}
+	}
+
+	inputs[0].ListingID = publishTenantID
+	inputs[0].ImportedQuantity = "999.000"
+	again, err := publisher.StockRebaseInputs(prepared)
+	if err != nil {
+		t.Fatalf("stock rebase inputs after caller mutation: %v", err)
+	}
+	if again[0].ListingID == publishTenantID || again[0].ImportedQuantity == "999.000" {
+		t.Fatalf("caller mutated protected facts: %#v", again[0])
+	}
+
+	other := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	if _, err := other.StockRebaseInputs(prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("cross-transaction rebase inputs error = %v, want invalid stage", err)
+	}
+}
+
+func TestCatalogPublishTransactionRebaseInputCapturesExistingSnapshotVersionAndState(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	request.Rows[0].Stock.Version = 7
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	store.stocks = append(store.stocks, coredb.UpsertStockSnapshotParams{
+		TenantID:          publishTenantID,
+		StoreID:           publishStoreID,
+		OutletID:          publishOutletID,
+		StockSnapshotID:   publishStockSnapshot,
+		ListingID:         publishListingID,
+		QuantityAvailable: "2.000",
+		StockState:        string(StockStateLowStock),
+		SourceImportRunID: "14141414-1414-4141-8141-141414141414",
+		FreshnessAt:       fixedPublishNow().Add(-time.Hour),
+		Version:           7,
+	})
+	store.stockSeq[publishListingID] = 7
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+		t.Fatalf("apply catalog: %v", err)
+	}
+	inputs, err := publisher.StockRebaseInputs(prepared)
+	if err != nil {
+		t.Fatalf("stock rebase inputs: %v", err)
+	}
+	if len(inputs) != 1 ||
+		inputs[0].ExpectedSnapshotVersion != 7 ||
+		inputs[0].ExpectedSnapshotState != string(StockStateLowStock) {
+		t.Fatalf("existing protected rebase input = %#v, want version 7 low_stock", inputs)
+	}
+}
+
+func TestCatalogPublishTransactionRejectsInvalidApplyLedgerIDBeforeWrites(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+	queries := newMemoryPublishApplyQueriesForTest(store)
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	command := testCatalogPublishCommand(request)
+	command.ApplyLedgerID = "not-a-uuid"
+
+	if _, err := publisher.Prepare(context.Background(), command); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("prepare error = %v, want invalid stage", err)
+	}
+	if len(queries.transactionTrace) != 0 {
+		t.Fatalf("invalid apply ledger reached queries: %v", queries.transactionTrace)
+	}
+}
+
+func TestCatalogPublishTransactionLinksOneReceiptToTrustedApplyLedger(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+
+	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		command := testCatalogPublishCommand(request)
+		command.ApplyLedgerID = publishApplyLedgerID
+		prepared, err := publisher.Prepare(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+			return err
+		}
+		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		_, err = publisher.Finalize(ctx, prepared, verification)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("linked publish: %v", err)
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 1 || ledgers[0].ApplyLedgerID != (sql.NullString{String: publishApplyLedgerID, Valid: true}) {
+		t.Fatalf("linked ledgers = %#v, want one receipt linked to %s", ledgers, publishApplyLedgerID)
+	}
+}
+
+func TestCatalogPublishTransactionLegacyReceiptKeepsNullApplyLedger(t *testing.T) {
+	store := NewMemoryPublishApplyDataSource()
+	request := validCatalogPublishRequest()
+	store.SetApprovedPublish(testApprovedPublishRecord(request))
+
+	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+			return err
+		}
+		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		_, err = publisher.Finalize(ctx, prepared, verification)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("legacy publish: %v", err)
+	}
+	ledgers := store.Ledgers()
+	if len(ledgers) != 1 || ledgers[0].ApplyLedgerID.Valid {
+		t.Fatalf("legacy ledgers = %#v, want one null-linked receipt", ledgers)
+	}
+}
 
 func TestCatalogPublishTransactionStagesCatalogBeforeProjectionAndFinalize(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
@@ -420,6 +592,20 @@ func testCatalogPublishScope() PublishApplyScope {
 func testCatalogPublishCommand(request PublishApplyRequest) CatalogPublishCommand {
 	request.IdempotencyKeyHash = publishIdempotencyRef
 	return catalogPublishCommandFromLegacy(testCatalogPublishScope(), request)
+}
+
+func catalogPublishRequestWithReverseListingOrder() PublishApplyRequest {
+	request := validCatalogPublishRequest()
+	second := request.Rows[0]
+	second.Product.ProductID = "17171717-1717-4171-8171-171717171717"
+	second.Product.Barcode = "8901234567891"
+	second.Product.LocalSKU = "RICE-002"
+	second.Listing.ListingID = "78787878-7878-4787-8787-787878787878"
+	second.Listing.ProductID = second.Product.ProductID
+	second.Stock.StockSnapshotID = "79797979-7979-4797-8797-797979797979"
+	second.Stock.ListingID = second.Listing.ListingID
+	request.Rows = []PublishApplyRow{request.Rows[0], second}
+	return request
 }
 
 func newMemoryPublishApplyQueriesForTest(store *MemoryPublishApplyDataSource) *memoryPublishApplyQueries {

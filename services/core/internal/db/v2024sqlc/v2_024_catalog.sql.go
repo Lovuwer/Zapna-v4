@@ -158,7 +158,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -210,6 +210,7 @@ func (q *Queries) GetCatalogPublishLedgerForRecovery(ctx context.Context, db DBT
 		&i.CreatedAt,
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
+		&i.ApplyLedgerID,
 	)
 	return i, err
 }
@@ -222,7 +223,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -280,6 +281,7 @@ func (q *Queries) GetCatalogPublishLedgersBySourceImportRun(ctx context.Context,
 			&i.CreatedAt,
 			&i.ApprovedRowCount,
 			&i.ListingFanoutUpdatedCount,
+			&i.ApplyLedgerID,
 		); err != nil {
 			return nil, err
 		}
@@ -418,7 +420,8 @@ INSERT INTO catalog_publish_ledger (
   product_row_count, listing_row_count, stock_row_count, category_created_count,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, listing_fanout_updated_count,
-  stock_created_count, stock_updated_count, idempotency_key_hash, created_at
+  stock_created_count, stock_updated_count, idempotency_key_hash,
+  apply_ledger_id, created_at
 )
 VALUES (
   $1, $2, $3, $4, $5,
@@ -427,7 +430,8 @@ VALUES (
   $14, $15, $16, $17,
   $18, $19, $20,
   $21, $22, $23,
-  $24, $25, $26, now()
+  $24, $25, $26,
+  $27::uuid, now()
 )
 RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -436,7 +440,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 `
 
 type InsertCatalogPublishLedgerParams struct {
@@ -466,6 +470,7 @@ type InsertCatalogPublishLedgerParams struct {
 	StockCreatedCount         int32
 	StockUpdatedCount         int32
 	IdempotencyKeyHash        string
+	ApplyLedgerID             sql.NullString
 }
 
 func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error) {
@@ -496,6 +501,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		arg.StockCreatedCount,
 		arg.StockUpdatedCount,
 		arg.IdempotencyKeyHash,
+		arg.ApplyLedgerID,
 	)
 	var i CatalogPublishLedger
 	err := row.Scan(
@@ -526,6 +532,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		&i.CreatedAt,
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
+		&i.ApplyLedgerID,
 	)
 	return i, err
 }
@@ -585,7 +592,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -655,6 +662,7 @@ func (q *Queries) ListCatalogPublishLedgersForRecovery(ctx context.Context, db D
 			&i.CreatedAt,
 			&i.ApprovedRowCount,
 			&i.ListingFanoutUpdatedCount,
+			&i.ApplyLedgerID,
 		); err != nil {
 			return nil, err
 		}
@@ -1499,7 +1507,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 `
 
 type ReclassifyCatalogPublishLedgerRepairRequiredParams struct {
@@ -1557,6 +1565,7 @@ func (q *Queries) ReclassifyCatalogPublishLedgerRepairRequired(ctx context.Conte
 		&i.CreatedAt,
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
+		&i.ApplyLedgerID,
 	)
 	return i, err
 }
@@ -1582,7 +1591,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count
+  listing_fanout_updated_count, apply_ledger_id
 `
 
 type RecoverCatalogPublishLedgerAppliedParams struct {
@@ -1640,6 +1649,7 @@ func (q *Queries) RecoverCatalogPublishLedgerApplied(ctx context.Context, db DBT
 		&i.CreatedAt,
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
+		&i.ApplyLedgerID,
 	)
 	return i, err
 }

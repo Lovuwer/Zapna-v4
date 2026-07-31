@@ -37,6 +37,7 @@ type CatalogPublishLedger struct {
 	CreatedAt                 time.Time
 	ApprovedRowCount          int32
 	ListingFanoutUpdatedCount int32
+	ApplyLedgerID             sql.NullString
 }
 
 type Category struct {

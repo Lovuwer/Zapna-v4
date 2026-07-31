@@ -49,6 +49,7 @@ type CatalogPublishCommand struct {
 	ApprovedByActorID    string
 	ApprovedAt           time.Time
 	ReceiptKeyHash       string
+	ApplyLedgerID        string
 	Rows                 []PublishApplyRow
 }
 
@@ -72,6 +73,7 @@ type PreparedCatalogPublish struct {
 	owner          *catalogPublishTransactionIdentity
 	lifecycle      *catalogPublishLifecycle
 	inputHash      string
+	applyLedgerID  string
 	request        PublishApplyRequest
 	scope          PublishApplyScope
 	params         publishApplyParams
@@ -84,6 +86,7 @@ type PreparedCatalogPublish struct {
 	listingsBefore map[string]coredb.CatalogListing
 	siblings       []coredb.CatalogProductSiblingListingID
 	stockExisted   map[string]bool
+	stockBefore    map[string]coredb.StockSnapshot
 }
 
 type catalogPublishLifecycle struct {
@@ -100,6 +103,19 @@ type CatalogStockProjectionResult struct {
 	ExpectedQuantity   string
 	ExpectedStockState string
 	SourceFactDigest   string
+}
+
+// CatalogStockRebaseInput is the immutable catalog-owned stock fact handed to
+// a transaction-bound stock authority after ApplyCatalog. It exposes no query,
+// transaction, or producer capability.
+type CatalogStockRebaseInput struct {
+	ListingID               string
+	StockSnapshotID         string
+	ImportedQuantity        string
+	SourceImportRunID       string
+	SourceObservedAt        time.Time
+	ExpectedSnapshotVersion int64
+	ExpectedSnapshotState   string
 }
 
 // CatalogStockProjectionVerification is validated and scope-bound by V2-024.
@@ -187,6 +203,10 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		return nil, fmt.Errorf("%w: scope %s", ErrCatalogPublishInvalidStage, code)
 	}
 	command.Scope = scope
+	command.ApplyLedgerID = strings.TrimSpace(command.ApplyLedgerID)
+	if command.ApplyLedgerID != "" && !api.IsUUID(command.ApplyLedgerID) {
+		return nil, fmt.Errorf("%w: invalid apply ledger id", ErrCatalogPublishInvalidStage)
+	}
 	request := command.legacyRequest()
 	for index := range request.Rows {
 		normalizePublishApplyRow(&request.Rows[index])
@@ -288,7 +308,8 @@ func (transaction *CatalogPublishTransaction) Prepare(
 	prepared := &PreparedCatalogPublish{
 		owner:          transaction.identity,
 		lifecycle:      &catalogPublishLifecycle{},
-		inputHash:      catalogPublishInputHash(scope, request),
+		inputHash:      catalogPublishInputHash(scope, request, command.ApplyLedgerID),
+		applyLedgerID:  command.ApplyLedgerID,
 		request:        request,
 		scope:          scope,
 		params:         params,
@@ -301,6 +322,7 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		listingsBefore: listingsBefore,
 		siblings:       append([]coredb.CatalogProductSiblingListingID(nil), siblings...),
 		stockExisted:   make(map[string]bool, len(params.stocks)),
+		stockBefore:    make(map[string]coredb.StockSnapshot, len(params.stocks)),
 	}
 	prepared.lifecycle.stage.Store(uint32(catalogPublishStagePrepared))
 	return prepared, nil
@@ -313,14 +335,28 @@ func publishApplyErrorFromValidation(issue ValidationIssue) error {
 	return fmt.Errorf("%w: %s/%s", ErrCatalogPublishInvalidStage, issue.ProblemCode, issue.ReasonCode)
 }
 
-func catalogPublishInputHash(scope PublishApplyScope, request PublishApplyRequest) string {
-	data, _ := json.Marshal(struct {
-		Scope   PublishApplyScope
-		Request PublishApplyRequest
-	}{
-		Scope:   scope,
-		Request: request,
-	})
+func catalogPublishInputHash(scope PublishApplyScope, request PublishApplyRequest, applyLedgerID string) string {
+	applyLedgerID = strings.TrimSpace(applyLedgerID)
+	var data []byte
+	if applyLedgerID == "" {
+		data, _ = json.Marshal(struct {
+			Scope   PublishApplyScope
+			Request PublishApplyRequest
+		}{
+			Scope:   scope,
+			Request: request,
+		})
+	} else {
+		data, _ = json.Marshal(struct {
+			Scope         PublishApplyScope
+			Request       PublishApplyRequest
+			ApplyLedgerID string
+		}{
+			Scope:         scope,
+			Request:       request,
+			ApplyLedgerID: applyLedgerID,
+		})
+	}
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
@@ -344,7 +380,7 @@ func (transaction *CatalogPublishTransaction) beginStage(
 	if transaction == nil || transaction.identity == nil || prepared == nil ||
 		prepared.lifecycle == nil ||
 		prepared.owner != transaction.identity ||
-		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request) ||
+		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request, prepared.applyLedgerID) ||
 		!prepared.lifecycle.stage.CompareAndSwap(uint32(from), uint32(to)) {
 		return ErrCatalogPublishInvalidStage
 	}
@@ -450,21 +486,74 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 		}
 		prepared.stockExisted[stock.ListingID] = exists
 		prepared.lifecycle.mutationCounts.add(PublishEntityStock, exists)
+		var current coredb.StockSnapshot
 		if exists {
-			continue
+			current, err = queries.ReadCatalogStockProjection(ctx, scope, stock.ListingID)
+		} else {
+			bootstrap := stock
+			bootstrap.QuantityAvailable = "0.000"
+			bootstrap.StockState = string(StockStateUnknown)
+			bootstrap.SourceImportRunID = catalogStockBootstrapSourceImportRunID
+			bootstrap.FreshnessAt = catalogStockBootstrapFreshness
+			bootstrap.Version = 1
+			current, err = queries.UpsertStockSnapshot(ctx, bootstrap)
 		}
-		bootstrap := stock
-		bootstrap.QuantityAvailable = "0.000"
-		bootstrap.StockState = string(StockStateUnknown)
-		bootstrap.SourceImportRunID = catalogStockBootstrapSourceImportRunID
-		bootstrap.FreshnessAt = catalogStockBootstrapFreshness
-		bootstrap.Version = 1
-		if _, err := queries.UpsertStockSnapshot(ctx, bootstrap); err != nil {
+		if err != nil {
 			return err
 		}
+		if current.TenantID != scope.TenantID ||
+			current.StoreID != scope.StoreID ||
+			current.OutletID != scope.OutletID ||
+			current.StockSnapshotID != stock.StockSnapshotID ||
+			current.ListingID != stock.ListingID ||
+			current.Version != stock.Version ||
+			!knownStockState(StockState(current.StockState)) {
+			return errPublishStaleVersion
+		}
+		prepared.stockBefore[stock.ListingID] = current
 	}
 	completeCatalogPublishStage(prepared, catalogPublishStageApplying, catalogPublishStageCatalogApplied)
 	return nil
+}
+
+// StockRebaseInputs returns a defensive copy of the protected stock facts only
+// while the prepared operation is transaction-bound and awaiting finalization.
+func (transaction *CatalogPublishTransaction) StockRebaseInputs(
+	prepared *PreparedCatalogPublish,
+) ([]CatalogStockRebaseInput, error) {
+	if transaction == nil || transaction.identity == nil || prepared == nil ||
+		prepared.lifecycle == nil ||
+		prepared.owner != transaction.identity ||
+		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request, prepared.applyLedgerID) ||
+		prepared.lifecycle.stage.Load() != uint32(catalogPublishStageCatalogApplied) ||
+		len(prepared.stockBefore) != len(prepared.params.stocks) {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	inputs := make([]CatalogStockRebaseInput, 0, len(prepared.params.stocks))
+	for _, stock := range prepared.params.stocks {
+		current, ok := prepared.stockBefore[stock.ListingID]
+		if !ok {
+			return nil, ErrCatalogPublishInvalidStage
+		}
+		inputs = append(inputs, CatalogStockRebaseInput{
+			ListingID:               stock.ListingID,
+			StockSnapshotID:         stock.StockSnapshotID,
+			ImportedQuantity:        stock.QuantityAvailable,
+			SourceImportRunID:       stock.SourceImportRunID,
+			SourceObservedAt:        stock.FreshnessAt,
+			ExpectedSnapshotVersion: current.Version,
+			ExpectedSnapshotState:   current.StockState,
+		})
+	}
+	sort.Slice(inputs, func(left, right int) bool {
+		return inputs[left].ListingID < inputs[right].ListingID
+	})
+	for index := 1; index < len(inputs); index++ {
+		if inputs[index-1].ListingID == inputs[index].ListingID {
+			return nil, ErrCatalogPublishInvalidStage
+		}
+	}
+	return inputs, nil
 }
 
 func (transaction *CatalogPublishTransaction) applyLegacyStockProjection(
@@ -622,6 +711,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		prepared.lifecycle.mutationCounts,
 		prepared.beforeHash,
 		afterHash,
+		prepared.applyLedgerID,
 	)); err != nil {
 		return PublishApplyResponse{}, err
 	}

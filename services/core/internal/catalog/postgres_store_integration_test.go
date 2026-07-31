@@ -344,6 +344,273 @@ func TestCatalogImageReadinessPublishPostgresAdapterRollsBackPartialApplyWithout
 	}
 }
 
+func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAndTenantIsolation(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+
+	request, scope := catalogPublishPostgresFixture()
+	request.IdempotencyKeyHash = publishIdempotencyRef
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	applyLedgerID := uuid.NewString()
+	seedCatalogApplyLedgerCoordinate(t, ctx, pool, request, scope, applyLedgerID)
+	var publishLedgerID string
+	tenant := coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}
+	err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
+		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
+		})
+		if err != nil {
+			return err
+		}
+		command := catalogPublishCommandFromLegacy(scope, request)
+		command.ApplyLedgerID = applyLedgerID
+		prepared, err := publisher.Prepare(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+			return err
+		}
+		inputs, err := publisher.StockRebaseInputs(prepared)
+		if err != nil {
+			return err
+		}
+		if len(inputs) != 1 ||
+			inputs[0].ExpectedSnapshotVersion != 1 ||
+			inputs[0].ExpectedSnapshotState != string(StockStateUnknown) {
+			t.Fatalf("live protected stock input = %#v", inputs)
+		}
+		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		response, err := publisher.Finalize(ctx, prepared, verification)
+		publishLedgerID = response.PublishLedgerID
+		if err != nil {
+			return err
+		}
+		return finalizeCatalogApplyLedgerFixture(ctx, tx, scope, applyLedgerID, response)
+	})
+	if err != nil {
+		t.Fatalf("commit linked catalog receipt: %v", err)
+	}
+
+	if err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
+		var gotApplyLedgerID string
+		if err := tx.QueryRow(ctx, `
+			SELECT apply_ledger_id::text
+			FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND publish_ledger_id=$4::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID, publishLedgerID).Scan(&gotApplyLedgerID); err != nil {
+			return err
+		}
+		if gotApplyLedgerID != applyLedgerID {
+			t.Fatalf("linked apply ledger id = %q, want %q", gotApplyLedgerID, applyLedgerID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("read linked catalog receipt: %v", err)
+	}
+
+	otherTenant := coredb.TenantContext{
+		TenantID: uuid.NewString(), RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}
+	if err := coredb.WithTenant(ctx, pool, otherTenant, func(ctx context.Context, tx coredb.Tx) error {
+		var visible int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM catalog_publish_ledger
+			WHERE publish_ledger_id=$1::uuid
+		`, publishLedgerID).Scan(&visible); err != nil {
+			return err
+		}
+		if visible != 0 {
+			t.Fatalf("cross-tenant catalog receipt visibility = %d, want 0", visible)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify linked receipt tenant isolation: %v", err)
+	}
+
+	rollbackRequest, rollbackScope := catalogPublishPostgresFixture()
+	rollbackRequest.Rows[0].Product.ImageUploadID = "15151515-1515-4151-8151-151515151515"
+	rollbackRequest.IdempotencyKeyHash = publishIdempotencyRef
+	seedCatalogPublishPostgresFixture(t, ctx, pool, rollbackRequest, rollbackScope)
+	rollbackApplyLedgerID := uuid.NewString()
+	seedCatalogApplyLedgerCoordinate(t, ctx, pool, rollbackRequest, rollbackScope, rollbackApplyLedgerID)
+	rollbackMarker := errors.New("force linked receipt rollback")
+	rollbackTenant := coredb.TenantContext{
+		TenantID: rollbackScope.TenantID, RequestID: rollbackScope.RequestID, ActorID: rollbackScope.ActorID,
+	}
+	err = coredb.WithTenant(ctx, pool, rollbackTenant, func(ctx context.Context, tx coredb.Tx) error {
+		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
+		})
+		if err != nil {
+			return err
+		}
+		command := catalogPublishCommandFromLegacy(rollbackScope, rollbackRequest)
+		command.ApplyLedgerID = rollbackApplyLedgerID
+		prepared, err := publisher.Prepare(ctx, command)
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+			return err
+		}
+		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		response, err := publisher.Finalize(ctx, prepared, verification)
+		if err != nil {
+			return err
+		}
+		if err := finalizeCatalogApplyLedgerFixture(
+			ctx,
+			tx,
+			rollbackScope,
+			rollbackApplyLedgerID,
+			response,
+		); err != nil {
+			return err
+		}
+		return rollbackMarker
+	})
+	if !errors.Is(err, rollbackMarker) {
+		t.Fatalf("linked receipt rollback error = %v, want marker", err)
+	}
+	if err := coredb.WithTenant(ctx, pool, rollbackTenant, func(ctx context.Context, tx coredb.Tx) error {
+		var persisted int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND apply_ledger_id=$4::uuid
+		`, rollbackScope.TenantID, rollbackScope.StoreID, rollbackScope.OutletID, rollbackApplyLedgerID).Scan(&persisted); err != nil {
+			return err
+		}
+		if persisted != 0 {
+			t.Fatalf("rolled-back linked receipts = %d, want 0", persisted)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify linked receipt rollback: %v", err)
+	}
+}
+
+func finalizeCatalogApplyLedgerFixture(
+	ctx context.Context,
+	tx coredb.Tx,
+	scope PublishApplyScope,
+	applyLedgerID string,
+	response PublishApplyResponse,
+) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE catalog_apply_ledger
+		SET apply_state='applied',
+		    created_product_count=$1,
+		    updated_listing_count=$2,
+		    updated_stock_count=$3,
+		    stock_rebase_exception_count=0,
+		    before_hash=$4,
+		    after_hash=$5,
+		    applied_at=statement_timestamp(),
+		    version=version+1
+		WHERE tenant_id=$6::uuid AND store_id=$7::uuid AND outlet_id=$8::uuid
+		  AND apply_ledger_id=$9::uuid AND apply_state='pending' AND version=1
+	`, response.MutationCounts.Created.Product,
+		response.MutationCounts.Updated.Listing+response.MutationCounts.ListingFanoutUpdatedCount(),
+		response.MutationCounts.Created.Stock+response.MutationCounts.Updated.Stock,
+		response.BeforeHash,
+		response.AfterHash,
+		scope.TenantID,
+		scope.StoreID,
+		scope.OutletID,
+		applyLedgerID,
+	)
+	return err
+}
+
+func seedCatalogApplyLedgerCoordinate(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+	applyLedgerID string,
+) {
+	t.Helper()
+	tenant := coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}
+	err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
+		uploadID := uuid.NewString()
+		parseRunID := uuid.NewString()
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO upload_object (
+			  tenant_id,store_id,outlet_id,upload_id,kind,state,
+			  original_filename,declared_content_type,detected_content_type,
+			  final_size_bytes,content_sha256,storage_reference_envelope,
+			  uploaded_by_actor_id,finalized_at
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,'stock_sheet','finalize_pending',
+			  'stock.csv','text/csv','text/csv',128,decode(repeat('a',64),'hex'),
+			  decode('01','hex'),$5::uuid,statement_timestamp()
+			)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, uploadID, request.ApprovedByActorID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO stock_import_parse_run (
+			  tenant_id,store_id,outlet_id,parse_run_id,upload_id,upload_sha256,
+			  parser_version,state,source_format,started_by_actor_id,version,import_kind
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6,
+			  'v2-024-plan14-test','created','csv',$7,1,'stock_sheet'
+			)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, parseRunID, uploadID,
+			"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			scope.ActorID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO catalog_import_run (
+			  tenant_id,store_id,outlet_id,import_run_id,parse_run_id,
+			  parse_run_version,stock_mutation_mode,state,version,created_by_actor_id
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
+			  1,'apply_stock','created',1,$6
+			)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, request.SourceImportRunID,
+			parseRunID, scope.ActorID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO catalog_apply_ledger (
+			  tenant_id,store_id,outlet_id,apply_ledger_id,import_run_id,
+			  import_run_version,apply_state,approved_preview_hash,
+			  approved_decision_set_hash,approved_provenance_hash,
+			  approved_row_count,source_observed_at_provenance,
+			  source_observation_digest,applied_by_actor_id,
+			  approved_by_actor_id,attempt_fence_digest,version
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,1,'pending',
+			  $6,$7,$8,1,'{}'::jsonb,$9,$10,$11,$12,1
+			)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, applyLedgerID,
+			request.SourceImportRunID, publishSafeHash("catalog-plan14-preview"),
+			publishSafeHash("catalog-plan14-decisions"), publishSafeHash("catalog-plan14-provenance"),
+			publishSafeHash("catalog-plan14-observation"), scope.ActorID,
+			request.ApprovedByActorID, publishSafeHash("catalog-plan14-attempt"))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed catalog apply ledger coordinate: %v", err)
+	}
+}
+
 type catalogPublishFailProductDataSource struct {
 	PublishApplyDataSource
 }
