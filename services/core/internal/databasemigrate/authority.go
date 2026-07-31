@@ -34,6 +34,7 @@ const (
 	acceptedV2033PostCutoverFunctionInventorySHA256 = "ffce41ec5bcc422bc65af34697d75750fd237fd2404c7db9642f4a2416a3fb66"
 	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
+	v2025ApprovalEvidenceRelation                   = "catalog_publish_approval_evidence"
 )
 
 var (
@@ -58,6 +59,7 @@ var catalogMigrationCutoverRelations = []string{
 	"product",
 	"listing",
 	"catalog_publish_ledger",
+	v2025ApprovalEvidenceRelation,
 }
 
 var v2026RegistryActionKeys = []string{
@@ -336,14 +338,24 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 			return prior, nil, false, err
 		}
 	}
-	catalogOwner := config.ApplicationRole
 	if ownershipPhase == cutoverOwnershipV2033Adoption ||
 		ownershipPhase == cutoverOwnershipRegistryReadoption ||
-		ownershipPhase == cutoverOwnershipComplete {
-		catalogOwner = ownerRole
-	}
-	if err := validateCatalogMigrationAuthority(ctx, transaction, catalogOwner); err != nil {
-		return prior, nil, false, err
+		ownershipPhase == cutoverOwnershipV2025ApprovalEvidenceAdoption {
+		if err := validateV2025ApprovalEvidenceAdoptionAuthority(
+			ctx,
+			transaction,
+			config.ApplicationRole,
+		); err != nil {
+			return prior, nil, false, err
+		}
+	} else {
+		catalogOwner := config.ApplicationRole
+		if ownershipPhase == cutoverOwnershipComplete {
+			catalogOwner = ownerRole
+		}
+		if err := validateCatalogMigrationAuthority(ctx, transaction, catalogOwner); err != nil {
+			return prior, nil, false, err
+		}
 	}
 	for _, function := range legacy.SecurityDefiners {
 		if function.OwnerBypassRLS {
@@ -353,6 +365,7 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	v2033Owner := config.ApplicationRole
 	if ownershipPhase == cutoverOwnershipRegistryReadoption ||
 		ownershipPhase == cutoverOwnershipCatalogAdoption ||
+		ownershipPhase == cutoverOwnershipV2025ApprovalEvidenceAdoption ||
 		ownershipPhase == cutoverOwnershipComplete {
 		v2033Owner = ownerRole
 	}
@@ -617,6 +630,7 @@ const (
 	cutoverOwnershipV2033Adoption
 	cutoverOwnershipRegistryReadoption
 	cutoverOwnershipCatalogAdoption
+	cutoverOwnershipV2025ApprovalEvidenceAdoption
 	cutoverOwnershipComplete
 )
 
@@ -624,6 +638,7 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 	wantLegacy, wantCutover := true, true
 	wantRegistryAdoption, wantRegistryReadoption := true, true
 	wantV2033Adoption, wantCatalogAdoption := true, true
+	wantV2025ApprovalEvidenceAdoption := true
 	coreKeys := []string{
 		"database", "schema:public", "table:goose_db_version", "sequence:goose_db_version_id_seq",
 		"table:stock_snapshot", "table:upload_object", "table:upload_guard_policy",
@@ -635,6 +650,8 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
 		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
+		wantV2025ApprovalEvidenceAdoption =
+			wantV2025ApprovalEvidenceAdoption && owners[key] == ownerRole
 	}
 	for _, key := range []string{"table:api_namespace_registry", "table:api_route_version"} {
 		wantLegacy = wantLegacy && owners[key] == applicationRole
@@ -643,6 +660,8 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == applicationRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
 		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
+		wantV2025ApprovalEvidenceAdoption =
+			wantV2025ApprovalEvidenceAdoption && owners[key] == ownerRole
 	}
 	v2033Keys := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures))
 	for _, relation := range v2033CutoverRelations {
@@ -658,15 +677,31 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
 		wantV2033Adoption = wantV2033Adoption && owners[key] == applicationRole
 		wantCatalogAdoption = wantCatalogAdoption && owners[key] == ownerRole
+		wantV2025ApprovalEvidenceAdoption =
+			wantV2025ApprovalEvidenceAdoption && owners[key] == ownerRole
 	}
 	for _, relation := range catalogMigrationCutoverRelations {
 		key := "table:" + relation
 		wantLegacy = wantLegacy && owners[key] == applicationRole
 		wantCutover = wantCutover && owners[key] == ownerRole
 		wantRegistryAdoption = wantRegistryAdoption && owners[key] == applicationRole
-		wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
-		wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+		if relation == v2025ApprovalEvidenceRelation {
+			wantRegistryReadoption =
+				wantRegistryReadoption && owners[key] == applicationRole
+			wantV2033Adoption =
+				wantV2033Adoption && owners[key] == applicationRole
+		} else {
+			wantRegistryReadoption = wantRegistryReadoption && owners[key] == ownerRole
+			wantV2033Adoption = wantV2033Adoption && owners[key] == ownerRole
+		}
 		wantCatalogAdoption = wantCatalogAdoption && owners[key] == applicationRole
+		if relation == v2025ApprovalEvidenceRelation {
+			wantV2025ApprovalEvidenceAdoption =
+				wantV2025ApprovalEvidenceAdoption && owners[key] == applicationRole
+		} else {
+			wantV2025ApprovalEvidenceAdoption =
+				wantV2025ApprovalEvidenceAdoption && owners[key] == ownerRole
+		}
 	}
 	switch {
 	case wantLegacy:
@@ -679,6 +714,8 @@ func validateCutoverOwners(owners map[string]string, applicationRole string) (cu
 		return cutoverOwnershipRegistryReadoption, nil
 	case wantCatalogAdoption:
 		return cutoverOwnershipCatalogAdoption, nil
+	case wantV2025ApprovalEvidenceAdoption:
+		return cutoverOwnershipV2025ApprovalEvidenceAdoption, nil
 	case wantCutover:
 		return cutoverOwnershipComplete, nil
 	default:
@@ -859,15 +896,42 @@ func loadManagedUploadSecuritySHA256(ctx context.Context, database catalogQuerie
 }
 
 func validateCatalogMigrationAuthority(ctx context.Context, database catalogQuerier, wantOwner string) error {
-	wantACL := []aclState(nil)
-	if wantOwner == ownerRole {
-		wantACL = []aclState{
-			{Grantee: runtimeRole, Privilege: "INSERT"},
-			{Grantee: runtimeRole, Privilege: "SELECT"},
-			{Grantee: runtimeRole, Privilege: "UPDATE"},
-		}
+	return validateCatalogMigrationAuthorityOwners(
+		ctx,
+		database,
+		func(string) string { return wantOwner },
+	)
+}
+
+func validateV2025ApprovalEvidenceAdoptionAuthority(
+	ctx context.Context,
+	database catalogQuerier,
+	applicationRole string,
+) error {
+	return validateCatalogMigrationAuthorityOwners(
+		ctx,
+		database,
+		func(relation string) string {
+			if relation == v2025ApprovalEvidenceRelation {
+				return applicationRole
+			}
+			return ownerRole
+		},
+	)
+}
+
+func validateCatalogMigrationAuthorityOwners(
+	ctx context.Context,
+	database catalogQuerier,
+	ownerFor func(string) string,
+) error {
+	runtimeACL := []aclState{
+		{Grantee: runtimeRole, Privilege: "INSERT"},
+		{Grantee: runtimeRole, Privilege: "SELECT"},
+		{Grantee: runtimeRole, Privilege: "UPDATE"},
 	}
 	for _, relation := range catalogMigrationCutoverRelations {
+		wantOwner := ownerFor(relation)
 		var owner string
 		var rlsEnabled, rlsForced bool
 		if err := database.QueryRowContext(ctx, `
@@ -892,7 +956,7 @@ func validateCatalogMigrationAuthority(ctx context.Context, database catalogQuer
 			return err
 		}
 		if wantOwner == ownerRole {
-			if !sameACL(acl, wantACL) {
+			if !sameACL(acl, runtimeACL) {
 				return fmt.Errorf("catalog migration relation %s ACL contract failed", relation)
 			}
 			continue
@@ -1584,7 +1648,8 @@ func validateOwnerHasNoUnmanagedAuthority(
 						'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
 						'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
 						'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
-						'product', 'listing', 'catalog_publish_ledger'
+						'product', 'listing', 'catalog_publish_ledger',
+						'catalog_publish_approval_evidence'
 					)
 				))
 				OR EXISTS (
@@ -1598,7 +1663,8 @@ func validateOwnerHasNoUnmanagedAuthority(
 								'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object',
 								'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
 								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
-								'product', 'listing', 'catalog_publish_ledger'
+								'product', 'listing', 'catalog_publish_ledger',
+								'catalog_publish_approval_evidence'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type = 'SELECT' AND NOT acl.is_grantable)
@@ -1875,6 +1941,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 				'goose_db_version', 'goose_db_version_id_seq', 'stock_snapshot', 'upload_object', 'upload_guard_policy',
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
 				'import_parser_guard_policy', 'store', 'outlet', 'product', 'listing', 'catalog_publish_ledger',
+				'catalog_publish_approval_evidence',
 				'auth_actor_capability', 'auth_step_up_action'
 			))
 		ORDER BY 1
@@ -2682,6 +2749,7 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 		"database": ownerRole, "schema:public": ownerRole,
 		"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole, "table:stock_snapshot": ownerRole,
 		"table:product": ownerRole, "table:listing": ownerRole, "table:catalog_publish_ledger": ownerRole,
+		"table:catalog_publish_approval_evidence": ownerRole,
 	} {
 		if snapshot.Owners[key] != want {
 			return fmt.Errorf("owner contract failed for %s", key)
