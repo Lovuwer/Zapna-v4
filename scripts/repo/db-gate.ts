@@ -300,6 +300,74 @@ const v2026StepUpActions = [
     routePattern: "PUT /v1/admin/network-policy/{policy_id}",
   },
 ];
+const v2026ImportControlRoomStepUpActions = [
+  {
+    actionKey: "catalog_import_apply",
+    ownerSpecID: "V2-025",
+    capability: "catalog.import.apply",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/catalog-import/runs/{import_run_id}/apply",
+  },
+  {
+    actionKey: "catalog_import_approve",
+    ownerSpecID: "V2-025",
+    capability: "catalog.import.approve",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/catalog-import/runs/{import_run_id}/approve",
+  },
+  {
+    actionKey: "catalog_import_repair",
+    ownerSpecID: "V2-025",
+    capability: "catalog.import.repair",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/catalog-import/runs/{import_run_id}/repair",
+  },
+  {
+    actionKey: "commercial_configuration_activate",
+    ownerSpecID: "V2-039",
+    capability: "commercial.configuration.activate",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/operator/commercial-configuration/activations",
+  },
+  {
+    actionKey: "mapping_profile_activate",
+    ownerSpecID: "V2-035",
+    capability: "mapping.profile.activate",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/mapping/profiles/{mapping_profile_id}/activate",
+  },
+  {
+    actionKey: "mapping_profile_revoke",
+    ownerSpecID: "V2-035",
+    capability: "mapping.profile.revoke",
+    actors: ["tenant_member"],
+    proofPolicy: "staff_totp_or_webauthn",
+    ttlSeconds: 120,
+    targetBinding: "resource",
+    twoPersonPolicy: "not_required",
+    routePattern: "POST /v1/mapping/profiles/{mapping_profile_id}/revoke",
+  },
+];
 const v2026BlockedStepUpActionKeys = [
   "account_merge",
   "dpdp_erasure_request",
@@ -511,6 +579,7 @@ const v2026RateLimitCounterMigrationPath = `${migrationDir}/202606290059_v2_026_
 const v2026PhoneRiskMigrationPath = `${migrationDir}/202606290054_v2_026_phone_risk_data.sql`;
 const v2026PhoneDigestMigrationPath = `${migrationDir}/202606290055_v2_026_phone_digest_constraints.sql`;
 const v2026ProductionGuardMigrationPath = `${migrationDir}/202606290056_v2_026_auth_step_up_production_guards.sql`;
+const v2026ImportControlRoomPermissionsMigrationPath = `${migrationDir}/202607300026_v2_026_import_control_room_permissions.sql`;
 const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
 const v2050Tables = [
   "api_namespace_registry",
@@ -813,6 +882,11 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     root,
     v2004PlatformAuditRepairMigrationPath,
   );
+  const v2026ImportControlRoomPermissionsMigrationSQL =
+    await readTextIfExists(
+      root,
+      v2026ImportControlRoomPermissionsMigrationPath,
+    );
   const v2029UploadMigrationSQL = await readTextIfExists(
     root,
     v2029UploadMigrationPath,
@@ -1526,9 +1600,11 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
         /CREATE\s+(?:OR\s+REPLACE\s+)?VIEW\s+auth_device_binding_tenant_access[\s\S]*security_barrier[\s\S]*current_setting\s*\(\s*['"]app\.tenant_id['"]/i.test(
           sql,
         ) &&
-        /CREATE\s+INDEX[\s\S]*auth_device_binding[\s\S]*actor_id[\s\S]*status[\s\S]*last_seen_at\s+DESC/i.test(
-          sql,
-        ),
+        namedIndexMatches(stripGooseDownSections(sql), {
+          name: "auth_device_binding_actor_status_seen_idx",
+          table: "auth_device_binding",
+          columns: ["actor_id", "status", "last_seen_at desc"],
+        }),
       "DRIFT-DB-V2-026-DEVICE-POSTURE",
       "V2-026 device bindings store safe posture fields with client surface, attestation, risky status constraints, forced tenant RLS, tenant-safe view, one-way risk trigger, and actor/status recency index.",
       "Add V2-026 device posture constraints for surfaces, attestation, risky statuses, hash-only telemetry, forced tenant RLS, tenant-safe access view, reactivation prevention trigger, and actor/status recency lookup.",
@@ -2289,7 +2365,19 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
 
   const stepUpSeedSQL = stepUpActionInsertSQL(sql);
   const seededStepUpKeys = stepUpActionSeedKeys(sql);
-  const expectedStepUpKeys = v2026StepUpActions.map(
+  const importControlRoomSeedSQL = stripSQLComments(
+    stripGooseDownSections(v2026ImportControlRoomPermissionsMigrationSQL),
+  );
+  const hasImportControlRoomPermissionsMigration =
+    v2026ImportControlRoomPermissionsMigrationSQL.trim() !== "";
+  const expectedVersionedStepUpActions =
+    hasImportControlRoomPermissionsMigration
+      ? [
+          ...v2026StepUpActions,
+          ...v2026ImportControlRoomStepUpActions,
+        ]
+      : v2026StepUpActions;
+  const expectedStepUpKeys = expectedVersionedStepUpActions.map(
     (action) => action.actionKey,
   );
   const acceptedAdditiveStepUpKeys = [];
@@ -2318,9 +2406,18 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const blockedStepUpRows = v2026BlockedStepUpActionKeys.filter((key) =>
     seededStepUpKeys.includes(key),
   );
-  const exactStepUpRows = v2026StepUpActions.every((action) =>
+  const exactStepUpRows = expectedVersionedStepUpActions.every((action) =>
     stepUpActionTupleRegex(action).test(stepUpSeedSQL),
   );
+  const importControlRoomStepUpRowsAreExact =
+    !hasImportControlRoomPermissionsMigration ||
+    (exactStringSet(
+      stepUpActionSeedKeys(importControlRoomSeedSQL),
+      v2026ImportControlRoomStepUpActions.map((action) => action.actionKey),
+    ) &&
+      v2026ImportControlRoomStepUpActions.every((action) =>
+        stepUpActionTupleRegex(action).test(importControlRoomSeedSQL),
+      ));
   checks.push(
     check(
       stepUpSeedSQL !== "" &&
@@ -2328,11 +2425,15 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
         extraStepUpRows.length === 0 &&
         blockedStepUpRows.length === 0 &&
         exactStepUpRows &&
+        importControlRoomStepUpRowsAreExact &&
         !/\bphonepe\b/i.test(stepUpSeedSQL),
       "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
       "V2-026 initial step-up registry seed rows match the canonical action registry exactly and remain disabled shadow version 1.",
       `Fix V2-026 auth_step_up_action seeds: missing=${missingStepUpRows.join(",") || "none"} extra=${extraStepUpRows.join(",") || "none"} blocked=${blockedStepUpRows.join(",") || "none"}. Rows must have exact route patterns, TTLs, shadow mode, enabled=false, registry_version=1, and no legacy PhonePe naming.`,
-      [v2026AuthMigrationPath],
+      [
+        v2026AuthMigrationPath,
+        v2026ImportControlRoomPermissionsMigrationPath,
+      ],
     ),
   );
 
@@ -5305,11 +5406,17 @@ function exactEqualityCheckConstraint(
 }
 
 function namedIndexMatches(sql, expected) {
+  const executableCreateIndexSQL = topLevelSQLStatements(stripSQLComments(sql))
+    .filter((statement) =>
+      /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(statement),
+    )
+    .map((statement) => `${statement};`)
+    .join("\n");
   const pattern = new RegExp(
     `\\bCREATE\\s+(?:(UNIQUE)\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${escapeRegExp(expected.name)}\\s+ON\\s+${escapeRegExp(expected.table)}\\s*\\(([^()]*)\\)\\s*(?:WHERE\\s+([^;]+?))?\\s*;`,
     "gi",
   );
-  const matches = Array.from(sql.matchAll(pattern));
+  const matches = Array.from(executableCreateIndexSQL.matchAll(pattern));
   if (
     matches.length !== 1 ||
     Boolean(matches[0][1]) !== Boolean(expected.unique) ||
@@ -7181,9 +7288,14 @@ function exactStringSet(actual, expected) {
 }
 
 function stepUpActionInsertSQL(sql) {
-  return (
-    sql.match(/INSERT\s+INTO\s+auth_step_up_action[\s\S]*?;/gi) ?? []
-  ).join("\n");
+  return topLevelSQLStatements(
+    stripSQLComments(stripGooseDownSections(sql)),
+  )
+    .filter((statement) =>
+      /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
+    )
+    .map((statement) => `${statement};`)
+    .join("\n");
 }
 
 function stepUpActionSeedKeys(sql) {

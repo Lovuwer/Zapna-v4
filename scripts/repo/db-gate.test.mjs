@@ -26,6 +26,13 @@ const v2029FreshProduceMigrationSource = await readFile(
   new URL("../../services/core/migrations/202607260029_v2_029_fresh_produce_sheet.sql", import.meta.url),
   "utf8",
 );
+const v2026ImportControlRoomPermissionsMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202607300026_v2_026_import_control_room_permissions.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const v2029UploadQueriesSource = await readFile(
   new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -4483,6 +4490,102 @@ test("database gate fails V2-026 device posture without tenant view or reactivat
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-026-DEVICE-POSTURE"));
 });
 
+test("V2-026 device posture index remains bounded", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2026-device-index-bounded");
+  await writeMigration(root, v2004MigrationFixture());
+  await writeV2050Migration(root, validV2050MigrationFixture());
+
+  const expectedIndex =
+    "CREATE INDEX auth_device_binding_actor_status_seen_idx ON auth_device_binding (actor_id, status, last_seen_at DESC);";
+  const unrelatedIndexNoise = Array.from(
+    { length: 1_000 },
+    (_, index) =>
+      `CREATE INDEX unrelated_noise_${index}_idx ON unrelated_noise_${index} (noise_column);`,
+  ).join("\n");
+  const downSectionDecoy = `
+    -- +goose Down
+    ${expectedIndex}
+  `;
+  const migrationWithNoise = `${unrelatedIndexNoise}\n${validV2026MigrationFixture()}`;
+  const migrationWithoutExpectedIndex = migrationWithNoise.replace(
+    expectedIndex,
+    "",
+  );
+  const startedAt = performance.now();
+
+  await writeV2026Migration(root, migrationWithNoise);
+  const validChecks = await dbGate.collectDatabaseMigrationChecks(root);
+  assert.ok(
+    !failedCodes(validChecks).includes("DRIFT-DB-V2-026-DEVICE-POSTURE"),
+  );
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithoutExpectedIndex}${downSectionDecoy}`,
+  );
+  const missingChecks = await dbGate.collectDatabaseMigrationChecks(root);
+  assert.ok(
+    failedCodes(missingChecks).includes("DRIFT-DB-V2-026-DEVICE-POSTURE"),
+  );
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithNoise.replace(
+      expectedIndex,
+      "CREATE INDEX auth_device_binding_actor_status_seen_idx ON auth_device_binding (status, actor_id, last_seen_at DESC);",
+    )}${downSectionDecoy}`,
+  );
+  const reorderedChecks = await dbGate.collectDatabaseMigrationChecks(root);
+  assert.ok(
+    failedCodes(reorderedChecks).includes("DRIFT-DB-V2-026-DEVICE-POSTURE"),
+  );
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithoutExpectedIndex}
+    -- ${expectedIndex}
+  `,
+  );
+  const upCommentDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(root);
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithoutExpectedIndex}
+    CREATE FUNCTION auth_device_binding_index_decoy()
+    RETURNS void
+    LANGUAGE plpgsql
+    AS $index_decoy$
+    BEGIN
+      ${expectedIndex}
+    END;
+    $index_decoy$;
+  `,
+  );
+  const dollarBodyDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(root);
+  assert.deepEqual(
+    {
+      upComment: failedCodes(upCommentDecoyChecks).includes(
+        "DRIFT-DB-V2-026-DEVICE-POSTURE",
+      ),
+      dollarBody: failedCodes(dollarBodyDecoyChecks).includes(
+        "DRIFT-DB-V2-026-DEVICE-POSTURE",
+      ),
+    },
+    {
+      upComment: true,
+      dollarBody: true,
+    },
+  );
+
+  const elapsedMilliseconds = performance.now() - startedAt;
+  assert.ok(
+    elapsedMilliseconds < 5_000,
+    `expected bounded device posture index checks under 5000ms, got ${elapsedMilliseconds.toFixed(1)}ms`,
+  );
+});
+
 test("database gate fails V2-026 auth without step-up resource authority projection", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2026-resource-authority");
   await writeMigration(root, v2004MigrationFixture());
@@ -4730,6 +4833,158 @@ test("database gate fails V2-026 repair constraints that are left not valid", as
   const checks = await dbGate.collectDatabaseMigrationChecks(root);
 
   assert.ok(failedCodes(checks).includes("DRIFT-DB-V2-026-PHONE-RISK-TABLES"));
+});
+
+test("V2-026 step-up action seeds remain version-aware", async () => {
+  async function fixtureWithBaseSeeds(name) {
+    const root = await fixtureRoot(name);
+    await writeMigration(root, v2004MigrationFixture());
+    await writeV2050Migration(root, validV2050MigrationFixture());
+    await writeV2026Migration(root, validV2026MigrationFixture());
+    return root;
+  }
+
+  const historicalRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-historical",
+  );
+  const historicalChecks =
+    await dbGate.collectDatabaseMigrationChecks(historicalRoot);
+  assert.ok(
+    !failedCodes(historicalChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const currentRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-current",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    currentRoot,
+    v2026ImportControlRoomPermissionsMigrationSource,
+  );
+  const currentChecks = await dbGate.collectDatabaseMigrationChecks(currentRoot);
+  assert.ok(
+    !failedCodes(currentChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const missingRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-missing",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    missingRoot,
+    v2026ImportControlRoomPermissionsMigrationSource.replace(
+      /,\n\(\n  'mapping_profile_revoke',[\s\S]*?\n\)\nON CONFLICT/,
+      "\nON CONFLICT",
+    ),
+  );
+  const missingChecks = await dbGate.collectDatabaseMigrationChecks(missingRoot);
+  assert.ok(
+    failedCodes(missingChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const extraRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-extra",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    extraRoot,
+    v2026ImportControlRoomPermissionsMigrationSource.replace(
+      "\nON CONFLICT (action_key) DO UPDATE",
+      `,\n(
+  'unexpected_control_room_action',
+  'V2-026',
+  'auth.unexpected.write',
+  ARRAY['tenant_member']::TEXT[],
+  'staff_totp_or_webauthn',
+  120,
+  'resource',
+  'not_required',
+  ARRAY['POST /v1/operator/unexpected']::TEXT[],
+  'auth.step_up.denied',
+  false,
+  'shadow',
+  1
+)
+ON CONFLICT (action_key) DO UPDATE`,
+    ),
+  );
+  const extraChecks = await dbGate.collectDatabaseMigrationChecks(extraRoot);
+  assert.ok(
+    failedCodes(extraChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const driftedRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-drifted",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    driftedRoot,
+    v2026ImportControlRoomPermissionsMigrationSource.replace(
+      "'mapping.profile.revoke'",
+      "'mapping.profile.disable'",
+    ),
+  );
+  const driftedChecks = await dbGate.collectDatabaseMigrationChecks(driftedRoot);
+  assert.ok(
+    failedCodes(driftedChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const [controlRoomUpSQL = ""] =
+    v2026ImportControlRoomPermissionsMigrationSource.split(
+      /--\s*\+goose\s+Down/i,
+    );
+  const activeControlRoomSeedSQL = controlRoomUpSQL.replace(
+    /--\s*\+goose\s+Up/i,
+    "",
+  );
+
+  const commentDecoyRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-comment-decoy",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    commentDecoyRoot,
+    `-- +goose Up
+/*
+${activeControlRoomSeedSQL}
+*/
+-- +goose Down
+`,
+  );
+  const commentDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(commentDecoyRoot);
+  assert.ok(
+    failedCodes(commentDecoyChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const dollarBodyDecoyRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-dollar-body-decoy",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    dollarBodyDecoyRoot,
+    `-- +goose Up
+DO $seed_decoy$
+BEGIN
+${activeControlRoomSeedSQL}
+END;
+$seed_decoy$;
+-- +goose Down
+`,
+  );
+  const dollarBodyDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(dollarBodyDecoyRoot);
+  assert.ok(
+    failedCodes(dollarBodyDecoyChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
 });
 
 test("database gate fails proof send decisions without forced tenant RLS", async () => {
@@ -5646,6 +5901,16 @@ async function writeV2026Migration(root, sql) {
     join(
       root,
       "services/core/migrations/202606290053_v2_026_auth_step_up_hardening.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2026ImportControlRoomPermissionsMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607300026_v2_026_import_control_room_permissions.sql",
     ),
     sql,
   );
