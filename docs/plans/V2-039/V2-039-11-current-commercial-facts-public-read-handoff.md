@@ -75,12 +75,17 @@ V2-039 product implementation may:
   `step_up_target_source.go`, and their tests so all consumers reuse the same
   snapshot query/scan.
 
-Only serialized V2-050 integration may modify route records, OpenAPI/problem
-composition, `internal/httpserver`, `cmd/core`, route registries/migrations,
-committed OpenAPI artifacts, generated TypeScript, aliases, baselines, and
-client manifests. It also exclusively owns
-`services/core/internal/commercialconfig/handlers.go` and
-`handlers_test.go` under the accepted V2-025 Plan 05 shared manifest.
+Only serialized V2-050 integration may modify the complete concrete
+shared-file manifest in V2-025 Plan 05: catalogimport/commercialconfig handlers
+and tests, `services/core/internal/httpserver/server.go`,
+`services/core/internal/api/{route_record.go,openapi.go,problem.go}`, shared
+route/security registry sources and generated metadata, focused httpserver
+route inventory/security tests, `services/core/cmd/core/main.go`, both
+committed core OpenAPI files and compatibility baselines, the repository-owned
+compatibility baseline artifact, generated TypeScript exports/aliases and
+fixtures, and `packages/api-client-ts/openapi-client-manifest.json`. Plan 11
+product work edits none of those shared files. `/v1/operator` is an existing
+V2-050 namespace; Plan 11 creates no parallel namespace or migration.
 
 ## Task 1: Add one current-snapshot authority
 
@@ -201,14 +206,48 @@ if ($code -ne 0) { exit $code }
 ## Task 4: Execute the V2-050 handoff
 
 **Files:**
-- Modify only the serialized V2-050 shared integration manifest.
+- Modify only the concrete serialized V2-050 shared-file manifest enumerated
+  in V2-025 Plan 05 and repeated in this plan's File ownership section.
 
 - [ ] **Step 1: Register exact route metadata**
 
-Register method/path/operation/capability/listener/object predicate, tenant
-source, bounded rate limit, audit event
-`commercial_configuration.current_read`, and stable problems. Reserve a
-route-registry migration only after a fresh global/applied scan.
+Register the route with these exact `api.RouteRecord` policy keys:
+
+| Key | Exact value |
+|---|---|
+| `Method`, `Path`, `OperationID` | `GET`, `/v1/operator/commercial-configuration`, `getCurrentCommercialConfiguration` |
+| `RequestSchema`, `ResponseSchema` | `GetCurrentCommercialConfigurationRequest`, `CommercialConfigurationCurrentEnvelope` |
+| `AuthAudience`, `AuthClass`, `AuthAdapter`, `TokenFreshness` | `tenant_member`, `bearer`, `ZapnaAuthAdapter`, `current_kratos_session` |
+| `TenantSource`, `ObjectPredicate`, `Capability` | `jwt_membership`, `commercial_configuration_tenant_store_outlet_membership`, `commercial.configuration.read` |
+| `IdempotencyScope`, `IdempotencyStrategy` | empty, empty |
+| `RateLimitPolicyKey`, `AuditEvent` | `catalog.read.default.v1`, `commercial_configuration.current_read` |
+| `GeneratedClientTag`, `PackageExportName` | `operator`, `getCurrentCommercialConfiguration` |
+| `APIMajor`, `SchemaVersion`, `NamespacePathPrefix`, `LifecycleStatus` | `1`, `1.0.0`, `/v1/operator`, `active` |
+| `ForceUpgradeAllowed`, `KillSwitchAllowed`, `MobileImpactRequired`, `Internal`, `Hidden` | `false`, `false`, `false`, `false`, `false` |
+
+`ErrorCodes` is exactly `auth.capability_denied`, `object.not_found`,
+`request.validation_failed`, `rate.limit_exceeded`,
+`audit.write_unavailable`, and `system.dependency_unready`. There is no
+step-up action, mutation guard, pagination, or idempotency key.
+
+Persist one matching `api_route_version` row with `route_pattern`, `method`,
+`api_major`, `schema_version`, `status`, `auth_class`,
+`idempotency_required=false`, `force_upgrade_allowed=false`,
+`kill_switch_allowed=false`, `mobile_impact_matrix={}`, and
+`sunset_gate_evidence={}`. Reuse the active
+`api_namespace_registry.path_prefix='/v1/operator'` row and prove its
+segment-boundary/API-major match; do not update its owner or caller classes.
+Emit request audit event `commercial_configuration.current_read` through the
+standard V2-004 envelope keys `timestamp`, `level`, `service`, `environment`,
+`request_id`, `trace_id`, `method`, `route_pattern`, `operation_id`,
+`tenant_id_hash`, `actor_type`, `actor_id_hash`, `status`, `error_code`,
+`latency_ms`, `idempotency_scope`, `idempotency_key_hash`,
+`rate_limit_policy`, and `audit_event`; both idempotency values are empty. Add
+no route-specific details other than bounded outcome/problem code. It contains
+no raw tenant/store/outlet IDs, paise facts, actor ID, or revision. Registry
+mutation evidence uses `api_version.route_registered` with the exact required
+detail keys from
+`services/core/internal/apiversioning/audit_payload.go`.
 
 - [ ] **Step 2: Emit schemas and generated client**
 
@@ -220,7 +259,17 @@ Emit the exact response/envelope and cross-field invariants. Generate
 Construct the snapshot reader once from the production pool. Startup fails
 closed if the route is enabled without its durable dependency.
 
-- [ ] **Step 4: Run combined gates**
+- [ ] **Step 4: Prove registry and audit evidence**
+
+Add focused route-record/startup reconciliation tests that assert every exact
+key above and the reused `/v1/operator` namespace row in the exact evidence
+artifact
+`services/core/internal/apiversioning/v2_039_commercial_route_registry_integration_test.go`.
+Preserve the namespace row query, route-version row query,
+`api_version.route_registered` audit evidence ID, and route inventory artifact
+in the V2-050 verification record.
+
+- [ ] **Step 5: Run combined gates**
 
 ```powershell
 Push-Location services/core
@@ -255,7 +304,8 @@ Run generation a second time and require no diff.
 ## Foundation Usage Evidence
 
 - Owning product/spec slice: V2-039 commercial configuration.
-- Foundation dependencies read: V2-004, V2-026, V2-050, V2-013.
+- Foundation dependencies read: V2-004, V2-026, and V2-050.
+- Downstream consumer only: V2-013; it is not a prerequisite.
 - Domain persistence/RLS owner: V2-039.
 - Foundation owner for idempotency: V2-004.
 - Foundation owner for auth/capability/audit: V2-026.

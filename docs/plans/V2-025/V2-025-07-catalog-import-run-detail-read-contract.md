@@ -38,7 +38,7 @@ type ImportRunDetail struct {
 	Version                 uint64
 	PreviewHash             string
 	ApprovedDecisionSetHash string
-	Summary                  PreviewSummary
+	Summary                  *PreviewSummary
 }
 ```
 
@@ -83,9 +83,29 @@ type CatalogImportRunResponse struct {
 }
 ```
 
-State and stock mode are closed enums. Hashes are optional until their owning
-phase creates them. Do not emit `projection_hash`; V2-025 defines no generic
-projection-hash algorithm.
+State and stock mode are closed enums. The Postgres adapter scans each hash
+into a nullable value and validates a present database value before
+conversion; only a confirmed SQL `NULL` becomes the product detail's empty
+string/absent value. The store and service preserve summary presence with
+`*PreviewSummary`; a zero-value summary never stands in for SQL `NULL`. Every
+present hash is canonical lowercase SHA-256 hex matching `^[0-9a-f]{64}$`;
+reject uppercase, a `sha256:` prefix, empty-but-present text, wrong length,
+non-hex, or surrounding whitespace as corruption. Do not emit
+`projection_hash`; V2-025 defines no generic projection-hash algorithm.
+
+Exact state/presence matrix:
+
+| State | `preview_hash` | `approved_decision_set_hash` | `summary` |
+|---|---|---|---|
+| `created`, `validating`, `validation_failed`, `cancelled`, `superseded` | Absent | Absent | Absent |
+| `preview_ready`, `review_in_progress`, `approval_revoked` | Required valid SHA-256 | Absent | Required and bounded |
+| `approved`, `applying`, `applied`, `apply_failed`, `repair_required` | Required valid SHA-256 | Required valid SHA-256 | Required and bounded |
+
+Any other presence combination is persisted-state corruption and maps to
+`503 system.dependency_unready`; the handler never repairs, omits a required
+value, or synthesizes one. Tests cover every state row and every invalid hash
+form. `CatalogImportRunResponse.Summary` remains a pointer so JSON omission
+matches the matrix.
 
 Problems:
 
@@ -106,21 +126,45 @@ Product work:
 - modify `service.go`, `service_test.go`, `postgres.go`, and
   `postgres_integration_test.go`.
 
-Serialized V2-050 work alone owns route records, OpenAPI/problem composition,
-httpserver, cmd/core, route registry/migration, committed OpenAPI/baselines,
-generated TypeScript/aliases/tests/manifest, and
-`services/core/internal/catalogimport/handlers.go` plus `handlers_test.go`.
+Serialized V2-050 work alone owns the complete concrete shared-file manifest
+in V2-025 Plan 05: catalogimport/commercialconfig handlers and tests,
+`services/core/internal/httpserver/server.go`,
+`services/core/internal/api/{route_record.go,openapi.go,problem.go}`, shared
+route/security registry sources and generated metadata, focused httpserver
+route inventory/security tests, `services/core/cmd/core/main.go`, both
+committed core OpenAPI files and compatibility baselines, the repository-owned
+compatibility baseline artifact, generated TypeScript exports/aliases and
+fixtures, `packages/api-client-ts/openapi-client-manifest.json`, and the one
+reserved V2-025 registry migration when required. Plan 07 product work edits
+none of those shared files.
 
 The route uses a new exact first-level namespace `/v1/catalog-import`, owned
 by V2-025 for the operator import/publish surface. Before any route record
-merges, the serialized V2-050 owner must obtain API-platform approval and add
-one active namespace-registry row with tenant operator/owner and the required
-internal service caller classes. It must not move the accepted route under
-`/v1/catalog` or create a wildcard namespace.
+merges, the serialized V2-050 owner must obtain API-platform approval and
+reserve one migration artifact as
+`services/core/migrations/<allocator-reserved-version>_v2_025_catalog_import_namespace.sql`
+after the required global/worktree/applied scan. That artifact adds the exact
+`api_namespace_registry` row:
 
-No migration or SQLC generation is needed because `GetCatalogImportRun`
-exists. If absent at execution base, stop and amend this plan rather than add
-raw SQL to a handler.
+- `path_prefix='/v1/catalog-import'`, `api_major=1`,
+  `owner_spec_id='V2-025'`, `owner_team='Catalog Import'`,
+  `surface='catalog_import'`, `status='active'`;
+- `allowed_callers=['tenant_owner','tenant_operator','generated_ui_client','internal_service']`;
+- `allowed_template_values={}`.
+
+The same migration extends the namespace surface/path allowlists only as
+needed for exact `/v1/catalog-import` segment-boundary matching. Add
+`services/core/internal/apiversioning/v2_025_catalog_import_registry_integration_test.go`
+as the evidence artifact proving those exact values, one active row, no
+wildcard, route-to-namespace/API-major consistency, non-owner migrated-head
+execution, and clean duplicate/upsert behavior. It must not move the accepted
+route under `/v1/catalog`.
+
+No product-domain migration or SQLC generation is needed because
+`GetCatalogImportRun` exists; the separately allocator-reserved V2-050
+namespace/route-registry migration above is required. If the generated query
+is absent at execution base, stop and amend this plan rather than add raw SQL
+to a handler.
 
 ## Task 1: Add the product read port
 
@@ -171,12 +215,16 @@ if ($code -ne 0) { exit $code }
 
 Prove field mapping, nullable profile/hashes, enum/version/hash corruption,
 cross-tenant/store/outlet concealment, cancellation, timeout, and DB failure.
+Run table tests for every state/presence row above, SQL `NULL` versus present
+summary, and each rejected SHA-256 form.
 
 - [ ] **Step 2: Implement the adapter**
 
 Enter `db.WithTenant` once and invoke `GetCatalogImportRun` with all scoped
 UUIDs. Validate signed versions before conversion, closed enums, hashes, and
-bounded summary. Map `pgx.ErrNoRows` to product not-found.
+bounded summary. Scan summary into presence-aware nullable fields and allocate
+`*PreviewSummary` only when the complete bounded summary is present; reject a
+partial summary. Map `pgx.ErrNoRows` to product not-found.
 
 - [ ] **Step 3: Run unit and integration gates**
 
@@ -225,14 +273,49 @@ if ($code -ne 0) { exit $code }
 ## Task 4: Execute the explicit V2-050 handoff amendment
 
 **Files:**
-- Modify only the serialized V2-050 ownership manifest.
+- Modify only the concrete serialized V2-050 shared-file manifest enumerated
+  in V2-025 Plan 05 and repeated in this plan's Owned files section.
+- Create the allocator-reserved namespace migration and exact registry
+  integration-test artifact named in this plan only within that serialized
+  lane.
 
 - [ ] **Step 1: Register route and controls**
 
-Add exact metadata, tenant/object controls, bounded read rate limit, audit
-event `catalog_import.run_read`, the approved `/v1/catalog-import` namespace
-row, and route-version registration. Reserve any migration only after a fresh
-global/worktree/applied scan.
+Register the route with these exact `api.RouteRecord` policy keys:
+
+| Key | Exact value |
+|---|---|
+| `Method`, `Path`, `OperationID` | `GET`, `/v1/catalog-import/runs/{import_run_id}`, `getCatalogImportRun` |
+| `RequestSchema`, `ResponseSchema` | `GetCatalogImportRunRequest`, `CatalogImportRunEnvelope` |
+| `AuthAudience`, `AuthClass`, `AuthAdapter`, `TokenFreshness` | `tenant_member`, `bearer`, `ZapnaAuthAdapter`, `current_kratos_session` |
+| `TenantSource`, `ObjectPredicate`, `Capability` | `jwt_membership`, `catalog_import_run_tenant_store_outlet_membership`, `catalog.import.run.read` |
+| `IdempotencyScope`, `IdempotencyStrategy` | empty, empty |
+| `RateLimitPolicyKey`, `AuditEvent` | `catalog.read.default.v1`, `catalog_import.run_read` |
+| `GeneratedClientTag`, `PackageExportName` | `catalog-import`, `getCatalogImportRun` |
+| `APIMajor`, `SchemaVersion`, `NamespacePathPrefix`, `LifecycleStatus` | `1`, `1.0.0`, `/v1/catalog-import`, `active` |
+| `ForceUpgradeAllowed`, `KillSwitchAllowed`, `MobileImpactRequired`, `Internal`, `Hidden` | `false`, `false`, `false`, `false`, `false` |
+
+`ErrorCodes` is exactly `auth.capability_denied`, `object.not_found`,
+`request.validation_failed`, `rate.limit_exceeded`,
+`audit.write_unavailable`, and `system.dependency_unready`. There is no
+step-up action, mutation guard, pagination, or idempotency key.
+
+Persist one matching `api_route_version` row with `route_pattern`, `method`,
+`api_major`, `schema_version`, `status`, `auth_class`,
+`idempotency_required=false`, `force_upgrade_allowed=false`,
+`kill_switch_allowed=false`, `mobile_impact_matrix={}`, and
+`sunset_gate_evidence={}`. Emit request audit event
+`catalog_import.run_read` through the standard V2-004 envelope keys
+`timestamp`, `level`, `service`, `environment`, `request_id`, `trace_id`,
+`method`, `route_pattern`, `operation_id`, `tenant_id_hash`, `actor_type`,
+`actor_id_hash`, `status`, `error_code`, `latency_ms`,
+`idempotency_scope`, `idempotency_key_hash`, `rate_limit_policy`, and
+`audit_event`; both idempotency values are empty. Add no route-specific details
+other than bounded outcome/problem code. It contains no raw
+tenant/store/outlet/run IDs, hashes, summary, actor ID, or row data. Registry
+mutation evidence uses `api_version.namespace_created` and
+`api_version.route_registered` with the exact required detail keys from
+`services/core/internal/apiversioning/audit_payload.go`.
 
 - [ ] **Step 2: Emit OpenAPI/generated client**
 
@@ -245,7 +328,15 @@ hand-edit generated output.
 Inject the already composed single `catalogimport.Service`; add no second
 store/service or internal HTTP client.
 
-- [ ] **Step 4: Run combined gates**
+- [ ] **Step 4: Prove registry and audit evidence**
+
+Run the named namespace integration test at migrated head and route-record
+tests that assert every exact key above. Preserve the migration allocation
+scan output, applied migration version, namespace/route row query output,
+`api_version.namespace_created`/`api_version.route_registered` audit evidence
+IDs, and route inventory artifact in the V2-050 verification record.
+
+- [ ] **Step 5: Run combined gates**
 
 ```powershell
 Push-Location services/core
@@ -279,7 +370,8 @@ Run generation twice and require the second run clean.
 ## Foundation Usage Evidence
 
 - Owning slice: V2-025 import-run detail read.
-- Dependencies: V2-004, V2-026, V2-050, V2-013.
+- Dependencies: V2-004, V2-026, and V2-050.
+- Downstream consumer only: V2-013; it is not a prerequisite.
 - Domain persistence/RLS owner: V2-025.
 - Idempotency foundation owner: V2-004.
 - Auth/capability/audit owner: V2-026.

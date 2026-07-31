@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Align the V2-013 typed port with the V2-039 unconfigured commercial state and V2-025 named optional hashes without inventing a dashboard-owned projection hash.
+**Goal:** Correct the pre-generation V2-013 typed port for the V2-039
+unconfigured commercial state and V2-025 named hashes, while deleting
+ownerless read/projection assumptions.
 
 **Architecture:** Preserve the transport-only port and in-memory fake while correcting two pre-generation assumptions. V2-013 models server-owned discriminated state and named hashes; it adds no URL, HTTP DTO authority, capability, persistence, or business-state inference.
 
@@ -15,14 +17,16 @@
 - Owning adapter/spec: `docs/specs/V2-013-operator-dashboard-base.md`.
 - Accepted Plans 01-03 remain unchanged history.
 - Dependencies: V2-039 Plan 11 current-commercial read, V2-026 Plan 28 read
-  permission, V2-025 Plan 07 import-run detail, and later V2-050 generation.
+  permission, and V2-025 Plan 07 import-run detail. V2-050 generation is a
+  successor, not an execution dependency of this pre-generation plan.
 - Dependency order is:
   `V2-026 Plan 28 -> V2-039 Plan 11`, while V2-025 Plan 07 may proceed
   independently after its own prerequisites; both product contracts then
-  precede this V2-013 Plan 04 consumer, and serialized V2-050 follows.
-- This plan must merge before V2-050 generated operations are consumed by
-  V2-013 Plan 02. Its appended number is an authority correction, not
-  permission to render the page early.
+  precede this V2-013 Plan 04 consumer; serialized V2-050 follows Plan 04, and
+  the existing V2-013 Plan 02 then consumes the generated client.
+- This plan must merge before serialized V2-050 generation. It contains no
+  generated-client adapter execution. Its appended number is an authority
+  correction, not permission to render the page early.
 
 ## Exact compatibility contract
 
@@ -56,6 +60,11 @@ export type CommercialConfigurationState =
       readonly deliveryFeePaise: number;
       readonly freeDeliverySubtotalThresholdPaise: number;
     };
+
+export type ConfiguredCommercialConfigurationState = Extract<
+  CommercialConfigurationState,
+  { readonly configured: true }
+>;
 ```
 
 Configured state accepts only a positive safe integer version and safe integer
@@ -73,6 +82,19 @@ readCurrentCommercialFacts(
 Activation remains protected and accepts the supplied server-issued
 `expectedVersion`, idempotency key, and proof. First activation uses the zero
 returned by the read; the adapter never manufactures zero.
+
+The activation result is exactly the configured variant:
+
+```ts
+activateCommercialConfiguration(
+  input: CommercialConfigurationActivationInput
+): Promise<PortResult<ConfiguredCommercialConfigurationState>>;
+```
+
+Update the port result map, scripted fake, model transition, fixtures, and
+tests to that exact result. An activation success with `configured=false`,
+version zero, missing facts, or a non-positive/non-safe version is
+`contract.incompatible`; it is never coerced into configured state.
 
 Correct import summary to:
 
@@ -110,6 +132,14 @@ In `import-control-room-model.ts`, replace `ProjectionBase.projectionHash`
 with `ProjectionBase.previewHash?: string` and read only the server field
 `preview_hash`. The model never derives a hash from state or response bytes.
 
+Delete the ownerless `PublishedCatalogStockConfirmation` type, its port result
+map entry, its read method, fake script entry, model field, fixtures, and
+tests. No accepted V2-024 contract authorizes that read. Also delete every
+`projectionHash` method, input, result-map key, fake member, and model field;
+do not preserve a deprecated alias. Published UI confirmation remains blocked
+until a future accepted V2-024 read contract names its route, operation,
+schema, capability, scope, version, and problems.
+
 Read semantics:
 
 - `readCurrentCommercialFacts` and `readImportRun` send neither
@@ -141,7 +171,10 @@ inference.
 
 Cover exact unconfigured state, configured positive version/facts, rejection
 of unconfigured paise fields, rejection of configured zero/negative/non-safe
-versions, and preservation through the scripted fake.
+versions, and preservation through the scripted fake. Cover activation success
+through every port result map/model transition and prove it accepts only
+`ConfiguredCommercialConfigurationState`; unconfigured/partial/invalid
+activation results fail as `contract.incompatible`.
 
 - [ ] **Step 2: Run RED**
 
@@ -155,7 +188,7 @@ if ($LASTEXITCODE -eq 0) {
 - [ ] **Step 3: Implement the discriminated state**
 
 Update the port result map and in-memory script types. Add one narrow
-generated-adapter-boundary validator; add no V2-039 monetary policy rules.
+transport-contract boundary validator; add no V2-039 monetary policy rules.
 
 - [ ] **Step 4: Run GREEN**
 
@@ -164,21 +197,24 @@ corepack pnpm --filter @zapna/operator-dashboard test:imports
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-## Task 2: Replace the invented projection hash
+## Task 2: Remove ownerless reads and replace the invented projection hash
 
 **Files:**
 - Modify all four owned port/model test/source files.
 
-- [ ] **Step 1: Write failing named-hash tests**
+- [ ] **Step 1: Write failing deletion and named-hash tests**
 
 Prove created carries neither hash, preview-ready may carry `previewHash`,
-approved may carry both, and no type/model/fake uses `projectionHash`.
+approved carries both, and no type/model/fake uses `projectionHash` or
+`PublishedCatalogStockConfirmation`. Add a source-boundary assertion over the
+four owned files that fails on either forbidden identifier.
 
 - [ ] **Step 2: Update types and models**
 
 Add mandatory `version` and the two optional named hashes. Rename any
 V2-025-derived model field to `previewHash`; retain no generic hash field and
-derive nothing from row data.
+derive nothing from row data. Delete the unowned published-confirmation method
+and all associated maps/fixtures instead of substituting another read.
 
 - [ ] **Step 3: Run tests and typecheck**
 
@@ -189,39 +225,41 @@ corepack pnpm --filter @zapna/operator-dashboard typecheck
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-## Task 3: Prove generated-client compatibility
+## Post-generation amendment to existing Plan 02
+
+This section is not a Plan 04 task or acceptance requirement. It corrects the
+later execution instructions without rewriting accepted Plan 02 history.
 
 **Files:**
-- Modify later under V2-013 Plan 02: minimal generated-client adapter/tests.
+- No files in this Plan 04 task.
+- Modify later under the existing V2-013 Plan 02 only:
+  `apps/operator-dashboard/src/imports/` generated-client adapter/tests and
+  the minimal existing `apps/operator-dashboard/src/api-client.ts` wrapper
+  already owned by Plan 02.
 
-- [ ] **Step 1: Map commercial read**
+Plan 02 must apply the following exact commercial map:
 
-Map `getCurrentCommercialConfiguration` exactly. Invalid cross-field shapes
-become `contract.incompatible`; do not infer from local storage.
+After serialized V2-050 generation is merged, Plan 02 maps
+`getCurrentCommercialConfiguration` to `CommercialConfigurationState` and
+maps activation to `ConfiguredCommercialConfigurationState`. Invalid
+cross-field shapes become `contract.incompatible`; it does not infer from
+local storage.
 
-- [ ] **Step 2: Map import-run detail**
+Plan 02 must apply the following exact import-run map:
 
-Map `getCatalogImportRun` version and optional named hashes. Add no URL,
-hand-written transport DTO, or generic hash.
+Plan 02 maps `getCatalogImportRun` version and named hashes according to
+V2-025 Plan 07's state/hash requiredness matrix. It adds no URL, hand-written
+transport DTO, generic hash, or published-confirmation call.
 
-- [ ] **Step 3: Prove control flow**
+Plan 02 must add these control-flow tests:
 
-Tests show read versions feed later explicit mutation preconditions, while
-reads send no idempotency/expected-version controls and protected mutations
-still require proof.
+Plan 02 tests show read versions feed later explicit mutation preconditions,
+reads send no idempotency/expected-version controls, protected mutations
+still require proof, and no method is added for an unaccepted V2-024 read.
 
-- [ ] **Step 4: Run generated adapter gates**
-
-```powershell
-corepack pnpm --filter @zapna/api-client-ts test
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm --filter @zapna/api-client-ts typecheck
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm --filter @zapna/operator-dashboard test:imports
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-corepack pnpm --filter @zapna/operator-dashboard typecheck
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-```
+Plan 04 must not run generated-client compatibility as acceptance evidence.
+The existing Plan 02 runs its generated-client and dashboard gates only after
+the V2-050 generation checkpoint is merged.
 
 ## Verification, review, and stop boundary
 
@@ -229,12 +267,16 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 - Record commands, cwd, exits, selected/pass/fail/skip counts, duration,
   artifacts, source SHA, and worker lifecycle state. The root serialized queue
   owns termination and may retain the worker between adjacent gates.
-- Require independent `gpt-5.6-luna` review at `high` for generated-client-only
-  transport, version provenance, discriminated validation, hash naming,
-  stale-response behavior, and negatives.
-- Stop until V2-039 Plan 11, V2-026 Plan 28, V2-025 Plan 07, and serialized
-  V2-050 generation are reviewed and merged. Do not render UI, add HTTP, or
-  manufacture backend facts.
+- Require independent `gpt-5.6-luna` review at `high` for the pre-generation
+  port/fake/model correction, version provenance, discriminated activation
+  result, hash naming, deletion of ownerless surfaces, and negatives.
+- Plan 04 acceptance is: the two focused RED/GREEN tasks pass, typecheck
+  passes, forbidden identifier checks pass, and the pre-generation changes
+  are review-clean.
+- Stop immediately after that checkpoint. Do not wait for or execute V2-050
+  generation here, render UI, add an HTTP/generated adapter, or manufacture
+  backend facts. Serialized V2-050 generation is next; existing V2-013 Plan 02
+  executes the generated adapter only after that generated checkpoint merges.
 
 ## Foundation Usage Evidence
 
