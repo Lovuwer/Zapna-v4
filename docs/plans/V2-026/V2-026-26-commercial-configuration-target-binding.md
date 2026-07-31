@@ -54,17 +54,35 @@ before any idempotency or database work.
   the live route. V2-013 owns only its thin generated transport adapter; it is
   not a backend runtime-composition owner.
 - Ordering: V2-026 Plans 24 and 25 and V2-039 Plans 01 through 06 must be
-  accepted first. Plan 26 implementation and its independent Luna-max Plan 27
-  review must both be merged before V2-039 Plan 09 implements the concrete
-  facts source/query. A plan-only commit, an implementation commit without
-  review, or a conditional/blocking verdict keeps Plan 09 blocked. The route
-  remains unavailable until the later V2-050 wiring and independent wiring
-  review also merge.
+  accepted first. Before Plan 09 execution, a separate V2-039-owned
+  revalidation of Plans 00, 09, and 10 must also be accepted and merged. That
+  revalidation must enumerate the exact concrete source, unit/integration
+  tests, current-target query/reader changes, signed-version scan proof, and
+  production runtime-identity ACL/RLS proof assigned below. Plan 26
+  implementation and its independent Luna-max Plan 27 review must both be
+  merged before V2-039 Plan 09 implements the concrete facts source/query. A
+  plan-only commit, an implementation commit without review, an absent V2-039
+  revalidation, or a conditional/blocking verdict keeps Plan 09 blocked. The
+  route remains unavailable until the later V2-050 wiring and independent
+  wiring review also merge.
 - Before implementation, record the merge SHA for V2-026 Plan 25, V2-039 Plan
   06, and the accepted V2-004 idempotency seam, then require
   `git merge-base --is-ancestor <dependency-merge-sha> HEAD` to exit `0` for
   each SHA. Missing, unreviewed, unpublished, or non-ancestor input is a hard
   blocker.
+- Before V2-039 Plan 09 execution, record the accepted V2-039 Plans 09-10
+  revalidation merge SHA and require
+  `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` to exit `0`.
+  The revalidation commit must amend V2-039 Plan 00, Plan 09, and Plan 10 to
+  enumerate exactly:
+  `services/core/internal/commercialconfig/step_up_target_source.go`,
+  `step_up_target_source_test.go`,
+  `step_up_target_source_integration_test.go`, the required current-target
+  query and accepted reader changes, signed-`int64` scan/corruption proof, and
+  production application/runtime-identity ACL/RLS proof. An absent,
+  unaccepted, unmerged, or non-ancestor revalidation is
+  `BLOCKED_SCOPE_ESCAPE`; Plan 09 must not start. This V2-026 slice records the
+  prerequisite but does not edit any V2-039 document.
 - Production readiness remains blocked. This slice neither exposes nor enables
   `POST /v1/operator/commercial-configuration/activations`.
 
@@ -204,10 +222,39 @@ these semantics:
   supplied resource scope/tenant inconsistency; a zero scope remains allowed
   for existing non-commercial resources, while non-resource targets must carry
   neither lookup-only field.
-- The version comparison occurs only after exact source identity, tenant scope,
-  current capability, and object predicate succeed. An unauthorized or
-  cross-tenant caller therefore cannot distinguish an existing stale target
-  from a missing target.
+- For every resource binding, `TargetLoader.loadResource` executes this exact
+  order:
+  1. reject a blank `request.Capability`;
+  2. require a non-nil capability source;
+  3. call `CurrentCapabilitySnapshot` exactly once with the authenticated actor
+     and authenticated `request.TenantID`, before any `ResourceTargetSource`
+     call;
+  4. require that already-loaded live snapshot to contain the exact requested
+     capability; a missing/revoked capability returns the stable not-owned
+     denial and does not call the resource or commercial facts source;
+  5. only then call `ResourceTargetSource`;
+  6. require the returned resource tenant to equal canonical authenticated
+     `request.TenantID`, and validate any supplied scope as canonical and
+     exactly consistent with that tenant and target identity; commercial
+     resources must supply the complete tenant/store/outlet scope;
+  7. reuse the same capability snapshot, without a second capability read, for
+     the exact capability and object-predicate evaluation;
+  8. only after those checks bind and compare the authoritative version.
+- A capability-snapshot operational error fails safely without calling the
+  resource/facts source. A resource-source operational error is exposed as
+  `auth.step_up_unavailable` only after the caller's live capability for the
+  authenticated tenant has been established. Revoked, missing, or
+  capability-unauthorized callers never call the resource/facts source and
+  cannot observe its missing/error/corruption behavior.
+- For commercial configuration, the owner-capability predicate is satisfied
+  only after canonical full-scope equality proves that returned tenant, store,
+  and outlet are the authenticated requested resource. Source identity and
+  existence are not authorization inputs before that equality check.
+- The authoritative-version comparison is therefore unreachable until exact
+  source identity, authenticated tenant/full-scope equality, the reused live
+  capability snapshot, and the object predicate pass. An unauthorized or
+  cross-tenant caller cannot distinguish a stale, missing, corrupt, or
+  unavailable target.
 - `bindExpectedVersion` performs, in order:
   1. missing required caller value ->
      `auth.step_up_proof_invalid` / `expected_version_missing`;
@@ -726,12 +773,28 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
 
 - [ ] Record dependency merge SHAs and run the ancestor checks before creating
   a production diff.
+- [ ] Record the accepted V2-039 Plans 09-10 revalidation merge SHA and the
+  successful
+  `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` result before
+  Plan 09 execution. If V2-039 Plan 00/09/10 do not enumerate the exact
+  concrete source/test/query/reader/signed-scan/runtime-identity proof scope,
+  stop with `BLOCKED_SCOPE_ESCAPE`; do not repair V2-039 documents in this
+  slice.
 - [ ] Add failing table tests for the exact target ID builder/parser, including
   lowercase canonical success and malformed, padded, uppercase, versionless,
   wrong-version, store-only, outlet-only, and extra-component denial.
-- [ ] Add failing loader tests proving absent outlet, wrong store, cross-tenant
-  resource, soft-deleted fake, missing capability, and unauthorized actor have
-  the same outward not-owned code and disclose no scope field.
+- [ ] Add failing loader tests with exact capability/resource-source call
+  counters proving blank capability, missing capability source, capability
+  revocation, current-capability denial, and current-capability lookup
+  unavailability never call `ResourceTargetSource` or the injected commercial
+  facts source. Missing/revoked capability and unauthorized actor use the
+  stable not-owned outward behavior; operational capability failure remains
+  safe and discloses no resource scope or existence.
+- [ ] Add current-capability-valid loader cases proving absent outlet, wrong
+  store, cross-tenant resource, soft-deleted fake, source missing/error, and
+  source corruption are evaluated only after the single live snapshot. Require
+  safe not-owned/unavailable mapping as specified, one source call, no second
+  capability read, and no scope/version disclosure.
 - [ ] Add a golden canonical-target test proving tenant and expected version
   change the hash while the authoritative source version never appears in
   canonical JSON.
@@ -744,6 +807,14 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
   `ResourceTarget.AuthoritativeVersion` plus unexported `Target.resourceScope`
   and `Target.authoritativeVersion`; validate and defensively copy them in
   `loadResource` and `normalizeTarget`.
+- [ ] Reorder every resource-binding `loadResource` path to validate the
+  nonblank capability and capability source, load one live
+  `CurrentCapabilitySnapshot` against authenticated `request.TenantID`, deny
+  missing/revoked capability before resource lookup, then load the resource,
+  require authenticated tenant and applicable canonical full-scope equality,
+  evaluate the exact capability/object predicate from that same snapshot, and
+  only then bind/compare authoritative version. Do not perform a second
+  capability read.
 - [ ] Change `bindExpectedVersion` to apply the ordered missing,
   unavailable, mismatch, and equality rules above.
 - [ ] Add failing-then-passing challenge and protected-guard tests for version
@@ -773,6 +844,11 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
   immutable mux registration, single source call, defensive pointer copies,
   absent/contradictory facts, version zero/current version, and independent
   returned tenant/store/outlet mismatch plus a version above `math.MaxInt64`.
+- [ ] With a valid current capability, unit-test facts-source missing/error,
+  cancellation, timeout, contradictory absence, returned-scope corruption,
+  and version-domain corruption; require the exact safe unavailable/not-owned
+  mapping, one facts-source call, and no disclosed raw value. With capability
+  revoked/denied/unavailable, assert the facts-source call count remains zero.
 - [ ] Force the fake source to return cancellation, timeout, corruption, and
   generic failures; require `auth.step_up_unavailable` with no raw values,
   fallback source, or second call.
@@ -782,6 +858,10 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
 
 ### Task 4: Freeze the V2-039/V2-004/V2-050 owner seams
 
+- [ ] Verify and record the accepted V2-039 Plans 09-10 revalidation merge SHA,
+  exact Plan 00/09/10 owned-path/proof enumeration, and ancestor exit `0`.
+  Treat absence or mismatch as `BLOCKED_SCOPE_ESCAPE` and do not execute Plan
+  09.
 - [ ] Record the exact Plan 09 `ActivationCommand`, `Activate` signature,
   snapshot validation, canonical hash body, `HashInput` field mapping,
   `BeginTx` outcome order, `LoadStoredReplayTx`, and
@@ -812,7 +892,8 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
   `feat(v2-026): bind commercial configuration step-up targets`.
 - [ ] Provide the commit SHA and evidence packet to the independent Plan 27
   Luna-max reviewer. Do not begin V2-039 Plan 09 until the Plan 26 plan,
-  implementation, and approving Plan 27 review commits are all merged. Do not
+  implementation, approving Plan 27 review, and accepted V2-039 Plans 09-10
+  revalidation commits are all merged and pass their ancestry checks. Do not
   enable the route until V2-039 Plan 09/review and V2-050 wiring/review also
   merge.
 
@@ -859,6 +940,16 @@ Expected results:
 - [ ] Challenge and guard compare caller expected version with the
   source-loaded authoritative version and fail closed without leaking the
   current value.
+- [ ] Every resource-binding loader performs exactly one live capability read
+  against authenticated `request.TenantID` before resource lookup. Blank,
+  missing, revoked, denied, or unavailable capability authority cannot call the
+  resource/facts source; the same snapshot is reused after authenticated
+  tenant/full-scope equality for exact capability/object predicate, before
+  authoritative-version binding.
+- [ ] Commercial owner-capability authorization occurs only after canonical
+  tenant/store/outlet equality. Only a currently capability-authorized caller
+  can receive a safe source operational error; revoked/unauthorized callers
+  cannot distinguish source missing, error, or corruption.
 - [ ] The typed guard entry point returns an unforgeable authorization value
   carrying verified action/capability/actor, full server scope, canonical
   target type/ID/hash, and expected version only after token consume and
@@ -877,5 +968,11 @@ Expected results:
   Plan 26 remains unwired and `BLOCK_NOT_PRODUCTION_READY`.
 - [ ] No migration, runtime, OpenAPI, UI, V2-004, V2-013, or V2-039 change
   exists.
+- [ ] An accepted and merged V2-039 Plans 09-10 revalidation commit amends
+  V2-039 Plan 00/09/10 with the exact concrete source files, unit/integration
+  tests, current-target query/reader changes, signed-scan proof, and production
+  runtime-identity ACL/RLS proof; its recorded merge SHA is an ancestor of the
+  Plan 09 execution base. Absence hard-blocks Plan 09 as
+  `BLOCKED_SCOPE_ESCAPE`.
 - [ ] Fresh worker evidence passes and Plan 27 independently approves the slice
   before V2-039 Plan 09 starts.

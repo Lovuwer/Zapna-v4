@@ -29,8 +29,10 @@ unforgeability, token-consume ordering, source authority, no-migration
 decision, failure mapping, forbidden dependencies, tests, and fresh evidence.
 The Plan 26 implementation owner cannot perform or adjudicate this review.
 
-The reviewer receives the owning specs/guides, Plans 24 through 27, V2-039 Plan
-09, accepted V2-039 `reader.go`/`reader_postgres.go`, the accepted V2-004
+The reviewer receives the owning specs/guides, Plans 24 through 27, the
+accepted V2-039 Plans 09-10 revalidation commit and merge SHA, revalidated
+V2-039 Plans 00, 09, and 10, accepted V2-039
+`reader.go`/`reader_postgres.go`, the accepted V2-004
 `hash.go`/`store.go`/`postgres_store.go` source at its recorded merge SHA,
 implementation commit/diff, verification evidence, and declared scope. No
 second model, fallback reviewer, architecture reviewer, or conditional approval
@@ -58,6 +60,17 @@ replace, approve, or adjudicate a fresh/repeated queue review.
   integration proof.
 - No equivalent outlet/revision SQL exists outside
   `services/core/internal/commercialconfig`.
+- Before Plan 09 executes, an accepted V2-039-owned revalidation commit must
+  amend Plan 00, Plan 09, and Plan 10 to enumerate exactly
+  `step_up_target_source.go`, `step_up_target_source_test.go`,
+  `step_up_target_source_integration_test.go`, required current-target
+  query/reader changes, signed-`int64` scan/corruption proof, and production
+  application/runtime-identity ACL/RLS proof. Its recorded merge SHA must
+  satisfy
+  `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` with exit `0`
+  on the Plan 09 execution base. Missing, unaccepted, unmerged, incomplete, or
+  non-ancestor revalidation is `BLOCKED_SCOPE_ESCAPE`; Plan 09 cannot execute.
+- Plan 26/27 record and enforce that prerequisite but do not edit V2-039 plans.
 - Plan 26 production and tests do not import `internal/idempotency`, create a
   V2-004 store/hash wrapper, or assert replay/key-reuse/middleware order.
 - The plan evidence publishes the exact V2-039 Plan 09 consumer mapping for
@@ -135,9 +148,27 @@ replace, approve, or adjudicate a fresh/repeated queue review.
 
 - Missing outlet, wrong store, wrong tenant, malformed ID, missing capability,
   and unauthorized actor share the stable outward not-owned behavior.
-- Authoritative-version comparison is unreachable until exact source identity,
-  tenant scope, capability, and object predicate pass, so unauthorized callers
-  cannot use stale-version behavior as an existence oracle.
+- Every resource binding validates a nonblank capability and non-nil
+  capability source, then calls `CurrentCapabilitySnapshot` exactly once
+  against authenticated `request.TenantID` before calling
+  `ResourceTargetSource`. Missing/revoked capability denies as not-owned;
+  capability-source operational failure fails safely; neither path calls the
+  resource or commercial facts source.
+- After that live capability succeeds, the loader calls the resource source,
+  requires the returned resource tenant to equal authenticated
+  `request.TenantID`, validates any supplied canonical scope against tenant and
+  target identity, and requires complete tenant/store/outlet equality for
+  commercial configuration. It reuses the already-loaded snapshot for exact
+  capability and object-predicate evaluation and performs no second capability
+  read.
+- The commercial owner-capability predicate cannot pass before canonical full
+  scope equality. Authoritative-version comparison is unreachable until exact
+  source identity, authenticated tenant/full scope, the reused current
+  capability, and the object predicate pass, so unauthorized callers cannot
+  use stale, missing, error, or corruption behavior as an existence oracle.
+- Resource-source operational errors are mapped to safe unavailable only for a
+  caller whose live capability was established first. Revoked, denied, or
+  otherwise unauthorized callers never call the resource/facts source.
 - Ambiguous tenant, missing server authority, cancellation, timeout,
   injected source error, contradictory absence, and returned-scope mismatch
   fail unavailable and do not fall back to another source or tenant. The
@@ -171,6 +202,12 @@ replace, approve, or adjudicate a fresh/repeated queue review.
   every full-scope mismatch, injected failure/contradictory facts,
   out-of-domain unsigned version, all required denial codes, and all generated
   expected-version-required actions.
+- Exact call-counter tests cover blank capability, missing capability source,
+  revocation, current-capability denial, and current-capability lookup
+  unavailability and prove zero resource/facts-source calls. They also prove
+  one capability read, no second capability read, and—only when current
+  capability is valid—one source call with safe handling of source
+  missing/error/cancellation/timeout/corruption and no scope/version disclosure.
 - Plan 26 has no database/integration test. The review treats an authstepup SQL
   string, DB import, Postgres fake, migrated-head fixture, or
   integration-tagged test as a scope defect.
@@ -183,22 +220,29 @@ replace, approve, or adjudicate a fresh/repeated queue review.
 ## Review procedure
 
 1. Read the accepted foundation inputs and Plan 26 before reading the diff.
-2. Inspect the implementation commit and verify every changed path is owned.
-3. Compare exact target ID construction, injected port/data types, single-call
-   adapter flow, returned-scope equality, defensive version copy, error mapping,
-   canonical JSON, challenge flow, sealed-result construction, and guard consume
-   order against Plan 26.
-4. Verify the V2-039 handoff names every type/signature/hash field/API/outcome
+2. Verify the accepted V2-039 Plans 09-10 revalidation commit amends V2-039
+   Plan 00/09/10 with every exact path and proof listed above. Record its merge
+   SHA and require
+   `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` to exit `0`
+   on the proposed Plan 09 execution base. Otherwise record
+   `BLOCKED_SCOPE_ESCAPE` and keep Plan 09 blocked.
+3. Inspect the implementation commit and verify every changed path is owned.
+4. Compare exact target ID construction, injected port/data types,
+   capability-before-resource order, authenticated request tenant, single
+   capability read/reused snapshot, source call counters, returned-scope
+   equality, defensive version copy, error mapping, canonical JSON, challenge
+   flow, sealed-result construction, and guard consume order against Plan 26.
+5. Verify the V2-039 handoff names every type/signature/hash field/API/outcome
    plus the concrete commercialconfig source/query, signed scan, runtime
    identity/ACL evidence, and keeps all executable DB/replay/key-reuse/order
    tests out of the Plan 26 diff.
-5. Verify the V2-050 handoff is the only backend composition/live-route owner,
+6. Verify the V2-050 handoff is the only backend composition/live-route owner,
    V2-013 remains transport-only, and Plan 26 is explicitly unwired.
-6. Reproduce every proposed P0-P2 with a focused test, trace, or exact
+7. Reproduce every proposed P0-P2 with a focused test, trace, or exact
    code-path proof before requesting repair. Do not repair speculation.
-7. After confirmed P0-P2 repair, require the implementation owner to rerun the
+8. After confirmed P0-P2 repair, require the implementation owner to rerun the
    affected focused worker gates and supply a new commit/evidence packet.
-8. Repeat the independent Luna-max review until it is clear. Record P3 without
+9. Repeat the independent Luna-max review until it is clear. Record P3 without
    blocking the slice.
 
 ## Focused reviewer reproductions
@@ -234,6 +278,8 @@ PRODUCTION_READINESS: BLOCK_NOT_PRODUCTION_READY
 V2_039_PLAN_09_GATE: OPEN | BLOCKED
 V2_050_WIRING_GATE: BLOCKED
 PLAN_26_WIRING_STATE: UNWIRED
+V2_039_PLANS_09_10_REVALIDATION_MERGE_SHA: <sha>
+V2_039_REVALIDATION_ANCESTOR_EXIT: 0
 PLAN_26_IMPLEMENTATION_COMMIT: <sha>
 LUNA_MAX_REVIEW_COMMIT: <sha>
 LUNA_MAX_REVIEW_MODEL: gpt-5.6-luna
@@ -241,8 +287,11 @@ LUNA_MAX_REVIEW_REASONING: max
 ```
 
 `V2_039_PLAN_09_GATE` is `OPEN` only after the Plan 26 plan commit,
-implementation commit, and approving Plan 27 Luna-max review commit are all
-merged and are ancestors of the Plan 09 execution base.
+implementation commit, approving Plan 27 Luna-max review commit, and accepted
+V2-039 Plans 09-10 revalidation merge commit are all merged and are ancestors
+of the Plan 09 execution base. The revalidation ancestry command must have exit
+`0`; an absent or incomplete revalidation records `BLOCKED_SCOPE_ESCAPE` and
+forces this gate to `BLOCKED`.
 
 `V2_050_WIRING_GATE` remains `BLOCKED` in every Plan 27 verdict. Only a later
 serialized V2-050 slice may open it after the accepted V2-039 concrete
