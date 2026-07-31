@@ -822,6 +822,13 @@ const v2029QueryFacadeSource = await readFile(
   new URL("../../services/core/internal/db/queries_v2_029.go", import.meta.url),
   "utf8",
 );
+const v2025CatalogImportMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202607300025_v2_025_catalog_import_publish.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 
 test("V2-033 database gate spec profile excludes unrelated product checks", () => {
   const checks = [
@@ -1415,6 +1422,100 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
 
   assert.ok(v2033Checks.length >= 9, "expected the complete V2-033 check surface");
   assert.deepEqual(failedCodes(v2033Checks), []);
+});
+
+test("V2-025 database gate accepts only the Plan02 additive persistence candidate", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2025-valid");
+  await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+
+  const checks = (await dbGate.collectDatabaseMigrationChecks(root)).filter(
+    (check) => check.code.startsWith("DRIFT-DB-V2-025-"),
+  );
+
+  assert.deepEqual(
+    checks.map((check) => check.code),
+    [
+      "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
+      "DRIFT-DB-V2-025-FORWARD-SCHEMA",
+      "DRIFT-DB-V2-025-RLS",
+      "DRIFT-DB-V2-025-ACL",
+      "DRIFT-DB-V2-025-ADDITIVE-ONLY",
+    ],
+  );
+  assert.deepEqual(failedCodes(checks), []);
+  assert.deepEqual(
+    dbGate.selectDatabaseMigrationChecks(checks, "v2-025"),
+    checks,
+  );
+});
+
+test("V2-025 database gate fails closed on Plan02 path, schema, RLS, ACL, and rewrite drift", async () => {
+  const cases = [
+    {
+      name: "duplicate candidate path",
+      code: "DRIFT-DB-V2-025-MIGRATION-INVENTORY",
+      mutate: async (root) => {
+        await writeV2025Migration(root, v2025CatalogImportMigrationSource);
+        await writeFile(
+          join(
+            root,
+            "services/core/migrations/202607310025_v2_025_duplicate.sql",
+          ),
+          "-- +goose Up\nSELECT 1;\n-- +goose Down\nSELECT 1;",
+        );
+      },
+    },
+    {
+      name: "missing recovery table",
+      code: "DRIFT-DB-V2-025-FORWARD-SCHEMA",
+      source: v2025CatalogImportMigrationSource.replace(
+        "CREATE TABLE public.catalog_apply_recovery_evidence (",
+        "CREATE TABLE public.catalog_apply_recovery_evidence_drift (",
+      ),
+    },
+    {
+      name: "unforced apply ledger",
+      code: "DRIFT-DB-V2-025-RLS",
+      source: v2025CatalogImportMigrationSource.replace(
+        "ALTER TABLE public.catalog_apply_ledger FORCE ROW LEVEL SECURITY;",
+        "",
+      ),
+    },
+    {
+      name: "definer transition function",
+      code: "DRIFT-DB-V2-025-ACL",
+      source: v2025CatalogImportMigrationSource.replace(
+        "CREATE FUNCTION public.enforce_catalog_apply_ledger_transition_v1()",
+        "CREATE FUNCTION public.enforce_catalog_apply_ledger_transition_v1_drift()",
+      ),
+    },
+    {
+      name: "historical receipt rewrite",
+      code: "DRIFT-DB-V2-025-ADDITIVE-ONLY",
+      source: v2025CatalogImportMigrationSource.replace(
+        "-- +goose Down",
+        "UPDATE public.catalog_publish_ledger SET apply_ledger_id=NULL;\n\n" +
+          "-- +goose Down",
+      ),
+    },
+  ];
+
+  for (const drift of cases) {
+    const root = await fixtureRoot(
+      `zapna-db-gate-v2025-${drift.name.replaceAll(" ", "-")}`,
+    );
+    if (drift.mutate) {
+      await drift.mutate(root);
+    } else {
+      assert.notEqual(drift.source, v2025CatalogImportMigrationSource);
+      await writeV2025Migration(root, drift.source);
+    }
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.ok(
+      failedCodes(checks).includes(drift.code),
+      `${drift.name} must fail ${drift.code}`,
+    );
+  }
 });
 
 test("V2-033 database gate propagates a shared manifest mutation code", async () => {
@@ -7231,6 +7332,16 @@ async function writeV2024Migration(root, sql) {
     join(
       root,
       "services/core/migrations/202607090024_v2_024_catalog_core.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2025Migration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607300025_v2_025_catalog_import_publish.sql",
     ),
     sql,
   );
