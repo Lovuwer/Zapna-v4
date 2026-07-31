@@ -109,6 +109,108 @@ test("database gate spec argument fails closed when present without one exact va
   );
 });
 
+test("V2-068 database gate exposes the complete stock-account profile", async () => {
+  const checks = await collectV2068Source(validV2068MigrationFixture());
+  const selected = dbGate.selectDatabaseMigrationChecks(checks, "v2-068");
+
+  assert.deepEqual(
+    selected.map((check) => check.code),
+    [
+      "DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA",
+      "DRIFT-DB-V2-068-TENANT-RLS",
+      "DRIFT-DB-V2-068-RUNTIME-ACL",
+      "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
+      "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
+    ],
+  );
+  assert.deepEqual(failedCodes(selected), []);
+});
+
+test("V2-068 database gate rejects weakened stock-account invariants", async () => {
+  const source = validV2068MigrationFixture().replace(
+    "AND imported_on_hand = 0",
+    "AND imported_on_hand >= 0",
+  );
+  assert.notEqual(source, validV2068MigrationFixture());
+
+  const checks = await collectV2068Source(source);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA",
+    )?.status,
+    "fail",
+  );
+});
+
+test("V2-068 database gate rejects missing forced tenant isolation", async () => {
+  const source = validV2068MigrationFixture().replace(
+    "ALTER TABLE public.stock_overcommitment_exception FORCE ROW LEVEL SECURITY;",
+    "-- force RLS intentionally removed",
+  );
+  assert.notEqual(source, validV2068MigrationFixture());
+
+  const checks = await collectV2068Source(source);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-068-TENANT-RLS",
+    )?.status,
+    "fail",
+  );
+});
+
+test("V2-068 database gate rejects widened exception runtime ACLs", async () => {
+  const source = validV2068MigrationFixture().replace(
+    "GRANT SELECT, INSERT ON TABLE public.stock_overcommitment_exception",
+    "GRANT SELECT, INSERT, UPDATE ON TABLE public.stock_overcommitment_exception",
+  );
+  assert.notEqual(source, validV2068MigrationFixture());
+
+  const checks = await collectV2068Source(source);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-068-RUNTIME-ACL",
+    )?.status,
+    "fail",
+  );
+});
+
+test("V2-068 database gate rejects mutable overcommitment evidence", async () => {
+  const source = validV2068MigrationFixture().replace(
+    "BEFORE UPDATE OR DELETE ON public.stock_overcommitment_exception",
+    "BEFORE UPDATE ON public.stock_overcommitment_exception",
+  );
+  assert.notEqual(source, validV2068MigrationFixture());
+
+  const checks = await collectV2068Source(source);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
+    )?.status,
+    "fail",
+  );
+});
+
+test("V2-068 database gate rejects non-insert stock coverage", async () => {
+  const source = validV2068MigrationFixture().replace(
+    "AFTER INSERT ON public.stock_snapshot",
+    "AFTER UPDATE ON public.stock_snapshot",
+  );
+  assert.notEqual(source, validV2068MigrationFixture());
+
+  const checks = await collectV2068Source(source);
+
+  assert.equal(
+    checks.find(
+      (check) => check.code === "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
+    )?.status,
+    "fail",
+  );
+});
+
 test("V2-033 database gate accepts the parser staging boundary", async () => {
   const checks = await dbGate.collectDatabaseMigrationChecks(process.cwd());
   const v2033Checks = checks.filter((check) => check.code.startsWith("DRIFT-DB-V2-033-"));
@@ -5936,6 +6038,18 @@ async function writeV2024Migration(root, sql) {
   );
 }
 
+async function collectV2068Source(sql) {
+  const root = await fixtureRoot("zapna-db-gate-v2068");
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql",
+    ),
+    sql,
+  );
+  return dbGate.collectDatabaseMigrationChecks(root);
+}
+
 async function readV2033Contract() {
   const [baseMigration, workerMigration, kindMigration, querySource, manifestSource] = await Promise.all([
     readFile("services/core/migrations/202607110033_v2_033_import_parser.sql", "utf8"),
@@ -6111,6 +6225,228 @@ function failedCodes(checks) {
   return checks
     .filter((check) => check.status === "fail")
     .map((check) => check.code);
+}
+
+function validV2068MigrationFixture() {
+  return `
+    -- +goose Up
+    CREATE TABLE public.listing_stock_account (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      listing_id UUID NOT NULL,
+      imported_on_hand BIGINT NOT NULL DEFAULT 0,
+      active_unfulfilled_commitments BIGINT NOT NULL DEFAULT 0,
+      fulfilled_consumption_after_source_observed_at BIGINT NOT NULL DEFAULT 0,
+      available_to_sell BIGINT NOT NULL DEFAULT 0,
+      source_observed_at TIMESTAMPTZ,
+      source_provenance_kind TEXT,
+      source_provenance_hash TEXT,
+      source_fact_id TEXT,
+      source_version BIGINT,
+      online_suppressed_at TIMESTAMPTZ,
+      online_suppression_reason TEXT,
+      online_suppression_source_producer TEXT,
+      online_suppression_source_fact_id TEXT,
+      version BIGINT NOT NULL DEFAULT 1,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, listing_id),
+      CONSTRAINT listing_stock_account_listing_fkey
+        FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id)
+        REFERENCES public.listing (tenant_id, store_id, outlet_id, listing_id),
+      CONSTRAINT listing_stock_account_counts_nonnegative_check CHECK (
+        imported_on_hand >= 0
+        AND active_unfulfilled_commitments >= 0
+        AND fulfilled_consumption_after_source_observed_at >= 0
+        AND available_to_sell >= 0
+      ),
+      CONSTRAINT listing_stock_account_available_exact_check CHECK (
+        available_to_sell = GREATEST(
+          imported_on_hand::NUMERIC
+            - active_unfulfilled_commitments::NUMERIC
+            - fulfilled_consumption_after_source_observed_at::NUMERIC,
+          0::NUMERIC
+        )
+      ),
+      CONSTRAINT listing_stock_account_source_complete_check CHECK (
+        (
+          source_observed_at IS NULL
+          AND source_provenance_kind IS NULL
+          AND source_provenance_hash IS NULL
+          AND source_fact_id IS NULL
+          AND source_version IS NULL
+          AND imported_on_hand = 0
+        )
+        OR (
+          source_observed_at IS NOT NULL
+          AND source_provenance_kind IN (
+            'source_field',
+            'source_export_metadata',
+            'operator_attested'
+          )
+          AND source_provenance_hash ~ '^sha256:[0-9a-f]{64}$'
+          AND source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
+          AND source_version > 0
+        )
+      ),
+      CONSTRAINT listing_stock_account_suppression_complete_check CHECK (
+        (
+          online_suppressed_at IS NULL
+          AND online_suppression_reason IS NULL
+          AND online_suppression_source_producer IS NULL
+          AND online_suppression_source_fact_id IS NULL
+        )
+        OR (
+          online_suppressed_at IS NOT NULL
+          AND online_suppression_reason = 'picker_unavailable'
+          AND online_suppression_source_producer
+            ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$'
+          AND online_suppression_source_fact_id
+            ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
+        )
+      ),
+      CONSTRAINT listing_stock_account_version_positive_check CHECK (version > 0)
+    );
+
+    CREATE TABLE public.stock_overcommitment_exception (
+      tenant_id UUID NOT NULL,
+      store_id UUID NOT NULL,
+      outlet_id UUID NOT NULL,
+      exception_id UUID NOT NULL,
+      listing_id UUID NOT NULL,
+      source_fact_id TEXT NOT NULL,
+      source_provenance_hash TEXT NOT NULL,
+      imported_on_hand BIGINT NOT NULL,
+      active_unfulfilled_commitments BIGINT NOT NULL,
+      fulfilled_consumption_after_source_observed_at BIGINT NOT NULL,
+      detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (tenant_id, store_id, outlet_id, exception_id),
+      CONSTRAINT stock_overcommitment_exception_account_fkey
+        FOREIGN KEY (tenant_id, store_id, outlet_id, listing_id)
+        REFERENCES public.listing_stock_account (tenant_id, store_id, outlet_id, listing_id),
+      CONSTRAINT stock_overcommitment_exception_source_unique
+        UNIQUE (tenant_id, store_id, outlet_id, listing_id, source_fact_id),
+      CONSTRAINT stock_overcommitment_exception_provenance_hash_check
+        CHECK (source_provenance_hash ~ '^sha256:[0-9a-f]{64}$'),
+      CONSTRAINT stock_overcommitment_exception_counts_nonnegative_check CHECK (
+        imported_on_hand >= 0
+        AND active_unfulfilled_commitments >= 0
+        AND fulfilled_consumption_after_source_observed_at >= 0
+      ),
+      CONSTRAINT stock_overcommitment_exception_is_overcommitted_check CHECK (
+        active_unfulfilled_commitments::NUMERIC
+          + fulfilled_consumption_after_source_observed_at::NUMERIC
+          > imported_on_hand::NUMERIC
+      )
+    );
+
+    ALTER TABLE public.listing_stock_account ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.listing_stock_account FORCE ROW LEVEL SECURITY;
+    ALTER TABLE public.stock_overcommitment_exception ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE public.stock_overcommitment_exception FORCE ROW LEVEL SECURITY;
+
+    CREATE POLICY listing_stock_account_tenant_isolation
+      ON public.listing_stock_account
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID);
+    CREATE POLICY stock_overcommitment_exception_tenant_isolation
+      ON public.stock_overcommitment_exception
+      FOR ALL
+      USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID)
+      WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::UUID);
+
+    REVOKE ALL ON TABLE public.listing_stock_account
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    REVOKE ALL ON TABLE public.stock_overcommitment_exception
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT SELECT, INSERT, UPDATE ON TABLE public.listing_stock_account
+      TO zapna_core_runtime;
+    GRANT SELECT, INSERT ON TABLE public.stock_overcommitment_exception
+      TO zapna_core_runtime;
+
+    CREATE FUNCTION public.v2_068_reject_overcommitment_exception_mutation()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY INVOKER
+    SET search_path = pg_catalog, public
+    AS $$
+    BEGIN
+      RAISE EXCEPTION 'stock_overcommitment_exception is immutable';
+    END
+    $$;
+
+    CREATE TRIGGER stock_overcommitment_exception_immutable
+    BEFORE UPDATE OR DELETE ON public.stock_overcommitment_exception
+    FOR EACH ROW
+    EXECUTE FUNCTION public.v2_068_reject_overcommitment_exception_mutation();
+
+    INSERT INTO public.listing_stock_account (
+      tenant_id,
+      store_id,
+      outlet_id,
+      listing_id,
+      imported_on_hand,
+      active_unfulfilled_commitments,
+      fulfilled_consumption_after_source_observed_at,
+      available_to_sell,
+      version
+    )
+    SELECT
+      snapshot.tenant_id,
+      snapshot.store_id,
+      snapshot.outlet_id,
+      snapshot.listing_id,
+      0,
+      0,
+      0,
+      0,
+      1
+    FROM public.stock_snapshot AS snapshot
+    ORDER BY snapshot.tenant_id, snapshot.store_id, snapshot.outlet_id, snapshot.listing_id;
+
+    CREATE FUNCTION public.v2_068_cover_stock_snapshot_insert()
+    RETURNS trigger
+    LANGUAGE plpgsql
+    SECURITY INVOKER
+    SET search_path = pg_catalog, public
+    AS $$
+    BEGIN
+      INSERT INTO public.listing_stock_account (
+        tenant_id,
+        store_id,
+        outlet_id,
+        listing_id,
+        imported_on_hand,
+        active_unfulfilled_commitments,
+        fulfilled_consumption_after_source_observed_at,
+        available_to_sell,
+        version
+      )
+      VALUES (
+        NEW.tenant_id,
+        NEW.store_id,
+        NEW.outlet_id,
+        NEW.listing_id,
+        0,
+        0,
+        0,
+        0,
+        1
+      )
+      ON CONFLICT (tenant_id, store_id, outlet_id, listing_id) DO NOTHING;
+      RETURN NEW;
+    END
+    $$;
+
+    CREATE TRIGGER stock_snapshot_v2_068_account_coverage
+    AFTER INSERT ON public.stock_snapshot
+    FOR EACH ROW
+    EXECUTE FUNCTION public.v2_068_cover_stock_snapshot_insert();
+
+    -- +goose Down
+    -- Expand-only migration.
+  `;
 }
 
 function restoreEnv(name, value) {

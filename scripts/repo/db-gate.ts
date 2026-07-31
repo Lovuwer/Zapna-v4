@@ -581,6 +581,7 @@ const v2026PhoneDigestMigrationPath = `${migrationDir}/202606290055_v2_026_phone
 const v2026ProductionGuardMigrationPath = `${migrationDir}/202606290056_v2_026_auth_step_up_production_guards.sql`;
 const v2026ImportControlRoomPermissionsMigrationPath = `${migrationDir}/202607300026_v2_026_import_control_room_permissions.sql`;
 const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
+const v2068StockAccountMigrationPath = `${migrationDir}/202607300068_v2_068_stock_account_rebase.sql`;
 const v2050Tables = [
   "api_namespace_registry",
   "api_route_version",
@@ -919,6 +920,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     (entry) => /_v2_029_/i.test(entry),
   );
   const checks = [];
+  checks.push(...v2068StockAccountChecks(sql));
 
   for (const table of tenantTables) {
     const createTable = tableDefinition(sql, table);
@@ -7809,6 +7811,280 @@ function runtimeRouteSeedsActive(sql) {
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function v2068StockAccountChecks(sql) {
+  const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const normalizedSQL = activeSQL.replace(/\bpublic\./gi, "");
+  const accountTable = tableDefinition(normalizedSQL, "listing_stock_account");
+  const exceptionTable = tableDefinition(
+    normalizedSQL,
+    "stock_overcommitment_exception",
+  );
+  const accountCounts = checkConstraintExpression(
+    accountTable,
+    "listing_stock_account_counts_nonnegative_check",
+  );
+  const accountAvailable = checkConstraintExpression(
+    accountTable,
+    "listing_stock_account_available_exact_check",
+  );
+  const accountSource = checkConstraintExpression(
+    accountTable,
+    "listing_stock_account_source_complete_check",
+  );
+  const accountSuppression = checkConstraintExpression(
+    accountTable,
+    "listing_stock_account_suppression_complete_check",
+  );
+  const exceptionCounts = checkConstraintExpression(
+    exceptionTable,
+    "stock_overcommitment_exception_counts_nonnegative_check",
+  );
+  const exceptionOvercommitted = checkConstraintExpression(
+    exceptionTable,
+    "stock_overcommitment_exception_is_overcommitted_check",
+  );
+  const exceptionHash = checkConstraintExpression(
+    exceptionTable,
+    "stock_overcommitment_exception_provenance_hash_check",
+  );
+  const stockAccountSchemaIsStrict =
+    accountTable !== "" &&
+    exceptionTable !== "" &&
+    [
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "listing_id",
+    ].every((column) =>
+      new RegExp(`\\b${column}\\s+UUID\\s+NOT\\s+NULL\\b`, "i").test(
+        accountTable,
+      ),
+    ) &&
+    [
+      "imported_on_hand",
+      "active_unfulfilled_commitments",
+      "fulfilled_consumption_after_source_observed_at",
+      "available_to_sell",
+    ].every((column) =>
+      new RegExp(`\\b${column}\\s+BIGINT\\s+NOT\\s+NULL\\b`, "i").test(
+        accountTable,
+      ),
+    ) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
+      accountTable,
+    ) &&
+    /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+REFERENCES\s+listing\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
+      accountTable,
+    ) &&
+    [
+      "imported_on_hand",
+      "active_unfulfilled_commitments",
+      "fulfilled_consumption_after_source_observed_at",
+      "available_to_sell",
+    ].every((column) =>
+      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(accountCounts),
+    ) &&
+    /available_to_sell\s*=\s*GREATEST\s*\(\s*imported_on_hand::NUMERIC\s*-\s*active_unfulfilled_commitments::NUMERIC\s*-\s*fulfilled_consumption_after_source_observed_at::NUMERIC\s*,\s*0::NUMERIC\s*\)/i.test(
+      accountAvailable,
+    ) &&
+    /source_observed_at\s+IS\s+NULL/i.test(accountSource) &&
+    /source_provenance_kind\s+IS\s+NULL/i.test(accountSource) &&
+    /source_provenance_hash\s+IS\s+NULL/i.test(accountSource) &&
+    /source_fact_id\s+IS\s+NULL/i.test(accountSource) &&
+    /source_version\s+IS\s+NULL/i.test(accountSource) &&
+    /imported_on_hand\s*=\s*0\b/i.test(accountSource) &&
+    /source_observed_at\s+IS\s+NOT\s+NULL/i.test(accountSource) &&
+    exactStringSet(sqlInLiteralValues(accountSource, "source_provenance_kind"), [
+      "source_field",
+      "source_export_metadata",
+      "operator_attested",
+    ]) &&
+    /source_provenance_hash\s*~/i.test(accountSource) &&
+    /\^sha256:\[0-9a-f\]\{64\}\$/i.test(accountSource) &&
+    /source_fact_id\s*~/i.test(accountSource) &&
+    /source_version\s*>\s*0\b/i.test(accountSource) &&
+    /online_suppressed_at\s+IS\s+NULL/i.test(accountSuppression) &&
+    /online_suppression_reason\s+IS\s+NULL/i.test(accountSuppression) &&
+    /online_suppression_source_producer\s+IS\s+NULL/i.test(
+      accountSuppression,
+    ) &&
+    /online_suppression_source_fact_id\s+IS\s+NULL/i.test(
+      accountSuppression,
+    ) &&
+    /online_suppressed_at\s+IS\s+NOT\s+NULL/i.test(accountSuppression) &&
+    /online_suppression_reason\s*=\s*['"]picker_unavailable['"]/i.test(
+      accountSuppression,
+    ) &&
+    /version\s+BIGINT\s+NOT\s+NULL\s+DEFAULT\s+1\b/i.test(accountTable) &&
+    /listing_stock_account_version_positive_check\s+CHECK\s*\(\s*version\s*>\s*0\s*\)/i.test(
+      accountTable,
+    ) &&
+    [
+      "tenant_id",
+      "store_id",
+      "outlet_id",
+      "exception_id",
+      "listing_id",
+    ].every((column) =>
+      new RegExp(`\\b${column}\\s+UUID\\s+NOT\\s+NULL\\b`, "i").test(
+        exceptionTable,
+      ),
+    ) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*exception_id\s*\)/i.test(
+      exceptionTable,
+    ) &&
+    /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+REFERENCES\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
+      exceptionTable,
+    ) &&
+    /UNIQUE\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*source_fact_id\s*\)/i.test(
+      exceptionTable,
+    ) &&
+    /\^sha256:\[0-9a-f\]\{64\}\$/i.test(exceptionHash) &&
+    [
+      "imported_on_hand",
+      "active_unfulfilled_commitments",
+      "fulfilled_consumption_after_source_observed_at",
+    ].every((column) =>
+      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(exceptionCounts),
+    ) &&
+    /active_unfulfilled_commitments::NUMERIC\s*\+\s*fulfilled_consumption_after_source_observed_at::NUMERIC\s*>\s*imported_on_hand::NUMERIC/i.test(
+      exceptionOvercommitted,
+    );
+
+  const accountPolicy = policyDefinition(
+    sql,
+    "listing_stock_account_tenant_isolation",
+    "public.listing_stock_account",
+  );
+  const exceptionPolicy = policyDefinition(
+    sql,
+    "stock_overcommitment_exception_tenant_isolation",
+    "public.stock_overcommitment_exception",
+  );
+  const tenantRLSIsStrict =
+    /ALTER\s+TABLE\s+public\.listing_stock_account\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
+      activeSQL,
+    ) &&
+    /ALTER\s+TABLE\s+public\.listing_stock_account\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
+      activeSQL,
+    ) &&
+    /ALTER\s+TABLE\s+public\.stock_overcommitment_exception\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
+      activeSQL,
+    ) &&
+    /ALTER\s+TABLE\s+public\.stock_overcommitment_exception\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
+      activeSQL,
+    ) &&
+    exactStringSet(
+      policyNamesForTable(sql, "public.listing_stock_account"),
+      ["listing_stock_account_tenant_isolation"],
+    ) &&
+    exactStringSet(
+      policyNamesForTable(sql, "public.stock_overcommitment_exception"),
+      ["stock_overcommitment_exception_tenant_isolation"],
+    ) &&
+    tenantPolicyEnforcesCurrentTenant(accountPolicy) &&
+    tenantPolicyEnforcesCurrentTenant(exceptionPolicy);
+
+  const runtimeACLIsExact =
+    /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.listing_stock_account\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator\s*;/i.test(
+      activeSQL,
+    ) &&
+    /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.stock_overcommitment_exception\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator\s*;/i.test(
+      activeSQL,
+    ) &&
+    /GRANT\s+SELECT\s*,\s*INSERT\s*,\s*UPDATE\s+ON\s+TABLE\s+public\.listing_stock_account\s+TO\s+zapna_core_runtime\s*;/i.test(
+      activeSQL,
+    ) &&
+    /GRANT\s+SELECT\s*,\s*INSERT\s+ON\s+TABLE\s+public\.stock_overcommitment_exception\s+TO\s+zapna_core_runtime\s*;/i.test(
+      activeSQL,
+    ) &&
+    !/GRANT\s+[^;]*\b(?:UPDATE|DELETE)\b[^;]*ON\s+TABLE\s+public\.stock_overcommitment_exception\s+TO\s+zapna_core_runtime\s*;/i.test(
+      activeSQL,
+    );
+
+  const immutableBody = functionDefinition(
+    normalizedSQL,
+    "v2_068_reject_overcommitment_exception_mutation",
+  );
+  const immutableExceptionIsStrict =
+    /CREATE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)[\s\S]*?RETURNS\s+trigger[\s\S]*?SECURITY\s+INVOKER[\s\S]*?SET\s+search_path\s*=\s*pg_catalog\s*,\s*public/i.test(
+      normalizedSQL,
+    ) &&
+    /RAISE\s+EXCEPTION[\s\S]*stock_overcommitment_exception\s+is\s+immutable/i.test(
+      immutableBody,
+    ) &&
+    /CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\s+BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+stock_overcommitment_exception\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s*;/i.test(
+      normalizedSQL,
+    );
+
+  const coverageBody = functionDefinition(
+    normalizedSQL,
+    "v2_068_cover_stock_snapshot_insert",
+  );
+  const bootstrapInsert =
+    /INSERT\s+INTO\s+listing_stock_account\s*\([\s\S]*?\)\s*SELECT[\s\S]*?FROM\s+stock_snapshot\s+AS\s+snapshot[\s\S]*?ORDER\s+BY\s+snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id(?:\s+RETURNING\s+1)?/i.exec(
+      normalizedSQL,
+    )?.[0] ?? "";
+  const zeroUnknownCoverageIsStrict =
+    bootstrapInsert !== "" &&
+    !/\bquantity_available\b/i.test(bootstrapInsert) &&
+    /snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\b/i.test(
+      bootstrapInsert,
+    ) &&
+    /CREATE\s+FUNCTION\s+v2_068_cover_stock_snapshot_insert\s*\(\s*\)[\s\S]*?RETURNS\s+trigger[\s\S]*?SECURITY\s+INVOKER[\s\S]*?SET\s+search_path\s*=\s*pg_catalog\s*,\s*public/i.test(
+      normalizedSQL,
+    ) &&
+    /INSERT\s+INTO\s+listing_stock_account/i.test(coverageBody) &&
+    /VALUES\s*\(\s*NEW\.tenant_id\s*,\s*NEW\.store_id\s*,\s*NEW\.outlet_id\s*,\s*NEW\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*\)/i.test(
+      coverageBody,
+    ) &&
+    /ON\s+CONFLICT\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+DO\s+NOTHING/i.test(
+      coverageBody,
+    ) &&
+    /RETURN\s+NEW\s*;/i.test(coverageBody) &&
+    /CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\s+AFTER\s+INSERT\s+ON\s+stock_snapshot\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s*;/i.test(
+      normalizedSQL,
+    );
+
+  return [
+    check(
+      stockAccountSchemaIsStrict,
+      "DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA",
+      "V2-068 stock accounts and overcommitment evidence preserve scoped keys, exact whole-pack arithmetic, closed provenance, and positive versions.",
+      "Restore the scoped V2-068 stock-account and exception schema, exact availability arithmetic, zero-only unknown provenance, closed source/suppression facts, and overcommitment constraints.",
+      [v2068StockAccountMigrationPath],
+    ),
+    check(
+      tenantRLSIsStrict,
+      "DRIFT-DB-V2-068-TENANT-RLS",
+      "V2-068 stock-account tables use forced RLS with one exact transaction-local tenant policy each.",
+      "Enable and force RLS on both V2-068 tables and restore their exact app.tenant_id USING/WITH CHECK policies.",
+      [v2068StockAccountMigrationPath],
+    ),
+    check(
+      runtimeACLIsExact,
+      "DRIFT-DB-V2-068-RUNTIME-ACL",
+      "V2-068 runtime table ACLs permit account mutation but keep exception evidence append-only.",
+      "Revoke inherited V2-068 table access, grant runtime SELECT/INSERT/UPDATE on accounts, and grant only SELECT/INSERT on immutable exceptions.",
+      [v2068StockAccountMigrationPath],
+    ),
+    check(
+      immutableExceptionIsStrict,
+      "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
+      "V2-068 overcommitment exceptions reject every update and delete through a security-invoker trigger.",
+      "Restore the V2-068 security-invoker immutable-exception function and BEFORE UPDATE OR DELETE trigger.",
+      [v2068StockAccountMigrationPath],
+    ),
+    check(
+      zeroUnknownCoverageIsStrict,
+      "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
+      "V2-068 bootstrap and continuous coverage create only zero/unknown/version-one stock accounts.",
+      "Restore the deterministic zero/unknown/version-one stock_snapshot bootstrap and same-transaction security-invoker AFTER INSERT coverage trigger.",
+      [v2068StockAccountMigrationPath],
+    ),
+  ];
 }
 
 function check(condition, code, passMessage, failAction, paths) {
