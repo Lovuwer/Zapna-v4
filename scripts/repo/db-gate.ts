@@ -2368,13 +2368,15 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const importControlRoomSeedSQL = stripSQLComments(
     stripGooseDownSections(v2026ImportControlRoomPermissionsMigrationSQL),
   );
+  const hasImportControlRoomPermissionsMigration =
+    v2026ImportControlRoomPermissionsMigrationSQL.trim() !== "";
   const expectedVersionedStepUpActions =
-    importControlRoomSeedSQL.trim() === ""
-      ? v2026StepUpActions
-      : [
+    hasImportControlRoomPermissionsMigration
+      ? [
           ...v2026StepUpActions,
           ...v2026ImportControlRoomStepUpActions,
-        ];
+        ]
+      : v2026StepUpActions;
   const expectedStepUpKeys = expectedVersionedStepUpActions.map(
     (action) => action.actionKey,
   );
@@ -2408,7 +2410,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     stepUpActionTupleRegex(action).test(stepUpSeedSQL),
   );
   const importControlRoomStepUpRowsAreExact =
-    importControlRoomSeedSQL.trim() === "" ||
+    !hasImportControlRoomPermissionsMigration ||
     (exactStringSet(
       stepUpActionSeedKeys(importControlRoomSeedSQL),
       v2026ImportControlRoomStepUpActions.map((action) => action.actionKey),
@@ -5404,11 +5406,17 @@ function exactEqualityCheckConstraint(
 }
 
 function namedIndexMatches(sql, expected) {
+  const executableCreateIndexSQL = topLevelSQLStatements(stripSQLComments(sql))
+    .filter((statement) =>
+      /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(statement),
+    )
+    .map((statement) => `${statement};`)
+    .join("\n");
   const pattern = new RegExp(
     `\\bCREATE\\s+(?:(UNIQUE)\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?${escapeRegExp(expected.name)}\\s+ON\\s+${escapeRegExp(expected.table)}\\s*\\(([^()]*)\\)\\s*(?:WHERE\\s+([^;]+?))?\\s*;`,
     "gi",
   );
-  const matches = Array.from(sql.matchAll(pattern));
+  const matches = Array.from(executableCreateIndexSQL.matchAll(pattern));
   if (
     matches.length !== 1 ||
     Boolean(matches[0][1]) !== Boolean(expected.unique) ||
@@ -7280,9 +7288,14 @@ function exactStringSet(actual, expected) {
 }
 
 function stepUpActionInsertSQL(sql) {
-  return (
-    sql.match(/INSERT\s+INTO\s+auth_step_up_action[\s\S]*?;/gi) ?? []
-  ).join("\n");
+  return topLevelSQLStatements(
+    stripSQLComments(stripGooseDownSections(sql)),
+  )
+    .filter((statement) =>
+      /^INSERT\s+INTO\s+auth_step_up_action\b/i.test(statement),
+    )
+    .map((statement) => `${statement};`)
+    .join("\n");
 }
 
 function stepUpActionSeedKeys(sql) {

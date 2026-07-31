@@ -4507,6 +4507,10 @@ test("V2-026 device posture index remains bounded", async () => {
     ${expectedIndex}
   `;
   const migrationWithNoise = `${unrelatedIndexNoise}\n${validV2026MigrationFixture()}`;
+  const migrationWithoutExpectedIndex = migrationWithNoise.replace(
+    expectedIndex,
+    "",
+  );
   const startedAt = performance.now();
 
   await writeV2026Migration(root, migrationWithNoise);
@@ -4517,7 +4521,7 @@ test("V2-026 device posture index remains bounded", async () => {
 
   await writeV2026Migration(
     root,
-    `${migrationWithNoise.replace(expectedIndex, "")}${downSectionDecoy}`,
+    `${migrationWithoutExpectedIndex}${downSectionDecoy}`,
   );
   const missingChecks = await dbGate.collectDatabaseMigrationChecks(root);
   assert.ok(
@@ -4534,6 +4538,45 @@ test("V2-026 device posture index remains bounded", async () => {
   const reorderedChecks = await dbGate.collectDatabaseMigrationChecks(root);
   assert.ok(
     failedCodes(reorderedChecks).includes("DRIFT-DB-V2-026-DEVICE-POSTURE"),
+  );
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithoutExpectedIndex}
+    -- ${expectedIndex}
+  `,
+  );
+  const upCommentDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(root);
+
+  await writeV2026Migration(
+    root,
+    `${migrationWithoutExpectedIndex}
+    CREATE FUNCTION auth_device_binding_index_decoy()
+    RETURNS void
+    LANGUAGE plpgsql
+    AS $index_decoy$
+    BEGIN
+      ${expectedIndex}
+    END;
+    $index_decoy$;
+  `,
+  );
+  const dollarBodyDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(root);
+  assert.deepEqual(
+    {
+      upComment: failedCodes(upCommentDecoyChecks).includes(
+        "DRIFT-DB-V2-026-DEVICE-POSTURE",
+      ),
+      dollarBody: failedCodes(dollarBodyDecoyChecks).includes(
+        "DRIFT-DB-V2-026-DEVICE-POSTURE",
+      ),
+    },
+    {
+      upComment: true,
+      dollarBody: true,
+    },
   );
 
   const elapsedMilliseconds = performance.now() - startedAt;
@@ -4888,6 +4931,57 @@ ON CONFLICT (action_key) DO UPDATE`,
   const driftedChecks = await dbGate.collectDatabaseMigrationChecks(driftedRoot);
   assert.ok(
     failedCodes(driftedChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const [controlRoomUpSQL = ""] =
+    v2026ImportControlRoomPermissionsMigrationSource.split(
+      /--\s*\+goose\s+Down/i,
+    );
+  const activeControlRoomSeedSQL = controlRoomUpSQL.replace(
+    /--\s*\+goose\s+Up/i,
+    "",
+  );
+
+  const commentDecoyRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-comment-decoy",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    commentDecoyRoot,
+    `-- +goose Up
+/*
+${activeControlRoomSeedSQL}
+*/
+-- +goose Down
+`,
+  );
+  const commentDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(commentDecoyRoot);
+  assert.ok(
+    failedCodes(commentDecoyChecks).includes(
+      "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
+    ),
+  );
+
+  const dollarBodyDecoyRoot = await fixtureWithBaseSeeds(
+    "zapna-db-gate-v2026-step-up-version-dollar-body-decoy",
+  );
+  await writeV2026ImportControlRoomPermissionsMigration(
+    dollarBodyDecoyRoot,
+    `-- +goose Up
+DO $seed_decoy$
+BEGIN
+${activeControlRoomSeedSQL}
+END;
+$seed_decoy$;
+-- +goose Down
+`,
+  );
+  const dollarBodyDecoyChecks =
+    await dbGate.collectDatabaseMigrationChecks(dollarBodyDecoyRoot);
+  assert.ok(
+    failedCodes(dollarBodyDecoyChecks).includes(
       "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
     ),
   );
