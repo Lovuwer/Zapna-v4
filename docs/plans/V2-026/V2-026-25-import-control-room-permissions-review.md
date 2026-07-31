@@ -6,14 +6,18 @@ Independently prove that Plan 24 adds the minimum exact import-control-room
 authorization surface without weakening V2-026 tenant scope, step-up, target
 binding, or role separation.
 
-## Independent review split
+## Required independent review
 
-- `codex-auto-review` at `xhigh`: privilege escalation, tenant/outlet
-  isolation, target-hash and expected-version binding, replay/expiry,
-  provisioning negatives, test quality, and evidence.
-- Terra at `xhigh`: V2-026 source authority, V2-013/V2-025/V2-035/V2-039
-  boundaries, permission sufficiency/minimality, and protected-action
-  classification.
+Every fresh or repeated queue review uses one independent `gpt-5.6-luna`
+reviewer at reasoning effort `max`. That reviewer is the sole reviewer and
+adjudicator for privilege escalation, tenant/outlet isolation, target-hash and
+expected-version binding, replay/expiry, provisioning negatives, test quality,
+evidence, V2-026 source authority, V2-013/V2-025/V2-035/V2-039 boundaries,
+permission sufficiency/minimality, and protected-action classification. The
+Plan 24 implementation owner cannot perform or adjudicate this review.
+
+Earlier review packets remain historical evidence only. They do not satisfy,
+replace, approve, or adjudicate a fresh/repeated queue review.
 
 ## Mandatory checks
 
@@ -31,9 +35,10 @@ binding, or role separation.
 - All Plan 24 focused verification ran through `zapna-cloud-worker`.
 
 Reproduce each proposed P0-P2 before repair. Repair confirmed P0-P2, rerun
-affected focused gates, and repeat affected reviews until clear. Record P3
-without blocking.
+affected focused gates, and repeat the independent Luna-max review until clear.
+Record P3 without blocking.
 
-Final verdicts are `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`, plus Terra’s
-independent `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` for the
-declared permission slice.
+The reviewer returns exactly `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`.
+Conditional approval equals `BLOCK_SLICE_SCOPE`. This slice review does not
+self-approve production readiness; the inherited verdict remains
+`BLOCK_NOT_PRODUCTION_READY`.
