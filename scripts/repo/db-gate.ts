@@ -582,6 +582,8 @@ const v2026ProductionGuardMigrationPath = `${migrationDir}/202606290056_v2_026_a
 const v2026ImportControlRoomPermissionsMigrationPath = `${migrationDir}/202607300026_v2_026_import_control_room_permissions.sql`;
 const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
 const v2068StockAccountMigrationPath = `${migrationDir}/202607300068_v2_068_stock_account_rebase.sql`;
+const v2068StockAccountMigrationSHA256 =
+  "95a599621dd5c0b86ecb5277203eda1eba01f8d346c5fc71df9f4493d818f015";
 const v2050Tables = [
   "api_namespace_registry",
   "api_route_version",
@@ -856,6 +858,10 @@ const v2032GuardrailCodes = [
 
 export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const sql = await readMigrations(root);
+  const v2068StockAccountMigrationSQL = await readTextIfExists(
+    root,
+    v2068StockAccountMigrationPath,
+  );
   const v2033ImportParserQueries = await readTextIfExists(
     root,
     v2033ImportParserQueryPath,
@@ -920,7 +926,7 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     (entry) => /_v2_029_/i.test(entry),
   );
   const checks = [];
-  checks.push(...v2068StockAccountChecks(sql));
+  checks.push(...v2068StockAccountChecks(v2068StockAccountMigrationSQL));
 
   for (const table of tenantTables) {
     const createTable = tableDefinition(sql, table);
@@ -7814,7 +7820,36 @@ function escapeRegExp(value) {
 }
 
 function v2068StockAccountChecks(sql) {
-  const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const upMarkers = Array.from(sql.matchAll(/^--\s*\+goose\s+Up\s*$/gim));
+  const downMarkers = Array.from(sql.matchAll(/^--\s*\+goose\s+Down\s*$/gim));
+  const upMarker = upMarkers[0];
+  const downMarker = downMarkers[0];
+  const gooseSectionsAreExact =
+    upMarkers.length === 1 &&
+    downMarkers.length === 1 &&
+    upMarker.index === 0 &&
+    downMarker.index > upMarker[0].length;
+  const activeSection = gooseSectionsAreExact
+    ? sql.slice(upMarker[0].length, downMarker.index)
+    : "";
+  const activeSQL = stripSQLComments(activeSection);
+  const activeStatements = topLevelSQLStatements(activeSQL);
+  const activeSectionParses =
+    activeSQL.trim() !== "" &&
+    activeStatements.length > 0 &&
+    activeStatements.every(
+      (statement) => !statement.startsWith("__unparsed_sql__"),
+    );
+  const candidateBytesAreReviewed =
+    sql !== "" &&
+    createHash("sha256").update(sql, "utf8").digest("hex") ===
+      v2068StockAccountMigrationSHA256;
+  const candidateIsReviewed =
+    candidateBytesAreReviewed && gooseSectionsAreExact && activeSectionParses;
+  const candidateReviewAction =
+    `Restore the exact reviewed ${v2068StockAccountMigrationPath} bytes ` +
+    `(SHA-256 ${v2068StockAccountMigrationSHA256}); semantically equivalent ` +
+    "or retagged SQL requires a coordinated gate hash update and fresh review.";
   const normalizedSQL = activeSQL.replace(/\bpublic\./gi, "");
   const accountTable = tableDefinition(normalizedSQL, "listing_stock_account");
   const exceptionTable = tableDefinition(
@@ -7872,6 +7907,15 @@ function v2068StockAccountChecks(sql) {
         accountTable,
       ),
     ) &&
+    /source_observed_at\s+TIMESTAMPTZ\b/i.test(accountTable) &&
+    /source_provenance_kind\s+TEXT\b/i.test(accountTable) &&
+    /source_provenance_hash\s+TEXT\b/i.test(accountTable) &&
+    /source_fact_id\s+TEXT\b/i.test(accountTable) &&
+    /source_version\s+BIGINT\b/i.test(accountTable) &&
+    /online_suppressed_at\s+TIMESTAMPTZ\b/i.test(accountTable) &&
+    /online_suppression_reason\s+TEXT\b/i.test(accountTable) &&
+    /online_suppression_source_producer\s+TEXT\b/i.test(accountTable) &&
+    /online_suppression_source_fact_id\s+TEXT\b/i.test(accountTable) &&
     /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
       accountTable,
     ) &&
@@ -7941,6 +7985,8 @@ function v2068StockAccountChecks(sql) {
     /UNIQUE\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*source_fact_id\s*\)/i.test(
       exceptionTable,
     ) &&
+    /source_fact_id\s+TEXT\s+NOT\s+NULL\b/i.test(exceptionTable) &&
+    /source_provenance_hash\s+TEXT\s+NOT\s+NULL\b/i.test(exceptionTable) &&
     /\^sha256:\[0-9a-f\]\{64\}\$/i.test(exceptionHash) &&
     [
       "imported_on_hand",
@@ -7951,6 +7997,12 @@ function v2068StockAccountChecks(sql) {
     ) &&
     /active_unfulfilled_commitments::NUMERIC\s*\+\s*fulfilled_consumption_after_source_observed_at::NUMERIC\s*>\s*imported_on_hand::NUMERIC/i.test(
       exceptionOvercommitted,
+    ) &&
+    /CREATE\s+INDEX\s+listing_stock_account_source_fact_idx\s+ON\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_fact_id\s*\)\s+WHERE\s+source_fact_id\s+IS\s+NOT\s+NULL\s*;/i.test(
+      normalizedSQL,
+    ) &&
+    /CREATE\s+INDEX\s+stock_overcommitment_exception_listing_detected_idx\s+ON\s+stock_overcommitment_exception\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*detected_at\s+DESC\s*\)\s*;/i.test(
+      normalizedSQL,
     );
 
   const accountPolicy = policyDefinition(
@@ -7987,7 +8039,20 @@ function v2068StockAccountChecks(sql) {
     tenantPolicyEnforcesCurrentTenant(accountPolicy) &&
     tenantPolicyEnforcesCurrentTenant(exceptionPolicy);
 
+  const topLevelGrantStatements = activeStatements
+    .map(oneLine)
+    .filter((statement) => /^GRANT\b/i.test(statement))
+    .map((statement) => statement.toLowerCase());
   const runtimeACLIsExact =
+    exactStringSet(topLevelGrantStatements, [
+      "grant select, insert, update on table public.listing_stock_account to zapna_core_runtime",
+      "grant select, insert on table public.stock_overcommitment_exception to zapna_core_runtime",
+      "grant select on table public.stock_snapshot to zapna_core_migrator",
+      "grant select, insert on table public.listing_stock_account to zapna_core_migrator",
+    ]) &&
+    topLevelGrantStatements.every(
+      (statement) => !/\b(?:all|truncate|references|delete)\b/i.test(statement),
+    ) &&
     /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.listing_stock_account\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator\s*;/i.test(
       activeSQL,
     ) &&
@@ -8008,6 +8073,28 @@ function v2068StockAccountChecks(sql) {
     normalizedSQL,
     "v2_068_reject_overcommitment_exception_mutation",
   );
+  const immutableBodyStatements = topLevelSQLStatements(
+    stripSQLComments(immutableBody),
+  ).map(oneLine);
+  const normalizedTopLevelStatements = activeStatements.map(oneLine);
+  const finalTriggersRemainEnabled =
+    normalizedTopLevelStatements.filter((statement) =>
+      /^CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\b/i.test(
+        statement,
+      ),
+    ).length === 1 &&
+    normalizedTopLevelStatements.filter((statement) =>
+      /^CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\b/i.test(
+        statement,
+      ),
+    ).length === 1 &&
+    !normalizedTopLevelStatements.some(
+      (statement) =>
+        /^DROP\s+TRIGGER\b/i.test(statement) ||
+        /^ALTER\s+TABLE\s+(?:public\.)?(?:listing_stock_account|stock_overcommitment_exception|stock_snapshot)\s+DISABLE\s+TRIGGER\b/i.test(
+          statement,
+        ),
+    );
   const immutableExceptionIsStrict =
     /CREATE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)[\s\S]*?RETURNS\s+trigger[\s\S]*?SECURITY\s+INVOKER[\s\S]*?SET\s+search_path\s*=\s*pg_catalog\s*,\s*public/i.test(
       normalizedSQL,
@@ -8015,14 +8102,22 @@ function v2068StockAccountChecks(sql) {
     /RAISE\s+EXCEPTION[\s\S]*stock_overcommitment_exception\s+is\s+immutable/i.test(
       immutableBody,
     ) &&
+    immutableBodyStatements.length === 2 &&
+    /^BEGIN\s+RAISE\s+EXCEPTION\b/i.test(immutableBodyStatements[0]) &&
+    /^END$/i.test(immutableBodyStatements[1]) &&
+    !/\bRETURN\b/i.test(immutableBody) &&
     /CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\s+BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+stock_overcommitment_exception\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s*;/i.test(
       normalizedSQL,
-    );
+    ) &&
+    finalTriggersRemainEnabled;
 
   const coverageBody = functionDefinition(
     normalizedSQL,
     "v2_068_cover_stock_snapshot_insert",
   );
+  const coverageBodyStatements = topLevelSQLStatements(
+    stripSQLComments(coverageBody),
+  ).map(oneLine);
   const bootstrapInsert =
     /INSERT\s+INTO\s+listing_stock_account\s*\([\s\S]*?\)\s*SELECT[\s\S]*?FROM\s+stock_snapshot\s+AS\s+snapshot[\s\S]*?ORDER\s+BY\s+snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id(?:\s+RETURNING\s+1)?/i.exec(
       normalizedSQL,
@@ -8037,6 +8132,15 @@ function v2068StockAccountChecks(sql) {
       normalizedSQL,
     ) &&
     /INSERT\s+INTO\s+listing_stock_account/i.test(coverageBody) &&
+    coverageBodyStatements.length === 3 &&
+    /^BEGIN\s+INSERT\s+INTO\s+listing_stock_account\b/i.test(
+      coverageBodyStatements[0],
+    ) &&
+    /^RETURN\s+NEW$/i.test(coverageBodyStatements[1]) &&
+    /^END$/i.test(coverageBodyStatements[2]) &&
+    !/\b(?:quantity_available|source_observed_at|source_provenance_kind|source_provenance_hash|source_fact_id|source_version)\b/i.test(
+      coverageBody,
+    ) &&
     /VALUES\s*\(\s*NEW\.tenant_id\s*,\s*NEW\.store_id\s*,\s*NEW\.outlet_id\s*,\s*NEW\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*\)/i.test(
       coverageBody,
     ) &&
@@ -8046,42 +8150,43 @@ function v2068StockAccountChecks(sql) {
     /RETURN\s+NEW\s*;/i.test(coverageBody) &&
     /CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\s+AFTER\s+INSERT\s+ON\s+stock_snapshot\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s*;/i.test(
       normalizedSQL,
-    );
+    ) &&
+    finalTriggersRemainEnabled;
 
   return [
     check(
-      stockAccountSchemaIsStrict,
+      candidateIsReviewed && stockAccountSchemaIsStrict,
       "DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA",
-      "V2-068 stock accounts and overcommitment evidence preserve scoped keys, exact whole-pack arithmetic, closed provenance, and positive versions.",
-      "Restore the scoped V2-068 stock-account and exception schema, exact availability arithmetic, zero-only unknown provenance, closed source/suppression facts, and overcommitment constraints.",
+      "The reviewed V2-068 candidate bytes preserve scoped stock-account keys, exact whole-pack arithmetic, closed provenance, and positive versions.",
+      `${candidateReviewAction} Preserve the scoped stock-account and exception schema, exact availability arithmetic, zero-only unknown provenance, closed source/suppression facts, and overcommitment constraints.`,
       [v2068StockAccountMigrationPath],
     ),
     check(
-      tenantRLSIsStrict,
+      candidateIsReviewed && tenantRLSIsStrict,
       "DRIFT-DB-V2-068-TENANT-RLS",
-      "V2-068 stock-account tables use forced RLS with one exact transaction-local tenant policy each.",
-      "Enable and force RLS on both V2-068 tables and restore their exact app.tenant_id USING/WITH CHECK policies.",
+      "The reviewed V2-068 candidate bytes use forced RLS with one exact transaction-local tenant policy per stock table.",
+      `${candidateReviewAction} Enable and force RLS on both tables and preserve their exact app.tenant_id USING/WITH CHECK policies.`,
       [v2068StockAccountMigrationPath],
     ),
     check(
-      runtimeACLIsExact,
+      candidateIsReviewed && runtimeACLIsExact,
       "DRIFT-DB-V2-068-RUNTIME-ACL",
-      "V2-068 runtime table ACLs permit account mutation but keep exception evidence append-only.",
-      "Revoke inherited V2-068 table access, grant runtime SELECT/INSERT/UPDATE on accounts, and grant only SELECT/INSERT on immutable exceptions.",
+      "The reviewed V2-068 candidate bytes permit runtime account mutation while keeping exception evidence append-only.",
+      `${candidateReviewAction} Revoke inherited table access, grant runtime SELECT/INSERT/UPDATE on accounts, and grant only SELECT/INSERT on immutable exceptions.`,
       [v2068StockAccountMigrationPath],
     ),
     check(
-      immutableExceptionIsStrict,
+      candidateIsReviewed && immutableExceptionIsStrict,
       "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
-      "V2-068 overcommitment exceptions reject every update and delete through a security-invoker trigger.",
-      "Restore the V2-068 security-invoker immutable-exception function and BEFORE UPDATE OR DELETE trigger.",
+      "The reviewed V2-068 candidate bytes reject every overcommitment-exception update and delete through a final security-invoker trigger.",
+      `${candidateReviewAction} Preserve the security-invoker immutable-exception function and final BEFORE UPDATE OR DELETE trigger.`,
       [v2068StockAccountMigrationPath],
     ),
     check(
-      zeroUnknownCoverageIsStrict,
+      candidateIsReviewed && zeroUnknownCoverageIsStrict,
       "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
-      "V2-068 bootstrap and continuous coverage create only zero/unknown/version-one stock accounts.",
-      "Restore the deterministic zero/unknown/version-one stock_snapshot bootstrap and same-transaction security-invoker AFTER INSERT coverage trigger.",
+      "The reviewed V2-068 candidate bytes bootstrap and continuously create only zero/unknown/version-one stock accounts.",
+      `${candidateReviewAction} Preserve the deterministic bootstrap and final same-transaction security-invoker AFTER INSERT coverage trigger.`,
       [v2068StockAccountMigrationPath],
     ),
   ];
