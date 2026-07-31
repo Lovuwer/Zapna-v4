@@ -359,11 +359,93 @@ func TestAuthorityCutoverAdoptsHistoricalCatalogMigrationOwnership(t *testing.T)
 		t.Fatal(err)
 	}
 	defer transaction.Rollback()
-	if _, err := transaction.ExecContext(
+	for _, relation := range []string{
+		"product",
+		"catalog_publish_approval_evidence",
+	} {
+		if _, err := transaction.ExecContext(
+			ctx,
+			"ALTER TABLE public."+quoteIdentifier(relation)+
+				" ADD COLUMN v2_004_catalog_owner_probe boolean",
+		); err != nil {
+			t.Fatalf("owner-switching %s DDL probe: %v", relation, err)
+		}
+	}
+}
+
+func TestAuthorityCutoverAdoptsV2025ApprovalEvidenceAuthority(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish accepted prior catalog authority: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		ALTER TABLE public.catalog_publish_approval_evidence
+			OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
+		REVOKE ALL ON TABLE public.catalog_publish_approval_evidence
+			FROM PUBLIC, `+runtimeRole+`, `+migratorRole+`, `+ownerRole+`,
+				`+quoteIdentifier(harness.applicationRole)+`;
+	`)
+
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, database)
+	if err != nil {
+		_ = database.Close()
+		t.Fatalf("read prior V2-025 approval-evidence security: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-v2-025-approval-evidence-adoption"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("adopt V2-025 approval-evidence authority: %v", err)
+	}
+
+	database, err = sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	var owner string
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner)
+		FROM pg_catalog.pg_class AS class
+		WHERE class.oid =
+			'public.catalog_publish_approval_evidence'::pg_catalog.regclass
+	`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if owner != ownerRole {
+		t.Fatalf("approval-evidence owner = %s, want %s", owner, ownerRole)
+	}
+	acl, err := loadRelationACL(
 		ctx,
-		`ALTER TABLE public.product ADD COLUMN v2_004_catalog_owner_probe boolean`,
-	); err != nil {
-		t.Fatalf("owner-switching catalog DDL probe: %v", err)
+		database,
+		"catalog_publish_approval_evidence",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantACL := []aclState{
+		{Grantee: runtimeRole, Privilege: "INSERT"},
+		{Grantee: runtimeRole, Privilege: "SELECT"},
+		{Grantee: runtimeRole, Privilege: "UPDATE"},
+	}
+	if !sameACL(acl, wantACL) {
+		t.Fatalf("approval-evidence runtime ACL = %#v, want %#v", acl, wantACL)
+	}
+	afterSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSecurity != beforeSecurity {
+		t.Fatal("approval-evidence adoption changed RLS, policy, or column ACL")
 	}
 }
 
@@ -510,7 +592,11 @@ func prepareHistoricalRegistryAuthority(t *testing.T, harness *authorityIntegrat
 
 func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHarness) {
 	t.Helper()
-	statements := make([]string, 0, len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures)+1)
+	statements := make(
+		[]string,
+		0,
+		len(v2033CutoverRelations)+len(v2033CutoverFunctionSignatures)+3,
+	)
 	for _, relation := range v2033CutoverRelations {
 		statements = append(statements,
 			"ALTER TABLE public."+relation+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
@@ -521,7 +607,14 @@ func prepareV2033AdoptionAuthority(t *testing.T, harness *authorityIntegrationHa
 			"ALTER FUNCTION public."+signature+" OWNER TO "+quoteIdentifier(harness.applicationRole)+";",
 		)
 	}
-	statements = append(statements, "REVOKE ALL ON TABLE public.auth_actor_capability FROM zapna_core_owner;")
+	statements = append(
+		statements,
+		"REVOKE ALL ON TABLE public.auth_actor_capability FROM zapna_core_owner;",
+		"ALTER TABLE public.catalog_publish_approval_evidence OWNER TO "+
+			quoteIdentifier(harness.applicationRole)+";",
+		"REVOKE ALL ON TABLE public.catalog_publish_approval_evidence FROM PUBLIC, "+
+			"zapna_core_runtime, zapna_core_migrator, zapna_core_owner;",
+	)
 	execAuthorityAdmin(t, harness, strings.Join(statements, "\n"))
 }
 

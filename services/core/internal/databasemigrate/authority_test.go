@@ -431,8 +431,8 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 		cutoverOwnershipRegistryAdoption < cutoverOwnershipV2033Adoption &&
 		cutoverOwnershipV2033Adoption < cutoverOwnershipRegistryReadoption &&
 		cutoverOwnershipRegistryReadoption < cutoverOwnershipCatalogAdoption &&
-		cutoverOwnershipCatalogAdoption < cutoverOwnershipComplete) {
-		t.Fatal("cutover ownership phases are not ordered legacy -> registry adoption -> V2-033 adoption -> registry readoption -> catalog adoption -> complete")
+		cutoverOwnershipComplete-cutoverOwnershipCatalogAdoption == 2) {
+		t.Fatal("cutover ownership phases are not ordered through the V2-025 approval-evidence adoption")
 	}
 	legacy := withCatalogMigrationCutoverOwner(withV2033CutoverOwner(map[string]string{
 		"database": "application", "schema:public": "application",
@@ -463,16 +463,25 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	registryReadoption := mapsClone(cutover)
 	registryReadoption["table:api_namespace_registry"] = "application"
 	registryReadoption["table:api_route_version"] = "application"
+	registryReadoption["table:catalog_publish_approval_evidence"] = "application"
 	if phase, err := validateCutoverOwners(registryReadoption, "application"); err != nil || phase != cutoverOwnershipRegistryReadoption {
 		t.Fatalf("exact registry-readoption owner set rejected: %v", err)
 	}
 	v2033Adoption := withV2033CutoverOwner(mapsClone(cutover), "application")
+	v2033Adoption["table:catalog_publish_approval_evidence"] = "application"
 	if phase, err := validateCutoverOwners(v2033Adoption, "application"); err != nil || phase != cutoverOwnershipV2033Adoption {
 		t.Fatalf("exact V2-033-adoption owner set rejected: %v", err)
 	}
 	catalogAdoption := withCatalogMigrationCutoverOwner(mapsClone(cutover), "application")
 	if phase, err := validateCutoverOwners(catalogAdoption, "application"); err != nil || phase != cutoverOwnershipCatalogAdoption {
 		t.Fatalf("exact catalog-adoption owner set rejected: %v", err)
+	}
+	v2025ApprovalEvidenceAdoption := mapsClone(cutover)
+	v2025ApprovalEvidenceAdoption["table:catalog_publish_approval_evidence"] = "application"
+	if phase, err := validateCutoverOwners(v2025ApprovalEvidenceAdoption, "application"); err != nil ||
+		phase <= cutoverOwnershipCatalogAdoption ||
+		phase >= cutoverOwnershipComplete {
+		t.Fatalf("exact V2-025 approval-evidence adoption owner set rejected: %v", err)
 	}
 	mixed := mapsClone(legacy)
 	mixed["table:stock_snapshot"] = ownerRole
@@ -493,6 +502,11 @@ func TestValidateCutoverOwnersRequiresOneExactOwnershipMode(t *testing.T) {
 	partialCatalogAdoption["table:listing"] = ownerRole
 	if _, err := validateCutoverOwners(partialCatalogAdoption, "application"); err == nil {
 		t.Fatal("partial catalog-adoption owner state was accepted")
+	}
+	partialV2025ApprovalEvidenceAdoption := mapsClone(v2025ApprovalEvidenceAdoption)
+	partialV2025ApprovalEvidenceAdoption["table:product"] = "application"
+	if _, err := validateCutoverOwners(partialV2025ApprovalEvidenceAdoption, "application"); err == nil {
+		t.Fatal("partial V2-025 approval-evidence adoption owner state was accepted")
 	}
 	unknown := mapsClone(legacy)
 	unknown["database"] = "hostile"
@@ -861,6 +875,15 @@ func TestCatalogMigrationColumnACLRequiresEmptyInventory(t *testing.T) {
 	}
 	if err := validateCatalogMigrationColumnACL("unmanaged_relation", nil); err == nil {
 		t.Fatal("unmanaged relation accepted by catalog column ACL validator")
+	}
+}
+
+func TestV2025ApprovalEvidenceUsesCatalogMigrationAuthority(t *testing.T) {
+	if !slices.Contains(
+		catalogMigrationCutoverRelations,
+		"catalog_publish_approval_evidence",
+	) {
+		t.Fatal("V2-025 approval evidence is absent from catalog migration authority")
 	}
 }
 
@@ -1526,7 +1549,7 @@ func validMigrationSnapshot() migrationSnapshot {
 			"database": ownerRole, "schema:public": ownerRole,
 			"table:goose_db_version": ownerRole, "sequence:goose_db_version_id_seq": ownerRole,
 			"table:stock_snapshot": ownerRole, "table:product": ownerRole, "table:listing": ownerRole,
-			"table:catalog_publish_ledger": ownerRole,
+			"table:catalog_publish_ledger": ownerRole, "table:catalog_publish_approval_evidence": ownerRole,
 		},
 		DatabaseACL:     []aclState{{Grantee: migratorRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "CONNECT"}, {Grantee: runtimeRole, Privilege: "TEMPORARY"}},
 		SchemaACL:       []aclState{{Grantee: migratorRole, Privilege: "USAGE"}, {Grantee: runtimeRole, Privilege: "USAGE"}},
