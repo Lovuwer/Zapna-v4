@@ -1,14 +1,219 @@
 package mapping
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zapna/core/internal/audit"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
 )
+
+func TestV2035Plan04ReplayLoadsVerifiedStoredBytesAndRejectsIdentityDrift(t *testing.T) {
+	request := DecisionPersistenceRequest{
+		Context: RequestContext{
+			Scope: Scope{
+				TenantID: "00000000-0000-4000-8000-000000000301",
+				StoreID:  "00000000-0000-4000-8000-000000000302",
+				OutletID: "00000000-0000-4000-8000-000000000303",
+			},
+			ActorID:   "00000000-0000-4000-8000-000000000304",
+			RequestID: "00000000-0000-4000-8000-000000000305",
+		},
+		SuggestionID:    "00000000-0000-4000-8000-000000000306",
+		ExpectedVersion: 4,
+		IdempotencyKey:  "plan04-replay-verified-0001",
+		RequestHash:     "sha256:" + strings.Repeat("a", 64),
+		ReviewState:     ReviewStateAccepted,
+	}
+	trusted := DecisionResult{Suggestion: StoredSuggestion{
+		Scope: request.Context.Scope, SuggestionID: request.SuggestionID,
+		MappingRunID:  "00000000-0000-4000-8000-000000000307",
+		ParseRunID:    "00000000-0000-4000-8000-000000000308",
+		SuggestionKey: "column:1:display_name", ProviderKey: ProviderNone,
+		Suggestion: Suggestion{
+			Type: SuggestionTypeColumnMapping, SourceRef: "column:1",
+			Target: TargetDisplayName, Confidence: 100,
+			ReasonCode: ReasonHeaderExact, ImportKind: importparser.ImportKindStockSheet,
+		},
+		ReviewState: request.ReviewState, ReviewedByActorID: request.Context.ActorID,
+		Version: request.ExpectedVersion + 1,
+	}}
+	body, err := json.Marshal(trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replays := &mappingReplayStoreStub{record: idempotency.Record{
+		TenantID: request.Context.Scope.TenantID,
+		Scope:    MappingDecisionIdempotencyScope, Key: request.IdempotencyKey,
+		RequestHash: request.RequestHash, ResponseStatus: http.StatusOK,
+		ResponseBody: body, State: idempotency.StateCompleted,
+		ActorType: "operator", ActorID: request.Context.ActorID,
+	}}
+	store := &PostgresMappingStore{storedResponses: replays}
+	result, err := store.loadDecisionReplayTx(context.Background(), nil, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replays.loadCalls != 1 || !result.Replayed ||
+		result.Suggestion.SuggestionID != request.SuggestionID ||
+		result.Suggestion.Version != request.ExpectedVersion+1 {
+		t.Fatalf("verified replay calls/result = %d/%#v", replays.loadCalls, result)
+	}
+
+	replays.record.ResponseStatus = http.StatusCreated
+	if _, err := store.loadDecisionReplayTx(context.Background(), nil, request); !errors.Is(err, ErrMappingIdempotencyConflict) {
+		t.Fatalf("status-drift replay error = %v", err)
+	}
+	replays.record.ResponseStatus = http.StatusOK
+	replays.record.ActorID = "00000000-0000-4000-8000-000000000399"
+	if _, err := store.loadDecisionReplayTx(context.Background(), nil, request); !errors.Is(err, ErrMappingIdempotencyConflict) {
+		t.Fatalf("actor-drift replay error = %v", err)
+	}
+}
+
+func TestV2035Plan04ProfileReplaysLoadVerifiedStoredBytesForEveryMutation(t *testing.T) {
+	request := validMappingRequestContext()
+	profileID := "00000000-0000-4000-8000-000000000321"
+	runID := "00000000-0000-4000-8000-000000000322"
+	baseProfile := MappingProfile{
+		Scope: request.Scope, MappingProfileID: profileID,
+		ParseRunID: "00000000-0000-4000-8000-000000000323",
+		ImportKind: importparser.ImportKindStockSheet, ProfileVersion: 1,
+		FieldMap: map[TargetField]string{
+			TargetDisplayName:       "column:1",
+			TargetSellingPricePaise: "column:2",
+			TargetStockQuantity:     "column:3",
+		},
+		CreatedFromRunID: runID, ApprovedByActorID: request.ActorID,
+		State: ProfileStateApproved, StateVersion: 1,
+		CreatedAt: time.Unix(100, 0).UTC(), UpdatedAt: time.Unix(100, 0).UTC(),
+	}
+	tests := []struct {
+		name     string
+		scope    string
+		status   int
+		expected profileReplayExpectation
+		result   ProfileMutationResult
+	}{
+		{
+			name: "create", scope: MappingProfileCreateIdempotencyScope, status: http.StatusCreated,
+			expected: profileReplayExpectation{
+				Context: request, Scope: MappingProfileCreateIdempotencyScope,
+				Key: "profile-create-replay", RequestHash: "sha256:" + strings.Repeat("b", 64),
+				Status: http.StatusCreated, CreatedFromRunID: runID,
+				State: ProfileStateApproved, StateVersion: 1, RestoredMode: "none",
+			},
+			result: ProfileMutationResult{Profile: baseProfile},
+		},
+		{
+			name: "activate", scope: MappingProfileActivateIdempotencyScope, status: http.StatusOK,
+			expected: profileReplayExpectation{
+				Context: request, Scope: MappingProfileActivateIdempotencyScope,
+				Key: "profile-activate-replay", RequestHash: "sha256:" + strings.Repeat("c", 64),
+				Status: http.StatusOK, ProfileID: profileID,
+				State: ProfileStateActive, StateVersion: 4, RestoredMode: "superseded_optional",
+			},
+			result: ProfileMutationResult{Profile: func() MappingProfile {
+				profile := baseProfile
+				profile.State = ProfileStateActive
+				profile.StateVersion = 4
+				return profile
+			}()},
+		},
+		{
+			name: "revoke", scope: MappingProfileRevokeIdempotencyScope, status: http.StatusOK,
+			expected: profileReplayExpectation{
+				Context: request, Scope: MappingProfileRevokeIdempotencyScope,
+				Key: "profile-revoke-replay", RequestHash: "sha256:" + strings.Repeat("d", 64),
+				Status: http.StatusOK, ProfileID: profileID,
+				State: ProfileStateRevoked, StateVersion: 5, RestoredMode: "active_predecessor_optional",
+			},
+			result: ProfileMutationResult{Profile: func() MappingProfile {
+				profile := baseProfile
+				profile.State = ProfileStateRevoked
+				profile.StateVersion = 5
+				return profile
+			}()},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(test.result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replays := &mappingReplayStoreStub{record: idempotency.Record{
+				TenantID: request.Scope.TenantID, Scope: test.scope,
+				Key: test.expected.Key, RequestHash: test.expected.RequestHash,
+				ResponseStatus: test.status, ResponseBody: body,
+				State: idempotency.StateCompleted, ActorType: "operator",
+				ActorID: request.ActorID,
+			}}
+			store := &PostgresMappingStore{storedResponses: replays}
+			result, err := store.loadProfileReplayTx(context.Background(), nil, test.expected)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replays.loadCalls != 1 || !result.Replayed ||
+				result.Profile.MappingProfileID != profileID {
+				t.Fatalf("verified profile replay calls/result = %d/%#v", replays.loadCalls, result)
+			}
+			replays.record.ResponseStatus = http.StatusAccepted
+			if _, err := store.loadProfileReplayTx(context.Background(), nil, test.expected); !errors.Is(err, ErrMappingIdempotencyConflict) {
+				t.Fatalf("status drift error = %v", err)
+			}
+			replays.record.ResponseStatus = test.status
+			var drifted ProfileMutationResult
+			if err := json.Unmarshal(body, &drifted); err != nil {
+				t.Fatal(err)
+			}
+			drifted.Profile.StateVersion++
+			replays.record.ResponseBody, err = json.Marshal(drifted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.loadProfileReplayTx(context.Background(), nil, test.expected); !errors.Is(err, ErrMappingIdempotencyConflict) {
+				t.Fatalf("version drift error = %v", err)
+			}
+		})
+	}
+}
+
+type mappingReplayStoreStub struct {
+	record    idempotency.Record
+	loadCalls int
+}
+
+func (*mappingReplayStoreStub) BeginTx(context.Context, coredb.Tx, idempotency.Record) (idempotency.BeginResult, error) {
+	return idempotency.BeginResult{}, nil
+}
+
+func (*mappingReplayStoreStub) CompleteStoredResponseTx(
+	context.Context,
+	coredb.Tx,
+	idempotency.StoredResponseCompletion,
+) error {
+	return nil
+}
+
+func (store *mappingReplayStoreStub) LoadStoredReplayTx(
+	context.Context,
+	coredb.Tx,
+	string,
+	string,
+	string,
+	string,
+) (idempotency.Record, error) {
+	store.loadCalls++
+	return store.record, nil
+}
 
 func TestV2035PostgresMappingStoreRequiresOnlyUsedDependencies(t *testing.T) {
 	store := NewPostgresMappingStore(nil, nil)

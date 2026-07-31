@@ -16,9 +16,7 @@ const (
 	MappingProfileCreateIdempotencyScope   = "v2-035.mapping.profile.create.v1"
 	MappingProfileActivateIdempotencyScope = "v2-035.mapping.profile.activate.v1"
 	MappingProfileRevokeIdempotencyScope   = "v2-035.mapping.profile.revoke.v1"
-
-	mappingProfileActivateRoute = "POST /v1/mapping/profiles/{mapping_profile_id}/activate"
-	mappingProfileRevokeRoute   = "POST /v1/mapping/profiles/{mapping_profile_id}/revoke"
+	mappingProfileTargetType               = "mapping_profile"
 )
 
 var (
@@ -56,31 +54,27 @@ type CreateProfilePersistenceRequest struct {
 	Now            time.Time
 }
 
-type ProfileProtection struct {
-	Auth   authstepup.AuthContext
-	Checks authstepup.ProtectedActionChecks
-}
-
 type ActivateProfileCommand struct {
 	Context         RequestContext
 	ProfileID       string
 	ExpectedVersion int64
 	IdempotencyKey  string
-	Protection      ProfileProtection
+	Authorization   authstepup.ProtectedResourceRouteAuthorization
 }
 
 type RevokeProfileCommand = ActivateProfileCommand
 
 type ProfileMutationRequest struct {
-	Context           RequestContext
-	ProfileID         string
-	ExpectedVersion   int64
-	IdempotencyKey    string
-	RequestHash       string
-	ProtectedAction   string
-	Capability        string
-	AuthorizationDiff map[string]any
-	Now               time.Time
+	Context                 RequestContext
+	ProfileID               string
+	ExpectedVersion         int64
+	IdempotencyKey          string
+	RequestHash             string
+	ProtectedAction         string
+	Capability              string
+	AuthorizationDiff       map[string]any
+	AuthorizationTargetHash string
+	Now                     time.Time
 }
 
 type ProfileMutationResult struct {
@@ -153,7 +147,6 @@ func (service *ProfileService) Activate(
 		command,
 		authstepup.StepUpActionMappingProfileActivate,
 		authz.CapabilityMappingProfileActivate,
-		mappingProfileActivateRoute,
 	)
 	if err != nil {
 		return ProfileMutationResult{}, err
@@ -169,7 +162,6 @@ func (service *ProfileService) Revoke(
 		command,
 		authstepup.StepUpActionMappingProfileRevoke,
 		authz.CapabilityMappingProfileRevoke,
-		mappingProfileRevokeRoute,
 	)
 	if err != nil {
 		return ProfileMutationResult{}, err
@@ -203,37 +195,46 @@ func (service *ProfileService) protectedMutation(
 	command ActivateProfileCommand,
 	action string,
 	capability string,
-	route string,
 ) (ProfileMutationRequest, error) {
 	if service == nil || service.config.Store == nil ||
 		!command.Context.valid() ||
 		!canonicalMappingUUID(command.ProfileID) ||
 		command.ExpectedVersion < 1 ||
-		!validOpaqueMappingKey(command.IdempotencyKey) ||
-		command.Protection.Auth.ActorID != command.Context.ActorID ||
-		command.Protection.Auth.TenantID != command.Context.Scope.TenantID {
+		!validOpaqueMappingKey(command.IdempotencyKey) {
 		return ProfileMutationRequest{}, ErrMappingRequest
+	}
+	authorization, ok := command.Authorization.Snapshot()
+	if !ok ||
+		authorization.ActionKey != action ||
+		authorization.Capability != capability ||
+		authorization.ActorID != command.Context.ActorID ||
+		authorization.ActorType != authstepup.ActorTypeTenantMember ||
+		authorization.Scope.TenantID != command.Context.Scope.TenantID ||
+		authorization.Scope.StoreID != command.Context.Scope.StoreID ||
+		authorization.Scope.OutletID != command.Context.Scope.OutletID ||
+		authorization.TargetType != mappingProfileTargetType ||
+		authorization.TargetID != command.ProfileID ||
+		authorization.TargetHash == "" ||
+		authorization.ExpectedVersion != uint64(command.ExpectedVersion) {
+		return ProfileMutationRequest{}, ErrMappingAuthorization
 	}
 	now := service.config.Now().UTC()
 	if now.IsZero() {
 		return ProfileMutationRequest{}, ErrMappingConfiguration
 	}
-	checks := command.Protection.Checks
-	checks.ActionKey = action
-	checks.Capability = capability
-	checks.ProtectedRouteKey = route
-	checks.Now = now
-	decision := command.Protection.Auth.EvaluateProtectedActionReadiness(checks)
-	if !decision.Allowed {
-		return ProfileMutationRequest{}, ErrMappingAuthorization
-	}
 	return ProfileMutationRequest{
 		Context: command.Context, ProfileID: command.ProfileID,
 		ExpectedVersion: command.ExpectedVersion,
 		IdempotencyKey:  command.IdempotencyKey,
-		RequestHash:     profileMutationRequestHash(command, action),
+		RequestHash:     profileMutationRequestHash(command, action, authorization.TargetHash),
 		ProtectedAction: action, Capability: capability,
-		AuthorizationDiff: cloneSafeDiff(decision.SafeDiff), Now: now,
+		AuthorizationTargetHash: authorization.TargetHash,
+		AuthorizationDiff: map[string]any{
+			"authorization":    "sealed",
+			"target_hash":      "verified",
+			"expected_version": authorization.ExpectedVersion,
+		},
+		Now: now,
 	}, nil
 }
 
@@ -288,7 +289,11 @@ func profileCreateRequestHash(command CreateProfileCommand) string {
 	return mappingDigest("mapping-profile-create-v1", encoded)
 }
 
-func profileMutationRequestHash(command ActivateProfileCommand, action string) string {
+func profileMutationRequestHash(
+	command ActivateProfileCommand,
+	action string,
+	targetHash string,
+) string {
 	encoded, _ := json.Marshal(struct {
 		TenantID        string `json:"tenant_id"`
 		StoreID         string `json:"store_id"`
@@ -297,10 +302,11 @@ func profileMutationRequestHash(command ActivateProfileCommand, action string) s
 		ProfileID       string `json:"profile_id"`
 		ExpectedVersion int64  `json:"expected_version"`
 		Action          string `json:"action"`
+		TargetHash      string `json:"target_hash"`
 	}{
 		command.Context.Scope.TenantID, command.Context.Scope.StoreID,
 		command.Context.Scope.OutletID, command.Context.ActorID,
-		command.ProfileID, command.ExpectedVersion, action,
+		command.ProfileID, command.ExpectedVersion, action, targetHash,
 	})
 	return mappingDigest("mapping-profile-mutation-v1", encoded)
 }

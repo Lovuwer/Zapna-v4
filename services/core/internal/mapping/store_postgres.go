@@ -25,19 +25,20 @@ const (
 )
 
 type PostgresMappingStore struct {
-	beginner    coredb.Beginner
-	queries     *v2035sqlc.Queries
-	idempotency *idempotency.PostgresStore
-	samples     *importparser.PostgresParseRunReadStore
-	audit       audit.TxWriter
-	enqueuer    MappingProviderEnqueuer
+	beginner        coredb.Beginner
+	queries         *v2035sqlc.Queries
+	idempotency     *idempotency.PostgresStore
+	storedResponses mappingStoredResponseStore
+	samples         *importparser.PostgresParseRunReadStore
+	audit           audit.TxWriter
+	enqueuer        MappingProviderEnqueuer
 }
 
 func NewPostgresMappingStore(
 	beginner coredb.Beginner,
 	enqueuer MappingProviderEnqueuer,
 ) *PostgresMappingStore {
-	return &PostgresMappingStore{
+	store := &PostgresMappingStore{
 		beginner:    beginner,
 		queries:     v2035sqlc.New(),
 		idempotency: idempotency.NewPostgresStore(beginner),
@@ -45,11 +46,14 @@ func NewPostgresMappingStore(
 		audit:       audit.NewPostgresWriter(beginner),
 		enqueuer:    enqueuer,
 	}
+	store.storedResponses = store.idempotency
+	return store
 }
 
 func (store *PostgresMappingStore) valid() bool {
 	return store != nil && store.beginner != nil && store.queries != nil &&
-		store.idempotency != nil && store.samples != nil && store.audit != nil
+		store.idempotency != nil && store.storedResponses != nil &&
+		store.samples != nil && store.audit != nil
 }
 
 func (store *PostgresMappingStore) CreateRun(

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
@@ -21,9 +23,10 @@ import (
 const mappingHandlerBodyLimit = int64(8 * 1024)
 
 type MappingHandlerRequest struct {
-	Context    RequestContext
-	Actor      authz.Actor
-	Protection ProfileProtection
+	Context        RequestContext
+	Actor          authz.Actor
+	AuthContext    authstepup.AuthContext
+	ActorTenantIDs []string
 }
 
 type MappingRequestResolver func(*http.Request) (MappingHandlerRequest, error)
@@ -53,6 +56,7 @@ type HTTPHandlerConfig struct {
 	Reads          ReadHandlerService
 	Reviews        ReviewHandlerService
 	Profiles       ProfileHandlerService
+	ProfileGuard   *authstepup.ProtectedRouteGuard
 	ResolveRequest MappingRequestResolver
 	Now            func() time.Time
 }
@@ -282,6 +286,42 @@ func (handlers *HTTPHandlers) profileProtectedMutation(
 		writeMappingProblem(w, request.Context.RequestID, "request.validation_failed")
 		return
 	}
+	action := authstepup.StepUpActionMappingProfileRevoke
+	routePattern := "/v1/mapping/profiles/{mapping_profile_id}/revoke"
+	if activate {
+		action = authstepup.StepUpActionMappingProfileActivate
+		routePattern = "/v1/mapping/profiles/{mapping_profile_id}/activate"
+	}
+	expectedVersion := uint64(body.ExpectedVersion)
+	if handlers.config.ProfileGuard == nil ||
+		request.AuthContext.ActorID != request.Context.ActorID ||
+		request.AuthContext.ActorType != authstepup.ActorTypeTenantMember ||
+		request.AuthContext.TenantID != request.Context.Scope.TenantID ||
+		!slices.Contains(request.ActorTenantIDs, request.Context.Scope.TenantID) {
+		writeMappingProblem(w, request.Context.RequestID, "auth.step_up_proof_invalid")
+		return
+	}
+	authorization, decision, err := handlers.config.ProfileGuard.AuthorizeProtectedResourceRoute(
+		contextWithMappingProfileTargetScope(r.Context(), request.Context.Scope),
+		authstepup.ProtectedRouteGuardRequest{
+			AuthContext: request.AuthContext,
+			RouteMethod: http.MethodPost, RoutePattern: routePattern,
+			ActionKey: action, Capability: capability,
+			TargetType: mappingProfileTargetType, TargetID: profileID,
+			ExpectedVersion: &expectedVersion,
+			ActorTenantIDs:  append([]string(nil), request.ActorTenantIDs...),
+			StepUpToken:     strings.TrimSpace(r.Header.Get(authstepup.StepUpTokenHeader)),
+			RequestID:       request.Context.RequestID,
+		},
+	)
+	if err != nil || !decision.Allowed {
+		code := decision.Code
+		if code == "" {
+			code = "auth.step_up_fresh_proof_unavailable"
+		}
+		writeMappingProblem(w, request.Context.RequestID, code)
+		return
+	}
 	key, ok := mappingIdempotencyKey(w, request.Context.RequestID, r)
 	if !ok {
 		return
@@ -289,10 +329,10 @@ func (handlers *HTTPHandlers) profileProtectedMutation(
 	command := ActivateProfileCommand{
 		Context: request.Context, ProfileID: profileID,
 		ExpectedVersion: body.ExpectedVersion, IdempotencyKey: key,
-		Protection: request.Protection,
+		Authorization: authorization,
 	}
 	var result ProfileMutationResult
-	var err error
+	err = nil
 	if activate {
 		result, err = handlers.config.Profiles.Activate(r.Context(), command)
 	} else {

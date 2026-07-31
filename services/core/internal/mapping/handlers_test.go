@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
 )
 
@@ -93,23 +94,34 @@ func TestMappingHandlerSuggestionListBoundsCursorAndReturnsSafeFields(t *testing
 func TestMappingHandlerActivationDelegatesOnlyAfterExactCapability(t *testing.T) {
 	fixture := newMappingHandlerFixture()
 	profileID := uuid.NewString()
-	request := httptest.NewRequest(http.MethodPost, "/v1/mapping/profiles/"+profileID+"/activate", bytes.NewBufferString(`{"expected_version":2}`))
-	request.Header.Set("Idempotency-Key", "handler-activate-0001")
-	request = withMappingURLParam(request, "mapping_profile_id", profileID)
+	newRequest := func() *http.Request {
+		request := httptest.NewRequest(http.MethodPost, "/v1/mapping/profiles/"+profileID+"/activate", bytes.NewBufferString(`{"expected_version":2}`))
+		request.Header.Set("Idempotency-Key", "handler-activate-0001")
+		return withMappingURLParam(request, "mapping_profile_id", profileID)
+	}
 
 	response := httptest.NewRecorder()
-	fixture.handlers.ActivateProfile(response, request)
+	fixture.handlers.ActivateProfile(response, newRequest())
 	if response.Code != http.StatusForbidden || fixture.profile.activateCalls != 0 {
 		t.Fatalf("denied activate response=%d calls=%d", response.Code, fixture.profile.activateCalls)
 	}
 
 	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileActivate}
+	harness := newMappingProfileAuthorizationHarness(t, fixture.request.Context, profileID, 2, true)
+	fixture.handlers.config.ProfileGuard = harness.guard
+	fixture.request.AuthContext = harness.request.AuthContext
+	fixture.request.ActorTenantIDs = []string{fixture.request.Context.Scope.TenantID}
+	request := newRequest()
+	request.Header.Set(authstepup.StepUpTokenHeader, harness.request.StepUpToken)
 	response = httptest.NewRecorder()
 	fixture.handlers.ActivateProfile(response, request)
 	if response.Code != http.StatusOK || fixture.profile.activateCalls != 1 ||
 		fixture.profile.activate.ProfileID != profileID ||
 		fixture.profile.activate.ExpectedVersion != 2 {
 		t.Fatalf("activate response=%d command=%#v body=%s", response.Code, fixture.profile.activate, response.Body.String())
+	}
+	if _, sealed := fixture.profile.activate.Authorization.Snapshot(); !sealed {
+		t.Fatal("handler did not pass guard-issued sealed profile authorization")
 	}
 }
 

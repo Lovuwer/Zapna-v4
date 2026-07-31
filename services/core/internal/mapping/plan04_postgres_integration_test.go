@@ -183,8 +183,9 @@ func plan04ProfileMutation(
 		IdempotencyKey:  key,
 		RequestHash:     mappingDigest("plan04-profile-mutation", []byte(hash)),
 		ProtectedAction: hash, Capability: mappingMutationCapability,
-		AuthorizationDiff: map[string]any{"decision": "allow"},
-		Now:               fixedMappingNow(),
+		AuthorizationTargetHash: mappingDigest("plan04-profile-authorization", []byte(hash)),
+		AuthorizationDiff:       map[string]any{"decision": "allow"},
+		Now:                     fixedMappingNow(),
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,12 @@ import (
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
 )
+
+type mappingStoredResponseStore interface {
+	BeginTx(context.Context, coredb.Tx, idempotency.Record) (idempotency.BeginResult, error)
+	CompleteStoredResponseTx(context.Context, coredb.Tx, idempotency.StoredResponseCompletion) error
+	LoadStoredReplayTx(context.Context, coredb.Tx, string, string, string, string) (idempotency.Record, error)
+}
 
 func (store *PostgresMappingStore) Run(
 	ctx context.Context,
@@ -104,11 +111,8 @@ func (store *PostgresMappingStore) Decide(
 		}
 		switch begin.Outcome {
 		case idempotency.BeginReplay, idempotency.BeginTerminalReplay:
-			if err := json.Unmarshal(begin.Record.ResponseBody, &result); err != nil {
-				return ErrMappingIdempotencyConflict
-			}
-			result.Replayed = true
-			return nil
+			result, err = store.loadDecisionReplayTx(ctx, tx, request)
+			return err
 		case idempotency.BeginKeyReuse:
 			return ErrMappingIdempotencyConflict
 		case idempotency.BeginInProgress:
@@ -202,7 +206,17 @@ func (store *PostgresMappingStore) CreateProfile(
 		if err != nil {
 			return err
 		}
-		if handled, err := decodeProfileReplay(begin, &result); handled {
+		if begin.Outcome == idempotency.BeginReplay ||
+			begin.Outcome == idempotency.BeginTerminalReplay {
+			result, err = store.loadProfileReplayTx(ctx, tx, profileReplayExpectation{
+				Context: request.Context, Scope: MappingProfileCreateIdempotencyScope,
+				Key: request.IdempotencyKey, RequestHash: request.RequestHash,
+				Status: http.StatusCreated, CreatedFromRunID: request.MappingRunID,
+				State: ProfileStateApproved, StateVersion: 1, RestoredMode: "none",
+			})
+			return err
+		}
+		if handled, err := rejectNonStartedReplay(begin); handled {
 			return err
 		}
 		if _, err := store.queries.LockV2035MappingProfileScope(
@@ -326,7 +340,8 @@ func (store *PostgresMappingStore) mutateProfile(
 		!canonicalMappingUUID(request.ProfileID) || request.ExpectedVersion < 1 ||
 		!validOpaqueMappingKey(request.IdempotencyKey) ||
 		request.RequestHash == "" || request.ProtectedAction == "" ||
-		request.Capability == "" || request.Now.IsZero() {
+		request.Capability == "" || request.AuthorizationTargetHash == "" ||
+		request.Now.IsZero() {
 		return ProfileMutationResult{}, ErrMappingRequest
 	}
 	var result ProfileMutationResult
@@ -338,7 +353,25 @@ func (store *PostgresMappingStore) mutateProfile(
 		if err != nil {
 			return err
 		}
-		if handled, err := decodeProfileReplay(begin, &result); handled {
+		if begin.Outcome == idempotency.BeginReplay ||
+			begin.Outcome == idempotency.BeginTerminalReplay {
+			state := ProfileStateRevoked
+			if activate {
+				state = ProfileStateActive
+			}
+			restoredMode := "active_predecessor_optional"
+			if activate {
+				restoredMode = "superseded_optional"
+			}
+			result, err = store.loadProfileReplayTx(ctx, tx, profileReplayExpectation{
+				Context: request.Context, Scope: scope, Key: request.IdempotencyKey,
+				RequestHash: request.RequestHash, Status: http.StatusOK,
+				ProfileID: request.ProfileID, State: state,
+				StateVersion: request.ExpectedVersion + 1, RestoredMode: restoredMode,
+			})
+			return err
+		}
+		if handled, err := rejectNonStartedReplay(begin); handled {
 			return err
 		}
 		if _, err := store.queries.LockV2035MappingProfileScope(
@@ -500,7 +533,7 @@ func (store *PostgresMappingStore) beginPlan04Tx(
 	if !ok {
 		return idempotency.BeginResult{}, ErrMappingRequest
 	}
-	begin, err := store.idempotency.BeginTx(ctx, tx, idempotency.Record{
+	begin, err := store.storedResponses.BeginTx(ctx, tx, idempotency.Record{
 		TenantID: request.Scope.TenantID, Scope: scope, Key: key,
 		RequestHash: hash, ActorType: actorType, ActorID: request.ActorID,
 		RequestID: request.RequestID, ExpiresAt: now.UTC().Add(24 * time.Hour),
@@ -525,7 +558,7 @@ func (store *PostgresMappingStore) completePlan04Tx(
 	if err != nil {
 		return err
 	}
-	err = store.idempotency.CompleteStoredResponseTx(
+	err = store.storedResponses.CompleteStoredResponseTx(
 		idempotency.ContextWithIdempotencyAttempt(ctx, attemptID),
 		tx,
 		idempotency.StoredResponseCompletion{
@@ -539,17 +572,8 @@ func (store *PostgresMappingStore) completePlan04Tx(
 	return mapMappingIdempotencyError(err)
 }
 
-func decodeProfileReplay(
-	begin idempotency.BeginResult,
-	result *ProfileMutationResult,
-) (bool, error) {
+func rejectNonStartedReplay(begin idempotency.BeginResult) (bool, error) {
 	switch begin.Outcome {
-	case idempotency.BeginReplay, idempotency.BeginTerminalReplay:
-		if err := json.Unmarshal(begin.Record.ResponseBody, result); err != nil {
-			return true, ErrMappingIdempotencyConflict
-		}
-		result.Replayed = true
-		return true, nil
 	case idempotency.BeginKeyReuse:
 		return true, ErrMappingIdempotencyConflict
 	case idempotency.BeginInProgress:
@@ -558,6 +582,193 @@ func decodeProfileReplay(
 		return false, nil
 	default:
 		return true, ErrMappingIdempotencyConflict
+	}
+}
+
+func (store *PostgresMappingStore) loadDecisionReplayTx(
+	ctx context.Context,
+	tx coredb.Tx,
+	request DecisionPersistenceRequest,
+) (DecisionResult, error) {
+	record, err := store.storedResponses.LoadStoredReplayTx(
+		ctx, tx, request.Context.Scope.TenantID, MappingDecisionIdempotencyScope,
+		request.IdempotencyKey, request.RequestHash,
+	)
+	if err != nil {
+		return DecisionResult{}, mapMappingReplayError(err)
+	}
+	if !mappingReplayRecordMatches(
+		record, request.Context, MappingDecisionIdempotencyScope,
+		request.IdempotencyKey, request.RequestHash, http.StatusOK,
+	) {
+		return DecisionResult{}, ErrMappingIdempotencyConflict
+	}
+	var result DecisionResult
+	if err := json.Unmarshal(record.ResponseBody, &result); err != nil ||
+		result.Replayed ||
+		result.Suggestion.Scope != request.Context.Scope ||
+		result.Suggestion.SuggestionID != request.SuggestionID ||
+		result.Suggestion.ReviewState != request.ReviewState ||
+		result.Suggestion.Version != request.ExpectedVersion+1 ||
+		!validDecodedMappingSuggestion(result.Suggestion) {
+		return DecisionResult{}, ErrMappingIdempotencyConflict
+	}
+	if request.ReviewState == ReviewStateEdited &&
+		result.Suggestion.Suggestion.SuggestedValue != request.EditedValue {
+		return DecisionResult{}, ErrMappingIdempotencyConflict
+	}
+	result.Replayed = true
+	return result, nil
+}
+
+type profileReplayExpectation struct {
+	Context          RequestContext
+	Scope            string
+	Key              string
+	RequestHash      string
+	Status           int
+	ProfileID        string
+	CreatedFromRunID string
+	State            ProfileState
+	StateVersion     int64
+	RestoredMode     string
+}
+
+func (store *PostgresMappingStore) loadProfileReplayTx(
+	ctx context.Context,
+	tx coredb.Tx,
+	expected profileReplayExpectation,
+) (ProfileMutationResult, error) {
+	record, err := store.storedResponses.LoadStoredReplayTx(
+		ctx, tx, expected.Context.Scope.TenantID, expected.Scope,
+		expected.Key, expected.RequestHash,
+	)
+	if err != nil {
+		return ProfileMutationResult{}, mapMappingReplayError(err)
+	}
+	if !mappingReplayRecordMatches(
+		record, expected.Context, expected.Scope, expected.Key,
+		expected.RequestHash, expected.Status,
+	) {
+		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+	}
+	var result ProfileMutationResult
+	if err := json.Unmarshal(record.ResponseBody, &result); err != nil ||
+		result.Replayed ||
+		result.Profile.Scope != expected.Context.Scope ||
+		result.Profile.State != expected.State ||
+		result.Profile.StateVersion != expected.StateVersion ||
+		expected.ProfileID != "" && result.Profile.MappingProfileID != expected.ProfileID ||
+		expected.CreatedFromRunID != "" && result.Profile.CreatedFromRunID != expected.CreatedFromRunID ||
+		!validDecodedMappingProfile(result.Profile) {
+		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+	}
+	if result.Restored != nil &&
+		(result.Restored.Scope != expected.Context.Scope ||
+			result.Restored.ImportKind != result.Profile.ImportKind ||
+			!validDecodedMappingProfile(*result.Restored)) {
+		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+	}
+	switch expected.RestoredMode {
+	case "none":
+		if result.Restored != nil {
+			return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+		}
+	case "superseded_optional":
+		if result.Restored != nil &&
+			(result.Restored.MappingProfileID == result.Profile.MappingProfileID ||
+				result.Restored.State != ProfileStateSuperseded ||
+				result.Restored.ProfileVersion >= result.Profile.ProfileVersion) {
+			return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+		}
+	case "active_predecessor_optional":
+		if result.Restored != nil &&
+			(result.Restored.MappingProfileID == result.Profile.MappingProfileID ||
+				result.Restored.State != ProfileStateActive ||
+				result.Profile.ProfileVersion < 2 ||
+				result.Restored.ProfileVersion != result.Profile.ProfileVersion-1) {
+			return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+		}
+	default:
+		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+	}
+	result.Replayed = true
+	return result, nil
+}
+
+func mappingReplayRecordMatches(
+	record idempotency.Record,
+	request RequestContext,
+	scope string,
+	key string,
+	hash string,
+	status int,
+) bool {
+	actorType, ok := mappingActorType(request.ActorID)
+	return ok &&
+		record.TenantID == request.Scope.TenantID &&
+		record.Scope == scope &&
+		record.Key == key &&
+		record.RequestHash == hash &&
+		record.ResponseStatus == status &&
+		record.State == idempotency.StateCompleted &&
+		record.ActorType == actorType &&
+		record.ActorID == request.ActorID &&
+		len(record.ResponseBody) > 0
+}
+
+func validDecodedMappingProfile(profile MappingProfile) bool {
+	if !profile.Scope.valid() ||
+		!canonicalMappingUUID(profile.MappingProfileID) ||
+		!canonicalMappingUUID(profile.ParseRunID) ||
+		!canonicalMappingUUID(profile.CreatedFromRunID) ||
+		profile.ProfileVersion < 1 || profile.StateVersion < 1 ||
+		!profile.State.Valid() ||
+		!validMappingActorRef(profile.ApprovedByActorID) {
+		return false
+	}
+	targets := make([]TargetField, 0, len(profile.FieldMap))
+	for target, sourceRef := range profile.FieldMap {
+		if sourceRef == "" {
+			return false
+		}
+		targets = append(targets, target)
+	}
+	return ValidateProfile(profile.ImportKind, targets) == nil
+}
+
+func validDecodedMappingSuggestion(suggestion StoredSuggestion) bool {
+	if !suggestion.Scope.valid() ||
+		!canonicalMappingUUID(suggestion.MappingRunID) ||
+		!canonicalMappingUUID(suggestion.ParseRunID) ||
+		!canonicalMappingUUID(suggestion.SuggestionID) ||
+		suggestion.SuggestionKey == "" ||
+		!suggestion.ProviderKey.Valid() ||
+		!suggestion.ReviewState.Valid() ||
+		suggestion.ReviewState == ReviewStateSuggested ||
+		suggestion.ReviewState == ReviewStateExpired ||
+		!validMappingActorRef(suggestion.ReviewedByActorID) ||
+		suggestion.Version < 2 {
+		return false
+	}
+	if suggestion.ProviderKey == ProviderNone {
+		if suggestion.ProviderResultHash != "" {
+			return false
+		}
+	} else if !strings.HasPrefix(suggestion.ProviderResultHash, "sha256:") {
+		return false
+	}
+	return ValidateSuggestion(suggestion.Suggestion) == nil
+}
+
+func mapMappingReplayError(err error) error {
+	switch {
+	case errors.Is(err, idempotency.ErrWrongRequestHash),
+		errors.Is(err, idempotency.ErrDurableReplayUnverified),
+		errors.Is(err, idempotency.ErrRecordNotFound):
+		return ErrMappingIdempotencyConflict
+	default:
+		return err
 	}
 }
 

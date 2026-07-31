@@ -3,6 +3,7 @@ package mapping
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -11,6 +12,20 @@ import (
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/importparser"
 )
+
+func TestMappingProfileCommandsRequireSealedV2026Authorization(t *testing.T) {
+	commandType := reflect.TypeOf(ActivateProfileCommand{})
+	field, ok := commandType.FieldByName("Authorization")
+	if !ok {
+		t.Fatal("activation command lacks sealed resource authorization")
+	}
+	if field.Type != reflect.TypeOf(authstepup.ProtectedResourceRouteAuthorization{}) {
+		t.Fatalf("authorization field type = %v, want ProtectedResourceRouteAuthorization", field.Type)
+	}
+	if _, legacy := commandType.FieldByName("Protection"); legacy {
+		t.Fatal("activation command retains caller-constructible legacy protection")
+	}
+}
 
 func TestMappingProfileRequiresEverySuggestionReviewedAndKindTargetsComplete(t *testing.T) {
 	kind := importparser.ImportKindFreshProduceSheet
@@ -48,14 +63,14 @@ func TestMappingProfileActivationUsesExactV2026ProtectedAction(t *testing.T) {
 	service := NewProfileService(ProfileServiceConfig{Store: store, Now: func() time.Time { return now }})
 	request := validMappingRequestContext()
 	profileID := store.activateResult.Profile.MappingProfileID
-	protection := readyMappingProtection(request, now, authz.CapabilityMappingProfileActivate)
+	authorization := newMappingProfileAuthorizationHarness(t, request, profileID, 1, true).authorize(t)
 
 	result, err := service.Activate(context.Background(), ActivateProfileCommand{
 		Context:         request,
 		ProfileID:       profileID,
 		ExpectedVersion: 1,
 		IdempotencyKey:  "profile-activate-0001",
-		Protection:      protection,
+		Authorization:   authorization,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -68,10 +83,10 @@ func TestMappingProfileActivationUsesExactV2026ProtectedAction(t *testing.T) {
 		t.Fatalf("protected activation = %#v", store.lastActivate)
 	}
 
-	protection.Auth.Capabilities.Capabilities = []string{authz.CapabilityMappingProfileRevoke}
+	wrongAuthorization := newMappingProfileAuthorizationHarness(t, request, profileID, 1, false).authorize(t)
 	if _, err := service.Activate(context.Background(), ActivateProfileCommand{
 		Context: request, ProfileID: profileID, ExpectedVersion: 1,
-		IdempotencyKey: "profile-activate-0002", Protection: protection,
+		IdempotencyKey: "profile-activate-0002", Authorization: wrongAuthorization,
 	}); !errors.Is(err, ErrMappingAuthorization) {
 		t.Fatalf("wrong capability error = %v", err)
 	}
@@ -90,10 +105,11 @@ func TestMappingProfileRevokeUsesExactV2026ProtectedActionAndNoProvider(t *testi
 	}
 	service := NewProfileService(ProfileServiceConfig{Store: store, Now: func() time.Time { return now }})
 	request := validMappingRequestContext()
+	profileID := store.revokeResult.Profile.MappingProfileID
 	result, err := service.Revoke(context.Background(), RevokeProfileCommand{
-		Context: request, ProfileID: store.revokeResult.Profile.MappingProfileID,
+		Context: request, ProfileID: profileID,
 		ExpectedVersion: 2, IdempotencyKey: "profile-revoke-0001",
-		Protection: readyMappingProtection(request, now, authz.CapabilityMappingProfileRevoke),
+		Authorization: newMappingProfileAuthorizationHarness(t, request, profileID, 2, false).authorize(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -143,36 +159,6 @@ func reviewedColumnSuggestions(kind importparser.ImportKind, fields ...TargetFie
 		})
 	}
 	return result
-}
-
-func readyMappingProtection(
-	request RequestContext,
-	now time.Time,
-	capability string,
-) ProfileProtection {
-	return ProfileProtection{
-		Auth: authstepup.AuthContext{
-			ActorID: request.ActorID, ActorType: authstepup.ActorTypeTenantMember,
-			TenantID: request.Scope.TenantID,
-			Capabilities: authstepup.CapabilitySnapshot{
-				ActorID: request.ActorID, ActorType: authstepup.ActorTypeTenantMember,
-				TenantID: request.Scope.TenantID, LoadedAt: now.Add(-time.Minute),
-				ExpiresAt: now.Add(time.Minute), Capabilities: []string{capability},
-			},
-		},
-		Checks: authstepup.ProtectedActionChecks{
-			Registry:           authstepup.VerifiedRegistry("registry"),
-			Target:             authstepup.VerifiedTarget("target"),
-			Tenant:             authstepup.VerifiedTenant("tenant"),
-			Device:             authstepup.VerifiedDevice("device"),
-			PhoneRisk:          authstepup.VerifiedPhoneRisk("phone"),
-			Nonce:              authstepup.VerifiedNonce("nonce"),
-			TokenState:         authstepup.VerifiedTokenState("token"),
-			Audit:              authstepup.VerifiedAudit("audit"),
-			ChallengeCreatedAt: now.Add(-time.Minute), ProofTime: now.Add(-time.Second),
-			ProofMaxAge: 2 * time.Minute, Now: now,
-		},
-	}
 }
 
 type profileStoreStub struct {
