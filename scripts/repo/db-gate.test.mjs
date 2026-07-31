@@ -1025,6 +1025,104 @@ test("V2-068 database gate rejects later broad table privileges", () => {
   }
 });
 
+test("V2-068 database gate rejects later security and bootstrap weakening", () => {
+  const reviewed = v2068ReviewedMigrationSource;
+  const mutations = [
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."listing_stock_account" DISABLE ROW LEVEL SECURITY;',
+      ),
+      ["DRIFT-DB-V2-068-TENANT-RLS"],
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "DROP INDEX public.listing_stock_account_source_fact_idx;",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "ALTER TABLE public.listing_stock_account DROP CONSTRAINT listing_stock_account_source_complete_check;",
+      ),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        "REVOKE UPDATE ON TABLE public.listing_stock_account FROM zapna_core_runtime;",
+      ),
+      ["DRIFT-DB-V2-068-RUNTIME-ACL"],
+    ],
+    [
+      insertBeforeV2068Down(
+        reviewed,
+        'ALTER TABLE "public"."stock_snapshot" DISABLE TRIGGER stock_snapshot_v2_068_account_coverage;',
+      ),
+      [
+        "DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION",
+        "DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE",
+      ],
+    ],
+    [
+      reviewed.replace(
+        "REVOKE ALL ON FUNCTION public.v2_068_reject_overcommitment_exception_mutation()\n" +
+          "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
+        "",
+      ),
+      ["DRIFT-DB-V2-068-IMMUTABLE-EXCEPTION"],
+    ],
+    [
+      reviewed.replace(
+        "REVOKE ALL ON FUNCTION public.v2_068_cover_stock_snapshot_insert()\n" +
+          "  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;\n",
+        "",
+      ),
+      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+    ],
+    [
+      reviewed.replace(
+        /  IF inserted_count <> source_count[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_scan\$;/,
+        "END\n$v2_068_bounded_scan$;",
+      ),
+      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+    ],
+    [
+      reviewed
+        .replace(
+          "  LOCK TABLE public.stock_snapshot IN SHARE ROW EXCLUSIVE MODE;\n\n",
+          "",
+        )
+        .replace(
+          /  IF current_setting\('transaction_isolation'\) <> 'read committed' THEN[\s\S]*?  END IF;\nEND\n\$v2_068_bounded_preflight\$;/,
+          "END\n$v2_068_bounded_preflight$;",
+        ),
+      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+    ],
+    [
+      insertBeforeV2068BoundedScanEnd(
+        reviewed,
+        "UPDATE public.listing_stock_account SET version = version + 1;",
+      ),
+      ["DRIFT-DB-V2-068-ZERO-UNKNOWN-COVERAGE"],
+    ],
+    [
+      reviewed.replace("  source_fact_id TEXT,\n", "  source_fact_id TEXT NOT NULL,\n"),
+      ["DRIFT-DB-V2-068-STOCK-ACCOUNT-SCHEMA"],
+    ],
+  ];
+
+  for (const [changed, expectedCodes] of mutations) {
+    assert.notEqual(changed, reviewed);
+    assertV2068FailsOnly(
+      collectV2068SemanticChecks(changed),
+      expectedCodes,
+    );
+  }
+});
+
 test("V2-068 database gate rejects early-return and business-rebase coverage bodies", () => {
   const reviewed = v2068ReviewedMigrationSource;
   const earlyReturn = reviewed.replace(
@@ -7013,6 +7111,16 @@ function insertIntoV2068Preflight(source, statement) {
       `BEGIN\n  ${statement}\n  IF session_user <> 'zapna_core_migrator'\n` +
       "     OR current_user <> 'zapna_core_owner'",
   );
+}
+
+function insertBeforeV2068BoundedScanEnd(source, statement) {
+  const marker = "END\n$v2_068_bounded_scan$;";
+  assert.equal(
+    source.split(marker).length,
+    2,
+    "reviewed candidate needs one bounded scan body",
+  );
+  return source.replace(marker, `  ${statement}\nEND\n$v2_068_bounded_scan$;`);
 }
 
 async function readV2033Contract() {
