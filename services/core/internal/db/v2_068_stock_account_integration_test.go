@@ -16,7 +16,10 @@ import (
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
-const v2068TestTimeout = 5 * time.Minute
+const (
+	v2068TestTimeout         = 5 * time.Minute
+	v2068PreMigrationVersion = 202607300026
+)
 
 type v2068StockFixture struct {
 	tenantID       string
@@ -85,9 +88,9 @@ func TestV2068StockAccountBootstrap(t *testing.T) {
 	}()
 
 	assertV2068UnscopedSeedDenied(t, ctx, staged.Runtime)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantA, false, true)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantB, false, true)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantPublisherFirst, false, false)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantA, true, true)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantB, true, true)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantPublisherFirst, true, false)
 	assertV2068TenantContextExpiresAtCommit(t, ctx, staged.Runtime, v2068TenantA)
 	sourceSecurityBefore := readV2068SourceSecurityFingerprint(t, ctx, staged.Runtime)
 
@@ -136,7 +139,7 @@ func TestV2068StockAccountBootstrap(t *testing.T) {
 		    AND mode = 'ShareRowExclusiveLock'
 		    AND NOT granted
 		)
-	`, "migration waiting behind publisher-first stock_snapshot lock")
+	`, "migration waiting behind publisher-first stock_snapshot lock", applyResult)
 
 	releasePublisherFn()
 	if err := <-publisherResult; err != nil {
@@ -381,7 +384,7 @@ func TestV2068StockAccountConcurrentCreate(t *testing.T) {
 		    AND mode = 'ShareLock'
 		    AND NOT granted
 		)
-	`, "second snapshot insert waiting on the first transaction")
+	`, "second snapshot insert waiting on the first transaction", secondResult)
 
 	releaseFirstFn()
 	if err := <-firstResult; !errors.Is(err, rollbackMarker) {
@@ -426,7 +429,12 @@ func openV2068StagedFixture(
 	if err != nil {
 		t.Fatalf("resolve migration directory: %v", err)
 	}
-	fixture, cleanup, err := integrationdb.OpenMigratedStaged(ctx, migrationDir, prefix)
+	fixture, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
+		ctx,
+		migrationDir,
+		prefix,
+		v2068PreMigrationVersion,
+	)
 	if err != nil {
 		t.Fatalf("open staged authority fixture: %v", err)
 	}
@@ -471,17 +479,18 @@ func assertV2068ParityFailureRollsBack(t *testing.T, ctx context.Context) {
 			"'::uuid\n    ORDER BY",
 	)
 
-	staged, cleanup, err := integrationdb.OpenMigratedStaged(
+	staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
 		ctx,
 		migrationDir,
 		"v2068-parity-rollback",
+		v2068PreMigrationVersion,
 	)
 	if err != nil {
 		t.Fatalf("open parity-fault staged fixture: %v", err)
 	}
 	defer cleanupV2068Fixture(t, cleanup)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantA, false, true)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantB, false, true)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantA, true, true)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantB, true, true)
 	sourceSecurityBefore := readV2068SourceSecurityFingerprint(t, ctx, staged.Runtime)
 
 	if err := staged.ApplyRepositoryHead(ctx); err == nil {
@@ -501,10 +510,11 @@ func assertV2068HostileIsolationRollsBack(t *testing.T, ctx context.Context) {
 		"-- +goose Up\nSET TRANSACTION ISOLATION LEVEL REPEATABLE READ;\n",
 	)
 
-	staged, cleanup, err := integrationdb.OpenMigratedStaged(
+	staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
 		ctx,
 		migrationDir,
 		"v2068-hostile-isolation",
+		v2068PreMigrationVersion,
 	)
 	if err != nil {
 		t.Fatalf("open hostile-isolation staged fixture: %v", err)
@@ -536,16 +546,17 @@ func assertV2068MigrationFirstBarrier(t *testing.T, ctx context.Context) {
 			"  IF current_setting",
 	)
 
-	staged, cleanup, err := integrationdb.OpenMigratedStaged(
+	staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
 		ctx,
 		migrationDir,
 		"v2068-migration-first",
+		v2068PreMigrationVersion,
 	)
 	if err != nil {
 		t.Fatalf("open migration-first staged fixture: %v", err)
 	}
 	defer cleanupV2068Fixture(t, cleanup)
-	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantMigrationFirst, false, false)
+	seedV2068Listing(t, ctx, staged.Runtime, v2068TenantMigrationFirst, true, false)
 
 	blocker, err := staged.Runtime.Acquire(ctx)
 	if err != nil {
@@ -580,7 +591,7 @@ func assertV2068MigrationFirstBarrier(t *testing.T, ctx context.Context) {
 		    AND mode = 'ShareRowExclusiveLock'
 		    AND granted
 		)
-	`, "migration holding stock_snapshot before trigger installation")
+	`, "migration holding stock_snapshot before trigger installation", applyResult)
 
 	publisherResult := make(chan error, 1)
 	go func() {
@@ -602,7 +613,7 @@ func assertV2068MigrationFirstBarrier(t *testing.T, ctx context.Context) {
 		    AND mode = 'RowExclusiveLock'
 		    AND NOT granted
 		)
-	`, "publisher waiting behind migration-first stock_snapshot lock")
+	`, "publisher waiting behind migration-first stock_snapshot lock", publisherResult)
 
 	releaseAdvisory()
 	if err := <-applyResult; err != nil {
@@ -1332,11 +1343,17 @@ func waitV2068DatabasePredicate(
 	pool *pgxpool.Pool,
 	query string,
 	description string,
+	earlyResult <-chan error,
 ) {
 	t.Helper()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		select {
+		case err := <-earlyResult:
+			t.Fatalf("%s ended before the expected barrier: %v", description, err)
+		default:
+		}
 		var ready bool
 		if err := pool.QueryRow(ctx, query).Scan(&ready); err != nil {
 			t.Fatalf("inspect %s: %v", description, err)
