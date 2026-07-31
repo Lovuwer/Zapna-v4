@@ -352,3 +352,15 @@ The exact commands, exits, and summaries are recorded in
   rollback drills, and whole-system readiness remain outside this plan set.
 
 `PRODUCTION_READINESS: BLOCK_NOT_PRODUCTION_READY`
+
+## 13. Appended current-facts read compatibility plan
+
+[V2-039 Plan 11](V2-039-11-current-commercial-facts-public-read-handoff.md)
+is the append-only correction for the missing operator read. It freezes
+`GET /v1/operator/commercial-configuration`, operation
+`getCurrentCommercialConfiguration`, the configured/version-zero response,
+and the V2-050 handoff without rewriting Plans 01-10.
+
+Plan 11 requires reviewed V2-026 Plan 28. V2-039 Plan 11 and the independently
+ordered V2-025 Plan 07 then precede V2-013 Plan 04; all three product/consumer
+contracts must merge before serialized V2-050 registers or generates the read.

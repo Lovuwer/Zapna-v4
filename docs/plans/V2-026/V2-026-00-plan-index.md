@@ -57,8 +57,9 @@
 - [ ] Run `V2-026-24-import-control-room-permissions.md` and `V2-026-25-import-control-room-permissions-review.md` before any import-control-room or commercial-configuration route relies on the added capability and protected-action vocabulary.
 - [ ] Run `V2-026-26-commercial-configuration-target-binding.md` after V2-026 Plans 24 and 25 and V2-039 Plans 01 through 06, and before V2-039 Plan 09. It supplies the source-neutral target-ID parser, capability-before-resource loading for every resource binding, injected typed facts-source port, authoritative scope/version binding, unforgeable guard result, and exact later Plan 09 V2-004 consumer handoff. It owns no PostgreSQL query, commercialconfig adapter, route, runtime wiring, or idempotency composition fixture.
 - [ ] Run `V2-026-27-commercial-configuration-target-binding-review.md` with one independent `gpt-5.6-luna` reviewer at `max` after Plan 26. V2-039 Plan 09 remains blocked until the Plan 26 plan, implementation, and approving Plan 27 review commits are merged and an accepted V2-039-owned Plans 09-10 revalidation commit has amended V2-039 Plan 00/09/10 to enumerate the exact concrete source files, unit/integration tests, current-target query/reader changes, signed-scan proof, and production runtime-identity ACL/RLS proof. Record its merge SHA and require `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` to exit `0` on the Plan 09 execution base. Absence, incomplete scope, or failed ancestry is `BLOCKED_SCOPE_ESCAPE`; V2-026 does not edit those V2-039 documents. Plan 09 then owns the concrete V2-039 commercialconfig facts-source adapter/query and its database/ACL evidence.
+- [ ] Run `V2-026-28-commercial-configuration-read-permission.md` after reviewed Plans 24-27 and before V2-039 Plan 11 or serialized V2-050 registration. It adds only `commercial.configuration.read` and exact owner/operator provisioning; it adds no protected action, SQL, route, OpenAPI, or runtime behavior.
 - [ ] Keep the commercial activation route unavailable until serialized V2-050 integration composes the accepted V2-039 facts source into the accepted V2-026 resource-target mux and independently verifies that wiring. V2-013 owns only its thin transport adapter and never owns backend runtime composition.
-- [ ] Run `V2-026-23-production-readiness-review.md` only after every accepted V2-026 implementation/review slice, including Plans 24 through 27, attaches fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
+- [ ] Run `V2-026-23-production-readiness-review.md` only after every accepted V2-026 implementation/review slice, including Plans 24 through 28, attaches fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
 
 ## Parallel Agent Split
 
@@ -69,7 +70,7 @@
 - [ ] Agent E owns session context, logout, session list/revoke, Kratos adapter integration, and idempotent replay: plans 10, 12, and 13.
 - [ ] Agent F owns two-person approval, support recovery, staff proof, RLS denial, and support runbook hooks: plans 17 and 18.
 - [ ] Agent G owns background jobs, observability, dashboards, alerts, client analytics, rollout evidence, and production readiness: plans 19, 21, 22, and 23.
-- [ ] The V2-026 implementation owner owns Plans 24 and 26; the sole required reviewer/adjudicator for Plans 25 and 27 is independent `gpt-5.6-luna` at `max` and cannot approve its own implementation.
+- [ ] The V2-026 implementation owner owns Plans 24, 26, and 28; the sole required reviewer/adjudicator for Plans 25 and 27 is independent `gpt-5.6-luna` at `max` and cannot approve its own implementation. Plan 28 also requires a fresh independent Luna-max review before its handoff is accepted.
 - [ ] Every fresh or repeated queue review for Plans 25 and 27 uses that Luna-max reviewer. Earlier review packets are historical evidence only and do not satisfy, replace, approve, or adjudicate the current queue gate.
 - [ ] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification evidence, reviewer packet, and declared scope.
 
@@ -118,6 +119,7 @@
 | Independent import-control-room permission review | `V2-026-25-import-control-room-permissions-review.md` |
 | Commercial-configuration target identity, capability-before-resource/no-oracle ordering, injected facts-source port, authoritative scope/version binding, sealed guard result, V2-039 Plans 09-10 revalidation ancestry prerequisite, and V2-039/V2-004 handoff; no concrete SQL or wiring | `V2-026-26-commercial-configuration-target-binding.md` |
 | Independent Luna-max commercial-configuration target-binding review plus V2-050 wiring gate | `V2-026-27-commercial-configuration-target-binding-review.md` |
+| Least-privilege current-commercial read capability, owner/operator provisioning, concealment order, and negative grants | `V2-026-28-commercial-configuration-read-permission.md` |
 
 ## Verification Commands
 

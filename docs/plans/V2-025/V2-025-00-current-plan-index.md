@@ -136,10 +136,15 @@ or independent catalog/stock transaction is permitted.
    runtime wiring.
 6. [V2-025-06](V2-025-06-evidence-review-and-readiness.md) runs the final
    evidence and independent review loop.
+7. [V2-025-07](V2-025-07-catalog-import-run-detail-read-contract.md) is the
+   append-only correction for the missing run-detail service and
+   `GET /v1/catalog-import/runs/{import_run_id}`. Despite its appended number,
+   it must be reviewed and merged before Plan 05 starts or resumes.
 
 Plans are serialized by number. A later plan may start only after the previous
 implementation checkpoint has fresh focused verification and independent
-review with no valid P0-P2 finding.
+review with no valid P0-P2 finding, except that appended Plan 07 is an explicit
+pre-Plan-05 authority correction and does not reopen Plans 01-04.
 
 ## Migration reservation
 
@@ -166,9 +171,10 @@ a thin compatibility adapter until an explicit release plan removes it.
 
 ## Completion rule
 
-This plan set is complete only when Plan 06 records exact commands, exit codes,
-selected test counts, zero skips, artifact paths, generated drift status, and
-independent `APPROVE_SLICE_SCOPE` verdicts for the declared repository scope.
+This plan set is complete only when appended Plan 07 has merged before Plan 05
+and Plan 06 records exact commands, exit codes, selected test counts, zero
+skips, artifact paths, generated drift status, and independent
+`APPROVE_SLICE_SCOPE` verdicts for the declared repository scope.
 Terra separately records `APPROVE_PRODUCTION_READY` or
 `BLOCK_NOT_PRODUCTION_READY`; an external rollout-only blocker does not
 invalidate an approved bounded slice. Missing migration authority, focused

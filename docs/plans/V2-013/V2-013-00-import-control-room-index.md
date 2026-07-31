@@ -25,11 +25,14 @@ backend-state rail, and visible provenance/audit details. The later
 
 1. **Plan 01 — typed transport adapters and exact V2-039 handoff.**
    Implement no route/OpenAPI/generated-client/runtime files.
-2. **V2-050 serialized integration.** After V2-035, V2-025, V2-026, and
+2. **Plan 04 — compatibility correction.** Align the typed port with the
+   appended V2-039 current-facts, V2-026 read-permission, and V2-025 run-detail
+   contracts before generated-client integration.
+3. **V2-050 serialized integration.** After V2-035, V2-025, V2-026, and
    V2-039 contracts stabilize, one V2-050 owner adds all routes/OpenAPI/client
    generation/runtime composition.
-3. **Plan 02 — framework-native `/operator/imports` UI.**
-4. **Plan 03 — design review, accessibility, live walkthrough, and independent
+4. **Plan 02 — framework-native `/operator/imports` UI.**
+5. **Plan 03 — design review, accessibility, live walkthrough, and independent
    review.**
 
 ## Dependencies
@@ -57,3 +60,4 @@ V2-024 Plan 12B cutover.
 - `V2-013-01-import-control-room-adapters.md`
 - `V2-013-02-import-control-room-ui.md`
 - `V2-013-03-import-control-room-review-and-walkthrough.md`
+- `V2-013-04-import-control-room-contract-compatibility.md`
