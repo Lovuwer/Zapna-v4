@@ -49,13 +49,17 @@ CREATE TABLE public.listing_stock_account (
     OR
     (
       source_observed_at IS NOT NULL
+      AND source_provenance_kind IS NOT NULL
       AND source_provenance_kind IN (
         'source_field',
         'source_export_metadata',
         'operator_attested'
       )
+      AND source_provenance_hash IS NOT NULL
       AND source_provenance_hash ~ '^sha256:[0-9a-f]{64}$'
+      AND source_fact_id IS NOT NULL
       AND source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
+      AND source_version IS NOT NULL
       AND source_version > 0
     )
   ),
@@ -69,8 +73,11 @@ CREATE TABLE public.listing_stock_account (
     OR
     (
       online_suppressed_at IS NOT NULL
+      AND online_suppression_reason IS NOT NULL
       AND online_suppression_reason = 'picker_unavailable'
+      AND online_suppression_source_producer IS NOT NULL
       AND online_suppression_source_producer ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$'
+      AND online_suppression_source_fact_id IS NOT NULL
       AND online_suppression_source_fact_id ~ '^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$'
     )
   ),

@@ -22,15 +22,15 @@ SELECT
   fulfilled_consumption_after_source_observed_at::bigint
     AS fulfilled_consumption_after_source_observed_at,
   available_to_sell::bigint AS available_to_sell,
-  source_observed_at::timestamptz AS source_observed_at,
-  source_provenance_kind::text AS source_provenance_kind,
-  source_provenance_hash::text AS source_provenance_hash,
-  source_fact_id::text AS source_fact_id,
-  source_version::bigint AS source_version,
-  online_suppressed_at::timestamptz AS online_suppressed_at,
-  online_suppression_reason::text AS online_suppression_reason,
-  online_suppression_source_producer::text AS online_suppression_source_producer,
-  online_suppression_source_fact_id::text AS online_suppression_source_fact_id,
+  source_observed_at,
+  source_provenance_kind,
+  source_provenance_hash,
+  source_fact_id,
+  source_version,
+  online_suppressed_at,
+  online_suppression_reason,
+  online_suppression_source_producer,
+  online_suppression_source_fact_id,
   version::bigint AS version,
   updated_at::timestamptz AS updated_at
 FROM public.listing_stock_account
@@ -57,14 +57,14 @@ type GetV2068StockAccountRow struct {
 	FulfilledConsumptionAfterSourceObservedAt int64
 	AvailableToSell                           int64
 	SourceObservedAt                          pgtype.Timestamptz
-	SourceProvenanceKind                      string
-	SourceProvenanceHash                      string
-	SourceFactID                              string
-	SourceVersion                             int64
+	SourceProvenanceKind                      pgtype.Text
+	SourceProvenanceHash                      pgtype.Text
+	SourceFactID                              pgtype.Text
+	SourceVersion                             pgtype.Int8
 	OnlineSuppressedAt                        pgtype.Timestamptz
-	OnlineSuppressionReason                   string
-	OnlineSuppressionSourceProducer           string
-	OnlineSuppressionSourceFactID             string
+	OnlineSuppressionReason                   pgtype.Text
+	OnlineSuppressionSourceProducer           pgtype.Text
+	OnlineSuppressionSourceFactID             pgtype.Text
 	Version                                   int64
 	UpdatedAt                                 pgtype.Timestamptz
 }
@@ -192,15 +192,15 @@ SELECT
   fulfilled_consumption_after_source_observed_at::bigint
     AS fulfilled_consumption_after_source_observed_at,
   available_to_sell::bigint AS available_to_sell,
-  source_observed_at::timestamptz AS source_observed_at,
-  source_provenance_kind::text AS source_provenance_kind,
-  source_provenance_hash::text AS source_provenance_hash,
-  source_fact_id::text AS source_fact_id,
-  source_version::bigint AS source_version,
-  online_suppressed_at::timestamptz AS online_suppressed_at,
-  online_suppression_reason::text AS online_suppression_reason,
-  online_suppression_source_producer::text AS online_suppression_source_producer,
-  online_suppression_source_fact_id::text AS online_suppression_source_fact_id,
+  source_observed_at,
+  source_provenance_kind,
+  source_provenance_hash,
+  source_fact_id,
+  source_version,
+  online_suppressed_at,
+  online_suppression_reason,
+  online_suppression_source_producer,
+  online_suppression_source_fact_id,
   version::bigint AS version,
   updated_at::timestamptz AS updated_at
 FROM public.listing_stock_account
@@ -228,14 +228,14 @@ type LockV2068StockAccountRow struct {
 	FulfilledConsumptionAfterSourceObservedAt int64
 	AvailableToSell                           int64
 	SourceObservedAt                          pgtype.Timestamptz
-	SourceProvenanceKind                      string
-	SourceProvenanceHash                      string
-	SourceFactID                              string
-	SourceVersion                             int64
+	SourceProvenanceKind                      pgtype.Text
+	SourceProvenanceHash                      pgtype.Text
+	SourceFactID                              pgtype.Text
+	SourceVersion                             pgtype.Int8
 	OnlineSuppressedAt                        pgtype.Timestamptz
-	OnlineSuppressionReason                   string
-	OnlineSuppressionSourceProducer           string
-	OnlineSuppressionSourceFactID             string
+	OnlineSuppressionReason                   pgtype.Text
+	OnlineSuppressionSourceProducer           pgtype.Text
+	OnlineSuppressionSourceFactID             pgtype.Text
 	Version                                   int64
 	UpdatedAt                                 pgtype.Timestamptz
 }

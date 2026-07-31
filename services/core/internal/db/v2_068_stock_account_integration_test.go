@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -171,7 +172,7 @@ func TestV2068StockAccountBootstrap(t *testing.T) {
 		assertV2068ParityFailureRollsBack(t, ctx)
 	})
 	t.Run("hostile isolation fails before bounded access", func(t *testing.T) {
-		assertV2068HostileIsolationRollsBack(t, ctx)
+		assertV2068HostileAuthorityRollsBackAndRetries(t, ctx)
 	})
 	t.Run("migration-first lock installs coverage before publisher continues", func(t *testing.T) {
 		assertV2068MigrationFirstBarrier(t, ctx)
@@ -279,6 +280,7 @@ func TestV2068StockAccountRLS(t *testing.T) {
 	}
 
 	assertV2068UnknownSourceCannotCarryImportedStock(t, ctx, pool)
+	assertV2068PartialSourceAndSuppressionDenied(t, ctx, pool)
 
 	const exceptionID = "68000000-0000-4000-8000-000000000082"
 	err = WithTenant(ctx, pool, v2068TenantContext(v2068TenantA), func(ctx context.Context, tx Tx) error {
@@ -500,37 +502,79 @@ func assertV2068ParityFailureRollsBack(t *testing.T, ctx context.Context) {
 	assertV2068SourceSecurityUnchanged(t, ctx, staged.Runtime, sourceSecurityBefore)
 }
 
-func assertV2068HostileIsolationRollsBack(t *testing.T, ctx context.Context) {
+func assertV2068HostileAuthorityRollsBackAndRetries(t *testing.T, ctx context.Context) {
 	t.Helper()
-	migrationDir := copyV2068MigrationInventory(t)
-	replaceV2068MigrationOnce(
-		t,
-		migrationDir,
-		"-- +goose Up\n",
-		"-- +goose Up\nSET TRANSACTION ISOLATION LEVEL REPEATABLE READ;\n",
-	)
+	for _, testCase := range []struct {
+		name        string
+		needle      string
+		replacement string
+	}{
+		{
+			name:        "hostile isolation",
+			needle:      "-- +goose Up\n",
+			replacement: "-- +goose Up\nSET TRANSACTION ISOLATION LEVEL REPEATABLE READ;\n",
+		},
+		{
+			name:        "hostile role",
+			needle:      "DO $v2_068_bounded_preflight$",
+			replacement: "SET LOCAL ROLE NONE;\nDO $v2_068_bounded_preflight$",
+		},
+		{
+			name:        "hostile search path",
+			needle:      "DO $v2_068_bounded_preflight$",
+			replacement: "SET LOCAL search_path = public, pg_catalog;\nDO $v2_068_bounded_preflight$",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			migrationDir := copyV2068MigrationInventory(t)
+			replaceV2068MigrationOnce(t, migrationDir, testCase.needle, testCase.replacement)
 
-	staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
-		ctx,
-		migrationDir,
-		"v2068-hostile-isolation",
-		v2068PreMigrationVersion,
-	)
-	if err != nil {
-		t.Fatalf("open hostile-isolation staged fixture: %v", err)
-	}
-	defer cleanupV2068Fixture(t, cleanup)
-	sourceSecurityBefore := readV2068SourceSecurityFingerprint(t, ctx, staged.Runtime)
+			staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
+				ctx,
+				migrationDir,
+				"v2068-"+strings.ReplaceAll(testCase.name, " ", "-"),
+				v2068PreMigrationVersion,
+			)
+			if err != nil {
+				t.Fatalf("open hostile-authority staged fixture: %v", err)
+			}
+			cleaned := false
+			defer func() {
+				if !cleaned {
+					cleanupV2068Fixture(t, cleanup)
+				}
+			}()
+			sourceSecurityBefore := readV2068SourceSecurityFingerprint(t, ctx, staged.Runtime)
 
-	applyErr := staged.ApplyRepositoryHead(ctx)
-	if applyErr == nil {
-		t.Fatal("V2-068 hostile-isolation migration unexpectedly committed")
+			applyErr := staged.ApplyRepositoryHead(ctx)
+			if applyErr == nil {
+				t.Fatalf("%s migration unexpectedly committed", testCase.name)
+			}
+			if !strings.Contains(applyErr.Error(), "V2-068 bounded bootstrap requires") {
+				t.Fatalf("%s error = %v, want V2-068 authority rejection", testCase.name, applyErr)
+			}
+			assertV2068MigrationRollbackState(t, ctx, staged.Runtime)
+			assertV2068SourceSecurityUnchanged(t, ctx, staged.Runtime, sourceSecurityBefore)
+			cleanupV2068Fixture(t, cleanup)
+			cleaned = true
+
+			replaceV2068MigrationOnce(t, migrationDir, testCase.replacement, testCase.needle)
+			retry, retryCleanup, err := integrationdb.OpenMigratedStagedAtVersion(
+				ctx,
+				migrationDir,
+				"v2068-"+strings.ReplaceAll(testCase.name, " ", "-")+"-retry",
+				v2068PreMigrationVersion,
+			)
+			if err != nil {
+				t.Fatalf("%s open clean retry fixture: %v", testCase.name, err)
+			}
+			defer cleanupV2068Fixture(t, retryCleanup)
+			if err := retry.ApplyRepositoryHead(ctx); err != nil {
+				t.Fatalf("%s clean retry after rollback: %v", testCase.name, err)
+			}
+			assertV2068MigratorGrantsRevoked(t, ctx, retry.Runtime)
+		})
 	}
-	if !strings.Contains(applyErr.Error(), "V2-068 bounded bootstrap requires") {
-		t.Fatalf("hostile-isolation error = %v, want V2-068 authority rejection", applyErr)
-	}
-	assertV2068MigrationRollbackState(t, ctx, staged.Runtime)
-	assertV2068SourceSecurityUnchanged(t, ctx, staged.Runtime, sourceSecurityBefore)
 }
 
 func assertV2068MigrationFirstBarrier(t *testing.T, ctx context.Context) {
@@ -909,54 +953,44 @@ func assertV2068UnknownAccount(
 ) {
 	t.Helper()
 	err := WithTenant(ctx, pool, v2068TenantContext(fixture), func(ctx context.Context, tx Tx) error {
-		var (
-			importedOnHand, commitments, consumption, available, version int64
-			sourceUnknown, suppressionAbsent                             bool
-		)
-		if err := tx.QueryRow(ctx, `
-			SELECT
-			  imported_on_hand,
-			  active_unfulfilled_commitments,
-			  fulfilled_consumption_after_source_observed_at,
-			  available_to_sell,
-			  source_observed_at IS NULL
-			    AND source_provenance_kind IS NULL
-			    AND source_provenance_hash IS NULL
-			    AND source_fact_id IS NULL
-			    AND source_version IS NULL,
-			  online_suppressed_at IS NULL
-			    AND online_suppression_reason IS NULL
-			    AND online_suppression_source_producer IS NULL
-			    AND online_suppression_source_fact_id IS NULL,
-			  version
-			FROM public.listing_stock_account
-			WHERE tenant_id = $1
-			  AND store_id = $2
-			  AND outlet_id = $3
-			  AND listing_id = $4
-		`,
-			fixture.tenantID,
-			fixture.storeID,
-			fixture.outletID,
-			fixture.listingID,
-		).Scan(
-			&importedOnHand,
-			&commitments,
-			&consumption,
-			&available,
-			&sourceUnknown,
-			&suppressionAbsent,
-			&version,
-		); err != nil {
+		params := GetV2068StockAccountParams{
+			TenantID:  v2068UUID(t, fixture.tenantID),
+			StoreID:   v2068UUID(t, fixture.storeID),
+			OutletID:  v2068UUID(t, fixture.outletID),
+			ListingID: v2068UUID(t, fixture.listingID),
+		}
+		queries := New(nil)
+		account, err := queries.GetV2068StockAccount(ctx, tx, params)
+		if err != nil {
 			return err
 		}
-		if importedOnHand != 0 ||
-			commitments != 0 ||
-			consumption != 0 ||
-			available != 0 ||
-			version != 1 ||
-			!sourceUnknown ||
-			!suppressionAbsent {
+		locked, err := queries.LockV2068StockAccount(ctx, tx, LockV2068StockAccountParams(params))
+		if err != nil {
+			return err
+		}
+		if account.ImportedOnHand != 0 ||
+			account.ActiveUnfulfilledCommitments != 0 ||
+			account.FulfilledConsumptionAfterSourceObservedAt != 0 ||
+			account.AvailableToSell != 0 ||
+			account.Version != 1 ||
+			account.SourceObservedAt.Valid ||
+			account.SourceProvenanceKind.Valid ||
+			account.SourceProvenanceHash.Valid ||
+			account.SourceFactID.Valid ||
+			account.SourceVersion.Valid ||
+			account.OnlineSuppressedAt.Valid ||
+			account.OnlineSuppressionReason.Valid ||
+			account.OnlineSuppressionSourceProducer.Valid ||
+			account.OnlineSuppressionSourceFactID.Valid ||
+			locked.SourceObservedAt.Valid ||
+			locked.SourceProvenanceKind.Valid ||
+			locked.SourceProvenanceHash.Valid ||
+			locked.SourceFactID.Valid ||
+			locked.SourceVersion.Valid ||
+			locked.OnlineSuppressedAt.Valid ||
+			locked.OnlineSuppressionReason.Valid ||
+			locked.OnlineSuppressionSourceProducer.Valid ||
+			locked.OnlineSuppressionSourceFactID.Valid {
 			return errors.New("stock account is not the exact zero/unknown/version-one bootstrap")
 		}
 		return nil
@@ -964,6 +998,15 @@ func assertV2068UnknownAccount(
 	if err != nil {
 		t.Fatalf("read zero/unknown account for %s: %v", fixture.listingID, err)
 	}
+}
+
+func v2068UUID(t *testing.T, value string) pgtype.UUID {
+	t.Helper()
+	var result pgtype.UUID
+	if err := result.Scan(value); err != nil {
+		t.Fatalf("parse V2-068 UUID %q: %v", value, err)
+	}
+	return result
 }
 
 func assertV2068UnknownSourceCannotCarryImportedStock(
@@ -993,6 +1036,49 @@ func assertV2068UnknownSourceCannotCarryImportedStock(
 		t.Fatal("stock account accepted imported stock without source provenance")
 	}
 	assertV2068UnknownAccount(t, ctx, pool, v2068TenantA)
+}
+
+func assertV2068PartialSourceAndSuppressionDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+) {
+	t.Helper()
+	for _, testCase := range []struct {
+		name string
+		set  string
+	}{
+		{
+			name: "partial source provenance",
+			set:  "source_observed_at = now()",
+		},
+		{
+			name: "partial suppression provenance",
+			set:  "online_suppressed_at = now()",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := WithTenant(ctx, pool, v2068TenantContext(v2068TenantA), func(ctx context.Context, tx Tx) error {
+				_, updateErr := tx.Exec(ctx, `
+					UPDATE public.listing_stock_account
+					SET `+testCase.set+`
+					WHERE tenant_id = $1
+					  AND store_id = $2
+					  AND outlet_id = $3
+					  AND listing_id = $4
+				`,
+					v2068TenantA.tenantID,
+					v2068TenantA.storeID,
+					v2068TenantA.outletID,
+					v2068TenantA.listingID,
+				)
+				return updateErr
+			})
+			if err == nil {
+				t.Fatalf("%s unexpectedly satisfied completeness constraint", testCase.name)
+			}
+		})
+	}
 }
 
 func assertV2068ExceptionMutationDenied(
