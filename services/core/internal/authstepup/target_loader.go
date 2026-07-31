@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 type ActorTargetSource interface {
@@ -91,12 +93,14 @@ type TenantTarget struct {
 }
 
 type ResourceTarget struct {
-	TargetType   string
-	TargetID     string
-	TenantID     string
-	OwnerActorID string
-	Exists       bool
-	SoftDeleted  bool
+	TargetType           string
+	TargetID             string
+	TenantID             string
+	OwnerActorID         string
+	Scope                tenantscope.Scope
+	AuthoritativeVersion *uint64
+	Exists               bool
+	SoftDeleted          bool
 }
 
 type PlatformCaseTarget struct {
@@ -206,23 +210,14 @@ func (l TargetLoader) loadTenant(ctx context.Context, request TargetLoadRequest)
 }
 
 func (l TargetLoader) loadResource(ctx context.Context, request TargetLoadRequest) (Target, AuthorizationDecision, error) {
-	if l.sources.Resources == nil {
-		return Target{}, targetSourceUnavailableDecision("resource"), fmt.Errorf("resource target source is required")
-	}
-	resource, err := l.sources.Resources.LoadStepUpResourceTarget(ctx, request.RouteTargetType, request.RouteTargetID)
-	if err != nil {
-		return Target{}, targetSourceUnavailableDecision("resource"), err
-	}
-	if !resource.Exists {
-		return Target{}, targetNotOwnedDecision("resource_not_owned"), nil
-	}
-	if request.Capability == "" {
+	if strings.TrimSpace(request.Capability) == "" {
 		return Target{}, targetNotOwnedDecision("missing_capability"), nil
 	}
-	if l.sources.Capabilities == nil {
+	if interfaceValueIsNil(l.sources.Capabilities) {
 		return Target{}, targetSourceUnavailableDecision("capability"), fmt.Errorf("capability target source is required")
 	}
-	snapshot, err := l.sources.Capabilities.CurrentCapabilitySnapshot(ctx, actorBindingFromRequest(request), resource.TenantID)
+	actorBinding := actorBindingFromRequest(ctx, request)
+	snapshot, err := l.sources.Capabilities.CurrentCapabilitySnapshot(ctx, actorBinding, request.TenantID)
 	if err != nil {
 		return Target{}, targetSourceUnavailableDecision("capability"), err
 	}
@@ -230,8 +225,26 @@ func (l TargetLoader) loadResource(ctx context.Context, request TargetLoadReques
 	if !capabilityDecision.Allowed {
 		return Target{}, targetNotOwnedDecision("resource_not_owned"), nil
 	}
+	if interfaceValueIsNil(l.sources.Resources) {
+		return Target{}, targetSourceUnavailableDecision("resource"), fmt.Errorf("resource target source is required")
+	}
+	resource, err := l.sources.Resources.LoadStepUpResourceTarget(ctx, request.RouteTargetType, request.RouteTargetID)
+	if err != nil {
+		return Target{}, targetSourceUnavailableDecision("resource"), err
+	}
+	if !resource.Exists ||
+		resource.TargetType != request.RouteTargetType ||
+		resource.TargetID != request.RouteTargetID ||
+		resource.TenantID != request.TenantID {
+		return Target{}, targetNotOwnedDecision("resource_not_owned"), nil
+	}
+	resourceScope, err := validatedResourceTargetScope(resource)
+	if err != nil {
+		return Target{}, targetSourceUnavailableDecision("resource"), err
+	}
 	actor := authz.Actor{
 		ID:                  request.ActorID,
+		Type:                string(actorBinding.ActorType),
 		TenantID:            request.TenantID,
 		MembershipTenantIDs: request.ActorTenantIDs,
 		Capabilities:        append([]string(nil), snapshot.Capabilities...),
@@ -244,6 +257,8 @@ func (l TargetLoader) loadResource(ctx context.Context, request TargetLoadReques
 		ID:           resource.TargetID,
 		Type:         resource.TargetType,
 		TenantID:     resource.TenantID,
+		StoreID:      resourceScope.StoreID,
+		OutletID:     resourceScope.OutletID,
 		OwnerActorID: resource.OwnerActorID,
 		Exists:       resource.Exists,
 		SoftDeleted:  resource.SoftDeleted,
@@ -251,14 +266,19 @@ func (l TargetLoader) loadResource(ctx context.Context, request TargetLoadReques
 	if !authzDecision.Allowed {
 		return Target{}, targetNotOwnedDecision("resource_not_owned"), nil
 	}
-	target := Target{
-		ActionKey:    request.ActionKey,
-		ActorID:      request.ActorID,
-		Binding:      TargetBindingResource,
-		OwnerActorID: resource.OwnerActorID,
-		TargetID:     resource.TargetID,
-		TargetType:   resource.TargetType,
-		TenantID:     resource.TenantID,
+	target, err := normalizeTarget(Target{
+		ActionKey:            request.ActionKey,
+		ActorID:              request.ActorID,
+		Binding:              TargetBindingResource,
+		OwnerActorID:         resource.OwnerActorID,
+		TargetID:             resource.TargetID,
+		TargetType:           resource.TargetType,
+		TenantID:             resource.TenantID,
+		resourceScope:        resourceScope,
+		authoritativeVersion: cloneExpectedVersion(resource.AuthoritativeVersion),
+	})
+	if err != nil {
+		return Target{}, targetNotOwnedDecision("invalid_resource_target"), nil
 	}
 	if _, err := CanonicalTargetJSON(target); err != nil {
 		return Target{}, targetNotOwnedDecision("invalid_resource_target"), nil
@@ -324,10 +344,10 @@ func caseAuthorizesRouteTarget(platformCase PlatformCaseTarget, targetType strin
 }
 
 func (l TargetLoader) requireTenantCapability(ctx context.Context, request TargetLoadRequest, tenantID string) (AuthorizationDecision, error) {
-	if l.sources.Capabilities == nil {
+	if interfaceValueIsNil(l.sources.Capabilities) {
 		return targetSourceUnavailableDecision("capability"), fmt.Errorf("capability target source is required")
 	}
-	decision, err := l.sources.Capabilities.LookupTenantCapability(ctx, actorBindingFromRequest(request), tenantID, request.Capability)
+	decision, err := l.sources.Capabilities.LookupTenantCapability(ctx, actorBindingFromRequest(ctx, request), tenantID, request.Capability)
 	if err != nil {
 		return targetSourceUnavailableDecision("capability"), err
 	}
@@ -335,18 +355,43 @@ func (l TargetLoader) requireTenantCapability(ctx context.Context, request Targe
 }
 
 func (l TargetLoader) requireCaseCapability(ctx context.Context, request TargetLoadRequest, caseID string) (AuthorizationDecision, error) {
-	if l.sources.Capabilities == nil {
+	if interfaceValueIsNil(l.sources.Capabilities) {
 		return targetSourceUnavailableDecision("capability"), fmt.Errorf("capability target source is required")
 	}
-	decision, err := l.sources.Capabilities.LookupCaseCapability(ctx, actorBindingFromRequest(request), caseID, request.Capability)
+	decision, err := l.sources.Capabilities.LookupCaseCapability(ctx, actorBindingFromRequest(ctx, request), caseID, request.Capability)
 	if err != nil {
 		return targetSourceUnavailableDecision("capability"), err
 	}
 	return decision, nil
 }
 
-func actorBindingFromRequest(request TargetLoadRequest) ActorBinding {
-	return ActorBinding{ActorID: request.ActorID}
+func actorBindingFromRequest(ctx context.Context, request TargetLoadRequest) ActorBinding {
+	binding := ActorBinding{ActorID: request.ActorID}
+	lookup := TargetLookupFromContext(ctx)
+	if lookup.ActorID == request.ActorID && lookup.TenantID == request.TenantID {
+		binding.ActorType = lookup.ActorType
+	}
+	return binding
+}
+
+func validatedResourceTargetScope(resource ResourceTarget) (tenantscope.Scope, error) {
+	scope := resource.Scope
+	if scope == (tenantscope.Scope{}) {
+		if resource.TargetType == CommercialConfigurationTargetType {
+			return tenantscope.Scope{}, fmt.Errorf("commercial configuration target scope is required")
+		}
+		return tenantscope.Scope{}, nil
+	}
+	if !scope.CanonicalUUIDs() || scope.TenantID != resource.TenantID {
+		return tenantscope.Scope{}, fmt.Errorf("resource target scope is invalid")
+	}
+	if resource.TargetType == CommercialConfigurationTargetType {
+		storeID, outletID, ok := parseCommercialConfigurationTargetID(resource.TargetID)
+		if !ok || scope.StoreID != storeID || scope.OutletID != outletID {
+			return tenantscope.Scope{}, fmt.Errorf("commercial configuration target scope is inconsistent")
+		}
+	}
+	return scope, nil
 }
 
 func targetLoadedDecision(binding TargetBinding) AuthorizationDecision {

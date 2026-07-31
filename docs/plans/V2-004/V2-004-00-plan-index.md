@@ -36,6 +36,12 @@
 - [x] Start `docs/plans/V2-004/V2-004-06-observability-rollout-rollback.md` once metrics, route records, rate-limit keys, webhook receipt states, and generated-client gates have concrete artifact names.
 - [x] Run `docs/plans/V2-004/V2-004-07-production-readiness-review.md` only after every implementation slice has attached fresh verification evidence.
 - [x] The project owner explicitly accepted the exact amendment hash above under the recorded sole-owner deviation, and Plans 08/09 established and reviewed the focused migration authority. Any later consumer remains bound to its exact accepted ownership/ACL extension and the V2-004 migration/test seams.
+- [ ] Run `V2-004-22-v2-025-approval-evidence-authority.md` before V2-025
+  Plan 02. It extends only the existing catalog cutover inventory for the real
+  legacy approval-evidence relation and adds the exact prior-cutover adoption
+  phase; it creates no product behavior or migration. Its independent reviewer
+  is `gpt-5.6-luna` at reasoning effort `max`; do not substitute Terra,
+  `codex-auto-review`, or a different Luna effort.
 
 ## Parallel Agent Split
 
@@ -74,6 +80,7 @@
 | Observability, dashboards, alerts, monitoring/support visibility, rollout, rollback controls | `V2-004-06-observability-rollout-rollback.md` |
 | Production enablement gate and independent production-readiness decision | `V2-004-07-production-readiness-review.md` |
 | DDL and all-tenant data migration over forced RLS, dedicated role/secret separation, transactional coverage, retry, and blocked-startup behavior | `V2-004-08-dedicated-migration-authority.md` and `V2-004-09-dedicated-migration-authority-review.md` |
+| Bounded V2-025 approval-evidence ownership/ACL prerequisite | `V2-004-22-v2-025-approval-evidence-authority.md` |
 
 ## Final Verification For V2-004 Plan Set
 
