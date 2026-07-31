@@ -108,6 +108,17 @@ func UpToForFixture(ctx context.Context, databaseURL string, migrationDirectory 
 	return err
 }
 
+// UpToForStagedFixture advances an owner-switched disposable integration
+// database to an explicit post-cutover product migration. Production callers
+// and accepted-foundation fixtures remain restricted to Up and UpToForFixture.
+func UpToForStagedFixture(ctx context.Context, databaseURL string, migrationDirectory string, maximumVersion int64) error {
+	if maximumVersion <= cutoverVersion {
+		return ErrConfiguration
+	}
+	_, _, _, _, err := migrate(ctx, MigrationConfig{DatabaseURL: databaseURL, MigrationDirectory: migrationDirectory}, &maximumVersion)
+	return err
+}
+
 // PrepareLegacyBaselineForFixture is the only pre-cutover seam for a fresh
 // disposable evidence database. It accepts either an empty application-owned
 // database or the exact accepted boundary, never advances an intermediate or

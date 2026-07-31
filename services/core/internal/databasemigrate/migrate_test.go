@@ -118,6 +118,18 @@ func TestFixtureMigrationCannotReachConsumerVersions(t *testing.T) {
 	}
 }
 
+func TestStagedFixtureMigrationRequiresPostCutoverVersion(t *testing.T) {
+	err := UpToForStagedFixture(
+		context.Background(),
+		"postgres://zapna_core_migrator:opaque@db.example/zapna",
+		t.TempDir(),
+		cutoverVersion,
+	)
+	if !errors.Is(err, ErrConfiguration) {
+		t.Fatalf("staged fixture boundary error = %v, want ErrConfiguration", err)
+	}
+}
+
 func TestMigrationPreflightUsesOneCatalogQuery(t *testing.T) {
 	parsed, err := parser.ParseFile(token.NewFileSet(), "authority.go", nil, 0)
 	if err != nil {

@@ -97,6 +97,9 @@ func TestV2025CatalogImportQuerySourceContract(t *testing.T) {
 		strings.Contains(strings.ToUpper(sql), "RETURNING *") {
 		t.Fatal("V2-025 queries must use explicit projections")
 	}
+	if count := strings.Count(sql, `COLLATE "C"`); count != 2 {
+		t.Fatalf("preview query has %d bytewise collation bindings, want 2", count)
+	}
 }
 
 func TestV2025SQLCConfigIncludesQueries(t *testing.T) {

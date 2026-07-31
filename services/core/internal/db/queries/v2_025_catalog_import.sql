@@ -80,10 +80,10 @@ LEFT JOIN catalog_import_row_decision decision
  AND decision.staged_row_id=staged.staged_row_id
 WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
   AND run.outlet_id = @outlet_id::uuid AND run.import_run_id = @import_run_id::uuid
-  AND (staged.source_sheet_name, staged.source_row_number, staged.staged_row_id)
+  AND (staged.source_sheet_name COLLATE "C", staged.source_row_number, staged.staged_row_id)
       > (@after_source_sheet_name::text, @after_source_row_number::integer,
          @after_staged_row_id::uuid)
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
+ORDER BY staged.source_sheet_name COLLATE "C", staged.source_row_number, staged.staged_row_id
 LIMIT @limit_count::integer;
 
 -- name: UpsertCatalogImportRowDecision :one
@@ -123,24 +123,73 @@ WHERE catalog_import_row_decision.row_version = @expected_row_version::bigint
 RETURNING decision_id, staged_row_id, decision, row_version, row_hash, updated_at;
 
 -- name: LockCatalogImportApprovalAndPendingApply :one
-SELECT run.import_run_id, run.version AS import_run_version, run.state,
-       run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
-       run.approved_by_actor_id, run.approved_at,
-       apply.apply_ledger_id, apply.apply_state, apply.version AS apply_version,
-       apply.attempt_fence_digest
-FROM catalog_import_run run
-LEFT JOIN LATERAL (
+WITH input AS (
+  SELECT sqlc.arg('tenant_id')::uuid AS tenant_id,
+         sqlc.arg('store_id')::uuid AS store_id,
+         sqlc.arg('outlet_id')::uuid AS outlet_id,
+         sqlc.arg('import_run_id')::uuid AS import_run_id
+),
+locked_run AS MATERIALIZED (
+  SELECT run.tenant_id, run.store_id, run.outlet_id, run.import_run_id,
+         run.version, run.state, run.preview_hash,
+         run.approved_decision_set_hash, run.provenance_hash,
+         run.approved_by_actor_id, run.approved_at
+  FROM catalog_import_run run
+  JOIN input ON run.tenant_id=input.tenant_id AND run.store_id=input.store_id
+    AND run.outlet_id=input.outlet_id AND run.import_run_id=input.import_run_id
+  FOR UPDATE OF run
+),
+locked_approval AS MATERIALIZED (
+  SELECT evidence.approved_evidence_ref, evidence.approved_evidence_hash,
+         evidence.approved_rows_hash, evidence.approved_by_actor_id,
+         evidence.approved_at, evidence.approved_row_count,
+         evidence.v2_025_import_run_version, evidence.v2_025_preview_hash,
+         evidence.v2_025_approved_decision_set_hash,
+         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id
+  FROM catalog_publish_approval_evidence evidence
+  JOIN locked_run run
+    ON evidence.tenant_id=run.tenant_id AND evidence.store_id=run.store_id
+   AND evidence.outlet_id=run.outlet_id
+   AND evidence.source_import_run_id=run.import_run_id
+  WHERE evidence.v2_025_apply_ledger_id IS NOT NULL
+    AND evidence.state='approved'
+  FOR UPDATE OF evidence
+),
+locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
          ledger.attempt_fence_digest
   FROM catalog_apply_ledger ledger
-  WHERE ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
-    AND ledger.outlet_id=run.outlet_id AND ledger.import_run_id=run.import_run_id
-    AND ledger.apply_state='pending'
-  FOR UPDATE
-) apply ON true
-WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
-  AND run.outlet_id = @outlet_id::uuid AND run.import_run_id = @import_run_id::uuid
-FOR UPDATE OF run;
+  JOIN locked_run run
+    ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
+   AND ledger.outlet_id=run.outlet_id AND ledger.import_run_id=run.import_run_id
+  LEFT JOIN locked_approval approval ON true
+  WHERE ledger.apply_state='pending'
+    AND (
+      approval.v2_025_apply_ledger_id IS NULL
+      OR ledger.apply_ledger_id=approval.v2_025_apply_ledger_id
+    )
+  FOR UPDATE OF ledger
+)
+SELECT run.import_run_id, run.version AS import_run_version, run.state,
+       run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.approved_by_actor_id, run.approved_at,
+       COALESCE(approval.approved_evidence_ref, '') AS approved_evidence_ref,
+       COALESCE(approval.approved_evidence_hash, '') AS approved_evidence_hash,
+       COALESCE(approval.approved_rows_hash, '') AS approved_rows_hash,
+       COALESCE(approval.approved_by_actor_id, '') AS evidence_approved_by_actor_id,
+       COALESCE(approval.approved_at, '-infinity'::timestamptz) AS evidence_approved_at,
+       COALESCE(approval.approved_row_count, 0)::integer AS evidence_approved_row_count,
+       COALESCE(approval.v2_025_import_run_version, 0)::bigint AS evidence_import_run_version,
+       COALESCE(approval.v2_025_preview_hash, '') AS evidence_preview_hash,
+       COALESCE(approval.v2_025_approved_decision_set_hash, '') AS evidence_decision_set_hash,
+       COALESCE(approval.v2_025_provenance_hash, '') AS evidence_provenance_hash,
+       approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
+       apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
+       COALESCE(apply.version, 0)::bigint AS apply_version,
+       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest
+FROM locked_run run
+LEFT JOIN locked_approval approval ON true
+LEFT JOIN locked_apply apply ON true;
 
 -- name: InsertCatalogImportApprovalEvidence :one
 INSERT INTO catalog_publish_approval_evidence (
@@ -332,6 +381,7 @@ RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest, updated_a
 -- name: RollForwardCatalogApply :one
 UPDATE catalog_apply_ledger
 SET apply_state='rolled_forward', version=version+1,
+    attempt_fence_digest = @new_attempt_fence_digest::text,
     created_product_count = @created_product_count::integer,
     updated_listing_count = @updated_listing_count::integer,
     updated_stock_count = @updated_stock_count::integer,
@@ -343,5 +393,7 @@ SET apply_state='rolled_forward', version=version+1,
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND apply_ledger_id = @apply_ledger_id::uuid
   AND import_run_id = @import_run_id::uuid AND apply_state='repair_required'
-  AND version = @expected_version::bigint AND attempt_fence_digest = @attempt_fence_digest::text
-RETURNING apply_ledger_id, apply_state, version, before_hash, after_hash, applied_at;
+  AND version = @expected_version::bigint
+  AND attempt_fence_digest = @prior_attempt_fence_digest::text
+RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest,
+          before_hash, after_hash, applied_at;

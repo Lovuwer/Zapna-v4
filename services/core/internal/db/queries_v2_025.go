@@ -856,10 +856,10 @@ LEFT JOIN catalog_import_row_decision decision
  AND decision.staged_row_id=staged.staged_row_id
 WHERE run.tenant_id = $1::uuid AND run.store_id = $2::uuid
   AND run.outlet_id = $3::uuid AND run.import_run_id = $4::uuid
-  AND (staged.source_sheet_name, staged.source_row_number, staged.staged_row_id)
+  AND (staged.source_sheet_name COLLATE "C", staged.source_row_number, staged.staged_row_id)
       > ($5::text, $6::integer,
          $7::uuid)
-ORDER BY staged.source_sheet_name, staged.source_row_number, staged.staged_row_id
+ORDER BY staged.source_sheet_name COLLATE "C", staged.source_row_number, staged.staged_row_id
 LIMIT $8::integer
 `
 
@@ -938,24 +938,73 @@ func (q *Queries) ListCatalogImportPreviewRows(ctx context.Context, db DBTX, arg
 }
 
 const lockCatalogImportApprovalAndPendingApply = `-- name: LockCatalogImportApprovalAndPendingApply :one
-SELECT run.import_run_id, run.version AS import_run_version, run.state,
-       run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
-       run.approved_by_actor_id, run.approved_at,
-       apply.apply_ledger_id, apply.apply_state, apply.version AS apply_version,
-       apply.attempt_fence_digest
-FROM catalog_import_run run
-LEFT JOIN LATERAL (
+WITH input AS (
+  SELECT $1::uuid AS tenant_id,
+         $2::uuid AS store_id,
+         $3::uuid AS outlet_id,
+         $4::uuid AS import_run_id
+),
+locked_run AS MATERIALIZED (
+  SELECT run.tenant_id, run.store_id, run.outlet_id, run.import_run_id,
+         run.version, run.state, run.preview_hash,
+         run.approved_decision_set_hash, run.provenance_hash,
+         run.approved_by_actor_id, run.approved_at
+  FROM catalog_import_run run
+  JOIN input ON run.tenant_id=input.tenant_id AND run.store_id=input.store_id
+    AND run.outlet_id=input.outlet_id AND run.import_run_id=input.import_run_id
+  FOR UPDATE OF run
+),
+locked_approval AS MATERIALIZED (
+  SELECT evidence.approved_evidence_ref, evidence.approved_evidence_hash,
+         evidence.approved_rows_hash, evidence.approved_by_actor_id,
+         evidence.approved_at, evidence.approved_row_count,
+         evidence.v2_025_import_run_version, evidence.v2_025_preview_hash,
+         evidence.v2_025_approved_decision_set_hash,
+         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id
+  FROM catalog_publish_approval_evidence evidence
+  JOIN locked_run run
+    ON evidence.tenant_id=run.tenant_id AND evidence.store_id=run.store_id
+   AND evidence.outlet_id=run.outlet_id
+   AND evidence.source_import_run_id=run.import_run_id
+  WHERE evidence.v2_025_apply_ledger_id IS NOT NULL
+    AND evidence.state='approved'
+  FOR UPDATE OF evidence
+),
+locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
          ledger.attempt_fence_digest
   FROM catalog_apply_ledger ledger
-  WHERE ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
-    AND ledger.outlet_id=run.outlet_id AND ledger.import_run_id=run.import_run_id
-    AND ledger.apply_state='pending'
-  FOR UPDATE
-) apply ON true
-WHERE run.tenant_id = $1::uuid AND run.store_id = $2::uuid
-  AND run.outlet_id = $3::uuid AND run.import_run_id = $4::uuid
-FOR UPDATE OF run
+  JOIN locked_run run
+    ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
+   AND ledger.outlet_id=run.outlet_id AND ledger.import_run_id=run.import_run_id
+  LEFT JOIN locked_approval approval ON true
+  WHERE ledger.apply_state='pending'
+    AND (
+      approval.v2_025_apply_ledger_id IS NULL
+      OR ledger.apply_ledger_id=approval.v2_025_apply_ledger_id
+    )
+  FOR UPDATE OF ledger
+)
+SELECT run.import_run_id, run.version AS import_run_version, run.state,
+       run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.approved_by_actor_id, run.approved_at,
+       COALESCE(approval.approved_evidence_ref, '') AS approved_evidence_ref,
+       COALESCE(approval.approved_evidence_hash, '') AS approved_evidence_hash,
+       COALESCE(approval.approved_rows_hash, '') AS approved_rows_hash,
+       COALESCE(approval.approved_by_actor_id, '') AS evidence_approved_by_actor_id,
+       COALESCE(approval.approved_at, '-infinity'::timestamptz) AS evidence_approved_at,
+       COALESCE(approval.approved_row_count, 0)::integer AS evidence_approved_row_count,
+       COALESCE(approval.v2_025_import_run_version, 0)::bigint AS evidence_import_run_version,
+       COALESCE(approval.v2_025_preview_hash, '') AS evidence_preview_hash,
+       COALESCE(approval.v2_025_approved_decision_set_hash, '') AS evidence_decision_set_hash,
+       COALESCE(approval.v2_025_provenance_hash, '') AS evidence_provenance_hash,
+       approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
+       apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
+       COALESCE(apply.version, 0)::bigint AS apply_version,
+       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest
+FROM locked_run run
+LEFT JOIN locked_approval approval ON true
+LEFT JOIN locked_apply apply ON true
 `
 
 type LockCatalogImportApprovalAndPendingApplyParams struct {
@@ -966,18 +1015,29 @@ type LockCatalogImportApprovalAndPendingApplyParams struct {
 }
 
 type LockCatalogImportApprovalAndPendingApplyRow struct {
-	ImportRunID             pgtype.UUID
-	ImportRunVersion        int64
-	State                   string
-	PreviewHash             pgtype.Text
-	ApprovedDecisionSetHash pgtype.Text
-	ProvenanceHash          pgtype.Text
-	ApprovedByActorID       pgtype.Text
-	ApprovedAt              pgtype.Timestamptz
-	ApplyLedgerID           pgtype.UUID
-	ApplyState              string
-	ApplyVersion            int64
-	AttemptFenceDigest      string
+	ImportRunID               pgtype.UUID
+	ImportRunVersion          int64
+	State                     string
+	PreviewHash               pgtype.Text
+	ApprovedDecisionSetHash   pgtype.Text
+	ProvenanceHash            pgtype.Text
+	ApprovedByActorID         pgtype.Text
+	ApprovedAt                pgtype.Timestamptz
+	ApprovedEvidenceRef       string
+	ApprovedEvidenceHash      string
+	ApprovedRowsHash          string
+	EvidenceApprovedByActorID string
+	EvidenceApprovedAt        pgtype.Timestamptz
+	EvidenceApprovedRowCount  int32
+	EvidenceImportRunVersion  int64
+	EvidencePreviewHash       string
+	EvidenceDecisionSetHash   string
+	EvidenceProvenanceHash    string
+	EvidenceApplyLedgerID     pgtype.UUID
+	ApplyLedgerID             pgtype.UUID
+	ApplyState                string
+	ApplyVersion              int64
+	AttemptFenceDigest        string
 }
 
 func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, db DBTX, arg LockCatalogImportApprovalAndPendingApplyParams) (LockCatalogImportApprovalAndPendingApplyRow, error) {
@@ -997,6 +1057,17 @@ func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, 
 		&i.ProvenanceHash,
 		&i.ApprovedByActorID,
 		&i.ApprovedAt,
+		&i.ApprovedEvidenceRef,
+		&i.ApprovedEvidenceHash,
+		&i.ApprovedRowsHash,
+		&i.EvidenceApprovedByActorID,
+		&i.EvidenceApprovedAt,
+		&i.EvidenceApprovedRowCount,
+		&i.EvidenceImportRunVersion,
+		&i.EvidencePreviewHash,
+		&i.EvidenceDecisionSetHash,
+		&i.EvidenceProvenanceHash,
+		&i.EvidenceApplyLedgerID,
 		&i.ApplyLedgerID,
 		&i.ApplyState,
 		&i.ApplyVersion,
@@ -1170,22 +1241,26 @@ func (q *Queries) RevokeCatalogImportApprovalEvidence(ctx context.Context, db DB
 const rollForwardCatalogApply = `-- name: RollForwardCatalogApply :one
 UPDATE catalog_apply_ledger
 SET apply_state='rolled_forward', version=version+1,
-    created_product_count = $1::integer,
-    updated_listing_count = $2::integer,
-    updated_stock_count = $3::integer,
-    stock_rebase_exception_count = $4::integer,
-    before_hash = $5::text, after_hash = $6::text,
-    applied_at = $7::timestamptz,
-    protected_action_audit_ref = $8::text,
-    transition_recovery_evidence_id = $9::uuid
-WHERE tenant_id = $10::uuid AND store_id = $11::uuid
-  AND outlet_id = $12::uuid AND apply_ledger_id = $13::uuid
-  AND import_run_id = $14::uuid AND apply_state='repair_required'
-  AND version = $15::bigint AND attempt_fence_digest = $16::text
-RETURNING apply_ledger_id, apply_state, version, before_hash, after_hash, applied_at
+    attempt_fence_digest = $1::text,
+    created_product_count = $2::integer,
+    updated_listing_count = $3::integer,
+    updated_stock_count = $4::integer,
+    stock_rebase_exception_count = $5::integer,
+    before_hash = $6::text, after_hash = $7::text,
+    applied_at = $8::timestamptz,
+    protected_action_audit_ref = $9::text,
+    transition_recovery_evidence_id = $10::uuid
+WHERE tenant_id = $11::uuid AND store_id = $12::uuid
+  AND outlet_id = $13::uuid AND apply_ledger_id = $14::uuid
+  AND import_run_id = $15::uuid AND apply_state='repair_required'
+  AND version = $16::bigint
+  AND attempt_fence_digest = $17::text
+RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest,
+          before_hash, after_hash, applied_at
 `
 
 type RollForwardCatalogApplyParams struct {
+	NewAttemptFenceDigest     string
 	CreatedProductCount       int32
 	UpdatedListingCount       int32
 	UpdatedStockCount         int32
@@ -1201,20 +1276,22 @@ type RollForwardCatalogApplyParams struct {
 	ApplyLedgerID             pgtype.UUID
 	ImportRunID               pgtype.UUID
 	ExpectedVersion           int64
-	AttemptFenceDigest        string
+	PriorAttemptFenceDigest   string
 }
 
 type RollForwardCatalogApplyRow struct {
-	ApplyLedgerID pgtype.UUID
-	ApplyState    string
-	Version       int64
-	BeforeHash    pgtype.Text
-	AfterHash     pgtype.Text
-	AppliedAt     pgtype.Timestamptz
+	ApplyLedgerID      pgtype.UUID
+	ApplyState         string
+	Version            int64
+	AttemptFenceDigest string
+	BeforeHash         pgtype.Text
+	AfterHash          pgtype.Text
+	AppliedAt          pgtype.Timestamptz
 }
 
 func (q *Queries) RollForwardCatalogApply(ctx context.Context, db DBTX, arg RollForwardCatalogApplyParams) (RollForwardCatalogApplyRow, error) {
 	row := db.QueryRow(ctx, rollForwardCatalogApply,
+		arg.NewAttemptFenceDigest,
 		arg.CreatedProductCount,
 		arg.UpdatedListingCount,
 		arg.UpdatedStockCount,
@@ -1230,13 +1307,14 @@ func (q *Queries) RollForwardCatalogApply(ctx context.Context, db DBTX, arg Roll
 		arg.ApplyLedgerID,
 		arg.ImportRunID,
 		arg.ExpectedVersion,
-		arg.AttemptFenceDigest,
+		arg.PriorAttemptFenceDigest,
 	)
 	var i RollForwardCatalogApplyRow
 	err := row.Scan(
 		&i.ApplyLedgerID,
 		&i.ApplyState,
 		&i.Version,
+		&i.AttemptFenceDigest,
 		&i.BeforeHash,
 		&i.AfterHash,
 		&i.AppliedAt,

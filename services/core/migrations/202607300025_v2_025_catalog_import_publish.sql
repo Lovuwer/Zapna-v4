@@ -246,25 +246,44 @@ ALTER TABLE public.catalog_publish_approval_evidence
       AND v2_025_approved_decision_set_hash IS NULL AND v2_025_provenance_hash IS NULL
       AND v2_025_apply_ledger_id IS NULL)
     OR
-    (v2_025_import_run_version >= 1
+    (v2_025_import_run_version IS NOT NULL
+      AND v2_025_preview_hash IS NOT NULL
+      AND v2_025_approved_decision_set_hash IS NOT NULL
+      AND v2_025_provenance_hash IS NOT NULL
+      AND v2_025_apply_ledger_id IS NOT NULL
+      AND v2_025_import_run_version >= 1
       AND v2_025_preview_hash ~ '^sha256:[0-9a-f]{64}$'
       AND v2_025_approved_decision_set_hash ~ '^sha256:[0-9a-f]{64}$'
       AND v2_025_provenance_hash ~ '^sha256:[0-9a-f]{64}$'
-      AND v2_025_apply_ledger_id IS NOT NULL)
+    )
   ),
   ADD CONSTRAINT catalog_publish_approval_evidence_v2_025_apply_fkey
-    FOREIGN KEY (tenant_id, store_id, outlet_id, v2_025_apply_ledger_id)
-    REFERENCES public.catalog_apply_ledger (tenant_id, store_id, outlet_id, apply_ledger_id);
+    FOREIGN KEY (
+      tenant_id, store_id, outlet_id, v2_025_apply_ledger_id,
+      source_import_run_id
+    )
+    REFERENCES public.catalog_apply_ledger (
+      tenant_id, store_id, outlet_id, apply_ledger_id, import_run_id
+    );
 
 ALTER TABLE public.catalog_publish_ledger ADD COLUMN apply_ledger_id uuid;
 ALTER TABLE public.catalog_publish_ledger
   ADD CONSTRAINT catalog_publish_ledger_v2_025_apply_fkey
-    FOREIGN KEY (tenant_id, store_id, outlet_id, apply_ledger_id)
-    REFERENCES public.catalog_apply_ledger (tenant_id, store_id, outlet_id, apply_ledger_id);
+    FOREIGN KEY (
+      tenant_id, store_id, outlet_id, apply_ledger_id, source_import_run_id
+    )
+    REFERENCES public.catalog_apply_ledger (
+      tenant_id, store_id, outlet_id, apply_ledger_id, import_run_id
+    );
 
 CREATE UNIQUE INDEX catalog_publish_ledger_v2_025_apply_unique
   ON public.catalog_publish_ledger (tenant_id, store_id, outlet_id, apply_ledger_id)
   WHERE apply_ledger_id IS NOT NULL;
+CREATE UNIQUE INDEX catalog_publish_approval_evidence_v2_025_active_unique
+  ON public.catalog_publish_approval_evidence (
+    tenant_id, store_id, outlet_id, source_import_run_id
+  )
+  WHERE v2_025_apply_ledger_id IS NOT NULL AND state = 'approved';
 CREATE INDEX catalog_import_run_state_idx
   ON public.catalog_import_run (tenant_id, store_id, outlet_id, state, created_at, import_run_id);
 CREATE INDEX catalog_import_row_decision_page_idx
@@ -306,7 +325,21 @@ AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.state <> 'created' OR NEW.version <> 1
-       OR NEW.preview_hash IS NOT NULL OR NEW.approved_by_actor_id IS NOT NULL
+       OR NEW.preview_hash IS NOT NULL
+       OR NEW.approved_decision_set_hash IS NOT NULL
+       OR NEW.provenance_hash IS NOT NULL
+       OR NEW.preview_summary_json IS NOT NULL
+       OR NEW.accepted_row_count <> 0
+       OR NEW.needs_review_row_count <> 0
+       OR NEW.rejected_row_count <> 0
+       OR NEW.duplicate_candidate_count <> 0
+       OR NEW.missing_price_count <> 0
+       OR NEW.missing_stock_count <> 0
+       OR NEW.suspicious_unit_count <> 0
+       OR NEW.price_above_mrp_count <> 0
+       OR NEW.unsafe_image_count <> 0
+       OR NEW.inactive_row_count <> 0
+       OR NEW.approved_by_actor_id IS NOT NULL OR NEW.approved_at IS NOT NULL
        OR NEW.applied_at IS NOT NULL THEN
       RAISE EXCEPTION 'catalog_import_run_initial_state_invalid';
     END IF;
@@ -488,6 +521,7 @@ BEGIN
        AND e.prior_import_run_version = OLD.import_run_version
        AND e.prior_apply_state = OLD.apply_state
        AND e.target_apply_state = NEW.apply_state
+       AND e.protected_action_audit_ref = NEW.protected_action_audit_ref
        AND e.attempt_fence_digest = NEW.attempt_fence_digest;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'catalog_apply_recovery_evidence_mismatch';
@@ -505,7 +539,8 @@ BEGIN
     INTO receipt_count
     FROM public.catalog_publish_ledger receipt
    WHERE receipt.tenant_id = OLD.tenant_id AND receipt.store_id = OLD.store_id
-     AND receipt.outlet_id = OLD.outlet_id AND receipt.apply_ledger_id = OLD.apply_ledger_id;
+     AND receipt.outlet_id = OLD.outlet_id AND receipt.apply_ledger_id = OLD.apply_ledger_id
+     AND receipt.classification = 'applied';
 
   IF NEW.apply_state IN ('failed','pending','repair_required') AND receipt_count <> 0 THEN
     RAISE EXCEPTION 'catalog_apply_outcome_already_exists';
@@ -517,7 +552,8 @@ BEGIN
     SELECT * INTO linked_receipt
       FROM public.catalog_publish_ledger r
      WHERE r.tenant_id = OLD.tenant_id AND r.store_id = OLD.store_id
-       AND r.outlet_id = OLD.outlet_id AND r.apply_ledger_id = OLD.apply_ledger_id;
+       AND r.outlet_id = OLD.outlet_id AND r.apply_ledger_id = OLD.apply_ledger_id
+       AND r.classification = 'applied';
     IF linked_receipt.source_import_run_id IS DISTINCT FROM OLD.import_run_id
        OR linked_receipt.actor_id IS DISTINCT FROM OLD.applied_by_actor_id
        OR linked_receipt.approved_by_actor_id IS DISTINCT FROM OLD.approved_by_actor_id
