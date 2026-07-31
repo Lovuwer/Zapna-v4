@@ -45,6 +45,42 @@ func TestMappingWorkerProviderOutsideTransactionAndDuplicateDelivery(t *testing.
 	}
 }
 
+func TestMappingJobWorkerReturnsDeliverySuccessWithDurableTerminalOutcome(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		outcome ProviderOutcome
+	}{
+		{"unavailable", ErrProviderUnavailable, ProviderOutcomeUnavailable},
+		{"timed_out", ErrProviderTimeout, ProviderOutcomeTimedOut},
+		{"rejected", ErrStructuredOutputInvalid, ProviderOutcomeRejected},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store, run, job := providerPendingMemoryStore(t)
+			provider := &recordingProvider{
+				key: ProviderFake, counter: &providerCallCounter{},
+				suggest: func(ProviderInput) ([]Suggestion, error) {
+					return nil, test.err
+				},
+			}
+			worker := NewMappingWorker(MappingWorkerConfig{
+				Persistence: store, Provider: provider,
+				Now: fixedMappingNow, Lease: time.Minute,
+			})
+			execution, err := worker.ExecuteResult(context.Background(), job)
+			if err != nil {
+				t.Fatalf("terminal result requested retry: %v", err)
+			}
+			persisted := store.runs[run.MappingRunID]
+			if execution.ProviderOutcome != test.outcome ||
+				persisted.ProviderOutcome != test.outcome {
+				t.Fatalf("execution=%#v persisted=%#v", execution, persisted)
+			}
+		})
+	}
+}
+
 func TestMappingWorkerCrashBeforeAndAfterProviderRecoversWithFreshAttempts(t *testing.T) {
 	for _, crashPoint := range []string{"before_provider", "after_provider"} {
 		t.Run(crashPoint, func(t *testing.T) {

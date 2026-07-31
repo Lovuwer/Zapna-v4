@@ -105,6 +105,7 @@ func TestV2035Plan04PostgresCASReplayProfilesAndTenantIsolation(t *testing.T) {
 	if err != nil || activatedSecond.Profile.State != ProfileStateActive {
 		t.Fatalf("activate second profile: result=%#v err=%v", activatedSecond, err)
 	}
+	setPlan04RecoveryGuards(t, ctx, pool, fixture)
 	revoked, err := store.RevokeProfile(ctx, plan04ProfileMutation(
 		request, activatedSecond.Profile.MappingProfileID, activatedSecond.Profile.StateVersion,
 		"plan04-revoke-two", "revoke-two",
@@ -122,6 +123,12 @@ func TestV2035Plan04PostgresCASReplayProfilesAndTenantIsolation(t *testing.T) {
 	if err != nil || active.MappingProfileID != first.Profile.MappingProfileID {
 		t.Fatalf("active profile after restore=%#v err=%v", active, err)
 	}
+	byID, err := store.Profile(ctx, ProfilePersistenceQuery{
+		Context: request, ProfileID: active.MappingProfileID,
+	})
+	if err != nil || byID.MappingProfileID != active.MappingProfileID {
+		t.Fatalf("profile by ID after restore=%#v err=%v", byID, err)
+	}
 
 	otherTenant := request
 	otherTenant.Scope.TenantID = uuid.NewString()
@@ -130,6 +137,43 @@ func TestV2035Plan04PostgresCASReplayProfilesAndTenantIsolation(t *testing.T) {
 		Context: otherTenant, ImportKind: run.ImportKind,
 	}); !errors.Is(err, ErrMappingNotFound) {
 		t.Fatalf("cross-tenant active read error=%v, want not found", err)
+	}
+	if _, err := store.Profile(ctx, ProfilePersistenceQuery{
+		Context: otherTenant, ProfileID: active.MappingProfileID,
+	}); !errors.Is(err, ErrMappingNotFound) {
+		t.Fatalf("cross-tenant profile-by-ID read error=%v, want not found", err)
+	}
+}
+
+func setPlan04RecoveryGuards(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	fixture v2035MappingFixture,
+) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: fixture.scope.TenantID, ActorID: fixture.actorID, RequestID: uuid.NewString(),
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE public.mapping_guard_policy
+			SET enabled = CASE
+			  WHEN guard_key='mapping.emergency_stop' THEN true
+			  WHEN guard_key='mapping.profile.activation.enabled' THEN false
+			  ELSE enabled
+			END,
+			version=version+1,
+			updated_at=now()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND guard_key IN (
+			    'mapping.emergency_stop',
+			    'mapping.profile.activation.enabled'
+			  )
+		`, fixture.scope.TenantID, fixture.scope.StoreID, fixture.scope.OutletID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("set Plan04 recovery guards: %v", err)
 	}
 }
 

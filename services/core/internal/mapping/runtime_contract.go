@@ -15,13 +15,16 @@ import (
 )
 
 const (
-	MappingProviderJobKind = "mapping_provider_suggest"
-	MappingProviderQueue   = "mapping_provider"
+	MappingProviderJobKind        = "mapping_provider_suggest"
+	MappingProviderQueue          = "mapping_provider"
+	MappingExpectedVersionBody    = "body.expected_version"
 
-	defaultMappingWorkerLease = 5 * time.Minute
-	maxMappingWorkerLease     = 15 * time.Minute
-	maxMappingRuntimeSecret   = 4096
-	maxMappingAllowedModels   = 16
+	defaultMappingWorkerLease  = 5 * time.Minute
+	defaultMappingEventTimeout = 2 * time.Second
+	maxMappingWorkerLease      = 15 * time.Minute
+	maxMappingEventTimeout     = 5 * time.Second
+	maxMappingRuntimeSecret    = 4096
+	maxMappingAllowedModels    = 16
 )
 
 type MappingProviderConfig struct {
@@ -180,7 +183,7 @@ func configuredProviderKey(config MappingProviderConfig) ProviderKey {
 }
 
 type MappingJobRunner interface {
-	Execute(context.Context, MappingProviderJob) error
+	ExecuteResult(context.Context, MappingProviderJob) (MappingJobExecution, error)
 }
 
 type MappingEventRecorder interface {
@@ -188,11 +191,12 @@ type MappingEventRecorder interface {
 }
 
 type MappingJobHandlerConfig struct {
-	Runner      MappingJobRunner
-	ProviderKey ProviderKey
-	ModelID     string
-	Recorder    MappingEventRecorder
-	Now         func() time.Time
+	Runner       MappingJobRunner
+	ProviderKey  ProviderKey
+	ModelID      string
+	Recorder     MappingEventRecorder
+	EventTimeout time.Duration
+	Now          func() time.Time
 }
 
 type MappingJobHandler struct {
@@ -202,8 +206,12 @@ type MappingJobHandler struct {
 func NewMappingJobHandler(config MappingJobHandlerConfig) (*MappingJobHandler, error) {
 	if config.Runner == nil || config.Recorder == nil ||
 		(config.ProviderKey != ProviderFake && config.ProviderKey != ProviderGemini) ||
-		!validMappingModel(config.ModelID) {
+		!validMappingModel(config.ModelID) ||
+		config.EventTimeout < 0 || config.EventTimeout > maxMappingEventTimeout {
 		return nil, ErrMappingConfiguration
+	}
+	if config.EventTimeout == 0 {
+		config.EventTimeout = defaultMappingEventTimeout
 	}
 	if config.Now == nil {
 		config.Now = func() time.Time { return time.Now().UTC() }
@@ -219,7 +227,13 @@ func (handler *MappingJobHandler) Handle(ctx context.Context, job MappingProvide
 	if startedAt.IsZero() {
 		return ErrMappingConfiguration
 	}
-	err := handler.config.Runner.Execute(ctx, job)
+	execution, err := handler.config.Runner.ExecuteResult(ctx, job)
+	if !mappingRuntimeProviderOutcomeValid(execution.ProviderOutcome) {
+		execution.ProviderOutcome = ProviderOutcomeSuggested
+		if err != nil {
+			_, execution.ProviderOutcome = providerFailureState(err)
+		}
+	}
 	finishedAt := handler.config.Now().UTC()
 	duration := finishedAt.Sub(startedAt)
 	if duration < 0 {
@@ -231,10 +245,16 @@ func (handler *MappingJobHandler) Handle(ctx context.Context, job MappingProvide
 		ModelID: handler.config.ModelID, MappingRunRef: job.RequestRef,
 		DeterministicRulesVersion: DeterministicRulesVersionV1,
 		ResponseSchemaVersion:     ResponseSchemaVersionV1,
+		ProviderOutcome:           execution.ProviderOutcome,
 		Outcome:                   outcome, RetryClass: retryClass, Duration: duration,
 	}
 	if event.Validate() == nil {
-		handler.config.Recorder.RecordMappingEvent(context.WithoutCancel(ctx), event)
+		eventContext, cancel := context.WithTimeout(
+			context.WithoutCancel(ctx),
+			handler.config.EventTimeout,
+		)
+		defer cancel()
+		handler.config.Recorder.RecordMappingEvent(eventContext, event)
 	}
 	return err
 }
@@ -284,6 +304,7 @@ type MappingRuntimeEvent struct {
 	MappingRunRef             string
 	DeterministicRulesVersion string
 	ResponseSchemaVersion     string
+	ProviderOutcome           ProviderOutcome
 	Outcome                   MappingEventOutcome
 	RetryClass                MappingRetryClass
 	Duration                  time.Duration
@@ -297,12 +318,20 @@ func (event MappingRuntimeEvent) Validate() error {
 		!ok || !canonicalMappingUUID(runID) ||
 		event.DeterministicRulesVersion != DeterministicRulesVersionV1 ||
 		event.ResponseSchemaVersion != ResponseSchemaVersionV1 ||
+		!mappingRuntimeProviderOutcomeValid(event.ProviderOutcome) ||
 		!validMappingEventOutcome(event.Outcome) ||
 		!validMappingRetryClass(event.RetryClass) ||
 		event.Duration < 0 || event.Duration > 30*time.Minute {
 		return ErrMappingConfiguration
 	}
 	return nil
+}
+
+func mappingRuntimeProviderOutcomeValid(outcome ProviderOutcome) bool {
+	return outcome == ProviderOutcomeSuggested ||
+		outcome == ProviderOutcomeUnavailable ||
+		outcome == ProviderOutcomeRejected ||
+		outcome == ProviderOutcomeTimedOut
 }
 
 type MappingMetric struct {
@@ -355,7 +384,18 @@ type MappingOperationHandoff struct {
 	Listener            MappingListener
 	ProtectedAction     string
 	IdempotencyRequired bool
+	IdempotencyScope    string
+	ExpectedVersion     string
+	Pagination          *MappingPaginationHandoff
 	Guards              []GuardKey
+}
+
+type MappingPaginationHandoff struct {
+	CursorFields    []string
+	FilterFields    []string
+	RunVersionBound bool
+	DefaultLimit    int
+	MaxLimit        int
 }
 
 type MappingJobHandoff struct {
@@ -388,7 +428,7 @@ func MappingProductHandoff() MappingHandoffContract {
 		mappingOperation("listMappingSuggestions", http.MethodGet, "/v1/mapping/runs/{mapping_run_id}/suggestions", authz.CapabilityMappingRunRead, false),
 		mappingOperation("reviewMappingSuggestion", http.MethodPost, "/v1/mapping/suggestions/{suggestion_id}/decision", authz.CapabilityMappingSuggestionReview, true),
 		mappingOperation("createMappingProfile", http.MethodPost, "/v1/mapping/runs/{mapping_run_id}/profiles", authz.CapabilityMappingProfileCreate, true),
-		mappingProtectedOperation("activateMappingProfile", "/v1/mapping/profiles/{mapping_profile_id}/activate", authz.CapabilityMappingProfileActivate, authstepup.StepUpActionMappingProfileActivate),
+		mappingProtectedOperation("activateMappingProfile", "/v1/mapping/profiles/{mapping_profile_id}/activate", authz.CapabilityMappingProfileActivate, authstepup.StepUpActionMappingProfileActivate, GuardProfileActivation, GuardEmergencyStop),
 		mappingProtectedOperation("revokeMappingProfile", "/v1/mapping/profiles/{mapping_profile_id}/revoke", authz.CapabilityMappingProfileRevoke, authstepup.StepUpActionMappingProfileRevoke),
 		{
 			OperationID: "internalGetMappingRun", HandlerMethod: "InternalWorkerRun",
@@ -399,13 +439,16 @@ func MappingProductHandoff() MappingHandoffContract {
 			Listener:        MappingListenerInternal,
 		},
 		{
-			OperationID: "internalGetActiveMappingProfile", HandlerMethod: "InternalActiveProfile",
+			OperationID: "internalGetMappingProfile", HandlerMethod: "InternalProfile",
 			Method: http.MethodGet, Path: "/v1/internal/mapping/profiles/{mapping_profile_id}",
 			PathParameters:  []string{"mapping_profile_id"},
 			Capability:      authz.CapabilityMappingProfileRead,
 			ObjectPredicate: authz.PredicateServiceTenantScope,
 			Listener:        MappingListenerInternal,
 		},
+	}
+	for index := range operations {
+		operations[index] = mappingOperationIntegrationMetadata(operations[index])
 	}
 	return MappingHandoffContract{
 		Operations: operations,
@@ -467,7 +510,7 @@ func mappingHandlerMethod(operationID string) string {
 	case "listMappingSuggestions":
 		return "ListSuggestions"
 	case "reviewMappingSuggestion":
-		return "ReviewSuggestion"
+		return "DecideSuggestion"
 	case "createMappingProfile":
 		return "CreateProfile"
 	case "activateMappingProfile":
@@ -494,12 +537,47 @@ func mappingProtectedOperation(
 	path string,
 	capability string,
 	action string,
+	guards ...GuardKey,
 ) MappingOperationHandoff {
 	operation := mappingOperation(
 		operationID, http.MethodPost, path, capability, true,
-		GuardProfileActivation, GuardEmergencyStop,
+		guards...,
 	)
 	operation.ProtectedAction = action
+	return operation
+}
+
+func mappingOperationIntegrationMetadata(
+	operation MappingOperationHandoff,
+) MappingOperationHandoff {
+	switch operation.OperationID {
+	case "createMappingRun":
+		operation.IdempotencyScope = MappingCreateIdempotencyScope
+	case "reviewMappingSuggestion":
+		operation.IdempotencyScope = MappingDecisionIdempotencyScope
+		operation.ExpectedVersion = MappingExpectedVersionBody
+	case "createMappingProfile":
+		operation.IdempotencyScope = MappingProfileCreateIdempotencyScope
+	case "activateMappingProfile":
+		operation.IdempotencyScope = MappingProfileActivateIdempotencyScope
+		operation.ExpectedVersion = MappingExpectedVersionBody
+	case "revokeMappingProfile":
+		operation.IdempotencyScope = MappingProfileRevokeIdempotencyScope
+		operation.ExpectedVersion = MappingExpectedVersionBody
+	case "listMappingSuggestions":
+		operation.Pagination = &MappingPaginationHandoff{
+			CursorFields: []string{
+				"source_kind", "source_column_index",
+				"staged_row_id", "suggestion_id",
+			},
+			FilterFields: []string{
+				"store_id", "outlet_id", "mapping_run_id", "run_version",
+			},
+			RunVersionBound: true,
+			DefaultLimit:    MappingSuggestionDefaultPageSize,
+			MaxLimit:        MappingSuggestionMaxPageSize,
+		}
+	}
 	return operation
 }
 
@@ -515,12 +593,15 @@ type MappingSmokeHarness struct {
 }
 
 type MappingSmokeResult struct {
-	ProviderKey        ProviderKey
-	ModelID            string
-	SuggestionCount    int
-	Outcome            MappingEventOutcome
-	SampleDigestPrefix string
-	Duration           time.Duration
+	ProviderKey               ProviderKey
+	ModelID                   string
+	SuggestionCount           int
+	Outcome                   MappingEventOutcome
+	SampleDigestPrefix        string
+	InputDigestPrefix         string
+	DeterministicRulesVersion string
+	ResponseSchemaVersion     string
+	Duration                  time.Duration
 }
 
 func NewMappingSmokeHarness(config MappingSmokeHarnessConfig) (*MappingSmokeHarness, error) {
@@ -555,7 +636,10 @@ func (harness *MappingSmokeHarness) Run(ctx context.Context) (MappingSmokeResult
 	result := MappingSmokeResult{
 		ProviderKey: harness.config.Provider.Key(), ModelID: harness.config.ModelID,
 		SuggestionCount: len(suggestions), Duration: duration,
-		SampleDigestPrefix: mappingDigestPrefix(input.sampleHash),
+		SampleDigestPrefix:        mappingDigestPrefix(input.sampleHash),
+		InputDigestPrefix:         mappingDigestPrefix(input.inputSnapshotHash),
+		DeterministicRulesVersion: DeterministicRulesVersionV1,
+		ResponseSchemaVersion:     ResponseSchemaVersionV1,
 	}
 	if err != nil {
 		result.Outcome, _ = mappingJobEventOutcome(err)

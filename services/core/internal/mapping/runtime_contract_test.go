@@ -107,10 +107,10 @@ func TestMappingJobHandlerPropagatesCancellationAndRecordsSafeEvent(t *testing.T
 	cancelled := false
 	recorder := &mappingEventRecorder{}
 	handler, err := NewMappingJobHandler(MappingJobHandlerConfig{
-		Runner: mappingJobRunnerFunc(func(ctx context.Context, _ MappingProviderJob) error {
+		Runner: mappingJobRunnerFunc(func(ctx context.Context, _ MappingProviderJob) (MappingJobExecution, error) {
 			<-ctx.Done()
 			cancelled = true
-			return ctx.Err()
+			return MappingJobExecution{}, ctx.Err()
 		}),
 		ProviderKey: ProviderGemini,
 		ModelID:     "gemini-test",
@@ -135,6 +135,7 @@ func TestMappingJobHandlerPropagatesCancellationAndRecordsSafeEvent(t *testing.T
 	event := recorder.events[0]
 	if event.Outcome != MappingEventOutcomeCancelled ||
 		event.RetryClass != MappingRetryClassCancelled ||
+		event.ProviderOutcome != ProviderOutcomeUnavailable ||
 		event.MappingRunRef != "mapping_run:00000000-0000-4000-8000-000000000035" ||
 		event.ProviderKey != ProviderGemini ||
 		event.ModelID != "gemini-test" ||
@@ -147,12 +148,69 @@ func TestMappingJobHandlerPropagatesCancellationAndRecordsSafeEvent(t *testing.T
 	}
 }
 
+func TestMappingEventRecordingUsesUncancelledBoundedContext(t *testing.T) {
+	recorder := &blockingMappingEventRecorder{}
+	handler, err := NewMappingJobHandler(MappingJobHandlerConfig{
+		Runner: mappingJobRunnerFunc(func(context.Context, MappingProviderJob) (MappingJobExecution, error) {
+			return MappingJobExecution{ProviderOutcome: ProviderOutcomeSuggested}, nil
+		}),
+		ProviderKey: ProviderGemini, ModelID: "gemini-test",
+		Recorder: recorder, EventTimeout: 10 * time.Millisecond,
+		Now: monotonicMappingClock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if err := handler.Handle(context.Background(), validMappingProviderJob()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed < 10*time.Millisecond || elapsed > time.Second {
+		t.Fatalf("bounded recorder elapsed = %v", elapsed)
+	}
+	if !errors.Is(recorder.contextError, context.DeadlineExceeded) {
+		t.Fatalf("recorder context error = %v", recorder.contextError)
+	}
+}
+
+func TestMappingJobEventRecordsDurableTerminalProviderOutcomeWithoutRetry(t *testing.T) {
+	for _, outcome := range []ProviderOutcome{
+		ProviderOutcomeRejected,
+		ProviderOutcomeTimedOut,
+		ProviderOutcomeUnavailable,
+	} {
+		t.Run(string(outcome), func(t *testing.T) {
+			recorder := &mappingEventRecorder{}
+			handler, err := NewMappingJobHandler(MappingJobHandlerConfig{
+				Runner: mappingJobRunnerFunc(func(context.Context, MappingProviderJob) (MappingJobExecution, error) {
+					return MappingJobExecution{ProviderOutcome: outcome}, nil
+				}),
+				ProviderKey: ProviderGemini, ModelID: "gemini-test",
+				Recorder: recorder, Now: monotonicMappingClock(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := handler.Handle(context.Background(), validMappingProviderJob()); err != nil {
+				t.Fatalf("durably persisted terminal outcome retried: %v", err)
+			}
+			event := recorder.events[0]
+			if event.ProviderOutcome != outcome ||
+				event.Outcome != MappingEventOutcomeCompleted ||
+				event.RetryClass != MappingRetryClassNone {
+				t.Fatalf("terminal event = %#v", event)
+			}
+		})
+	}
+}
+
 func TestMappingEventAndObservabilityTypesRejectUnsafeOrUnboundedValues(t *testing.T) {
 	event := MappingRuntimeEvent{
 		Name: MappingEventProviderJob, ProviderKey: ProviderGemini,
 		ModelID: "gemini-test", MappingRunRef: "mapping_run:00000000-0000-4000-8000-000000000035",
 		DeterministicRulesVersion: DeterministicRulesVersionV1,
 		ResponseSchemaVersion:     ResponseSchemaVersionV1,
+		ProviderOutcome:           ProviderOutcomeSuggested,
 		Outcome:                   MappingEventOutcomeCompleted,
 		RetryClass:                MappingRetryClassNone,
 		Duration:                  time.Second,
@@ -163,6 +221,11 @@ func TestMappingEventAndObservabilityTypesRejectUnsafeOrUnboundedValues(t *testi
 	event.MappingRunRef = "mapping_run:customer@example.com"
 	if err := event.Validate(); !errors.Is(err, ErrMappingConfiguration) {
 		t.Fatalf("unsafe event error = %v", err)
+	}
+	event.MappingRunRef = "mapping_run:00000000-0000-4000-8000-000000000035"
+	event.ProviderOutcome = ProviderOutcomeNotRequested
+	if err := event.Validate(); !errors.Is(err, ErrMappingConfiguration) {
+		t.Fatalf("non-execution provider outcome error = %v", err)
 	}
 
 	metric := MappingMetric{
@@ -239,9 +302,62 @@ func TestMappingConfigHandoffCarriesClosedIntegrationMetadata(t *testing.T) {
 		authz.PredicateServiceTenantScope,
 		MappingListenerInternal,
 	)
-	if internalProfile.HandlerMethod != "InternalActiveProfile" ||
+	if internalProfile.HandlerMethod != "InternalProfile" ||
 		!slices.Equal(internalProfile.PathParameters, []string{"mapping_profile_id"}) {
 		t.Fatalf("internal profile adapter = %#v", internalProfile)
+	}
+	expectedHandlers := map[string]string{
+		"createMappingRun":          "CreateRun",
+		"getMappingRun":             "ReadRun",
+		"listMappingSuggestions":    "ListSuggestions",
+		"reviewMappingSuggestion":   "DecideSuggestion",
+		"createMappingProfile":      "CreateProfile",
+		"activateMappingProfile":    "ActivateProfile",
+		"revokeMappingProfile":      "RevokeProfile",
+		"internalGetMappingRun":     "InternalWorkerRun",
+		"internalGetMappingProfile": "InternalProfile",
+	}
+	for _, operation := range contract.Operations {
+		if operation.HandlerMethod != expectedHandlers[operation.OperationID] {
+			t.Fatalf("%s handler = %q", operation.OperationID, operation.HandlerMethod)
+		}
+		delete(expectedHandlers, operation.OperationID)
+	}
+	if len(expectedHandlers) != 0 {
+		t.Fatalf("missing handlers = %#v", expectedHandlers)
+	}
+	metadata := make(map[string]MappingOperationHandoff, len(contract.Operations))
+	for _, operation := range contract.Operations {
+		metadata[operation.OperationID] = operation
+	}
+	if metadata["createMappingRun"].IdempotencyScope != MappingCreateIdempotencyScope ||
+		metadata["reviewMappingSuggestion"].IdempotencyScope != MappingDecisionIdempotencyScope ||
+		metadata["createMappingProfile"].IdempotencyScope != MappingProfileCreateIdempotencyScope ||
+		metadata["activateMappingProfile"].IdempotencyScope != MappingProfileActivateIdempotencyScope ||
+		metadata["revokeMappingProfile"].IdempotencyScope != MappingProfileRevokeIdempotencyScope {
+		t.Fatalf("idempotency metadata = %#v", metadata)
+	}
+	for _, operationID := range []string{
+		"reviewMappingSuggestion", "activateMappingProfile", "revokeMappingProfile",
+	} {
+		if metadata[operationID].ExpectedVersion != MappingExpectedVersionBody {
+			t.Fatalf("%s expected version = %q", operationID, metadata[operationID].ExpectedVersion)
+		}
+	}
+	pagination := metadata["listMappingSuggestions"].Pagination
+	if pagination == nil ||
+		!slices.Equal(pagination.CursorFields, []string{
+			"source_kind", "source_column_index", "staged_row_id", "suggestion_id",
+		}) ||
+		!slices.Equal(pagination.FilterFields, []string{
+			"store_id", "outlet_id", "mapping_run_id", "run_version",
+		}) ||
+		!pagination.RunVersionBound ||
+		pagination.DefaultLimit != 25 || pagination.MaxLimit != 100 {
+		t.Fatalf("pagination metadata = %#v", pagination)
+	}
+	if len(metadata["revokeMappingProfile"].Guards) != 0 {
+		t.Fatalf("revoke must remain available for recovery: %#v", metadata["revokeMappingProfile"].Guards)
 	}
 	for _, operation := range contract.Operations {
 		if operation.Path == "/v1/mapping/profiles/active" ||
@@ -281,14 +397,80 @@ func TestMappingSmokeHarnessUsesBoundedSyntheticFixture(t *testing.T) {
 		result.SuggestionCount != 1 || result.Outcome != MappingEventOutcomeCompleted ||
 		!strings.HasPrefix(result.SampleDigestPrefix, "sha256:") ||
 		len(result.SampleDigestPrefix) != len("sha256:")+16 ||
+		!strings.HasPrefix(result.InputDigestPrefix, "sha256:") ||
+		len(result.InputDigestPrefix) != len("sha256:")+16 ||
+		result.DeterministicRulesVersion != DeterministicRulesVersionV1 ||
+		result.ResponseSchemaVersion != ResponseSchemaVersionV1 ||
 		result.Duration < 0 || result.Duration > time.Second {
 		t.Fatalf("smoke result = %#v", result)
 	}
 }
 
-type mappingJobRunnerFunc func(context.Context, MappingProviderJob) error
+func TestMappingSmokeHarnessReportsClosedFailureOutcomes(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider Provider
+		context  func() context.Context
+		want     MappingEventOutcome
+	}{
+		{
+			name: "unavailable", provider: FakeProvider{Mode: FakeProviderUnavailable},
+			context: context.Background, want: MappingEventOutcomeRejected,
+		},
+		{
+			name: "timeout", provider: FakeProvider{Mode: FakeProviderTimeout},
+			context: context.Background, want: MappingEventOutcomeRejected,
+		},
+		{
+			name: "cancelled", provider: mappingSmokeProviderFunc(
+				func(ctx context.Context, _ ProviderInput) ([]Suggestion, error) {
+					return nil, ctx.Err()
+				},
+			),
+			context: func() context.Context {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx
+			},
+			want: MappingEventOutcomeCancelled,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			harness, err := NewMappingSmokeHarness(MappingSmokeHarnessConfig{
+				Provider: test.provider, ModelID: "fake-v1",
+				Timeout: 10 * time.Millisecond, Now: monotonicMappingClock(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := harness.Run(test.context())
+			if err == nil || result.Outcome != test.want ||
+				result.SampleDigestPrefix == "" || result.InputDigestPrefix == "" ||
+				result.DeterministicRulesVersion != DeterministicRulesVersionV1 ||
+				result.ResponseSchemaVersion != ResponseSchemaVersionV1 {
+				t.Fatalf("failure result=%#v err=%v", result, err)
+			}
+		})
+	}
+}
 
-func (runner mappingJobRunnerFunc) Execute(ctx context.Context, job MappingProviderJob) error {
+type mappingSmokeProviderFunc func(context.Context, ProviderInput) ([]Suggestion, error)
+
+func (mappingSmokeProviderFunc) Key() ProviderKey {
+	return ProviderFake
+}
+
+func (provider mappingSmokeProviderFunc) Suggest(
+	ctx context.Context,
+	input ProviderInput,
+) ([]Suggestion, error) {
+	return provider(ctx, input)
+}
+
+type mappingJobRunnerFunc func(context.Context, MappingProviderJob) (MappingJobExecution, error)
+
+func (runner mappingJobRunnerFunc) ExecuteResult(ctx context.Context, job MappingProviderJob) (MappingJobExecution, error) {
 	return runner(ctx, job)
 }
 
@@ -310,6 +492,18 @@ type mappingEventRecorder struct {
 func (recorder *mappingEventRecorder) RecordMappingEvent(ctx context.Context, event MappingRuntimeEvent) {
 	recorder.events = append(recorder.events, event)
 	recorder.contextErrors = append(recorder.contextErrors, ctx.Err())
+}
+
+type blockingMappingEventRecorder struct {
+	contextError error
+}
+
+func (recorder *blockingMappingEventRecorder) RecordMappingEvent(
+	ctx context.Context,
+	_ MappingRuntimeEvent,
+) {
+	<-ctx.Done()
+	recorder.contextError = ctx.Err()
 }
 
 func validMappingProviderJob() MappingProviderJob {

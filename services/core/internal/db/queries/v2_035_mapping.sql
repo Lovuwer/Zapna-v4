@@ -237,6 +237,14 @@ WHERE tenant_id = @tenant_id::uuid
   AND mapping_profile_id = @mapping_profile_id::uuid
 FOR UPDATE;
 
+-- name: GetV2035MappingProfile :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_profile_id = @mapping_profile_id::uuid;
+
 -- name: GetV2035ActiveMappingProfileForUpdate :one
 SELECT *
 FROM public.mapping_profile

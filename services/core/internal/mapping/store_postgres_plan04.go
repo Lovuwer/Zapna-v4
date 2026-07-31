@@ -383,15 +383,17 @@ func (store *PostgresMappingStore) mutateProfile(
 		} else if err != nil {
 			return err
 		}
-		guards, err := store.guardSnapshotTx(ctx, tx, request.Context.Scope)
-		if err != nil {
-			return err
-		}
-		if guards[GuardEmergencyStop] {
-			return ErrMappingEmergencyStop
-		}
-		if !guards[GuardProfileActivation] {
-			return ErrMappingSuggestionsDisabled
+		if activate {
+			guards, err := store.guardSnapshotTx(ctx, tx, request.Context.Scope)
+			if err != nil {
+				return err
+			}
+			if guards[GuardEmergencyStop] {
+				return ErrMappingEmergencyStop
+			}
+			if !guards[GuardProfileActivation] {
+				return ErrMappingSuggestionsDisabled
+			}
 		}
 		profileRow, err := store.queries.GetV2035MappingProfileForUpdate(
 			ctx, tx, profileIdentityParams(request.Context.Scope, request.ProfileID),
@@ -491,6 +493,36 @@ func (store *PostgresMappingStore) mutateProfile(
 			ctx, tx, request.Context.Scope.TenantID, scope, request.IdempotencyKey,
 			begin.Record.RequestID, result, http.StatusOK,
 		)
+	})
+	return result, err
+}
+
+func (store *PostgresMappingStore) Profile(
+	ctx context.Context,
+	query ProfilePersistenceQuery,
+) (MappingProfile, error) {
+	if !store.valid() || !query.Context.valid() ||
+		!canonicalMappingUUID(query.ProfileID) {
+		return MappingProfile{}, ErrMappingRequest
+	}
+	var result MappingProfile
+	err := coredb.WithTenant(ctx, store.beginner, mappingTenantContext(query.Context), func(ctx context.Context, tx coredb.Tx) error {
+		row, err := store.queries.GetV2035MappingProfile(
+			ctx, tx, v2035sqlc.GetV2035MappingProfileParams{
+				TenantID:         query.Context.Scope.TenantID,
+				StoreID:          query.Context.Scope.StoreID,
+				OutletID:         query.Context.Scope.OutletID,
+				MappingProfileID: query.ProfileID,
+			},
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMappingNotFound
+		}
+		if err != nil {
+			return err
+		}
+		result, err = mappingProfileFromDB(row)
+		return err
 	})
 	return result, err
 }

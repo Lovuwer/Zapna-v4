@@ -388,6 +388,49 @@ func (q *Queries) GetV2035MappingGuardSnapshot(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const getV2035MappingProfile = `-- name: GetV2035MappingProfile :one
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND mapping_profile_id = $4::uuid
+`
+
+type GetV2035MappingProfileParams struct {
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	MappingProfileID string
+}
+
+func (q *Queries) GetV2035MappingProfile(ctx context.Context, db DBTX, arg GetV2035MappingProfileParams) (MappingProfile, error) {
+	row := db.QueryRow(ctx, getV2035MappingProfile,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.MappingProfileID,
+	)
+	var i MappingProfile
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.MappingProfileID,
+		&i.ParseRunID,
+		&i.ImportKind,
+		&i.ProfileVersion,
+		&i.FieldMapJson,
+		&i.CreatedFromRunID,
+		&i.ApprovedByActorID,
+		&i.State,
+		&i.StateVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getV2035MappingProfileForUpdate = `-- name: GetV2035MappingProfileForUpdate :one
 SELECT tenant_id, store_id, outlet_id, mapping_profile_id, parse_run_id, import_kind, profile_version, field_map_json, created_from_run_id, approved_by_actor_id, state, state_version, created_at, updated_at
 FROM public.mapping_profile
