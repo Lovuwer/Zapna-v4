@@ -56,6 +56,10 @@ func TestPostgresIntegration(t *testing.T) {
 	if err != nil || replayedCreate != created {
 		t.Fatalf("create replay=%#v err=%v", replayedCreate, err)
 	}
+	reusedCreate := createCommand
+	reusedCreate.StockMutationMode = StockMutationModeApply
+	_, err = service.Create(ctx, creator, reusedCreate)
+	assertIdempotencyKeyReuse(t, "create", err)
 	input := integrationPreviewInput()
 	validateCommand := ValidateCommand{
 		ImportRunID: importRunID, ExpectedRunVersion: created.Version,
@@ -335,15 +339,44 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 	service := NewService(NewPostgresStore(pool), StaticGuards{
 		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
 	}, allowingRouteAuthorizer{})
-	importRunID := "25100000-0000-4000-8000-000000000015"
-	creator := integrationScope(integrationCreator, "matrix-create")
-	created, err := service.Create(ctx, creator, CreateCommand{
-		ImportRunID: importRunID, ParseRunID: integrationParse, ParseRunVersion: 4,
-		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "matrix-create",
-	})
-	if err != nil {
-		t.Fatal(err)
+	createScopes := []Scope{
+		integrationScope(integrationCreator, "matrix-create-0"),
+		integrationScope(integrationCreator, "matrix-create-1"),
 	}
+	createCommands := []CreateCommand{
+		{
+			ImportRunID: "25100000-0000-4000-8000-000000000015",
+			ParseRunID:  integrationParse, ParseRunVersion: 4,
+			StockMutationMode: StockMutationModeCatalogOnly,
+			IdempotencyKey:    "matrix-create-0",
+		},
+		{
+			ImportRunID: "25100000-0000-4000-8000-000000000016",
+			ParseRunID:  integrationParse, ParseRunVersion: 4,
+			StockMutationMode: StockMutationModeCatalogOnly,
+			IdempotencyKey:    "matrix-create-1",
+		},
+	}
+	created := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
+		return service.Create(ctx, createScopes[index], createCommands[index])
+	}))
+	winnerIndex := 0
+	if created.ImportRunID == createCommands[1].ImportRunID {
+		winnerIndex = 1
+	} else if created.ImportRunID != createCommands[0].ImportRunID {
+		t.Fatalf("concurrent create returned unknown run=%#v", created)
+	}
+	creator := createScopes[winnerIndex]
+	createCommand := createCommands[winnerIndex]
+	importRunID := createCommand.ImportRunID
+	replayedCreate, err := service.Create(ctx, creator, createCommand)
+	if err != nil || replayedCreate != created {
+		t.Fatalf("concurrent matrix create replay=%#v err=%v", replayedCreate, err)
+	}
+	reusedCreate := createCommand
+	reusedCreate.StockMutationMode = StockMutationModeApply
+	_, err = service.Create(ctx, creator, reusedCreate)
+	assertIdempotencyKeyReuse(t, "concurrent matrix create", err)
 
 	validated := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
 		return service.Validate(ctx, integrationScope(integrationCreator, "matrix-validate"), ValidateCommand{
@@ -428,8 +461,16 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationApprover,
 	}, func(ctx context.Context, tx coredb.Tx) error {
-		var runVersion, decisionCount, ledgerCount, mutationAuditCount int
+		var runCount, runVersion, decisionCount, ledgerCount, mutationAuditCount int
 		var runState string
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND parse_run_id=$4::uuid AND parse_run_version=4
+		`, integrationTenant, integrationStore, integrationOutlet, integrationParse).Scan(&runCount); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `
 			SELECT state, version
 			FROM catalog_import_run
@@ -463,6 +504,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 			WHERE tenant_id=$1::uuid
 			  AND target_id=$2
 			  AND action IN (
+			    'catalog_import.created',
 			    'catalog_import.validated',
 			    'catalog_import.decision_recorded',
 			    'catalog_import.approved',
@@ -472,10 +514,11 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 		`, integrationTenant, importRunID).Scan(&mutationAuditCount); err != nil {
 			return err
 		}
-		if runState != string(ImportRunSuperseded) || runVersion != 7 ||
-			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 5 {
+		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 7 ||
+			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 6 {
 			return fmt.Errorf(
-				"concurrent matrix durable effects state=%s version=%d decisions=%d ledgers=%d audits=%d",
+				"concurrent matrix durable effects runs=%d state=%s version=%d decisions=%d ledgers=%d audits=%d",
+				runCount,
 				runState,
 				runVersion,
 				decisionCount,
