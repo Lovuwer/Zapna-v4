@@ -259,13 +259,18 @@ Write-Output 'production placeholder scan: clean'
 Diff scans:
 
 ```powershell
-git diff --check -- $planFiles
+$reviewBase = '9856281cb5188a2b932171893f9e6dd9feb0fefb'
+$reviewHead = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0) { throw 'review head resolution failed' }
+git merge-base --is-ancestor $reviewBase $reviewHead
+if ($LASTEXITCODE -ne 0) { throw 'review base is not an ancestor of review head' }
+git diff --check "$reviewBase...$reviewHead" -- $planFiles
 if ($LASTEXITCODE -ne 0) { throw 'scoped diff check failed' }
 $expectedChanged = $planFiles | Sort-Object
-$actualChanged = @(git diff --name-only) | Sort-Object
+$actualChanged = @(git diff --name-only "$reviewBase...$reviewHead") | Sort-Object
 $difference = Compare-Object -ReferenceObject $expectedChanged -DifferenceObject $actualChanged
 if ($difference) { $difference | Format-Table | Out-String | Write-Output; throw 'changed-file scope mismatch' }
-Write-Output 'diff scans: clean and exactly four planning files changed'
+Write-Output 'immutable diff scans: clean and exactly four planning files changed'
 Write-Output 'STATUS'
 git status --short
 ```
@@ -281,8 +286,8 @@ invocation from
 | required-contract consistency scan | `0` | `consistency scan: all required contracts present` | none |
 | stale-reviewer-routing scan | `0` | `stale reviewer routing scan: clean` | none |
 | production-placeholder scan | `0` | `production placeholder scan: clean` | none |
-| scoped `git diff --check` plus exact changed-file comparison | `0` | `diff scans: clean and exactly four planning files changed` | none |
-| final `git status --short` in the same invocation | `0` | exactly the four planning documents are modified; nothing is staged or untracked | none |
+| immutable `9856281c...HEAD` `git diff --check` plus exact changed-file comparison | `0` | `immutable diff scans: clean and exactly four planning files changed` | none |
+| final `git status --short` in the same invocation | `0` | clean committed worktree | none |
 
 No required local command was unavailable. No cloud worker, Go, database,
 Docker, pnpm, staging, commit, or production-readiness gate was run.
