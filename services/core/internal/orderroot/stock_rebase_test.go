@@ -34,6 +34,9 @@ func TestV2068StockRebase(t *testing.T) {
 	t.Run("invalid facts", func(t *testing.T) {
 		testV2068StockRebaseRejectsInvalidFacts(t)
 	})
+	t.Run("accepted normalized precisions", func(t *testing.T) {
+		testV2068StockRebaseAcceptsNormalizedPrecisions(t)
+	})
 	t.Run("consumption boundary", func(t *testing.T) {
 		testV2068StockConsumptionBoundary(t)
 	})
@@ -132,17 +135,32 @@ func testV2068StockRebaseRejectsInvalidFacts(t *testing.T) {
 		{"fractional imported stock", func(input *StockRebaseInput) { input.ImportedOnHand = "8.125" }, StockRebaseInvalidQuantity},
 		{"negative commitment", func(input *StockRebaseInput) { input.ActiveUnfulfilledCommitments = "-1.000" }, StockRebaseInvalidQuantity},
 		{"incomplete provenance", func(input *StockRebaseInput) { input.Source.ProvenanceHash = "" }, StockRebaseIncompleteProvenance},
-		{"ambiguous observation", func(input *StockRebaseInput) { input.Source.ObservationPrecision = "date" }, StockRebaseAmbiguousObservation},
+		{"ambiguous observation", func(input *StockRebaseInput) { input.Source.ObservationPrecision = "unknown" }, StockRebaseAmbiguousObservation},
 		{"non UTC observation", func(input *StockRebaseInput) {
 			input.Source.ObservedAt = input.Source.ObservedAt.In(time.FixedZone("IST", 19800))
 		}, StockRebaseAmbiguousObservation},
+		{"missing server receipt", func(input *StockRebaseInput) {
+			input.Source.ServerReceivedAt = time.Time{}
+		}, StockRebaseAmbiguousObservation},
+		{"non UTC server receipt", func(input *StockRebaseInput) {
+			input.Source.ServerReceivedAt = input.Source.ServerReceivedAt.In(time.FixedZone("IST", 19800))
+		}, StockRebaseAmbiguousObservation},
 		{"future observation", func(input *StockRebaseInput) { input.Source.ObservedAt = v2068RebaseNow.Add(time.Nanosecond) }, StockRebaseFutureObservation},
+		{"observation after receipt", func(input *StockRebaseInput) {
+			input.Source.ObservedAt = input.Source.ServerReceivedAt.Add(time.Nanosecond)
+		}, StockRebaseFutureObservation},
+		{"future server receipt", func(input *StockRebaseInput) {
+			input.Source.ServerReceivedAt = v2068RebaseNow.Add(time.Nanosecond)
+		}, StockRebaseFutureObservation},
 		{"quantity representation overflow", func(input *StockRebaseInput) {
 			input.ActiveUnfulfilledCommitments = "9223372036854775807.000"
 		}, StockRebaseInvalidQuantity},
 		{"account version overflow", func(input *StockRebaseInput) { input.AccountVersion = math.MaxInt64 }, StockRebaseArithmeticOverflow},
 		{"unknown current source with imported stock", func(input *StockRebaseInput) {
 			input.CurrentSource.ImportedOnHand = "1.000"
+		}, StockRebaseInvalidCurrentAccount},
+		{"unknown current source with populated fact", func(input *StockRebaseInput) {
+			input.CurrentSource.Fact = v2068SourceFact("apply:stale", 100, v2068RebaseObserved.Add(-time.Hour))
 		}, StockRebaseInvalidCurrentAccount},
 	}
 	for _, testCase := range tests {
@@ -151,6 +169,25 @@ func testV2068StockRebaseRejectsInvalidFacts(t *testing.T) {
 			testCase.mutate(&input)
 			if _, err := DecideStockRebase(input, v2068RebaseNow); !IsStockRebaseProblem(err, testCase.problem) {
 				t.Fatalf("error = %v, want %s", err, testCase.problem)
+			}
+		})
+	}
+}
+
+func testV2068StockRebaseAcceptsNormalizedPrecisions(t *testing.T) {
+	for _, precision := range []string{"date", "minute", "second", "instant"} {
+		t.Run(precision, func(t *testing.T) {
+			input := StockRebaseInput{
+				ImportedOnHand:                            "8.000",
+				ActiveUnfulfilledCommitments:              "2.000",
+				FulfilledConsumptionAfterSourceObservedAt: "1.000",
+				AccountVersion:                            1,
+				ProjectionVersion:                         1,
+				Source:                                    v2068SourceFact("apply:"+precision, 1, v2068RebaseObserved),
+			}
+			input.Source.ObservationPrecision = precision
+			if _, err := DecideStockRebase(input, v2068RebaseNow); err != nil {
+				t.Fatalf("normalized %s precision: %v", precision, err)
 			}
 		})
 	}
@@ -184,7 +221,8 @@ func testV2068StockConsumptionBoundary(t *testing.T) {
 func v2068SourceFact(id string, version int64, observedAt time.Time) StockSourceFact {
 	return StockSourceFact{
 		ObservedAt:           observedAt,
-		ObservationPrecision: "exact_instant",
+		ServerReceivedAt:     observedAt.Add(30 * time.Minute),
+		ObservationPrecision: "instant",
 		ProvenanceKind:       "source_field",
 		ProvenanceHash:       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		FactID:               id,
