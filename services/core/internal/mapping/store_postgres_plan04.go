@@ -1,10 +1,12 @@
 package mapping
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -604,7 +606,7 @@ func (store *PostgresMappingStore) loadDecisionReplayTx(
 		return DecisionResult{}, ErrMappingIdempotencyConflict
 	}
 	var result DecisionResult
-	if err := json.Unmarshal(record.ResponseBody, &result); err != nil ||
+	if err := decodeStrictMappingReplay(record.ResponseBody, &result); err != nil ||
 		result.Replayed ||
 		result.Suggestion.Scope != request.Context.Scope ||
 		result.Suggestion.SuggestionID != request.SuggestionID ||
@@ -653,7 +655,7 @@ func (store *PostgresMappingStore) loadProfileReplayTx(
 		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
 	}
 	var result ProfileMutationResult
-	if err := json.Unmarshal(record.ResponseBody, &result); err != nil ||
+	if err := decodeStrictMappingReplay(record.ResponseBody, &result); err != nil ||
 		result.Replayed ||
 		result.Profile.Scope != expected.Context.Scope ||
 		result.Profile.State != expected.State ||
@@ -694,6 +696,22 @@ func (store *PostgresMappingStore) loadProfileReplayTx(
 	}
 	result.Replayed = true
 	return result, nil
+}
+
+func decodeStrictMappingReplay(body []byte, destination any) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(destination); err != nil {
+		return err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("mapping replay contains a trailing JSON value")
+		}
+		return err
+	}
+	return nil
 }
 
 func mappingReplayRecordMatches(

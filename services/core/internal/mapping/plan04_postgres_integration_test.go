@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -127,6 +130,572 @@ func TestV2035Plan04PostgresCASReplayProfilesAndTenantIsolation(t *testing.T) {
 		Context: otherTenant, ImportKind: run.ImportKind,
 	}); !errors.Is(err, ErrMappingNotFound) {
 		t.Fatalf("cross-tenant active read error=%v, want not found", err)
+	}
+}
+
+func TestV2035Plan04PostgresRollbackInjectionLeavesNoResidue(t *testing.T) {
+	exercisePlan04RollbackInvariants(t)
+}
+
+func TestV2035Plan04PostgresBarrierControlledConcurrentContenders(t *testing.T) {
+	exercisePlan04ConcurrentInvariants(t)
+}
+
+type plan04LiveState struct {
+	ctx     context.Context
+	pool    *pgxpool.Pool
+	fixture v2035MappingFixture
+	store   *PostgresMappingStore
+	run     MappingRun
+	request RequestContext
+}
+
+func newPlan04LiveState(t *testing.T, label string) plan04LiveState {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	t.Cleanup(cancel)
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		filepath.Join("..", "..", "migrations"),
+		label,
+	)
+	if err != nil {
+		t.Fatalf("allocate V2-035 Plan04 database: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		if err := cleanup(cleanupCtx); err != nil {
+			t.Errorf("clean V2-035 Plan04 database: %v", err)
+		}
+	})
+	fixture := seedV2035MappingFixture(t, ctx, pool)
+	store := NewPostgresMappingStore(pool, &mappingRecordingEnqueuer{})
+	run := createPlan04ReviewReadyRun(t, ctx, store, fixture)
+	return plan04LiveState{
+		ctx: ctx, pool: pool, fixture: fixture, store: store, run: run,
+		request: RequestContext{
+			Scope: fixture.scope, ActorID: fixture.actorID, RequestID: uuid.NewString(),
+		},
+	}
+}
+
+type plan04FailingAuditWriter struct {
+	inner  audit.TxWriter
+	action string
+}
+
+func (writer plan04FailingAuditWriter) WriteAuditTx(
+	ctx context.Context,
+	tx coredb.Tx,
+	entry audit.Entry,
+) error {
+	if entry.Action == writer.action {
+		return errors.New("injected Plan04 audit failure")
+	}
+	return writer.inner.WriteAuditTx(ctx, tx, entry)
+}
+
+func exercisePlan04RollbackInvariants(t *testing.T) {
+	t.Helper()
+	state := newPlan04LiveState(t, "v2035-plan04-rollback")
+	suggestions := plan04Suggestions(t, state)
+	target := suggestions[0]
+
+	t.Run("decision", func(t *testing.T) {
+		key := "plan04-rollback-decision-" + uuid.NewString()
+		store := plan04StoreWithFailingAudit(state, "mapping.suggestion.reviewed")
+		_, err := store.Decide(state.ctx, DecisionPersistenceRequest{
+			Context: state.request, SuggestionID: target.SuggestionID,
+			ExpectedVersion: target.Version, IdempotencyKey: key,
+			RequestHash: mappingDigest("plan04-rollback-decision", []byte(key)),
+			ReviewState: ReviewStateAccepted, Now: fixedMappingNow(),
+		})
+		if err == nil {
+			t.Fatal("injected decision audit failure committed")
+		}
+		assertPlan04IdempotencyAndAuditCount(
+			t, state, MappingDecisionIdempotencyScope, key,
+			"mapping.suggestion.reviewed", target.SuggestionID, 0, 0,
+		)
+		var reviewState string
+		var version int64
+		plan04TenantScan(
+			t, state,
+			`SELECT review_state, version FROM public.mapping_suggestion
+			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			   AND suggestion_id=$4::uuid`,
+			[]any{target.SuggestionID},
+			&reviewState, &version,
+		)
+		if reviewState != string(ReviewStateSuggested) || version != target.Version {
+			t.Fatalf("decision rollback state/version = %s/%d", reviewState, version)
+		}
+	})
+
+	reviewAllPlan04Suggestions(t, state)
+	t.Run("profile create", func(t *testing.T) {
+		key := "plan04-rollback-create-" + uuid.NewString()
+		profileID := uuid.NewString()
+		store := plan04StoreWithFailingAudit(state, "mapping.profile.created")
+		_, err := store.CreateProfile(state.ctx, CreateProfilePersistenceRequest{
+			Context: state.request, MappingRunID: state.run.MappingRunID,
+			ProfileID: profileID, IdempotencyKey: key,
+			RequestHash: mappingDigest("plan04-rollback-create", []byte(key)),
+			Now:         fixedMappingNow(),
+		})
+		if err == nil {
+			t.Fatal("injected profile-create audit failure committed")
+		}
+		assertPlan04IdempotencyAndAuditCount(
+			t, state, MappingProfileCreateIdempotencyScope, key,
+			"mapping.profile.created", profileID, 0, 0,
+		)
+		if count := plan04TenantCount(
+			t, state,
+			`SELECT count(*) FROM public.mapping_profile
+			 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			   AND mapping_profile_id=$4::uuid`,
+			profileID,
+		); count != 0 {
+			t.Fatalf("failed profile create left %d profiles", count)
+		}
+	})
+
+	profile := createPlan04Profile(
+		t, state.ctx, state.store, state.request,
+		state.run.MappingRunID, "plan04-rollback-profile-setup-"+uuid.NewString(),
+	).Profile
+	enablePlan04Activation(t, state.ctx, state.pool, state.fixture)
+	t.Run("activate", func(t *testing.T) {
+		key := "plan04-rollback-activate-" + uuid.NewString()
+		store := plan04StoreWithFailingAudit(state, "mapping.profile.activated")
+		_, err := store.ActivateProfile(state.ctx, plan04ProfileMutation(
+			state.request, profile.MappingProfileID, profile.StateVersion,
+			key, "rollback-activate",
+		))
+		if err == nil {
+			t.Fatal("injected activation audit failure committed")
+		}
+		assertPlan04IdempotencyAndAuditCount(
+			t, state, MappingProfileActivateIdempotencyScope, key,
+			"mapping.profile.activated", profile.MappingProfileID, 0, 0,
+		)
+		assertPlan04ProfileState(t, state, profile.MappingProfileID, ProfileStateApproved, profile.StateVersion)
+	})
+
+	activated, err := state.store.ActivateProfile(state.ctx, plan04ProfileMutation(
+		state.request, profile.MappingProfileID, profile.StateVersion,
+		"plan04-rollback-activate-setup-"+uuid.NewString(), "activate-setup",
+	))
+	if err != nil {
+		t.Fatalf("activate rollback fixture: %v", err)
+	}
+	t.Run("revoke", func(t *testing.T) {
+		key := "plan04-rollback-revoke-" + uuid.NewString()
+		store := plan04StoreWithFailingAudit(state, "mapping.profile.revoked")
+		_, err := store.RevokeProfile(state.ctx, plan04ProfileMutation(
+			state.request, activated.Profile.MappingProfileID,
+			activated.Profile.StateVersion, key, "rollback-revoke",
+		))
+		if err == nil {
+			t.Fatal("injected revoke audit failure committed")
+		}
+		assertPlan04IdempotencyAndAuditCount(
+			t, state, MappingProfileRevokeIdempotencyScope, key,
+			"mapping.profile.revoked", activated.Profile.MappingProfileID, 0, 0,
+		)
+		assertPlan04ProfileState(
+			t, state, activated.Profile.MappingProfileID,
+			ProfileStateActive, activated.Profile.StateVersion,
+		)
+	})
+}
+
+func exercisePlan04ConcurrentInvariants(t *testing.T) {
+	t.Helper()
+	state := newPlan04LiveState(t, "v2035-plan04-concurrent")
+	suggestions := plan04Suggestions(t, state)
+	target := suggestions[0]
+
+	decisionKeys := [2]string{
+		"plan04-concurrent-decision-a-" + uuid.NewString(),
+		"plan04-concurrent-decision-b-" + uuid.NewString(),
+	}
+	decisionResults := runPlan04Contenders(
+		t, state,
+		func(ctx context.Context, store *PostgresMappingStore, index int) (DecisionResult, error) {
+			return store.Decide(ctx, DecisionPersistenceRequest{
+				Context: state.request, SuggestionID: target.SuggestionID,
+				ExpectedVersion: target.Version, IdempotencyKey: decisionKeys[index],
+				RequestHash: mappingDigest("plan04-concurrent-decision", []byte(decisionKeys[index])),
+				ReviewState: ReviewStateAccepted, Now: fixedMappingNow(),
+			})
+		},
+	)
+	assertOnePlan04WinnerAndStale(t, decisionResults)
+	assertPlan04ActionResidue(
+		t, state, "mapping.suggestion.reviewed", target.SuggestionID,
+		MappingDecisionIdempotencyScope, decisionKeys[:], 1, 1,
+	)
+
+	reviewAllPlan04Suggestions(t, state)
+	createKey := "plan04-concurrent-create-" + uuid.NewString()
+	createHash := mappingDigest("plan04-concurrent-create", []byte(createKey))
+	createResults := runPlan04Contenders(
+		t, state,
+		func(ctx context.Context, store *PostgresMappingStore, index int) (ProfileMutationResult, error) {
+			return store.CreateProfile(ctx, CreateProfilePersistenceRequest{
+				Context: state.request, MappingRunID: state.run.MappingRunID,
+				ProfileID: uuid.NewString(), IdempotencyKey: createKey,
+				RequestHash: createHash, Now: fixedMappingNow(),
+			})
+		},
+	)
+	if createResults[0].err != nil || createResults[1].err != nil ||
+		createResults[0].value.Profile.MappingProfileID != createResults[1].value.Profile.MappingProfileID ||
+		createResults[0].value.Replayed == createResults[1].value.Replayed {
+		t.Fatalf("concurrent profile create results = %#v", createResults)
+	}
+	profile := createResults[0].value.Profile
+	if createResults[0].value.Replayed {
+		profile = createResults[1].value.Profile
+	}
+	assertPlan04ActionResidue(
+		t, state, "mapping.profile.created", profile.MappingProfileID,
+		MappingProfileCreateIdempotencyScope, []string{createKey}, 1, 1,
+	)
+
+	enablePlan04Activation(t, state.ctx, state.pool, state.fixture)
+	activateKeys := [2]string{
+		"plan04-concurrent-activate-a-" + uuid.NewString(),
+		"plan04-concurrent-activate-b-" + uuid.NewString(),
+	}
+	activateResults := runPlan04Contenders(
+		t, state,
+		func(ctx context.Context, store *PostgresMappingStore, index int) (ProfileMutationResult, error) {
+			return store.ActivateProfile(ctx, plan04ProfileMutation(
+				state.request, profile.MappingProfileID, profile.StateVersion,
+				activateKeys[index], "concurrent-activate-"+string(rune('a'+index)),
+			))
+		},
+	)
+	assertOnePlan04WinnerAndStale(t, activateResults)
+	assertPlan04ActionResidue(
+		t, state, "mapping.profile.activated", profile.MappingProfileID,
+		MappingProfileActivateIdempotencyScope, activateKeys[:], 1, 1,
+	)
+	active := plan04SuccessfulProfileResult(t, activateResults).Profile
+
+	revokeKeys := [2]string{
+		"plan04-concurrent-revoke-a-" + uuid.NewString(),
+		"plan04-concurrent-revoke-b-" + uuid.NewString(),
+	}
+	revokeResults := runPlan04Contenders(
+		t, state,
+		func(ctx context.Context, store *PostgresMappingStore, index int) (ProfileMutationResult, error) {
+			return store.RevokeProfile(ctx, plan04ProfileMutation(
+				state.request, active.MappingProfileID, active.StateVersion,
+				revokeKeys[index], "concurrent-revoke-"+string(rune('a'+index)),
+			))
+		},
+	)
+	assertOnePlan04WinnerAndStale(t, revokeResults)
+	assertPlan04ActionResidue(
+		t, state, "mapping.profile.revoked", active.MappingProfileID,
+		MappingProfileRevokeIdempotencyScope, revokeKeys[:], 1, 1,
+	)
+	assertPlan04CrossTenantRLS(t, state)
+}
+
+type plan04ContenderResult[T any] struct {
+	value T
+	err   error
+}
+
+func runPlan04Contenders[T any](
+	t *testing.T,
+	state plan04LiveState,
+	call func(context.Context, *PostgresMappingStore, int) (T, error),
+) [2]plan04ContenderResult[T] {
+	t.Helper()
+	connections := [2]*pgxpool.Conn{}
+	backendPIDs := [2]int32{}
+	for index := range connections {
+		connection, err := state.pool.Acquire(state.ctx)
+		if err != nil {
+			t.Fatalf("acquire contender connection %d: %v", index, err)
+		}
+		connections[index] = connection
+		t.Cleanup(connection.Release)
+		if err := connection.QueryRow(state.ctx, "SELECT pg_backend_pid()").Scan(&backendPIDs[index]); err != nil {
+			t.Fatalf("read contender backend PID %d: %v", index, err)
+		}
+	}
+	if backendPIDs[0] == backendPIDs[1] {
+		t.Fatalf("contenders share backend PID %d", backendPIDs[0])
+	}
+
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	results := make(chan struct {
+		index  int
+		result plan04ContenderResult[T]
+	}, 2)
+	var group sync.WaitGroup
+	group.Add(2)
+	for index := range connections {
+		go func() {
+			defer group.Done()
+			ready <- struct{}{}
+			<-start
+			callCtx, cancel := context.WithTimeout(state.ctx, 15*time.Second)
+			defer cancel()
+			store := NewPostgresMappingStore(connections[index], &mappingRecordingEnqueuer{})
+			value, err := call(callCtx, store, index)
+			results <- struct {
+				index  int
+				result plan04ContenderResult[T]
+			}{index: index, result: plan04ContenderResult[T]{value: value, err: err}}
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case <-state.ctx.Done():
+			t.Fatalf("contenders did not reach barrier: %v", state.ctx.Err())
+		}
+	}
+	close(start)
+	group.Wait()
+	close(results)
+	var collected [2]plan04ContenderResult[T]
+	for result := range results {
+		collected[result.index] = result.result
+	}
+	return collected
+}
+
+func assertOnePlan04WinnerAndStale[T any](
+	t *testing.T,
+	results [2]plan04ContenderResult[T],
+) {
+	t.Helper()
+	winners, stale := 0, 0
+	for _, result := range results {
+		switch {
+		case result.err == nil:
+			winners++
+		case errors.Is(result.err, ErrMappingStaleVersion):
+			stale++
+		default:
+			t.Fatalf("unexpected contender error: %v", result.err)
+		}
+	}
+	if winners != 1 || stale != 1 {
+		t.Fatalf("contender outcomes winners=%d stale=%d results=%#v", winners, stale, results)
+	}
+}
+
+func plan04SuccessfulProfileResult(
+	t *testing.T,
+	results [2]plan04ContenderResult[ProfileMutationResult],
+) ProfileMutationResult {
+	t.Helper()
+	for _, result := range results {
+		if result.err == nil {
+			return result.value
+		}
+	}
+	t.Fatal("missing successful profile contender")
+	return ProfileMutationResult{}
+}
+
+func plan04StoreWithFailingAudit(
+	state plan04LiveState,
+	action string,
+) *PostgresMappingStore {
+	store := NewPostgresMappingStore(state.pool, &mappingRecordingEnqueuer{})
+	store.audit = plan04FailingAuditWriter{
+		inner: audit.NewPostgresWriter(state.pool), action: action,
+	}
+	return store
+}
+
+func plan04Suggestions(t *testing.T, state plan04LiveState) []StoredSuggestion {
+	t.Helper()
+	page, err := state.store.Suggestions(state.ctx, SuggestionPagePersistenceQuery{
+		Context: state.request, MappingRunID: state.run.MappingRunID, Limit: 100,
+	})
+	if err != nil || len(page) == 0 {
+		t.Fatalf("list Plan04 suggestions: count=%d err=%v", len(page), err)
+	}
+	return page
+}
+
+func reviewAllPlan04Suggestions(t *testing.T, state plan04LiveState) {
+	t.Helper()
+	for _, suggestion := range plan04Suggestions(t, state) {
+		if suggestion.ReviewState != ReviewStateSuggested {
+			continue
+		}
+		key := "plan04-review-all-" + uuid.NewString()
+		if _, err := state.store.Decide(state.ctx, DecisionPersistenceRequest{
+			Context: state.request, SuggestionID: suggestion.SuggestionID,
+			ExpectedVersion: suggestion.Version, IdempotencyKey: key,
+			RequestHash: mappingDigest("plan04-review-all", []byte(key)),
+			ReviewState: ReviewStateAccepted, Now: fixedMappingNow(),
+		}); err != nil {
+			t.Fatalf("review suggestion %s: %v", suggestion.SuggestionID, err)
+		}
+	}
+}
+
+func assertPlan04IdempotencyAndAuditCount(
+	t *testing.T,
+	state plan04LiveState,
+	scope string,
+	key string,
+	action string,
+	targetID string,
+	wantIdempotency int,
+	wantAudit int,
+) {
+	t.Helper()
+	if count := plan04TenantCount(
+		t, state,
+		`SELECT count(*) FROM public.idempotency_record
+		 WHERE tenant_id=$1::uuid AND scope=$4 AND key=$5`,
+		scope, key,
+	); count != wantIdempotency {
+		t.Fatalf("idempotency residue %s/%s = %d, want %d", scope, key, count, wantIdempotency)
+	}
+	if count := plan04TenantCount(
+		t, state,
+		`SELECT count(*) FROM public.api_audit_log
+		 WHERE tenant_id=$1::uuid AND action=$4 AND target_id=$5`,
+		action, targetID,
+	); count != wantAudit {
+		t.Fatalf("audit residue %s/%s = %d, want %d", action, targetID, count, wantAudit)
+	}
+}
+
+func assertPlan04ActionResidue(
+	t *testing.T,
+	state plan04LiveState,
+	action string,
+	targetID string,
+	scope string,
+	keys []string,
+	wantIdempotency int,
+	wantAudit int,
+) {
+	t.Helper()
+	var idempotencyCount int
+	for _, key := range keys {
+		idempotencyCount += plan04TenantCount(
+			t, state,
+			`SELECT count(*) FROM public.idempotency_record
+			 WHERE tenant_id=$1::uuid AND scope=$4 AND key=$5`,
+			scope, key,
+		)
+	}
+	if idempotencyCount != wantIdempotency {
+		t.Fatalf("concurrent idempotency residue %s = %d, want %d", scope, idempotencyCount, wantIdempotency)
+	}
+	if count := plan04TenantCount(
+		t, state,
+		`SELECT count(*) FROM public.api_audit_log
+		 WHERE tenant_id=$1::uuid AND action=$4 AND target_id=$5`,
+		action, targetID,
+	); count != wantAudit {
+		t.Fatalf("concurrent audit residue %s/%s = %d, want %d", action, targetID, count, wantAudit)
+	}
+}
+
+func assertPlan04ProfileState(
+	t *testing.T,
+	state plan04LiveState,
+	profileID string,
+	wantState ProfileState,
+	wantVersion int64,
+) {
+	t.Helper()
+	var gotState string
+	var gotVersion int64
+	plan04TenantScan(
+		t, state,
+		`SELECT state, state_version FROM public.mapping_profile
+		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+		   AND mapping_profile_id=$4::uuid`,
+		[]any{profileID},
+		&gotState, &gotVersion,
+	)
+	if gotState != string(wantState) || gotVersion != wantVersion {
+		t.Fatalf("profile state/version = %s/%d, want %s/%d", gotState, gotVersion, wantState, wantVersion)
+	}
+}
+
+func assertPlan04CrossTenantRLS(t *testing.T, state plan04LiveState) {
+	t.Helper()
+	other := state
+	other.request.Scope.TenantID = uuid.NewString()
+	other.request.RequestID = uuid.NewString()
+	for _, query := range []string{
+		`SELECT count(*) FROM public.mapping_suggestion
+		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`,
+		`SELECT count(*) FROM public.mapping_profile
+		 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`,
+		`SELECT count(*) FROM public.idempotency_record
+		 WHERE tenant_id=$1::uuid AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
+		`SELECT count(*) FROM public.api_audit_log
+		 WHERE tenant_id=$1::uuid AND $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
+	} {
+		if count := plan04TenantCount(t, other, query); count != 0 {
+			t.Fatalf("cross-tenant RLS query exposed %d rows: %s", count, query)
+		}
+	}
+}
+
+func plan04TenantCount(
+	t *testing.T,
+	state plan04LiveState,
+	query string,
+	extra ...any,
+) int {
+	t.Helper()
+	var count int
+	plan04TenantScan(t, state, query, extra, &count)
+	return count
+}
+
+func plan04TenantScan(
+	t *testing.T,
+	state plan04LiveState,
+	query string,
+	extra []any,
+	destinations ...any,
+) {
+	t.Helper()
+	err := coredb.WithTenant(
+		state.ctx,
+		state.pool,
+		coredb.TenantContext{
+			TenantID: state.request.Scope.TenantID,
+			ActorID:  state.request.ActorID, RequestID: uuid.NewString(),
+		},
+		func(ctx context.Context, tx coredb.Tx) error {
+			args := []any{
+				state.request.Scope.TenantID,
+				state.request.Scope.StoreID,
+				state.request.Scope.OutletID,
+			}
+			args = append(args, extra...)
+			return tx.QueryRow(ctx, query, args...).Scan(destinations...)
+		},
+	)
+	if err != nil {
+		t.Fatalf("query Plan04 tenant residue: %v", err)
 	}
 }
 

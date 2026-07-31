@@ -76,6 +76,31 @@ func TestV2035Plan04ReplayLoadsVerifiedStoredBytesAndRejectsIdentityDrift(t *tes
 	if _, err := store.loadDecisionReplayTx(context.Background(), nil, request); !errors.Is(err, ErrMappingIdempotencyConflict) {
 		t.Fatalf("actor-drift replay error = %v", err)
 	}
+	replays.record.ActorID = request.Context.ActorID
+	for _, test := range []struct {
+		name string
+		body []byte
+	}{
+		{name: "unknown field", body: replayBodyWithUnknownField(t, body)},
+		{name: "trailing value", body: append(append([]byte(nil), body...), []byte(` {}`)...)},
+		{name: "identity drift", body: func() []byte {
+			drifted := trusted
+			drifted.Suggestion.SuggestionID = "00000000-0000-4000-8000-000000000399"
+			return mustReplayJSON(t, drifted)
+		}()},
+		{name: "version drift", body: func() []byte {
+			drifted := trusted
+			drifted.Suggestion.Version++
+			return mustReplayJSON(t, drifted)
+		}()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			replays.record.ResponseBody = test.body
+			if _, err := store.loadDecisionReplayTx(context.Background(), nil, request); !errors.Is(err, ErrMappingIdempotencyConflict) {
+				t.Fatalf("decision replay error = %v", err)
+			}
+		})
+	}
 }
 
 func TestV2035Plan04ProfileReplaysLoadVerifiedStoredBytesForEveryMutation(t *testing.T) {
@@ -182,8 +207,59 @@ func TestV2035Plan04ProfileReplaysLoadVerifiedStoredBytesForEveryMutation(t *tes
 			if _, err := store.loadProfileReplayTx(context.Background(), nil, test.expected); !errors.Is(err, ErrMappingIdempotencyConflict) {
 				t.Fatalf("version drift error = %v", err)
 			}
+			for _, adversary := range []struct {
+				name string
+				body []byte
+			}{
+				{name: "unknown field", body: replayBodyWithUnknownField(t, body)},
+				{name: "trailing value", body: append(append([]byte(nil), body...), []byte(` []`)...)},
+				{name: "identity drift", body: func() []byte {
+					drifted := test.result
+					if test.name == "create" {
+						drifted.Profile.CreatedFromRunID = "00000000-0000-4000-8000-000000000399"
+					} else {
+						drifted.Profile.MappingProfileID = "00000000-0000-4000-8000-000000000399"
+					}
+					return mustReplayJSON(t, drifted)
+				}()},
+				{name: "restored profile drift", body: func() []byte {
+					drifted := test.result
+					restored := drifted.Profile
+					restored.MappingProfileID = "00000000-0000-4000-8000-000000000398"
+					restored.State = ProfileStateActive
+					restored.ProfileVersion = drifted.Profile.ProfileVersion
+					drifted.Restored = &restored
+					return mustReplayJSON(t, drifted)
+				}()},
+			} {
+				t.Run(adversary.name, func(t *testing.T) {
+					replays.record.ResponseBody = adversary.body
+					if _, err := store.loadProfileReplayTx(context.Background(), nil, test.expected); !errors.Is(err, ErrMappingIdempotencyConflict) {
+						t.Fatalf("profile replay error = %v", err)
+					}
+				})
+			}
 		})
 	}
+}
+
+func replayBodyWithUnknownField(t *testing.T, body []byte) []byte {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	decoded["unexpected_replay_field"] = true
+	return mustReplayJSON(t, decoded)
+}
+
+func mustReplayJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	body, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 type mappingReplayStoreStub struct {
