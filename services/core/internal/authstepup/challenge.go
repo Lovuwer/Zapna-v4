@@ -427,7 +427,7 @@ func (s *StepUpChallengeService) createStartedChallenge(ctx context.Context, req
 	}
 	target, expectedVersionDecision := bindExpectedVersion(action, target, request.ExpectedVersion)
 	if !expectedVersionDecision.Allowed {
-		return StepUpChallengeResponse{}, StepUpChallengeProblem(stepUpChallengeCodeFromAuthorizationDecision(expectedVersionDecision), 0, errors.New("step-up expected version denied"))
+		return StepUpChallengeResponse{}, StepUpChallengeProblem(firstNonEmpty(expectedVersionDecision.Code, "system.internal"), 0, errors.New("step-up expected version denied"))
 	}
 	if s.PepperProvider == nil {
 		return StepUpChallengeResponse{}, StepUpChallengeProblem(CodeStepUpUnavailable, 0, errors.New("step-up target pepper unavailable"))

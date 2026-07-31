@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 func TestTargetLoaderRejectsClientProvidedAuthority(t *testing.T) {
@@ -383,6 +385,11 @@ func TestTargetLoaderRequiresCurrentCapabilityForResourcePredicate(t *testing.T)
 func TestTargetLoaderFailsClosedWhenSourceUnavailable(t *testing.T) {
 	loader := NewTargetLoader(TargetSources{
 		Resources: fakeResourceTargets{err: errors.New("resource db unavailable")},
+		Capabilities: fakeTargetCapabilities{
+			snapshots: map[string]CapabilitySnapshot{
+				"actor-1|tenant-a": {Capabilities: []string{"payment.method.write"}},
+			},
+		},
 	})
 	_, decision, err := loader.Load(context.Background(), TargetLoadRequest{
 		ActionKey:       StepUpActionPaymentMethodRemove,
@@ -391,6 +398,7 @@ func TestTargetLoaderFailsClosedWhenSourceUnavailable(t *testing.T) {
 		Binding:         TargetBindingResource,
 		RouteTargetType: "payment_method",
 		RouteTargetID:   "pm_123",
+		Capability:      "payment.method.write",
 		ActorTenantIDs:  []string{"tenant-a"},
 	})
 	if err == nil {
@@ -399,6 +407,384 @@ func TestTargetLoaderFailsClosedWhenSourceUnavailable(t *testing.T) {
 	if decision.Allowed || decision.Code != CodeStepUpUnavailable {
 		t.Fatalf("decision = %#v, want unavailable", decision)
 	}
+}
+
+func TestCommercialConfigurationTargetLoaderChecksCapabilityBeforeResource(t *testing.T) {
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+
+	tests := []struct {
+		name                string
+		capability          string
+		capabilitySource    *recordingTargetCapabilitySource
+		wantCode            string
+		wantErr             bool
+		wantCapabilityCalls int
+	}{
+		{
+			name:     "blank capability",
+			wantCode: CodeStepUpTargetNotOwned,
+		},
+		{
+			name:       "missing capability source",
+			capability: "commercial.configuration.activate",
+			wantCode:   CodeStepUpUnavailable,
+			wantErr:    true,
+		},
+		{
+			name:                "capability revoked",
+			capability:          "commercial.configuration.activate",
+			capabilitySource:    &recordingTargetCapabilitySource{},
+			wantCode:            CodeStepUpTargetNotOwned,
+			wantCapabilityCalls: 1,
+		},
+		{
+			name:                "capability source unavailable",
+			capability:          "commercial.configuration.activate",
+			capabilitySource:    &recordingTargetCapabilitySource{err: errors.New("capability store unavailable")},
+			wantCode:            CodeStepUpUnavailable,
+			wantErr:             true,
+			wantCapabilityCalls: 1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resourceSource := &recordingResourceTargetSource{
+				resource: validCommercialConfigurationResourceTarget(t, 4),
+			}
+			loader := NewTargetLoader(TargetSources{
+				Resources:    resourceSource,
+				Capabilities: test.capabilitySource,
+			})
+			request := commercialConfigurationTargetLoadRequest(t, targetID)
+			request.Capability = test.capability
+
+			_, decision, err := loader.Load(commercialTargetLookupContext(context.Background()), request)
+			if test.wantErr != (err != nil) {
+				t.Fatalf("error = %v, wantErr=%t", err, test.wantErr)
+			}
+			if decision.Allowed || decision.Code != test.wantCode {
+				t.Fatalf("decision = %#v, want denial %s", decision, test.wantCode)
+			}
+			if resourceSource.calls != 0 {
+				t.Fatalf("resource source calls = %d, want 0", resourceSource.calls)
+			}
+			if test.capabilitySource != nil && test.capabilitySource.calls != test.wantCapabilityCalls {
+				t.Fatalf("capability source calls = %d, want %d", test.capabilitySource.calls, test.wantCapabilityCalls)
+			}
+		})
+	}
+}
+
+func TestCommercialConfigurationTargetLoaderUsesAuthenticatedCapabilityLookupOnce(t *testing.T) {
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+	resourceSource := &recordingResourceTargetSource{
+		resource: validCommercialConfigurationResourceTarget(t, 7),
+	}
+	capabilitySource := &recordingTargetCapabilitySource{
+		snapshot: CapabilitySnapshot{
+			Capabilities: []string{"commercial.configuration.activate"},
+		},
+	}
+	loader := NewTargetLoader(TargetSources{
+		Resources:    resourceSource,
+		Capabilities: capabilitySource,
+	})
+
+	target, decision, err := loader.Load(
+		commercialTargetLookupContext(context.Background()),
+		commercialConfigurationTargetLoadRequest(t, targetID),
+	)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if !decision.Allowed {
+		t.Fatalf("decision = %#v, want allowed", decision)
+	}
+	if capabilitySource.calls != 1 || resourceSource.calls != 1 {
+		t.Fatalf("capability/resource calls = %d/%d, want 1/1", capabilitySource.calls, resourceSource.calls)
+	}
+	if capabilitySource.lastActor != (ActorBinding{ActorID: commercialTestActorID, ActorType: ActorTypeTenantMember}) {
+		t.Fatalf("capability actor = %#v", capabilitySource.lastActor)
+	}
+	if capabilitySource.lastTenantID != commercialTestTenantID {
+		t.Fatalf("capability tenant = %q, want authenticated tenant %q", capabilitySource.lastTenantID, commercialTestTenantID)
+	}
+	if target.resourceScope != validCommercialConfigurationTargetFacts(0).Scope {
+		t.Fatalf("target resource scope = %#v", target.resourceScope)
+	}
+	if target.authoritativeVersion == nil || *target.authoritativeVersion != 7 {
+		t.Fatalf("target authoritative version = %v, want 7", target.authoritativeVersion)
+	}
+
+	*resourceSource.resource.AuthoritativeVersion = 99
+	if *target.authoritativeVersion != 7 {
+		t.Fatalf("target retained mutable source version pointer: %d", *target.authoritativeVersion)
+	}
+}
+
+func TestCommercialConfigurationTargetLoaderCallsResourceOnlyAfterCurrentCapability(t *testing.T) {
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+	capabilitySource := &recordingTargetCapabilitySource{
+		snapshot: CapabilitySnapshot{Capabilities: []string{"commercial.configuration.activate"}},
+	}
+
+	for _, test := range []struct {
+		name      string
+		resources ResourceTargetSource
+		wantCode  string
+		wantErr   bool
+	}{
+		{
+			name:     "missing resource source",
+			wantCode: CodeStepUpUnavailable,
+			wantErr:  true,
+		},
+		{
+			name:      "resource source error",
+			resources: &recordingResourceTargetSource{err: errors.New("resource unavailable")},
+			wantCode:  CodeStepUpUnavailable,
+			wantErr:   true,
+		},
+		{
+			name:      "absent resource",
+			resources: &recordingResourceTargetSource{},
+			wantCode:  CodeStepUpTargetNotOwned,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			capabilitySource.calls = 0
+			loader := NewTargetLoader(TargetSources{
+				Resources:    test.resources,
+				Capabilities: capabilitySource,
+			})
+			_, decision, err := loader.Load(
+				commercialTargetLookupContext(context.Background()),
+				commercialConfigurationTargetLoadRequest(t, targetID),
+			)
+			if test.wantErr != (err != nil) {
+				t.Fatalf("error = %v, wantErr=%t", err, test.wantErr)
+			}
+			if decision.Allowed || decision.Code != test.wantCode {
+				t.Fatalf("decision = %#v, want denial %s", decision, test.wantCode)
+			}
+			if capabilitySource.calls != 1 {
+				t.Fatalf("capability source calls = %d, want 1", capabilitySource.calls)
+			}
+			if resourceSource, ok := test.resources.(*recordingResourceTargetSource); ok && resourceSource.calls != 1 {
+				t.Fatalf("resource source calls = %d, want 1", resourceSource.calls)
+			}
+		})
+	}
+}
+
+func TestCommercialConfigurationTargetLoaderRejectsTenantAndScopeAuthorityFailures(t *testing.T) {
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+	differentTenant := "66666666-6666-4666-8666-666666666666"
+	differentStore := "77777777-7777-4777-8777-777777777777"
+	differentOutlet := "88888888-8888-4888-8888-888888888888"
+
+	tests := []struct {
+		name     string
+		resource ResourceTarget
+		wantCode string
+		wantErr  bool
+	}{
+		{
+			name: "cross tenant is unowned",
+			resource: ResourceTarget{
+				TargetType: CommercialConfigurationTargetType,
+				TargetID:   targetID,
+				TenantID:   differentTenant,
+				Scope:      tenantscope.Scope{TenantID: differentTenant, StoreID: commercialTestStoreID, OutletID: commercialTestOutletID},
+				Exists:     true,
+			},
+			wantCode: CodeStepUpTargetNotOwned,
+		},
+		{
+			name: "missing commercial scope is unavailable",
+			resource: ResourceTarget{
+				TargetType: CommercialConfigurationTargetType,
+				TargetID:   targetID,
+				TenantID:   commercialTestTenantID,
+				Exists:     true,
+			},
+			wantCode: CodeStepUpUnavailable,
+			wantErr:  true,
+		},
+		{
+			name: "scope tenant mismatch is unavailable",
+			resource: ResourceTarget{
+				TargetType: CommercialConfigurationTargetType,
+				TargetID:   targetID,
+				TenantID:   commercialTestTenantID,
+				Scope:      tenantscope.Scope{TenantID: differentTenant, StoreID: commercialTestStoreID, OutletID: commercialTestOutletID},
+				Exists:     true,
+			},
+			wantCode: CodeStepUpUnavailable,
+			wantErr:  true,
+		},
+		{
+			name: "scope store mismatch is unavailable",
+			resource: ResourceTarget{
+				TargetType: CommercialConfigurationTargetType,
+				TargetID:   targetID,
+				TenantID:   commercialTestTenantID,
+				Scope:      tenantscope.Scope{TenantID: commercialTestTenantID, StoreID: differentStore, OutletID: commercialTestOutletID},
+				Exists:     true,
+			},
+			wantCode: CodeStepUpUnavailable,
+			wantErr:  true,
+		},
+		{
+			name: "scope outlet mismatch is unavailable",
+			resource: ResourceTarget{
+				TargetType: CommercialConfigurationTargetType,
+				TargetID:   targetID,
+				TenantID:   commercialTestTenantID,
+				Scope:      tenantscope.Scope{TenantID: commercialTestTenantID, StoreID: commercialTestStoreID, OutletID: differentOutlet},
+				Exists:     true,
+			},
+			wantCode: CodeStepUpUnavailable,
+			wantErr:  true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resourceSource := &recordingResourceTargetSource{resource: test.resource}
+			capabilitySource := &recordingTargetCapabilitySource{
+				snapshot: CapabilitySnapshot{Capabilities: []string{"commercial.configuration.activate"}},
+			}
+			loader := NewTargetLoader(TargetSources{
+				Resources:    resourceSource,
+				Capabilities: capabilitySource,
+			})
+
+			_, decision, err := loader.Load(
+				commercialTargetLookupContext(context.Background()),
+				commercialConfigurationTargetLoadRequest(t, targetID),
+			)
+			if test.wantErr != (err != nil) {
+				t.Fatalf("error = %v, wantErr=%t", err, test.wantErr)
+			}
+			if decision.Allowed || decision.Code != test.wantCode {
+				t.Fatalf("decision = %#v, want denial %s", decision, test.wantCode)
+			}
+			if capabilitySource.calls != 1 || resourceSource.calls != 1 {
+				t.Fatalf("capability/resource calls = %d/%d, want 1/1", capabilitySource.calls, resourceSource.calls)
+			}
+		})
+	}
+}
+
+func TestCommercialConfigurationTargetLoaderDoesNotReachFactsWithoutCapability(t *testing.T) {
+	factsSource := &recordingCommercialConfigurationTargetFactsSource{
+		facts: validCommercialConfigurationTargetFacts(3),
+	}
+	resourceSource, err := NewCommercialConfigurationResourceTargetSource(factsSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capabilitySource := &recordingTargetCapabilitySource{}
+	loader := NewTargetLoader(TargetSources{
+		Resources:    resourceSource,
+		Capabilities: capabilitySource,
+	})
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+
+	_, decision, err := loader.Load(
+		commercialTargetLookupContext(context.Background()),
+		commercialConfigurationTargetLoadRequest(t, targetID),
+	)
+	if err != nil {
+		t.Fatalf("Load returned error: %v", err)
+	}
+	if decision.Allowed || decision.Code != CodeStepUpTargetNotOwned {
+		t.Fatalf("decision = %#v, want stable not-owned denial", decision)
+	}
+	if capabilitySource.calls != 1 || factsSource.calls != 0 {
+		t.Fatalf("capability/facts calls = %d/%d, want 1/0", capabilitySource.calls, factsSource.calls)
+	}
+}
+
+func commercialConfigurationTargetLoadRequest(t *testing.T, targetID string) TargetLoadRequest {
+	t.Helper()
+	return TargetLoadRequest{
+		ActionKey:       StepUpActionCommercialConfigurationActivate,
+		ActorID:         commercialTestActorID,
+		TenantID:        commercialTestTenantID,
+		Binding:         TargetBindingResource,
+		RouteTargetType: CommercialConfigurationTargetType,
+		RouteTargetID:   targetID,
+		Capability:      "commercial.configuration.activate",
+		ActorTenantIDs:  []string{commercialTestTenantID},
+	}
+}
+
+func validCommercialConfigurationResourceTarget(t *testing.T, version uint64) ResourceTarget {
+	t.Helper()
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+	versionCopy := version
+	return ResourceTarget{
+		TargetType:           CommercialConfigurationTargetType,
+		TargetID:             targetID,
+		TenantID:             commercialTestTenantID,
+		Scope:                validCommercialConfigurationTargetFacts(0).Scope,
+		AuthoritativeVersion: &versionCopy,
+		Exists:               true,
+	}
+}
+
+type recordingTargetCapabilitySource struct {
+	calls        int
+	lastActor    ActorBinding
+	lastTenantID string
+	snapshot     CapabilitySnapshot
+	err          error
+}
+
+func (source *recordingTargetCapabilitySource) CurrentCapabilitySnapshot(
+	_ context.Context,
+	actor ActorBinding,
+	tenantID string,
+) (CapabilitySnapshot, error) {
+	source.calls++
+	source.lastActor = actor
+	source.lastTenantID = tenantID
+	if source.err != nil {
+		return CapabilitySnapshot{}, source.err
+	}
+	snapshot := source.snapshot
+	if snapshot.ActorID == "" {
+		snapshot.ActorID = actor.ActorID
+	}
+	if snapshot.ActorType == "" {
+		snapshot.ActorType = actor.ActorType
+	}
+	if snapshot.TenantID == "" {
+		snapshot.TenantID = tenantID
+	}
+	snapshot.Capabilities = append([]string(nil), snapshot.Capabilities...)
+	return snapshot, nil
+}
+
+func (source *recordingTargetCapabilitySource) LookupTenantCapability(
+	context.Context,
+	ActorBinding,
+	string,
+	string,
+) (AuthorizationDecision, error) {
+	return allowAuthorization(AuditEventCapabilityAllowed, nil), nil
+}
+
+func (source *recordingTargetCapabilitySource) LookupCaseCapability(
+	context.Context,
+	ActorBinding,
+	string,
+	string,
+) (AuthorizationDecision, error) {
+	return allowAuthorization(AuditEventCapabilityAllowed, nil), nil
 }
 
 type fakeTenantTargets struct {

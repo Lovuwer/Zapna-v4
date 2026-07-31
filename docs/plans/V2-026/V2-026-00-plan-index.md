@@ -54,7 +54,11 @@
 - [ ] Run `V2-026-20-permissions-negative-concurrency-tests.md` after endpoint, guard, and workflow slices land.
 - [ ] Run `V2-026-21-client-security-analytics.md` after stable problem codes, generated clients, and challenge response shapes exist.
 - [ ] Run `V2-026-22-observability-alerts-runbooks-rollout.md` after metrics, audit event names, problem codes, and rollout flags are implemented.
-- [ ] Run `V2-026-23-production-readiness-review.md` only after all earlier slices attach fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
+- [ ] Run `V2-026-24-import-control-room-permissions.md` and `V2-026-25-import-control-room-permissions-review.md` before any import-control-room or commercial-configuration route relies on the added capability and protected-action vocabulary.
+- [ ] Run `V2-026-26-commercial-configuration-target-binding.md` after V2-026 Plans 24 and 25 and V2-039 Plans 01 through 06, and before V2-039 Plan 09. It supplies the source-neutral target-ID parser, capability-before-resource loading for every resource binding, injected typed facts-source port, authoritative scope/version binding, unforgeable guard result, and exact later Plan 09 V2-004 consumer handoff. It owns no PostgreSQL query, commercialconfig adapter, route, runtime wiring, or idempotency composition fixture.
+- [ ] Run `V2-026-27-commercial-configuration-target-binding-review.md` with one independent `gpt-5.6-luna` reviewer at `max` after Plan 26. V2-039 Plan 09 remains blocked until the Plan 26 plan, implementation, and approving Plan 27 review commits are merged and an accepted V2-039-owned Plans 09-10 revalidation commit has amended V2-039 Plan 00/09/10 to enumerate the exact concrete source files, unit/integration tests, current-target query/reader changes, signed-scan proof, and production runtime-identity ACL/RLS proof. Record its merge SHA and require `git merge-base --is-ancestor <revalidation-merge-sha> HEAD` to exit `0` on the Plan 09 execution base. Absence, incomplete scope, or failed ancestry is `BLOCKED_SCOPE_ESCAPE`; V2-026 does not edit those V2-039 documents. Plan 09 then owns the concrete V2-039 commercialconfig facts-source adapter/query and its database/ACL evidence.
+- [ ] Keep the commercial activation route unavailable until serialized V2-050 integration composes the accepted V2-039 facts source into the accepted V2-026 resource-target mux and independently verifies that wiring. V2-013 owns only its thin transport adapter and never owns backend runtime composition.
+- [ ] Run `V2-026-23-production-readiness-review.md` only after every accepted V2-026 implementation/review slice, including Plans 24 through 27, attaches fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
 
 ## Parallel Agent Split
 
@@ -65,6 +69,8 @@
 - [ ] Agent E owns session context, logout, session list/revoke, Kratos adapter integration, and idempotent replay: plans 10, 12, and 13.
 - [ ] Agent F owns two-person approval, support recovery, staff proof, RLS denial, and support runbook hooks: plans 17 and 18.
 - [ ] Agent G owns background jobs, observability, dashboards, alerts, client analytics, rollout evidence, and production readiness: plans 19, 21, 22, and 23.
+- [ ] The V2-026 implementation owner owns Plans 24 and 26; the sole required reviewer/adjudicator for Plans 25 and 27 is independent `gpt-5.6-luna` at `max` and cannot approve its own implementation.
+- [ ] Every fresh or repeated queue review for Plans 25 and 27 uses that Luna-max reviewer. Earlier review packets are historical evidence only and do not satisfy, replace, approve, or adjudicate the current queue gate.
 - [ ] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification evidence, reviewer packet, and declared scope.
 
 ## Cross-Plan Rules
@@ -108,6 +114,10 @@
 | UI/UX API states, secure storage constraints, client analytics schemas | `V2-026-21-client-security-analytics.md` |
 | Metrics, logs, traces, dashboards, alerts, runbooks, rollout flags, rollback drill | `V2-026-22-observability-alerts-runbooks-rollout.md` |
 | Acceptance criteria, Definition of Done, reviewer packet, independent production readiness verdict | `V2-026-23-production-readiness-review.md` |
+| Import-control-room and commercial-activation capability/action vocabulary | `V2-026-24-import-control-room-permissions.md` |
+| Independent import-control-room permission review | `V2-026-25-import-control-room-permissions-review.md` |
+| Commercial-configuration target identity, capability-before-resource/no-oracle ordering, injected facts-source port, authoritative scope/version binding, sealed guard result, V2-039 Plans 09-10 revalidation ancestry prerequisite, and V2-039/V2-004 handoff; no concrete SQL or wiring | `V2-026-26-commercial-configuration-target-binding.md` |
+| Independent Luna-max commercial-configuration target-binding review plus V2-050 wiring gate | `V2-026-27-commercial-configuration-target-binding-review.md` |
 
 ## Verification Commands
 
@@ -145,4 +155,6 @@ Expected outcome:
 - [ ] Every V2-026 spec section maps to exactly one primary owning plan in the coverage matrix.
 - [ ] Every implementation plan requires fresh verification evidence and independent review discipline.
 - [ ] Every high-risk action path remains disabled, fail-closed, or guarded by registry-backed fresh proof.
+- [ ] Every resource binding proves one live capability snapshot against authenticated `request.TenantID` before any resource/facts lookup, reuses that snapshot after canonical tenant/full-scope equality, performs no second capability read, and binds authoritative version only after the object predicate passes.
+- [ ] V2-039 Plan 09 remains hard-blocked until an accepted V2-039 Plans 09-10 revalidation commit explicitly amends Plan 00/09/10 with the concrete source/test/query/reader/signed-scan/runtime-identity proof scope and its merge SHA passes the required ancestor check.
 - [ ] Production readiness remains blocked until `V2-026-23-production-readiness-review.md` records `APPROVE_PRODUCTION_READY`.

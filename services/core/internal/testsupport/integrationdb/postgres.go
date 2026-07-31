@@ -292,14 +292,14 @@ type StagedMigrationFixture struct {
 // accepted baseline as the legacy application owner, cuts over authority, and
 // returns only the NOBYPASS application/runtime pool.
 func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
-	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline, baselineVersion)
 	return
 }
 
 // OpenMigratedHead allocates the same isolated authority fixture as
 // OpenMigrated, then applies every migration through the repository head.
 func OpenMigratedHead(ctx context.Context, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
-	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyRepositoryHead)
+	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyRepositoryHead, 0)
 	return
 }
 
@@ -308,7 +308,17 @@ func OpenMigratedHead(ctx context.Context, migrationDir string, schemaPrefix str
 // seeding, and returns a single-use operation that applies the repository head.
 // Privileged connection material remains captured inside the operation.
 func OpenMigratedStaged(ctx context.Context, migrationDir string, schemaPrefix string) (result StagedMigrationFixture, cleanupFn func(context.Context) error, resultErr error) {
-	runtimePool, applyRepositoryHead, cleanup, err := openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+	return OpenMigratedStagedAtVersion(ctx, migrationDir, schemaPrefix, baselineVersion)
+}
+
+// OpenMigratedStagedAtVersion allocates an isolated authority fixture at the
+// exact accepted pre-migration version supplied by the caller, then exposes a
+// single-use operation that advances it to repository head.
+func OpenMigratedStagedAtVersion(ctx context.Context, migrationDir string, schemaPrefix string, version int64) (result StagedMigrationFixture, cleanupFn func(context.Context) error, resultErr error) {
+	if version <= 0 {
+		return result, nil, errors.New("integrationdb: staged migration version must be positive")
+	}
+	runtimePool, applyRepositoryHead, cleanup, err := openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline, version)
 	if err != nil {
 		return result, nil, err
 	}
@@ -362,6 +372,7 @@ func openMigrated(
 	migrationDir string,
 	schemaPrefix string,
 	applyMode migrationApplyMode,
+	targetVersion int64,
 ) (resultPool *pgxpool.Pool, applyHeadFn func(context.Context) error, cleanupFn func(context.Context) error, resultErr error) {
 	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
 	if clusterURL == "" || strings.TrimSpace(migrationDir) == "" {
@@ -502,7 +513,11 @@ func openMigrated(
 	var migrateErr error
 	switch applyMode {
 	case applyAcceptedBaseline:
-		migrateErr = databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, baselineVersion)
+		if targetVersion <= baselineVersion {
+			migrateErr = databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, targetVersion)
+		} else {
+			migrateErr = databasemigrate.UpToForStagedFixture(ctx, migratorURL, migrationDir, targetVersion)
+		}
 		applyHeadFn = func(applyContext context.Context) error {
 			return databasemigrate.Up(applyContext, migratorURL, migrationDir)
 		}

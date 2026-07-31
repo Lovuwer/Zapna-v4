@@ -500,6 +500,93 @@ func TestProtectedRouteGuardRecordsConsumeLatencyUnder80msP95(t *testing.T) {
 	}
 }
 
+func TestProtectedRouteGuardBindsAuthoritativeExpectedVersionBeforeConsume(t *testing.T) {
+	t.Run("current positive version", func(t *testing.T) {
+		harness := newCommercialProtectedRouteGuardHarness(t, 7)
+
+		decision, err := harness.guard.GuardProtectedRoute(context.Background(), harness.request)
+		if err != nil {
+			t.Fatalf("GuardProtectedRoute returned error: %v", err)
+		}
+		if !decision.Allowed || harness.consumer.calls != 1 {
+			t.Fatalf("decision/calls = %#v/%d, want allowed/1", decision, harness.consumer.calls)
+		}
+	})
+
+	t.Run("zero version", func(t *testing.T) {
+		harness := newCommercialProtectedRouteGuardHarness(t, 0)
+
+		decision, err := harness.guard.GuardProtectedRoute(context.Background(), harness.request)
+		if err != nil {
+			t.Fatalf("GuardProtectedRoute returned error: %v", err)
+		}
+		if !decision.Allowed || harness.consumer.calls != 1 {
+			t.Fatalf("decision/calls = %#v/%d, want allowed/1", decision, harness.consumer.calls)
+		}
+	})
+
+	for _, test := range []struct {
+		name     string
+		mutate   func(*commercialProtectedRouteGuardHarness)
+		wantCode string
+	}{
+		{
+			name: "stale expected version",
+			mutate: func(h *commercialProtectedRouteGuardHarness) {
+				stale := uint64(6)
+				h.request.ExpectedVersion = &stale
+			},
+			wantCode: CodeStepUpTargetMismatch,
+		},
+		{
+			name: "missing authoritative version",
+			mutate: func(h *commercialProtectedRouteGuardHarness) {
+				h.resourceSource.resource.AuthoritativeVersion = nil
+			},
+			wantCode: CodeStepUpUnavailable,
+		},
+		{
+			name: "missing caller version",
+			mutate: func(h *commercialProtectedRouteGuardHarness) {
+				h.request.ExpectedVersion = nil
+			},
+			wantCode: CodeStepUpProofInvalid,
+		},
+		{
+			name: "revision advanced after challenge",
+			mutate: func(h *commercialProtectedRouteGuardHarness) {
+				issuedVersion := uint64(6)
+				h.request.ExpectedVersion = &issuedVersion
+				issuedHash := commercialConfigurationTargetHash(t, challengeTestActorID, h.request.TargetID, issuedVersion)
+				h.request.StepUpToken = guardSignedToken(
+					t,
+					h.now,
+					h.action.ActionKey,
+					h.action.Capability,
+					issuedHash,
+				)
+			},
+			wantCode: CodeStepUpTargetMismatch,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newCommercialProtectedRouteGuardHarness(t, 7)
+			test.mutate(harness)
+
+			decision, err := harness.guard.GuardProtectedRoute(context.Background(), harness.request)
+			if err != nil {
+				t.Fatalf("GuardProtectedRoute returned error: %v", err)
+			}
+			if decision.Allowed || decision.Code != test.wantCode {
+				t.Fatalf("decision = %#v, want denial %s", decision, test.wantCode)
+			}
+			if harness.consumer.calls != 0 {
+				t.Fatalf("token consumer calls = %d, want 0", harness.consumer.calls)
+			}
+		})
+	}
+}
+
 func protectedRouteGuardForTest(t *testing.T, action StepUpAction, consumer *recordingStepUpTokenConsumer, writer audit.SecurityEventWriter, now time.Time) ProtectedRouteGuard {
 	t.Helper()
 	loader := NewTargetLoader(TargetSources{

@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 const (
@@ -19,16 +21,18 @@ const (
 var uuidStringPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 type Target struct {
-	ActionKey          string
-	ActorID            string
-	Binding            TargetBinding
-	CaseID             string
-	OwnerActorID       string
-	TargetID           string
-	TargetType         string
-	TenantID           string
-	AuthorizedTenantID string
-	ExpectedVersion    *uint64
+	ActionKey            string
+	ActorID              string
+	Binding              TargetBinding
+	CaseID               string
+	OwnerActorID         string
+	TargetID             string
+	TargetType           string
+	TenantID             string
+	AuthorizedTenantID   string
+	ExpectedVersion      *uint64
+	resourceScope        tenantscope.Scope
+	authoritativeVersion *uint64
 }
 
 type ComputedTargetHash struct {
@@ -134,6 +138,7 @@ func normalizeTarget(target Target) (Target, error) {
 	target.TargetType = strings.TrimSpace(target.TargetType)
 	target.TenantID = lowerUUID(strings.TrimSpace(target.TenantID))
 	target.ExpectedVersion = cloneExpectedVersion(target.ExpectedVersion)
+	target.authoritativeVersion = cloneExpectedVersion(target.authoritativeVersion)
 	if target.ActionKey == "" {
 		return Target{}, fmt.Errorf("target action_key is required")
 	}
@@ -161,6 +166,21 @@ func normalizeTarget(target Target) (Target, error) {
 		if target.TargetType == "" || target.TargetID == "" || target.CaseID != "" || (target.TenantID == "" && target.OwnerActorID == "") {
 			return Target{}, fmt.Errorf("resource target binding is invalid")
 		}
+		if target.resourceScope != (tenantscope.Scope{}) {
+			if !target.resourceScope.CanonicalUUIDs() || target.resourceScope.TenantID != target.TenantID {
+				return Target{}, fmt.Errorf("resource target scope is invalid")
+			}
+		}
+		if target.TargetType == CommercialConfigurationTargetType {
+			storeID, outletID, ok := parseCommercialConfigurationTargetID(target.TargetID)
+			if !ok ||
+				!target.resourceScope.CanonicalUUIDs() ||
+				target.resourceScope.TenantID != target.TenantID ||
+				target.resourceScope.StoreID != storeID ||
+				target.resourceScope.OutletID != outletID {
+				return Target{}, fmt.Errorf("commercial configuration target scope is invalid")
+			}
+		}
 	case TargetBindingCase:
 		if target.TargetType != "platform_case" || target.CaseID == "" || target.TargetID != target.CaseID || target.OwnerActorID != "" || target.TenantID != "" {
 			return Target{}, fmt.Errorf("case target binding is invalid")
@@ -169,6 +189,10 @@ func normalizeTarget(target Target) (Target, error) {
 	if target.Binding != TargetBindingResource && target.ExpectedVersion != nil {
 		return Target{}, fmt.Errorf("expected version requires resource target binding")
 	}
+	if target.Binding != TargetBindingResource &&
+		(target.resourceScope != (tenantscope.Scope{}) || target.authoritativeVersion != nil) {
+		return Target{}, fmt.Errorf("resource lookup authority requires resource target binding")
+	}
 	return target, nil
 }
 
@@ -176,6 +200,12 @@ func bindExpectedVersion(action StepUpAction, target Target, expectedVersion *ui
 	if action.RequiresExpectedVersion() {
 		if expectedVersion == nil {
 			return Target{}, stepUpProofDenied(CodeStepUpProofInvalid, "expected_version_missing")
+		}
+		if target.authoritativeVersion == nil {
+			return Target{}, stepUpProofDenied(CodeStepUpUnavailable, "authoritative_version_unavailable")
+		}
+		if *expectedVersion != *target.authoritativeVersion {
+			return Target{}, stepUpProofDenied(CodeStepUpTargetMismatch, "expected_version_mismatch")
 		}
 		target.ExpectedVersion = cloneExpectedVersion(expectedVersion)
 	} else if expectedVersion != nil {

@@ -102,7 +102,9 @@ func TestStepUpChallengeTelemetryCarriesProofPolicyAndSafeKnownContext(t *testin
 	service, _ := newChallengeTestService(t)
 	authenticated := challengeAuthResultWithCapabilities([]string{defaultChallengeAction().Capability})
 	authenticated.Context.TenantID = challengeTestTenantID
+	authenticated.Context.Capabilities.TenantID = challengeTestTenantID
 	service.Authenticator = fakeChallengeAuthenticator{result: authenticated}
+	setChallengeTestResourceTenant(service, challengeTestTenantID)
 
 	ctx := observability.ContextWithTraceparent(context.Background(), "00-11111111111111111111111111111111-1111111111111111-01")
 	if _, err := service.CreateStepUpChallenge(ctx, baseChallengeRequest()); err != nil {
@@ -202,6 +204,7 @@ func TestStepUpChallengeCreatePassesRawDeviceProofToSessionAuth(t *testing.T) {
 	sessionService, _, _ := testSessionService(t, now, CapabilitySnapshot{
 		ActorID:      challengeTestActorID,
 		ActorType:    ActorTypeCustomer,
+		TenantID:     testSessionTenantID,
 		Version:      "test",
 		Capabilities: []string{defaultChallengeAction().Capability},
 		LoadedAt:     now,
@@ -209,6 +212,7 @@ func TestStepUpChallengeCreatePassesRawDeviceProofToSessionAuth(t *testing.T) {
 	service.Authenticator = nil
 	service.AdapterContext = sessionService.AdapterContext
 	service.EvidenceResolver = sessionService.EvidenceResolver
+	setChallengeTestResourceTenant(service, testSessionTenantID)
 	request := baseChallengeRequest()
 	request.DeviceBindingProof = testDeviceBindingProofValue(testSessionDeviceID)
 	request.Body = []byte(`{"action_key":"payment_method_remove","target_type":"payment_method","target_id":"55555555-5555-4555-8555-555555555555","case_id":null,"device_binding_proof":"` + request.DeviceBindingProof + `"}`)
@@ -454,6 +458,138 @@ func TestStepUpChallengeCreateRecordsLatencyUnder300ms(t *testing.T) {
 	if got := metrics.p95(); got > 300*time.Millisecond {
 		t.Fatalf("p95 latency = %s, want <= 300ms", got)
 	}
+}
+
+func TestCommercialConfigurationChallengeBindsAuthoritativeExpectedVersion(t *testing.T) {
+	zero := uint64(0)
+	current := uint64(7)
+	stale := uint64(6)
+
+	for _, test := range []struct {
+		name          string
+		authoritative *uint64
+		expected      *uint64
+		wantCode      string
+	}{
+		{name: "zero version", authoritative: &zero, expected: &zero},
+		{name: "current version", authoritative: &current, expected: &current},
+		{name: "stale version", authoritative: &current, expected: &stale, wantCode: CodeStepUpTargetMismatch},
+		{name: "missing authoritative version", expected: &current, wantCode: CodeStepUpUnavailable},
+		{name: "missing caller version", authoritative: &current, wantCode: CodeStepUpProofInvalid},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service, store, request := commercialConfigurationChallengeTestService(t, test.authoritative)
+			request.ExpectedVersion = cloneExpectedVersion(test.expected)
+
+			response, err := service.CreateStepUpChallenge(context.Background(), request)
+			if test.wantCode != "" {
+				if err == nil {
+					t.Fatalf("CreateStepUpChallenge unexpectedly succeeded: %#v", response)
+				}
+				if problem := StepUpChallengeProblemFromError(err); problem.Code != test.wantCode {
+					t.Fatalf("problem code = %q, want %q (err=%v)", problem.Code, test.wantCode, err)
+				}
+				if len(store.records) != 0 {
+					t.Fatalf("denied challenge persisted %d records", len(store.records))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CreateStepUpChallenge returned error: %v", err)
+			}
+			if len(store.records) != 1 || response.TargetHash == "" {
+				t.Fatalf("records/response = %d/%#v, want one version-bound challenge", len(store.records), response)
+			}
+			wantTarget := Target{
+				ActionKey:            StepUpActionCommercialConfigurationActivate,
+				ActorID:              challengeTestActorID,
+				Binding:              TargetBindingResource,
+				TargetType:           CommercialConfigurationTargetType,
+				TargetID:             request.TargetID,
+				TenantID:             commercialTestTenantID,
+				ExpectedVersion:      cloneExpectedVersion(test.expected),
+				resourceScope:        validCommercialConfigurationTargetFacts(0).Scope,
+				authoritativeVersion: cloneExpectedVersion(test.authoritative),
+			}
+			wantHash, err := ComputeTargetHash(context.Background(), service.PepperProvider, wantTarget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.TargetHash != wantHash.Value || store.records[0].TargetHash != wantHash.Value {
+				t.Fatalf("target hash = %q/%q, want %q", response.TargetHash, store.records[0].TargetHash, wantHash.Value)
+			}
+		})
+	}
+}
+
+func commercialConfigurationChallengeTestService(
+	t *testing.T,
+	authoritativeVersion *uint64,
+) (*StepUpChallengeService, *fakeChallengeStore, StepUpChallengeRequest) {
+	t.Helper()
+	service, store := newChallengeTestService(t)
+	action := commercialConfigurationTestAction()
+	service.Registry = fakeChallengeRegistry{
+		action:   action,
+		decision: allowAuthorization(AuditEventProtectedActionAllowed, nil),
+	}
+	targetID := mustCommercialConfigurationTargetID(t, commercialTestStoreID, commercialTestOutletID)
+	service.TargetLoader = ptrTargetLoader(NewTargetLoader(TargetSources{
+		Resources: fakeResourceTargetSource{resource: ResourceTarget{
+			TargetType:           CommercialConfigurationTargetType,
+			TargetID:             targetID,
+			TenantID:             commercialTestTenantID,
+			Scope:                validCommercialConfigurationTargetFacts(0).Scope,
+			AuthoritativeVersion: cloneExpectedVersion(authoritativeVersion),
+			Exists:               true,
+		}},
+		Capabilities: fakeTargetCapabilitySource{capabilities: []string{action.Capability}},
+	}))
+	authenticated := challengeAuthResultWithCapabilities([]string{action.Capability})
+	authenticated.Context.ActorType = ActorTypeTenantMember
+	authenticated.Context.TenantID = commercialTestTenantID
+	authenticated.Context.Capabilities.ActorType = ActorTypeTenantMember
+	authenticated.Context.Capabilities.TenantID = commercialTestTenantID
+	service.Authenticator = fakeChallengeAuthenticator{result: authenticated}
+
+	request := baseChallengeRequest()
+	request.ActionKey = action.ActionKey
+	request.TargetType = CommercialConfigurationTargetType
+	request.TargetID = targetID
+	request.IdempotencyKey = "idem-commercial-configuration-step-up"
+	return service, store, request
+}
+
+func commercialConfigurationTestAction() StepUpAction {
+	return StepUpAction{
+		ActionKey:         StepUpActionCommercialConfigurationActivate,
+		OwnerSpecID:       "V2-039",
+		Capability:        "commercial.configuration.activate",
+		AllowedActorTypes: []ActorType{ActorTypeTenantMember},
+		ProofPolicy:       ProofPolicyStaffTOTPOrWebAuthn,
+		TTLSeconds:        120,
+		TargetBinding:     TargetBindingResource,
+		TwoPersonPolicy:   TwoPersonPolicyNotRequired,
+		RoutePatterns:     []string{"POST /v1/operator/commercial-configuration/activations"},
+		AuditEvent:        string(EventAuthStepUpChallengeCreated),
+		Enabled:           true,
+		EnforcementMode:   EnforcementModeEnforce,
+		RegistryVersion:   7,
+	}
+}
+
+func setChallengeTestResourceTenant(service *StepUpChallengeService, tenantID string) {
+	action := defaultChallengeAction()
+	service.TargetLoader = ptrTargetLoader(NewTargetLoader(TargetSources{
+		Resources: fakeResourceTargetSource{resource: ResourceTarget{
+			TargetType:   "payment_method",
+			TargetID:     challengeTestPMID,
+			TenantID:     tenantID,
+			OwnerActorID: challengeTestActorID,
+			Exists:       true,
+		}},
+		Capabilities: fakeTargetCapabilitySource{capabilities: []string{action.Capability}},
+	}))
 }
 
 func newChallengeTestService(t *testing.T) (*StepUpChallengeService, *fakeChallengeStore) {

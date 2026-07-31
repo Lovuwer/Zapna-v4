@@ -41,9 +41,35 @@ type ProtectedRouteGuardRequest struct {
 	RequestID       string
 }
 
-func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request ProtectedRouteGuardRequest) (final AuthorizationDecision, err error) {
+func (g *ProtectedRouteGuard) GuardProtectedRoute(
+	ctx context.Context,
+	request ProtectedRouteGuardRequest,
+) (AuthorizationDecision, error) {
+	_, decision, err := g.executeProtectedRoute(ctx, request, false)
+	return decision, err
+}
+
+func (g *ProtectedRouteGuard) AuthorizeProtectedResourceRoute(
+	ctx context.Context,
+	request ProtectedRouteGuardRequest,
+) (ProtectedResourceRouteAuthorization, AuthorizationDecision, error) {
+	return g.executeProtectedRoute(ctx, request, true)
+}
+
+func (g *ProtectedRouteGuard) executeProtectedRoute(
+	ctx context.Context,
+	request ProtectedRouteGuardRequest,
+	sealResourceAuthorization bool,
+) (authorization ProtectedResourceRouteAuthorization, final AuthorizationDecision, err error) {
 	startedAt := time.Now()
 	consumeAttempted := false
+	recordDenial := func(
+		claims *StepUpTokenClaims,
+		decision AuthorizationDecision,
+	) (ProtectedResourceRouteAuthorization, AuthorizationDecision, error) {
+		denial, denialErr := g.recordProtectedRouteDenial(ctx, request, claims, decision)
+		return ProtectedResourceRouteAuthorization{}, denial, denialErr
+	}
 	defer func() {
 		if g != nil && g.Metrics != nil {
 			g.Metrics.ObserveStepUpTokenConsume(time.Since(startedAt))
@@ -68,13 +94,13 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 
 	token := strings.TrimSpace(request.StepUpToken)
 	if !g.available() {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpUnavailable, "guard_unavailable"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpUnavailable, "guard_unavailable"))
 	}
 	if strings.TrimSpace(request.AuthContext.ActorID) == "" ||
 		strings.TrimSpace(request.AuthContext.SessionID) == "" ||
 		strings.TrimSpace(request.AuthContext.DeviceBindingID) == "" ||
 		strings.TrimSpace(request.RequestID) == "" {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpProofInvalid, "request_context_missing"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpProofInvalid, "request_context_missing"))
 	}
 
 	action, decision, err := g.Registry.LookupStepUpAction(ctx, strings.TrimSpace(request.ActionKey))
@@ -82,32 +108,32 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 		if decision.Code == "" {
 			decision = registryUnavailableDecision("lookup_failed")
 		}
-		return g.recordProtectedRouteDenial(ctx, request, nil, decision)
+		return recordDenial(nil, decision)
 	}
 	if !decision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, decision)
+		return recordDenial(nil, decision)
 	}
 	if action.ActionKey != strings.TrimSpace(request.ActionKey) || action.Capability != strings.TrimSpace(request.Capability) {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpProofInvalid, "action_context_mismatch"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpProofInvalid, "action_context_mismatch"))
 	}
 	if !challengeActorTypeAllowed(action.AllowedActorTypes, request.AuthContext.ActorType) {
-		return g.recordProtectedRouteDenial(ctx, request, nil, denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{
+		return recordDenial(nil, denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{
 			"action_key": action.ActionKey,
 			"actor_type": request.AuthContext.ActorType,
 		}))
 	}
 	routeKey := protectedRoutePatternKey(request.RouteMethod, request.RoutePattern)
 	if decision := action.EvaluateProductionMutation(routeKey); !decision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, decision)
+		return recordDenial(nil, decision)
 	}
 	if decision := EvaluateActionTwoPersonPolicy(action, false, false); !decision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, decision)
+		return recordDenial(nil, decision)
 	}
 	if token == "" {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpRequired, "proof_missing"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpRequired, "proof_missing"))
 	}
 	if action.TargetBinding != TargetBindingCase && !request.AuthContext.Capabilities.HasExactCapability(action.Capability) {
-		return g.recordProtectedRouteDenial(ctx, request, nil, denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{
+		return recordDenial(nil, denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{
 			"action_key":  action.ActionKey,
 			"capability":  action.Capability,
 			"route_guard": "current_capability_missing",
@@ -116,7 +142,7 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 
 	diagnostic, err := DecodeStepUpTokenDiagnostics(token)
 	if err != nil {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpProofInvalid, "token_decode_failed"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpProofInvalid, "token_decode_failed"))
 	}
 
 	target, targetDecision, err := g.loadTarget(ctx, request, action)
@@ -126,14 +152,14 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 				"target_source": "unavailable",
 			})
 		}
-		return g.recordProtectedRouteDenial(ctx, request, nil, targetDecision)
+		return recordDenial(nil, targetDecision)
 	}
 	if !targetDecision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, targetDecision)
+		return recordDenial(nil, targetDecision)
 	}
 	targetHashDecision, err := verifyStoredTargetHash(ctx, g.PepperProvider, target, diagnostic.Claims.TargetHash)
 	if err != nil || !targetHashDecision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, targetHashDecision)
+		return recordDenial(nil, targetHashDecision)
 	}
 	consumeAttempted = true
 	consumeDecision, err := g.TokenConsumer.ConsumeStepUpToken(ctx, StepUpTokenConsumeRequest{Proof: StepUpProofRequest{
@@ -155,23 +181,23 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 		RequestID:       request.RequestID,
 	}})
 	if err != nil {
-		return consumeDecision, err
+		return ProtectedResourceRouteAuthorization{}, consumeDecision, err
 	}
 	if !consumeDecision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, consumeDecision)
+		return recordDenial(nil, consumeDecision)
 	}
 	postConsumeAction, postConsumeDecision, err := g.Registry.LookupStepUpAction(ctx, action.ActionKey)
 	if err != nil {
 		if postConsumeDecision.Code == "" {
 			postConsumeDecision = registryUnavailableDecision("post_consume_lookup_failed")
 		}
-		return g.recordProtectedRouteDenial(ctx, request, nil, postConsumeDecision)
+		return recordDenial(nil, postConsumeDecision)
 	}
 	if !postConsumeDecision.Allowed {
-		return g.recordProtectedRouteDenial(ctx, request, nil, postConsumeDecision)
+		return recordDenial(nil, postConsumeDecision)
 	}
 	if postConsumeAction.ActionKey != action.ActionKey || postConsumeAction.Capability != action.Capability {
-		return g.recordProtectedRouteDenial(ctx, request, nil, stepUpProofDenied(CodeStepUpProofInvalid, "post_consume_action_context_mismatch"))
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpProofInvalid, "post_consume_action_context_mismatch"))
 	}
 	if routeDecision := postConsumeAction.EvaluateProductionMutation(routeKey); !routeDecision.Allowed {
 		if routeDecision.Code == CodeStepUpActionNotRegistered {
@@ -179,9 +205,21 @@ func (g *ProtectedRouteGuard) GuardProtectedRoute(ctx context.Context, request P
 				"action_key": postConsumeAction.ActionKey,
 			})
 		}
-		return g.recordProtectedRouteDenial(ctx, request, nil, routeDecision)
+		return recordDenial(nil, routeDecision)
 	}
-	return consumeDecision, nil
+	if sealResourceAuthorization {
+		authorization, err := newProtectedResourceRouteAuthorization(
+			postConsumeAction,
+			request,
+			target,
+			diagnostic.Claims.TargetHash,
+		)
+		if err != nil {
+			return recordDenial(nil, stepUpProofDenied(CodeStepUpUnavailable, "protected_resource_authorization_unavailable"))
+		}
+		return authorization, consumeDecision, nil
+	}
+	return ProtectedResourceRouteAuthorization{}, consumeDecision, nil
 }
 
 func (g *ProtectedRouteGuard) loadTarget(ctx context.Context, request ProtectedRouteGuardRequest, action StepUpAction) (Target, AuthorizationDecision, error) {
