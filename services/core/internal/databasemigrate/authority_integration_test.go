@@ -373,6 +373,105 @@ func TestAuthorityCutoverAdoptsHistoricalCatalogMigrationOwnership(t *testing.T)
 	}
 }
 
+func TestAuthorityCutoverAdoptsPriorOutletAuthorityAndRejectsHostileACL(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish accepted authority: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		ALTER TABLE public.outlet
+			OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
+		REVOKE ALL ON TABLE public.outlet
+			FROM PUBLIC, `+runtimeRole+`, `+migratorRole+`, `+ownerRole+`,
+				`+quoteIdentifier(harness.applicationRole)+`;
+		GRANT REFERENCES ON TABLE public.outlet TO `+ownerRole+`;
+	`)
+
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, database)
+	if err != nil {
+		_ = database.Close()
+		t.Fatalf("read prior outlet security: %v", err)
+	}
+	if err := validateCatalogMigrationAuthorityOwners(
+		ctx,
+		database,
+		catalogMigrationOwnerForCutoverPhase(
+			cutoverOwnershipOutletAdoption,
+			harness.applicationRole,
+		),
+	); err != nil {
+		_ = database.Close()
+		t.Fatalf("establish exact prior outlet authority: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	execAuthorityAdmin(t, harness, `GRANT SELECT ON TABLE public.outlet TO PUBLIC`)
+	hostileConfig := harness.authorityConfig()
+	hostileConfig.ReleaseID = "integration-hostile-outlet-adoption"
+	hostileConfig.EvidenceOut = harness.evidencePath(hostileConfig.ReleaseID, "authority.json")
+	if err := Cutover(ctx, hostileConfig); err == nil {
+		t.Fatal("hostile prior outlet ACL was accepted")
+	}
+	database, err = sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failedOwner string
+	if err := database.QueryRowContext(ctx, `
+		SELECT pg_catalog.pg_get_userbyid(class.relowner)
+		FROM pg_catalog.pg_class AS class
+		WHERE class.oid = 'public.outlet'::pg_catalog.regclass
+	`).Scan(&failedOwner); err != nil {
+		_ = database.Close()
+		t.Fatal(err)
+	}
+	failedACL, err := loadRelationACL(ctx, database, "outlet")
+	if err != nil {
+		_ = database.Close()
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if failedOwner != harness.applicationRole || !sameACL(failedACL, []aclState{
+		{Grantee: "PUBLIC", Privilege: "SELECT"},
+		{Grantee: ownerRole, Privilege: "REFERENCES"},
+	}) {
+		t.Fatalf("failed outlet adoption mutated owner=%s ACL=%#v", failedOwner, failedACL)
+	}
+
+	execAuthorityAdmin(t, harness, `REVOKE SELECT ON TABLE public.outlet FROM PUBLIC`)
+	retryConfig := harness.authorityConfig()
+	retryConfig.ReleaseID = "integration-outlet-adoption-retry"
+	retryConfig.EvidenceOut = harness.evidencePath(retryConfig.ReleaseID, "authority.json")
+	if err := Cutover(ctx, retryConfig); err != nil {
+		t.Fatalf("adopt exact prior outlet authority after retry: %v", err)
+	}
+
+	database, err = sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := validateCatalogMigrationAuthority(ctx, database, ownerRole); err != nil {
+		t.Fatalf("validate adopted outlet authority: %v", err)
+	}
+	afterSecurity, err := loadCatalogMigrationSecuritySHA256(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSecurity != beforeSecurity {
+		t.Fatal("outlet adoption changed RLS, policy, or column ACL")
+	}
+}
+
 func TestAuthorityCutoverAdoptsV2025ApprovalEvidenceAuthority(t *testing.T) {
 	harness := newAuthorityIntegrationHarness(t, false)
 	ctx := context.Background()
@@ -380,6 +479,12 @@ func TestAuthorityCutoverAdoptsV2025ApprovalEvidenceAuthority(t *testing.T) {
 		t.Fatalf("establish accepted prior catalog authority: %v", err)
 	}
 	execAuthorityAdmin(t, harness, `
+		ALTER TABLE public.outlet
+			OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
+		REVOKE ALL ON TABLE public.outlet
+			FROM PUBLIC, `+runtimeRole+`, `+migratorRole+`, `+ownerRole+`,
+				`+quoteIdentifier(harness.applicationRole)+`;
+		GRANT REFERENCES ON TABLE public.outlet TO `+ownerRole+`;
 		ALTER TABLE public.catalog_publish_approval_evidence
 			OWNER TO `+quoteIdentifier(harness.applicationRole)+`;
 		REVOKE ALL ON TABLE public.catalog_publish_approval_evidence

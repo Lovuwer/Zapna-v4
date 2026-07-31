@@ -108,6 +108,7 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 		t.Fatalf("OpenMigratedHead head = %d, want %d", migrationHead, expectedHead)
 	}
 	assertV2026HeadAuthority(t, ctx, pool, applicationRole)
+	assertMigratedHeadRuntimeRelationOwners(t, ctx, pool, applicationRole)
 
 	if err := cleanup(ctx); err != nil {
 		t.Fatal(err)
@@ -142,6 +143,63 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 			postgresDatabaseExists,
 			runtimeRoleExists,
 		)
+	}
+}
+
+func assertMigratedHeadRuntimeRelationOwners(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	applicationRole string,
+) {
+	t.Helper()
+	var sessionUser, currentUser string
+	var superuser, bypassRLS, runtimeMember bool
+	if err := pool.QueryRow(ctx, `
+		SELECT session_user, current_user, role.rolsuper, role.rolbypassrls,
+			pg_catalog.pg_has_role(current_user, 'zapna_core_runtime', 'MEMBER')
+		FROM pg_catalog.pg_roles AS role
+		WHERE role.rolname = current_user
+	`).Scan(
+		&sessionUser,
+		&currentUser,
+		&superuser,
+		&bypassRLS,
+		&runtimeMember,
+	); err != nil {
+		t.Fatalf("inspect migrated-head runtime identity: %v", err)
+	}
+	if sessionUser != applicationRole || currentUser != applicationRole ||
+		superuser || bypassRLS || !runtimeMember {
+		t.Fatalf(
+			"migrated-head runtime session=%s current=%s superuser=%t bypass_rls=%t runtime_member=%t",
+			sessionUser,
+			currentUser,
+			superuser,
+			bypassRLS,
+			runtimeMember,
+		)
+	}
+	for _, relation := range []string{
+		"outlet",
+		"commerce_configuration_revision",
+	} {
+		var relationOwner string
+		if err := pool.QueryRow(ctx, `
+			SELECT pg_catalog.pg_get_userbyid(class.relowner)
+			FROM pg_catalog.pg_class AS class
+			WHERE class.oid = pg_catalog.to_regclass($1)
+		`, "public."+relation).Scan(&relationOwner); err != nil {
+			t.Fatalf("inspect migrated-head %s owner: %v", relation, err)
+		}
+		if relationOwner != "zapna_core_owner" || relationOwner == currentUser {
+			t.Fatalf(
+				"migrated-head %s owner = %s for runtime user %s",
+				relation,
+				relationOwner,
+				currentUser,
+			)
+		}
 	}
 }
 
