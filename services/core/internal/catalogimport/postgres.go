@@ -1,0 +1,1575 @@
+package catalogimport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/uploads"
+)
+
+const (
+	createIdempotencyScope    = "catalog_import.create"
+	validateIdempotencyScope  = "catalog_import.validate"
+	decisionIdempotencyScope  = "catalog_import.decision"
+	approvalIdempotencyScope  = "catalog_import.approve"
+	revokeIdempotencyScope    = "catalog_import.revoke"
+	supersedeIdempotencyScope = "catalog_import.supersede"
+)
+
+type workflowIdempotency interface {
+	BeginTx(context.Context, db.Tx, idempotency.Record) (idempotency.BeginResult, error)
+	LoadStoredReplayTx(context.Context, db.Tx, string, string, string, string) (idempotency.Record, error)
+	CompleteStoredResponseTx(context.Context, db.Tx, idempotency.StoredResponseCompletion) error
+}
+
+type PostgresStore struct {
+	database    any
+	idempotency workflowIdempotency
+	audit       *audit.PostgresWriter
+	now         func() time.Time
+}
+
+func NewPostgresStore(database any) *PostgresStore {
+	return &PostgresStore{
+		database: database, idempotency: idempotency.NewPostgresStore(database),
+		audit: audit.NewPostgresWriter(database), now: func() time.Time { return time.Now().UTC() },
+	}
+}
+
+var _ WorkflowStore = (*PostgresStore)(nil)
+
+func beginWorkflowMutation[T any](
+	ctx context.Context,
+	dependency workflowIdempotency,
+	tx db.Tx,
+	record idempotency.Record,
+	expectedStatus int,
+	validate func(T) bool,
+) (T, string, bool, error) {
+	var zero T
+	if dependency == nil {
+		return zero, "", false, idempotency.ErrStoreUnavailable
+	}
+	begin, err := dependency.BeginTx(ctx, tx, record)
+	if err != nil {
+		return zero, "", false, err
+	}
+	switch begin.Outcome {
+	case idempotency.BeginStarted:
+		if begin.Record.RequestID == "" {
+			return zero, "", false, idempotency.ErrStaleAttempt
+		}
+		return zero, begin.Record.RequestID, false, nil
+	case idempotency.BeginReplay:
+		replay, loadErr := dependency.LoadStoredReplayTx(
+			ctx,
+			tx,
+			record.TenantID,
+			record.Scope,
+			record.Key,
+			record.RequestHash,
+		)
+		if loadErr != nil {
+			return zero, "", false, loadErr
+		}
+		if replay.State != idempotency.StateCompleted || replay.ResponseStatus != expectedStatus {
+			return zero, "", false, idempotency.ErrDurableReplayUnverified
+		}
+		decoder := json.NewDecoder(bytes.NewReader(replay.ResponseBody))
+		decoder.DisallowUnknownFields()
+		var result T
+		if decodeErr := decoder.Decode(&result); decodeErr != nil {
+			return zero, "", false, idempotency.ErrDurableReplayUnverified
+		}
+		var trailing struct{}
+		if decodeErr := decoder.Decode(&trailing); !errors.Is(decodeErr, io.EOF) {
+			return zero, "", false, idempotency.ErrDurableReplayUnverified
+		}
+		if validate != nil && !validate(result) {
+			return zero, "", false, idempotency.ErrDurableReplayUnverified
+		}
+		return result, "", true, nil
+	case idempotency.BeginKeyReuse:
+		return zero, "", false, idempotency.ErrWrongRequestHash
+	case idempotency.BeginInProgress:
+		return zero, "", false, idempotency.ErrRestartNotAllowed
+	default:
+		return zero, "", false, idempotency.ErrDurableReplayUnverified
+	}
+}
+
+func workflowRequestHash(domain string, scope Scope, fields ...[]byte) (string, error) {
+	scopedFields := make([][]byte, 0, len(fields)+4)
+	scopedFields = append(
+		scopedFields,
+		[]byte(scope.TenantID),
+		[]byte(scope.StoreID),
+		[]byte(scope.OutletID),
+		[]byte(scope.ActorID),
+	)
+	scopedFields = append(scopedFields, fields...)
+	return domainHash(domain, scopedFields...)
+}
+
+func completeWorkflowMutation[T any](
+	ctx context.Context,
+	dependency workflowIdempotency,
+	tx db.Tx,
+	record idempotency.Record,
+	attemptID string,
+	status int,
+	result T,
+) ([]byte, error) {
+	if dependency == nil {
+		return nil, idempotency.ErrStoreUnavailable
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		return nil, err
+	}
+	if err := dependency.CompleteStoredResponseTx(ctx, tx, idempotency.StoredResponseCompletion{
+		TenantID:       record.TenantID,
+		Scope:          record.Scope,
+		Key:            record.Key,
+		RequestHash:    record.RequestHash,
+		AttemptID:      attemptID,
+		ResponseStatus: status,
+		ResponseBody:   body,
+	}); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), body...), nil
+}
+
+func (store *PostgresStore) mutationRecord(
+	scope Scope,
+	idempotencyScope string,
+	key string,
+	requestHash string,
+	resourceID string,
+) idempotency.Record {
+	return idempotency.Record{
+		TenantID:     scope.TenantID,
+		Scope:        idempotencyScope,
+		Key:          key,
+		RequestHash:  requestHash,
+		ResourceType: "catalog_import_run",
+		ResourceID:   resourceID,
+		ActorType:    "tenant_member",
+		ActorID:      scope.ActorID,
+		ExpiresAt:    store.currentTime().Add(24 * time.Hour),
+	}
+}
+
+func (store *PostgresStore) Create(ctx context.Context, scope Scope, command CreateCommand) (ImportRun, error) {
+	var result ImportRun
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		requestFields := [][]byte{
+			[]byte(command.ImportRunID), []byte(command.ParseRunID),
+			uint64Bytes(command.ParseRunVersion), []byte(command.StockMutationMode),
+		}
+		requestFields = append(requestFields, canonicalMappingFields(command.MappingProfile)...)
+		requestHash, err := workflowRequestHash("zapna.catalog-import.create-request.v1", scope, requestFields...)
+		if err != nil {
+			return err
+		}
+		record := store.mutationRecord(
+			scope,
+			createIdempotencyScope,
+			command.IdempotencyKey,
+			requestHash,
+			command.ImportRunID,
+		)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[ImportRun](
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			201,
+			func(value ImportRun) bool {
+				return value.ImportRunID == command.ImportRunID &&
+					value.State == ImportRunCreated &&
+					value.Version == 1
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = replayedResult
+			return nil
+		}
+		parseRunID, err := postgresUUID(command.ParseRunID)
+		if err != nil {
+			return err
+		}
+		parseRun, err := queries.GetImportParseRunV2(ctx, tx, db.GetImportParseRunV2Params{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ParseRunID: parseRunID,
+		})
+		if err != nil {
+			return err
+		}
+		if parseRun.State != "staged" || parseRun.Version != int64(command.ParseRunVersion) {
+			return parseRunNotStagedProblem()
+		}
+		_, err = queries.LockActiveCatalogImportRunByParseGeneration(
+			ctx,
+			tx,
+			db.LockActiveCatalogImportRunByParseGenerationParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ParseRunID: parseRunID, ParseRunVersion: int64(command.ParseRunVersion),
+			},
+		)
+		if err == nil {
+			return stalePreviewProblem()
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		var mappingProfileID pgtype.UUID
+		var mappingProfileVersion pgtype.Int8
+		if command.MappingProfile != nil {
+			mappingProfileID, err = postgresUUID(command.MappingProfile.ProfileID)
+			if err != nil {
+				return err
+			}
+			mappingProfileVersion = pgtype.Int8{Int64: int64(command.MappingProfile.Version), Valid: true}
+		}
+		created, err := queries.CreateCatalogImportRun(ctx, tx, db.CreateCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID, ParseRunID: parseRunID,
+			ParseRunVersion: int64(command.ParseRunVersion), MappingProfileID: mappingProfileID,
+			MappingProfileVersion: mappingProfileVersion, StockMutationMode: string(command.StockMutationMode),
+			CreatedByActorID: scope.ActorID,
+		})
+		if err != nil {
+			return err
+		}
+		if err := store.writeMutationAudit(
+			ctx,
+			tx,
+			scope,
+			CapabilityRunCreate,
+			"catalog_import.created",
+			command.ImportRunID,
+			map[string]any{
+				"state": created.State, "run_version": created.Version,
+				"parse_run_version": command.ParseRunVersion, "stock_mutation_mode": command.StockMutationMode,
+			},
+		); err != nil {
+			return err
+		}
+		result = importRunFromCreate(created)
+		if _, err := completeWorkflowMutation(
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			attemptID,
+			201,
+			result,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (store *PostgresStore) Validate(
+	ctx context.Context,
+	scope Scope,
+	command ValidateCommand,
+	preview Preview,
+) (ImportRun, error) {
+	var result ImportRun
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		provenanceHash, err := previewProvenanceHash(preview)
+		if err != nil {
+			return err
+		}
+		requestHash, err := workflowRequestHash(
+			"zapna.catalog-import.validate-request.v1",
+			scope,
+			[]byte(command.ImportRunID),
+			uint64Bytes(command.ExpectedRunVersion),
+			[]byte(preview.PreviewHash),
+			[]byte(preview.ApprovedRowsHash),
+			[]byte(provenanceHash),
+		)
+		if err != nil {
+			return err
+		}
+		record := store.mutationRecord(
+			scope,
+			validateIdempotencyScope,
+			command.IdempotencyKey,
+			requestHash,
+			command.ImportRunID,
+		)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[ImportRun](
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			200,
+			func(value ImportRun) bool {
+				return value.ImportRunID == command.ImportRunID &&
+					value.State == ImportRunPreviewReady &&
+					value.Version == command.ExpectedRunVersion+2 &&
+					value.PreviewHash == preview.PreviewHash &&
+					value.ApprovedDecisionSetHash == preview.ApprovedRowsHash
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = replayedResult
+			return nil
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		locked, err := queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		if locked.Version != int64(command.ExpectedRunVersion) ||
+			locked.ParseRunVersion != int64(preview.ParseRunVersion) ||
+			postgresUUIDString(locked.ParseRunID) != preview.ParseRunID ||
+			(locked.State != string(ImportRunCreated) && locked.State != string(ImportRunValidationFailed)) {
+			return stalePreviewProblem()
+		}
+		parseRun, err := queries.GetImportParseRunV2(ctx, tx, db.GetImportParseRunV2Params{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ParseRunID: locked.ParseRunID,
+		})
+		if err != nil {
+			return err
+		}
+		if parseRun.State != "staged" || parseRun.Version != locked.ParseRunVersion {
+			return parseRunNotStagedProblem()
+		}
+		trustedPreview, err := deriveTrustedPreview(ctx, tx, queries, ids, locked)
+		if err != nil {
+			return err
+		}
+		if trustedPreview.PreviewHash != preview.PreviewHash ||
+			trustedPreview.ApprovedRowsHash != preview.ApprovedRowsHash {
+			return stalePreviewProblem()
+		}
+		preview = trustedPreview
+		if _, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
+			ids,
+			importRunID,
+			locked.Version,
+			ImportRunValidating,
+			Preview{},
+			"",
+		)); err != nil {
+			return err
+		}
+		ready, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
+			ids,
+			importRunID,
+			locked.Version+1,
+			ImportRunPreviewReady,
+			preview,
+			provenanceHash,
+		))
+		if err != nil {
+			return err
+		}
+		if _, err := queries.DeleteUnapprovedCatalogImportDecisions(
+			ctx,
+			tx,
+			db.DeleteUnapprovedCatalogImportDecisionsParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+			},
+		); err != nil {
+			return err
+		}
+		parseRunID, err := postgresUUID(preview.ParseRunID)
+		if err != nil {
+			return err
+		}
+		for _, row := range preview.Rows {
+			if _, err := upsertPreviewDecision(ctx, tx, queries, ids, scope, importRunID, parseRunID, row, 0); err != nil {
+				return err
+			}
+		}
+		if err := store.writeMutationAudit(ctx, tx, scope, CapabilityValidate, "catalog_import.validated", command.ImportRunID, map[string]any{
+			"state": ready.State, "run_version": ready.Version,
+			"accepted_row_count": preview.Summary.Accepted, "needs_review_row_count": preview.Summary.NeedsReview,
+			"rejected_row_count": preview.Summary.Rejected,
+		}); err != nil {
+			return err
+		}
+		result = importRunFromTransition(ready)
+		if _, err := completeWorkflowMutation(
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			attemptID,
+			200,
+			result,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (store *PostgresStore) Preview(ctx context.Context, scope Scope, query PreviewQuery) (PreviewPage, error) {
+	var result PreviewPage
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		importRunID, err := postgresUUID(query.ImportRunID)
+		if err != nil {
+			return err
+		}
+		run, err := queries.GetCatalogImportRun(ctx, tx, db.GetCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		params := db.ListCatalogImportPreviewRowsParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID, LimitCount: int32(query.Limit),
+			AfterStagedRowID: zeroPostgresUUID(),
+		}
+		if query.After != nil {
+			params.AfterSourceSheetName = query.After.SourceSheetName
+			if query.After.SourceRowNumber > math.MaxInt32 {
+				return invalidDomainValue("after_source_row_number", "outside_database_range")
+			}
+			params.AfterSourceRowNumber = int32(query.After.SourceRowNumber)
+			params.AfterStagedRowID, err = postgresUUID(query.After.StagedRowID)
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := queries.ListCatalogImportPreviewRows(ctx, tx, params)
+		if err != nil {
+			return err
+		}
+		decoded := make([]PreviewRow, 0, len(rows))
+		for _, row := range rows {
+			previewRow, decodeErr := decodePreviewRow(row)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			decoded = append(decoded, previewRow)
+		}
+		result = PreviewPage{
+			ImportRunID: query.ImportRunID, RunVersion: uint64(run.Version), Rows: decoded,
+			PreviewHash: run.PreviewHash.String, ApprovedDecisionSetHash: run.ApprovedDecisionSetHash.String,
+		}
+		if len(run.PreviewSummaryJson) > 0 {
+			if err := json.Unmarshal(run.PreviewSummaryJson, &result.Summary); err != nil {
+				return fmt.Errorf("decode catalog import preview summary: %w", err)
+			}
+		}
+		if len(rows) == int(query.Limit) && len(decoded) > 0 {
+			next := decoded[len(decoded)-1].Coordinate
+			result.Next = &next
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (store *PostgresStore) Decide(
+	ctx context.Context,
+	scope Scope,
+	command DecisionCommand,
+) (DecisionResult, error) {
+	var result DecisionResult
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		candidateBytes := []byte("absent")
+		if command.ApprovedCandidate != nil {
+			var err error
+			candidateBytes, err = command.ApprovedCandidate.canonicalBytes()
+			if err != nil {
+				return err
+			}
+		}
+		requestHash, err := workflowRequestHash(
+			"zapna.catalog-import.decision-request.v1",
+			scope,
+			[]byte(command.ImportRunID),
+			[]byte(command.StagedRowID),
+			uint64Bytes(command.ExpectedRunVersion),
+			uint64Bytes(command.ExpectedRowVersion),
+			[]byte(command.Decision),
+			candidateBytes,
+		)
+		if err != nil {
+			return err
+		}
+		record := store.mutationRecord(
+			scope,
+			decisionIdempotencyScope,
+			command.IdempotencyKey,
+			requestHash,
+			command.ImportRunID,
+		)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[DecisionResult](
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			200,
+			func(value DecisionResult) bool {
+				return value.Decision == command.Decision &&
+					value.RowVersion == command.ExpectedRowVersion+1 &&
+					value.RunVersion == command.ExpectedRunVersion+1 &&
+					validSHA256Digest(value.ApprovedDecisionSetHash)
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = replayedResult
+			return nil
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		locked, err := queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		if locked.Version != int64(command.ExpectedRunVersion) ||
+			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress)) {
+			return stalePreviewProblem()
+		}
+		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, locked)
+		if err != nil {
+			return err
+		}
+		rowIndex := slices.IndexFunc(preview.Rows, func(row PreviewRow) bool {
+			return row.Coordinate.StagedRowID == command.StagedRowID
+		})
+		if rowIndex < 0 || preview.Rows[rowIndex].DecisionVersion != command.ExpectedRowVersion {
+			return stalePreviewProblem()
+		}
+		row := preview.Rows[rowIndex]
+		row.Decision = command.Decision
+		if command.Decision == DecisionEditAccept {
+			row.Candidate = *command.ApprovedCandidate
+		}
+		row.DecisionVersion++
+		parseRunID, err := postgresUUID(preview.ParseRunID)
+		if err != nil {
+			return err
+		}
+		updated, err := upsertPreviewDecision(
+			ctx,
+			tx,
+			queries,
+			ids,
+			scope,
+			importRunID,
+			parseRunID,
+			row,
+			int64(command.ExpectedRowVersion),
+		)
+		if err != nil {
+			return err
+		}
+		preview.Rows[rowIndex] = row
+		recomputed, err := BuildPreview(PreviewInput{
+			TenantID: preview.TenantID, StoreID: preview.StoreID, OutletID: preview.OutletID,
+			ParseRunID: preview.ParseRunID, ParseRunVersion: preview.ParseRunVersion,
+			MappingProfile: preview.MappingProfile, StockMutationMode: preview.StockMutationMode, Rows: preview.Rows,
+		})
+		if err != nil {
+			return err
+		}
+		provenanceHash, err := previewProvenanceHash(recomputed)
+		if err != nil {
+			return err
+		}
+		run, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
+			ids,
+			importRunID,
+			locked.Version,
+			ImportRunReviewInProgress,
+			recomputed,
+			provenanceHash,
+		))
+		if err != nil {
+			return err
+		}
+		if err := store.writeMutationAudit(ctx, tx, scope, CapabilityDecisionWrite, "catalog_import.decision_recorded", command.ImportRunID, map[string]any{
+			"decision": command.Decision, "row_version": updated.RowVersion,
+			"run_version": run.Version,
+		}); err != nil {
+			return err
+		}
+		result = DecisionResult{
+			Decision: command.Decision, RowVersion: uint64(updated.RowVersion),
+			RunVersion: uint64(run.Version), ApprovedDecisionSetHash: run.ApprovedDecisionSetHash.String,
+		}
+		if _, err := completeWorkflowMutation(
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			attemptID,
+			200,
+			result,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (store *PostgresStore) Approve(
+	ctx context.Context,
+	scope Scope,
+	command ApprovalCommand,
+) (ApprovalResult, error) {
+	var result ApprovalResult
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		requestHash, err := workflowRequestHash(
+			"zapna.catalog-import.approval-request.v1",
+			scope,
+			[]byte(command.ImportRunID),
+			uint64Bytes(command.ExpectedRunVersion),
+			[]byte(command.ExpectedPreviewHash),
+			[]byte(command.ApprovalEvidenceRef),
+			[]byte(command.authorizationHash),
+		)
+		if err != nil {
+			return err
+		}
+		record := store.mutationRecord(
+			scope,
+			approvalIdempotencyScope,
+			command.IdempotencyKey,
+			requestHash,
+			command.ImportRunID,
+		)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[ApprovalResult](
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			200,
+			func(value ApprovalResult) bool {
+				_, parseErr := uuid.Parse(value.ApplyLedgerID)
+				return parseErr == nil &&
+					value.ImportRunID == command.ImportRunID &&
+					value.State == ImportRunApproved &&
+					value.RunVersion == command.ExpectedRunVersion+1
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = replayedResult
+			return nil
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		locked, err := queries.LockCatalogImportApprovalAndPendingApply(
+			ctx,
+			tx,
+			db.LockCatalogImportApprovalAndPendingApplyParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if locked.ImportRunVersion != int64(command.ExpectedRunVersion) ||
+			locked.PreviewHash.String != command.ExpectedPreviewHash ||
+			!canApproveRunState(ImportRunState(locked.State)) ||
+			locked.EvidenceApplyLedgerID.Valid || locked.ApplyLedgerID.Valid {
+			return stalePreviewProblem()
+		}
+		run, err := queries.GetCatalogImportRun(ctx, tx, db.GetCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		if run.CreatedByActorID == scope.ActorID {
+			return approvalProblem()
+		}
+		lockedRows, err := tx.Query(ctx, `
+			SELECT staged_row_id
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3 AND import_run_id=$4
+			ORDER BY staged_row_id
+			FOR UPDATE
+		`, ids.tenantID, ids.storeID, ids.outletID, importRunID)
+		if err != nil {
+			return err
+		}
+		lockedRows.Close()
+		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, lockRunFromApproval(run))
+		if err != nil {
+			return err
+		}
+		if preview.PreviewHash != locked.PreviewHash.String ||
+			preview.ApprovedRowsHash != locked.ApprovedDecisionSetHash.String ||
+			preview.Summary.NeedsReview != 0 {
+			return stalePreviewProblem()
+		}
+		for _, row := range preview.Rows {
+			if (row.Decision == DecisionAccept || row.Decision == DecisionEditAccept) && len(row.Issues) > 0 {
+				return validationFailedProblem()
+			}
+		}
+		provenanceHash, err := previewProvenanceHash(preview)
+		if err != nil {
+			return err
+		}
+		if provenanceHash != locked.ProvenanceHash.String {
+			return stalePreviewProblem()
+		}
+		approvalTime := store.currentTime()
+		applyLedgerUUID := uuid.New()
+		applyLedgerID := postgresUUIDFromGoogle(applyLedgerUUID)
+		approvalEvidenceHash, err := domainHash(
+			"zapna.catalog-import.approval-evidence.v1",
+			[]byte(command.ImportRunID),
+			uint64Bytes(command.ExpectedRunVersion+1),
+			[]byte(preview.PreviewHash),
+			[]byte(preview.ApprovedRowsHash),
+			[]byte(provenanceHash),
+			[]byte(scope.ActorID),
+			[]byte(approvalTime.Format(time.RFC3339Nano)),
+		)
+		if err != nil {
+			return err
+		}
+		attemptFence, err := domainHash(
+			"zapna.catalog-import.apply-attempt-fence.v1",
+			[]byte(applyLedgerUUID.String()),
+			[]byte(preview.ApprovedRowsHash),
+		)
+		if err != nil {
+			return err
+		}
+		sourceEvidence, sourceObservedAt, err := approvalSourceEvidence(preview)
+		if err != nil {
+			return err
+		}
+		if _, err := queries.CreateCatalogApplyLedger(ctx, tx, db.CreateCatalogApplyLedgerParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ApplyLedgerID: applyLedgerID, ImportRunID: importRunID,
+			ImportRunVersion:    int64(command.ExpectedRunVersion + 1),
+			ApprovedPreviewHash: preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
+			ApprovedProvenanceHash: provenanceHash, ApprovedRowCount: boundedInt32(preview.Summary.Accepted),
+			SourceObservedAt: sourceObservedAt, SourceObservedAtProvenance: sourceEvidence,
+			SourceObservationDigest: provenanceHash, AppliedByActorID: "service:catalog-apply",
+			ApprovedByActorID: scope.ActorID, AttemptFenceDigest: attemptFence,
+		}); err != nil {
+			return err
+		}
+		if _, err := queries.InsertCatalogImportApprovalEvidence(
+			ctx,
+			tx,
+			db.InsertCatalogImportApprovalEvidenceParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ApprovedEvidenceRef: command.ApprovalEvidenceRef,
+				ApprovedEvidenceHash: approvalEvidenceHash, ApprovedRowsHash: preview.ApprovedRowsHash,
+				ApprovedByActorID: scope.ActorID,
+				ApprovedAt:        pgtype.Timestamptz{Time: approvalTime, Valid: true},
+				ApprovedRowCount:  boundedInt32(preview.Summary.Accepted),
+				ImportRunVersion:  int64(command.ExpectedRunVersion + 1),
+				PreviewHash:       preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
+				ProvenanceHash: provenanceHash, ApplyLedgerID: applyLedgerID,
+			},
+		); err != nil {
+			return err
+		}
+		transition := transitionParams(
+			ids,
+			importRunID,
+			int64(command.ExpectedRunVersion),
+			ImportRunApproved,
+			preview,
+			provenanceHash,
+		)
+		transition.ApprovedByActorID = pgtype.Text{String: scope.ActorID, Valid: true}
+		transition.ApprovedAt = pgtype.Timestamptz{Time: approvalTime, Valid: true}
+		approved, err := queries.TransitionCatalogImportRun(ctx, tx, transition)
+		if err != nil {
+			return err
+		}
+		if err := store.audit.WriteAuditTx(ctx, tx, audit.Entry{
+			TenantID: scope.TenantID, RequestID: scope.RequestID,
+			ActorType: "tenant_member", ActorID: scope.ActorID, Capability: string(CapabilityApprove),
+			Action: "catalog_import.approved", TargetType: "catalog_import_run",
+			TargetID: command.ImportRunID, Decision: "allow", Reason: "protected_approval",
+			IdempotencyScope: approvalIdempotencyScope,
+			SafeNew: map[string]any{
+				"run_version": approved.Version, "approved_row_count": preview.Summary.Accepted,
+			},
+			RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: approvalTime,
+			OperationID: "catalog_import.approve", HighRiskAbortable: true,
+		}); err != nil {
+			return err
+		}
+		result = ApprovalResult{
+			ImportRunID: command.ImportRunID, ApplyLedgerID: applyLedgerUUID.String(),
+			State: ImportRunApproved, RunVersion: uint64(approved.Version),
+		}
+		if _, err := completeWorkflowMutation(
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			attemptID,
+			200,
+			result,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+func (store *PostgresStore) Revoke(ctx context.Context, scope Scope, command RevokeCommand) (ImportRun, error) {
+	return store.endApproval(ctx, scope, command, ImportRunApprovalRevoked)
+}
+
+func canApproveRunState(state ImportRunState) bool {
+	return state == ImportRunPreviewReady || state == ImportRunReviewInProgress
+}
+
+func canSupersedeRunState(state ImportRunState) bool {
+	switch state {
+	case ImportRunCreated,
+		ImportRunValidationFailed,
+		ImportRunPreviewReady,
+		ImportRunReviewInProgress,
+		ImportRunApproved,
+		ImportRunApprovalRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+func (store *PostgresStore) Supersede(
+	ctx context.Context,
+	scope Scope,
+	command SupersedeCommand,
+) (ImportRun, error) {
+	return store.endApproval(ctx, scope, RevokeCommand(command), ImportRunSuperseded)
+}
+
+func (store *PostgresStore) endApproval(
+	ctx context.Context,
+	scope Scope,
+	command RevokeCommand,
+	targetState ImportRunState,
+) (ImportRun, error) {
+	var result ImportRun
+	idempotencyScope := revokeIdempotencyScope
+	requestDomain := "zapna.catalog-import.revoke-request.v1"
+	if targetState == ImportRunSuperseded {
+		idempotencyScope = supersedeIdempotencyScope
+		requestDomain = "zapna.catalog-import.supersede-request.v1"
+	}
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		requestHash, err := workflowRequestHash(
+			requestDomain,
+			scope,
+			[]byte(command.ImportRunID),
+			uint64Bytes(command.ExpectedRunVersion),
+			[]byte(command.Reason),
+		)
+		if err != nil {
+			return err
+		}
+		record := store.mutationRecord(
+			scope,
+			idempotencyScope,
+			command.IdempotencyKey,
+			requestHash,
+			command.ImportRunID,
+		)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[ImportRun](
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			200,
+			func(value ImportRun) bool {
+				return value.ImportRunID == command.ImportRunID &&
+					value.State == targetState &&
+					value.Version == command.ExpectedRunVersion+1
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			result = replayedResult
+			return nil
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		locked, err := queries.LockCatalogImportApprovalAndPendingApply(
+			ctx,
+			tx,
+			db.LockCatalogImportApprovalAndPendingApplyParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+			},
+		)
+		if err != nil {
+			return err
+		}
+		runState := ImportRunState(locked.State)
+		if locked.ImportRunVersion != int64(command.ExpectedRunVersion) {
+			return stalePreviewProblem()
+		}
+		if targetState == ImportRunApprovalRevoked {
+			if runState != ImportRunApproved ||
+				!locked.EvidenceApplyLedgerID.Valid ||
+				!locked.ApplyLedgerID.Valid ||
+				locked.ApplyState != "pending" {
+				return stalePreviewProblem()
+			}
+		} else if !canSupersedeRunState(runState) {
+			return stalePreviewProblem()
+		}
+		if locked.ApplyLedgerID.Valid && locked.ApplyState != "pending" {
+			return stalePreviewProblem()
+		}
+		run, err := queries.GetCatalogImportRun(ctx, tx, db.GetCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		switch {
+		case targetState == ImportRunApprovalRevoked:
+			_, err = queries.RevokeCatalogImportApprovalEvidence(ctx, tx, db.RevokeCatalogImportApprovalEvidenceParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ApprovedEvidenceRef: locked.ApprovedEvidenceRef,
+				ApplyLedgerID: locked.EvidenceApplyLedgerID,
+			})
+		case runState == ImportRunApproved:
+			if !locked.EvidenceApplyLedgerID.Valid ||
+				!locked.ApplyLedgerID.Valid ||
+				locked.ApplyState != "pending" {
+				return stalePreviewProblem()
+			}
+			_, err = queries.SupersedeCatalogImportApprovalEvidence(ctx, tx, db.SupersedeCatalogImportApprovalEvidenceParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ApprovedEvidenceRef: locked.ApprovedEvidenceRef,
+				ApplyLedgerID: locked.EvidenceApplyLedgerID,
+			})
+		}
+		if err != nil {
+			return err
+		}
+		transitioned, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
+			ids,
+			importRunID,
+			locked.ImportRunVersion,
+			targetState,
+			Preview{
+				PreviewHash: locked.PreviewHash.String, ApprovedRowsHash: locked.ApprovedDecisionSetHash.String,
+				Summary: PreviewSummary{
+					Accepted: uint64(run.AcceptedRowCount), NeedsReview: uint64(run.NeedsReviewRowCount),
+					Rejected:            uint64(run.RejectedRowCount),
+					DuplicateCandidates: uint64(run.DuplicateCandidateCount),
+					MissingPrice:        uint64(run.MissingPriceCount), MissingStock: uint64(run.MissingStockCount),
+					SuspiciousUnit: uint64(run.SuspiciousUnitCount), PriceAboveMRP: uint64(run.PriceAboveMrpCount),
+					UnsafeImage: uint64(run.UnsafeImageCount), InactiveRows: uint64(run.InactiveRowCount),
+				},
+			},
+			locked.ProvenanceHash.String,
+		))
+		if err != nil {
+			return err
+		}
+		if err := store.audit.WriteAuditTx(ctx, tx, audit.Entry{
+			TenantID: scope.TenantID, RequestID: scope.RequestID, ActorType: "tenant_member",
+			ActorID: scope.ActorID, Capability: string(CapabilityApprove),
+			Action: "catalog_import." + string(targetState), TargetType: "catalog_import_run",
+			TargetID: command.ImportRunID, Decision: "allow", Reason: "protected_approval_end",
+			IdempotencyScope: idempotencyScope,
+			SafeOld:          map[string]any{"state": runState, "run_version": command.ExpectedRunVersion},
+			SafeNew:          map[string]any{"state": targetState, "run_version": transitioned.Version},
+			RetentionClass:   audit.RetentionClassOperationalAudit, CreatedAt: store.currentTime(),
+			OperationID: "catalog_import." + string(targetState), HighRiskAbortable: true,
+		}); err != nil {
+			return err
+		}
+		result = importRunFromTransition(transitioned)
+		if _, err := completeWorkflowMutation(
+			ctx,
+			store.idempotency,
+			tx,
+			record,
+			attemptID,
+			200,
+			result,
+		); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+type postgresScope struct {
+	tenantID pgtype.UUID
+	storeID  pgtype.UUID
+	outletID pgtype.UUID
+}
+
+func (store *PostgresStore) withTenant(
+	ctx context.Context,
+	scope Scope,
+	fn func(context.Context, db.Tx, *db.Queries, postgresScope) error,
+) error {
+	if store == nil || store.database == nil {
+		return errors.New("catalog import postgres store unavailable")
+	}
+	tenantID, err := postgresUUID(scope.TenantID)
+	if err != nil {
+		return err
+	}
+	storeID, err := postgresUUID(scope.StoreID)
+	if err != nil {
+		return err
+	}
+	outletID, err := postgresUUID(scope.OutletID)
+	if err != nil {
+		return err
+	}
+	return db.WithTenant(ctx, store.database, db.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return fn(ctx, tx, db.New(nil), postgresScope{
+			tenantID: tenantID, storeID: storeID, outletID: outletID,
+		})
+	})
+}
+
+func (store *PostgresStore) currentTime() time.Time {
+	if store == nil || store.now == nil {
+		return time.Now().UTC()
+	}
+	return store.now().UTC()
+}
+
+func (store *PostgresStore) writeMutationAudit(
+	ctx context.Context,
+	tx db.Tx,
+	scope Scope,
+	capability Capability,
+	action string,
+	targetID string,
+	safeNew map[string]any,
+) error {
+	return store.audit.WriteAuditTx(ctx, tx, audit.Entry{
+		TenantID: scope.TenantID, RequestID: scope.RequestID,
+		ActorType: "tenant_member", ActorID: scope.ActorID,
+		Capability: string(capability),
+		Action:     action, TargetType: "catalog_import_run", TargetID: targetID,
+		Decision: "allow", Reason: "workflow_mutation", SafeNew: safeNew,
+		RetentionClass: audit.RetentionClassOperationalAudit, CreatedAt: store.currentTime(),
+		OperationID: action, HighRiskAbortable: true,
+	})
+}
+
+func transitionParams(
+	ids postgresScope,
+	importRunID pgtype.UUID,
+	expectedVersion int64,
+	state ImportRunState,
+	preview Preview,
+	provenanceHash string,
+) db.TransitionCatalogImportRunParams {
+	params := db.TransitionCatalogImportRunParams{
+		NewState: string(state), TenantID: ids.tenantID, StoreID: ids.storeID,
+		OutletID: ids.outletID, ImportRunID: importRunID, ExpectedVersion: expectedVersion,
+	}
+	if preview.PreviewHash == "" {
+		return params
+	}
+	params.PreviewHash = pgtype.Text{String: preview.PreviewHash, Valid: true}
+	params.ApprovedDecisionSetHash = pgtype.Text{String: preview.ApprovedRowsHash, Valid: true}
+	params.ProvenanceHash = pgtype.Text{String: provenanceHash, Valid: true}
+	params.PreviewSummaryJson, _ = json.Marshal(preview.Summary)
+	params.AcceptedRowCount = boundedInt32(preview.Summary.Accepted)
+	params.NeedsReviewRowCount = boundedInt32(preview.Summary.NeedsReview)
+	params.RejectedRowCount = boundedInt32(preview.Summary.Rejected)
+	params.DuplicateCandidateCount = boundedInt32(preview.Summary.DuplicateCandidates)
+	params.MissingPriceCount = boundedInt32(preview.Summary.MissingPrice)
+	params.MissingStockCount = boundedInt32(preview.Summary.MissingStock)
+	params.SuspiciousUnitCount = boundedInt32(preview.Summary.SuspiciousUnit)
+	params.PriceAboveMrpCount = boundedInt32(preview.Summary.PriceAboveMRP)
+	params.UnsafeImageCount = boundedInt32(preview.Summary.UnsafeImage)
+	params.InactiveRowCount = boundedInt32(preview.Summary.InactiveRows)
+	return params
+}
+
+func upsertPreviewDecision(
+	ctx context.Context,
+	tx db.Tx,
+	queries *db.Queries,
+	ids postgresScope,
+	scope Scope,
+	importRunID pgtype.UUID,
+	parseRunID pgtype.UUID,
+	row PreviewRow,
+	expectedRowVersion int64,
+) (db.UpsertCatalogImportRowDecisionRow, error) {
+	stagedRowID, err := postgresUUID(row.Coordinate.StagedRowID)
+	if err != nil {
+		return db.UpsertCatalogImportRowDecisionRow{}, err
+	}
+	candidateJSON, err := json.Marshal(row.Candidate)
+	if err != nil {
+		return db.UpsertCatalogImportRowDecisionRow{}, err
+	}
+	issuesJSON, err := json.Marshal(row.Issues)
+	if err != nil {
+		return db.UpsertCatalogImportRowDecisionRow{}, err
+	}
+	duplicatesJSON, err := json.Marshal(row.DuplicateCandidates)
+	if err != nil {
+		return db.UpsertCatalogImportRowDecisionRow{}, err
+	}
+	observationJSON := []byte("{}")
+	observationHash, err := domainHash(observationHashDomain, []byte("absent"))
+	if err != nil {
+		return db.UpsertCatalogImportRowDecisionRow{}, err
+	}
+	if row.Observation != nil {
+		observationJSON, err = json.Marshal(row.Observation)
+		if err != nil {
+			return db.UpsertCatalogImportRowDecisionRow{}, err
+		}
+		observationHash, err = row.Observation.Hash()
+		if err != nil {
+			return db.UpsertCatalogImportRowDecisionRow{}, err
+		}
+	}
+	var reviewer pgtype.Text
+	if row.Decision != DecisionAccept || expectedRowVersion > 0 {
+		reviewer = pgtype.Text{String: scope.ActorID, Valid: true}
+	}
+	return queries.UpsertCatalogImportRowDecision(ctx, tx, db.UpsertCatalogImportRowDecisionParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, ParseRunID: parseRunID,
+		DecisionID: postgresUUIDFromGoogle(uuid.New()), StagedRowID: stagedRowID,
+		Decision: string(row.Decision), NormalizedApprovedJson: candidateJSON,
+		ValidationErrorsJson: issuesJSON, WarningsJson: duplicatesJSON,
+		ObservationProvenanceJson: observationJSON, ObservationProvenanceHash: observationHash,
+		ReviewedByActorID: reviewer, RowHash: row.Coordinate.RowSHA256,
+		ExpectedRowVersion: expectedRowVersion,
+	})
+}
+
+func loadFullPreview(
+	ctx context.Context,
+	tx db.Tx,
+	queries *db.Queries,
+	ids postgresScope,
+	importRunID pgtype.UUID,
+	run db.LockCatalogImportRunRow,
+) (Preview, error) {
+	input := PreviewInput{
+		TenantID: postgresUUIDString(ids.tenantID), StoreID: postgresUUIDString(ids.storeID),
+		OutletID: postgresUUIDString(ids.outletID), ParseRunID: postgresUUIDString(run.ParseRunID),
+		ParseRunVersion: uint64(run.ParseRunVersion), StockMutationMode: StockMutationMode(run.StockMutationMode),
+	}
+	if run.MappingProfileID.Valid {
+		input.MappingProfile = &MappingProfileBinding{
+			ProfileID: postgresUUIDString(run.MappingProfileID), Version: uint64(run.MappingProfileVersion.Int64),
+		}
+	}
+	cursor := db.ListCatalogImportPreviewRowsParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, AfterStagedRowID: zeroPostgresUUID(), LimitCount: 500,
+	}
+	for {
+		rows, err := queries.ListCatalogImportPreviewRows(ctx, tx, cursor)
+		if err != nil {
+			return Preview{}, err
+		}
+		for _, value := range rows {
+			row, decodeErr := decodePreviewRow(value)
+			if decodeErr != nil {
+				return Preview{}, decodeErr
+			}
+			input.Rows = append(input.Rows, row)
+		}
+		if len(rows) < int(cursor.LimitCount) {
+			break
+		}
+		last := rows[len(rows)-1]
+		cursor.AfterSourceSheetName = last.SourceSheetName
+		cursor.AfterSourceRowNumber = last.SourceRowNumber
+		cursor.AfterStagedRowID = last.StagedRowID
+	}
+	return BuildPreview(input)
+}
+
+func decodePreviewRow(row db.ListCatalogImportPreviewRowsRow) (PreviewRow, error) {
+	result := PreviewRow{
+		Coordinate: RowCoordinate{
+			SourceSheetName: row.SourceSheetName, SourceRowNumber: uint64(row.SourceRowNumber),
+			StagedRowID: postgresUUIDString(row.StagedRowID), RowSHA256: row.RowHash,
+		},
+		Decision: DecisionHold, DecisionVersion: 1,
+	}
+	if len(row.NormalizedApprovedJson) > 0 {
+		if err := json.Unmarshal(row.NormalizedApprovedJson, &result.Candidate); err != nil {
+			return PreviewRow{}, fmt.Errorf("decode catalog import candidate: %w", err)
+		}
+	} else if err := json.Unmarshal(row.NormalizedValuesJson, &result.Candidate.Fields); err != nil {
+		return PreviewRow{}, fmt.Errorf("decode staged catalog candidate: %w", err)
+	}
+	if row.Decision.Valid {
+		result.Decision = RowDecision(row.Decision.String)
+	}
+	if row.RowVersion.Valid {
+		result.DecisionVersion = uint64(row.RowVersion.Int64)
+	}
+	if len(row.ValidationErrorsJson) > 0 {
+		if err := json.Unmarshal(row.ValidationErrorsJson, &result.Issues); err != nil {
+			return PreviewRow{}, fmt.Errorf("decode catalog import issues: %w", err)
+		}
+	}
+	if len(row.WarningsJson) > 0 {
+		if err := json.Unmarshal(row.WarningsJson, &result.DuplicateCandidates); err != nil {
+			return PreviewRow{}, fmt.Errorf("decode catalog import duplicate coordinates: %w", err)
+		}
+	}
+	if row.ObservationProvenanceHash.Valid && len(row.ObservationProvenanceJson) > 0 {
+		absentHash, err := domainHash(observationHashDomain, []byte("absent"))
+		if err != nil {
+			return PreviewRow{}, err
+		}
+		if row.ObservationProvenanceHash.String == absentHash &&
+			string(row.ObservationProvenanceJson) == "{}" {
+			return result, nil
+		}
+		var observation ObservationProvenance
+		if err := json.Unmarshal(row.ObservationProvenanceJson, &observation); err != nil {
+			return PreviewRow{}, fmt.Errorf("decode catalog import observation: %w", err)
+		}
+		hash, err := observation.Hash()
+		if err != nil {
+			return PreviewRow{}, err
+		}
+		if hash != row.ObservationProvenanceHash.String {
+			return PreviewRow{}, ErrObservationHashMismatch
+		}
+		result.Observation = &observation
+	}
+	return result, nil
+}
+
+func previewProvenanceHash(preview Preview) (string, error) {
+	fields := make([][]byte, 0, len(preview.Rows))
+	for _, row := range preview.Rows {
+		if row.Observation == nil {
+			continue
+		}
+		hash, err := row.Observation.Hash()
+		if err != nil {
+			return "", err
+		}
+		fields = append(fields, []byte(hash))
+	}
+	return domainHash("zapna.catalog-import.preview-provenance.v1", fields...)
+}
+
+const stagedEvidencePageSize int32 = 200
+
+func deriveTrustedPreview(
+	ctx context.Context,
+	tx db.Tx,
+	queries *db.Queries,
+	ids postgresScope,
+	run db.LockCatalogImportRunRow,
+) (Preview, error) {
+	if run.MappingProfileID.Valid {
+		return Preview{}, mappingProfileRequiredProblem()
+	}
+	input := PreviewInput{
+		TenantID:          postgresUUIDString(ids.tenantID),
+		StoreID:           postgresUUIDString(ids.storeID),
+		OutletID:          postgresUUIDString(ids.outletID),
+		ParseRunID:        postgresUUIDString(run.ParseRunID),
+		ParseRunVersion:   uint64(run.ParseRunVersion),
+		StockMutationMode: StockMutationMode(run.StockMutationMode),
+	}
+	cursor := db.ListImportStagedRowsSafeParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ParseRunID: run.ParseRunID, AfterStagedRowID: zeroPostgresUUID(),
+		LimitCount: stagedEvidencePageSize,
+	}
+	for {
+		rows, err := queries.ListImportStagedRowsSafe(ctx, tx, cursor)
+		if err != nil {
+			return Preview{}, err
+		}
+		for _, row := range rows {
+			if row.RowState != "staged" && row.RowState != "parser_error" {
+				continue
+			}
+			previewRow, err := trustedPreviewRow(ctx, tx, ids, row)
+			if err != nil {
+				return Preview{}, err
+			}
+			input.Rows = append(input.Rows, previewRow)
+		}
+		if len(rows) < int(stagedEvidencePageSize) {
+			break
+		}
+		last := rows[len(rows)-1]
+		cursor.AfterSourceSheetName = last.SourceSheetName
+		cursor.AfterSourceRowNumber = last.SourceRowNumber
+		cursor.AfterStagedRowID = last.StagedRowID
+	}
+	return BuildPreview(input)
+}
+
+func trustedPreviewRow(
+	ctx context.Context,
+	tx db.Tx,
+	ids postgresScope,
+	row db.ListImportStagedRowsSafeRow,
+) (PreviewRow, error) {
+	decoder := json.NewDecoder(bytes.NewReader(row.NormalizedValuesJson))
+	decoder.DisallowUnknownFields()
+	var fields map[CandidateField]string
+	if err := decoder.Decode(&fields); err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	var trailing struct{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	candidate, err := NormalizeCandidate(NormalizedCandidate{Fields: fields})
+	if err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	delete(candidate.Fields, CandidateFieldPrimaryImageState)
+	delete(candidate.Fields, CandidateFieldImageReadinessHash)
+	if imageUploadID := candidate.Fields[CandidateFieldImageUploadID]; imageUploadID != "" {
+		readiness, err := uploads.NewProductImageReadinessResolver(tx).Resolve(
+			ctx,
+			uploads.Scope{
+				TenantID: postgresUUIDString(ids.tenantID),
+				StoreID:  postgresUUIDString(ids.storeID),
+				OutletID: postgresUUIDString(ids.outletID),
+			},
+			imageUploadID,
+			uploads.ProductImageReadinessPurposeCatalogPublish,
+		)
+		if err != nil {
+			problem, _ := NewProblem(ProblemUnsafeImage, ProblemFieldImage, ProblemReasonUnsafeImage)
+			return PreviewRow{}, problem
+		}
+		readinessHash, err := trustedImageReadinessHash(readiness)
+		if err != nil {
+			return PreviewRow{}, err
+		}
+		candidate.Fields[CandidateFieldPrimaryImageState] = "ready"
+		candidate.Fields[CandidateFieldImageReadinessHash] = readinessHash
+	}
+	var parserErrors []json.RawMessage
+	if err := json.Unmarshal(row.ParserErrorsJson, &parserErrors); err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	var issues []IssueCode
+	if len(parserErrors) > 0 {
+		issues = []IssueCode{IssueMissingRequiredField}
+	}
+	return PreviewRow{
+		Coordinate: RowCoordinate{
+			StagedRowID:     postgresUUIDString(row.StagedRowID),
+			SourceSheetName: row.SourceSheetName,
+			SourceRowNumber: uint64(row.SourceRowNumber),
+			RowSHA256:       row.RowHash,
+		},
+		Candidate: candidate, Issues: issues,
+		Decision: DecisionHold, DecisionVersion: 1,
+	}, nil
+}
+
+func trustedImageReadinessHash(readiness uploads.ProductImageReadiness) (string, error) {
+	encoded, err := json.Marshal(struct {
+		TenantID      string                          `json:"tenant_id"`
+		StoreID       string                          `json:"store_id"`
+		OutletID      string                          `json:"outlet_id"`
+		UploadID      string                          `json:"upload_id"`
+		ContentSHA256 string                          `json:"content_sha256"`
+		ReadyAt       time.Time                       `json:"ready_at"`
+		Variants      []uploads.ImageReadinessVariant `json:"variants"`
+	}{
+		TenantID: readiness.Scope.TenantID, StoreID: readiness.Scope.StoreID,
+		OutletID: readiness.Scope.OutletID, UploadID: readiness.UploadID,
+		ContentSHA256: readiness.ContentSHA256, ReadyAt: readiness.ReadyAt.UTC(),
+		Variants: readiness.Variants,
+	})
+	if err != nil {
+		return "", err
+	}
+	return domainHash("zapna.catalog-import.image-readiness.v1", encoded)
+}
+
+func mappingProfileRequiredProblem() error {
+	problem, _ := NewProblem(
+		ProblemMappingProfileRequired,
+		ProblemFieldMappingProfile,
+		ProblemReasonMappingRequired,
+	)
+	return problem
+}
+
+func approvalSourceEvidence(preview Preview) ([]byte, pgtype.Timestamptz, error) {
+	hashes := make([]string, 0, len(preview.Rows))
+	var observedAt time.Time
+	for _, row := range preview.Rows {
+		if row.Decision != DecisionAccept && row.Decision != DecisionEditAccept {
+			continue
+		}
+		if row.Observation == nil {
+			continue
+		}
+		hash, err := row.Observation.Hash()
+		if err != nil {
+			return nil, pgtype.Timestamptz{}, err
+		}
+		hashes = append(hashes, hash)
+		if observedAt.IsZero() || row.Observation.NormalizedAt.Before(observedAt) {
+			observedAt = row.Observation.NormalizedAt
+		}
+	}
+	slices.Sort(hashes)
+	encoded, err := json.Marshal(map[string]any{
+		"schema": "catalog-import-approved-observation-set-v1",
+		"hashes": hashes,
+	})
+	if err != nil {
+		return nil, pgtype.Timestamptz{}, err
+	}
+	value := pgtype.Timestamptz{}
+	if !observedAt.IsZero() {
+		value = pgtype.Timestamptz{Time: observedAt.UTC(), Valid: true}
+	}
+	return encoded, value, nil
+}
+
+func lockRunFromApproval(run db.GetCatalogImportRunRow) db.LockCatalogImportRunRow {
+	return db.LockCatalogImportRunRow{
+		ImportRunID: run.ImportRunID, ParseRunID: run.ParseRunID,
+		ParseRunVersion: run.ParseRunVersion, MappingProfileID: run.MappingProfileID,
+		MappingProfileVersion: run.MappingProfileVersion, StockMutationMode: run.StockMutationMode,
+		State: run.State, Version: run.Version, PreviewHash: run.PreviewHash,
+		ApprovedDecisionSetHash: run.ApprovedDecisionSetHash, ProvenanceHash: run.ProvenanceHash,
+		ApprovedByActorID: run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
+	}
+}
+
+func postgresUUID(value string) (pgtype.UUID, error) {
+	parsed, err := uuid.Parse(value)
+	if err != nil {
+		return pgtype.UUID{}, err
+	}
+	return postgresUUIDFromGoogle(parsed), nil
+}
+
+func postgresUUIDFromGoogle(value uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: [16]byte(value), Valid: true}
+}
+
+func zeroPostgresUUID() pgtype.UUID {
+	return postgresUUIDFromGoogle(uuid.Nil)
+}
+
+func postgresUUIDString(value pgtype.UUID) string {
+	if !value.Valid {
+		return ""
+	}
+	return uuid.UUID(value.Bytes).String()
+}
+
+func boundedInt32(value uint64) int32 {
+	if value > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(value)
+}
+
+func importRunFromCreate(row db.CreateCatalogImportRunRow) ImportRun {
+	return ImportRun{
+		ImportRunID: postgresUUIDString(row.ImportRunID), State: ImportRunState(row.State), Version: uint64(row.Version),
+	}
+}
+
+func importRunFromTransition(row db.TransitionCatalogImportRunRow) ImportRun {
+	return ImportRun{
+		ImportRunID: postgresUUIDString(row.ImportRunID), State: ImportRunState(row.State),
+		Version: uint64(row.Version), PreviewHash: row.PreviewHash.String,
+		ApprovedDecisionSetHash: row.ApprovedDecisionSetHash.String,
+	}
+}
+
+func parseRunNotStagedProblem() error {
+	problem, _ := NewProblem(ProblemParseRunNotStaged, ProblemFieldParseRun, ProblemReasonParseRunNotStaged)
+	return problem
+}
+
+func stalePreviewProblem() error {
+	problem, _ := NewProblem(ProblemPreviewStale, ProblemFieldPreview, ProblemReasonPreviewStale)
+	return problem
+}
+
+func validationFailedProblem() error {
+	problem, _ := NewProblem(ProblemValidationFailed, ProblemFieldRow, ProblemReasonValidationFailed)
+	return problem
+}

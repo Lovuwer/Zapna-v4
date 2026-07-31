@@ -91,6 +91,7 @@ LEFT JOIN catalog_import_row_decision decision
  AND decision.staged_row_id=staged.staged_row_id
 WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
   AND run.outlet_id = @outlet_id::uuid AND run.import_run_id = @import_run_id::uuid
+  AND staged.row_state IN ('staged', 'parser_error')
   AND (staged.source_sheet_name COLLATE "C", staged.source_row_number, staged.staged_row_id)
       > (@after_source_sheet_name::text, @after_source_row_number::integer,
          @after_staged_row_id::uuid)

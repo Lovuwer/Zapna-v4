@@ -100,6 +100,9 @@ func TestV2025CatalogImportQuerySourceContract(t *testing.T) {
 	if count := strings.Count(sql, `COLLATE "C"`); count != 2 {
 		t.Fatalf("preview query has %d bytewise collation bindings, want 2", count)
 	}
+	if !strings.Contains(sql, "staged.row_state IN ('staged', 'parser_error')") {
+		t.Fatal("preview query must filter ignored rows before applying the cursor limit")
+	}
 }
 
 func TestV2025SQLCConfigIncludesQueries(t *testing.T) {

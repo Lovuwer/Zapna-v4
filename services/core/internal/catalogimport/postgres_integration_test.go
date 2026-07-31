@@ -1,0 +1,845 @@
+//go:build integration
+
+package catalogimport
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/authstepup"
+	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
+)
+
+const (
+	integrationTenant   = "25100000-0000-4000-8000-000000000001"
+	integrationStore    = "25100000-0000-4000-8000-000000000002"
+	integrationOutlet   = "25100000-0000-4000-8000-000000000003"
+	integrationParse    = "25100000-0000-4000-8000-000000000004"
+	integrationUpload   = "25100000-0000-4000-8000-000000000005"
+	integrationRow      = "25100000-0000-4000-8000-000000000006"
+	integrationCreator  = "25100000-0000-4000-8000-000000000007"
+	integrationApprover = "25100000-0000-4000-8000-000000000008"
+)
+
+func TestPostgresIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "workflow")
+	seedCatalogImportParse(t, ctx, pool)
+	store := NewPostgresStore(pool)
+	service := NewService(store, StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	creator := integrationScope(integrationCreator, "create")
+	importRunID := "25100000-0000-4000-8000-000000000011"
+	createCommand := CreateCommand{
+		ImportRunID: importRunID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "create-workflow-1",
+	}
+	created, err := service.Create(ctx, creator, createCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.State != ImportRunCreated || created.Version != 1 {
+		t.Fatalf("created run=%#v", created)
+	}
+	replayedCreate, err := service.Create(ctx, creator, createCommand)
+	if err != nil || replayedCreate != created {
+		t.Fatalf("create replay=%#v err=%v", replayedCreate, err)
+	}
+	reusedCreate := createCommand
+	reusedCreate.StockMutationMode = StockMutationModeApply
+	_, err = service.Create(ctx, creator, reusedCreate)
+	assertIdempotencyKeyReuse(t, "create", err)
+	input := integrationPreviewInput()
+	validateCommand := ValidateCommand{
+		ImportRunID: importRunID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "validate-workflow-1", Input: input,
+	}
+	validated, err := service.Validate(ctx, creator, validateCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validated.State != ImportRunPreviewReady || validated.Version != 3 {
+		t.Fatalf("validated run=%#v", validated)
+	}
+	replayedValidation, err := service.Validate(ctx, creator, validateCommand)
+	if err != nil || replayedValidation != validated {
+		t.Fatalf("validate replay=%#v err=%v", replayedValidation, err)
+	}
+	reusedValidation := validateCommand
+	reusedValidation.Input.Rows[0].Candidate.Fields[CandidateFieldProductName] = "Forged Tea"
+	_, err = service.Validate(ctx, creator, reusedValidation)
+	assertIdempotencyKeyReuse(t, "validate", err)
+	page, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 1 || page.PreviewHash != validated.PreviewHash {
+		t.Fatalf("preview page=%#v", page)
+	}
+	decisionCommand := DecisionCommand{
+		ImportRunID: importRunID, StagedRowID: integrationRow,
+		ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
+		Decision: DecisionEditAccept, ApprovedCandidate: &NormalizedCandidate{
+			Fields: map[CandidateField]string{CandidateFieldProductName: "Masala Chai"},
+		},
+		IdempotencyKey: "decision-workflow-1",
+	}
+	decided, err := service.Decide(ctx, creator, decisionCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decided.RunVersion != 4 || decided.RowVersion != 2 {
+		t.Fatalf("decision result=%#v", decided)
+	}
+	replayedDecision, err := service.Decide(ctx, creator, decisionCommand)
+	if err != nil || replayedDecision != decided {
+		t.Fatalf("decision replay=%#v err=%v", replayedDecision, err)
+	}
+	reusedDecision := decisionCommand
+	reusedDecision.ApprovedCandidate = &NormalizedCandidate{
+		Fields: map[CandidateField]string{CandidateFieldProductName: "Forged Masala Chai"},
+	}
+	_, err = service.Decide(ctx, creator, reusedDecision)
+	assertIdempotencyKeyReuse(t, "decision", err)
+	decisionPage, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver := integrationScope(integrationApprover, "approve")
+	approval := ApprovalCommand{
+		ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+		ExpectedPreviewHash: decisionPage.PreviewHash,
+		IdempotencyKey:      "approve-workflow-1",
+		ApprovalEvidenceRef: "approval:v2025integration",
+		Authorization: issueCatalogImportApprovalAuthorization(
+			t,
+			approver,
+			importRunID,
+			decided.RunVersion,
+		),
+	}
+	sameActor := creator
+	sameActorApproval := approval
+	sameActorApproval.IdempotencyKey = "approve-same-actor"
+	sameActorApproval.Authorization = issueCatalogImportApprovalAuthorization(
+		t,
+		sameActor,
+		importRunID,
+		decided.RunVersion,
+	)
+	if _, err := service.Approve(ctx, sameActor, sameActorApproval); err == nil {
+		t.Fatal("creator unexpectedly approved own import")
+	}
+	badApprover := approver
+	badApprover.RequestID = "invalid-audit-request-id"
+	if _, err := service.Approve(ctx, badApprover, approval); err == nil {
+		t.Fatal("approval with injected audit failure unexpectedly committed")
+	}
+	afterRollback, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRollback.RunVersion != decided.RunVersion {
+		t.Fatalf("failed approval changed run version: %#v", afterRollback)
+	}
+	approved, err := service.Approve(ctx, approver, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := service.Approve(ctx, approver, approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approved != replayed || approved.State != ImportRunApproved || approved.ApplyLedgerID == "" {
+		t.Fatalf("approval=%#v replay=%#v", approved, replayed)
+	}
+	reused := approval
+	reused.ApprovalEvidenceRef = "approval:v2025different"
+	_, err = service.Approve(ctx, approver, reused)
+	assertIdempotencyKeyReuse(t, "approve", err)
+	revokeCommand := RevokeCommand{
+		ImportRunID: importRunID, ExpectedRunVersion: approved.RunVersion,
+		IdempotencyKey: "revoke-workflow-1", Reason: "operator correction",
+	}
+	revoked, err := service.Revoke(ctx, approver, revokeCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.State != ImportRunApprovalRevoked {
+		t.Fatalf("revoked run=%#v", revoked)
+	}
+	replayedRevoke, err := service.Revoke(ctx, approver, revokeCommand)
+	if err != nil || replayedRevoke != revoked {
+		t.Fatalf("revoke replay=%#v err=%v", replayedRevoke, err)
+	}
+	reusedRevoke := revokeCommand
+	reusedRevoke.Reason = "changed revoke reason"
+	_, err = service.Revoke(ctx, approver, reusedRevoke)
+	assertIdempotencyKeyReuse(t, "revoke", err)
+	supersedeCommand := SupersedeCommand{
+		ImportRunID: importRunID, ExpectedRunVersion: revoked.Version,
+		IdempotencyKey: "supersede-workflow-1", Reason: "replace revoked import",
+	}
+	superseded, err := service.Supersede(ctx, approver, supersedeCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if superseded.State != ImportRunSuperseded {
+		t.Fatalf("superseded run=%#v", superseded)
+	}
+	replayedSupersede, err := service.Supersede(ctx, approver, supersedeCommand)
+	if err != nil || replayedSupersede != superseded {
+		t.Fatalf("supersede replay=%#v err=%v", replayedSupersede, err)
+	}
+	reusedSupersede := supersedeCommand
+	reusedSupersede.Reason = "changed supersede reason"
+	_, err = service.Supersede(ctx, approver, reusedSupersede)
+	assertIdempotencyKeyReuse(t, "supersede", err)
+	var safeOldState string
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationApprover,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT safe_old->>'state'
+			FROM api_audit_log
+			WHERE tenant_id=$1::uuid
+			  AND action='catalog_import.superseded'
+			  AND target_id=$2
+			ORDER BY created_at DESC
+			LIMIT 1
+		`, integrationTenant, importRunID).Scan(&safeOldState)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if safeOldState != string(ImportRunApprovalRevoked) {
+		t.Fatalf("supersede audit safe_old.state=%q, want %q", safeOldState, ImportRunApprovalRevoked)
+	}
+}
+
+func TestRLSIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "rls")
+	seedCatalogImportParse(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{CreateEnabled: true}, allowingRouteAuthorizer{})
+	importRunID := "25100000-0000-4000-8000-000000000012"
+	if _, err := service.Create(ctx, integrationScope(integrationCreator, "rls-create"), CreateCommand{
+		ImportRunID: importRunID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "create-rls-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	other := Scope{
+		TenantID: "25100000-0000-4000-8000-000000000099",
+		StoreID:  integrationStore, OutletID: integrationOutlet,
+		RequestID: "rls-other", ActorID: integrationApprover,
+	}
+	_, err := NewPostgresStore(pool).Preview(ctx, other, PreviewQuery{ImportRunID: importRunID, Limit: 10})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("cross-tenant preview error=%v, want no rows", err)
+	}
+}
+
+func TestConcurrentIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "concurrent")
+	seedCatalogImportParse(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{CreateEnabled: true}, allowingRouteAuthorizer{})
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for index, importRunID := range []string{
+		"25100000-0000-4000-8000-000000000013",
+		"25100000-0000-4000-8000-000000000014",
+	} {
+		go func(index int, importRunID string) {
+			ready.Done()
+			<-start
+			_, err := service.Create(ctx, integrationScope(
+				integrationCreator,
+				"concurrent-"+string(rune('a'+index)),
+			), CreateCommand{
+				ImportRunID: importRunID, ParseRunID: integrationParse, ParseRunVersion: 4,
+				StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "create-" + importRunID,
+			})
+			results <- err
+		}(index, importRunID)
+	}
+	ready.Wait()
+	close(start)
+	var success, conflict int
+	for range 2 {
+		err := <-results
+		if err == nil {
+			success++
+			continue
+		}
+		var problem Problem
+		if errors.As(err, &problem) && problem.Code() == ProblemPreviewStale {
+			conflict++
+			continue
+		}
+		t.Fatalf("unexpected concurrent create error: %v", err)
+	}
+	if success != 1 || conflict != 1 {
+		t.Fatalf("concurrent creates success=%d conflict=%d", success, conflict)
+	}
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var runCount, decisionCount, ledgerCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND parse_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, integrationParse).Scan(&runCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+		`, integrationTenant, integrationStore, integrationOutlet).Scan(&decisionCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_apply_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+		`, integrationTenant, integrationStore, integrationOutlet).Scan(&ledgerCount); err != nil {
+			return err
+		}
+		if runCount != 1 || decisionCount != 0 || ledgerCount != 0 {
+			return errors.New("concurrent create produced duplicate durable effects")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConcurrentMutationMatrixIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "concurrent-mutation-matrix")
+	seedCatalogImportParse(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	createScopes := []Scope{
+		integrationScope(integrationCreator, "matrix-create-0"),
+		integrationScope(integrationCreator, "matrix-create-1"),
+	}
+	createCommands := []CreateCommand{
+		{
+			ImportRunID: "25100000-0000-4000-8000-000000000015",
+			ParseRunID:  integrationParse, ParseRunVersion: 4,
+			StockMutationMode: StockMutationModeCatalogOnly,
+			IdempotencyKey:    "matrix-create-0",
+		},
+		{
+			ImportRunID: "25100000-0000-4000-8000-000000000016",
+			ParseRunID:  integrationParse, ParseRunVersion: 4,
+			StockMutationMode: StockMutationModeCatalogOnly,
+			IdempotencyKey:    "matrix-create-1",
+		},
+	}
+	created := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
+		return service.Create(ctx, createScopes[index], createCommands[index])
+	}))
+	winnerIndex := 0
+	if created.ImportRunID == createCommands[1].ImportRunID {
+		winnerIndex = 1
+	} else if created.ImportRunID != createCommands[0].ImportRunID {
+		t.Fatalf("concurrent create returned unknown run=%#v", created)
+	}
+	creator := createScopes[winnerIndex]
+	createCommand := createCommands[winnerIndex]
+	importRunID := createCommand.ImportRunID
+	replayedCreate, err := service.Create(ctx, creator, createCommand)
+	if err != nil || replayedCreate != created {
+		t.Fatalf("concurrent matrix create replay=%#v err=%v", replayedCreate, err)
+	}
+	reusedCreate := createCommand
+	reusedCreate.StockMutationMode = StockMutationModeApply
+	_, err = service.Create(ctx, creator, reusedCreate)
+	assertIdempotencyKeyReuse(t, "concurrent matrix create", err)
+	loserIndex := 1 - winnerIndex
+	assertCreateIdempotencyMatrixLedger(
+		t,
+		ctx,
+		pool,
+		creator,
+		createCommand,
+		created,
+		createScopes[loserIndex],
+		createCommands[loserIndex],
+	)
+
+	validated := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
+		return service.Validate(ctx, integrationScope(integrationCreator, "matrix-validate"), ValidateCommand{
+			ImportRunID: importRunID, ExpectedRunVersion: created.Version,
+			IdempotencyKey: fmt.Sprintf("matrix-validate-%d", index),
+			Input:          integrationPreviewInput(),
+		})
+	}))
+	if validated.Version != 3 || validated.State != ImportRunPreviewReady {
+		t.Fatalf("concurrent validate winner=%#v", validated)
+	}
+
+	decided := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (DecisionResult, error) {
+		return service.Decide(ctx, integrationScope(integrationCreator, "matrix-decision"), DecisionCommand{
+			ImportRunID: importRunID, StagedRowID: integrationRow,
+			ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
+			Decision: DecisionEditAccept, ApprovedCandidate: &NormalizedCandidate{
+				Fields: map[CandidateField]string{CandidateFieldProductName: "Concurrent Chai"},
+			},
+			IdempotencyKey: fmt.Sprintf("matrix-decision-%d", index),
+		})
+	}))
+	if decided.RunVersion != 4 || decided.RowVersion != 2 {
+		t.Fatalf("concurrent decision winner=%#v", decided)
+	}
+
+	decisionPage, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approverScopes := []Scope{
+		integrationScope(integrationApprover, "matrix-approve-0"),
+		integrationScope(integrationApprover, "matrix-approve-1"),
+	}
+	approvals := []authstepup.ProtectedResourceRouteAuthorization{
+		issueCatalogImportApprovalAuthorization(t, approverScopes[0], importRunID, decided.RunVersion),
+		issueCatalogImportApprovalAuthorization(t, approverScopes[1], importRunID, decided.RunVersion),
+	}
+	approved := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ApprovalResult, error) {
+		return service.Approve(ctx, approverScopes[index], ApprovalCommand{
+			ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+			ExpectedPreviewHash: decisionPage.PreviewHash,
+			IdempotencyKey:      fmt.Sprintf("matrix-approve-%d", index),
+			ApprovalEvidenceRef: "approval:concurrent-matrix",
+			Authorization:       approvals[index],
+		})
+	}))
+	if approved.RunVersion != 5 || approved.State != ImportRunApproved {
+		t.Fatalf("concurrent approve winner=%#v", approved)
+	}
+
+	revoked := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
+		return service.Revoke(
+			ctx,
+			integrationScope(integrationApprover, "matrix-revoke"),
+			RevokeCommand{
+				ImportRunID: importRunID, ExpectedRunVersion: approved.RunVersion,
+				IdempotencyKey: fmt.Sprintf("matrix-revoke-%d", index),
+				Reason:         "concurrent revoke",
+			},
+		)
+	}))
+	if revoked.Version != 6 || revoked.State != ImportRunApprovalRevoked {
+		t.Fatalf("concurrent revoke winner=%#v", revoked)
+	}
+
+	superseded := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ImportRun, error) {
+		return service.Supersede(
+			ctx,
+			integrationScope(integrationApprover, "matrix-supersede"),
+			SupersedeCommand{
+				ImportRunID: importRunID, ExpectedRunVersion: revoked.Version,
+				IdempotencyKey: fmt.Sprintf("matrix-supersede-%d", index),
+				Reason:         "concurrent supersede",
+			},
+		)
+	}))
+	if superseded.Version != 7 || superseded.State != ImportRunSuperseded {
+		t.Fatalf("concurrent supersede winner=%#v", superseded)
+	}
+
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationApprover,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var runCount, runVersion, decisionCount, ledgerCount, mutationAuditCount int
+		var runState string
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND parse_run_id=$4::uuid AND parse_run_version=4
+		`, integrationTenant, integrationStore, integrationOutlet, integrationParse).Scan(&runCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT state, version
+			FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID).Scan(
+			&runState,
+			&runVersion,
+		); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID).Scan(&decisionCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_apply_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID).Scan(&ledgerCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM api_audit_log
+			WHERE tenant_id=$1::uuid
+			  AND target_id=$2
+			  AND action IN (
+			    'catalog_import.created',
+			    'catalog_import.validated',
+			    'catalog_import.decision_recorded',
+			    'catalog_import.approved',
+			    'catalog_import.approval_revoked',
+			    'catalog_import.superseded'
+			  )
+		`, integrationTenant, importRunID).Scan(&mutationAuditCount); err != nil {
+			return err
+		}
+		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 7 ||
+			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 6 {
+			return fmt.Errorf(
+				"concurrent matrix durable effects runs=%d state=%s version=%d decisions=%d ledgers=%d audits=%d",
+				runCount,
+				runState,
+				runVersion,
+				decisionCount,
+				ledgerCount,
+				mutationAuditCount,
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+type concurrentMutationResult[T any] struct {
+	value T
+	err   error
+}
+
+func runConcurrentMutation[T any](mutation func(int) (T, error)) []concurrentMutationResult[T] {
+	start := make(chan struct{})
+	results := make(chan concurrentMutationResult[T], 2)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for index := range 2 {
+		go func(index int) {
+			ready.Done()
+			<-start
+			value, err := mutation(index)
+			results <- concurrentMutationResult[T]{value: value, err: err}
+		}(index)
+	}
+	ready.Wait()
+	close(start)
+	return []concurrentMutationResult[T]{<-results, <-results}
+}
+
+func assertConcurrentOneWinner[T any](
+	t *testing.T,
+	results []concurrentMutationResult[T],
+) T {
+	t.Helper()
+	var winner T
+	var successes, conflicts int
+	for _, result := range results {
+		if result.err == nil {
+			successes++
+			winner = result.value
+			continue
+		}
+		var problem Problem
+		if errors.As(result.err, &problem) && problem.Code() == ProblemPreviewStale {
+			conflicts++
+			continue
+		}
+		t.Fatalf("unexpected concurrent mutation error: %v", result.err)
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("concurrent mutation successes=%d conflicts=%d", successes, conflicts)
+	}
+	return winner
+}
+
+func assertIdempotencyKeyReuse(t *testing.T, operation string, err error) {
+	t.Helper()
+	if !errors.Is(err, idempotency.ErrWrongRequestHash) {
+		t.Fatalf("%s idempotency key reuse error=%v, want wrong request hash", operation, err)
+	}
+}
+
+func assertCreateIdempotencyMatrixLedger(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	winnerScope Scope,
+	winnerCommand CreateCommand,
+	created ImportRun,
+	loserScope Scope,
+	loserCommand CreateCommand,
+) {
+	t.Helper()
+	requestHash := func(scope Scope, command CreateCommand) (string, error) {
+		fields := [][]byte{
+			[]byte(command.ImportRunID),
+			[]byte(command.ParseRunID),
+			uint64Bytes(command.ParseRunVersion),
+			[]byte(command.StockMutationMode),
+		}
+		fields = append(fields, canonicalMappingFields(command.MappingProfile)...)
+		return workflowRequestHash("zapna.catalog-import.create-request.v1", scope, fields...)
+	}
+	winnerRequestHash, err := requestHash(winnerScope, winnerCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loserRequestHash, err := requestHash(loserScope, loserCommand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedResponse, err := json.Marshal(created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: winnerScope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		queries := coredb.New(tx)
+		record, err := queries.LookupIdempotencyReplay(ctx, coredb.LookupIdempotencyReplayParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: winnerCommand.IdempotencyKey, RequestHash: winnerRequestHash,
+		})
+		if err != nil {
+			return fmt.Errorf("load winning create idempotency record: %w", err)
+		}
+		if record.TenantID != integrationTenant ||
+			record.Scope != createIdempotencyScope ||
+			record.Key != winnerCommand.IdempotencyKey ||
+			record.RequestHash != winnerRequestHash ||
+			record.State != idempotency.StateCompleted ||
+			!record.ResponseStatus.Valid ||
+			record.ResponseStatus.Int32 != 201 ||
+			!record.ResponseBody.Valid ||
+			record.ResponseBody.String != string(expectedResponse) ||
+			record.ResourceType.Valid ||
+			record.ResourceID.Valid ||
+			record.ActorType != "tenant_member" ||
+			record.ActorID != winnerScope.ActorID {
+			return errors.New("winning create idempotency record does not match the sealed response contract")
+		}
+		_, err = queries.LookupIdempotencyReplay(ctx, coredb.LookupIdempotencyReplayParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: loserCommand.IdempotencyKey, RequestHash: loserRequestHash,
+		})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			if err == nil {
+				return errors.New("losing create request left an exact durable idempotency record")
+			}
+			return fmt.Errorf("check losing create exact idempotency record: %w", err)
+		}
+		_, err = queries.LookupIdempotencyMismatch(ctx, coredb.LookupIdempotencyMismatchParams{
+			TenantID: integrationTenant, Scope: createIdempotencyScope,
+			Key: loserCommand.IdempotencyKey, RequestHash: loserRequestHash,
+		})
+		if !errors.Is(err, pgx.ErrNoRows) {
+			if err == nil {
+				return errors.New("losing create request left a mismatched durable idempotency record")
+			}
+			return fmt.Errorf("check losing create mismatched idempotency record: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func catalogImportIntegrationFixture(t *testing.T, suffix string) *pgxpool.Pool {
+	t.Helper()
+	migrationDir, err := filepath.Abs("../../migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		context.Background(),
+		migrationDir,
+		"catalog-import-"+suffix,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("cleanup catalog import integration fixture: %v", err)
+		}
+	})
+	return pool
+}
+
+func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO auth_actor_identity (
+		  actor_id,kratos_identity_id_hash,actor_type,status
+		) VALUES
+		  ($1::uuid,decode(repeat('7',64),'hex'),'tenant_member','active'),
+		  ($2::uuid,decode(repeat('8',64),'hex'),'tenant_member','active')
+	`, integrationCreator, integrationApprover); err != nil {
+		t.Fatal(err)
+	}
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: "seed-catalog-import", ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO store (tenant_id,store_id,name,status)
+			VALUES ($1::uuid,$2::uuid,'Catalog Import Store','active')
+		`, integrationTenant, integrationStore); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO outlet (tenant_id,store_id,outlet_id,name,status)
+			VALUES ($1::uuid,$2::uuid,$3::uuid,'Catalog Import Outlet','active')
+		`, integrationTenant, integrationStore, integrationOutlet); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO upload_object (
+			  tenant_id,store_id,outlet_id,upload_id,kind,state,
+			  original_filename,declared_content_type,detected_content_type,
+			  final_size_bytes,content_sha256,storage_reference_envelope,
+			  uploaded_by_actor_id,finalized_at
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,'stock_sheet','finalize_pending',
+			  'stock.csv','text/csv','text/csv',128,decode(repeat('a',64),'hex'),
+			  decode('01','hex'),$5::uuid,statement_timestamp()
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, integrationUpload, integrationCreator); err != nil {
+			return err
+		}
+		queries := coredb.New(nil)
+		tenantID, _ := postgresUUID(integrationTenant)
+		storeID, _ := postgresUUID(integrationStore)
+		outletID, _ := postgresUUID(integrationOutlet)
+		parseRunID, _ := postgresUUID(integrationParse)
+		uploadID, _ := postgresUUID(integrationUpload)
+		stagedRowID, _ := postgresUUID(integrationRow)
+		if _, err := queries.CreateImportParseRunV2(ctx, tx, coredb.CreateImportParseRunV2Params{
+			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+			ParseRunID: parseRunID, UploadID: uploadID,
+			UploadSha256:  "sha256:" + strings.Repeat("a", 64),
+			ParserVersion: "v2.025-integration", SourceFormat: "csv",
+			ImportKind: "stock_sheet", StartedByActorID: integrationCreator,
+		}); err != nil {
+			return err
+		}
+		for index, edge := range [][2]string{{"created", "upload_verified"}, {"upload_verified", "parsing"}} {
+			if _, err := queries.TransitionImportParseRunV2(ctx, tx, coredb.TransitionImportParseRunV2Params{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID, ParseRunID: parseRunID,
+				FromState: edge[0], ToState: edge[1], ExpectedVersion: int64(index + 1),
+			}); err != nil {
+				return err
+			}
+		}
+		for index := 1; index <= int(stagedEvidencePageSize); index++ {
+			blankID, err := postgresUUID(fmt.Sprintf(
+				"25100000-0000-4000-8001-%012d",
+				index,
+			))
+			if err != nil {
+				return err
+			}
+			if _, err := queries.InsertImportStagedRow(ctx, tx, coredb.InsertImportStagedRowParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				ParseRunID: parseRunID, StagedRowID: blankID,
+				SourceSheetName: "Sheet0", SourceRowNumber: int32(index),
+				SourceColumnsJson:    []byte(`[]`),
+				RawValuesJson:        []byte(`{}`),
+				NormalizedValuesJson: []byte(`{}`),
+				ParserErrorsJson:     []byte(`[]`),
+				RowHash:              "sha256:" + fmt.Sprintf("%064x", index),
+				RowState:             "ignored_blank",
+			}); err != nil {
+				return err
+			}
+		}
+		if _, err := queries.InsertImportStagedRow(ctx, tx, coredb.InsertImportStagedRowParams{
+			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+			ParseRunID: parseRunID, StagedRowID: stagedRowID,
+			SourceSheetName: "Sheet1", SourceRowNumber: 2,
+			SourceColumnsJson:    []byte(`["product_name"]`),
+			RawValuesJson:        []byte(`{"product_name":"Chai"}`),
+			NormalizedValuesJson: []byte(`{"product_name":"Chai"}`),
+			ParserErrorsJson:     []byte(`[]`),
+			RowHash:              "sha256:" + strings.Repeat("b", 64), RowState: "staged",
+		}); err != nil {
+			return err
+		}
+		_, err := queries.FinalizeImportParseRunCountsV2(ctx, tx, coredb.FinalizeImportParseRunCountsV2Params{
+			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+			ParseRunID: parseRunID, ExpectedVersion: 3,
+			RowCountTotal: stagedEvidencePageSize + 1,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func integrationScope(actorID, _ string) Scope {
+	return Scope{
+		TenantID: integrationTenant, StoreID: integrationStore, OutletID: integrationOutlet,
+		RequestID: uuid.NewString(), ActorID: actorID,
+	}
+}
+
+func integrationPreviewInput() PreviewInput {
+	return PreviewInput{
+		TenantID: integrationTenant, StoreID: integrationStore, OutletID: integrationOutlet,
+		ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly,
+		Rows: []PreviewRow{{
+			Coordinate: RowCoordinate{
+				SourceSheetName: "Sheet1", SourceRowNumber: 2, StagedRowID: integrationRow,
+				RowSHA256: "sha256:" + strings.Repeat("b", 64),
+			},
+			Candidate: NormalizedCandidate{
+				Fields: map[CandidateField]string{CandidateFieldProductName: "Chai"},
+			},
+			Decision: DecisionHold, DecisionVersion: 1,
+		}},
+	}
+}
