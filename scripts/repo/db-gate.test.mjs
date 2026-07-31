@@ -11,6 +11,162 @@ import {
 } from "../../tools/gate-runner/src/sql-contract/mutations.mjs";
 
 const dbGate = await import("./db-gate.ts");
+const v2035MappingMigrationFixture = String.raw`-- +goose Up
+CREATE TABLE public.mapping_run (tenant_id uuid NOT NULL);
+CREATE TABLE public.mapping_suggestion (tenant_id uuid NOT NULL);
+CREATE TABLE public.mapping_profile (tenant_id uuid NOT NULL);
+CREATE TABLE public.mapping_guard_policy (tenant_id uuid NOT NULL);
+
+CREATE POLICY mapping_run_tenant_isolation ON public.mapping_run
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  );
+CREATE POLICY mapping_suggestion_tenant_isolation
+  ON public.mapping_suggestion
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  );
+CREATE POLICY mapping_profile_tenant_isolation ON public.mapping_profile
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  );
+CREATE POLICY mapping_guard_policy_tenant_isolation
+  ON public.mapping_guard_policy
+  FOR ALL
+  USING (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  )
+  WITH CHECK (
+    tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+  );
+
+ALTER TABLE public.mapping_run ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_run FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_suggestion ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_suggestion FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_profile ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_profile FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_guard_policy ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.mapping_guard_policy FORCE ROW LEVEL SECURITY;
+
+-- +goose StatementBegin
+CREATE FUNCTION public.resolve_mapping_run_worker_scope_v1(
+  p_mapping_run_id uuid
+) RETURNS TABLE (
+  tenant_id uuid,
+  store_id uuid,
+  outlet_id uuid,
+  result_mapping_run_id uuid
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+DECLARE
+  configured_tenant_id uuid;
+  configured_mapping_run_id uuid;
+  configured_request_id uuid;
+BEGIN
+  BEGIN
+    configured_tenant_id :=
+      NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+    configured_mapping_run_id :=
+      NULLIF(current_setting('app.mapping_run_id', true), '')::uuid;
+    configured_request_id :=
+      NULLIF(current_setting('app.request_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid platform context for mapping worker resolution'
+      USING ERRCODE = '42501';
+  END;
+
+  IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+    OR configured_tenant_id IS DISTINCT FROM
+      '00000000-0000-0000-0000-000000000000'::uuid
+    OR current_setting('app.actor_id', true) IS DISTINCT FROM
+      'service:v2-035-mapping-worker'
+    OR current_setting('app.platform_action', true) IS DISTINCT FROM
+      'v2_035_mapping_run_resolve'
+    OR configured_request_id IS NULL
+    OR configured_mapping_run_id IS DISTINCT FROM p_mapping_run_id
+    OR p_mapping_run_id IS NULL
+  THEN
+    RAISE EXCEPTION
+      'exact runtime platform authority required for mapping worker resolution'
+      USING ERRCODE = '42501';
+  END IF;
+
+  RETURN QUERY
+  SELECT run.tenant_id, run.store_id, run.outlet_id, run.mapping_run_id
+  FROM public.mapping_run AS run
+  WHERE run.mapping_run_id = p_mapping_run_id;
+END
+$function$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION public.resolve_mapping_run_worker_scope_v1(uuid)
+  FROM PUBLIC, zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.resolve_mapping_run_worker_scope_v1(uuid)
+  TO zapna_core_runtime;
+
+-- +goose Down
+-- +goose StatementBegin
+DO $migration$
+BEGIN
+  RAISE EXCEPTION 'v2_035_mapping_suggestions_expand_only';
+END
+$migration$;
+-- +goose StatementEnd
+`;
+const v2035MappingQueryFixture = String.raw`
+-- name: GetV2035MappingGuardSnapshot :many
+SELECT 1;
+-- name: CreateV2035MappingRun :one
+SELECT 1;
+-- name: GetV2035MappingRun :one
+SELECT 1;
+-- name: GetV2035MappingRunForUpdate :one
+SELECT 1;
+-- name: TransitionV2035MappingRun :one
+SELECT 1;
+-- name: ClaimV2035MappingProviderLease :one
+UPDATE public.mapping_run
+SET provider_attempt_id = @provider_attempt_id::uuid,
+    provider_lease_expires_at = @provider_lease_expires_at::timestamptz,
+    state_version = state_version + 1,
+    updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_run_id = @mapping_run_id::uuid
+  AND state = 'provider_pending'
+  AND state_version = @expected_state_version::bigint
+  AND (
+    provider_lease_expires_at IS NULL
+    OR provider_lease_expires_at <= @updated_at::timestamptz
+  )
+RETURNING *;
+-- name: InsertV2035MappingSuggestion :exec
+SELECT 1;
+-- name: CountV2035MappingSuggestionsByProvider :one
+SELECT 1;
+-- name: SetV2035MappingWorkerContext :exec
+SELECT 1;
+-- name: ResolveV2035MappingWorkerScope :one
+SELECT * FROM public.resolve_mapping_run_worker_scope_v1(NULL);
+`;
 const v2068MigrationRelativePath =
   "services/core/migrations/202607300068_v2_068_stock_account_rebase.sql";
 const v2068ReviewedMigrationSHA256 =
@@ -1436,6 +1592,99 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
 
   assert.ok(v2033Checks.length >= 9, "expected the complete V2-033 check surface");
   assert.deepEqual(failedCodes(v2033Checks), []);
+});
+
+test("V2-035 database gate accepts only the reviewed mapping persistence surface", () => {
+  const checks = dbGate.v2035MappingDatabaseChecks(
+    v2035MappingMigrationFixture,
+    v2035MappingQueryFixture,
+  );
+
+  assert.deepEqual(
+    checks.map((check) => check.code),
+    [
+      "DRIFT-DB-V2-035-MIGRATION-INVENTORY",
+      "DRIFT-DB-V2-035-MAPPING-SCHEMA",
+      "DRIFT-DB-V2-035-MAPPING-RLS",
+      "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      "DRIFT-DB-V2-035-QUERY-SURFACE",
+      "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+    ],
+  );
+  assert.deepEqual(failedCodes(checks), []);
+});
+
+test("V2-035 database gate rejects resolver, RLS, recovery-query, and Down drift", () => {
+  const mutations = [
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "SECURITY DEFINER\nSET search_path = pg_catalog, pg_temp",
+        "SECURITY DEFINER",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "IF FALSE -- pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "IF FALSE /* outer /* pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER') */ nested */",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "PERFORM pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER');\n  IF FALSE",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-MAPPING-RLS",
+      migration: v2035MappingMigrationFixture.replace(
+        "ALTER TABLE public.mapping_profile FORCE ROW LEVEL SECURITY;",
+        "",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-QUERY-SURFACE",
+      migration: v2035MappingMigrationFixture,
+      query: v2035MappingQueryFixture.replace(
+        "AND state_version = @expected_state_version::bigint",
+        "AND state_version >= @expected_state_version::bigint",
+      ),
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+      migration: v2035MappingMigrationFixture.replace(
+        "RAISE EXCEPTION 'v2_035_mapping_suggestions_expand_only';",
+        "PERFORM 1;",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+  ];
+
+  for (const mutation of mutations) {
+    const checks = dbGate.v2035MappingDatabaseChecks(
+      mutation.migration,
+      mutation.query,
+    );
+    assert.equal(
+      checks.find((check) => check.code === mutation.expectedCode)?.status,
+      "fail",
+      mutation.expectedCode,
+    );
+  }
 });
 
 test("V2-025 database gate accepts Plan02 plus the additive workflow repair", async () => {
