@@ -54,7 +54,10 @@
 - [ ] Run `V2-026-20-permissions-negative-concurrency-tests.md` after endpoint, guard, and workflow slices land.
 - [ ] Run `V2-026-21-client-security-analytics.md` after stable problem codes, generated clients, and challenge response shapes exist.
 - [ ] Run `V2-026-22-observability-alerts-runbooks-rollout.md` after metrics, audit event names, problem codes, and rollout flags are implemented.
-- [ ] Run `V2-026-23-production-readiness-review.md` only after all earlier slices attach fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
+- [ ] Run `V2-026-24-import-control-room-permissions.md` and `V2-026-25-import-control-room-permissions-review.md` before any import-control-room or commercial-configuration route relies on the added capability and protected-action vocabulary.
+- [ ] Run `V2-026-26-commercial-configuration-target-binding.md` after V2-026 Plans 24 and 25 and V2-039 Plans 01 through 06, and before V2-039 Plan 09. It supplies the missing production-loadable target identity, authoritative scope/version contract, unforgeable typed guard result, and exact later Plan 09 V2-004 consumer handoff without adding a route or idempotency composition fixture.
+- [ ] Run `V2-026-27-commercial-configuration-target-binding-review.md` with one independent `gpt-5.6-luna` reviewer at `max` after Plan 26. V2-039 Plan 09 remains blocked until the Plan 26 plan, implementation, and approving Plan 27 review commits are merged; a blocking or conditional verdict keeps it blocked.
+- [ ] Run `V2-026-23-production-readiness-review.md` only after every accepted V2-026 implementation/review slice, including Plans 24 through 27, attaches fresh verification evidence and no required staging drill, runbook, alert, dashboard, or reviewer approval is missing.
 
 ## Parallel Agent Split
 
@@ -65,6 +68,7 @@
 - [ ] Agent E owns session context, logout, session list/revoke, Kratos adapter integration, and idempotent replay: plans 10, 12, and 13.
 - [ ] Agent F owns two-person approval, support recovery, staff proof, RLS denial, and support runbook hooks: plans 17 and 18.
 - [ ] Agent G owns background jobs, observability, dashboards, alerts, client analytics, rollout evidence, and production readiness: plans 19, 21, 22, and 23.
+- [ ] The V2-026 implementation owner owns Plans 24 and 26; the sole required reviewer/adjudicator for Plans 25 and 27 is independent `gpt-5.6-luna` at `max` and cannot approve its own implementation.
 - [ ] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification evidence, reviewer packet, and declared scope.
 
 ## Cross-Plan Rules
@@ -108,6 +112,10 @@
 | UI/UX API states, secure storage constraints, client analytics schemas | `V2-026-21-client-security-analytics.md` |
 | Metrics, logs, traces, dashboards, alerts, runbooks, rollout flags, rollback drill | `V2-026-22-observability-alerts-runbooks-rollout.md` |
 | Acceptance criteria, Definition of Done, reviewer packet, independent production readiness verdict | `V2-026-23-production-readiness-review.md` |
+| Import-control-room and commercial-activation capability/action vocabulary | `V2-026-24-import-control-room-permissions.md` |
+| Independent import-control-room permission review | `V2-026-25-import-control-room-permissions-review.md` |
+| Commercial-configuration target identity, source routing, authoritative scope/version binding, sealed guard result, and V2-039/V2-004 handoff | `V2-026-26-commercial-configuration-target-binding.md` |
+| Independent Luna-max commercial-configuration target-binding review | `V2-026-27-commercial-configuration-target-binding-review.md` |
 
 ## Verification Commands
 
