@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"unicode/utf8"
 
 	"github.com/zapna/core/internal/importparser"
 )
@@ -85,28 +86,44 @@ func validSuggestionType(value SuggestionType) bool {
 func ValidateSuggestion(suggestion Suggestion) error {
 	if !validSuggestionType(suggestion.Type) || suggestion.SourceRef == "" ||
 		suggestion.Confidence < 0 ||
-		suggestion.Confidence > 100 || !validReasonCode(suggestion.ReasonCode) {
+		suggestion.Confidence > 100 || !validReasonCode(suggestion.ReasonCode) ||
+		len(suggestion.SuggestedValue) > 512 ||
+		!utf8.ValidString(suggestion.SuggestedValue) {
+		return ErrInvalidSuggestion
+	}
+	sourceKind, _, _, err := mappingSourceRef(suggestion.SourceRef)
+	if err != nil {
 		return ErrInvalidSuggestion
 	}
 	switch suggestion.Type {
 	case SuggestionTypeColumnMapping:
-		if !suggestion.Target.Valid() || suggestion.SuggestedValue != "" {
+		if sourceKind != "column" ||
+			!suggestion.Target.Valid() ||
+			suggestion.SuggestedValue != "" {
 			return ErrInvalidSuggestion
 		}
 	case SuggestionTypeRowWarning:
-		if suggestion.Target != "" || suggestion.SuggestedValue != "" {
+		if sourceKind != "staged_row" ||
+			suggestion.Target != "" ||
+			suggestion.SuggestedValue != "" {
 			return ErrInvalidSuggestion
 		}
 	case SuggestionTypeDisplayName:
-		if suggestion.Target != TargetDisplayName || suggestion.SuggestedValue == "" {
+		if sourceKind != "staged_row" ||
+			suggestion.Target != TargetDisplayName ||
+			suggestion.SuggestedValue == "" {
 			return ErrInvalidSuggestion
 		}
 	case SuggestionTypeCategory:
-		if suggestion.Target != TargetCategory || suggestion.SuggestedValue == "" {
+		if sourceKind != "staged_row" ||
+			suggestion.Target != TargetCategory ||
+			suggestion.SuggestedValue == "" {
 			return ErrInvalidSuggestion
 		}
 	case SuggestionTypePackUOM:
-		if (suggestion.Target != TargetPackSize && suggestion.Target != TargetUnit) ||
+		if sourceKind != "staged_row" ||
+			(suggestion.Target != TargetPackSize &&
+				suggestion.Target != TargetUnit) ||
 			suggestion.SuggestedValue == "" {
 			return ErrInvalidSuggestion
 		}

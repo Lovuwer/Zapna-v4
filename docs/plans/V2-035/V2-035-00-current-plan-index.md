@@ -35,7 +35,7 @@ can never validate, approve, apply, or publish.
 
 Immediately rescan all refs/worktrees and the authoritative applied-migration
 ledger before execution. Candidate product migration:
-`202607300035_v2_035_mapping_suggestions.sql`. Reserve any route-registry
+`202607310035_v2_035_mapping_suggestions.sql`. Reserve any route-registry
 migration later in the serialized V2-050 lane.
 
 ## Execution order
