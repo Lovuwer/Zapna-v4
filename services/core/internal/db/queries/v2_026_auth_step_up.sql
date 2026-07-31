@@ -45,7 +45,7 @@ SELECT id, actor_id, client_surface, binding_secret_hash, public_key_thumbprint,
        attestation_status, app_version, runtime_version, status, last_seen_ip_hash, last_seen_at
 FROM auth_device_binding
 WHERE id = @id
-  AND actor_id = @actor_id
+  AND auth_device_binding.actor_id = @actor_id
   AND status = 'active'
   AND attestation_status IN ('verified', 'unsupported')
   AND (
@@ -66,7 +66,7 @@ UPDATE auth_device_binding
 SET status = @status,
     last_seen_at = COALESCE(@last_seen_at, last_seen_at)
 WHERE id = @id
-  AND actor_id = @actor_id
+  AND auth_device_binding.actor_id = @actor_id
   AND status = 'active'
   AND @status IN ('rotated', 'lost', 'revoked', 'risk_locked')
   AND (

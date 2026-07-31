@@ -505,8 +505,8 @@ func (q *Queries) ListCandidateProductionReleaseCycles(ctx context.Context, arg 
 		       update_channel, api_client_version, eas_build_id, store_release_track, status,
 		       production_release_sequence, production_activated_at, released_at, created_at, updated_at
 		FROM mobile_app_release
-		WHERE app = $1
-		  AND platform = $2
+		WHERE mobile_app_release.app = $1
+		  AND mobile_app_release.platform = $2
 		  AND update_channel = 'production'
 		  AND status = 'production_active'
 		  AND released_at IS NOT NULL
@@ -518,7 +518,7 @@ func (q *Queries) ListCandidateProductionReleaseCycles(ctx context.Context, arg 
 		      AND update_channel = 'production'
 		      AND status = 'production_active'
 		      AND released_at IS NOT NULL
-		      AND released_at <= $3
+		      AND mobile_app_release.released_at <= $3
 		  )
 		ORDER BY production_release_sequence, released_at
 	`, arg.App, arg.Platform, arg.SupportStartedAt)
@@ -1022,7 +1022,7 @@ func (q *Queries) UpdateEASRolloutActiveDecision(ctx context.Context, arg Update
 		    expected_version = expected_version + 1,
 		    updated_at = now()
 		FROM eas_rollout_decision AS decision
-		WHERE rollout_id = $1
+		WHERE eas_rollout_record.rollout_id = $1
 		  AND expected_version = $2
 		  AND decision.rollout_id = eas_rollout_record.rollout_id
 		  AND decision.decision_id = $5
@@ -1032,9 +1032,9 @@ func (q *Queries) UpdateEASRolloutActiveDecision(ctx context.Context, arg Update
 		    decision.to_percentage = $4
 		    OR (decision.to_percentage IS NULL AND eas_rollout_record.current_percentage = $4)
 		  )
-		RETURNING rollout_id::text, app, platform, channel, runtime_version, native_version,
-		          branch_name, eas_update_group_id, commit_sha, current_state, current_percentage,
-		          active_decision_id::text, expected_version, created_at, updated_at
+		RETURNING eas_rollout_record.rollout_id::text, app, platform, channel, runtime_version, native_version,
+		          branch_name, eas_rollout_record.eas_update_group_id, commit_sha, current_state, current_percentage,
+		          active_decision_id::text, expected_version, eas_rollout_record.created_at, updated_at
 	`, arg.RolloutID, arg.ExpectedVersion, arg.ToState, arg.ToPercentage, arg.DecisionID))
 }
 

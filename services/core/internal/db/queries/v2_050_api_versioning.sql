@@ -166,8 +166,8 @@ SELECT release_id, app, platform, native_version, build_number, runtime_version,
        update_channel, api_client_version, eas_build_id, store_release_track, status,
        production_release_sequence, production_activated_at, released_at, created_at, updated_at
 FROM mobile_app_release
-WHERE app = @app
-  AND platform = @platform
+WHERE mobile_app_release.app = @app
+  AND mobile_app_release.platform = @platform
   AND update_channel = 'production'
   AND status = 'production_active'
   AND released_at IS NOT NULL
@@ -179,7 +179,7 @@ WHERE app = @app
       AND update_channel = 'production'
       AND status = 'production_active'
       AND released_at IS NOT NULL
-      AND released_at <= @support_started_at
+      AND mobile_app_release.released_at <= @support_started_at
   )
 ORDER BY production_release_sequence, released_at;
 
@@ -316,7 +316,7 @@ SET current_state = decision.to_state,
     expected_version = expected_version + 1,
     updated_at = now()
 FROM eas_rollout_decision AS decision
-WHERE rollout_id = @rollout_id
+WHERE eas_rollout_record.rollout_id = @rollout_id
   AND expected_version = @expected_version
   AND decision.rollout_id = eas_rollout_record.rollout_id
   AND decision.decision_id = @decision_id
@@ -326,9 +326,9 @@ WHERE rollout_id = @rollout_id
     decision.to_percentage = @to_percentage
     OR (decision.to_percentage IS NULL AND eas_rollout_record.current_percentage = @to_percentage)
   )
-RETURNING rollout_id, app, platform, channel, runtime_version, native_version,
-          branch_name, eas_update_group_id, commit_sha, current_state, current_percentage,
-          active_decision_id, expected_version, created_at, updated_at;
+RETURNING eas_rollout_record.rollout_id, app, platform, channel, runtime_version, native_version,
+          branch_name, eas_rollout_record.eas_update_group_id, commit_sha, current_state, current_percentage,
+          active_decision_id, expected_version, eas_rollout_record.created_at, updated_at;
 
 -- name: ListActiveEASRolloutMonitorTargets :many
 SELECT rollout_id, app, platform, channel, runtime_version
