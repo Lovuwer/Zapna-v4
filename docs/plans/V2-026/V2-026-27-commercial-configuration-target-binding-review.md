@@ -8,10 +8,11 @@
 ## Purpose
 
 Independently prove that Plan 26 supplies the smallest safe V2-026
-commercial-configuration target source and authoritative expected-version
-binding plus an unforgeable typed protected-resource authorization required
-before V2-039 Plan 09, without leaking existence/version, weakening tenant
-isolation, duplicating V2-004/V2-039 authority, or exposing a route.
+commercial-configuration target-ID/parser, injected facts-source port,
+source-neutral resource adapter, authoritative expected-version binding, and
+unforgeable typed protected-resource authorization required before V2-039 Plan
+09, without leaking existence/version, weakening tenant isolation, duplicating
+V2-004/V2-039 authority, or exposing/wiring a route.
 
 This is a slice review, not production-readiness approval. The inherited
 production verdict remains `BLOCK_NOT_PRODUCTION_READY` until the owning
@@ -20,25 +21,43 @@ complete.
 
 ## Required independent review
 
-The sole reviewer/adjudicator is independent `gpt-5.6-luna` at reasoning effort
-`max`. The reviewer covers forensic auth, RLS, no-existence-leak,
+Every fresh or repeated queue review uses one independent `gpt-5.6-luna`
+reviewer at reasoning effort `max`. That reviewer is the sole reviewer and
+adjudicator and covers forensic auth, RLS, no-existence-leak,
 expected-version comparison, challenge/guard race windows, typed-result
 unforgeability, token-consume ordering, source authority, no-migration
 decision, failure mapping, forbidden dependencies, tests, and fresh evidence.
 The Plan 26 implementation owner cannot perform or adjudicate this review.
 
 The reviewer receives the owning specs/guides, Plans 24 through 27, V2-039 Plan
-09, the accepted V2-004 `hash.go`/`store.go`/`postgres_store.go` source at its
-recorded merge SHA, implementation commit/diff, verification evidence, and
-declared scope. No second model, fallback reviewer, architecture reviewer, or
-conditional approval is required or permitted by this slice.
+09, accepted V2-039 `reader.go`/`reader_postgres.go`, the accepted V2-004
+`hash.go`/`store.go`/`postgres_store.go` source at its recorded merge SHA,
+implementation commit/diff, verification evidence, and declared scope. No
+second model, fallback reviewer, architecture reviewer, or conditional approval
+is required or permitted by this slice.
+Earlier review packets remain historical evidence only. They do not satisfy,
+replace, approve, or adjudicate a fresh/repeated queue review.
 
 ## Mandatory review checks
 
 ### Source authority and scope
 
-- V2-026 owns target loading, hash/version binding, and denial semantics.
-- V2-039 tables are read only; no V2-039 production/test/spec/plan file changed.
+- V2-026 owns target-ID parsing, the injected typed facts port, source-neutral
+  `ResourceTargetSource` adapter, hash/version binding, and denial semantics.
+- Plan 26 changes no V2-039 production/test/spec/plan file and contains no
+  `db`, `pgx`, `commercialconfig`, SQL, row scanner, Postgres constructor,
+  database fixture, or integration-tagged test.
+- The port contains only canonical scope/request/actor lookup, outlet-exists,
+  and unsigned current-version facts. The V2-026 adapter calls it once,
+  validates exact returned scope, copies version defensively, and maps every
+  source failure to unavailable.
+- V2-039 Plan 09 is the sole concrete
+  `NewPostgresStepUpTargetFactsSource` and commercialconfig query/scan owner. It
+  owns outlet-absent versus existing/version-zero, greatest version, returned
+  scope, signed `int64` corruption, production runtime-identity ACL, RLS, and
+  integration proof.
+- No equivalent outlet/revision SQL exists outside
+  `services/core/internal/commercialconfig`.
 - Plan 26 production and tests do not import `internal/idempotency`, create a
   V2-004 store/hash wrapper, or assert replay/key-reuse/middleware order.
 - The plan evidence publishes the exact V2-039 Plan 09 consumer mapping for
@@ -59,7 +78,7 @@ conditional approval is required or permitted by this slice.
   `db.WithTenant`, returned from the authoritative row, and included in the
   target hash.
 - Store and outlet both participate in identity; outlet UUID alone is rejected.
-- Malformed or noncanonical IDs do not query the database and are
+- Malformed or noncanonical IDs do not call the injected facts source and are
   indistinguishable from unowned resources.
 - Same store/outlet UUIDs in distinct tenants cannot share authorization,
   proof, token, or target hash.
@@ -91,15 +110,17 @@ conditional approval is required or permitted by this slice.
 
 ### First activation and expected version
 
-- Outlet existence establishes the resource even when no commercial revision
-  exists.
-- Existing outlet plus no revision yields non-nil authoritative version zero.
-- Existing revisions yield the greatest version for the exact full scope.
-- Query output scans `current_version` through signed `int64`; negative,
-  NULL/type, overflow/range, and generic scan failures are all
-  `auth.step_up_unavailable`.
-- A returned tenant, store, or outlet that differs from the authenticated and
-  parsed request scope is corruption/unavailable, not an unowned result.
+- The injected contract distinguishes absent outlet from existing outlet at
+  current version zero without nullable/ambiguous version authority.
+- The V2-026 adapter accepts existing outlet/version zero and positive versions
+  only from a successful injected result whose returned full scope exactly
+  matches authenticated tenant plus parsed store/outlet and whose unsigned
+  version remains within the signed database-version domain.
+- V2-039 Plan 09, not Plan 26, must scan `current_version` through signed
+  `int64`; negative, NULL/type, overflow/range, generic scan failure, and
+  returned-scope mismatch never become trusted port results.
+- Any injected source error or contradictory/mismatched returned facts become
+  `auth.step_up_unavailable`, not an unowned result.
 - Nil authoritative version cannot satisfy any action whose metadata requires
   expected version.
 - Challenge creation and guard reload compare expected and authoritative
@@ -118,9 +139,10 @@ conditional approval is required or permitted by this slice.
   tenant scope, capability, and object predicate pass, so unauthorized callers
   cannot use stale-version behavior as an existence oracle.
 - Ambiguous tenant, missing server authority, cancellation, timeout,
-  negative/unrepresentable version, scan corruption, returned-scope mismatch,
-  and database error fail unavailable and do not fall back to an unscoped or
-  second-tenant read.
+  injected source error, contradictory absence, and returned-scope mismatch
+  fail unavailable and do not fall back to another source or tenant. The
+  concrete V2-039 source separately owns negative/unrepresentable scan and
+  database-error proof.
 - Revision advancement before guard reload rejects before token consumption.
 - Revision advancement after guard reload is left to V2-039's under-lock
   current read; rejection performs no insert and preserves the already-consumed
@@ -146,31 +168,34 @@ conditional approval is required or permitted by this slice.
 - Red tests failed for the expected missing behavior before production edits.
 - Unit tests cover builder/parser, mux immutability/fallback, defensive pointer
   copies, canonical JSON exclusion, sealed-result construction/copy negatives,
-  every full-scope mismatch, safe scan/conversion failures, all required denial
-  codes, and all generated expected-version-required actions.
-- Migrated-head integration tests cover version zero/current greatest version,
-  cross-tenant same-UUID isolation, wrong store, missing outlet, RLS context,
-  and safe database failure.
-- Race tests cover concurrent/reloaded version behavior.
-- Every Plan 26 worker command has a fresh exit code and pass/fail summary; the
-  required integration test did not skip.
+  every full-scope mismatch, injected failure/contradictory facts,
+  out-of-domain unsigned version, all required denial codes, and all generated
+  expected-version-required actions.
+- Plan 26 has no database/integration test. The review treats an authstepup SQL
+  string, DB import, Postgres fake, migrated-head fixture, or
+  integration-tagged test as a scope defect.
+- V2-039 Plan 09's later unit/integration evidence, including production
+  runtime-identity ACL/RLS proof, is a separate prerequisite to V2-050 wiring;
+  it is not fabricated or pre-approved by Plan 27.
+- Every Plan 26 worker command has a fresh exit code and pass/fail summary.
 - Local `git diff --check` passed and the implementation commit is scoped.
 
 ## Review procedure
 
 1. Read the accepted foundation inputs and Plan 26 before reading the diff.
 2. Inspect the implementation commit and verify every changed path is owned.
-3. Compare exact target ID construction, SQL predicates, signed scan/conversion,
-   returned-scope equality, source result, version comparison, canonical JSON,
-   challenge flow, sealed-result construction, and guard consume order against
-   Plan 26.
+3. Compare exact target ID construction, injected port/data types, single-call
+   adapter flow, returned-scope equality, defensive version copy, error mapping,
+   canonical JSON, challenge flow, sealed-result construction, and guard consume
+   order against Plan 26.
 4. Verify the V2-039 handoff names every type/signature/hash field/API/outcome
-   and keeps its executable replay/key-reuse/order tests out of the Plan 26
-   diff.
-5. Reproduce every proposed P0-P2 with a focused test, trace, or exact
+   plus the concrete commercialconfig source/query, signed scan, runtime
+   identity/ACL evidence, and keeps all executable DB/replay/key-reuse/order
+   tests out of the Plan 26 diff.
+5. Verify the V2-050 handoff is the only backend composition/live-route owner,
+   V2-013 remains transport-only, and Plan 26 is explicitly unwired.
+6. Reproduce every proposed P0-P2 with a focused test, trace, or exact
    code-path proof before requesting repair. Do not repair speculation.
-6. Serialize database/race reproductions through `zapna-cloud-worker`; do not
-   contend with another integration run.
 7. After confirmed P0-P2 repair, require the implementation owner to rerun the
    affected focused worker gates and supply a new commit/evidence packet.
 8. Repeat the independent Luna-max review until it is clear. Record P3 without
@@ -183,12 +208,12 @@ reproduce a confirmed material finding. The maximum standard focused set is:
 
 ```powershell
 Push-Location services/core; go test ./internal/authstepup -run 'Test.*(CommercialConfiguration|ResourceTargetSourceMux|ExpectedVersion|TargetHash|Challenge|ProtectedRouteGuard|ProtectedResourceRouteAuthorization)' -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -v -tags=integration -p=1 ./internal/authstepup -run '^TestCommercialConfigurationTargetSourceIntegration$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:\ZAPNA_REQUIRE_INTEGRATION_DB -ErrorAction SilentlyContinue; Pop-Location; if ($code -ne 0) { exit $code }
 ```
 
 These commands run through `zapna-cloud-worker`. Local read-only inspection and
-`git diff --check` are permitted. A missing worker, database, evidence item, or
-required reviewer is a blocker, not a pass.
+`git diff --check` are permitted. Plan 27 runs no database/integration
+reproduction because Plan 26 owns no database behavior. A missing worker,
+evidence item, or required reviewer is a blocker, not a pass.
 
 ## Verdicts and gate
 
@@ -207,6 +232,8 @@ Plan 27 also records:
 ```text
 PRODUCTION_READINESS: BLOCK_NOT_PRODUCTION_READY
 V2_039_PLAN_09_GATE: OPEN | BLOCKED
+V2_050_WIRING_GATE: BLOCKED
+PLAN_26_WIRING_STATE: UNWIRED
 PLAN_26_IMPLEMENTATION_COMMIT: <sha>
 LUNA_MAX_REVIEW_COMMIT: <sha>
 LUNA_MAX_REVIEW_MODEL: gpt-5.6-luna
@@ -215,5 +242,10 @@ LUNA_MAX_REVIEW_REASONING: max
 
 `V2_039_PLAN_09_GATE` is `OPEN` only after the Plan 26 plan commit,
 implementation commit, and approving Plan 27 Luna-max review commit are all
-merged and are ancestors of the Plan 09 execution base. It does not authorize
-runtime exposure or production rollout.
+merged and are ancestors of the Plan 09 execution base.
+
+`V2_050_WIRING_GATE` remains `BLOCKED` in every Plan 27 verdict. Only a later
+serialized V2-050 slice may open it after the accepted V2-039 concrete
+source/query, Plan 09 activation implementation, their independent reviews, and
+the V2-050 wiring/review are merged. `UNWIRED` never means production-loaded,
+reachable, route-enabled, or ready for rollout.

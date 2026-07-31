@@ -9,18 +9,19 @@
 
 Supply the V2-026 resource target and typed guard result that V2-039 commercial
 activation requires before V2-039 Plan 09 can execute: a deterministic
-tenant/store/outlet identity, a production-loadable server-owned source,
+tenant/store/outlet identity, a source-neutral injected facts port,
 fail-closed authoritative expected-version binding, and an in-process
 authorization value that callers cannot forge.
 
-This slice adds no route, idempotency orchestration, or commercial mutation. It
-makes the shared V2-026 challenge and protected-route guard capable of proving
-that the same existing outlet and current commercial revision were loaded
-before proof issuance and immediately before token consumption. After the
-one-use token is consumed and the post-consume registry/route check succeeds,
-the guard returns the exact server-derived scope and target binding that
-V2-039 Plan 09 must compare with its `Facts.Scope` before any idempotency or
-database work.
+This slice adds no PostgreSQL query, commercialconfig dependency, route,
+runtime wiring, idempotency orchestration, or commercial mutation. It makes the
+shared V2-026 challenge and protected-route guard consume an injected,
+typed server-facts source and prove that the same existing outlet and current
+commercial revision were loaded before proof issuance and immediately before
+token consumption. After the one-use token is consumed and the post-consume
+registry/route check succeeds, the guard returns the exact server-derived scope
+and target binding that V2-039 Plan 09 must compare with its `Facts.Scope`
+before any idempotency or database work.
 
 ## Foundation ownership and dependency order
 
@@ -36,23 +37,29 @@ database work.
 - Owning foundation: V2-026 owns protected-action target loading, target hash
   construction, expected-version proof binding, denial codes, and token
   consume ordering.
-- Read-only source authority: accepted V2-039 Plans 01 through 06 own
-  `public.outlet` scope and append-only
-  `public.commerce_configuration_revision`; this plan reads those accepted
-  tables without modifying their schema or package.
+- Commercial facts authority: accepted V2-039 Plans 01 through 06 own
+  `public.outlet`, append-only `public.commerce_configuration_revision`, the
+  commercialconfig reader boundary, and all SQL that establishes outlet
+  existence/current version. Plan 26 defines only the typed injected port and
+  its V2-026 resource-target adapter. V2-039 Plan 09 owns the concrete
+  commercialconfig implementation of that port.
 - Idempotency authority: V2-004 owns canonical request hashing, exact replay,
   key-reuse conflict, actor binding, and persistence. Plan 26 publishes the
   typed authorization inputs and exact accepted V2-004 APIs that V2-039 Plan
   09 consumes. Plan 26 does not import V2-004, create a composition fixture, or
   claim replay/key-reuse behavior that cannot be exercised in this package.
-- Runtime composition authority: V2-050 serialized integration composes the
-  target-source mux and route middleware. Runtime composition is not part of
-  this prerequisite slice.
+- Runtime composition authority: only serialized V2-050 integration may create
+  the V2-039 concrete source, inject it into the V2-026 target adapter, register
+  that adapter in the resource-target mux, compose the guard/route, and enable
+  the live route. V2-013 owns only its thin generated transport adapter; it is
+  not a backend runtime-composition owner.
 - Ordering: V2-026 Plans 24 and 25 and V2-039 Plans 01 through 06 must be
   accepted first. Plan 26 implementation and its independent Luna-max Plan 27
-  review must both be merged before V2-039 Plan 09 begins. A plan-only commit,
-  an implementation commit without review, or a conditional/blocking verdict
-  keeps Plan 09 blocked.
+  review must both be merged before V2-039 Plan 09 implements the concrete
+  facts source/query. A plan-only commit, an implementation commit without
+  review, or a conditional/blocking verdict keeps Plan 09 blocked. The route
+  remains unavailable until the later V2-050 wiring and independent wiring
+  review also merge.
 - Before implementation, record the merge SHA for V2-026 Plan 25, V2-039 Plan
   06, and the accepted V2-004 idempotency seam, then require
   `git merge-base --is-ancestor <dependency-merge-sha> HEAD` to exit `0` for
@@ -77,17 +84,20 @@ required `rg` fallback and recorded these code paths:
   only `AuthorizationDecision`. It has no typed result carrying the
   server-loaded tenant/store/outlet scope, verified canonical target hash, and
   bound expected version to a downstream mutation.
-- `services/core/cmd/core/main.go` loads generic resources only from
-  `public.auth_step_up_resource_authority`.
-- No commercial-configuration writer seeds that generic authority table, and
-  the table has no current commercial version.
+- `services/core/internal/commercialconfig/reader_postgres.go` is the accepted
+  V2-039 current-facts SQL authority. It distinguishes an existing revision
+  from no revision, but the protected-target source also needs to distinguish
+  an existing outlet with no revision from a nonexistent outlet.
+- `services/core/cmd/core/main.go` currently composes only the generic resource
+  authority. There is no accepted V2-039-to-V2-026 concrete source injection or
+  live-route wiring.
 - V2-039 Plan 09 requires `expected_version = 0` when no current commercial
   row exists and requires an exact match to the current version otherwise.
 
-Consequently, adding only the V2-039 mutation cannot construct a trusted
-commercial `TargetBindingResource` or prove that its `Facts.Scope` matches the
-resource consumed by the guard. The missing source, version comparison, and
-sealed authorization result are V2-026 prerequisites.
+Consequently, V2-026 must publish a source-neutral target adapter and sealed
+authorization result before V2-039 can implement the authoritative facts
+source. Neither implementation alone wires production: serialized V2-050 must
+compose them later.
 
 ## Frozen target identity
 
@@ -119,9 +129,9 @@ Rules:
 - A tenant/store/outlet string supplied as three client-authoritative fields,
   a random challenge ID, a commercial revision ID, or a hash of the scope is
   forbidden.
-- The source parses the exact frozen form. Malformed, uppercase, padded,
+- The V2-026 adapter parses the exact frozen form. Malformed, uppercase, padded,
   versionless, extra-component, store-only, and outlet-only forms are treated
-  exactly like an unowned resource and never reach SQL.
+  exactly like an unowned resource and never call the injected facts source.
 
 ## Server-owned resource, scope, and version contract
 
@@ -164,9 +174,10 @@ these semantics:
 - `ResourceTarget.Scope` is mandatory for
   `CommercialConfigurationTargetType`. It is valid authority only when
   `Scope.CanonicalUUIDs()`, `Scope.TenantID == ResourceTarget.TenantID`, and the
-  canonical target ID contains the same store/outlet UUIDs. The commercial
-  source derives all three values from authenticated lookup context plus the
-  row returned by the exact query; the request body is never a source.
+  canonical target ID contains the same store/outlet UUIDs. The V2-026 adapter
+  derives the requested scope from authenticated lookup context plus the parsed
+  target ID and accepts returned authority only when the injected V2-039 facts
+  match it exactly; the request body is never a source.
 - Existing non-commercial resource sources may leave `ResourceTarget.Scope`
   zero and preserve their current behavior. If any source supplies a nonzero
   scope, `loadResource` validates and copies it into unexported
@@ -211,7 +222,8 @@ these semantics:
 This fail-closed rule applies to every generated V2-026 action that requires an
 expected version. Existing sources for those actions must return their own
 authoritative version before they can pass; Plan 26 implements only the
-commercial source.
+commercial facts port and resource-target adapter, not its concrete facts
+authority.
 
 ## Unforgeable protected-resource authorization handoff
 
@@ -287,95 +299,123 @@ version, action, capability, actor, and actor type and require a zero result.
 Snapshot mutation tests call `Snapshot` again and prove the sealed result did
 not change. Plan 09 owns command-to-snapshot mismatch tests.
 
-## Read-only Postgres source
+## Injected commercial facts port and V2-026 target adapter
 
-Add a V2-026-owned `ResourceTargetSource` for the frozen target type. It must:
-
-1. read `TargetLookupFromContext(ctx)` and reject missing request, actor, or
-   tenant authority as unavailable;
-2. validate the exact target type and parse the frozen target ID;
-3. call `db.WithTenant` with authenticated tenant, request ID, actor ID, and
-   candidate tenant IDs;
-4. run one parameterized query for the exact tenant/store/outlet tuple;
-5. scan returned tenant/store/outlet text into separate strings and
-   `current_version` into signed `int64`; `pgx.ErrNoRows` is the only unowned
-   row outcome;
-6. require the returned `tenantscope.Scope` to be canonical and byte-for-byte
-   equal to the authenticated tenant and parsed store/outlet request scope;
-7. convert a non-negative scanned `int64` to a defensively allocated `uint64`;
-   zero is valid, while negative, NULL, overflow/unrepresentable, type, and
-   other scan/conversion failures are unavailable;
-8. return `Exists: true`, the verified authoritative tenant/scope and canonical
-   target ID, `SoftDeleted: false`, and pointer-to-zero when the outlet exists
-   but no commercial revision exists;
-9. return the greatest existing revision when one or more revisions exist;
-10. return `Exists: false` with no scope/version for an absent outlet, wrong store,
-   cross-tenant scope, or malformed target ID;
-11. convert cancellation, timeout, tenant ambiguity, returned-scope mismatch,
-   negative/unrepresentable version, scan corruption, and
-   database failure to the established safe source-unavailable path.
-
-Use this constructor and stable sentinel:
+Create
+`services/core/internal/authstepup/commercial_configuration_target_source.go`
+with only this source-neutral port, data contract, adapter, and stable safe
+error:
 
 ```go
-var ErrCommercialConfigurationTargetSourceUnavailable =
-	errors.New("commercial configuration target source unavailable")
+var ErrCommercialConfigurationTargetFactsUnavailable =
+	errors.New("commercial configuration target facts unavailable")
 
-func NewPostgresCommercialConfigurationTargetSource(
+type CommercialConfigurationTargetFactsLookup struct {
+	Scope     tenantscope.Scope
+	RequestID string
+	ActorID   string
+}
+
+type CommercialConfigurationTargetFacts struct {
+	Scope          tenantscope.Scope
+	OutletExists   bool
+	CurrentVersion uint64
+}
+
+type CommercialConfigurationTargetFactsSource interface {
+	LoadCommercialConfigurationTargetFacts(
+		context.Context,
+		CommercialConfigurationTargetFactsLookup,
+	) (CommercialConfigurationTargetFacts, error)
+}
+
+func NewCommercialConfigurationResourceTargetSource(
+	factsSource CommercialConfigurationTargetFactsSource,
+) (ResourceTargetSource, error)
+```
+
+The V2-026 adapter owns only this sequence:
+
+1. reject a nil facts source at construction;
+2. read `TargetLookupFromContext(ctx)` and require non-empty request/actor
+   authority plus a canonical authenticated tenant;
+3. validate the exact target type and parse the frozen target ID; malformed or
+   noncanonical IDs return an unowned result without calling the injected
+   source;
+4. construct one lookup scope from authenticated tenant plus parsed store and
+   outlet, validate it with `CanonicalUUIDs`, and call the injected source
+   exactly once;
+5. map every source error to
+   `ErrCommercialConfigurationTargetFactsUnavailable`, without exposing or
+   branching on its text;
+6. for `OutletExists == false`, require zero scope/version fields and return an
+   unowned resource; contradictory absence facts are unavailable corruption;
+7. for `OutletExists == true`, require returned scope to be canonical and
+   `facts.Scope.Matches(lookup.Scope)` and
+   `facts.CurrentVersion <= math.MaxInt64`; any tenant/store/outlet mismatch or
+   value outside the signed database-version domain is unavailable corruption;
+8. return `ResourceTarget{Exists: true, SoftDeleted: false}` with exact
+   tenant/scope/target identity and a fresh pointer copy of
+   `facts.CurrentVersion`. Zero is valid and means an existing outlet with no
+   commercial revision.
+
+This adapter imports no `db`, `pgx`, SQL helper, `commercialconfig`, or
+`internal/idempotency` package. Unit tests use a small fake
+`CommercialConfigurationTargetFactsSource` to prove parser short-circuit,
+single call, defensive result copies, absent outlet, version zero/current
+version, source failure, contradictory absence, and independent returned
+tenant/store/outlet mismatch plus out-of-domain unsigned version. Plan 26 owns
+no integration database test.
+
+## V2-039 Plan 09 concrete facts-source owner
+
+After the accepted Plan 26 implementation and Plan 27 review are merged,
+V2-039 Plan 09 owns these additional concrete files beside its activation
+files:
+
+- `services/core/internal/commercialconfig/step_up_target_source.go`
+- `services/core/internal/commercialconfig/step_up_target_source_test.go`
+- `services/core/internal/commercialconfig/step_up_target_source_integration_test.go`
+
+The concrete constructor is:
+
+```go
+func NewPostgresStepUpTargetFactsSource(
 	database db.Beginner,
-) ResourceTargetSource
+) authstepup.CommercialConfigurationTargetFactsSource
 ```
 
-The sentinel contains no request, actor, tenant, store, outlet, target, SQL, or
-version value. Malformed/noncanonical target IDs return an unowned result with
-nil error; missing server lookup authority and operational failures return the
-sentinel.
+That adapter remains inside `commercialconfig`, reuses the accepted
+`ReadCurrentQuery` validation/safe-error authority, enters
+`db.WithTenant` with the lookup tenant/request/actor, and owns the sole exact
+outlet-exists/current-version query. It returns:
 
-Use this query shape, with no dynamic SQL:
+- `OutletExists: false` with zero scope/version only for `pgx.ErrNoRows`;
+- `OutletExists: true`, exact returned scope, and version zero when the outlet
+  exists with no revision;
+- `OutletExists: true` and the greatest revision for the exact scope otherwise.
 
-```sql
-SELECT
-	o.tenant_id::text,
-	o.store_id::text,
-	o.outlet_id::text,
-	COALESCE(MAX(r.version), 0)::bigint AS current_version
-FROM public.outlet AS o
-LEFT JOIN public.commerce_configuration_revision AS r
-	ON r.tenant_id = o.tenant_id
-	AND r.store_id = o.store_id
-	AND r.outlet_id = o.outlet_id
-WHERE o.tenant_id = $1::uuid
-	AND o.store_id = $2::uuid
-	AND o.outlet_id = $3::uuid
-GROUP BY o.tenant_id, o.store_id, o.outlet_id
-```
+The V2-039 implementation scans the database version into signed `int64` before
+conversion. Negative, NULL/type, overflow/range, generic scan error, and a
+returned tenant/store/outlet mismatch are `ErrCurrentCorrupt` or
+`ErrCurrentRead` and never cross the injected port as trusted facts. It
+converts only a non-negative signed value to `uint64`. The error contains no
+scope component, version, SQL, DSN, role, or row data.
 
-Outlet existence, not commercial-row existence, establishes the resource.
-This is what permits a valid first activation with expected version zero.
-Outlet status and commercial-fact validation remain V2-039 mutation concerns;
-this source must not silently invent an activation status policy.
+V2-039 Plan 09 unit/integration tests own outlet absent versus existing/no-row
+version zero, greatest current version, returned-scope equality, every signed
+scan/corruption failure, cross-tenant same-UUID isolation, cancellation,
+timeout, and database failure. The migrated-head integration fixture must prove
+the query runs through the production application/runtime identity: record
+`session_user`, `current_user`, `rolsuper`, `rolbypassrls`, table owner, exact
+relation privileges, and RLS/FORCE-RLS state; require the exercised identity to
+be non-owner, non-superuser, `NOBYPASSRLS`, and limited to the accepted read
+authority. Skips or owner/migrator/admin execution block the slice.
 
-Use an explicit conversion helper that accepts only the scanned signed value:
-
-```go
-func commercialConfigurationAuthoritativeVersion(
-	currentVersion int64,
-) (*uint64, error)
-```
-
-It returns a newly allocated pointer for every non-negative value and
-`ErrCommercialConfigurationTargetSourceUnavailable` for a negative value. A
-database value outside PostgreSQL/Go `int64`, NULL, or otherwise corrupt never
-reaches this helper successfully because `Scan` fails; that failure maps to the
-same sentinel. Tests must use a fake row to force negative, NULL/type,
-overflow/range, and generic scan failures. A second fake must return a
-different tenant, store, or outlet despite the exact predicates; every mismatch
-is treated as corruption/unavailable and exposes no returned component.
-
-This is a read-only interpretation of the accepted V2-039 table. No migration,
-default row, seed, authority-table entry, current-pointer table, trigger, or
-repair SQL is required or permitted. `COALESCE(MAX(r.version), 0)` supplies the
-first-activation zero only when the exact outlet row exists.
+No equivalent outlet/revision SQL, row scanner, Postgres constructor, or
+integration fixture may exist under `internal/authstepup` or any package
+outside `internal/commercialconfig`. No migration, default row, seed,
+authority-table entry, current-pointer table, trigger, or repair SQL is added.
 
 Add a small immutable `ResourceTargetSourceMux` in V2-026:
 
@@ -392,6 +432,38 @@ rejects blank keys and nil typed sources. With no fallback, unknown target
 types return an unowned result rather than panic. The mux adds no capability,
 tenant, or fallback-to-another-tenant behavior.
 
+## Serialized V2-050 wiring gate
+
+Plan 26 deliberately leaves the injected port unwired. After the accepted
+V2-026 Plan 26/27 and V2-039 Plan 09/review commits are ancestors, serialized
+V2-050 integration alone may implement the equivalent of:
+
+```go
+factsSource := commercialconfig.NewPostgresStepUpTargetFactsSource(database)
+commercialTargetSource, err :=
+	authstepup.NewCommercialConfigurationResourceTargetSource(factsSource)
+resourceSource, err := authstepup.NewResourceTargetSourceMux(
+	existingGenericResourceSource,
+	map[string]authstepup.ResourceTargetSource{
+		authstepup.CommercialConfigurationTargetType: commercialTargetSource,
+	},
+)
+```
+
+V2-050 owns the concrete `services/core/cmd/core/**` composition, route record,
+OpenAPI/generated-client/runtime integration, default-off/live-route gate, and
+focused wiring tests. Those tests must prove the injected concrete is the
+V2-039 type, the exact target type reaches it once, unknown types retain the
+existing fallback, nil/missing wiring fails closed, and the activation route is
+not registered/enabled before every dependency/review ancestor is present.
+V2-013 consumes the generated transport only and does not construct backend
+services.
+
+Passing Plan 26 unit tests means only that the port/adapter/guard contract is
+implementable. It does not mean the source is production-loaded, composed,
+reachable, wired, route-enabled, or production-ready. Plan 26 remains unwired
+and `BLOCK_NOT_PRODUCTION_READY`.
+
 ## Version, proof, and race behavior
 
 | Situation | Required result |
@@ -402,8 +474,8 @@ tenant, or fallback-to-another-tenant behavior.
 | Current revision `N`, expected `0` or another version | `auth.step_up_target_mismatch`; no current-version disclosure. |
 | Version-required action, source returns nil version | `auth.step_up_unavailable`; proof cannot be issued or consumed. |
 | Outlet absent, wrong store, malformed target, or cross-tenant lookup | Same `auth.step_up_target_not_owned` outward behavior. |
-| Query returns a different tenant, store, or outlet than requested | `auth.step_up_unavailable`; no mismatched field is returned or disclosed. |
-| `current_version` is negative, NULL, out of `int64` range, the wrong type, or otherwise fails scan/conversion | `auth.step_up_unavailable`; proof cannot be issued or consumed. |
+| Injected facts return a different tenant, store, or outlet than requested | V2-026 returns `auth.step_up_unavailable`; no mismatched field is returned or disclosed. |
+| V2-039 sees negative, NULL, out-of-`int64`-range, wrong-type, or failed version scan/conversion | V2-039 returns a source error; V2-026 maps it to `auth.step_up_unavailable`; proof cannot be issued or consumed. |
 | Revision advances after challenge but before guard reload | Guard rejects the stale expected version before token consume. |
 | Revision advances after guard reload but before V2-039 row lock | V2-039 Plan 09 rejects under lock; no insert occurs and the already-consumed token stays consumed per V2-026. |
 | Typed-result scope differs from candidate `Facts.Scope` in tenant, store, or outlet | V2-039 Plan 09 rejects before hashing, idempotency, or database access. |
@@ -614,25 +686,23 @@ Create:
 - `services/core/internal/authstepup/resource_target_source_mux_test.go`
 - `services/core/internal/authstepup/commercial_configuration_target_source.go`
 - `services/core/internal/authstepup/commercial_configuration_target_source_test.go`
-- `services/core/internal/authstepup/commercial_configuration_target_source_integration_test.go`
 - `services/core/internal/authstepup/protected_resource_route_authorization.go`
 - `services/core/internal/authstepup/protected_resource_route_authorization_test.go`
 
-Test-only reuse of `internal/commercialconfig/commercialconfigtest` and
-`internal/integrationdb` is allowed. Plan 26 production code must not import
-`internal/commercialconfig`, and Plan 26 must not add an import back from
-V2-039 into V2-026. Plan 26 code and tests must not import
-`internal/idempotency`. V2-039 Plan 09's consumption of the accepted V2-026
-authorization result and V2-004 transaction APIs remains owned by Plan 09.
+Plan 26 production code and tests must not import `internal/commercialconfig`,
+`internal/integrationdb`, `internal/db`, `pgx`, or `internal/idempotency`.
+V2-039 Plan 09's concrete source/query and consumption of the accepted V2-026
+authorization result plus V2-004 transaction APIs remain owned by Plan 09.
 
 ## Explicitly forbidden files and changes
 
-- No migration, table, column, view, seed, trigger, SQLC generation, or write
-  query. In particular, do not seed
+- No migration, table, column, view, seed, trigger, SQLC generation, read/write
+  query, SQL string, row scanner, Postgres constructor, DB fixture, or
+  integration-tagged test. In particular, do not seed
   `public.auth_step_up_resource_authority` for commercial configuration.
 - No edits under `services/core/internal/commercialconfig/**`.
-- No edits to `services/core/cmd/core/**`, server composition, route
-  registration, handlers, middleware order, or feature flags.
+- No edits to `services/core/cmd/core/**`, server composition, V2-050 wiring,
+  route registration, handlers, middleware order, or feature flags.
 - No OpenAPI, API-contract, generated TypeScript, UI, mobile, owner portal,
   operator dashboard, or V2-013 edits.
 - No V2-039 spec, plan, implementation, migration, or test edits.
@@ -692,41 +762,45 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
   guard/source inputs, and prove changing an exported snapshot cannot change
   the sealed value.
 
-### Task 3: Implement the target source and mux
+### Task 3: Implement the injected target adapter and mux
 
 - [ ] Implement the immutable exact-type mux and its fallback/unknown-type
   tests.
-- [ ] Implement the target ID helper and read-only Postgres source using only
-  authenticated lookup context, `db.WithTenant`, and the static query above.
+- [ ] Implement the exact target ID helper, typed facts port, and source-neutral
+  resource-target adapter using only authenticated lookup context and the
+  injected facts source.
 - [ ] Unit-test context validation, parser short-circuit, safe error mapping,
-  immutable mux registration, defensive pointer copies, returned-scope
-  equality, and signed-to-unsigned version conversion.
-- [ ] Force negative, NULL/type, overflow/range, and generic scan failures plus
-  independent returned tenant/store/outlet mismatches; require
-  `auth.step_up_unavailable` with no raw values or fallback query.
-- [ ] Add an integration test at migrated head that proves:
-  - tenant A outlet with no revision returns authoritative zero;
-  - tenant A revisions 1 and 2 return authoritative two;
-  - tenant B cannot load tenant A's row;
-  - the same store/outlet UUID pair in two tenants remains isolated;
-  - wrong store and absent outlet are indistinguishable;
-  - a database fault is unavailable and reveals no SQL or identifiers.
+  immutable mux registration, single source call, defensive pointer copies,
+  absent/contradictory facts, version zero/current version, and independent
+  returned tenant/store/outlet mismatch plus a version above `math.MaxInt64`.
+- [ ] Force the fake source to return cancellation, timeout, corruption, and
+  generic failures; require `auth.step_up_unavailable` with no raw values,
+  fallback source, or second call.
+- [ ] Prove the Plan 26 diff contains no `db`, `pgx`, `commercialconfig`,
+  Postgres constructor, SQL text, row scanner, integration fixture, or
+  integration-tagged test.
 
-### Task 4: Freeze the later V2-039/V2-004 owner seam
+### Task 4: Freeze the V2-039/V2-004/V2-050 owner seams
 
 - [ ] Record the exact Plan 09 `ActivationCommand`, `Activate` signature,
   snapshot validation, canonical hash body, `HashInput` field mapping,
   `BeginTx` outcome order, `LoadStoredReplayTx`, and
   `CompleteStoredResponseTx` handoff above in the implementation evidence.
+- [ ] Record the exact V2-039 `NewPostgresStepUpTargetFactsSource` constructor,
+  commercialconfig-only query/scan ownership, signed-version failure behavior,
+  production runtime-identity ACL evidence, and unit/integration file ownership.
 - [ ] Prove the Plan 26 production/test diff has no
-  `internal/idempotency` import, synthetic composition fixture, middleware
-  order assertion, replay counter, key-reuse test, or product insert.
+  `internal/idempotency`/database/commercialconfig import, duplicate SQL,
+  integration fixture, synthetic composition fixture, middleware order
+  assertion, replay counter, key-reuse test, or product insert.
 - [ ] Hand Plan 09 ownership of cross-scope-before-hash/DB, exact replay,
   terminal replay, key reuse, in-progress, one transaction, audit/response
   rollback, and call-order tests. Do not mark those behaviors proven by Plan 26.
 - [ ] Record that guard-before-idempotency means each attempt consumes a fresh
   valid token once; an already-consumed token cannot reach replay, and token
   bytes are excluded from the canonical request hash.
+- [ ] Record the exact serialized V2-050 composition/gate above. Plan 26 remains
+  unwired, V2-013 remains transport-only, and no route is live from this slice.
 
 ### Task 5: Verify, commit, and hand off
 
@@ -738,7 +812,9 @@ stop with `BLOCKED_SCOPE_ESCAPE` and report the exact path and reason.
   `feat(v2-026): bind commercial configuration step-up targets`.
 - [ ] Provide the commit SHA and evidence packet to the independent Plan 27
   Luna-max reviewer. Do not begin V2-039 Plan 09 until the Plan 26 plan,
-  implementation, and approving Plan 27 review commits are all merged.
+  implementation, and approving Plan 27 review commits are all merged. Do not
+  enable the route until V2-039 Plan 09/review and V2-050 wiring/review also
+  merge.
 
 ## Focused worker verification
 
@@ -747,8 +823,6 @@ build, or run repository code on the local Windows host.
 
 ```powershell
 Push-Location services/core; go test ./internal/authstepup -run 'Test.*(CommercialConfiguration|ResourceTargetSourceMux|ExpectedVersion|TargetHash|Challenge|ProtectedRouteGuard|ProtectedResourceRouteAuthorization)' -count=1; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
-Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -v -tags=integration -p=1 ./internal/authstepup -run '^TestCommercialConfigurationTargetSourceIntegration$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:\ZAPNA_REQUIRE_INTEGRATION_DB -ErrorAction SilentlyContinue; Pop-Location; if ($code -ne 0) { exit $code }
-Push-Location services/core; $env:ZAPNA_REQUIRE_INTEGRATION_DB='1'; go test -race -v -tags=integration -p=1 ./internal/authstepup -run '^TestCommercialConfigurationTargetSourceIntegration$' -count=1; $code=$LASTEXITCODE; Remove-Item Env:\ZAPNA_REQUIRE_INTEGRATION_DB -ErrorAction SilentlyContinue; Pop-Location; if ($code -ne 0) { exit $code }
 Push-Location services/core; go vet ./internal/authstepup; $code=$LASTEXITCODE; Pop-Location; if ($code -ne 0) { exit $code }
 corepack pnpm repo:spec
 corepack pnpm repo:docs
@@ -757,19 +831,19 @@ corepack pnpm repo:docs
 Expected results:
 
 - Every command exits `0`.
-- The integration test runs against migrated head; a skipped integration test
-  is a blocker.
-- No migration or generated-file diff is produced.
+- No database/integration command is part of Plan 26; any authstepup integration
+  test or SQL/DB import is a scope failure, not extra evidence.
+- No migration, runtime, or generated-file diff is produced.
 - All red/green output and final evidence are attached. Prior output and agent
   confidence are not evidence.
 
 ## Commit and review checkpoints
 
-1. Red-test checkpoint: target identity, authoritative scope/version, sealed
-   result, no-leak, race, tenant isolation, scan corruption, and mux tests fail
-   for the expected missing behavior.
+1. Red-test checkpoint: target identity, injected facts port, authoritative
+   scope/version, sealed result, no-leak, source-failure, returned-scope, and mux
+   tests fail for the expected missing behavior.
 2. Green checkpoint: the smallest owned implementation passes focused unit,
-   integration, race, vet, spec, docs, and diff checks.
+   vet, spec, docs, and diff checks.
 3. Scope checkpoint: diff contains only the owned V2-026 files; no migration,
    runtime, OpenAPI, UI, V2-004, V2-013, or V2-039 file changed.
 4. Review checkpoint: the sole independent `gpt-5.6-luna` reviewer at `max`
@@ -779,8 +853,9 @@ Expected results:
 
 - [ ] Commercial target identity deterministically binds store and outlet while
   tenant remains authenticated, server-owned, RLS-scoped, and hash-bound.
-- [ ] An existing outlet with no commercial row yields authoritative version
-  zero; current rows yield their greatest version.
+- [ ] The injected contract represents absent outlet separately from an
+  existing outlet at authoritative version zero; the V2-039 concrete source,
+  not Plan 26, proves database behavior.
 - [ ] Challenge and guard compare caller expected version with the
   source-loaded authoritative version and fail closed without leaking the
   current value.
@@ -788,12 +863,18 @@ Expected results:
   carrying verified action/capability/actor, full server scope, canonical
   target type/ID/hash, and expected version only after token consume and
   post-consume route recheck.
-- [ ] Negative/unrepresentable/corrupt version scans and returned-scope
-  mismatches fail `auth.step_up_unavailable` without fallback or disclosure.
+- [ ] V2-039 owns negative/unrepresentable/corrupt signed scans; every V2-039
+  source error and every returned-scope mismatch fails
+  `auth.step_up_unavailable` in V2-026 without fallback or disclosure.
 - [ ] Guard reload plus V2-039's under-lock re-read covers both race windows and
   preserves V2-026 token-consume semantics.
 - [ ] Plan 26 publishes the exact V2-039/V2-004 consumer contract but contains
   no idempotency composition proof; Plan 09 owns replay/key-reuse/order tests.
+- [ ] Plan 26 contains no SQL/database/commercialconfig dependency or
+  integration test; the concrete query exists only under V2-039
+  `internal/commercialconfig`.
+- [ ] Serialized V2-050 is the only concrete runtime-wiring/live-route owner;
+  Plan 26 remains unwired and `BLOCK_NOT_PRODUCTION_READY`.
 - [ ] No migration, runtime, OpenAPI, UI, V2-004, V2-013, or V2-039 change
   exists.
 - [ ] Fresh worker evidence passes and Plan 27 independently approves the slice
