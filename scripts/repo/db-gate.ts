@@ -926,7 +926,12 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     (entry) => /_v2_029_/i.test(entry),
   );
   const checks = [];
-  checks.push(...v2068StockAccountChecks(v2068StockAccountMigrationSQL));
+  checks.push(
+    ...v2068StockAccountChecks(
+      v2068StockAccountMigrationSQL,
+      v2068StockAccountMigrationSHA256,
+    ),
+  );
 
   for (const table of tenantTables) {
     const createTable = tableDefinition(sql, table);
@@ -7819,9 +7824,308 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function v2068StockAccountChecks(sql) {
-  const upMarkers = Array.from(sql.matchAll(/^--\s*\+goose\s+Up\s*$/gim));
-  const downMarkers = Array.from(sql.matchAll(/^--\s*\+goose\s+Down\s*$/gim));
+function sqlCodeShape(sql, preserveLineComments = false) {
+  const output = Array.from(sql);
+  const blank = (start, end) => {
+    for (let index = start; index < end; index += 1) {
+      if (!/[\r\n]/.test(output[index] ?? "")) {
+        output[index] = " ";
+      }
+    }
+  };
+
+  for (let index = 0; index < sql.length; ) {
+    const char = sql[index];
+    const next = sql[index + 1];
+    if (char === "-" && next === "-") {
+      let end = index + 2;
+      while (end < sql.length && !/[\r\n]/.test(sql[end] ?? "")) {
+        end += 1;
+      }
+      if (!preserveLineComments) {
+        blank(index, end);
+      }
+      index = end;
+      continue;
+    }
+    if (char === "/" && next === "*") {
+      let end = index;
+      let depth = 0;
+      while (end < sql.length) {
+        if (sql[end] === "/" && sql[end + 1] === "*") {
+          depth += 1;
+          end += 2;
+          continue;
+        }
+        if (sql[end] === "*" && sql[end + 1] === "/") {
+          depth -= 1;
+          end += 2;
+          if (depth === 0) {
+            break;
+          }
+          continue;
+        }
+        end += 1;
+      }
+      blank(index, end);
+      index = end;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      const quotedEnd = sqlQuotedEnd(sql, index, char);
+      const end = quotedEnd === -1 ? sql.length : quotedEnd + 1;
+      blank(index, end);
+      index = end;
+      continue;
+    }
+    const dollarTag = char === "$" ? sqlDollarTagAt(sql, index) : "";
+    if (dollarTag !== "") {
+      const close = sql.indexOf(dollarTag, index + dollarTag.length);
+      const end = close === -1 ? sql.length : close + dollarTag.length;
+      blank(index, end);
+      index = end;
+      continue;
+    }
+    index += 1;
+  }
+  return output.join("");
+}
+
+function v2068StatementRecords(statements) {
+  return statements.map((source) => ({
+    source,
+    shape: sqlCodeShape(source),
+  }));
+}
+
+function v2068OnlyStatement(records, pattern) {
+  const matches = records.filter((record) =>
+    pattern.test(oneLine(record.shape)),
+  );
+  return matches.length === 1 ? matches[0] : { source: "", shape: "" };
+}
+
+function v2068OnlyRawStatement(records, pattern) {
+  const matches = records.filter((record) =>
+    pattern.test(record.source.trim()),
+  );
+  return matches.length === 1 ? matches[0] : { source: "", shape: "" };
+}
+
+function v2068ParenthesizedFragment(source, shape, openIndex) {
+  if (shape[openIndex] !== "(") {
+    return { source: "", shape: "" };
+  }
+  let depth = 0;
+  for (let index = openIndex; index < shape.length; index += 1) {
+    if (shape[index] === "(") {
+      depth += 1;
+    } else if (shape[index] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return {
+          source: source.slice(openIndex + 1, index),
+          shape: shape.slice(openIndex + 1, index),
+        };
+      }
+    }
+  }
+  return { source: "", shape: "" };
+}
+
+function v2068TableFragment(record, tableName) {
+  const match = new RegExp(
+    `^\\s*CREATE\\s+TABLE\\s+public\\.${escapeRegExp(tableName)}\\s*`,
+    "i",
+  ).exec(record.shape);
+  if (!match) {
+    return { source: "", shape: "" };
+  }
+  const openIndex = record.shape.indexOf("(", match.index + match[0].length);
+  return v2068ParenthesizedFragment(record.source, record.shape, openIndex);
+}
+
+function v2068ConstraintFragment(table, constraintName) {
+  const pattern = new RegExp(
+    `CONSTRAINT\\s+${escapeRegExp(constraintName)}\\s+CHECK\\s*`,
+    "ig",
+  );
+  const matches = Array.from(table.shape.matchAll(pattern));
+  if (matches.length !== 1) {
+    return { source: "", shape: "" };
+  }
+  const match = matches[0];
+  const openIndex = table.shape.indexOf(
+    "(",
+    match.index + match[0].length,
+  );
+  return v2068ParenthesizedFragment(table.source, table.shape, openIndex);
+}
+
+function v2068TableColumnMatches(table, columnName, definitionPattern) {
+  return new RegExp(
+    `(?:^|,)\\s*${escapeRegExp(columnName)}\\s+${definitionPattern}`,
+    "i",
+  ).test(table.shape);
+}
+
+function v2068StringLiteralAfter(fragment, pattern) {
+  const match = pattern.exec(fragment.shape);
+  if (!match) {
+    return undefined;
+  }
+  const tail = fragment.source.slice(match.index + match[0].length);
+  const literal = /^\s*'((?:''|[^'])*)'/.exec(tail);
+  return literal?.[1].replaceAll("''", "'");
+}
+
+function v2068InStringLiterals(fragment, columnName) {
+  const match = new RegExp(
+    `\\b${escapeRegExp(columnName)}\\s+IN\\s*`,
+    "i",
+  ).exec(fragment.shape);
+  if (!match) {
+    return [];
+  }
+  const openIndex = fragment.shape.indexOf(
+    "(",
+    match.index + match[0].length,
+  );
+  const values = v2068ParenthesizedFragment(
+    fragment.source,
+    fragment.shape,
+    openIndex,
+  );
+  if (values.source === "" || !/^[\s,]*$/.test(values.shape)) {
+    return [];
+  }
+  return Array.from(values.source.matchAll(/'((?:''|[^'])*)'/g)).map(
+    (literal) => literal[1].replaceAll("''", "'"),
+  );
+}
+
+function v2068DollarBody(statement, prefixPattern, expectedTag) {
+  const source = statement.trim();
+  const prefix = prefixPattern.exec(source);
+  if (!prefix) {
+    return "";
+  }
+  const tail = source.slice(prefix.index + prefix[0].length);
+  const opening = /^\s*(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)/.exec(tail);
+  if (!opening || opening[1] !== expectedTag) {
+    return "";
+  }
+  const bodyStart = opening[0].length;
+  const close = tail.indexOf(expectedTag, bodyStart);
+  if (
+    close === -1 ||
+    tail.slice(close + expectedTag.length).trim() !== ""
+  ) {
+    return "";
+  }
+  return tail.slice(bodyStart, close);
+}
+
+function v2068GooseBlockIdentity(statement) {
+  const shape = oneLine(sqlCodeShape(statement));
+  const functionMatch =
+    /^CREATE\s+FUNCTION\s+public\.(v2_068_[A-Za-z0-9_]+)\s*\(/i.exec(shape);
+  if (functionMatch) {
+    return `function:${functionMatch[1].toLowerCase()}`;
+  }
+  const doMatch =
+    /^DO\s+(\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$)/i.exec(statement.trim());
+  return doMatch ? `do:${doMatch[1].toLowerCase()}` : "";
+}
+
+function v2068GooseStatementBlocksAreExecutable(activeSection) {
+  const directiveView = sqlCodeShape(activeSection, true);
+  const directives = Array.from(
+    directiveView.matchAll(
+      /^[\t ]*--[\t ]*\+goose[\t ]+(StatementBegin|StatementEnd)[\t ]*(?:\r?\n|$)/gim,
+    ),
+  );
+  const blocks = [];
+  let begin;
+  for (const directive of directives) {
+    const kind = directive[1].toLowerCase();
+    if (kind === "statementbegin") {
+      if (begin) {
+        return false;
+      }
+      begin = {
+        start: directive.index,
+        end: directive.index + directive[0].length,
+      };
+      continue;
+    }
+    if (!begin) {
+      return false;
+    }
+    blocks.push({
+      start: begin.start,
+      end: directive.index + directive[0].length,
+      body: activeSection.slice(begin.end, directive.index),
+    });
+    begin = undefined;
+  }
+  if (begin) {
+    return false;
+  }
+
+  const identities = [];
+  for (const block of blocks) {
+    const statements = topLevelSQLStatements(stripSQLComments(block.body));
+    if (
+      statements.length !== 1 ||
+      statements[0].startsWith("__unparsed_sql__")
+    ) {
+      return false;
+    }
+    identities.push(v2068GooseBlockIdentity(statements[0]));
+  }
+  if (
+    !exactStringSet(identities, [
+      "function:v2_068_reject_overcommitment_exception_mutation",
+      "do:$v2_068_bounded_preflight$",
+      "do:$v2_068_bounded_scan$",
+      "do:$v2_068_bounded_postflight$",
+      "function:v2_068_cover_stock_snapshot_insert",
+      "do:$v2_068_final_invariants$",
+    ])
+  ) {
+    return false;
+  }
+
+  const outside = Array.from(activeSection);
+  for (const block of blocks) {
+    for (let index = block.start; index < block.end; index += 1) {
+      if (!/[\r\n]/.test(outside[index] ?? "")) {
+        outside[index] = " ";
+      }
+    }
+  }
+  const outsideStatements = topLevelSQLStatements(
+    stripSQLComments(outside.join("")),
+  );
+  return (
+    outsideStatements.every(
+      (statement) => !statement.startsWith("__unparsed_sql__"),
+    ) &&
+    !outsideStatements.some((statement) =>
+      /^(?:CREATE\s+FUNCTION|DO)\b/i.test(oneLine(sqlCodeShape(statement))),
+    )
+  );
+}
+
+function v2068StockAccountChecks(sql, expectedSHA256) {
+  const directiveView = sqlCodeShape(sql, true);
+  const upMarkers = Array.from(
+    directiveView.matchAll(/^--\s*\+goose\s+Up\s*$/gim),
+  );
+  const downMarkers = Array.from(
+    directiveView.matchAll(/^--\s*\+goose\s+Down\s*$/gim),
+  );
   const upMarker = upMarkers[0];
   const downMarker = downMarkers[0];
   const gooseSectionsAreExact =
@@ -7834,67 +8138,79 @@ function v2068StockAccountChecks(sql) {
     : "";
   const activeSQL = stripSQLComments(activeSection);
   const activeStatements = topLevelSQLStatements(activeSQL);
+  const statementRecords = v2068StatementRecords(activeStatements);
   const activeSectionParses =
     activeSQL.trim() !== "" &&
     activeStatements.length > 0 &&
     activeStatements.every(
       (statement) => !statement.startsWith("__unparsed_sql__"),
-    );
+    ) &&
+    v2068GooseStatementBlocksAreExecutable(activeSection);
   const candidateBytesAreReviewed =
     sql !== "" &&
     createHash("sha256").update(sql, "utf8").digest("hex") ===
-      v2068StockAccountMigrationSHA256;
+      expectedSHA256;
   const candidateIsReviewed =
     candidateBytesAreReviewed && gooseSectionsAreExact && activeSectionParses;
   const candidateReviewAction =
     `Restore the exact reviewed ${v2068StockAccountMigrationPath} bytes ` +
     `(SHA-256 ${v2068StockAccountMigrationSHA256}); semantically equivalent ` +
     "or retagged SQL requires a coordinated gate hash update and fresh review.";
-  const normalizedSQL = activeSQL.replace(/\bpublic\./gi, "");
-  const accountTable = tableDefinition(normalizedSQL, "listing_stock_account");
-  const exceptionTable = tableDefinition(
-    normalizedSQL,
+  const accountTable = v2068TableFragment(
+    v2068OnlyStatement(
+      statementRecords,
+      /^CREATE\s+TABLE\s+public\.listing_stock_account\s*\(/i,
+    ),
+    "listing_stock_account",
+  );
+  const exceptionTable = v2068TableFragment(
+    v2068OnlyStatement(
+      statementRecords,
+      /^CREATE\s+TABLE\s+public\.stock_overcommitment_exception\s*\(/i,
+    ),
     "stock_overcommitment_exception",
   );
-  const accountCounts = checkConstraintExpression(
+  const accountCounts = v2068ConstraintFragment(
     accountTable,
     "listing_stock_account_counts_nonnegative_check",
   );
-  const accountAvailable = checkConstraintExpression(
+  const accountAvailable = v2068ConstraintFragment(
     accountTable,
     "listing_stock_account_available_exact_check",
   );
-  const accountSource = checkConstraintExpression(
+  const accountSource = v2068ConstraintFragment(
     accountTable,
     "listing_stock_account_source_complete_check",
   );
-  const accountSuppression = checkConstraintExpression(
+  const accountSuppression = v2068ConstraintFragment(
     accountTable,
     "listing_stock_account_suppression_complete_check",
   );
-  const exceptionCounts = checkConstraintExpression(
+  const exceptionCounts = v2068ConstraintFragment(
     exceptionTable,
     "stock_overcommitment_exception_counts_nonnegative_check",
   );
-  const exceptionOvercommitted = checkConstraintExpression(
+  const exceptionOvercommitted = v2068ConstraintFragment(
     exceptionTable,
     "stock_overcommitment_exception_is_overcommitted_check",
   );
-  const exceptionHash = checkConstraintExpression(
+  const exceptionHash = v2068ConstraintFragment(
     exceptionTable,
     "stock_overcommitment_exception_provenance_hash_check",
   );
   const stockAccountSchemaIsStrict =
-    accountTable !== "" &&
-    exceptionTable !== "" &&
+    accountTable.source !== "" &&
+    exceptionTable.source !== "" &&
     [
       "tenant_id",
       "store_id",
       "outlet_id",
       "listing_id",
     ].every((column) =>
-      new RegExp(`\\b${column}\\s+UUID\\s+NOT\\s+NULL\\b`, "i").test(
+      v2068TableColumnMatches(
         accountTable,
+        column,
+        "UUID\\s+NOT\\s+NULL\\b",
       ),
     ) &&
     [
@@ -7903,24 +8219,54 @@ function v2068StockAccountChecks(sql) {
       "fulfilled_consumption_after_source_observed_at",
       "available_to_sell",
     ].every((column) =>
-      new RegExp(`\\b${column}\\s+BIGINT\\s+NOT\\s+NULL\\b`, "i").test(
+      v2068TableColumnMatches(
         accountTable,
+        column,
+        "BIGINT\\s+NOT\\s+NULL\\b",
       ),
     ) &&
-    /source_observed_at\s+TIMESTAMPTZ\b/i.test(accountTable) &&
-    /source_provenance_kind\s+TEXT\b/i.test(accountTable) &&
-    /source_provenance_hash\s+TEXT\b/i.test(accountTable) &&
-    /source_fact_id\s+TEXT\b/i.test(accountTable) &&
-    /source_version\s+BIGINT\b/i.test(accountTable) &&
-    /online_suppressed_at\s+TIMESTAMPTZ\b/i.test(accountTable) &&
-    /online_suppression_reason\s+TEXT\b/i.test(accountTable) &&
-    /online_suppression_source_producer\s+TEXT\b/i.test(accountTable) &&
-    /online_suppression_source_fact_id\s+TEXT\b/i.test(accountTable) &&
-    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
+    v2068TableColumnMatches(
       accountTable,
+      "source_observed_at",
+      "TIMESTAMPTZ\\b",
+    ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "source_provenance_kind",
+      "TEXT\\b",
+    ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "source_provenance_hash",
+      "TEXT\\b",
+    ) &&
+    v2068TableColumnMatches(accountTable, "source_fact_id", "TEXT\\b") &&
+    v2068TableColumnMatches(accountTable, "source_version", "BIGINT\\b") &&
+    v2068TableColumnMatches(
+      accountTable,
+      "online_suppressed_at",
+      "TIMESTAMPTZ\\b",
+    ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "online_suppression_reason",
+      "TEXT\\b",
+    ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "online_suppression_source_producer",
+      "TEXT\\b",
+    ) &&
+    v2068TableColumnMatches(
+      accountTable,
+      "online_suppression_source_fact_id",
+      "TEXT\\b",
+    ) &&
+    /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
+      accountTable.shape,
     ) &&
     /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+REFERENCES\s+listing\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
-      accountTable,
+      accountTable.shape.replace(/\bpublic\./gi, ""),
     ) &&
     [
       "imported_on_hand",
@@ -7928,42 +8274,54 @@ function v2068StockAccountChecks(sql) {
       "fulfilled_consumption_after_source_observed_at",
       "available_to_sell",
     ].every((column) =>
-      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(accountCounts),
+      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(
+        accountCounts.shape,
+      ),
     ) &&
     /available_to_sell\s*=\s*GREATEST\s*\(\s*imported_on_hand::NUMERIC\s*-\s*active_unfulfilled_commitments::NUMERIC\s*-\s*fulfilled_consumption_after_source_observed_at::NUMERIC\s*,\s*0::NUMERIC\s*\)/i.test(
-      accountAvailable,
+      accountAvailable.shape,
     ) &&
-    /source_observed_at\s+IS\s+NULL/i.test(accountSource) &&
-    /source_provenance_kind\s+IS\s+NULL/i.test(accountSource) &&
-    /source_provenance_hash\s+IS\s+NULL/i.test(accountSource) &&
-    /source_fact_id\s+IS\s+NULL/i.test(accountSource) &&
-    /source_version\s+IS\s+NULL/i.test(accountSource) &&
-    /imported_on_hand\s*=\s*0\b/i.test(accountSource) &&
-    /source_observed_at\s+IS\s+NOT\s+NULL/i.test(accountSource) &&
-    exactStringSet(sqlInLiteralValues(accountSource, "source_provenance_kind"), [
+    /source_observed_at\s+IS\s+NULL/i.test(accountSource.shape) &&
+    /source_provenance_kind\s+IS\s+NULL/i.test(accountSource.shape) &&
+    /source_provenance_hash\s+IS\s+NULL/i.test(accountSource.shape) &&
+    /source_fact_id\s+IS\s+NULL/i.test(accountSource.shape) &&
+    /source_version\s+IS\s+NULL/i.test(accountSource.shape) &&
+    /imported_on_hand\s*=\s*0\b/i.test(accountSource.shape) &&
+    /source_observed_at\s+IS\s+NOT\s+NULL/i.test(accountSource.shape) &&
+    !/\bOR\s+TRUE\b/i.test(accountSource.shape) &&
+    exactStringSet(v2068InStringLiterals(accountSource, "source_provenance_kind"), [
       "source_field",
       "source_export_metadata",
       "operator_attested",
     ]) &&
-    /source_provenance_hash\s*~/i.test(accountSource) &&
-    /\^sha256:\[0-9a-f\]\{64\}\$/i.test(accountSource) &&
-    /source_fact_id\s*~/i.test(accountSource) &&
-    /source_version\s*>\s*0\b/i.test(accountSource) &&
-    /online_suppressed_at\s+IS\s+NULL/i.test(accountSuppression) &&
-    /online_suppression_reason\s+IS\s+NULL/i.test(accountSuppression) &&
+    v2068StringLiteralAfter(
+      accountSource,
+      /\bsource_provenance_hash\s*~/i,
+    ) === "^sha256:[0-9a-f]{64}$" &&
+    /source_fact_id\s*~/i.test(accountSource.shape) &&
+    /source_version\s*>\s*0\b/i.test(accountSource.shape) &&
+    /online_suppressed_at\s+IS\s+NULL/i.test(accountSuppression.shape) &&
+    /online_suppression_reason\s+IS\s+NULL/i.test(accountSuppression.shape) &&
     /online_suppression_source_producer\s+IS\s+NULL/i.test(
-      accountSuppression,
+      accountSuppression.shape,
     ) &&
     /online_suppression_source_fact_id\s+IS\s+NULL/i.test(
-      accountSuppression,
+      accountSuppression.shape,
     ) &&
-    /online_suppressed_at\s+IS\s+NOT\s+NULL/i.test(accountSuppression) &&
-    /online_suppression_reason\s*=\s*['"]picker_unavailable['"]/i.test(
-      accountSuppression,
+    /online_suppressed_at\s+IS\s+NOT\s+NULL/i.test(
+      accountSuppression.shape,
     ) &&
-    /version\s+BIGINT\s+NOT\s+NULL\s+DEFAULT\s+1\b/i.test(accountTable) &&
-    /listing_stock_account_version_positive_check\s+CHECK\s*\(\s*version\s*>\s*0\s*\)/i.test(
+    v2068StringLiteralAfter(
+      accountSuppression,
+      /\bonline_suppression_reason\s*=/i,
+    ) === "picker_unavailable" &&
+    v2068TableColumnMatches(
       accountTable,
+      "version",
+      "BIGINT\\s+NOT\\s+NULL\\s+DEFAULT\\s+1\\b",
+    ) &&
+    /listing_stock_account_version_positive_check\s+CHECK\s*\(\s*version\s*>\s*0\s*\)/i.test(
+      accountTable.shape,
     ) &&
     [
       "tenant_id",
@@ -7972,75 +8330,111 @@ function v2068StockAccountChecks(sql) {
       "exception_id",
       "listing_id",
     ].every((column) =>
-      new RegExp(`\\b${column}\\s+UUID\\s+NOT\\s+NULL\\b`, "i").test(
+      v2068TableColumnMatches(
         exceptionTable,
+        column,
+        "UUID\\s+NOT\\s+NULL\\b",
       ),
     ) &&
     /PRIMARY\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*exception_id\s*\)/i.test(
-      exceptionTable,
+      exceptionTable.shape,
     ) &&
     /FOREIGN\s+KEY\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+REFERENCES\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)/i.test(
-      exceptionTable,
+      exceptionTable.shape.replace(/\bpublic\./gi, ""),
     ) &&
     /UNIQUE\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*source_fact_id\s*\)/i.test(
-      exceptionTable,
+      exceptionTable.shape,
     ) &&
-    /source_fact_id\s+TEXT\s+NOT\s+NULL\b/i.test(exceptionTable) &&
-    /source_provenance_hash\s+TEXT\s+NOT\s+NULL\b/i.test(exceptionTable) &&
-    /\^sha256:\[0-9a-f\]\{64\}\$/i.test(exceptionHash) &&
+    v2068TableColumnMatches(
+      exceptionTable,
+      "source_fact_id",
+      "TEXT\\s+NOT\\s+NULL\\b",
+    ) &&
+    v2068TableColumnMatches(
+      exceptionTable,
+      "source_provenance_hash",
+      "TEXT\\s+NOT\\s+NULL\\b",
+    ) &&
+    v2068StringLiteralAfter(
+      exceptionHash,
+      /\bsource_provenance_hash\s*~/i,
+    ) === "^sha256:[0-9a-f]{64}$" &&
     [
       "imported_on_hand",
       "active_unfulfilled_commitments",
       "fulfilled_consumption_after_source_observed_at",
     ].every((column) =>
-      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(exceptionCounts),
+      new RegExp(`\\b${column}\\s*>=\\s*0\\b`, "i").test(
+        exceptionCounts.shape,
+      ),
     ) &&
     /active_unfulfilled_commitments::NUMERIC\s*\+\s*fulfilled_consumption_after_source_observed_at::NUMERIC\s*>\s*imported_on_hand::NUMERIC/i.test(
-      exceptionOvercommitted,
+      exceptionOvercommitted.shape,
     ) &&
-    /CREATE\s+INDEX\s+listing_stock_account_source_fact_idx\s+ON\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_fact_id\s*\)\s+WHERE\s+source_fact_id\s+IS\s+NOT\s+NULL\s*;/i.test(
-      normalizedSQL,
-    ) &&
-    /CREATE\s+INDEX\s+stock_overcommitment_exception_listing_detected_idx\s+ON\s+stock_overcommitment_exception\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*detected_at\s+DESC\s*\)\s*;/i.test(
-      normalizedSQL,
-    );
+    v2068OnlyStatement(
+      statementRecords,
+      /^CREATE\s+INDEX\s+listing_stock_account_source_fact_idx\s+ON\s+public\.listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*source_fact_id\s*\)\s+WHERE\s+source_fact_id\s+IS\s+NOT\s+NULL$/i,
+    ).source !== "" &&
+    v2068OnlyStatement(
+      statementRecords,
+      /^CREATE\s+INDEX\s+stock_overcommitment_exception_listing_detected_idx\s+ON\s+public\.stock_overcommitment_exception\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*detected_at\s+DESC\s*\)$/i,
+    ).source !== "";
 
-  const accountPolicy = policyDefinition(
-    sql,
-    "listing_stock_account_tenant_isolation",
-    "public.listing_stock_account",
+  const policyRecordsFor = (tableName) => {
+    const pattern = new RegExp(
+      `^CREATE\\s+POLICY\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+ON\\s+public\\.${escapeRegExp(tableName)}\\b`,
+      "i",
+    );
+    return statementRecords.flatMap((record) => {
+      const match = pattern.exec(oneLine(record.shape));
+      return match ? [{ name: match[1].toLowerCase(), record }] : [];
+    });
+  };
+  const accountPolicies = policyRecordsFor("listing_stock_account");
+  const exceptionPolicies = policyRecordsFor(
+    "stock_overcommitment_exception",
   );
-  const exceptionPolicy = policyDefinition(
-    sql,
-    "stock_overcommitment_exception_tenant_isolation",
-    "public.stock_overcommitment_exception",
-  );
+  const accountPolicy = accountPolicies[0]?.record ?? {
+    source: "",
+    shape: "",
+  };
+  const exceptionPolicy = exceptionPolicies[0]?.record ?? {
+    source: "",
+    shape: "",
+  };
+  const rlsStatements = statementRecords
+    .map((record) => oneLine(record.shape).toLowerCase())
+    .filter((statement) =>
+      /^alter table public\.(?:listing_stock_account|stock_overcommitment_exception) (?:enable|force|disable|no force) row level security$/.test(
+        statement,
+      ),
+    );
   const tenantRLSIsStrict =
-    /ALTER\s+TABLE\s+public\.listing_stock_account\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
-      activeSQL,
-    ) &&
-    /ALTER\s+TABLE\s+public\.listing_stock_account\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
-      activeSQL,
-    ) &&
-    /ALTER\s+TABLE\s+public\.stock_overcommitment_exception\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
-      activeSQL,
-    ) &&
-    /ALTER\s+TABLE\s+public\.stock_overcommitment_exception\s+FORCE\s+ROW\s+LEVEL\s+SECURITY\s*;/i.test(
-      activeSQL,
-    ) &&
+    exactStringSet(rlsStatements, [
+      "alter table public.listing_stock_account enable row level security",
+      "alter table public.listing_stock_account force row level security",
+      "alter table public.stock_overcommitment_exception enable row level security",
+      "alter table public.stock_overcommitment_exception force row level security",
+    ]) &&
     exactStringSet(
-      policyNamesForTable(sql, "public.listing_stock_account"),
+      accountPolicies.map((policy) => policy.name),
       ["listing_stock_account_tenant_isolation"],
     ) &&
     exactStringSet(
-      policyNamesForTable(sql, "public.stock_overcommitment_exception"),
+      exceptionPolicies.map((policy) => policy.name),
       ["stock_overcommitment_exception_tenant_isolation"],
     ) &&
-    tenantPolicyEnforcesCurrentTenant(accountPolicy) &&
-    tenantPolicyEnforcesCurrentTenant(exceptionPolicy);
+    /^CREATE\s+POLICY\s+listing_stock_account_tenant_isolation\s+ON\s+public\.listing_stock_account\s+FOR\s+ALL\s+USING\s*\(.+\)\s+WITH\s+CHECK\s*\(.+\)$/i.test(
+      oneLine(accountPolicy.shape),
+    ) &&
+    /^CREATE\s+POLICY\s+stock_overcommitment_exception_tenant_isolation\s+ON\s+public\.stock_overcommitment_exception\s+FOR\s+ALL\s+USING\s*\(.+\)\s+WITH\s+CHECK\s*\(.+\)$/i.test(
+      oneLine(exceptionPolicy.shape),
+    ) &&
+    tenantPolicyEnforcesCurrentTenant(accountPolicy.source) &&
+    tenantPolicyEnforcesCurrentTenant(exceptionPolicy.source);
 
-  const topLevelGrantStatements = activeStatements
-    .map(oneLine)
+  const topLevelGrantStatements = statementRecords
+    .map((record) => oneLine(record.shape))
     .filter((statement) => /^GRANT\b/i.test(statement))
     .map((statement) => statement.toLowerCase());
   const runtimeACLIsExact =
@@ -8053,41 +8447,48 @@ function v2068StockAccountChecks(sql) {
     topLevelGrantStatements.every(
       (statement) => !/\b(?:all|truncate|references|delete)\b/i.test(statement),
     ) &&
-    /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.listing_stock_account\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator\s*;/i.test(
-      activeSQL,
-    ) &&
-    /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.stock_overcommitment_exception\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator\s*;/i.test(
-      activeSQL,
-    ) &&
-    /GRANT\s+SELECT\s*,\s*INSERT\s*,\s*UPDATE\s+ON\s+TABLE\s+public\.listing_stock_account\s+TO\s+zapna_core_runtime\s*;/i.test(
-      activeSQL,
-    ) &&
-    /GRANT\s+SELECT\s*,\s*INSERT\s+ON\s+TABLE\s+public\.stock_overcommitment_exception\s+TO\s+zapna_core_runtime\s*;/i.test(
-      activeSQL,
-    ) &&
-    !/GRANT\s+[^;]*\b(?:UPDATE|DELETE)\b[^;]*ON\s+TABLE\s+public\.stock_overcommitment_exception\s+TO\s+zapna_core_runtime\s*;/i.test(
-      activeSQL,
-    );
+    v2068OnlyStatement(
+      statementRecords,
+      /^REVOKE\s+ALL\s+ON\s+TABLE\s+public\.listing_stock_account\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator$/i,
+    ).source !== "" &&
+    v2068OnlyStatement(
+      statementRecords,
+      /^REVOKE\s+ALL\s+ON\s+TABLE\s+public\.stock_overcommitment_exception\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime\s*,\s*zapna_core_migrator$/i,
+    ).source !== "";
 
-  const immutableBody = functionDefinition(
-    normalizedSQL,
-    "v2_068_reject_overcommitment_exception_mutation",
+  const immutableFunction = v2068OnlyStatement(
+    statementRecords,
+    /^CREATE\s+FUNCTION\s+public\.v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s+RETURNS\b/i,
+  );
+  const immutableBody = v2068DollarBody(
+    immutableFunction.source,
+    /\bAS\s*/i,
+    "$$",
   );
   const immutableBodyStatements = topLevelSQLStatements(
     stripSQLComments(immutableBody),
-  ).map(oneLine);
-  const normalizedTopLevelStatements = activeStatements.map(oneLine);
+  );
+  const immutableBodyRecords = v2068StatementRecords(
+    immutableBodyStatements,
+  );
+  const immutableRaise = immutableBodyRecords[0] ?? {
+    source: "",
+    shape: "",
+  };
+  const normalizedTopLevelStatements = statementRecords.map((record) =>
+    oneLine(record.shape),
+  );
+  const immutableTrigger = v2068OnlyStatement(
+    statementRecords,
+    /^CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\s+BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+public\.stock_overcommitment_exception\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)$/i,
+  );
+  const coverageTrigger = v2068OnlyStatement(
+    statementRecords,
+    /^CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\s+AFTER\s+INSERT\s+ON\s+public\.stock_snapshot\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.v2_068_cover_stock_snapshot_insert\s*\(\s*\)$/i,
+  );
   const finalTriggersRemainEnabled =
-    normalizedTopLevelStatements.filter((statement) =>
-      /^CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\b/i.test(
-        statement,
-      ),
-    ).length === 1 &&
-    normalizedTopLevelStatements.filter((statement) =>
-      /^CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\b/i.test(
-        statement,
-      ),
-    ).length === 1 &&
+    immutableTrigger.source !== "" &&
+    coverageTrigger.source !== "" &&
     !normalizedTopLevelStatements.some(
       (statement) =>
         /^DROP\s+TRIGGER\b/i.test(statement) ||
@@ -8096,60 +8497,75 @@ function v2068StockAccountChecks(sql) {
         ),
     );
   const immutableExceptionIsStrict =
-    /CREATE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)[\s\S]*?RETURNS\s+trigger[\s\S]*?SECURITY\s+INVOKER[\s\S]*?SET\s+search_path\s*=\s*pg_catalog\s*,\s*public/i.test(
-      normalizedSQL,
-    ) &&
-    /RAISE\s+EXCEPTION[\s\S]*stock_overcommitment_exception\s+is\s+immutable/i.test(
-      immutableBody,
+    /^CREATE\s+FUNCTION\s+public\.v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s+RETURNS\s+trigger\s+LANGUAGE\s+plpgsql\s+SECURITY\s+INVOKER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*public\s+AS$/i.test(
+      oneLine(immutableFunction.shape),
     ) &&
     immutableBodyStatements.length === 2 &&
-    /^BEGIN\s+RAISE\s+EXCEPTION\b/i.test(immutableBodyStatements[0]) &&
-    /^END$/i.test(immutableBodyStatements[1]) &&
-    !/\bRETURN\b/i.test(immutableBody) &&
-    /CREATE\s+TRIGGER\s+stock_overcommitment_exception_immutable\s+BEFORE\s+UPDATE\s+OR\s+DELETE\s+ON\s+stock_overcommitment_exception\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_reject_overcommitment_exception_mutation\s*\(\s*\)\s*;/i.test(
-      normalizedSQL,
+    /^BEGIN\s+RAISE\s+EXCEPTION\s+USING\s+ERRCODE\s*=\s*,\s*CONSTRAINT\s*=$/i.test(
+      oneLine(immutableRaise.shape),
     ) &&
+    v2068StringLiteralAfter(
+      immutableRaise,
+      /\bRAISE\s+EXCEPTION/i,
+    ) === "stock_overcommitment_exception is immutable" &&
+    v2068StringLiteralAfter(immutableRaise, /\bERRCODE\s*=/i) ===
+      "23514" &&
+    v2068StringLiteralAfter(immutableRaise, /\bCONSTRAINT\s*=/i) ===
+      "stock_overcommitment_exception_immutable" &&
+    /^END$/i.test(oneLine(immutableBodyRecords[1]?.shape ?? "")) &&
+    !/\bRETURN\b/i.test(sqlCodeShape(immutableBody)) &&
     finalTriggersRemainEnabled;
 
-  const coverageBody = functionDefinition(
-    normalizedSQL,
-    "v2_068_cover_stock_snapshot_insert",
+  const coverageFunction = v2068OnlyStatement(
+    statementRecords,
+    /^CREATE\s+FUNCTION\s+public\.v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s+RETURNS\b/i,
+  );
+  const coverageBody = v2068DollarBody(
+    coverageFunction.source,
+    /\bAS\s*/i,
+    "$$",
   );
   const coverageBodyStatements = topLevelSQLStatements(
     stripSQLComments(coverageBody),
-  ).map(oneLine);
+  );
+  const coverageBodyRecords = v2068StatementRecords(
+    coverageBodyStatements,
+  );
+  const boundedScan = v2068OnlyRawStatement(
+    statementRecords,
+    /^DO\s+\$v2_068_bounded_scan\$/i,
+  );
+  const boundedScanBody = v2068DollarBody(
+    boundedScan.source,
+    /^DO\s*/i,
+    "$v2_068_bounded_scan$",
+  );
+  const bootstrapShape = oneLine(
+    sqlCodeShape(boundedScanBody).replace(/\bpublic\./gi, ""),
+  );
   const bootstrapInsert =
-    /INSERT\s+INTO\s+listing_stock_account\s*\([\s\S]*?\)\s*SELECT[\s\S]*?FROM\s+stock_snapshot\s+AS\s+snapshot[\s\S]*?ORDER\s+BY\s+snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id(?:\s+RETURNING\s+1)?/i.exec(
-      normalizedSQL,
+    /INSERT\s+INTO\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*imported_on_hand\s*,\s*active_unfulfilled_commitments\s*,\s*fulfilled_consumption_after_source_observed_at\s*,\s*available_to_sell\s*,\s*version\s*\)\s+SELECT\s+snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s+FROM\s+stock_snapshot\s+AS\s+snapshot\s+ORDER\s+BY\s+snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id\s+RETURNING\s+1/i.exec(
+      bootstrapShape,
     )?.[0] ?? "";
+  const coverageInsertShape = oneLine(
+    (coverageBodyRecords[0]?.shape ?? "").replace(/\bpublic\./gi, ""),
+  );
   const zeroUnknownCoverageIsStrict =
     bootstrapInsert !== "" &&
-    !/\bquantity_available\b/i.test(bootstrapInsert) &&
-    /snapshot\.tenant_id\s*,\s*snapshot\.store_id\s*,\s*snapshot\.outlet_id\s*,\s*snapshot\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\b/i.test(
-      bootstrapInsert,
+    !/\bquantity_available\b/i.test(bootstrapShape) &&
+    /^CREATE\s+FUNCTION\s+public\.v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s+RETURNS\s+trigger\s+LANGUAGE\s+plpgsql\s+SECURITY\s+INVOKER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*public\s+AS$/i.test(
+      oneLine(coverageFunction.shape),
     ) &&
-    /CREATE\s+FUNCTION\s+v2_068_cover_stock_snapshot_insert\s*\(\s*\)[\s\S]*?RETURNS\s+trigger[\s\S]*?SECURITY\s+INVOKER[\s\S]*?SET\s+search_path\s*=\s*pg_catalog\s*,\s*public/i.test(
-      normalizedSQL,
-    ) &&
-    /INSERT\s+INTO\s+listing_stock_account/i.test(coverageBody) &&
     coverageBodyStatements.length === 3 &&
-    /^BEGIN\s+INSERT\s+INTO\s+listing_stock_account\b/i.test(
-      coverageBodyStatements[0],
+    /^BEGIN\s+INSERT\s+INTO\s+listing_stock_account\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*,\s*imported_on_hand\s*,\s*active_unfulfilled_commitments\s*,\s*fulfilled_consumption_after_source_observed_at\s*,\s*available_to_sell\s*,\s*version\s*\)\s+VALUES\s*\(\s*NEW\.tenant_id\s*,\s*NEW\.store_id\s*,\s*NEW\.outlet_id\s*,\s*NEW\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*\)\s+ON\s+CONFLICT\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+DO\s+NOTHING$/i.test(
+      coverageInsertShape,
     ) &&
-    /^RETURN\s+NEW$/i.test(coverageBodyStatements[1]) &&
-    /^END$/i.test(coverageBodyStatements[2]) &&
+    /^RETURN\s+NEW$/i.test(
+      oneLine(coverageBodyRecords[1]?.shape ?? ""),
+    ) &&
+    /^END$/i.test(oneLine(coverageBodyRecords[2]?.shape ?? "")) &&
     !/\b(?:quantity_available|source_observed_at|source_provenance_kind|source_provenance_hash|source_fact_id|source_version)\b/i.test(
-      coverageBody,
-    ) &&
-    /VALUES\s*\(\s*NEW\.tenant_id\s*,\s*NEW\.store_id\s*,\s*NEW\.outlet_id\s*,\s*NEW\.listing_id\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*,\s*1\s*\)/i.test(
-      coverageBody,
-    ) &&
-    /ON\s+CONFLICT\s*\(\s*tenant_id\s*,\s*store_id\s*,\s*outlet_id\s*,\s*listing_id\s*\)\s+DO\s+NOTHING/i.test(
-      coverageBody,
-    ) &&
-    /RETURN\s+NEW\s*;/i.test(coverageBody) &&
-    /CREATE\s+TRIGGER\s+stock_snapshot_v2_068_account_coverage\s+AFTER\s+INSERT\s+ON\s+stock_snapshot\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+v2_068_cover_stock_snapshot_insert\s*\(\s*\)\s*;/i.test(
-      normalizedSQL,
+      sqlCodeShape(coverageBody),
     ) &&
     finalTriggersRemainEnabled;
 
@@ -8190,6 +8606,22 @@ function v2068StockAccountChecks(sql) {
       [v2068StockAccountMigrationPath],
     ),
   ];
+}
+
+export function collectV2068StockAccountChecksForTest(
+  sql,
+  expectedSHA256,
+) {
+  if (
+    typeof sql !== "string" ||
+    typeof expectedSHA256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(expectedSHA256)
+  ) {
+    throw new TypeError(
+      "V2-068 semantic test checks require SQL and one lowercase SHA-256.",
+    );
+  }
+  return v2068StockAccountChecks(sql, expectedSHA256);
 }
 
 function check(condition, code, passMessage, failAction, paths) {
