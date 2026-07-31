@@ -155,40 +155,95 @@ func (q *Queries) GetV2068StockOvercommitmentExceptionBySource(ctx context.Conte
 }
 
 const insertV2068StockOvercommitmentException = `-- name: InsertV2068StockOvercommitmentException :one
-INSERT INTO public.stock_overcommitment_exception (
-  tenant_id,
-  store_id,
-  outlet_id,
-  exception_id,
-  listing_id,
-  source_fact_id,
-  source_provenance_hash,
-  imported_on_hand,
-  active_unfulfilled_commitments,
-  fulfilled_consumption_after_source_observed_at
+WITH requested AS (
+  SELECT
+    $1::uuid AS tenant_id,
+    $2::uuid AS store_id,
+    $3::uuid AS outlet_id,
+    $4::uuid AS exception_id,
+    $5::uuid AS listing_id,
+    $6::text AS source_fact_id,
+    $7::text AS source_provenance_hash,
+    $8::bigint AS imported_on_hand,
+    $9::bigint
+      AS active_unfulfilled_commitments,
+    $10::bigint
+      AS fulfilled_consumption_after_source_observed_at
+),
+inserted AS (
+  INSERT INTO public.stock_overcommitment_exception (
+    tenant_id,
+    store_id,
+    outlet_id,
+    exception_id,
+    listing_id,
+    source_fact_id,
+    source_provenance_hash,
+    imported_on_hand,
+    active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at
+  )
+  SELECT
+    tenant_id,
+    store_id,
+    outlet_id,
+    exception_id,
+    listing_id,
+    source_fact_id,
+    source_provenance_hash,
+    imported_on_hand,
+    active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at
+  FROM requested
+  ON CONFLICT (
+    tenant_id,
+    store_id,
+    outlet_id,
+    listing_id,
+    source_fact_id
+  ) DO NOTHING
+  RETURNING exception_id, listing_id, source_fact_id, source_provenance_hash,
+    imported_on_hand, active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at, detected_at
 )
-VALUES (
-  $1::uuid,
-  $2::uuid,
-  $3::uuid,
-  $4::uuid,
-  $5::uuid,
-  $6::text,
-  $7::text,
-  $8::bigint,
-  $9::bigint,
-  $10::bigint
-)
-ON CONFLICT (
-  tenant_id,
-  store_id,
-  outlet_id,
-  listing_id,
-  source_fact_id
-) DO NOTHING
-RETURNING exception_id, listing_id, source_fact_id, source_provenance_hash,
-  imported_on_hand, active_unfulfilled_commitments,
-  fulfilled_consumption_after_source_observed_at, detected_at
+SELECT
+  inserted.exception_id,
+  inserted.listing_id,
+  inserted.source_fact_id,
+  inserted.source_provenance_hash,
+  inserted.imported_on_hand,
+  inserted.active_unfulfilled_commitments,
+  inserted.fulfilled_consumption_after_source_observed_at,
+  inserted.detected_at,
+  true AS exact_match
+FROM inserted
+UNION ALL
+SELECT
+  existing.exception_id,
+  existing.listing_id,
+  existing.source_fact_id,
+  existing.source_provenance_hash,
+  existing.imported_on_hand,
+  existing.active_unfulfilled_commitments,
+  existing.fulfilled_consumption_after_source_observed_at,
+  existing.detected_at,
+  existing.exception_id = requested.exception_id
+    AND existing.source_provenance_hash = requested.source_provenance_hash
+    AND existing.imported_on_hand = requested.imported_on_hand
+    AND existing.active_unfulfilled_commitments
+      = requested.active_unfulfilled_commitments
+    AND existing.fulfilled_consumption_after_source_observed_at
+      = requested.fulfilled_consumption_after_source_observed_at
+    AS exact_match
+FROM public.stock_overcommitment_exception AS existing
+CROSS JOIN requested
+WHERE existing.tenant_id = requested.tenant_id
+  AND existing.store_id = requested.store_id
+  AND existing.outlet_id = requested.outlet_id
+  AND existing.listing_id = requested.listing_id
+  AND existing.source_fact_id = requested.source_fact_id
+  AND NOT EXISTS (SELECT 1 FROM inserted)
+LIMIT 1
 `
 
 type InsertV2068StockOvercommitmentExceptionParams struct {
@@ -213,6 +268,7 @@ type InsertV2068StockOvercommitmentExceptionRow struct {
 	ActiveUnfulfilledCommitments              int64
 	FulfilledConsumptionAfterSourceObservedAt int64
 	DetectedAt                                pgtype.Timestamptz
+	ExactMatch                                bool
 }
 
 func (q *Queries) InsertV2068StockOvercommitmentException(ctx context.Context, db DBTX, arg InsertV2068StockOvercommitmentExceptionParams) (InsertV2068StockOvercommitmentExceptionRow, error) {
@@ -238,6 +294,7 @@ func (q *Queries) InsertV2068StockOvercommitmentException(ctx context.Context, d
 		&i.ActiveUnfulfilledCommitments,
 		&i.FulfilledConsumptionAfterSourceObservedAt,
 		&i.DetectedAt,
+		&i.ExactMatch,
 	)
 	return i, err
 }

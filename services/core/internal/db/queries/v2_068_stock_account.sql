@@ -124,40 +124,95 @@ RETURNING stock_snapshot_id, listing_id, quantity_available, stock_state,
   source_import_run_id, freshness_at, version, updated_at;
 
 -- name: InsertV2068StockOvercommitmentException :one
-INSERT INTO public.stock_overcommitment_exception (
-  tenant_id,
-  store_id,
-  outlet_id,
-  exception_id,
-  listing_id,
-  source_fact_id,
-  source_provenance_hash,
-  imported_on_hand,
-  active_unfulfilled_commitments,
-  fulfilled_consumption_after_source_observed_at
+WITH requested AS (
+  SELECT
+    @tenant_id::uuid AS tenant_id,
+    @store_id::uuid AS store_id,
+    @outlet_id::uuid AS outlet_id,
+    @exception_id::uuid AS exception_id,
+    @listing_id::uuid AS listing_id,
+    @source_fact_id::text AS source_fact_id,
+    @source_provenance_hash::text AS source_provenance_hash,
+    @imported_on_hand::bigint AS imported_on_hand,
+    @active_unfulfilled_commitments::bigint
+      AS active_unfulfilled_commitments,
+    @fulfilled_consumption_after_source_observed_at::bigint
+      AS fulfilled_consumption_after_source_observed_at
+),
+inserted AS (
+  INSERT INTO public.stock_overcommitment_exception (
+    tenant_id,
+    store_id,
+    outlet_id,
+    exception_id,
+    listing_id,
+    source_fact_id,
+    source_provenance_hash,
+    imported_on_hand,
+    active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at
+  )
+  SELECT
+    tenant_id,
+    store_id,
+    outlet_id,
+    exception_id,
+    listing_id,
+    source_fact_id,
+    source_provenance_hash,
+    imported_on_hand,
+    active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at
+  FROM requested
+  ON CONFLICT (
+    tenant_id,
+    store_id,
+    outlet_id,
+    listing_id,
+    source_fact_id
+  ) DO NOTHING
+  RETURNING exception_id, listing_id, source_fact_id, source_provenance_hash,
+    imported_on_hand, active_unfulfilled_commitments,
+    fulfilled_consumption_after_source_observed_at, detected_at
 )
-VALUES (
-  @tenant_id::uuid,
-  @store_id::uuid,
-  @outlet_id::uuid,
-  @exception_id::uuid,
-  @listing_id::uuid,
-  @source_fact_id::text,
-  @source_provenance_hash::text,
-  @imported_on_hand::bigint,
-  @active_unfulfilled_commitments::bigint,
-  @fulfilled_consumption_after_source_observed_at::bigint
-)
-ON CONFLICT (
-  tenant_id,
-  store_id,
-  outlet_id,
-  listing_id,
-  source_fact_id
-) DO NOTHING
-RETURNING exception_id, listing_id, source_fact_id, source_provenance_hash,
-  imported_on_hand, active_unfulfilled_commitments,
-  fulfilled_consumption_after_source_observed_at, detected_at;
+SELECT
+  inserted.exception_id,
+  inserted.listing_id,
+  inserted.source_fact_id,
+  inserted.source_provenance_hash,
+  inserted.imported_on_hand,
+  inserted.active_unfulfilled_commitments,
+  inserted.fulfilled_consumption_after_source_observed_at,
+  inserted.detected_at,
+  true AS exact_match
+FROM inserted
+UNION ALL
+SELECT
+  existing.exception_id,
+  existing.listing_id,
+  existing.source_fact_id,
+  existing.source_provenance_hash,
+  existing.imported_on_hand,
+  existing.active_unfulfilled_commitments,
+  existing.fulfilled_consumption_after_source_observed_at,
+  existing.detected_at,
+  existing.exception_id = requested.exception_id
+    AND existing.source_provenance_hash = requested.source_provenance_hash
+    AND existing.imported_on_hand = requested.imported_on_hand
+    AND existing.active_unfulfilled_commitments
+      = requested.active_unfulfilled_commitments
+    AND existing.fulfilled_consumption_after_source_observed_at
+      = requested.fulfilled_consumption_after_source_observed_at
+    AS exact_match
+FROM public.stock_overcommitment_exception AS existing
+CROSS JOIN requested
+WHERE existing.tenant_id = requested.tenant_id
+  AND existing.store_id = requested.store_id
+  AND existing.outlet_id = requested.outlet_id
+  AND existing.listing_id = requested.listing_id
+  AND existing.source_fact_id = requested.source_fact_id
+  AND NOT EXISTS (SELECT 1 FROM inserted)
+LIMIT 1;
 
 -- name: GetV2068StockOvercommitmentExceptionBySource :one
 SELECT exception_id, listing_id, source_fact_id, source_provenance_hash,

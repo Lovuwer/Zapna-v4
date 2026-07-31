@@ -84,12 +84,16 @@ func TestV2068StockAccountQueryIntegration(t *testing.T) {
 			accountResult.FulfilledConsumptionAfterSourceObservedAt != 0 {
 			return errors.New("account rebase did not preserve counters and increment once")
 		}
-		if _, err := queries.InsertV2068StockOvercommitmentException(
+		exception, err := queries.InsertV2068StockOvercommitmentException(
 			ctx,
 			tx,
 			v2068ExceptionParams(t, params, "apply:rebase-query"),
-		); err != nil {
+		)
+		if err != nil {
 			return err
+		}
+		if !exception.ExactMatch {
+			return errors.New("new exception did not return an exact match")
 		}
 		projection, err := queries.UpdateV2068StockProjection(ctx, tx, UpdateV2068StockProjectionParams{
 			QuantityAvailable: "0.000",
@@ -151,12 +155,13 @@ func TestV2068StockAccountQueryIntegration(t *testing.T) {
 		}); !errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("stale account CAS unexpectedly succeeded")
 		}
-		if _, err := queries.InsertV2068StockOvercommitmentException(
+		replayed, err := queries.InsertV2068StockOvercommitmentException(
 			ctx,
 			tx,
 			v2068ExceptionParams(t, params, "apply:rebase-query"),
-		); !errors.Is(err, pgx.ErrNoRows) {
-			return errors.New("identical exception replay unexpectedly inserted a second row")
+		)
+		if err != nil || !replayed.ExactMatch {
+			return errors.New("identical exception replay did not resolve to the stored fact")
 		}
 		existing, err := queries.GetV2068StockOvercommitmentExceptionBySource(
 			ctx,
@@ -179,11 +184,16 @@ func TestV2068StockAccountQueryIntegration(t *testing.T) {
 		}
 		conflicting := v2068ExceptionParams(t, params, "apply:rebase-query")
 		conflicting.ImportedOnHand = 1
-		if _, err := queries.InsertV2068StockOvercommitmentException(ctx, tx, conflicting); !errors.Is(err, pgx.ErrNoRows) {
-			return errors.New("conflicting exception fact unexpectedly replaced immutable evidence")
+		conflict, err := queries.InsertV2068StockOvercommitmentException(ctx, tx, conflicting)
+		if err != nil {
+			return err
 		}
-		if existing.ImportedOnHand == conflicting.ImportedOnHand {
-			return errors.New("conflicting exception reuse was not detectable from stored evidence")
+		if conflict.ExactMatch {
+			return errors.New("conflicting exception fact was accepted as an identical replay")
+		}
+		if conflict.ImportedOnHand != existing.ImportedOnHand ||
+			conflict.SourceProvenanceHash != existing.SourceProvenanceHash {
+			return errors.New("conflicting exception reuse mutated immutable evidence")
 		}
 		return nil
 	})

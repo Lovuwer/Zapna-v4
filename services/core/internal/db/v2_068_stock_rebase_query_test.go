@@ -21,6 +21,8 @@ func TestV2068StockAccountQuery(t *testing.T) {
 		"@preserved_fulfilled_consumption_after_source_observed_at::bigint",
 		"ON CONFLICT (",
 		") DO NOTHING",
+		"true AS exact_match",
+		"AS exact_match",
 	} {
 		if !strings.Contains(source, required) {
 			t.Errorf("V2-068 rebase query source missing %q", required)
