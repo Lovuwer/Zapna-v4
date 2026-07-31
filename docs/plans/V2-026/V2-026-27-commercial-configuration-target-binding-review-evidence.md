@@ -73,7 +73,7 @@ recorded for future test-hardening work.
 ```text
 slice_scope_verdict: APPROVE_SLICE_SCOPE
 production_readiness_verdict: BLOCK_NOT_PRODUCTION_READY
-V2_039_PLAN_09_GATE: OPEN_AFTER_THIS_REVIEW_LEDGER_IS_MERGED
+V2_039_PLAN_09_GATE: OPEN
 V2_050_WIRING_GATE: BLOCKED
 PLAN_26_WIRING_STATE: UNWIRED
 V2_039_PLANS_09_10_REVALIDATION_MERGE_SHA: a55222191fd4cfd5d0256c23b20837ce8d0981f9
@@ -84,7 +84,7 @@ LUNA_MAX_REVIEW_MODEL: gpt-5.6-luna
 LUNA_MAX_REVIEW_REASONING: max
 ```
 
-After the commit containing this ledger is merged and proven an ancestor of
-the V2-039 Plan 09 execution base, `V2_039_PLAN_09_GATE` is `OPEN`. Plan 26
-remains intentionally unwired; only the later serialized V2-050 integration
-may open its wiring gate.
+The approving ledger was merged at
+`daf4687d2e924c624de406cb3df7381ea4f05796`, so
+`V2_039_PLAN_09_GATE` is now `OPEN`. Plan 26 remains intentionally unwired;
+only the later serialized V2-050 integration may open its wiring gate.
