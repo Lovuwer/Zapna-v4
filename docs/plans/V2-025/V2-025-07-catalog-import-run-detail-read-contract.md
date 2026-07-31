@@ -88,9 +88,10 @@ into a nullable value and validates a present database value before
 conversion; only a confirmed SQL `NULL` becomes the product detail's empty
 string/absent value. The store and service preserve summary presence with
 `*PreviewSummary`; a zero-value summary never stands in for SQL `NULL`. Every
-present hash is canonical lowercase SHA-256 hex matching `^[0-9a-f]{64}$`;
-reject uppercase, a `sha256:` prefix, empty-but-present text, wrong length,
-non-hex, or surrounding whitespace as corruption. Do not emit
+present hash is the canonical prefixed lowercase SHA-256 form matching
+`^sha256:[0-9a-f]{64}$`; reject a missing or wrong prefix, uppercase prefix or
+hex, empty-but-present text, wrong length, non-hex, or surrounding whitespace
+as corruption. Do not emit
 `projection_hash`; V2-025 defines no generic projection-hash algorithm.
 
 Exact state/presence matrix:
@@ -98,8 +99,8 @@ Exact state/presence matrix:
 | State | `preview_hash` | `approved_decision_set_hash` | `summary` |
 |---|---|---|---|
 | `created`, `validating`, `validation_failed`, `cancelled`, `superseded` | Absent | Absent | Absent |
-| `preview_ready`, `review_in_progress`, `approval_revoked` | Required valid SHA-256 | Absent | Required and bounded |
-| `approved`, `applying`, `applied`, `apply_failed`, `repair_required` | Required valid SHA-256 | Required valid SHA-256 | Required and bounded |
+| `preview_ready`, `review_in_progress`, `approval_revoked` | Required canonical `sha256:` digest | Absent | Required and bounded |
+| `approved`, `applying`, `applied`, `apply_failed`, `repair_required` | Required canonical `sha256:` digest | Required canonical `sha256:` digest | Required and bounded |
 
 Any other presence combination is persisted-state corruption and maps to
 `503 system.dependency_unready`; the handler never repairs, omits a required
@@ -216,7 +217,12 @@ if ($code -ne 0) { exit $code }
 Prove field mapping, nullable profile/hashes, enum/version/hash corruption,
 cross-tenant/store/outlet concealment, cancellation, timeout, and DB failure.
 Run table tests for every state/presence row above, SQL `NULL` versus present
-summary, and each rejected SHA-256 form.
+summary, and these exact rejected hash cases for both named hash fields:
+missing prefix, wrong prefix, uppercase prefix, uppercase hex, short/long
+length, non-hex, leading/trailing whitespace, and empty-but-present text.
+Also prove an adapter-confirmed absent/empty value is rejected in every state
+where the matrix requires that hash, while any present value is rejected in a
+state where the matrix requires it absent.
 
 - [ ] **Step 2: Implement the adapter**
 
