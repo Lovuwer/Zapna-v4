@@ -592,6 +592,10 @@ const v2068BoundedPostflightBodySHA256 =
   "dd5a83fcdfac68334cd1e768be14cf277a3e68cd6517d901183ab8848d271ca1";
 const v2068FinalInvariantsBodySHA256 =
   "1842ca36cc65c05a607b97048f2970e591dccf6bd26689b083244ffc077a38fd";
+const v2068StockAccountTableBodySHA256 =
+  "2868f8b055bf9a07ef3d826408d17047018a60a5165020215aea9eb0ff8238fa";
+const v2068OvercommitmentTableBodySHA256 =
+  "0833372b204d6c96829cf46ff45ca99e22c9237f7638853454c65a3032f8a90e";
 const v2050Tables = [
   "api_namespace_registry",
   "api_route_version",
@@ -8297,6 +8301,12 @@ function v2068StockAccountChecks(sql, expectedSHA256) {
   const stockAccountSchemaIsStrict =
     accountTable.source !== "" &&
     exceptionTable.source !== "" &&
+    createHash("sha256")
+      .update(accountTable.source, "utf8")
+      .digest("hex") === v2068StockAccountTableBodySHA256 &&
+    createHash("sha256")
+      .update(exceptionTable.source, "utf8")
+      .digest("hex") === v2068OvercommitmentTableBodySHA256 &&
     [
       "tenant_id",
       "store_id",
