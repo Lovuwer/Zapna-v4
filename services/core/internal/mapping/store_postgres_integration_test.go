@@ -432,8 +432,8 @@ func seedV2035MappingFixture(t *testing.T, ctx context.Context, pool *pgxpool.Po
 			  row_hash,row_state
 			) VALUES (
 			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
-			  'csv',2,'["Item Name","Selling Price","Stock Qty"]'::jsonb,
-			  '{"Item Name":"Rice","Selling Price":"100.00","Stock Qty":"5"}'::jsonb,
+			  'csv',2,'["Item Name","Selling Price","Closing Stock"]'::jsonb,
+			  '{"Item Name":"Rice","Selling Price":"100.00","Closing Stock":"5"}'::jsonb,
 			  '{"display_name":"Rice","selling_price_paise":"10000","stock_quantity":"5"}'::jsonb,
 			  '[]'::jsonb,$6,'staged'
 			)
