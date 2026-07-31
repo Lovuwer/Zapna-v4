@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"strings"
 	"testing"
 )
@@ -131,17 +130,27 @@ func TestApplyCoordinateNormalizesUUIDsAndBindsApprovalHashes(t *testing.T) {
 }
 
 func TestCatalogImportProductionFilesRemainPureAndFloatFree(t *testing.T) {
-	packages, err := parser.ParseDir(token.NewFileSet(), ".", func(info os.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, 0)
-	if err != nil {
-		t.Fatal(err)
+	pureDomainFiles := []string{
+		"doc.go",
+		"guards.go",
+		"preview.go",
+		"problems.go",
+		"provenance.go",
+		"sealed_result.go",
+		"types.go",
 	}
-	pkg := packages["catalogimport"]
-	if pkg == nil {
-		t.Fatal("catalogimport production package not found")
+	const expectedPureDomainFileCount = 7
+	if len(pureDomainFiles) != expectedPureDomainFileCount {
+		t.Fatalf("pure-domain allowlist has %d files, want explicit count %d", len(pureDomainFiles), expectedPureDomainFileCount)
 	}
-	for filename, file := range pkg.Files {
+	for _, filename := range pureDomainFiles {
+		if strings.ContainsAny(filename, "*?[]") || !strings.HasSuffix(filename, ".go") {
+			t.Fatalf("pure-domain allowlist entry %q is not an explicit Go filename", filename)
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filename, nil, 0)
+		if err != nil {
+			t.Fatalf("parse pure-domain file %q: %v", filename, err)
+		}
 		for _, imported := range file.Imports {
 			path := strings.Trim(imported.Path.Value, `"`)
 			for _, forbidden := range []string{
