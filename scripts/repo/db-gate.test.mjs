@@ -1607,6 +1607,22 @@ test("V2-035 database gate rejects resolver, RLS, recovery-query, and Down drift
       query: v2035MappingQueryFixture,
     },
     {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "IF FALSE -- pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationFixture.replace(
+        "IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')",
+        "IF FALSE /* outer /* pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER') */ nested */",
+      ),
+      query: v2035MappingQueryFixture,
+    },
+    {
       expectedCode: "DRIFT-DB-V2-035-MAPPING-RLS",
       migration: v2035MappingMigrationFixture.replace(
         "ALTER TABLE public.mapping_profile FORCE ROW LEVEL SECURITY;",
