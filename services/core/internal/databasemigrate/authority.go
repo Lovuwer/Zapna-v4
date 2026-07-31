@@ -121,30 +121,32 @@ var expectedV2026RegistryColumns = []v2026RegistryColumnState{
 	{Name: "disabled_by_actor_id", Type: "uuid"},
 }
 
-var expectedV2026RegistryConstraintNames = []string{
-	"auth_step_up_action_allowed_actor_types_check",
-	"auth_step_up_action_audit_event_check",
-	"auth_step_up_action_capability_check",
-	"auth_step_up_action_disabled_by_actor_id_fkey",
-	"auth_step_up_action_disabled_metadata_check",
-	"auth_step_up_action_enforcement_mode_check",
-	"auth_step_up_action_key_check",
-	"auth_step_up_action_owner_spec_check",
-	"auth_step_up_action_pkey",
-	"auth_step_up_action_proof_policy_check",
-	"auth_step_up_action_registry_version_check",
-	"auth_step_up_action_route_patterns_check",
-	"auth_step_up_action_route_patterns_no_blank_check",
-	"auth_step_up_action_target_binding_check",
-	"auth_step_up_action_ttl_seconds_check",
-	"auth_step_up_action_two_person_policy_check",
+var expectedV2026RegistryConstraints = []string{
+	"auth_step_up_action_allowed_actor_types_check\x1fCHECK (COALESCE(array_length(allowed_actor_types, 1), 0) > 0 AND allowed_actor_types <@ ARRAY['customer'::text, 'tenant_member'::text, 'platform_member'::text])",
+	"auth_step_up_action_audit_event_check\x1fCHECK (audit_event = ANY (ARRAY['auth.step_up.challenge_created'::text, 'auth.step_up.proof_verified'::text, 'auth.step_up.denied'::text, 'auth.step_up.consumed'::text]))",
+	"auth_step_up_action_capability_check\x1fCHECK (length(capability) >= 3 AND length(capability) <= 160)",
+	"auth_step_up_action_disabled_by_actor_id_fkey\x1fFOREIGN KEY (disabled_by_actor_id) REFERENCES auth_actor_identity(actor_id)",
+	"auth_step_up_action_disabled_metadata_check\x1fCHECK (enforcement_mode = 'disabled'::text AND disabled_at IS NOT NULL AND disabled_reason IS NOT NULL AND disabled_by_actor_id IS NOT NULL OR enforcement_mode <> 'disabled'::text AND disabled_at IS NULL AND disabled_reason IS NULL AND disabled_by_actor_id IS NULL)",
+	"auth_step_up_action_enforcement_mode_check\x1fCHECK (enforcement_mode = ANY (ARRAY['shadow'::text, 'enforce'::text, 'disabled'::text]))",
+	"auth_step_up_action_key_check\x1fCHECK (action_key ~ '^[a-z][a-z0-9_]*$'::text)",
+	"auth_step_up_action_owner_spec_check\x1fCHECK (length(owner_spec_id) >= 3 AND length(owner_spec_id) <= 40)",
+	"auth_step_up_action_pkey\x1fPRIMARY KEY (action_key)",
+	"auth_step_up_action_proof_policy_check\x1fCHECK (proof_policy = ANY (ARRAY['customer_otp_device'::text, 'customer_old_and_new_phone_device'::text, 'staff_totp_or_webauthn'::text, 'staff_strong_plus_two_person'::text, 'customer_or_staff_strong'::text]))",
+	"auth_step_up_action_registry_version_check\x1fCHECK (registry_version >= 1)",
+	"auth_step_up_action_route_patterns_check\x1fCHECK (COALESCE(array_length(route_patterns, 1), 0) > 0 OR enabled = false)",
+	"auth_step_up_action_route_patterns_no_blank_check\x1fCHECK (array_position(route_patterns, ''::text) IS NULL)",
+	"auth_step_up_action_target_binding_check\x1fCHECK (target_binding = ANY (ARRAY['none'::text, 'actor'::text, 'tenant'::text, 'resource'::text, 'case'::text]))",
+	"auth_step_up_action_ttl_seconds_check\x1fCHECK (ttl_seconds >= 60 AND ttl_seconds <= 300)",
+	"auth_step_up_action_two_person_policy_check\x1fCHECK (two_person_policy = ANY (ARRAY['not_required'::text, 'required'::text, 'conditional_by_payload'::text]))",
 }
 
-var expectedV2026RegistryIndexNames = []string{
-	"auth_step_up_action_pkey",
-	"auth_step_up_action_registry_version_idx",
-	"auth_step_up_action_route_patterns_idx",
+var expectedV2026RegistryIndexes = []string{
+	"auth_step_up_action_pkey\x1fCREATE UNIQUE INDEX auth_step_up_action_pkey ON public.auth_step_up_action USING btree (action_key)",
+	"auth_step_up_action_registry_version_idx\x1fCREATE INDEX auth_step_up_action_registry_version_idx ON public.auth_step_up_action USING btree (registry_version)",
+	"auth_step_up_action_route_patterns_idx\x1fCREATE INDEX auth_step_up_action_route_patterns_idx ON public.auth_step_up_action USING gin (route_patterns)",
 }
+
+var expectedV2026RegistryTriggers = []string{}
 
 var v2033CutoverFunctionSignatures = []string{
 	"import_parser_jsonb_string_array(jsonb)",
@@ -1334,15 +1336,6 @@ func expectedV2026RegistryPolicy() v2026RegistryPolicyState {
 	}
 }
 
-func v2026RegistryInventoryNames(inventory []string) []string {
-	result := make([]string, len(inventory))
-	for index, entry := range inventory {
-		name, _, _ := strings.Cut(entry, "\x1f")
-		result[index] = name
-	}
-	return result
-}
-
 func hashV2026RegistryCatalogSecurity(state v2026RegistryAuthorityState) string {
 	digest := sha256.New()
 	_, _ = fmt.Fprintf(digest, "%s\x1e", state.Owner)
@@ -1358,14 +1351,24 @@ func hashV2026RegistryCatalogSecurity(state v2026RegistryAuthorityState) string 
 	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
+func expectedV2026RegistryCatalogSecuritySHA256(applicationRole string) string {
+	return hashV2026RegistryCatalogSecurity(v2026RegistryAuthorityState{
+		Owner:       applicationRole,
+		Columns:     expectedV2026RegistryColumns,
+		Constraints: expectedV2026RegistryConstraints,
+		Indexes:     expectedV2026RegistryIndexes,
+		Triggers:    expectedV2026RegistryTriggers,
+	})
+}
+
 func validateV2026RegistryAuthority(state v2026RegistryAuthorityState, applicationRole string) (v2026RegistryAuthorityPhase, error) {
 	expectedPolicy := expectedV2026RegistryPolicy()
 	if state.Owner != applicationRole || state.RLSForced ||
 		!slices.Equal(state.Columns, expectedV2026RegistryColumns) ||
-		!slices.Equal(v2026RegistryInventoryNames(state.Constraints), expectedV2026RegistryConstraintNames) ||
-		!slices.Equal(v2026RegistryInventoryNames(state.Indexes), expectedV2026RegistryIndexNames) ||
-		len(state.Triggers) != 0 ||
-		state.CatalogSecuritySHA256 != hashV2026RegistryCatalogSecurity(state) {
+		!slices.Equal(state.Constraints, expectedV2026RegistryConstraints) ||
+		!slices.Equal(state.Indexes, expectedV2026RegistryIndexes) ||
+		!slices.Equal(state.Triggers, expectedV2026RegistryTriggers) ||
+		state.CatalogSecuritySHA256 != expectedV2026RegistryCatalogSecuritySHA256(applicationRole) {
 		return 0, errors.New("V2-026 registry catalog security contract failed")
 	}
 	if !state.RLSEnabled && len(state.Policies) == 0 &&

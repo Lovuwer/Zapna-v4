@@ -975,6 +975,48 @@ func TestV2026RegistryAuthorityAcceptsOnlyLegacyOrExactPhase(t *testing.T) {
 	}
 }
 
+func TestV2026RegistryCatalogDefinitionsRequireExactOrderedInventory(t *testing.T) {
+	exact := validV2026RegistryAuthorityState(v2026RegistryAuthorityExact)
+	if _, err := validateV2026RegistryAuthority(exact, "application"); err != nil {
+		t.Fatalf("exact V2-026 registry catalog rejected: %v", err)
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*v2026RegistryAuthorityState)
+	}{
+		{
+			name: "same-name altered check constraint",
+			mutate: func(state *v2026RegistryAuthorityState) {
+				name, _, _ := strings.Cut(state.Constraints[0], "\x1f")
+				state.Constraints[0] = name + "\x1fCHECK (true)"
+			},
+		},
+		{
+			name: "same-name altered index",
+			mutate: func(state *v2026RegistryAuthorityState) {
+				name, _, _ := strings.Cut(state.Indexes[1], "\x1f")
+				state.Indexes[1] = name + "\x1fCREATE INDEX " + name +
+					" ON public.auth_step_up_action USING btree (registry_version DESC)"
+			},
+		},
+		{
+			name: "unexpected trigger",
+			mutate: func(state *v2026RegistryAuthorityState) {
+				state.Triggers = []string{"auth_step_up_action_hostile\x1fCREATE TRIGGER auth_step_up_action_hostile"}
+			},
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			hostile := exact.clone()
+			testCase.mutate(&hostile)
+			hostile.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(hostile)
+			if _, err := validateV2026RegistryAuthority(hostile, "application"); err == nil {
+				t.Fatal("V2-026 registry catalog definition drift was accepted")
+			}
+		})
+	}
+}
+
 func TestV2026RegistryPolicyRequiresExactSixKeyBarrier(t *testing.T) {
 	exact := validV2026RegistryAuthorityState(v2026RegistryAuthorityExact)
 	if _, err := validateV2026RegistryAuthority(exact, "application"); err != nil {
@@ -1022,6 +1064,17 @@ func TestValidateMigrationSnapshotRejectsV2026RegistryAuthorityDrift(t *testing.
 		}},
 		{name: "FORCE RLS", mutate: func(state *v2026RegistryAuthorityState) { state.RLSForced = true }},
 		{name: "policy drift", mutate: func(state *v2026RegistryAuthorityState) { state.Policies[0].Using = "true" }},
+		{name: "same-name altered check constraint", mutate: func(state *v2026RegistryAuthorityState) {
+			name, _, _ := strings.Cut(state.Constraints[0], "\x1f")
+			state.Constraints[0] = name + "\x1fCHECK (true)"
+			state.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(*state)
+		}},
+		{name: "same-name altered index", mutate: func(state *v2026RegistryAuthorityState) {
+			name, _, _ := strings.Cut(state.Indexes[1], "\x1f")
+			state.Indexes[1] = name + "\x1fCREATE INDEX " + name +
+				" ON public.auth_step_up_action USING btree (registry_version DESC)"
+			state.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(*state)
+		}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			hostile := snapshot.clone()
@@ -1513,24 +1566,17 @@ func validV2026RegistryAuthorityState(phase v2026RegistryAuthorityPhase) v2026Re
 	state := v2026RegistryAuthorityState{
 		Owner:       "application",
 		Columns:     slices.Clone(expectedV2026RegistryColumns),
-		Constraints: appendRegistryInventoryDefinitions(expectedV2026RegistryConstraintNames),
-		Indexes:     appendRegistryInventoryDefinitions(expectedV2026RegistryIndexNames),
+		Constraints: slices.Clone(expectedV2026RegistryConstraints),
+		Indexes:     slices.Clone(expectedV2026RegistryIndexes),
+		Triggers:    slices.Clone(expectedV2026RegistryTriggers),
 	}
 	if phase == v2026RegistryAuthorityExact {
 		state.RLSEnabled = true
 		state.ColumnACL = expectedV2026RegistryOwnerColumnACL()
 		state.Policies = []v2026RegistryPolicyState{expectedV2026RegistryPolicy()}
 	}
-	state.CatalogSecuritySHA256 = hashV2026RegistryCatalogSecurity(state)
+	state.CatalogSecuritySHA256 = expectedV2026RegistryCatalogSecuritySHA256(state.Owner)
 	return state
-}
-
-func appendRegistryInventoryDefinitions(names []string) []string {
-	result := make([]string, len(names))
-	for index, name := range names {
-		result[index] = name + "\x1ftest definition"
-	}
-	return result
 }
 
 func validSchemaAuthority() []schemaAuthorityState {

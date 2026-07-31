@@ -86,9 +86,10 @@ func TestAuthorityCutoverGrantsExactV2026RegistryBarrierAndIsIdempotent(t *testi
 
 func TestAuthorityCutoverRejectsV2026RegistryAuthorityDriftWithoutMutation(t *testing.T) {
 	tests := []struct {
-		name      string
-		exact     bool
-		statement func(*authorityIntegrationHarness) string
+		name                     string
+		exact                    bool
+		verifyMigrationPreflight bool
+		statement                func(*authorityIntegrationHarness) string
 	}{
 		{name: "broad relation SELECT", statement: func(*authorityIntegrationHarness) string {
 			return `GRANT SELECT ON public.auth_step_up_action TO zapna_core_owner`
@@ -173,6 +174,26 @@ func TestAuthorityCutoverRejectsV2026RegistryAuthorityDriftWithoutMutation(t *te
 				ON public.auth_step_up_action USING (action_key = 'catalog_import_apply')
 				WITH CHECK (action_key = 'catalog_import_approve')`
 		}},
+		{
+			name:                     "same-name altered check constraint",
+			verifyMigrationPreflight: true,
+			statement: func(*authorityIntegrationHarness) string {
+				return `ALTER TABLE public.auth_step_up_action
+					DROP CONSTRAINT auth_step_up_action_registry_version_check;
+					ALTER TABLE public.auth_step_up_action
+					ADD CONSTRAINT auth_step_up_action_registry_version_check
+					CHECK (registry_version >= 0)`
+			},
+		},
+		{
+			name:                     "same-name altered index",
+			verifyMigrationPreflight: true,
+			statement: func(*authorityIntegrationHarness) string {
+				return `DROP INDEX public.auth_step_up_action_registry_version_idx;
+					CREATE INDEX auth_step_up_action_registry_version_idx
+					ON public.auth_step_up_action (registry_version DESC)`
+			},
+		},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -184,6 +205,9 @@ func TestAuthorityCutoverRejectsV2026RegistryAuthorityDriftWithoutMutation(t *te
 			}
 			execAuthorityAdmin(t, harness, testCase.statement(harness))
 			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+			if testCase.verifyMigrationPreflight {
+				assertMigrationPreflightRejectsWithoutMutation(t, harness)
+			}
 		})
 	}
 }
