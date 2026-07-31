@@ -6525,24 +6525,66 @@ function v2025CatalogImportChecks(
 }
 
 function v2025WorkflowFoundationRepairIsStrict(sql) {
-  const required = [
-    "CREATE UNIQUE INDEX catalog_import_run_v2_025_active_parse_generation_unique",
-    "state NOT IN ('applied', 'cancelled', 'superseded')",
-    "CREATE OR REPLACE FUNCTION public.enforce_catalog_import_row_decision_write_v1()",
-    "SECURITY INVOKER",
-    "TG_OP = 'DELETE'",
-    "catalog_import_decision_approval_active",
-    "BEFORE INSERT OR UPDATE OR DELETE ON public.catalog_import_row_decision",
-    "GRANT DELETE ON public.catalog_import_row_decision TO zapna_core_runtime",
-    "REVOKE ALL ON FUNCTION public.enforce_catalog_import_row_decision_write_v1()",
-    "v2_025_workflow_foundation_repair_expand_only",
+  const active = stripSQLComments(stripGooseDownSections(sql));
+  const statements = topLevelSQLStatements(active);
+  if (
+    statements.length !== 6
+    || statements.some((statement) => statement.startsWith("__unparsed_sql__"))
+    || !namedIndexMatches(active, {
+      name: "catalog_import_run_v2_025_active_parse_generation_unique",
+      table: "public.catalog_import_run",
+      unique: true,
+      columns: ["tenant_id", "store_id", "outlet_id", "parse_run_id"],
+      predicate: "state NOT IN ('applied', 'cancelled', 'superseded')",
+    })
+  ) {
+    return false;
+  }
+
+  const functionStatement = statements[1] ?? "";
+  const functionHeader = oneLine(stripSQLStringLiterals(functionStatement));
+  const functionBodies = sqlDollarQuotedBodies(functionStatement);
+  const normalizedFunctionBody =
+    functionBodies.length === 1
+      ? oneLine(stripSQLComments(functionBodies[0] ?? ""))
+      : "";
+  const statementPatterns = [
+    /^CREATE\s+UNIQUE\s+INDEX\s+catalog_import_run_v2_025_active_parse_generation_unique\s+ON\s+public\.catalog_import_run\b/i,
+    /^CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)\s+RETURNS\s+trigger\s+LANGUAGE\s+plpgsql\s+SECURITY\s+INVOKER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*pg_temp\s+AS$/i,
+    /^DROP\s+TRIGGER\s+catalog_import_row_decision_write_guard\s+ON\s+public\.catalog_import_row_decision$/i,
+    /^CREATE\s+TRIGGER\s+catalog_import_row_decision_write_guard\s+BEFORE\s+INSERT\s+OR\s+UPDATE\s+OR\s+DELETE\s+ON\s+public\.catalog_import_row_decision\s+FOR\s+EACH\s+ROW\s+EXECUTE\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)$/i,
+    /^GRANT\s+DELETE\s+ON\s+public\.catalog_import_row_decision\s+TO\s+zapna_core_runtime$/i,
+    /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.enforce_catalog_import_row_decision_write_v1\s*\(\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime$/i,
   ];
-  const upper = sql.toUpperCase();
-  return sql.trim() !== ""
-    && required.every((fragment) => sql.includes(fragment))
-    && !["SECURITY DEFINER", "DROP TABLE", "TRUNCATE"].some(
-      (fragment) => upper.includes(fragment),
-    );
+  if (
+    !statements.every((statement, index) =>
+      statementPatterns[index]?.test(
+        index === 1 ? functionHeader : oneLine(statement),
+      ),
+    )
+    || createHash("sha256")
+      .update(normalizedFunctionBody, "utf8")
+      .digest("hex") !==
+      "1177882cf62d298016535936e415a55c85e279c4c1671b76a848ca6faaf4281c"
+  ) {
+    return false;
+  }
+
+  const downStatements = topLevelSQLStatements(
+    stripSQLComments(gooseDownSection(sql)),
+  );
+  if (downStatements.length !== 1) {
+    return false;
+  }
+  const downStatement = downStatements[0] ?? "";
+  const downBodies = sqlDollarQuotedBodies(downStatement);
+  return (
+    /^DO$/i.test(oneLine(stripSQLStringLiterals(downStatement)))
+    && downBodies.length === 1
+    && /^BEGIN\s+RAISE\s+EXCEPTION\s+'v2_025_workflow_foundation_repair_expand_only'\s*;\s*END\s*;$/i.test(
+      oneLine(stripSQLComments(downBodies[0] ?? "")),
+    )
+  );
 }
 
 function v2025ForwardSchemaIsStrict(sql) {
