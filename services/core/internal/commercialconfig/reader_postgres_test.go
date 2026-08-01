@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/db"
 )
 
@@ -168,15 +169,8 @@ func TestTransactionReaderFailsClosedWithStableSafeErrors(t *testing.T) {
 
 func assertCurrentReaderQuery(t *testing.T, tx *readerRecordingTx, query ReadCurrentQuery) {
 	t.Helper()
-	const wantSQL = `SELECT tenant_id::text, store_id::text, outlet_id::text,
-version, minimum_order_subtotal_paise, delivery_fee_paise,
-free_delivery_subtotal_threshold_paise
-FROM public.commerce_configuration_revision
-WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-ORDER BY version DESC
-LIMIT 1`
-	if got := strings.Join(strings.Fields(tx.querySQL), " "); got != strings.Join(strings.Fields(wantSQL), " ") {
-		t.Fatalf("query = %q, want %q", got, strings.Join(strings.Fields(wantSQL), " "))
+	if got := strings.Join(strings.Fields(tx.querySQL), " "); got != strings.Join(strings.Fields(currentSnapshotSQL), " ") {
+		t.Fatalf("query = %q, want %q", got, strings.Join(strings.Fields(currentSnapshotSQL), " "))
 	}
 	wantArgs := []any{query.Scope.TenantID, query.Scope.StoreID, query.Scope.OutletID}
 	if fmt.Sprint(tx.queryArgs) != fmt.Sprint(wantArgs) {
@@ -198,10 +192,11 @@ func factsReaderRow(facts Facts) pgx.Row {
 		facts.Scope.TenantID,
 		facts.Scope.StoreID,
 		facts.Scope.OutletID,
-		facts.Version,
-		facts.MinimumOrderSubtotalPaise,
-		facts.DeliveryFeePaise,
-		facts.FreeDeliverySubtotalThresholdPaise,
+		pgtype.Bool{Bool: true, Valid: true},
+		pgtype.Int8{Int64: facts.Version, Valid: true},
+		pgtype.Int8{Int64: int64(facts.MinimumOrderSubtotalPaise), Valid: true},
+		pgtype.Int8{Int64: int64(facts.DeliveryFeePaise), Valid: true},
+		pgtype.Int8{Int64: int64(facts.FreeDeliverySubtotalThresholdPaise), Valid: true},
 	}}
 }
 
@@ -271,6 +266,28 @@ func (row readerRow) Scan(dest ...any) error {
 			*target = value.(int64)
 		case *Paise:
 			*target = value.(Paise)
+		case *pgtype.Bool:
+			switch typed := value.(type) {
+			case pgtype.Bool:
+				*target = typed
+			case bool:
+				*target = pgtype.Bool{Bool: typed, Valid: true}
+			case nil:
+				*target = pgtype.Bool{}
+			default:
+				return fmt.Errorf("reader row value %d has type %T", index, value)
+			}
+		case *pgtype.Int8:
+			switch typed := value.(type) {
+			case pgtype.Int8:
+				*target = typed
+			case int64:
+				*target = pgtype.Int8{Int64: typed, Valid: true}
+			case nil:
+				*target = pgtype.Int8{}
+			default:
+				return fmt.Errorf("reader row value %d has type %T", index, value)
+			}
 		default:
 			return fmt.Errorf("reader row destination %d has type %T", index, dest[index])
 		}

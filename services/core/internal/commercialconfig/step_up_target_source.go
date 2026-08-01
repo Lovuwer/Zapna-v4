@@ -2,31 +2,11 @@ package commercialconfig
 
 import (
 	"context"
-	"errors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/tenantscope"
 )
-
-const readStepUpTargetFactsSQL = `
-	SELECT outlet.tenant_id::text, outlet.store_id::text, outlet.outlet_id::text,
-		COALESCE(revision.version, 0)::bigint
-	FROM public.outlet AS outlet
-	LEFT JOIN LATERAL (
-		SELECT version
-		FROM public.commerce_configuration_revision
-		WHERE tenant_id = outlet.tenant_id
-			AND store_id = outlet.store_id
-			AND outlet_id = outlet.outlet_id
-		ORDER BY version DESC
-		LIMIT 1
-	) AS revision ON TRUE
-	WHERE outlet.tenant_id = $1::uuid
-		AND outlet.store_id = $2::uuid
-		AND outlet.outlet_id = $3::uuid
-`
 
 type postgresStepUpTargetFactsSource struct {
 	database db.Beginner
@@ -78,35 +58,21 @@ func readStepUpTargetFacts(
 	tx db.Tx,
 	scope tenantscope.Scope,
 ) (authstepup.CommercialConfigurationTargetFacts, error) {
-	var returnedScope tenantscope.Scope
-	var signedVersion int64
-	err := tx.QueryRow(
-		ctx,
-		readStepUpTargetFactsSQL,
-		scope.TenantID,
-		scope.StoreID,
-		scope.OutletID,
-	).Scan(
-		&returnedScope.TenantID,
-		&returnedScope.StoreID,
-		&returnedScope.OutletID,
-		&signedVersion,
-	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return authstepup.CommercialConfigurationTargetFacts{}, nil
-	}
+	snapshot, err := readCurrentSnapshot(ctx, tx, scope)
 	if err != nil {
 		return authstepup.CommercialConfigurationTargetFacts{}, err
 	}
-	if !returnedScope.CanonicalUUIDs() ||
-		!returnedScope.Matches(scope) ||
-		signedVersion < 0 {
-		return authstepup.CommercialConfigurationTargetFacts{}, ErrCurrentCorrupt
+	if !snapshot.OutletExists {
+		return authstepup.CommercialConfigurationTargetFacts{}, nil
+	}
+	currentVersion := uint64(0)
+	if snapshot.Configured {
+		currentVersion = uint64(snapshot.Facts.Version)
 	}
 	return authstepup.CommercialConfigurationTargetFacts{
-		Scope:          returnedScope,
+		Scope:          scope,
 		OutletExists:   true,
-		CurrentVersion: uint64(signedVersion),
+		CurrentVersion: currentVersion,
 	}, nil
 }
 

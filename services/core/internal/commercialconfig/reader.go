@@ -27,6 +27,13 @@ type Reader interface {
 	ReadCurrent(context.Context, ReadCurrentQuery) (Facts, error)
 }
 
+// CurrentSnapshotReader exposes outlet existence separately from configured
+// commercial facts.  It is intentionally additive so existing transaction
+// reader callers keep the established Reader contract.
+type CurrentSnapshotReader interface {
+	ReadCurrentSnapshot(context.Context, ReadCurrentQuery) (CurrentSnapshot, error)
+}
+
 func validateReadCurrentQuery(query ReadCurrentQuery) error {
 	if !query.Scope.CanonicalUUIDs() {
 		return ErrInvalidScope

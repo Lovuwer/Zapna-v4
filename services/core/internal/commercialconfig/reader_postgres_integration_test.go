@@ -19,6 +19,7 @@ import (
 
 func TestCurrentReaderIntegration(t *testing.T) {
 	ctx, pool := openCommercialIntegrationFixture(t, "v2039-reader")
+	assertCommercialTargetRuntimeAuthority(t, ctx, pool)
 	scopeA := newCommercialIntegrationScope()
 	scopeB := newCommercialIntegrationScope()
 	seedCommercialRevisionScope(t, ctx, pool, integrationRevisionScope(scopeA))
