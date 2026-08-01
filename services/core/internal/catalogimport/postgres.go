@@ -902,6 +902,21 @@ func (store *PostgresStore) Approve(
 		if provenanceHash != locked.ProvenanceHash.String {
 			return stalePreviewProblem()
 		}
+		identityRows, err := queries.LockCatalogIdentityBindingSetForApproval(ctx, tx, db.LockCatalogIdentityBindingSetForApprovalParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		identityHash, err := verifyCatalogIdentityBindingsForApproval(
+			scope, command.ImportRunID, uint64(locked.ImportRunVersion), preview, identityRows,
+		)
+		if err != nil {
+			return err
+		}
+		if identityHash != locked.IdentityBindingSetHash.String {
+			return stalePreviewProblem()
+		}
 		approvalTime := store.currentTime()
 		applyLedgerUUID := uuid.New()
 		applyLedgerID := postgresUUIDFromGoogle(applyLedgerUUID)
@@ -939,7 +954,7 @@ func (store *PostgresStore) Approve(
 			SourceObservedAt: sourceObservedAt, SourceObservedAtProvenance: sourceEvidence,
 			SourceObservationDigest: provenanceHash, AppliedByActorID: "service:catalog-apply",
 			ApprovedByActorID: scope.ActorID, AttemptFenceDigest: attemptFence,
-			IdentityContractVersion: 1, IdentityBindingSetHash: locked.IdentityBindingSetHash.String,
+			IdentityContractVersion: 1, IdentityBindingSetHash: identityHash,
 		}); err != nil {
 			return err
 		}
@@ -956,7 +971,7 @@ func (store *PostgresStore) Approve(
 				ImportRunVersion:  int64(command.ExpectedRunVersion + 1),
 				PreviewHash:       preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
 				ProvenanceHash: provenanceHash, ApplyLedgerID: applyLedgerID,
-				IdentityContractVersion: 1, IdentityBindingSetHash: locked.IdentityBindingSetHash.String,
+				IdentityContractVersion: 1, IdentityBindingSetHash: identityHash,
 			},
 		); err != nil {
 			return err
@@ -1402,7 +1417,8 @@ func decodePreviewRow(row db.ListCatalogImportPreviewRowsRow) (PreviewRow, error
 			SourceSheetName: row.SourceSheetName, SourceRowNumber: uint64(row.SourceRowNumber),
 			StagedRowID: postgresUUIDString(row.StagedRowID), RowSHA256: row.RowHash,
 		},
-		Decision: DecisionHold, DecisionVersion: 1,
+		DecisionID: postgresUUIDString(row.DecisionID),
+		Decision:   DecisionHold, DecisionVersion: 1,
 	}
 	if len(row.NormalizedApprovedJson) > 0 {
 		if err := json.Unmarshal(row.NormalizedApprovedJson, &result.Candidate); err != nil {
@@ -1654,7 +1670,7 @@ func lockRunFromApproval(run db.GetCatalogImportRunRow) db.LockCatalogImportRunR
 		State: run.State, Version: run.Version, PreviewHash: run.PreviewHash,
 		ApprovedDecisionSetHash: run.ApprovedDecisionSetHash, ProvenanceHash: run.ProvenanceHash,
 		IdentityBindingSetHash: run.IdentityBindingSetHash,
-		ApprovedByActorID: run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
+		ApprovedByActorID:      run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
 	}
 }
 
@@ -1699,7 +1715,7 @@ func importRunFromTransition(row db.TransitionCatalogImportRunRow) ImportRun {
 		ImportRunID: postgresUUIDString(row.ImportRunID), State: ImportRunState(row.State),
 		Version: uint64(row.Version), PreviewHash: row.PreviewHash.String,
 		ApprovedDecisionSetHash: row.ApprovedDecisionSetHash.String,
-		IdentityBindingSetHash: row.IdentityBindingSetHash.String,
+		IdentityBindingSetHash:  row.IdentityBindingSetHash.String,
 	}
 }
 
@@ -1730,8 +1746,8 @@ func catalogIdentityBindingFromInsert(row db.InsertCatalogIdentityBindingRow) Ca
 		BindingID: postgresUUIDString(row.BindingID), ImportRunID: postgresUUIDString(row.ImportRunID),
 		DecisionID: postgresUUIDString(row.DecisionID), StagedRowID: postgresUUIDString(row.StagedRowID),
 		DecisionVersion: uint64(row.DecisionVersion), ApprovedRowHash: row.ApprovedRowHash,
-		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, row.CategoryApprovedName, "", "", ""),
-		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, row.ProductApprovedName, "", "", ""),
+		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, pgtype.Text{String: row.CategoryApprovedName, Valid: row.CategoryApprovedName != ""}, "", "", ""),
+		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, pgtype.Text{String: row.ProductApprovedName, Valid: row.ProductApprovedName != ""}, "", "", ""),
 		Listing:         catalogEntityBindingFromPersisted(row.ListingDisposition, row.ListingID, row.ListingExpectedStateHash, row.ListingExpectedVersion, "not_applicable", pgtype.Text{}, postgresUUIDString(row.ListingProductID), postgresUUIDString(row.ListingCategoryID), ""),
 		Stock:           catalogEntityBindingFromPersisted(row.StockDisposition, row.StockID, row.StockExpectedStateHash, row.StockExpectedVersion, "not_applicable", pgtype.Text{}, "", "", postgresUUIDString(row.StockListingID)),
 		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
@@ -1751,6 +1767,66 @@ func catalogIdentityBindingFromListRow(row db.ListCatalogIdentityBindingsForRunR
 		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
 		BindingVersion: uint64(row.BindingVersion),
 	}
+}
+
+func catalogIdentityBindingFromApprovalRow(row db.LockCatalogIdentityBindingSetForApprovalRow) CatalogIdentityBinding {
+	return CatalogIdentityBinding{
+		BindingID: postgresUUIDString(row.BindingID), ImportRunID: postgresUUIDString(row.ImportRunID),
+		DecisionID: postgresUUIDString(row.DecisionID), StagedRowID: postgresUUIDString(row.StagedRowID),
+		DecisionVersion: uint64(row.DecisionVersion), ApprovedRowHash: row.ApprovedRowHash,
+		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, row.CategoryApprovedName, "", "", ""),
+		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, row.ProductApprovedName, "", "", ""),
+		Listing:         catalogEntityBindingFromPersisted(row.ListingDisposition, row.ListingID, row.ListingExpectedStateHash, row.ListingExpectedVersion, "not_applicable", pgtype.Text{}, postgresUUIDString(row.ListingProductID), postgresUUIDString(row.ListingCategoryID), ""),
+		Stock:           catalogEntityBindingFromPersisted(row.StockDisposition, row.StockID, row.StockExpectedStateHash, row.StockExpectedVersion, "not_applicable", pgtype.Text{}, "", "", postgresUUIDString(row.StockListingID)),
+		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
+		BindingVersion: uint64(row.BindingVersion),
+	}
+}
+
+func verifyCatalogIdentityBindingsForApproval(
+	scope Scope,
+	importRunID string,
+	runVersion uint64,
+	preview Preview,
+	rows []db.LockCatalogIdentityBindingSetForApprovalRow,
+) (string, error) {
+	accepted := make(map[string]PreviewRow)
+	for _, row := range preview.Rows {
+		if row.Decision != DecisionAccept && row.Decision != DecisionEditAccept {
+			continue
+		}
+		if row.DecisionID == "" {
+			return "", stalePreviewProblem()
+		}
+		if _, exists := accepted[row.DecisionID]; exists {
+			return "", stalePreviewProblem()
+		}
+		accepted[row.DecisionID] = row
+	}
+	if len(accepted) != len(rows) {
+		return "", stalePreviewProblem()
+	}
+	bindings := make([]CatalogIdentityBinding, 0, len(rows))
+	for _, row := range rows {
+		binding := catalogIdentityBindingFromApprovalRow(row)
+		acceptedRow, exists := accepted[binding.DecisionID]
+		if !exists || binding.ImportRunID != importRunID ||
+			binding.StagedRowID != acceptedRow.Coordinate.StagedRowID ||
+			binding.DecisionVersion != acceptedRow.DecisionVersion ||
+			binding.ApprovedRowHash != acceptedRow.ApprovedRowHash ||
+			!validSHA256Digest(binding.ApprovedRowHash) {
+			return "", stalePreviewProblem()
+		}
+		if err := ValidateCatalogIdentityBinding(scope, binding); err != nil {
+			return "", stalePreviewProblem()
+		}
+		bindings = append(bindings, binding)
+	}
+	identityHash, err := ComputeCatalogIdentityBindingSetHash(scope, importRunID, runVersion, bindings)
+	if err != nil {
+		return "", stalePreviewProblem()
+	}
+	return identityHash, nil
 }
 
 func catalogEntityBindingFromPersisted(disposition string, id pgtype.UUID, stateHash string, version int64, rename string, approvedName pgtype.Text, productID, categoryID, listingID string) CatalogEntityBinding {

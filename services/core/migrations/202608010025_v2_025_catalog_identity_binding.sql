@@ -51,7 +51,7 @@ CREATE TABLE public.catalog_import_identity_binding (
       (tenant_id, store_id, outlet_id, import_run_id, decision_id),
   FOREIGN KEY (tenant_id, store_id, outlet_id, parse_run_id, staged_row_id)
     REFERENCES public.stock_import_staged_row
-      (tenant_id, store_id, outlet_id, import_run_id, staged_row_id),
+      (tenant_id, store_id, outlet_id, parse_run_id, staged_row_id),
   CHECK (decision_version >= 1 AND binding_version >= 1),
   CHECK (approved_row_hash ~ '^sha256:[0-9a-f]{64}$'),
   CHECK (binding_hash ~ '^sha256:[0-9a-f]{64}$'),
@@ -115,6 +115,198 @@ CREATE TABLE public.catalog_identity_allocation_registry (
   CHECK (binding_version >= 1),
   CHECK (lifecycle IN ('reserved','frozen','consumed','retired'))
 );
+
+-- Runtime sessions may invoke only these two narrow write capabilities.  The
+-- base tables are intentionally not writable by the runtime role; the
+-- SECURITY DEFINER boundary locks the parent decision and verifies that an
+-- accepted row and its immutable parse generation authorize the write.
+CREATE FUNCTION public.insert_catalog_identity_binding_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid,
+  p_import_run_id uuid, p_parse_run_id uuid, p_decision_id uuid,
+  p_staged_row_id uuid, p_binding_id uuid, p_decision_version bigint,
+  p_approved_row_hash text, p_category_disposition text,
+  p_product_disposition text, p_listing_disposition text,
+  p_stock_disposition text, p_category_id uuid, p_product_id uuid,
+  p_listing_id uuid, p_stock_id uuid, p_category_expected_state_hash text,
+  p_product_expected_state_hash text, p_listing_expected_state_hash text,
+  p_stock_expected_state_hash text, p_category_expected_version bigint,
+  p_product_expected_version bigint, p_listing_expected_version bigint,
+  p_stock_expected_version bigint, p_category_rename_intent text,
+  p_product_rename_intent text, p_category_approved_name text,
+  p_product_approved_name text, p_listing_product_id uuid,
+  p_listing_category_id uuid, p_stock_listing_id uuid,
+  p_resolver_version text, p_binding_hash text, p_binding_version bigint,
+  p_binding_state text, p_frozen_at timestamptz
+) RETURNS public.catalog_import_identity_binding
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET row_security = on
+AS $$
+DECLARE
+  configured_tenant_id uuid;
+  locked_state text;
+  locked_parse_run_id uuid;
+  locked_decision text;
+  locked_staged_row_id uuid;
+  locked_decision_version bigint;
+  locked_row_hash text;
+  inserted_binding public.catalog_import_identity_binding;
+BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'catalog identity binding context invalid' USING ERRCODE = '42501';
+  END;
+  IF current_user IS DISTINCT FROM 'zapna_core_owner'
+     OR NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+     OR configured_tenant_id IS DISTINCT FROM p_tenant_id
+     OR p_binding_state IS DISTINCT FROM 'active'
+     OR p_binding_version IS DISTINCT FROM 1
+     OR p_frozen_at IS NOT NULL THEN
+    RAISE EXCEPTION 'catalog identity binding write authority required' USING ERRCODE = '42501';
+  END IF;
+  SELECT run.state, run.parse_run_id
+    INTO STRICT locked_state, locked_parse_run_id
+    FROM public.catalog_import_run run
+   WHERE run.tenant_id=p_tenant_id AND run.store_id=p_store_id
+     AND run.outlet_id=p_outlet_id AND run.import_run_id=p_import_run_id
+   FOR UPDATE;
+  IF locked_state NOT IN ('preview_ready','review_in_progress')
+     OR locked_parse_run_id IS DISTINCT FROM p_parse_run_id THEN
+    RAISE EXCEPTION 'catalog identity binding parent state stale' USING ERRCODE = '40001';
+  END IF;
+  SELECT decision.decision, decision.staged_row_id, decision.row_version,
+         decision.row_hash
+    INTO STRICT locked_decision, locked_staged_row_id,
+      locked_decision_version, locked_row_hash
+    FROM public.catalog_import_row_decision decision
+   WHERE decision.tenant_id=p_tenant_id AND decision.store_id=p_store_id
+     AND decision.outlet_id=p_outlet_id AND decision.import_run_id=p_import_run_id
+     AND decision.decision_id=p_decision_id
+   FOR UPDATE;
+  IF locked_decision NOT IN ('accept','edit_accept')
+     OR locked_staged_row_id IS DISTINCT FROM p_staged_row_id
+     OR locked_decision_version IS DISTINCT FROM p_decision_version
+     OR locked_row_hash IS DISTINCT FROM p_approved_row_hash THEN
+    RAISE EXCEPTION 'catalog identity binding decision stale' USING ERRCODE = '40001';
+  END IF;
+  PERFORM 1
+    FROM public.stock_import_staged_row staged
+   WHERE staged.tenant_id=p_tenant_id AND staged.store_id=p_store_id
+     AND staged.outlet_id=p_outlet_id AND staged.parse_run_id=p_parse_run_id
+     AND staged.staged_row_id=p_staged_row_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'catalog identity binding staged row missing' USING ERRCODE = '40001';
+  END IF;
+  INSERT INTO public.catalog_import_identity_binding (
+    tenant_id, store_id, outlet_id, import_run_id, parse_run_id,
+    decision_id, staged_row_id, binding_id, decision_version,
+    approved_row_hash, category_disposition, product_disposition,
+    listing_disposition, stock_disposition, category_id, product_id,
+    listing_id, stock_id, category_expected_state_hash,
+    product_expected_state_hash, listing_expected_state_hash,
+    stock_expected_state_hash, category_expected_version,
+    product_expected_version, listing_expected_version,
+    stock_expected_version, category_rename_intent, product_rename_intent,
+    category_approved_name, product_approved_name, listing_product_id,
+    listing_category_id, stock_listing_id, resolver_version, binding_hash,
+    binding_version, binding_state, frozen_at
+  ) VALUES (
+    p_tenant_id, p_store_id, p_outlet_id, p_import_run_id, p_parse_run_id,
+    p_decision_id, p_staged_row_id, p_binding_id, p_decision_version,
+    p_approved_row_hash, p_category_disposition, p_product_disposition,
+    p_listing_disposition, p_stock_disposition, p_category_id, p_product_id,
+    p_listing_id, p_stock_id, p_category_expected_state_hash,
+    p_product_expected_state_hash, p_listing_expected_state_hash,
+    p_stock_expected_state_hash, p_category_expected_version,
+    p_product_expected_version, p_listing_expected_version,
+    p_stock_expected_version, p_category_rename_intent, p_product_rename_intent,
+    p_category_approved_name, p_product_approved_name, p_listing_product_id,
+    p_listing_category_id, p_stock_listing_id, p_resolver_version,
+    p_binding_hash, p_binding_version, p_binding_state, p_frozen_at
+  ) RETURNING * INTO inserted_binding;
+  RETURN inserted_binding;
+END;
+$$;
+
+CREATE FUNCTION public.reserve_catalog_identity_allocation_v1(
+  p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid,
+  p_allocation_id uuid, p_entity_kind text, p_import_run_id uuid,
+  p_decision_id uuid, p_binding_id uuid, p_binding_hash text,
+  p_binding_version bigint
+) RETURNS uuid
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET row_security = on
+AS $$
+DECLARE
+  configured_tenant_id uuid;
+  binding_state text;
+  binding_hash text;
+  binding_version bigint;
+  binding_decision_id uuid;
+  binding_import_run_id uuid;
+  expected_allocation_id uuid;
+  allocation_id uuid;
+  decision_state text;
+BEGIN
+  BEGIN
+    configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'catalog identity allocation context invalid' USING ERRCODE = '42501';
+  END;
+  IF current_user IS DISTINCT FROM 'zapna_core_owner'
+     OR NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+     OR configured_tenant_id IS DISTINCT FROM p_tenant_id THEN
+    RAISE EXCEPTION 'catalog identity allocation write authority required' USING ERRCODE = '42501';
+  END IF;
+  SELECT binding.binding_state, binding.binding_hash, binding.binding_version,
+         binding.decision_id, binding.import_run_id,
+         CASE p_entity_kind
+           WHEN 'category' THEN binding.category_id
+           WHEN 'product' THEN binding.product_id
+           WHEN 'listing' THEN binding.listing_id
+           WHEN 'stock' THEN binding.stock_id
+         END
+    INTO STRICT binding_state, binding_hash, binding_version,
+      binding_decision_id, binding_import_run_id, expected_allocation_id
+    FROM public.catalog_import_identity_binding binding
+   WHERE binding.tenant_id=p_tenant_id AND binding.store_id=p_store_id
+     AND binding.outlet_id=p_outlet_id AND binding.binding_id=p_binding_id
+   FOR UPDATE;
+  SELECT decision.decision INTO STRICT decision_state
+    FROM public.catalog_import_row_decision decision
+   WHERE decision.tenant_id=p_tenant_id AND decision.store_id=p_store_id
+     AND decision.outlet_id=p_outlet_id AND decision.import_run_id=p_import_run_id
+     AND decision.decision_id=p_decision_id
+   FOR UPDATE;
+  IF binding_state IS DISTINCT FROM 'active'
+     OR binding_import_run_id IS DISTINCT FROM p_import_run_id
+     OR binding_decision_id IS DISTINCT FROM p_decision_id
+     OR binding_hash IS DISTINCT FROM p_binding_hash
+     OR binding_version IS DISTINCT FROM p_binding_version
+     OR decision_state NOT IN ('accept','edit_accept')
+     OR p_entity_kind NOT IN ('category','product','listing','stock')
+     OR expected_allocation_id IS DISTINCT FROM p_allocation_id THEN
+    RAISE EXCEPTION 'catalog identity allocation binding stale' USING ERRCODE = '40001';
+  END IF;
+  INSERT INTO public.catalog_identity_allocation_registry (
+    tenant_id, store_id, outlet_id, allocation_id, entity_kind,
+    import_run_id, decision_id, binding_id, binding_hash, binding_version,
+    lifecycle
+  ) VALUES (
+    p_tenant_id, p_store_id, p_outlet_id, p_allocation_id, p_entity_kind,
+    p_import_run_id, p_decision_id, p_binding_id, p_binding_hash,
+    p_binding_version, 'reserved'
+  ) ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO NOTHING
+  RETURNING public.catalog_identity_allocation_registry.allocation_id
+  INTO allocation_id;
+  IF allocation_id IS NULL THEN
+    RAISE EXCEPTION 'catalog identity allocation already reserved' USING ERRCODE = '23505';
+  END IF;
+  RETURN allocation_id;
+END;
+$$;
 
 ALTER TABLE public.catalog_import_run
   ADD COLUMN identity_binding_set_hash text;
@@ -643,8 +835,32 @@ $$;
 DO $$
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
+    ALTER FUNCTION public.insert_catalog_identity_binding_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,text,text,text,text,
+      uuid,uuid,uuid,uuid,text,text,text,text,bigint,bigint,bigint,bigint,
+      text,text,text,text,uuid,uuid,uuid,text,text,bigint,text,timestamptz
+    ) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.reserve_catalog_identity_allocation_v1(
+      uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint
+    ) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.catalog_identity_rebind_marker_v1(uuid,uuid,uuid,uuid,bigint,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(uuid,uuid,uuid,uuid,bigint,uuid,bigint,text,uuid) OWNER TO zapna_core_owner;
+    REVOKE ALL ON FUNCTION public.insert_catalog_identity_binding_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,text,text,text,text,
+      uuid,uuid,uuid,uuid,text,text,text,text,bigint,bigint,bigint,bigint,
+      text,text,text,text,uuid,uuid,uuid,text,text,bigint,text,timestamptz
+    ) FROM PUBLIC, zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.reserve_catalog_identity_allocation_v1(
+      uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint
+    ) FROM PUBLIC, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.insert_catalog_identity_binding_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,text,text,text,text,
+      uuid,uuid,uuid,uuid,text,text,text,text,bigint,bigint,bigint,bigint,
+      text,text,text,text,uuid,uuid,uuid,text,text,bigint,text,timestamptz
+    ) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.reserve_catalog_identity_allocation_v1(
+      uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint
+    ) TO zapna_core_runtime;
     REVOKE ALL ON FUNCTION public.catalog_identity_rebind_marker_v1(uuid,uuid,uuid,uuid,bigint,uuid) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(uuid,uuid,uuid,uuid,bigint,uuid,bigint,text,uuid) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
     GRANT EXECUTE ON FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(uuid,uuid,uuid,uuid,bigint,uuid,bigint,text,uuid) TO zapna_core_runtime;
@@ -655,7 +871,8 @@ DO $$
 BEGIN
   IF to_regrole('zapna_core_runtime') IS NOT NULL THEN
     REVOKE ALL ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry FROM PUBLIC;
-    GRANT SELECT, INSERT, UPDATE ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry TO zapna_core_runtime;
+    GRANT SELECT ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry TO zapna_core_runtime;
+    REVOKE INSERT, UPDATE, DELETE ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry FROM zapna_core_runtime;
     REVOKE ALL ON FUNCTION public.catalog_import_identity_binding_write_guard() FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.catalog_identity_allocation_registry_write_guard() FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.catalog_publish_approval_identity_binding_guard() FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;

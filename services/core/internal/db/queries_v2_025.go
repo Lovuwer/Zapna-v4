@@ -683,16 +683,11 @@ func (q *Queries) InsertCatalogApplyRecoveryEvidence(ctx context.Context, db DBT
 }
 
 const insertCatalogIdentityAllocation = `-- name: InsertCatalogIdentityAllocation :one
-INSERT INTO catalog_identity_allocation_registry (
-  tenant_id, store_id, outlet_id, allocation_id, entity_kind, import_run_id,
-  decision_id, binding_id, binding_hash, binding_version, lifecycle
-) VALUES (
+SELECT public.reserve_catalog_identity_allocation_v1(
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::text, $6::uuid, $7::uuid, $8::uuid,
-  $9::text, $10::bigint, 'reserved'
-)
-ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO NOTHING
-RETURNING allocation_id
+  $9::text, $10::bigint
+) AS allocation_id
 `
 
 type InsertCatalogIdentityAllocationParams struct {
@@ -727,45 +722,55 @@ func (q *Queries) InsertCatalogIdentityAllocation(ctx context.Context, db DBTX, 
 }
 
 const insertCatalogIdentityBinding = `-- name: InsertCatalogIdentityBinding :one
-INSERT INTO catalog_import_identity_binding (
-  tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
-  staged_row_id, binding_id, decision_version, approved_row_hash,
-  category_disposition, product_disposition, listing_disposition, stock_disposition,
-  category_id, product_id, listing_id, stock_id,
-  category_expected_state_hash, product_expected_state_hash,
-  listing_expected_state_hash, stock_expected_state_hash,
-  category_expected_version, product_expected_version,
-  listing_expected_version, stock_expected_version,
-  category_rename_intent, product_rename_intent,
-  category_approved_name, product_approved_name,
-  listing_product_id, listing_category_id, stock_listing_id,
-  resolver_version, binding_hash, binding_version, binding_state, frozen_at
-) VALUES (
+WITH inserted AS (
+  SELECT public.insert_catalog_identity_binding_v1(
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::uuid, $6::uuid, $7::uuid, $8::uuid,
   $9::bigint, $10::text,
-  $11::text, $12::text, $13::text,
-  $14::text, $15::uuid, $16::uuid, $17::uuid,
-  $18::uuid, $19::text, $20::text,
+  $11::text, $12::text,
+  $13::text, $14::text,
+  $15::uuid, $16::uuid, $17::uuid, $18::uuid,
+  $19::text, $20::text,
   $21::text, $22::text,
   $23::bigint, $24::bigint,
   $25::bigint, $26::bigint,
   $27::text, $28::text,
-  $29::text, $30::text,
+  $29::text,
+  $30::text,
   $31::uuid, $32::uuid, $33::uuid,
   $34::text, $35::text, $36::bigint,
   $37::text, $38::timestamptz
+  ) AS value
 )
-RETURNING binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
-  decision_version, approved_row_hash, category_disposition, product_disposition,
-  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
-  category_expected_state_hash, product_expected_state_hash,
-  listing_expected_state_hash, stock_expected_state_hash,
-  category_expected_version, product_expected_version, listing_expected_version,
-  stock_expected_version, category_rename_intent, product_rename_intent,
-  category_approved_name, product_approved_name, listing_product_id,
-  listing_category_id, stock_listing_id, resolver_version, binding_hash,
-  binding_version, binding_state, frozen_at
+SELECT (value).binding_id::uuid AS binding_id, (value).import_run_id::uuid AS import_run_id,
+  (value).parse_run_id::uuid AS parse_run_id, (value).decision_id::uuid AS decision_id,
+  (value).staged_row_id::uuid AS staged_row_id, (value).decision_version::bigint AS decision_version,
+  (value).approved_row_hash::text AS approved_row_hash,
+  (value).category_disposition::text AS category_disposition,
+  (value).product_disposition::text AS product_disposition,
+  (value).listing_disposition::text AS listing_disposition,
+  (value).stock_disposition::text AS stock_disposition, (value).category_id::uuid AS category_id,
+  (value).product_id::uuid AS product_id, (value).listing_id::uuid AS listing_id,
+  (value).stock_id::uuid AS stock_id,
+  (value).category_expected_state_hash::text AS category_expected_state_hash,
+  (value).product_expected_state_hash::text AS product_expected_state_hash,
+  (value).listing_expected_state_hash::text AS listing_expected_state_hash,
+  (value).stock_expected_state_hash::text AS stock_expected_state_hash,
+  (value).category_expected_version::bigint AS category_expected_version,
+  (value).product_expected_version::bigint AS product_expected_version,
+  (value).listing_expected_version::bigint AS listing_expected_version,
+  (value).stock_expected_version::bigint AS stock_expected_version,
+  (value).category_rename_intent::text AS category_rename_intent,
+  (value).product_rename_intent::text AS product_rename_intent,
+  (value).category_approved_name::text AS category_approved_name,
+  (value).product_approved_name::text AS product_approved_name,
+  (value).listing_product_id::uuid AS listing_product_id,
+  (value).listing_category_id::uuid AS listing_category_id,
+  (value).stock_listing_id::uuid AS stock_listing_id,
+  (value).resolver_version::text AS resolver_version, (value).binding_hash::text AS binding_hash,
+  (value).binding_version::bigint AS binding_version, (value).binding_state::text AS binding_state,
+  (value).frozen_at::timestamptz AS frozen_at
+FROM inserted
 `
 
 type InsertCatalogIdentityBindingParams struct {
@@ -835,8 +840,8 @@ type InsertCatalogIdentityBindingRow struct {
 	StockExpectedVersion      int64
 	CategoryRenameIntent      string
 	ProductRenameIntent       string
-	CategoryApprovedName      pgtype.Text
-	ProductApprovedName       pgtype.Text
+	CategoryApprovedName      string
+	ProductApprovedName       string
 	ListingProductID          pgtype.UUID
 	ListingCategoryID         pgtype.UUID
 	StockListingID            pgtype.UUID

@@ -130,6 +130,10 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"catalog_apply_ledger_one_pending_run_uidx",
 		"catalog_import_identity_binding_tenant_isolation",
 		"catalog_identity_allocation_registry_tenant_isolation",
+		"insert_catalog_identity_binding_v1",
+		"reserve_catalog_identity_allocation_v1",
+		"REVOKE INSERT, UPDATE, DELETE ON public.catalog_import_identity_binding",
+		"GRANT EXECUTE ON FUNCTION public.insert_catalog_identity_binding_v1",
 		"catalog_import_run_identity_binding_state_guard",
 		"catalog_import_run_identity_binding_state_guard_trigger",
 		"catalog import identity approval tuple mismatch",
@@ -158,6 +162,22 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 	}
 }
 
+func TestV2025CatalogIdentityBindingStagedRowForeignKeyUsesParseRun(t *testing.T) {
+	source, err := os.ReadFile("../../migrations/202608010025_v2_025_catalog_identity_binding.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding migration: %v", err)
+	}
+	sql := string(source)
+	want := "REFERENCES public.stock_import_staged_row\n      (tenant_id, store_id, outlet_id, parse_run_id, staged_row_id)"
+	if !strings.Contains(sql, want) {
+		t.Fatalf("identity binding staged-row FK must reference the parse-run key")
+	}
+	wrong := "REFERENCES public.stock_import_staged_row\n      (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)"
+	if strings.Contains(sql, wrong) {
+		t.Fatalf("identity binding staged-row FK must not reference import_run_id")
+	}
+}
+
 func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 	source, err := os.ReadFile("queries/v2_025_catalog_import.sql")
 	if err != nil {
@@ -176,7 +196,8 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 	for _, required := range []string{
 		"identity_contract_version", "approved_identity_binding_set_hash",
 		"v2_025_identity_contract_version", "v2_025_identity_binding_set_hash",
-		"run.identity_binding_set_hash",
+		"run.identity_binding_set_hash", "insert_catalog_identity_binding_v1",
+		"reserve_catalog_identity_allocation_v1",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Errorf("identity-binding query missing tuple field %q", required)
