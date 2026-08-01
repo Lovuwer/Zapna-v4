@@ -37,6 +37,7 @@ type PublishApplyRequest struct {
 }
 
 type PublishApplyRow struct {
+	BindingID     string                         `json:"-"`
 	Category      PublishCategoryInput           `json:"category"`
 	Product       PublishProductInput            `json:"product"`
 	Listing       PublishListingInput            `json:"listing"`
@@ -116,15 +117,16 @@ type PublishApplyEnvelope struct {
 }
 
 type PublishApplyResponse struct {
-	PublishLedgerID   string                `json:"publish_ledger_id"`
-	SourceImportRunID string                `json:"source_import_run_id"`
-	Classification    string                `json:"classification"`
-	BeforeHash        string                `json:"before_hash"`
-	AfterHash         string                `json:"after_hash"`
-	RowCounts         PublishApplyRowCounts `json:"row_counts"`
-	MutationCounts    PublishMutationCounts `json:"mutation_counts"`
-	Warnings          []PublishApplyWarning `json:"warnings"`
-	AppliedAt         string                `json:"applied_at"`
+	PublishLedgerID        string                `json:"publish_ledger_id"`
+	SourceImportRunID      string                `json:"source_import_run_id"`
+	Classification         string                `json:"classification"`
+	IdentityBindingSetHash string                `json:"identity_binding_set_hash,omitempty"`
+	BeforeHash             string                `json:"before_hash"`
+	AfterHash              string                `json:"after_hash"`
+	RowCounts              PublishApplyRowCounts `json:"row_counts"`
+	MutationCounts         PublishMutationCounts `json:"mutation_counts"`
+	Warnings               []PublishApplyWarning `json:"warnings"`
+	AppliedAt              string                `json:"applied_at"`
 }
 
 type PublishMutationCounts struct {

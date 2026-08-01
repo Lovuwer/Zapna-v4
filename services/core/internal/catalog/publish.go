@@ -292,20 +292,24 @@ func (h publishApplyHTTPHandler) servePublish(w http.ResponseWriter, r *http.Req
 	appliedAt := h.config.Now().UTC()
 	var responseBody []byte
 	err = h.config.DataSource.WithTenant(r.Context(), publishTenantContext(scope), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, func() time.Time { return appliedAt }, func() string { return ledgerID })
+		publisher := newCatalogPublishTransaction(queries, func() time.Time { return appliedAt }, func() string { return ledgerID }, scope)
 		publisher.auditNow = h.config.Now
-		prepared, err := publisher.Prepare(ctx, catalogPublishCommandFromLegacy(scope, request))
+		prepared, err := publisher.Prepare(ctx, catalogPublishCommandFromLegacy(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
-			return err
-		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		identityVerification, err := publisher.RecheckLegacyPublishIdentities(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		result, err := publisher.Finalize(ctx, prepared, verification)
+		if err := publisher.ApplyCatalog(ctx, prepared, identityVerification); err != nil {
+			return err
+		}
+		projectionVerification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		result, err := publisher.Finalize(ctx, prepared, projectionVerification)
 		if err != nil {
 			return err
 		}
@@ -824,7 +828,7 @@ func publishAcceptedAuditEntry(scope PublishApplyScope, request PublishApplyRequ
 	}
 }
 
-func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, applyLedgerID string) coredb.InsertCatalogPublishLedgerParams {
+func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, applyLedgerID string, identityBindingSetHash string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
 		TenantID:                  scope.TenantID,
 		StoreID:                   scope.StoreID,
@@ -853,6 +857,7 @@ func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, l
 		ApprovedRowCount:          publishRowCount(len(request.Rows)),
 		IdempotencyKeyHash:        request.IdempotencyKeyHash,
 		ApplyLedgerID:             sql.NullString{String: applyLedgerID, Valid: applyLedgerID != ""},
+		IdentityBindingSetHash:    sql.NullString{String: identityBindingSetHash, Valid: identityBindingSetHash != ""},
 	}
 }
 
@@ -1423,6 +1428,33 @@ func (q *memoryPublishApplyQueries) LockCatalogProducts(
 	return result, nil
 }
 
+func (q *memoryPublishApplyQueries) LockCatalogCategories(
+	_ context.Context,
+	arg coredb.LockCatalogCategoriesParams,
+) ([]coredb.CatalogCategory, error) {
+	q.transactionTrace = append(q.transactionTrace, "category_locks:"+strings.Join(arg.CategoryIDs, ","))
+	rows := make([]coredb.UpsertCatalogCategoryParams, 0, len(q.parent.categories)+len(q.categories))
+	rows = append(rows, q.parent.categories...)
+	rows = append(rows, q.categories...)
+	latest := make(map[string]coredb.UpsertCatalogCategoryParams, len(rows))
+	for _, row := range rows {
+		latest[row.CategoryID] = row
+	}
+	result := make([]coredb.CatalogCategory, 0, len(arg.CategoryIDs))
+	for _, categoryID := range arg.CategoryIDs {
+		row, ok := latest[categoryID]
+		if !ok || row.TenantID != arg.TenantID || row.StoreID != arg.StoreID || row.OutletID != arg.OutletID {
+			continue
+		}
+		result = append(result, coredb.CatalogCategory{
+			TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID,
+			CategoryID: row.CategoryID, ParentCategoryID: row.ParentCategoryID,
+			DisplayName: row.DisplayName, SortOrder: row.SortOrder, Status: row.Status,
+		})
+	}
+	return result, nil
+}
+
 func (q *memoryPublishApplyQueries) ListCatalogProductSiblingListingIDs(
 	_ context.Context,
 	arg coredb.ListCatalogProductSiblingListingIDsParams,
@@ -1462,6 +1494,29 @@ func (q *memoryPublishApplyQueries) LockCatalogListings(
 		if listing, ok := listings[listingID]; ok {
 			result = append(result, publishListingRow(listing))
 		}
+	}
+	return result, nil
+}
+
+func (q *memoryPublishApplyQueries) LockCatalogStockSnapshots(
+	_ context.Context,
+	arg coredb.LockCatalogStockSnapshotsParams,
+) ([]coredb.StockSnapshot, error) {
+	q.transactionTrace = append(q.transactionTrace, "stock_locks:"+strings.Join(arg.StockSnapshotIDs, ","))
+	rows := make([]coredb.UpsertStockSnapshotParams, 0, len(q.parent.stocks)+len(q.stocks))
+	rows = append(rows, q.parent.stocks...)
+	rows = append(rows, q.stocks...)
+	latest := make(map[string]coredb.UpsertStockSnapshotParams, len(rows))
+	for _, row := range rows {
+		latest[row.StockSnapshotID] = row
+	}
+	result := make([]coredb.StockSnapshot, 0, len(arg.StockSnapshotIDs))
+	for _, stockID := range arg.StockSnapshotIDs {
+		row, ok := latest[stockID]
+		if !ok || row.TenantID != arg.TenantID || row.StoreID != arg.StoreID || row.OutletID != arg.OutletID {
+			continue
+		}
+		result = append(result, publishStockSnapshotRow(row))
 	}
 	return result, nil
 }
@@ -1747,6 +1802,7 @@ func (q *memoryPublishApplyQueries) InsertCatalogPublishLedger(_ context.Context
 		ApprovedRowCount:          arg.ApprovedRowCount,
 		IdempotencyKeyHash:        arg.IdempotencyKeyHash,
 		ApplyLedgerID:             arg.ApplyLedgerID,
+		IdentityBindingSetHash:    arg.IdentityBindingSetHash,
 	}
 	q.ledgers = append(q.ledgers, ledger)
 	return ledger, nil

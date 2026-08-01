@@ -358,19 +358,23 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
 	}
 	err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+		publisher, err := BindCatalogPublish(ctx, tx, scope, PublishApplyPostgresRuntime{
 			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
 		})
 		if err != nil {
 			return err
 		}
-		command := catalogPublishCommandFromLegacy(scope, request)
+		command := catalogPublishCommandFromLegacy(request)
 		command.ApplyLedgerID = applyLedgerID
 		prepared, err := publisher.Prepare(ctx, command)
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		identityVerification, err := publisher.RecheckFrozenIdentities(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared, identityVerification); err != nil {
 			return err
 		}
 		inputs, err := publisher.StockRebaseInputs(prepared)
@@ -382,11 +386,11 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 			inputs[0].ExpectedSnapshotState != string(StockStateUnknown) {
 			t.Fatalf("live protected stock input = %#v", inputs)
 		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		projectionVerification, err := publisher.applyLegacyStockProjection(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		response, err := publisher.Finalize(ctx, prepared, verification)
+		response, err := publisher.Finalize(ctx, prepared, projectionVerification)
 		publishLedgerID = response.PublishLedgerID
 		if err != nil {
 			return err
@@ -445,26 +449,30 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		TenantID: rollbackScope.TenantID, RequestID: rollbackScope.RequestID, ActorID: rollbackScope.ActorID,
 	}
 	err = coredb.WithTenant(ctx, pool, rollbackTenant, func(ctx context.Context, tx coredb.Tx) error {
-		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+		publisher, err := BindCatalogPublish(ctx, tx, rollbackScope, PublishApplyPostgresRuntime{
 			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
 		})
 		if err != nil {
 			return err
 		}
-		command := catalogPublishCommandFromLegacy(rollbackScope, rollbackRequest)
+		command := catalogPublishCommandFromLegacy(rollbackRequest)
 		command.ApplyLedgerID = rollbackApplyLedgerID
 		prepared, err := publisher.Prepare(ctx, command)
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
-			return err
-		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		identityVerification, err := publisher.RecheckFrozenIdentities(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		response, err := publisher.Finalize(ctx, prepared, verification)
+		if err := publisher.ApplyCatalog(ctx, prepared, identityVerification); err != nil {
+			return err
+		}
+		projectionVerification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		response, err := publisher.Finalize(ctx, prepared, projectionVerification)
 		if err != nil {
 			return err
 		}

@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"reflect"
 	"sync/atomic"
@@ -21,7 +20,7 @@ func TestCatalogPublishTransactionExposesImmutableSortedRebaseInputsOnlyAfterCat
 	request := catalogPublishRequestWithReverseListingOrder()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
-	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
@@ -30,7 +29,7 @@ func TestCatalogPublishTransactionExposesImmutableSortedRebaseInputsOnlyAfterCat
 	if _, err := publisher.StockRebaseInputs(prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("pre-apply rebase inputs error = %v, want invalid stage", err)
 	}
-	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, prepared); err != nil {
 		t.Fatalf("apply catalog: %v", err)
 	}
 	inputs, err := publisher.StockRebaseInputs(prepared)
@@ -61,7 +60,7 @@ func TestCatalogPublishTransactionExposesImmutableSortedRebaseInputsOnlyAfterCat
 		t.Fatalf("caller mutated protected facts: %#v", again[0])
 	}
 
-	other := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	other := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	if _, err := other.StockRebaseInputs(prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("cross-transaction rebase inputs error = %v, want invalid stage", err)
 	}
@@ -86,12 +85,12 @@ func TestCatalogPublishTransactionRebaseInputCapturesExistingSnapshotVersionAndS
 	})
 	store.stockSeq[publishListingID] = 7
 	queries := newMemoryPublishApplyQueriesForTest(store)
-	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, prepared); err != nil {
 		t.Fatalf("apply catalog: %v", err)
 	}
 	inputs, err := publisher.StockRebaseInputs(prepared)
@@ -110,7 +109,7 @@ func TestCatalogPublishTransactionRejectsInvalidApplyLedgerIDBeforeWrites(t *tes
 	request := validCatalogPublishRequest()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
-	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	command := testCatalogPublishCommand(request)
 	command.ApplyLedgerID = "not-a-uuid"
 
@@ -122,35 +121,23 @@ func TestCatalogPublishTransactionRejectsInvalidApplyLedgerIDBeforeWrites(t *tes
 	}
 }
 
-func TestCatalogPublishTransactionLinksOneReceiptToTrustedApplyLedger(t *testing.T) {
+func TestCatalogPublishTransactionRejectsLinkedReceiptWithoutFrozenIdentity(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	request := validCatalogPublishRequest()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		command := testCatalogPublishCommand(request)
 		command.ApplyLedgerID = publishApplyLedgerID
-		prepared, err := publisher.Prepare(ctx, command)
-		if err != nil {
-			return err
-		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
-			return err
-		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
-		if err != nil {
-			return err
-		}
-		_, err = publisher.Finalize(ctx, prepared, verification)
+		_, err := publisher.Prepare(ctx, command)
 		return err
 	})
-	if err != nil {
-		t.Fatalf("linked publish: %v", err)
+	if !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("linked publish error = %v, want invalid stage", err)
 	}
-	ledgers := store.Ledgers()
-	if len(ledgers) != 1 || ledgers[0].ApplyLedgerID != (sql.NullString{String: publishApplyLedgerID, Valid: true}) {
-		t.Fatalf("linked ledgers = %#v, want one receipt linked to %s", ledgers, publishApplyLedgerID)
+	if len(store.Ledgers()) != 0 {
+		t.Fatalf("linked rejection wrote ledgers = %#v", store.Ledgers())
 	}
 }
 
@@ -160,12 +147,12 @@ func TestCatalogPublishTransactionLegacyReceiptKeepsNullApplyLedger(t *testing.T
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		if err := applyLegacyCatalogForTest(ctx, publisher, prepared); err != nil {
 			return err
 		}
 		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
@@ -190,12 +177,12 @@ func TestCatalogPublishTransactionStagesCatalogBeforeProjectionAndFinalize(t *te
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		if err := applyLegacyCatalogForTest(ctx, publisher, prepared); err != nil {
 			return err
 		}
 
@@ -251,12 +238,12 @@ func TestCatalogPublishTransactionRejectsDirectBootstrapFinalizeAndRollsBack(t *
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		if err := applyLegacyCatalogForTest(ctx, publisher, prepared); err != nil {
 			return err
 		}
 		bootstrap, err := queries.ReadCatalogStockProjection(ctx, prepared.catalogScope(), publishListingID)
@@ -289,20 +276,20 @@ func TestCatalogPublishTransactionPreparedValueIsSingleUseAndTransactionBound(t 
 	request := validCatalogPublishRequest()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
-	first := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
-	second := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	first := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
+	second := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 
 	prepared, err := first.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if err := second.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+	if err := applyLegacyCatalogForTest(context.Background(), second, prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("cross-transaction apply error = %v, want invalid stage", err)
 	}
-	if err := first.ApplyCatalog(context.Background(), prepared); err != nil {
+	if err := applyLegacyCatalogForTest(context.Background(), first, prepared); err != nil {
 		t.Fatalf("apply catalog: %v", err)
 	}
-	if err := first.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+	if err := applyLegacyCatalogForTest(context.Background(), first, prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("second apply error = %v, want invalid stage", err)
 	}
 	if _, err := second.Finalize(context.Background(), prepared, CatalogStockProjectionVerification{}); !errors.Is(err, ErrCatalogPublishInvalidStage) {
@@ -315,17 +302,17 @@ func TestCatalogPublishTransactionCopyCannotBypassSingleUseLifecycle(t *testing.
 	request := validCatalogPublishRequest()
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
-	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
 
 	applyCopy := *prepared
-	if err := publisher.ApplyCatalog(context.Background(), &applyCopy); err != nil {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, &applyCopy); err != nil {
 		t.Fatalf("apply through copied handle: %v", err)
 	}
-	if err := publisher.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("original handle repeated apply error = %v, want invalid stage", err)
 	}
 
@@ -370,18 +357,18 @@ func TestCatalogPublishTransactionConcurrentApplyAllowsOneWriter(t *testing.T) {
 			close(barrier.applyRelease)
 		}
 	}()
-	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
 	firstResult := make(chan error, 1)
 	go func() {
-		firstResult <- publisher.ApplyCatalog(context.Background(), prepared)
+		firstResult <- applyLegacyCatalogForTest(context.Background(), publisher, prepared)
 	}()
 	<-barrier.applyEntered
 
-	if err := publisher.ApplyCatalog(context.Background(), prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, prepared); !errors.Is(err, ErrCatalogPublishInvalidStage) {
 		t.Fatalf("competing apply error = %v, want invalid stage", err)
 	}
 	if calls := barrier.applyCalls.Load(); calls != 1 {
@@ -400,12 +387,12 @@ func TestCatalogPublishTransactionConcurrentFinalizeAllowsOneReceiptWriter(t *te
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
 	barrier := &catalogPublishStageBarrierQueries{PublishApplyQueries: queries}
-	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID })
+	publisher := newCatalogPublishTransaction(barrier, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	prepared, err := publisher.Prepare(context.Background(), testCatalogPublishCommand(request))
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if err := publisher.ApplyCatalog(context.Background(), prepared); err != nil {
+	if err := applyLegacyCatalogForTest(context.Background(), publisher, prepared); err != nil {
 		t.Fatalf("apply catalog: %v", err)
 	}
 	projected, err := barrier.UpsertStockSnapshot(context.Background(), prepared.params.stocks[0])
@@ -502,12 +489,12 @@ func TestCatalogPublishTransactionLaterErrorRollsBackFinalizedWork(t *testing.T)
 	laterFailure := errors.New("later owner failed")
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
-		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		if err := applyLegacyCatalogForTest(ctx, publisher, prepared); err != nil {
 			return err
 		}
 		projected, err := queries.UpsertStockSnapshot(ctx, prepared.params.stocks[0])
@@ -542,12 +529,12 @@ func TestCatalogPublishTransactionAuditFailureRollsBackCatalogAndReceipt(t *test
 
 	err := store.WithTenant(context.Background(), publishTenantContext(testCatalogPublishScope()), func(ctx context.Context, queries PublishApplyQueries) error {
 		failingQueries := catalogPublishAuditFailQueries{PublishApplyQueries: queries, err: auditFailure}
-		publisher := newCatalogPublishTransaction(failingQueries, fixedPublishNow, func() string { return publishLedgerID })
+		publisher := newCatalogPublishTransaction(failingQueries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 		prepared, err := publisher.Prepare(ctx, testCatalogPublishCommand(request))
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		if err := applyLegacyCatalogForTest(ctx, publisher, prepared); err != nil {
 			return err
 		}
 		projected, err := failingQueries.UpsertStockSnapshot(ctx, prepared.params.stocks[0])
@@ -591,7 +578,19 @@ func testCatalogPublishScope() PublishApplyScope {
 
 func testCatalogPublishCommand(request PublishApplyRequest) CatalogPublishCommand {
 	request.IdempotencyKeyHash = publishIdempotencyRef
-	return catalogPublishCommandFromLegacy(testCatalogPublishScope(), request)
+	return catalogPublishCommandFromLegacy(request)
+}
+
+func applyLegacyCatalogForTest(
+	ctx context.Context,
+	publisher *CatalogPublishTransaction,
+	prepared *PreparedCatalogPublish,
+) error {
+	verification, err := publisher.RecheckLegacyPublishIdentities(ctx, prepared)
+	if err != nil {
+		return err
+	}
+	return publisher.ApplyCatalog(ctx, prepared, verification)
 }
 
 func catalogPublishRequestWithReverseListingOrder() PublishApplyRequest {

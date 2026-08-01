@@ -42,15 +42,16 @@ const catalogStockBootstrapSourceImportRunID = "00000000-0000-0000-0000-00000000
 // by the catalog owner. Authorization and transaction ownership remain with the
 // caller; V2-024 rechecks the persisted approval before writing catalog state.
 type CatalogPublishCommand struct {
-	Scope                PublishApplyScope
-	SourceImportRunID    string
-	ApprovedEvidenceRef  string
-	ApprovedEvidenceHash string
-	ApprovedByActorID    string
-	ApprovedAt           time.Time
-	ReceiptKeyHash       string
-	ApplyLedgerID        string
-	Rows                 []PublishApplyRow
+	SourceImportRunID      string
+	ApprovedEvidenceRef    string
+	ApprovedEvidenceHash   string
+	ApprovedByActorID      string
+	ApprovedAt             time.Time
+	ReceiptKeyHash         string
+	ApplyLedgerID          string
+	IdentityBindingSetHash string
+	FrozenIdentities       FrozenCatalogIdentitySet
+	Rows                   []PublishApplyRow
 }
 
 // CatalogPublishTransaction is a narrow catalog capability bound to one
@@ -61,6 +62,16 @@ type CatalogPublishTransaction struct {
 	auditNow    func() time.Time
 	newLedgerID func() string
 	identity    *catalogPublishTransactionIdentity
+	trusted     TrustedCatalogScope
+	boundScope  PublishApplyScope
+	scopeBound  bool
+}
+
+type catalogPublishIdentityRecheckQueries interface {
+	LockCatalogCategories(context.Context, coredb.LockCatalogCategoriesParams) ([]coredb.CatalogCategory, error)
+	LockCatalogProducts(context.Context, coredb.LockCatalogProductsParams) ([]coredb.CatalogProduct, error)
+	LockCatalogListings(context.Context, coredb.LockCatalogListingsParams) ([]coredb.CatalogListing, error)
+	LockCatalogStockSnapshots(context.Context, coredb.LockCatalogStockSnapshotsParams) ([]coredb.StockSnapshot, error)
 }
 
 type catalogPublishTransactionIdentity struct {
@@ -70,23 +81,25 @@ type catalogPublishTransactionIdentity struct {
 // PreparedCatalogPublish is an opaque, single-use catalog operation bound to
 // the transaction that prepared it.
 type PreparedCatalogPublish struct {
-	owner          *catalogPublishTransactionIdentity
-	lifecycle      *catalogPublishLifecycle
-	inputHash      string
-	applyLedgerID  string
-	request        PublishApplyRequest
-	scope          PublishApplyScope
-	params         publishApplyParams
-	beforeHash     string
-	ledgerID       string
-	appliedAt      time.Time
-	rowCounts      PublishApplyRowCounts
-	warnings       []PublishApplyWarning
-	productsBefore map[string]coredb.CatalogProduct
-	listingsBefore map[string]coredb.CatalogListing
-	siblings       []coredb.CatalogProductSiblingListingID
-	stockExisted   map[string]bool
-	stockBefore    map[string]coredb.StockSnapshot
+	owner                  *catalogPublishTransactionIdentity
+	lifecycle              *catalogPublishLifecycle
+	inputHash              string
+	applyLedgerID          string
+	identityBindingSetHash string
+	frozenIdentities       FrozenCatalogIdentitySet
+	request                PublishApplyRequest
+	scope                  PublishApplyScope
+	params                 publishApplyParams
+	beforeHash             string
+	ledgerID               string
+	appliedAt              time.Time
+	rowCounts              PublishApplyRowCounts
+	warnings               []PublishApplyWarning
+	productsBefore         map[string]coredb.CatalogProduct
+	listingsBefore         map[string]coredb.CatalogListing
+	siblings               []coredb.CatalogProductSiblingListingID
+	stockExisted           map[string]bool
+	stockBefore            map[string]coredb.StockSnapshot
 }
 
 type catalogPublishLifecycle struct {
@@ -129,6 +142,7 @@ func newCatalogPublishTransaction(
 	queries PublishApplyQueries,
 	now func() time.Time,
 	newLedgerID func() string,
+	boundScopes ...PublishApplyScope,
 ) *CatalogPublishTransaction {
 	if now == nil {
 		now = time.Now
@@ -136,18 +150,23 @@ func newCatalogPublishTransaction(
 	if newLedgerID == nil {
 		newLedgerID = newPublishLedgerID
 	}
-	return &CatalogPublishTransaction{
+	transaction := &CatalogPublishTransaction{
 		queries:     queries,
 		now:         now,
 		auditNow:    now,
 		newLedgerID: newLedgerID,
 		identity:    &catalogPublishTransactionIdentity{},
 	}
+	if len(boundScopes) == 1 {
+		transaction.trusted = TrustedCatalogScope{scope: CatalogScope{TenantID: boundScopes[0].TenantID, StoreID: boundScopes[0].StoreID, OutletID: boundScopes[0].OutletID}}
+		transaction.boundScope = boundScopes[0]
+		transaction.scopeBound = true
+	}
+	return transaction
 }
 
-func catalogPublishCommandFromLegacy(scope PublishApplyScope, request PublishApplyRequest) CatalogPublishCommand {
+func catalogPublishCommandFromLegacy(request PublishApplyRequest) CatalogPublishCommand {
 	return CatalogPublishCommand{
-		Scope:                scope,
 		SourceImportRunID:    request.SourceImportRunID,
 		ApprovedEvidenceRef:  request.ApprovedEvidenceRef,
 		ApprovedEvidenceHash: request.ApprovedEvidenceHash,
@@ -158,10 +177,10 @@ func catalogPublishCommandFromLegacy(scope PublishApplyScope, request PublishApp
 	}
 }
 
-func (command CatalogPublishCommand) legacyRequest() PublishApplyRequest {
+func (command CatalogPublishCommand) legacyRequest(scope PublishApplyScope) PublishApplyRequest {
 	return PublishApplyRequest{
-		StoreID:              command.Scope.StoreID,
-		OutletID:             command.Scope.OutletID,
+		StoreID:              scope.StoreID,
+		OutletID:             scope.OutletID,
 		SourceImportRunID:    strings.TrimSpace(command.SourceImportRunID),
 		Approved:             true,
 		ApprovedEvidenceRef:  strings.TrimSpace(command.ApprovedEvidenceRef),
@@ -191,23 +210,91 @@ func clonePublishApplyRows(rows []PublishApplyRow) []PublishApplyRow {
 	return cloned
 }
 
+func cloneFrozenCatalogIdentitySet(set FrozenCatalogIdentitySet) FrozenCatalogIdentitySet {
+	return FrozenCatalogIdentitySet{
+		IdentityBindingSetHash: set.IdentityBindingSetHash,
+		Rows:                   append([]FrozenCatalogIdentityRow(nil), set.Rows...),
+	}
+}
+
+func canonicalFrozenCatalogIdentitySetHash(set FrozenCatalogIdentitySet) string {
+	rows := append([]FrozenCatalogIdentityRow(nil), set.Rows...)
+	sort.Slice(rows, func(left, right int) bool { return rows[left].BindingID < rows[right].BindingID })
+	parts := make([]string, 0, len(rows)*20)
+	for _, row := range rows {
+		parts = append(parts, row.BindingID, row.BindingHash, fmt.Sprintf("%d", row.BindingVersion), row.ApprovedRowHash)
+		parts = append(parts, canonicalEntityFields(row.Category)...)
+		parts = append(parts, canonicalEntityFields(row.Product)...)
+		parts = append(parts, canonicalEntityFields(row.Listing)...)
+		parts = append(parts, canonicalEntityFields(row.Stock)...)
+	}
+	return stateHash("zapna.catalog.identity.binding-set.v1", parts...)
+}
+
+func validateFrozenCatalogIdentities(command CatalogPublishCommand) error {
+	hashPresent := strings.TrimSpace(command.IdentityBindingSetHash) != ""
+	rowsPresent := len(command.FrozenIdentities.Rows) > 0
+	if command.ApplyLedgerID == "" {
+		if hashPresent || rowsPresent {
+			return fmt.Errorf("%w: legacy publish cannot carry frozen identities", ErrCatalogPublishInvalidStage)
+		}
+		return nil
+	}
+	if !hashPresent || !rowsPresent {
+		return fmt.Errorf("%w: frozen identity binding set", ErrCatalogPublishInvalidStage)
+	}
+	if !hashPresent || !rowsPresent || !canonicalIdentityHash(command.IdentityBindingSetHash) ||
+		command.IdentityBindingSetHash != command.FrozenIdentities.IdentityBindingSetHash ||
+		command.IdentityBindingSetHash != canonicalFrozenCatalogIdentitySetHash(command.FrozenIdentities) {
+		return fmt.Errorf("%w: frozen identity binding set", ErrCatalogPublishInvalidStage)
+	}
+	if len(command.FrozenIdentities.Rows) != len(command.Rows) {
+		return fmt.Errorf("%w: frozen identity row count", ErrCatalogPublishInvalidStage)
+	}
+	rowIDs := make(map[string]struct{}, len(command.Rows))
+	for _, row := range command.Rows {
+		if strings.TrimSpace(row.BindingID) == "" {
+			return fmt.Errorf("%w: publish binding row id", ErrCatalogPublishInvalidStage)
+		}
+		if _, exists := rowIDs[row.BindingID]; exists {
+			return fmt.Errorf("%w: duplicate publish binding row id", ErrCatalogPublishInvalidStage)
+		}
+		rowIDs[row.BindingID] = struct{}{}
+	}
+	for _, row := range command.FrozenIdentities.Rows {
+		if strings.TrimSpace(row.BindingID) == "" || !canonicalIdentityHash(row.BindingHash) || row.BindingVersion == 0 || !canonicalIdentityHash(row.ApprovedRowHash) {
+			return fmt.Errorf("%w: frozen identity row", ErrCatalogPublishInvalidStage)
+		}
+		if _, exists := rowIDs[row.BindingID]; !exists {
+			return fmt.Errorf("%w: frozen identity row mapping", ErrCatalogPublishInvalidStage)
+		}
+		delete(rowIDs, row.BindingID)
+	}
+	if len(rowIDs) != 0 {
+		return fmt.Errorf("%w: missing frozen identity row", ErrCatalogPublishInvalidStage)
+	}
+	return nil
+}
+
 func (transaction *CatalogPublishTransaction) Prepare(
 	ctx context.Context,
 	command CatalogPublishCommand,
 ) (*PreparedCatalogPublish, error) {
-	if transaction == nil || transaction.queries == nil || transaction.identity == nil {
+	if transaction == nil || transaction.queries == nil || transaction.identity == nil || !transaction.scopeBound {
 		return nil, fmt.Errorf("%w: transaction unavailable", ErrCatalogPublishInvalidStage)
 	}
-	scope, code := validatePublishApplyScope(command.Scope)
+	scope, code := validatePublishApplyScope(transaction.boundScope)
 	if code != "" {
 		return nil, fmt.Errorf("%w: scope %s", ErrCatalogPublishInvalidStage, code)
 	}
-	command.Scope = scope
 	command.ApplyLedgerID = strings.TrimSpace(command.ApplyLedgerID)
 	if command.ApplyLedgerID != "" && !api.IsUUID(command.ApplyLedgerID) {
 		return nil, fmt.Errorf("%w: invalid apply ledger id", ErrCatalogPublishInvalidStage)
 	}
-	request := command.legacyRequest()
+	if err := validateFrozenCatalogIdentities(command); err != nil {
+		return nil, err
+	}
+	request := command.legacyRequest(scope)
 	for index := range request.Rows {
 		normalizePublishApplyRow(&request.Rows[index])
 	}
@@ -306,23 +393,25 @@ func (transaction *CatalogPublishTransaction) Prepare(
 		Stock:    publishRowCount(len(params.stocks)),
 	}
 	prepared := &PreparedCatalogPublish{
-		owner:          transaction.identity,
-		lifecycle:      &catalogPublishLifecycle{},
-		inputHash:      catalogPublishInputHash(scope, request, command.ApplyLedgerID),
-		applyLedgerID:  command.ApplyLedgerID,
-		request:        request,
-		scope:          scope,
-		params:         params,
-		beforeHash:     beforeHash,
-		ledgerID:       ledgerID,
-		appliedAt:      transaction.now().UTC(),
-		rowCounts:      rowCounts,
-		warnings:       publishApplyWarnings(params.products),
-		productsBefore: productsBefore,
-		listingsBefore: listingsBefore,
-		siblings:       append([]coredb.CatalogProductSiblingListingID(nil), siblings...),
-		stockExisted:   make(map[string]bool, len(params.stocks)),
-		stockBefore:    make(map[string]coredb.StockSnapshot, len(params.stocks)),
+		owner:                  transaction.identity,
+		lifecycle:              &catalogPublishLifecycle{},
+		inputHash:              catalogPublishInputHashWithIdentity(scope, request, command.ApplyLedgerID, command.IdentityBindingSetHash, command.FrozenIdentities),
+		identityBindingSetHash: command.IdentityBindingSetHash,
+		frozenIdentities:       cloneFrozenCatalogIdentitySet(command.FrozenIdentities),
+		applyLedgerID:          command.ApplyLedgerID,
+		request:                request,
+		scope:                  scope,
+		params:                 params,
+		beforeHash:             beforeHash,
+		ledgerID:               ledgerID,
+		appliedAt:              transaction.now().UTC(),
+		rowCounts:              rowCounts,
+		warnings:               publishApplyWarnings(params.products),
+		productsBefore:         productsBefore,
+		listingsBefore:         listingsBefore,
+		siblings:               append([]coredb.CatalogProductSiblingListingID(nil), siblings...),
+		stockExisted:           make(map[string]bool, len(params.stocks)),
+		stockBefore:            make(map[string]coredb.StockSnapshot, len(params.stocks)),
 	}
 	prepared.lifecycle.stage.Store(uint32(catalogPublishStagePrepared))
 	return prepared, nil
@@ -336,29 +425,61 @@ func publishApplyErrorFromValidation(issue ValidationIssue) error {
 }
 
 func catalogPublishInputHash(scope PublishApplyScope, request PublishApplyRequest, applyLedgerID string) string {
+	return catalogPublishInputHashWithIdentity(scope, request, applyLedgerID, "", FrozenCatalogIdentitySet{})
+}
+
+func catalogPublishInputHashWithIdentity(scope PublishApplyScope, request PublishApplyRequest, applyLedgerID string, identityBindingSetHash string, frozen FrozenCatalogIdentitySet) string {
 	applyLedgerID = strings.TrimSpace(applyLedgerID)
 	var data []byte
-	if applyLedgerID == "" {
+	// Keep the exact legacy bytes when no identity facts are supplied. This is
+	// important for replay of receipts produced before the identity seam was
+	// introduced; identity-bound commands use the extended canonical shape.
+	if strings.TrimSpace(identityBindingSetHash) == "" && len(frozen.Rows) == 0 {
+		if applyLedgerID == "" {
+			data, _ = json.Marshal(struct {
+				Scope   PublishApplyScope
+				Request PublishApplyRequest
+			}{Scope: scope, Request: request})
+		} else {
+			data, _ = json.Marshal(struct {
+				Scope         PublishApplyScope
+				Request       PublishApplyRequest
+				ApplyLedgerID string
+			}{Scope: scope, Request: request, ApplyLedgerID: applyLedgerID})
+		}
+	} else if applyLedgerID == "" {
 		data, _ = json.Marshal(struct {
-			Scope   PublishApplyScope
-			Request PublishApplyRequest
+			Scope                  PublishApplyScope
+			Request                PublishApplyRequest
+			IdentityBindingSetHash string
+			FrozenIdentities       FrozenCatalogIdentitySet
 		}{
-			Scope:   scope,
-			Request: request,
+			Scope:                  scope,
+			Request:                request,
+			IdentityBindingSetHash: identityBindingSetHash,
+			FrozenIdentities:       frozen,
 		})
 	} else {
 		data, _ = json.Marshal(struct {
-			Scope         PublishApplyScope
-			Request       PublishApplyRequest
-			ApplyLedgerID string
+			Scope                  PublishApplyScope
+			Request                PublishApplyRequest
+			ApplyLedgerID          string
+			IdentityBindingSetHash string
+			FrozenIdentities       FrozenCatalogIdentitySet
 		}{
-			Scope:         scope,
-			Request:       request,
-			ApplyLedgerID: applyLedgerID,
+			Scope:                  scope,
+			Request:                request,
+			ApplyLedgerID:          applyLedgerID,
+			IdentityBindingSetHash: identityBindingSetHash,
+			FrozenIdentities:       frozen,
 		})
 	}
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func catalogPublishCommandInputHash(command CatalogPublishCommand) string {
+	return catalogPublishInputHashWithIdentity(PublishApplyScope{}, command.legacyRequest(PublishApplyScope{}), command.ApplyLedgerID, command.IdentityBindingSetHash, command.FrozenIdentities)
 }
 
 func (prepared *PreparedCatalogPublish) catalogScope() CatalogScope {
@@ -380,7 +501,7 @@ func (transaction *CatalogPublishTransaction) beginStage(
 	if transaction == nil || transaction.identity == nil || prepared == nil ||
 		prepared.lifecycle == nil ||
 		prepared.owner != transaction.identity ||
-		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request, prepared.applyLedgerID) ||
+		prepared.inputHash != catalogPublishInputHashWithIdentity(prepared.scope, prepared.request, prepared.applyLedgerID, prepared.identityBindingSetHash, prepared.frozenIdentities) ||
 		!prepared.lifecycle.stage.CompareAndSwap(uint32(from), uint32(to)) {
 		return ErrCatalogPublishInvalidStage
 	}
@@ -397,13 +518,180 @@ func completeCatalogPublishStage(
 	}
 }
 
+func frozenIdentityRowsDigest(set FrozenCatalogIdentitySet) string {
+	rows := append([]FrozenCatalogIdentityRow(nil), set.Rows...)
+	sort.Slice(rows, func(left, right int) bool { return rows[left].BindingID < rows[right].BindingID })
+	parts := make([]string, 0, len(rows)*20)
+	for _, row := range rows {
+		parts = append(parts, row.BindingID, row.BindingHash, fmt.Sprintf("%d", row.BindingVersion), row.ApprovedRowHash)
+		parts = append(parts, canonicalEntityFields(row.Category)...)
+		parts = append(parts, canonicalEntityFields(row.Product)...)
+		parts = append(parts, canonicalEntityFields(row.Listing)...)
+		parts = append(parts, canonicalEntityFields(row.Stock)...)
+	}
+	return stateHash("zapna.catalog.identity.frozen-rows.v1", parts...)
+}
+
+func (transaction *CatalogPublishTransaction) RecheckFrozenIdentities(ctx context.Context, prepared *PreparedCatalogPublish) (*ApplyIdentityVerification, error) {
+	if transaction == nil || transaction.identity == nil || prepared == nil || prepared.owner != transaction.identity || prepared.lifecycle == nil || prepared.lifecycle.stage.Load() != uint32(catalogPublishStagePrepared) {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	set := prepared.frozenIdentities
+	if prepared.applyLedgerID == "" {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	if prepared.identityBindingSetHash == "" || prepared.identityBindingSetHash != set.IdentityBindingSetHash || canonicalFrozenCatalogIdentitySetHash(set) != prepared.identityBindingSetHash {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	queries, ok := transaction.queries.(catalogPublishIdentityRecheckQueries)
+	if !ok {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	scope := prepared.catalogScope()
+	if err := transaction.queries.LockCatalogPublishScope(ctx, scope); err != nil {
+		return nil, err
+	}
+	categoryIDs, productIDs, listingIDs, stockIDs := frozenIdentityIDs(set)
+	categories, err := queries.LockCatalogCategories(ctx, coredb.LockCatalogCategoriesParams{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, CategoryIDs: categoryIDs})
+	if err != nil {
+		return nil, err
+	}
+	products, err := queries.LockCatalogProducts(ctx, coredb.LockCatalogProductsParams{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, ProductIDs: productIDs})
+	if err != nil {
+		return nil, err
+	}
+	listings, err := queries.LockCatalogListings(ctx, coredb.LockCatalogListingsParams{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, ListingIDs: listingIDs})
+	if err != nil {
+		return nil, err
+	}
+	stocks, err := queries.LockCatalogStockSnapshots(ctx, coredb.LockCatalogStockSnapshotsParams{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, StockSnapshotIDs: stockIDs})
+	if err != nil {
+		return nil, err
+	}
+	categoryByID := make(map[string]coredb.CatalogCategory, len(categories))
+	for _, row := range categories {
+		categoryByID[row.CategoryID] = row
+	}
+	productByID := make(map[string]coredb.CatalogProduct, len(products))
+	for _, row := range products {
+		productByID[row.ProductID] = row
+	}
+	listingByID := make(map[string]coredb.CatalogListing, len(listings))
+	for _, row := range listings {
+		listingByID[row.ListingID] = row
+	}
+	stockByID := make(map[string]coredb.StockSnapshot, len(stocks))
+	for _, row := range stocks {
+		stockByID[row.StockSnapshotID] = row
+	}
+	for _, frozen := range set.Rows {
+		if err := verifyFrozenEntity(frozen.Category, categoryByID, func(row coredb.CatalogCategory) string { return categoryIdentityStateHash(row) }); err != nil {
+			return nil, err
+		}
+		if err := verifyFrozenEntity(frozen.Product, productByID, func(row coredb.CatalogProduct) string { return productIdentityStateHash(row) }); err != nil {
+			return nil, err
+		}
+		if err := verifyFrozenEntity(frozen.Listing, listingByID, func(row coredb.CatalogListing) string { return listingIdentityStateHash(row) }); err != nil {
+			return nil, err
+		}
+		if err := verifyFrozenEntity(frozen.Stock, stockByID, func(row coredb.StockSnapshot) string { return stockIdentityStateHash(row) }); err != nil {
+			return nil, err
+		}
+		if row, exists := listingByID[frozen.Listing.EntityID]; exists && (row.ProductID != frozen.Product.EntityID || row.CategoryID != frozen.Category.EntityID) {
+			return nil, ErrCatalogPublishInvalidStage
+		}
+		if row, exists := stockByID[frozen.Stock.EntityID]; exists && row.ListingID != frozen.Listing.EntityID {
+			return nil, ErrCatalogPublishInvalidStage
+		}
+	}
+	return &ApplyIdentityVerification{owner: transaction.identity, inputHash: prepared.inputHash, scopeDigest: identityScopeDigest(scope), setHash: prepared.identityBindingSetHash, rowsDigest: frozenIdentityRowsDigest(set)}, nil
+}
+
+func frozenIdentityIDs(set FrozenCatalogIdentitySet) (categories, products, listings, stocks []string) {
+	for _, row := range set.Rows {
+		if strings.TrimSpace(row.Category.EntityID) != "" {
+			categories = append(categories, row.Category.EntityID)
+		}
+		if strings.TrimSpace(row.Product.EntityID) != "" {
+			products = append(products, row.Product.EntityID)
+		}
+		if strings.TrimSpace(row.Listing.EntityID) != "" {
+			listings = append(listings, row.Listing.EntityID)
+		}
+		if strings.TrimSpace(row.Stock.EntityID) != "" {
+			stocks = append(stocks, row.Stock.EntityID)
+		}
+	}
+	return sortedUniqueStrings(categories), sortedUniqueStrings(products), sortedUniqueStrings(listings), sortedUniqueStrings(stocks)
+}
+
+func verifyFrozenEntity[T any](frozen CatalogResolvedEntity, current map[string]T, state func(T) string) error {
+	_, exists := current[frozen.EntityID]
+	if frozen.Disposition == CatalogIdentityCreateNew {
+		if exists {
+			return ErrCatalogPublishInvalidStage
+		}
+		return nil
+	}
+	if !exists {
+		return ErrCatalogPublishInvalidStage
+	}
+	if state(current[frozen.EntityID]) != frozen.ExpectedStateHash {
+		return ErrCatalogPublishInvalidStage
+	}
+	return nil
+}
+
+// RecheckLegacyPublishIdentities returns the explicit proof token required by
+// ApplyCatalog for the compatibility path. Legacy commands are intentionally
+// unlinked (no apply-ledger coordinate and no frozen identity facts).
+func (transaction *CatalogPublishTransaction) RecheckLegacyPublishIdentities(
+	ctx context.Context,
+	prepared *PreparedCatalogPublish,
+) (*ApplyIdentityVerification, error) {
+	if transaction == nil || transaction.identity == nil || prepared == nil ||
+		prepared.owner != transaction.identity || prepared.lifecycle == nil ||
+		prepared.lifecycle.stage.Load() != uint32(catalogPublishStagePrepared) ||
+		prepared.applyLedgerID != "" || prepared.identityBindingSetHash != "" || len(prepared.frozenIdentities.Rows) != 0 {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &ApplyIdentityVerification{
+		owner:       transaction.identity,
+		inputHash:   prepared.inputHash,
+		scopeDigest: identityScopeDigest(prepared.catalogScope()),
+		rowsDigest:  frozenIdentityRowsDigest(prepared.frozenIdentities),
+	}, nil
+}
+
 func (transaction *CatalogPublishTransaction) ApplyCatalog(
 	ctx context.Context,
 	prepared *PreparedCatalogPublish,
+	verification *ApplyIdentityVerification,
 ) (err error) {
+	if transaction == nil || transaction.identity == nil || prepared == nil || verification == nil ||
+		verification.owner != transaction.identity || verification.consumed ||
+		verification.inputHash != prepared.inputHash ||
+		verification.scopeDigest != identityScopeDigest(prepared.catalogScope()) ||
+		verification.rowsDigest != frozenIdentityRowsDigest(prepared.frozenIdentities) {
+		return ErrCatalogPublishInvalidStage
+	}
+	if prepared.applyLedgerID == "" {
+		if prepared.identityBindingSetHash != "" || len(prepared.frozenIdentities.Rows) != 0 || verification.setHash != "" {
+			return ErrCatalogPublishInvalidStage
+		}
+	} else if prepared.identityBindingSetHash == "" || verification.setHash != prepared.identityBindingSetHash {
+		return ErrCatalogPublishInvalidStage
+	}
 	if err := transaction.beginStage(prepared, catalogPublishStagePrepared, catalogPublishStageApplying); err != nil {
 		return err
 	}
+	verification.consumed = true
 	defer func() {
 		if err != nil {
 			completeCatalogPublishStage(prepared, catalogPublishStageApplying, catalogPublishStageFailed)
@@ -524,7 +812,7 @@ func (transaction *CatalogPublishTransaction) StockRebaseInputs(
 	if transaction == nil || transaction.identity == nil || prepared == nil ||
 		prepared.lifecycle == nil ||
 		prepared.owner != transaction.identity ||
-		prepared.inputHash != catalogPublishInputHash(prepared.scope, prepared.request, prepared.applyLedgerID) ||
+		prepared.inputHash != catalogPublishInputHashWithIdentity(prepared.scope, prepared.request, prepared.applyLedgerID, prepared.identityBindingSetHash, prepared.frozenIdentities) ||
 		prepared.lifecycle.stage.Load() != uint32(catalogPublishStageCatalogApplied) ||
 		len(prepared.stockBefore) != len(prepared.params.stocks) {
 		return nil, ErrCatalogPublishInvalidStage
@@ -712,6 +1000,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		prepared.beforeHash,
 		afterHash,
 		prepared.applyLedgerID,
+		prepared.identityBindingSetHash,
 	)); err != nil {
 		return PublishApplyResponse{}, err
 	}
@@ -731,15 +1020,16 @@ func (transaction *CatalogPublishTransaction) Finalize(
 	}
 	completeCatalogPublishStage(prepared, catalogPublishStageFinalizing, catalogPublishStageFinalized)
 	return PublishApplyResponse{
-		PublishLedgerID:   prepared.ledgerID,
-		SourceImportRunID: prepared.request.SourceImportRunID,
-		Classification:    classification,
-		BeforeHash:        prepared.beforeHash,
-		AfterHash:         afterHash,
-		RowCounts:         prepared.rowCounts,
-		MutationCounts:    prepared.lifecycle.mutationCounts,
-		Warnings:          append([]PublishApplyWarning(nil), prepared.warnings...),
-		AppliedAt:         prepared.appliedAt.Format(time.RFC3339),
+		PublishLedgerID:        prepared.ledgerID,
+		SourceImportRunID:      prepared.request.SourceImportRunID,
+		Classification:         classification,
+		IdentityBindingSetHash: prepared.identityBindingSetHash,
+		BeforeHash:             prepared.beforeHash,
+		AfterHash:              afterHash,
+		RowCounts:              prepared.rowCounts,
+		MutationCounts:         prepared.lifecycle.mutationCounts,
+		Warnings:               append([]PublishApplyWarning(nil), prepared.warnings...),
+		AppliedAt:              prepared.appliedAt.Format(time.RFC3339),
 	}, nil
 }
 

@@ -76,6 +76,51 @@ func BindCatalogPublishTransaction(
 	return newCatalogPublishTransaction(newPublishApplyPostgresQueries(tx, runtime...), time.Now, newPublishLedgerID), nil
 }
 
+// BindCatalogPublish binds the catalog publisher to an already-open caller
+// transaction and seals the authorized tenant/store/outlet scope. It performs
+// no begin, commit, rollback, or nested transaction operation.
+func BindCatalogPublish(
+	ctx context.Context,
+	tx coredb.Tx,
+	scope PublishApplyScope,
+	runtime ...PublishApplyPostgresRuntime,
+) (*CatalogPublishTransaction, error) {
+	if ctx == nil {
+		return nil, ErrCatalogPublishInvalidStage
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validCatalogIdentityScope(CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}) {
+		return nil, ErrCatalogIdentityInvalidScope
+	}
+	if tx == nil {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	identityQueries := newCatalogIdentityPostgresQueries(tx)
+	tenantID, err := identityQueries.TransactionTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if tenantID != scope.TenantID {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	coordinate, err := identityQueries.LockCatalogPublishScopeCoordinate(ctx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if coordinate != scope.OutletID {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	return newCatalogPublishTransaction(newPublishApplyPostgresQueries(tx, runtime...), time.Now, newPublishLedgerID, scope), nil
+}
+
 type publishApplyPostgresDataSource struct {
 	beginner any
 	runtime  PublishApplyPostgresRuntime
@@ -185,6 +230,13 @@ func (q publishApplyPostgresQueries) LockCatalogProducts(
 	return q.catalog.LockCatalogProducts(ctx, arg)
 }
 
+func (q publishApplyPostgresQueries) LockCatalogCategories(
+	ctx context.Context,
+	arg coredb.LockCatalogCategoriesParams,
+) ([]coredb.CatalogCategory, error) {
+	return q.catalog.LockCatalogCategories(ctx, arg)
+}
+
 func (q publishApplyPostgresQueries) ListCatalogProductSiblingListingIDs(
 	ctx context.Context,
 	arg coredb.ListCatalogProductSiblingListingIDsParams,
@@ -197,6 +249,13 @@ func (q publishApplyPostgresQueries) LockCatalogListings(
 	arg coredb.LockCatalogListingsParams,
 ) ([]coredb.CatalogListing, error) {
 	return q.catalog.LockCatalogListings(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) LockCatalogStockSnapshots(
+	ctx context.Context,
+	arg coredb.LockCatalogStockSnapshotsParams,
+) ([]coredb.StockSnapshot, error) {
+	return q.catalog.LockCatalogStockSnapshots(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
