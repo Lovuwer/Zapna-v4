@@ -234,6 +234,7 @@ func (handlers *HTTPHandlers) CreateProfile(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	mappingRunID := strings.TrimSpace(chi.URLParam(r, "mapping_run_id"))
 	var body mappingProfileCreateBody
 	if handlers.config.Profiles == nil {
 		writeMappingProblem(w, request.Context.RequestID, "system.dependency_unready")
@@ -242,7 +243,8 @@ func (handlers *HTTPHandlers) CreateProfile(w http.ResponseWriter, r *http.Reque
 	if !decodeMappingBody(w, request.Context.RequestID, r, &body) {
 		return
 	}
-	if !canonicalMappingUUID(body.MappingRunID) {
+	if !canonicalMappingUUID(mappingRunID) ||
+		(body.MappingRunID != "" && body.MappingRunID != mappingRunID) {
 		writeMappingProblem(w, request.Context.RequestID, "request.validation_failed")
 		return
 	}
@@ -251,7 +253,7 @@ func (handlers *HTTPHandlers) CreateProfile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	result, err := handlers.config.Profiles.Create(r.Context(), CreateProfileCommand{
-		Context: request.Context, MappingRunID: body.MappingRunID, IdempotencyKey: key,
+		Context: request.Context, MappingRunID: mappingRunID, IdempotencyKey: key,
 	})
 	handlers.writeProfileMutation(w, request.Context.RequestID, http.StatusCreated, result, err)
 }

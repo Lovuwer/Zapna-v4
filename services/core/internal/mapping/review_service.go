@@ -38,6 +38,7 @@ type DecisionCommand struct {
 	IdempotencyKey  string
 	Decision        Decision
 	EditedValue     string
+	SuggestionType  SuggestionType
 }
 
 type DecisionPersistenceRequest struct {
@@ -60,9 +61,14 @@ type DecisionPersistence interface {
 	Decide(context.Context, DecisionPersistenceRequest) (DecisionResult, error)
 }
 
+type DecisionSuggestionTypeReader interface {
+	SuggestionType(context.Context, RequestContext, string) (SuggestionType, error)
+}
+
 type ReviewServiceConfig struct {
-	Store DecisionPersistence
-	Now   func() time.Time
+	Store                DecisionPersistence
+	SuggestionTypeReader DecisionSuggestionTypeReader
+	Now                  func() time.Time
 }
 
 type ReviewService struct {
@@ -70,6 +76,11 @@ type ReviewService struct {
 }
 
 func NewReviewService(config ReviewServiceConfig) *ReviewService {
+	if config.SuggestionTypeReader == nil {
+		if reader, ok := config.Store.(DecisionSuggestionTypeReader); ok {
+			config.SuggestionTypeReader = reader
+		}
+	}
 	if config.Now == nil {
 		config.Now = func() time.Time { return time.Now().UTC() }
 	}
@@ -93,6 +104,23 @@ func (service *ReviewService) Decide(
 	}
 	switch command.Decision {
 	case DecisionEdit:
+		if service.config.SuggestionTypeReader != nil {
+			storedType, err := service.config.SuggestionTypeReader.SuggestionType(
+				ctx, command.Context, command.SuggestionID,
+			)
+			if err != nil {
+				return DecisionResult{}, err
+			}
+			if command.SuggestionType != "" && command.SuggestionType != storedType {
+				return DecisionResult{}, ErrMappingRequest
+			}
+			command.SuggestionType = storedType
+		}
+		if command.SuggestionType != SuggestionTypeDisplayName &&
+			command.SuggestionType != SuggestionTypeCategory &&
+			command.SuggestionType != SuggestionTypePackUOM {
+			return DecisionResult{}, ErrMappingRequest
+		}
 		if command.EditedValue == "" ||
 			command.EditedValue != strings.TrimSpace(command.EditedValue) ||
 			len(command.EditedValue) > 512 ||

@@ -73,6 +73,43 @@ func TestMappingDecisionEditRequiresSafeEditableValue(t *testing.T) {
 	}
 }
 
+func TestMappingDecisionEditAllowsOnlyProductSuggestionTypesBeforePersistence(t *testing.T) {
+	for _, kind := range []SuggestionType{
+		SuggestionTypeRowWarning,
+		SuggestionTypeColumnMapping,
+		SuggestionType("unknown"),
+	} {
+		store := &decisionStoreStub{}
+		reader := &decisionSuggestionTypeReaderStub{kind: kind}
+		service := NewReviewService(ReviewServiceConfig{Store: store, SuggestionTypeReader: reader})
+		_, err := service.Decide(context.Background(), DecisionCommand{
+			Context: validMappingRequestContext(), SuggestionID: uuid.NewString(),
+			ExpectedVersion: 1, IdempotencyKey: "decision-edit-denied-0001",
+			Decision: DecisionEdit, EditedValue: "edited", SuggestionType: kind,
+		})
+		if !errors.Is(err, ErrMappingRequest) || store.calls != 0 || reader.calls != 1 {
+			t.Fatalf("kind=%q err=%v storeCalls=%d readerCalls=%d", kind, err, store.calls, reader.calls)
+		}
+	}
+	for _, kind := range []SuggestionType{
+		SuggestionTypeDisplayName,
+		SuggestionTypeCategory,
+		SuggestionTypePackUOM,
+	} {
+		store := &decisionStoreStub{result: DecisionResult{Suggestion: StoredSuggestion{ReviewState: ReviewStateEdited, Version: 2}}}
+		reader := &decisionSuggestionTypeReaderStub{kind: kind}
+		service := NewReviewService(ReviewServiceConfig{Store: store, SuggestionTypeReader: reader})
+		_, err := service.Decide(context.Background(), DecisionCommand{
+			Context: validMappingRequestContext(), SuggestionID: uuid.NewString(),
+			ExpectedVersion: 1, IdempotencyKey: "decision-edit-allowed-0001",
+			Decision: DecisionEdit, EditedValue: "edited", SuggestionType: kind,
+		})
+		if err != nil || store.calls != 1 || reader.calls != 1 {
+			t.Fatalf("kind=%q err=%v storeCalls=%d readerCalls=%d", kind, err, store.calls, reader.calls)
+		}
+	}
+}
+
 func TestMappingDecisionRejectsMalformedScopeBeforePersistence(t *testing.T) {
 	store := &decisionStoreStub{}
 	service := NewReviewService(ReviewServiceConfig{Store: store})
@@ -97,6 +134,16 @@ type decisionStoreStub struct {
 	requests    []DecisionPersistenceRequest
 	result      DecisionResult
 	idempotency map[string]string
+}
+
+type decisionSuggestionTypeReaderStub struct {
+	kind  SuggestionType
+	calls int
+}
+
+func (reader *decisionSuggestionTypeReaderStub) SuggestionType(context.Context, RequestContext, string) (SuggestionType, error) {
+	reader.calls++
+	return reader.kind, nil
 }
 
 func (store *decisionStoreStub) Decide(_ context.Context, request DecisionPersistenceRequest) (DecisionResult, error) {
