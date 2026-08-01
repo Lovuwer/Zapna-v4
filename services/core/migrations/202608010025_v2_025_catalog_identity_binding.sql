@@ -379,9 +379,11 @@ DECLARE
   run_state text;
   decision_state text;
   decision_row_version bigint;
-  decision_row_hash text;
   expected_marker text;
 BEGIN
+  -- approved_row_hash is the canonical BuildPreview digest, not the staged
+  -- decision.row_hash.  The application recomputes it under the approval
+  -- locks; this trigger enforces only the durable decision boundary.
   IF NEW.binding_hash IS NULL OR NEW.binding_hash !~ '^sha256:[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'catalog identity binding hash required' USING ERRCODE = '23514';
   END IF;
@@ -419,8 +421,8 @@ BEGIN
         RAISE EXCEPTION 'catalog identity binding frozen' USING ERRCODE = '42501';
       END IF;
     ELSE
-      SELECT r.state, d.decision, d.row_version, d.row_hash
-        INTO run_state, decision_state, decision_row_version, decision_row_hash
+      SELECT r.state, d.decision, d.row_version
+        INTO run_state, decision_state, decision_row_version
         FROM public.catalog_import_run r
         JOIN public.catalog_import_row_decision d
           ON d.tenant_id=r.tenant_id AND d.store_id=r.store_id
@@ -431,7 +433,6 @@ BEGIN
       IF run_state IS NULL
          OR decision_state NOT IN ('accept','edit_accept')
          OR decision_row_version IS DISTINCT FROM NEW.decision_version
-         OR decision_row_hash IS DISTINCT FROM NEW.approved_row_hash
          OR (NEW.binding_state = 'frozen' AND
              (run_state <> 'approved' OR OLD.binding_state <> 'active'
               OR NEW.binding_version <> OLD.binding_version))
@@ -446,8 +447,8 @@ BEGIN
     END IF;
     NEW.updated_at := statement_timestamp();
   ELSE
-    SELECT r.state, d.decision, d.row_version, d.row_hash
-      INTO run_state, decision_state, decision_row_version, decision_row_hash
+    SELECT r.state, d.decision, d.row_version
+      INTO run_state, decision_state, decision_row_version
       FROM public.catalog_import_run r
       JOIN public.catalog_import_row_decision d
         ON d.tenant_id=r.tenant_id AND d.store_id=r.store_id
@@ -457,8 +458,7 @@ BEGIN
        AND r.outlet_id=NEW.outlet_id AND r.import_run_id=NEW.import_run_id;
     IF run_state IS NULL OR run_state NOT IN ('preview_ready','review_in_progress')
        OR decision_state NOT IN ('accept','edit_accept')
-       OR decision_row_version IS DISTINCT FROM NEW.decision_version
-       OR decision_row_hash IS DISTINCT FROM NEW.approved_row_hash THEN
+       OR decision_row_version IS DISTINCT FROM NEW.decision_version THEN
       RAISE EXCEPTION 'catalog identity binding decision boundary' USING ERRCODE = '42501';
     END IF;
   END IF;
@@ -646,7 +646,7 @@ $$;
 DROP TRIGGER IF EXISTS catalog_import_run_identity_binding_state_guard_trigger
   ON public.catalog_import_run;
 CREATE TRIGGER catalog_import_run_identity_binding_state_guard_trigger
-BEFORE UPDATE OF state, identity_binding_set_hash
+AFTER UPDATE OF state, identity_binding_set_hash
 ON public.catalog_import_run
 FOR EACH ROW EXECUTE FUNCTION public.catalog_import_run_identity_binding_state_guard();
 

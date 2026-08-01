@@ -122,6 +122,39 @@ func (store *PostgresStore) BindCatalogIdentity(
 		if command.Selections.BindingRowID != postgresUUIDString(locked.StagedRowID) {
 			return stalePreviewProblem()
 		}
+		// The staged decision row hash is not the canonical approved-row hash
+		// bound by V2-025 approval.  Rebuild the trusted preview while the run
+		// and decision rows remain locked, then persist the exact hash produced by
+		// BuildPreview.  Approval later recomputes this same preview and rejects
+		// any binding whose tuple does not match it.
+		lockedRun, err := queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		trustedPreview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, lockedRun)
+		if err != nil {
+			return err
+		}
+		var approvedRowHash string
+		for _, row := range trustedPreview.Rows {
+			if row.DecisionID != command.DecisionID {
+				continue
+			}
+			if row.Coordinate.StagedRowID != command.Selections.BindingRowID ||
+				row.DecisionVersion != command.ExpectedRowVersion ||
+				(row.Decision != DecisionAccept && row.Decision != DecisionEditAccept) {
+				return stalePreviewProblem()
+			}
+			approvedRowHash = row.ApprovedRowHash
+			break
+		}
+		if !validSHA256Digest(approvedRowHash) {
+			return stalePreviewProblem()
+		}
+		locked.ApprovedRowHash = approvedRowHash
 		identityTx, err := catalog.BindCatalogIdentity(ctx, tx, catalog.CatalogScope{
 			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
 		})

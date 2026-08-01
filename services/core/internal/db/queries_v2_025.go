@@ -2546,6 +2546,10 @@ SET state = $1::text,
     preview_hash=$2::text,
     approved_decision_set_hash=$3::text,
     provenance_hash=$4::text,
+    identity_binding_set_hash = CASE
+      WHEN $1::text IN ('created','validating','validation_failed','cancelled','superseded') THEN NULL
+      ELSE identity_binding_set_hash
+    END,
     preview_summary_json=$5::jsonb,
     accepted_row_count = $6::integer,
     needs_review_row_count = $7::integer,

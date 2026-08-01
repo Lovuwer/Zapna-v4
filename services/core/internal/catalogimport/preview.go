@@ -442,6 +442,12 @@ func normalizePreviewRow(input PreviewRow) (PreviewRow, error) {
 	if err != nil {
 		return PreviewRow{}, err
 	}
+	decisionID := strings.TrimSpace(input.DecisionID)
+	if decisionID != "" {
+		if decisionID, err = normalizeUUID("decision_id", decisionID); err != nil {
+			return PreviewRow{}, err
+		}
+	}
 	candidate, err := NormalizeCandidate(input.Candidate)
 	if err != nil {
 		return PreviewRow{}, err
@@ -502,6 +508,7 @@ func normalizePreviewRow(input PreviewRow) (PreviewRow, error) {
 	}
 	return PreviewRow{
 		Coordinate:          coordinate,
+		DecisionID:          decisionID,
 		Candidate:           candidate,
 		Issues:              issues,
 		DuplicateCandidates: duplicates,

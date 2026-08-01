@@ -55,6 +55,10 @@ SET state = @new_state::text,
     preview_hash=sqlc.narg('preview_hash')::text,
     approved_decision_set_hash=sqlc.narg('approved_decision_set_hash')::text,
     provenance_hash=sqlc.narg('provenance_hash')::text,
+    identity_binding_set_hash = CASE
+      WHEN @new_state::text IN ('created','validating','validation_failed','cancelled','superseded') THEN NULL
+      ELSE identity_binding_set_hash
+    END,
     preview_summary_json=sqlc.narg('preview_summary_json')::jsonb,
     accepted_row_count = @accepted_row_count::integer,
     needs_review_row_count = @needs_review_row_count::integer,

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/authstepup"
+	corecatalog "github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
@@ -117,9 +118,43 @@ func TestPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(decisionPage.Rows) != 1 || decisionPage.Rows[0].DecisionID == "" {
+		t.Fatalf("decision page missing identity binding coordinate: %#v", decisionPage)
+	}
+	expectedPreviewInput := integrationPreviewInput()
+	expectedPreviewInput.Rows[0].Decision = DecisionEditAccept
+	expectedPreviewInput.Rows[0].DecisionVersion = decisionPage.Rows[0].DecisionVersion
+	expectedPreviewInput.Rows[0].Candidate = NormalizedCandidate{
+		Fields: map[CandidateField]string{CandidateFieldProductName: "Masala Chai"},
+	}
+	expectedPreview, err := BuildPreview(expectedPreviewInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID:        importRunID,
+		DecisionID:         decisionPage.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion,
+		ExpectedRowVersion: decisionPage.Rows[0].DecisionVersion,
+		IdempotencyKey:     "binding-workflow-1",
+		Selections:         integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.RunVersion != decided.RunVersion+1 || binding.IdentityBindingSetHash == "" {
+		t.Fatalf("identity binding result=%#v", binding)
+	}
+	if binding.Binding.ApprovedRowHash != expectedPreview.Rows[0].ApprovedRowHash {
+		t.Fatalf("identity binding approved row hash=%q want=%q", binding.Binding.ApprovedRowHash, expectedPreview.Rows[0].ApprovedRowHash)
+	}
+	decisionPage, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approver := integrationScope(integrationApprover, "approve")
 	approval := ApprovalCommand{
-		ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+		ImportRunID: importRunID, ExpectedRunVersion: binding.RunVersion,
 		ExpectedPreviewHash: decisionPage.PreviewHash,
 		IdempotencyKey:      "approve-workflow-1",
 		ApprovalEvidenceRef: "approval:v2025integration",
@@ -127,7 +162,7 @@ func TestPostgresIntegration(t *testing.T) {
 			t,
 			approver,
 			importRunID,
-			decided.RunVersion,
+			binding.RunVersion,
 		),
 	}
 	sameActor := creator
@@ -137,7 +172,7 @@ func TestPostgresIntegration(t *testing.T) {
 		t,
 		sameActor,
 		importRunID,
-		decided.RunVersion,
+		binding.RunVersion,
 	)
 	if _, err := service.Approve(ctx, sameActor, sameActorApproval); err == nil {
 		t.Fatal("creator unexpectedly approved own import")
@@ -151,7 +186,7 @@ func TestPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterRollback.RunVersion != decided.RunVersion {
+	if afterRollback.RunVersion != binding.RunVersion {
 		t.Fatalf("failed approval changed run version: %#v", afterRollback)
 	}
 	approved, err := service.Approve(ctx, approver, approval)
@@ -405,9 +440,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 		return service.Decide(ctx, integrationScope(integrationCreator, "matrix-decision"), DecisionCommand{
 			ImportRunID: importRunID, StagedRowID: integrationRow,
 			ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
-			Decision: DecisionEditAccept, ApprovedCandidate: &NormalizedCandidate{
-				Fields: map[CandidateField]string{CandidateFieldProductName: "Concurrent Chai"},
-			},
+			Decision: DecisionAccept,
 			IdempotencyKey: fmt.Sprintf("matrix-decision-%d", index),
 		})
 	}))
@@ -419,24 +452,55 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(decisionPage.Rows) != 1 || decisionPage.Rows[0].DecisionID == "" {
+		t.Fatalf("matrix decision page missing identity binding coordinate: %#v", decisionPage)
+	}
+	binding, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID:        importRunID,
+		DecisionID:         decisionPage.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion,
+		ExpectedRowVersion: decisionPage.Rows[0].DecisionVersion,
+		IdempotencyKey:     "binding-concurrent-matrix",
+		Selections:         integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.RunVersion != decided.RunVersion+1 || binding.IdentityBindingSetHash == "" {
+		t.Fatalf("matrix identity binding result=%#v", binding)
+	}
+	expectedMatrixPreviewInput := integrationPreviewInput()
+	expectedMatrixPreviewInput.Rows[0].Decision = DecisionAccept
+	expectedMatrixPreviewInput.Rows[0].DecisionVersion = decisionPage.Rows[0].DecisionVersion
+	expectedMatrixPreview, err := BuildPreview(expectedMatrixPreviewInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.Binding.ApprovedRowHash != expectedMatrixPreview.Rows[0].ApprovedRowHash {
+		t.Fatalf("matrix identity binding approved row hash=%q want=%q", binding.Binding.ApprovedRowHash, expectedMatrixPreview.Rows[0].ApprovedRowHash)
+	}
+	decisionPage, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approverScopes := []Scope{
 		integrationScope(integrationApprover, "matrix-approve-0"),
 		integrationScope(integrationApprover, "matrix-approve-1"),
 	}
 	approvals := []authstepup.ProtectedResourceRouteAuthorization{
-		issueCatalogImportApprovalAuthorization(t, approverScopes[0], importRunID, decided.RunVersion),
-		issueCatalogImportApprovalAuthorization(t, approverScopes[1], importRunID, decided.RunVersion),
+		issueCatalogImportApprovalAuthorization(t, approverScopes[0], importRunID, binding.RunVersion),
+		issueCatalogImportApprovalAuthorization(t, approverScopes[1], importRunID, binding.RunVersion),
 	}
 	approved := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ApprovalResult, error) {
 		return service.Approve(ctx, approverScopes[index], ApprovalCommand{
-			ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+			ImportRunID: importRunID, ExpectedRunVersion: binding.RunVersion,
 			ExpectedPreviewHash: decisionPage.PreviewHash,
 			IdempotencyKey:      fmt.Sprintf("matrix-approve-%d", index),
 			ApprovalEvidenceRef: "approval:concurrent-matrix",
 			Authorization:       approvals[index],
 		})
 	}))
-	if approved.RunVersion != 5 || approved.State != ImportRunApproved {
+	if approved.RunVersion != 6 || approved.State != ImportRunApproved {
 		t.Fatalf("concurrent approve winner=%#v", approved)
 	}
 
@@ -451,7 +515,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 			},
 		)
 	}))
-	if revoked.Version != 6 || revoked.State != ImportRunApprovalRevoked {
+	if revoked.Version != 7 || revoked.State != ImportRunApprovalRevoked {
 		t.Fatalf("concurrent revoke winner=%#v", revoked)
 	}
 
@@ -466,7 +530,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 			},
 		)
 	}))
-	if superseded.Version != 7 || superseded.State != ImportRunSuperseded {
+	if superseded.Version != 8 || superseded.State != ImportRunSuperseded {
 		t.Fatalf("concurrent supersede winner=%#v", superseded)
 	}
 
@@ -841,5 +905,27 @@ func integrationPreviewInput() PreviewInput {
 			},
 			Decision: DecisionHold, DecisionVersion: 1,
 		}},
+	}
+}
+
+func integrationIdentitySelections() corecatalog.CatalogRowIdentityRequest {
+	return corecatalog.CatalogRowIdentityRequest{
+		BindingRowID: integrationRow,
+		Category: corecatalog.CatalogEntityIdentityRequest{
+			Disposition: corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Product: corecatalog.CatalogEntityIdentityRequest{
+			Disposition: corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Listing: corecatalog.CatalogEntityIdentityRequest{
+			Disposition: corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Stock: corecatalog.CatalogEntityIdentityRequest{
+			Disposition: corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
 	}
 }
