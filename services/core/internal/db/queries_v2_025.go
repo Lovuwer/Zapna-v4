@@ -1340,6 +1340,80 @@ func (q *Queries) ListCatalogImportApprovedRows(ctx context.Context, db DBTX, ar
 	return items, nil
 }
 
+const listCatalogImportDecisionCoordinates = `-- name: ListCatalogImportDecisionCoordinates :many
+SELECT decision.decision_id,
+       decision.import_run_id,
+       decision.staged_row_id,
+       decision.parse_run_id,
+       run.parse_run_id AS run_parse_run_id,
+       staged.parse_run_id AS staged_parse_run_id
+FROM public.catalog_import_row_decision AS decision
+LEFT JOIN public.catalog_import_run AS run
+  ON run.tenant_id = decision.tenant_id
+ AND run.store_id = decision.store_id
+ AND run.outlet_id = decision.outlet_id
+ AND run.import_run_id = decision.import_run_id
+LEFT JOIN public.stock_import_staged_row AS staged
+  ON staged.tenant_id = decision.tenant_id
+ AND staged.store_id = decision.store_id
+ AND staged.outlet_id = decision.outlet_id
+ AND staged.parse_run_id = decision.parse_run_id
+ AND staged.staged_row_id = decision.staged_row_id
+WHERE decision.tenant_id = $1::uuid
+  AND decision.store_id = $2::uuid
+  AND decision.outlet_id = $3::uuid
+  AND decision.decision_id = $4::uuid
+ORDER BY decision.import_run_id, decision.staged_row_id
+`
+
+type ListCatalogImportDecisionCoordinatesParams struct {
+	TenantID   pgtype.UUID
+	StoreID    pgtype.UUID
+	OutletID   pgtype.UUID
+	DecisionID pgtype.UUID
+}
+
+type ListCatalogImportDecisionCoordinatesRow struct {
+	DecisionID       pgtype.UUID
+	ImportRunID      pgtype.UUID
+	StagedRowID      pgtype.UUID
+	ParseRunID       pgtype.UUID
+	RunParseRunID    pgtype.UUID
+	StagedParseRunID pgtype.UUID
+}
+
+func (q *Queries) ListCatalogImportDecisionCoordinates(ctx context.Context, db DBTX, arg ListCatalogImportDecisionCoordinatesParams) ([]ListCatalogImportDecisionCoordinatesRow, error) {
+	rows, err := db.Query(ctx, listCatalogImportDecisionCoordinates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.DecisionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCatalogImportDecisionCoordinatesRow{}
+	for rows.Next() {
+		var i ListCatalogImportDecisionCoordinatesRow
+		if err := rows.Scan(
+			&i.DecisionID,
+			&i.ImportRunID,
+			&i.StagedRowID,
+			&i.ParseRunID,
+			&i.RunParseRunID,
+			&i.StagedParseRunID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCatalogImportPreviewRows = `-- name: ListCatalogImportPreviewRows :many
 SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
        staged.normalized_values_json, staged.parser_errors_json, staged.row_hash,

@@ -83,6 +83,7 @@ type Service interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
 	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
 	ReadApplyOutcome(context.Context, Scope, ApplyOutcomeReadQuery) (ApplyOutcomeRead, error)
+	ResolveScopedDecisionCoordinate(context.Context, Scope, string) (ScopedDecisionCoordinate, error)
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)

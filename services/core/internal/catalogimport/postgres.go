@@ -588,6 +588,38 @@ func workflowRequestHash(domain string, scope Scope, fields ...[]byte) (string, 
 	return domainHash(domain, scopedFields...)
 }
 
+func decisionRequestHash(scope Scope, command DecisionCommand) (string, error) {
+	candidateBytes := []byte("absent")
+	if command.ApprovedCandidate != nil {
+		var err error
+		candidateBytes, err = command.ApprovedCandidate.canonicalBytes()
+		if err != nil {
+			return "", err
+		}
+	}
+	observationBytes := []byte("absent")
+	if command.Observation != nil {
+		var err error
+		observationBytes, err = command.Observation.canonicalBytes()
+		if err != nil {
+			return "", err
+		}
+	}
+	fields := [][]byte{
+		[]byte(command.ImportRunID),
+		[]byte(command.StagedRowID),
+		uint64Bytes(command.ExpectedRunVersion),
+		uint64Bytes(command.ExpectedRowVersion),
+		[]byte(command.Decision),
+		[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
+	}
+	if command.DecisionID != "" {
+		fields = append(fields, []byte("decision_id:"+command.DecisionID))
+	}
+	fields = append(fields, candidateBytes, observationBytes)
+	return workflowRequestHash("zapna.catalog-import.decision-request.v1", scope, fields...)
+}
+
 func completeWorkflowMutation[T any](
 	ctx context.Context,
 	dependency workflowIdempotency,
@@ -963,6 +995,34 @@ func (store *PostgresStore) Preview(ctx context.Context, scope Scope, query Prev
 	return result, err
 }
 
+func lockDecisionForPublicID(
+	ctx context.Context,
+	tx db.Tx,
+	queries *db.Queries,
+	ids postgresScope,
+	importRunID pgtype.UUID,
+	command DecisionCommand,
+) (db.LockCatalogImportDecisionByStagedRowRow, error) {
+	stagedRowID, err := postgresUUID(command.StagedRowID)
+	if err != nil {
+		return db.LockCatalogImportDecisionByStagedRowRow{}, err
+	}
+	locked, err := queries.LockCatalogImportDecisionByStagedRow(ctx, tx, db.LockCatalogImportDecisionByStagedRowParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, StagedRowID: stagedRowID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.LockCatalogImportDecisionByStagedRowRow{}, ErrDecisionCoordinateCorrupt
+		}
+		return db.LockCatalogImportDecisionByStagedRowRow{}, err
+	}
+	if postgresUUIDString(locked.DecisionID) != command.DecisionID {
+		return db.LockCatalogImportDecisionByStagedRowRow{}, ErrDecisionCoordinateCorrupt
+	}
+	return locked, nil
+}
+
 func (store *PostgresStore) Decide(
 	ctx context.Context,
 	scope Scope,
@@ -970,33 +1030,7 @@ func (store *PostgresStore) Decide(
 ) (DecisionResult, error) {
 	var result DecisionResult
 	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
-		candidateBytes := []byte("absent")
-		if command.ApprovedCandidate != nil {
-			var err error
-			candidateBytes, err = command.ApprovedCandidate.canonicalBytes()
-			if err != nil {
-				return err
-			}
-		}
-		observationBytes := []byte("absent")
-		if command.Observation != nil {
-			var observationErr error
-			observationBytes, observationErr = command.Observation.canonicalBytes()
-			if observationErr != nil {
-				return observationErr
-			}
-		}
-		requestHash, err := workflowRequestHash(
-			"zapna.catalog-import.decision-request.v1",
-			scope,
-			[]byte(command.ImportRunID),
-			[]byte(command.StagedRowID),
-			uint64Bytes(command.ExpectedRunVersion),
-			uint64Bytes(command.ExpectedRowVersion),
-			[]byte(command.Decision),
-			[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
-			candidateBytes, observationBytes,
-		)
+		requestHash, err := decisionRequestHash(scope, command)
 		if err != nil {
 			return err
 		}
@@ -1044,6 +1078,11 @@ func (store *PostgresStore) Decide(
 		})
 		if err != nil {
 			return err
+		}
+		if command.DecisionID != "" {
+			if _, err := lockDecisionForPublicID(ctx, tx, queries, ids, importRunID, command); err != nil {
+				return err
+			}
 		}
 		if locked.Version != int64(command.ExpectedRunVersion) ||
 			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress) &&
@@ -1093,6 +1132,11 @@ func (store *PostgresStore) Decide(
 			}
 			if locked.Version != int64(command.ExpectedRunVersion+1) || locked.State != string(ImportRunReviewInProgress) {
 				return stalePreviewProblem()
+			}
+			if command.DecisionID != "" {
+				if _, err := lockDecisionForPublicID(ctx, tx, queries, ids, importRunID, command); err != nil {
+					return err
+				}
 			}
 		}
 		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, locked)
