@@ -2203,6 +2203,41 @@ func (q *Queries) LockCatalogImportRun(ctx context.Context, db DBTX, arg LockCat
 	return i, err
 }
 
+const refreshCatalogIdentityAllocationFactsForBinding = `-- name: RefreshCatalogIdentityAllocationFactsForBinding :execrows
+UPDATE catalog_identity_allocation_registry
+SET binding_hash = $1::text,
+    binding_version = $2::bigint,
+    updated_at = statement_timestamp()
+WHERE tenant_id = $3::uuid AND store_id = $4::uuid
+  AND outlet_id = $5::uuid AND binding_id = $6::uuid
+  AND lifecycle = 'reserved'
+  AND binding_version = ($2::bigint - 1)
+`
+
+type RefreshCatalogIdentityAllocationFactsForBindingParams struct {
+	BindingHash    string
+	BindingVersion int64
+	TenantID       pgtype.UUID
+	StoreID        pgtype.UUID
+	OutletID       pgtype.UUID
+	BindingID      pgtype.UUID
+}
+
+func (q *Queries) RefreshCatalogIdentityAllocationFactsForBinding(ctx context.Context, db DBTX, arg RefreshCatalogIdentityAllocationFactsForBindingParams) (int64, error) {
+	result, err := db.Exec(ctx, refreshCatalogIdentityAllocationFactsForBinding,
+		arg.BindingHash,
+		arg.BindingVersion,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.BindingID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const reopenRevokedCatalogIdentityBindingsForReview = `-- name: ReopenRevokedCatalogIdentityBindingsForReview :exec
 SELECT public.reopen_revoked_catalog_identity_bindings_for_review_v1(
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,

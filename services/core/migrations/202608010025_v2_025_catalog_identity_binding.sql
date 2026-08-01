@@ -558,6 +558,7 @@ DECLARE
   apply_contract smallint;
   approval_hash text;
   apply_hash text;
+  rebind_marker text;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.state IN ('created','validating','validation_failed','cancelled','superseded')
@@ -614,8 +615,15 @@ BEGIN
          AND lifecycle='reserved';
     END IF;
     IF OLD.state = 'approval_revoked' AND NEW.state = 'review_in_progress' THEN
+      BEGIN
+        rebind_marker := public.catalog_identity_rebind_marker_v1(
+          OLD.tenant_id, OLD.store_id, OLD.outlet_id, OLD.import_run_id,
+          OLD.version, NULLIF(current_setting('app.request_id', true), '')::uuid);
+      EXCEPTION WHEN invalid_text_representation OR null_value_not_allowed THEN
+        rebind_marker := NULL;
+      END;
       IF current_user IS DISTINCT FROM 'zapna_core_owner'
-         OR current_setting('app.v2_025_rebind_context', true) IS NULL THEN
+         OR current_setting('app.v2_025_rebind_context', true) IS DISTINCT FROM rebind_marker THEN
         RAISE EXCEPTION 'catalog identity reopen authority required' USING ERRCODE = '42501';
       END IF;
     END IF;

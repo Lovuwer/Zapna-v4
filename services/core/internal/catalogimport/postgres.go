@@ -149,7 +149,10 @@ func (store *PostgresStore) BindCatalogIdentity(
 					continue
 				}
 				facts = append(facts, catalog.LockedAllocationFact{
-					BindingID: bindingID, BindingHash: allocation.BindingHash,
+					// V2-024 proof keys are the stable staged-row binding
+					// coordinate, while the database binding UUID is only the
+					// lock/persistence key.
+					BindingID: command.Selections.BindingRowID, BindingHash: allocation.BindingHash,
 					BindingVersion: uint64(allocation.BindingVersion),
 					EntityKind: catalog.CatalogEntityKind(allocation.EntityKind),
 					EntityID: postgresUUIDString(allocation.AllocationID),
@@ -205,6 +208,13 @@ func (store *PostgresStore) BindCatalogIdentity(
 				}
 				return err
 			}
+		}
+		if _, err := queries.RefreshCatalogIdentityAllocationFactsForBinding(ctx, tx, db.RefreshCatalogIdentityAllocationFactsForBindingParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
+			BindingVersion: int64(binding.BindingVersion),
+		}); err != nil {
+			return err
 		}
 		rows, err := queries.ListCatalogIdentityBindingsForRun(ctx, tx, db.ListCatalogIdentityBindingsForRunParams{
 			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,

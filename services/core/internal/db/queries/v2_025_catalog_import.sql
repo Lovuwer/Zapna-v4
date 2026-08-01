@@ -432,6 +432,16 @@ SET binding_id = EXCLUDED.binding_id,
     lifecycle = 'reserved'
 RETURNING allocation_id;
 
+-- name: RefreshCatalogIdentityAllocationFactsForBinding :execrows
+UPDATE catalog_identity_allocation_registry
+SET binding_hash = sqlc.arg('binding_hash')::text,
+    binding_version = sqlc.arg('binding_version')::bigint,
+    updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND binding_id = @binding_id::uuid
+  AND lifecycle = 'reserved'
+  AND binding_version = (sqlc.arg('binding_version')::bigint - 1);
+
 -- name: ListCatalogIdentityBindingsForRun :many
 SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
   decision_version, approved_row_hash, category_disposition, product_disposition,
