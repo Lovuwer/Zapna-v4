@@ -142,6 +142,26 @@ func TestPostgresStepUpTargetFactsSourceIntegration(t *testing.T) {
 		)
 		assertCommercialTargetContextFailure(t, err, context.DeadlineExceeded)
 	})
+
+	t.Run("database_failure_fails_safely", func(t *testing.T) {
+		pool.Close()
+		_, err := source.LoadCommercialConfigurationTargetFacts(
+			ctx,
+			integrationCommercialTargetLookup(withRevision),
+		)
+		if !errors.Is(err, ErrCurrentRead) {
+			t.Fatalf("error = %v, want safe database failure", err)
+		}
+		for _, unsafe := range []string{
+			"SELECT ",
+			"public.outlet",
+			"commerce_configuration_revision",
+		} {
+			if strings.Contains(err.Error(), unsafe) {
+				t.Fatalf("database failure exposed storage detail %q: %v", unsafe, err)
+			}
+		}
+	})
 }
 
 func assertCommercialTargetRuntimeAuthority(

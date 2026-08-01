@@ -5,19 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/db"
 )
-
-const readCurrentSQL = `
-	SELECT tenant_id::text, store_id::text, outlet_id::text,
-		version, minimum_order_subtotal_paise, delivery_fee_paise,
-		free_delivery_subtotal_threshold_paise
-	FROM public.commerce_configuration_revision
-	WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
-	ORDER BY version DESC
-	LIMIT 1
-`
 
 type postgresReader struct {
 	database db.Beginner
@@ -32,6 +21,14 @@ func NewPostgresReader(database db.Beginner) Reader {
 }
 
 func NewTransactionReader(tx db.Tx) Reader {
+	return transactionReader{tx: tx}
+}
+
+func NewPostgresCurrentSnapshotReader(database db.Beginner) CurrentSnapshotReader {
+	return postgresReader{database: database}
+}
+
+func NewTransactionCurrentSnapshotReader(tx db.Tx) CurrentSnapshotReader {
 	return transactionReader{tx: tx}
 }
 
@@ -59,6 +56,31 @@ func (reader postgresReader) ReadCurrent(ctx context.Context, query ReadCurrentQ
 	return facts, nil
 }
 
+func (reader postgresReader) ReadCurrentSnapshot(
+	ctx context.Context,
+	query ReadCurrentQuery,
+) (CurrentSnapshot, error) {
+	if err := validateReadCurrentQuery(query); err != nil {
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, err)
+	}
+	if reader.database == nil {
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, ErrCurrentRead)
+	}
+
+	var snapshot CurrentSnapshot
+	err := db.WithTenant(ctx, reader.database, db.TenantContext{
+		TenantID: query.Scope.TenantID, RequestID: query.RequestID, ActorID: query.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var err error
+		snapshot, err = readCurrentSnapshot(ctx, tx, query.Scope)
+		return err
+	})
+	if err != nil {
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, safeCurrentReadError(err))
+	}
+	return snapshot, nil
+}
+
 func (reader transactionReader) ReadCurrent(ctx context.Context, query ReadCurrentQuery) (Facts, error) {
 	if err := validateReadCurrentQuery(query); err != nil {
 		return Facts{}, wrapCurrentReadError(query.RequestID, err)
@@ -73,33 +95,32 @@ func (reader transactionReader) ReadCurrent(ctx context.Context, query ReadCurre
 	return facts, nil
 }
 
-func readCurrent(ctx context.Context, tx db.Tx, query ReadCurrentQuery) (Facts, error) {
-	var facts Facts
-	err := tx.QueryRow(
-		ctx,
-		readCurrentSQL,
-		query.Scope.TenantID,
-		query.Scope.StoreID,
-		query.Scope.OutletID,
-	).Scan(
-		&facts.Scope.TenantID,
-		&facts.Scope.StoreID,
-		&facts.Scope.OutletID,
-		&facts.Version,
-		&facts.MinimumOrderSubtotalPaise,
-		&facts.DeliveryFeePaise,
-		&facts.FreeDeliverySubtotalThresholdPaise,
-	)
+func (reader transactionReader) ReadCurrentSnapshot(
+	ctx context.Context,
+	query ReadCurrentQuery,
+) (CurrentSnapshot, error) {
+	if err := validateReadCurrentQuery(query); err != nil {
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, err)
+	}
+	if reader.tx == nil {
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, ErrCurrentRead)
+	}
+	snapshot, err := readCurrentSnapshot(ctx, reader.tx, query.Scope)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Facts{}, ErrCurrentNotFound
-		}
+		return CurrentSnapshot{}, wrapCurrentReadError(query.RequestID, safeCurrentReadError(err))
+	}
+	return snapshot, nil
+}
+
+func readCurrent(ctx context.Context, tx db.Tx, query ReadCurrentQuery) (Facts, error) {
+	snapshot, err := readCurrentSnapshot(ctx, tx, query.Scope)
+	if err != nil {
 		return Facts{}, err
 	}
-	if !facts.Scope.Matches(query.Scope) || facts.Validate() != nil {
-		return Facts{}, ErrCurrentCorrupt
+	if !snapshot.OutletExists || !snapshot.Configured {
+		return Facts{}, ErrCurrentNotFound
 	}
-	return facts, nil
+	return snapshot.Facts, nil
 }
 
 func safeCurrentReadError(err error) error {

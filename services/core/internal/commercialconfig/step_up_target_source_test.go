@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/tenantscope"
@@ -202,7 +203,7 @@ func TestPostgresStepUpTargetFactsSourceRejectsCorruptRows(t *testing.T) {
 		{
 			name: "null_version",
 			row:  targetFactsRow(lookup.Scope, nil),
-			want: ErrCurrentRead,
+			want: ErrCurrentCorrupt,
 		},
 		{
 			name: "wrong_version_type",
@@ -300,23 +301,8 @@ func validCommercialTargetLookup() authstepup.CommercialConfigurationTargetFacts
 
 func assertStepUpTargetFactsQuery(t *testing.T, tx *readerRecordingTx, scope tenantscope.Scope) {
 	t.Helper()
-	const wantSQL = `SELECT outlet.tenant_id::text, outlet.store_id::text, outlet.outlet_id::text,
-COALESCE(revision.version, 0)::bigint
-FROM public.outlet AS outlet
-LEFT JOIN LATERAL (
-	SELECT version
-	FROM public.commerce_configuration_revision
-	WHERE tenant_id = outlet.tenant_id
-		AND store_id = outlet.store_id
-		AND outlet_id = outlet.outlet_id
-	ORDER BY version DESC
-	LIMIT 1
-) AS revision ON TRUE
-WHERE outlet.tenant_id = $1::uuid
-	AND outlet.store_id = $2::uuid
-	AND outlet.outlet_id = $3::uuid`
-	if got := strings.Join(strings.Fields(tx.querySQL), " "); got != strings.Join(strings.Fields(wantSQL), " ") {
-		t.Fatalf("query = %q, want %q", got, strings.Join(strings.Fields(wantSQL), " "))
+	if got := strings.Join(strings.Fields(tx.querySQL), " "); got != strings.Join(strings.Fields(currentSnapshotSQL), " ") {
+		t.Fatalf("query = %q, want %q", got, strings.Join(strings.Fields(currentSnapshotSQL), " "))
 	}
 	wantArgs := []any{scope.TenantID, scope.StoreID, scope.OutletID}
 	if fmt.Sprint(tx.queryArgs) != fmt.Sprint(wantArgs) {
@@ -364,11 +350,21 @@ type targetSourceRow struct {
 }
 
 func targetFactsRow(scope tenantscope.Scope, version any) pgx.Row {
+	if version == int64(0) {
+		return targetSourceRow{values: []any{
+			scope.TenantID, scope.StoreID, scope.OutletID,
+			pgtype.Bool{}, pgtype.Int8{}, pgtype.Int8{}, pgtype.Int8{}, pgtype.Int8{},
+		}}
+	}
 	return targetSourceRow{values: []any{
 		scope.TenantID,
 		scope.StoreID,
 		scope.OutletID,
+		pgtype.Bool{Bool: true, Valid: true},
 		version,
+		pgtype.Int8{Int64: 100, Valid: true},
+		pgtype.Int8{Int64: 10, Valid: true},
+		pgtype.Int8{Int64: 200, Valid: true},
 	}}
 }
 
@@ -393,6 +389,30 @@ func (row targetSourceRow) Scan(dest ...any) error {
 				return fmt.Errorf("target source value %d has type %T", index, value)
 			}
 			*target = typed
+		case *pgtype.Bool:
+			switch typed := value.(type) {
+			case pgtype.Bool:
+				*target = typed
+			case bool:
+				*target = pgtype.Bool{Bool: typed, Valid: true}
+			case nil:
+				*target = pgtype.Bool{}
+			default:
+				return fmt.Errorf("target source value %d has type %T", index, value)
+			}
+		case *pgtype.Int8:
+			switch typed := value.(type) {
+			case pgtype.Int8:
+				*target = typed
+			case int64:
+				*target = pgtype.Int8{Int64: typed, Valid: true}
+			case nil:
+				*target = pgtype.Int8{}
+			case string:
+				return fmt.Errorf("target source value %d has type %T", index, value)
+			default:
+				return fmt.Errorf("target source value %d has type %T", index, value)
+			}
 		default:
 			return fmt.Errorf("target source destination %d has type %T", index, dest[index])
 		}
