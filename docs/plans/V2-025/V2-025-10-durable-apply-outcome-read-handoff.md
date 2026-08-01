@@ -74,8 +74,8 @@ const (
 )
 
 type ApplyOutcomeCounts struct {
-    ApprovedRows, CreatedProducts, UpdatedListings, UpdatedStock int32
-    StockRebaseExceptions int32
+    ApprovedRows, CreatedProducts, UpdatedListings, UpdatedStock *int32
+    StockRebaseExceptions *int32
 }
 
 type ReceiptAgreementCounts struct {
@@ -128,6 +128,9 @@ hashes, and receipt classification. It never exposes actors, source or
 provenance values, row bodies, object keys, idempotency keys, response bytes,
 `confirmation_state`, a generic `projection_hash`, or recovery facts. V2-024
 Plan 18 alone decides whether published catalog/stock is confirmed.
+Every pointer inside `ApplyOutcomeCounts` preserves SQL presence independently;
+pending and revoked generations expose the required approved-row count without
+substituting zero for terminal counts that do not exist yet.
 
 The later transport handoff, implemented only by that serialized V2-050
 integration plan, is frozen:

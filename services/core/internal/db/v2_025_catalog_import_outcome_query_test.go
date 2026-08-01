@@ -27,6 +27,7 @@ func TestV2025ApplyOutcomeReadQueryShape(t *testing.T) {
 		"run.outlet_id=sqlc.arg(outlet_id)::uuid",
 		"run.import_run_id=sqlc.arg(import_run_id)::uuid",
 		"evidence.v2_025_apply_ledger_id",
+		"evidence.v2_025_apply_ledger_id IS NOT NULL",
 		"evidence.state='approved'",
 		"evidence.state='revoked'",
 		"ORDER BY evidence.created_at DESC, evidence.approved_evidence_ref DESC",

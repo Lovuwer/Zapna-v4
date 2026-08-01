@@ -48,11 +48,11 @@ func (classification ReceiptClassification) valid() bool {
 }
 
 type ApplyOutcomeCounts struct {
-	ApprovedRows          int32
-	CreatedProducts       int32
-	UpdatedListings       int32
-	UpdatedStock          int32
-	StockRebaseExceptions int32
+	ApprovedRows          *int32
+	CreatedProducts       *int32
+	UpdatedListings       *int32
+	UpdatedStock          *int32
+	StockRebaseExceptions *int32
 }
 
 type ReceiptAgreementCounts struct {
@@ -168,12 +168,14 @@ func normalizeApplyOutcomeRead(raw applyOutcomeRawRow) (ApplyOutcomeRead, error)
 	switch state {
 	case ImportRunApprovalRevoked:
 		if ledgerState != ApplyStateApprovalRevoked || raw.linkedReceiptCount != 0 ||
-			raw.anyReceiptFact() || !raw.requiredBindingFacts() {
+			raw.anyReceiptFact() || !raw.requiredBindingFacts() ||
+			raw.anyForbiddenNonterminalFact() {
 			return ApplyOutcomeRead{}, ErrImportRunStateCorrupt
 		}
 	case ImportRunApproved, ImportRunApplying:
 		if ledgerState != ApplyStatePending || raw.linkedReceiptCount != 0 ||
-			raw.anyReceiptFact() || !raw.requiredBindingFacts() {
+			raw.anyReceiptFact() || !raw.requiredBindingFacts() ||
+			raw.anyForbiddenNonterminalFact() {
 			return ApplyOutcomeRead{}, ErrImportRunStateCorrupt
 		}
 	case ImportRunApplied:
@@ -212,6 +214,7 @@ func normalizeApplyOutcomeRead(raw applyOutcomeRawRow) (ApplyOutcomeRead, error)
 		return ApplyOutcomeRead{}, ErrImportRunStateCorrupt
 	}
 	raw.copyOptionalApplyFacts(&out)
+	raw.copyOptionalApplyCounts(&out)
 	return out, nil
 }
 
@@ -271,9 +274,9 @@ func (raw applyOutcomeRawRow) populateAndVerifyReceipt(out *ApplyOutcomeRead, le
 		return ErrImportRunStateCorrupt
 	}
 	out.Counts = &ApplyOutcomeCounts{
-		ApprovedRows: *raw.approvedRows, CreatedProducts: *raw.createdProducts,
-		UpdatedListings: *raw.updatedListings, UpdatedStock: *raw.updatedStock,
-		StockRebaseExceptions: *raw.stockRebaseExceptions,
+		ApprovedRows: copyInt32(raw.approvedRows), CreatedProducts: copyInt32(raw.createdProducts),
+		UpdatedListings: copyInt32(raw.updatedListings), UpdatedStock: copyInt32(raw.updatedStock),
+		StockRebaseExceptions: copyInt32(raw.stockRebaseExceptions),
 	}
 	out.ReceiptCounts = &ReceiptAgreementCounts{
 		ApprovedRows: *raw.receiptApprovedRows, ProductCreated: *raw.receiptProductCreated,
@@ -362,6 +365,26 @@ func (raw applyOutcomeRawRow) copyOptionalApplyFacts(out *ApplyOutcomeRead) {
 	}
 }
 
+func (raw applyOutcomeRawRow) copyOptionalApplyCounts(out *ApplyOutcomeRead) {
+	if raw.approvedRows == nil && raw.createdProducts == nil &&
+		raw.updatedListings == nil && raw.updatedStock == nil &&
+		raw.stockRebaseExceptions == nil {
+		return
+	}
+	out.Counts = &ApplyOutcomeCounts{
+		ApprovedRows: copyInt32(raw.approvedRows), CreatedProducts: copyInt32(raw.createdProducts),
+		UpdatedListings: copyInt32(raw.updatedListings), UpdatedStock: copyInt32(raw.updatedStock),
+		StockRebaseExceptions: copyInt32(raw.stockRebaseExceptions),
+	}
+}
+
+func (raw applyOutcomeRawRow) anyForbiddenNonterminalFact() bool {
+	return raw.createdProducts != nil || raw.updatedListings != nil ||
+		raw.updatedStock != nil || raw.stockRebaseExceptions != nil ||
+		raw.applyBeforeHash != nil || raw.applyAfterHash != nil ||
+		raw.catalogPublishLedgerID != nil
+}
+
 func (raw applyOutcomeRawRow) anyApplyFact() bool {
 	return raw.applyLedgerID != nil || raw.applyState != nil || raw.applyLedgerVersion != nil ||
 		raw.approvedRows != nil || raw.createdProducts != nil || raw.updatedListings != nil ||
@@ -402,6 +425,14 @@ func copyString(value *string) *string {
 		return nil
 	}
 	copied := strings.ToLower(*value)
+	return &copied
+}
+
+func copyInt32(value *int32) *int32 {
+	if value == nil {
+		return nil
+	}
+	copied := *value
 	return &copied
 }
 

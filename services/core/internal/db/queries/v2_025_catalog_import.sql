@@ -586,6 +586,7 @@ evidence_candidates AS (
     AND evidence.store_id=sqlc.arg(store_id)::uuid
     AND evidence.outlet_id=sqlc.arg(outlet_id)::uuid
     AND evidence.source_import_run_id=sqlc.arg(import_run_id)::uuid
+    AND evidence.v2_025_apply_ledger_id IS NOT NULL
     AND (
       (run.state IN ('approved','applying','applied','apply_failed','repair_required')
         AND evidence.state='approved')

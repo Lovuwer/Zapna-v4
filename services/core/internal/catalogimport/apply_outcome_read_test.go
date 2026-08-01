@@ -33,7 +33,9 @@ func TestApplyOutcomeStateMatrix(t *testing.T) {
 	pending := applyOutcomePendingRaw(ImportRunApproved)
 	result, err := normalizeApplyOutcomeRead(pending)
 	if err != nil || result.ApplyState == nil || *result.ApplyState != ApplyStatePending ||
-		result.Counts != nil || result.ReceiptCounts != nil {
+		result.Counts == nil || result.Counts.ApprovedRows == nil ||
+		*result.Counts.ApprovedRows != 5 || result.Counts.CreatedProducts != nil ||
+		result.ReceiptCounts != nil {
 		t.Fatalf("normalize pending result=%+v err=%v", result, err)
 	}
 	for _, test := range []struct {
@@ -57,7 +59,8 @@ func TestApplyOutcomeStateMatrix(t *testing.T) {
 	applied := applyOutcomeAppliedRaw()
 	result, err = normalizeApplyOutcomeRead(applied)
 	if err != nil || result.Counts == nil || result.ReceiptCounts == nil ||
-		result.Counts.UpdatedListings != 7 || result.Counts.UpdatedStock != 9 ||
+		result.Counts.UpdatedListings == nil || *result.Counts.UpdatedListings != 7 ||
+		result.Counts.UpdatedStock == nil || *result.Counts.UpdatedStock != 9 ||
 		result.ReceiptCounts.PublishedListings != 11 || result.ReceiptCounts.PublishedStock != 13 {
 		t.Fatalf("normalize applied result=%+v err=%v", result, err)
 	}
@@ -126,6 +129,31 @@ func TestApplyOutcomeRejectsCardinalityPresenceAndAgreementMismatches(t *testing
 	}
 }
 
+func TestApplyOutcomeRejectsTerminalFactsOnNonterminalGeneration(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*applyOutcomeRawRow){
+		"receipt pointer": func(row *applyOutcomeRawRow) {
+			row.catalogPublishLedgerID = outcomeString(outcomeReceiptID)
+		},
+		"before hash":       func(row *applyOutcomeRawRow) { row.applyBeforeHash = outcomeString(outcomeDigest) },
+		"after hash":        func(row *applyOutcomeRawRow) { row.applyAfterHash = outcomeString(outcomeDigest) },
+		"created products":  func(row *applyOutcomeRawRow) { row.createdProducts = outcomeInt32(1) },
+		"updated listings":  func(row *applyOutcomeRawRow) { row.updatedListings = outcomeInt32(1) },
+		"updated stock":     func(row *applyOutcomeRawRow) { row.updatedStock = outcomeInt32(1) },
+		"rebase exceptions": func(row *applyOutcomeRawRow) { row.stockRebaseExceptions = outcomeInt32(1) },
+	}
+	for name, mutate := range cases {
+		name, mutate := name, mutate
+		t.Run(name, func(t *testing.T) {
+			row := applyOutcomePendingRaw(ImportRunApplying)
+			mutate(&row)
+			if _, err := normalizeApplyOutcomeRead(row); !errors.Is(err, ErrImportRunStateCorrupt) {
+				t.Fatalf("error=%v want run-state corruption", err)
+			}
+		})
+	}
+}
+
 func TestApplyOutcomeFailureAndRepairNeverInferSuccess(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -145,7 +173,9 @@ func TestApplyOutcomeFailureAndRepairNeverInferSuccess(t *testing.T) {
 		row.receiptSourceImportRunID = outcomeString(outcomeRunID)
 		row.receiptClassification = outcomeString(string(test.receipt))
 		result, err := normalizeApplyOutcomeRead(row)
-		if err != nil || result.ReceiptClassification == nil || result.Counts != nil ||
+		if err != nil || result.ReceiptClassification == nil || result.Counts == nil ||
+			result.Counts.ApprovedRows == nil || *result.Counts.ApprovedRows != 5 ||
+			result.Counts.CreatedProducts != nil ||
 			result.CatalogPublishLedgerID == nil || *result.CatalogPublishLedgerID != outcomeReceiptID {
 			t.Fatalf("state=%s result=%+v err=%v", test.runState, result, err)
 		}

@@ -2540,6 +2540,7 @@ evidence_candidates AS (
     AND evidence.store_id=$2::uuid
     AND evidence.outlet_id=$3::uuid
     AND evidence.source_import_run_id=$4::uuid
+    AND evidence.v2_025_apply_ledger_id IS NOT NULL
     AND (
       (run.state IN ('approved','applying','applied','apply_failed','repair_required')
         AND evidence.state='approved')
