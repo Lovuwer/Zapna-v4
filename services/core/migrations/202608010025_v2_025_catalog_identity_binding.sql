@@ -185,6 +185,7 @@ CREATE POLICY catalog_identity_allocation_registry_tenant_isolation
 -- The existing apply transition guard predates identity bindings.  Replace it
 -- only to add the historical approval_revoked terminal generation; all other
 -- transition and receipt checks remain unchanged.
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.enforce_catalog_apply_ledger_transition_v1()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -289,10 +290,12 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 
 -- Identity tuples become mandatory at the approval/apply boundary and are
 -- immutable afterwards.  Legacy null tuples remain readable but cannot be
 -- advanced by direct DML.
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.catalog_publish_approval_identity_binding_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -315,6 +318,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 DROP TRIGGER IF EXISTS catalog_publish_approval_identity_binding_guard_trigger
   ON public.catalog_publish_approval_evidence;
 CREATE TRIGGER catalog_publish_approval_identity_binding_guard_trigger
@@ -323,6 +327,7 @@ BEFORE INSERT OR UPDATE OF state, v2_025_apply_ledger_id,
 ON public.catalog_publish_approval_evidence
 FOR EACH ROW EXECUTE FUNCTION public.catalog_publish_approval_identity_binding_guard();
 
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.catalog_apply_ledger_identity_binding_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -354,6 +359,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 DROP TRIGGER IF EXISTS catalog_apply_ledger_identity_binding_guard_trigger
   ON public.catalog_apply_ledger;
 CREATE TRIGGER catalog_apply_ledger_identity_binding_guard_trigger
@@ -362,6 +368,7 @@ BEFORE INSERT OR UPDATE OF apply_state, identity_contract_version,
 ON public.catalog_apply_ledger
 FOR EACH ROW EXECUTE FUNCTION public.catalog_apply_ledger_identity_binding_guard();
 
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.catalog_import_identity_binding_write_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -458,10 +465,12 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 CREATE TRIGGER catalog_import_identity_binding_write_guard
 BEFORE INSERT OR UPDATE ON public.catalog_import_identity_binding
 FOR EACH ROW EXECUTE FUNCTION public.catalog_import_identity_binding_write_guard();
 
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.catalog_identity_allocation_registry_write_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -534,6 +543,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 CREATE TRIGGER catalog_identity_allocation_registry_write_guard
 BEFORE INSERT OR UPDATE ON public.catalog_identity_allocation_registry
 FOR EACH ROW EXECUTE FUNCTION public.catalog_identity_allocation_registry_write_guard();
@@ -543,6 +553,7 @@ FOR EACH ROW EXECUTE FUNCTION public.catalog_identity_allocation_registry_write_
 -- accepted set at the approval boundary.  The cryptographic equality is
 -- recomputed by the generated approval query; the trigger enforces the SQL
 -- state/row-presence boundary so a direct DML shortcut cannot bypass it.
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.catalog_import_run_identity_binding_state_guard()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -631,6 +642,7 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
 DROP TRIGGER IF EXISTS catalog_import_run_identity_binding_state_guard_trigger
   ON public.catalog_import_run;
 CREATE TRIGGER catalog_import_run_identity_binding_state_guard_trigger
@@ -640,6 +652,7 @@ FOR EACH ROW EXECUTE FUNCTION public.catalog_import_run_identity_binding_state_g
 
 -- Reopen is deliberately the sole security-definer operation.  Its marker is
 -- a scoped, length-prefixed value and is transaction-local.
+-- +goose StatementBegin
 CREATE FUNCTION public.catalog_identity_rebind_marker_v1(
   p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid,
   p_import_run_id uuid, p_old_run_version bigint, p_request_id uuid
@@ -656,7 +669,9 @@ AS $$
     length(p_request_id::text), ':', p_request_id::text
   )
 $$;
+-- +goose StatementEnd
 
+-- +goose StatementBegin
 CREATE FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(
   p_tenant_id uuid, p_store_id uuid, p_outlet_id uuid, p_import_run_id uuid,
   p_expected_run_version bigint, p_decision_id uuid,
@@ -666,7 +681,6 @@ CREATE FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(
   reopened_allocation_count integer)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
-SET row_security = on
 AS $$
 DECLARE
   configured_tenant_id uuid;
@@ -679,6 +693,10 @@ DECLARE
   updated_bindings integer;
   updated_allocations integer;
 BEGIN
+  -- SET row_security = on: apply the policy transaction-locally without
+  -- adding a second function-level configuration that would weaken the
+  -- migration authority's exact SECURITY DEFINER search-path contract.
+  PERFORM pg_catalog.set_config('row_security', 'on', true);
   BEGIN
     configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
     configured_request_id := NULLIF(current_setting('app.request_id', true), '')::uuid;
@@ -754,7 +772,9 @@ BEGIN
   RETURN QUERY SELECT p_expected_run_version + 1, updated_bindings, updated_allocations;
 END;
 $$;
+-- +goose StatementEnd
 
+-- +goose StatementBegin
 DO $$
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
@@ -765,7 +785,9 @@ BEGIN
     GRANT EXECUTE ON FUNCTION public.reopen_revoked_catalog_identity_bindings_for_review_v1(uuid,uuid,uuid,uuid,bigint,uuid,bigint,text,uuid) TO zapna_core_runtime;
   END IF;
 END $$;
+-- +goose StatementEnd
 
+-- +goose StatementBegin
 DO $$
 BEGIN
   IF to_regrole('zapna_core_runtime') IS NOT NULL THEN
@@ -779,6 +801,7 @@ BEGIN
     REVOKE ALL ON FUNCTION public.enforce_catalog_apply_ledger_transition_v1() FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
   END IF;
 END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 -- This migration is intentionally irreversible once any binding has been
