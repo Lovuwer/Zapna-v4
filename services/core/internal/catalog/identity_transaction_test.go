@@ -383,6 +383,22 @@ func TestCatalogIdentityExistingPreserveRejectsChangedApprovedName(t *testing.T)
 	}
 }
 
+func TestCatalogIdentityExistingAllowsCanonicalNonV4ID(t *testing.T) {
+	const canonicalV7CategoryID = "018f2f3d-7c3b-7b8e-8a9f-3c9c0c3b7f01"
+	fake := identityExistingStore()
+	fake.categories[0].CategoryID = canonicalV7CategoryID
+	fake.listings[0].CategoryID = canonicalV7CategoryID
+	row := identityExistingRow()
+	row.Category.SelectedID = canonicalV7CategoryID
+	resolution, err := newCatalogIdentityTransaction(fake, identityScope(), nil).Resolve(context.Background(), []CatalogRowIdentityRequest{row}, LockedAllocationProof{})
+	if err != nil {
+		t.Fatalf("canonical non-v4 existing identity = %v", err)
+	}
+	if got := resolution[0].Category.EntityID; got != canonicalV7CategoryID {
+		t.Fatalf("resolved canonical non-v4 category = %q, want %q", got, canonicalV7CategoryID)
+	}
+}
+
 func TestCatalogIdentityTransactionProofIsStrictlyBoundAndCanonical(t *testing.T) {
 	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
 	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { return identityTestStock, nil })

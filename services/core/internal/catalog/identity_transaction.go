@@ -157,12 +157,14 @@ func knownCatalogEntityKind(kind CatalogEntityKind) bool {
 // current command, including existing rows and identities restored from a
 // prior allocation proof. Reusing an ID within the same entity kind is valid;
 // crossing kinds is never valid, even when one side came from an existing row.
-func assignCatalogEntityKind(assignments map[string]CatalogEntityKind, entityID string, kind CatalogEntityKind) error {
+// Existing catalog IDs need only be canonical UUIDs; newly allocated and
+// proof-restored IDs must additionally be UUIDv4.
+func assignCatalogEntityKind(assignments map[string]CatalogEntityKind, entityID string, kind CatalogEntityKind, requireUUIDv4 bool) error {
 	if assignments == nil || !knownCatalogEntityKind(kind) {
 		return ErrCatalogIdentityAllocationInvalid
 	}
 	key := strings.ToLower(strings.TrimSpace(entityID))
-	if !validUUIDv4(key) {
+	if !isCanonicalCatalogUUID(key) || (requireUUIDv4 && !validUUIDv4(key)) {
 		return ErrCatalogIdentityAllocationInvalid
 	}
 	if priorKind, exists := assignments[key]; exists && priorKind != kind {
@@ -234,7 +236,7 @@ func (tx *CatalogIdentityTransaction) Resolve(ctx context.Context, rows []Catalo
 	resolutions := make([]CatalogIdentityResolution, 0, len(normalized))
 	assignedEntityKinds := make(map[string]CatalogEntityKind, len(normalized)*4+len(prior.facts))
 	for _, fact := range prior.facts {
-		if err := assignCatalogEntityKind(assignedEntityKinds, fact.EntityID, fact.EntityKind); err != nil {
+		if err := assignCatalogEntityKind(assignedEntityKinds, fact.EntityID, fact.EntityKind, true); err != nil {
 			return nil, err
 		}
 	}
@@ -429,7 +431,7 @@ func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentit
 		if entity.ExpectedStateHash == "" {
 			return CatalogResolvedEntity{}, ErrCatalogIdentityConcurrentChange
 		}
-		if err := assignCatalogEntityKind(assigned, entity.EntityID, kind); err != nil {
+		if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, false); err != nil {
 			return CatalogResolvedEntity{}, err
 		}
 		return entity, nil
@@ -453,7 +455,7 @@ func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentit
 	if exists(entity.EntityID) {
 		return CatalogResolvedEntity{}, ErrCatalogIdentityConcurrentChange
 	}
-	if err := assignCatalogEntityKind(assigned, entity.EntityID, kind); err != nil {
+	if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, true); err != nil {
 		return CatalogResolvedEntity{}, err
 	}
 	entity.ExpectedStateHash = absentIdentityStateHash(kind, tx.trusted.scope, entity.EntityID)

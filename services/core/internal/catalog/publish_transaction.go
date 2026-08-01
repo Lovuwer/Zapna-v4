@@ -338,7 +338,8 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 			{value: frozen.Listing, kind: CatalogEntityListing},
 			{value: frozen.Stock, kind: CatalogEntityStock},
 		} {
-			if err := assignCatalogEntityKind(assignedEntityKinds, entity.value.EntityID, entity.kind); err != nil {
+			requireUUIDv4 := entity.value.Disposition == CatalogIdentityCreateNew
+			if err := assignCatalogEntityKind(assignedEntityKinds, entity.value.EntityID, entity.kind, requireUUIDv4); err != nil {
 				return fmt.Errorf("%w: frozen identity entity kind: %v", ErrCatalogPublishInvalidStage, err)
 			}
 		}
@@ -367,7 +368,7 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 }
 
 func validateFrozenEntityShape(entity CatalogResolvedEntity, kind CatalogEntityKind) error {
-	if !knownCatalogEntityKind(kind) || !validUUIDv4(entity.EntityID) || !canonicalIdentityHash(entity.ExpectedStateHash) {
+	if !knownCatalogEntityKind(kind) || !isCanonicalCatalogUUID(entity.EntityID) || !canonicalIdentityHash(entity.ExpectedStateHash) {
 		return fmt.Errorf("%w: frozen %s state", ErrCatalogPublishInvalidStage, kind)
 	}
 	switch entity.Disposition {
@@ -386,6 +387,9 @@ func validateFrozenEntityShape(entity CatalogResolvedEntity, kind CatalogEntityK
 			}
 		}
 	case CatalogIdentityCreateNew:
+		if !validUUIDv4(entity.EntityID) {
+			return fmt.Errorf("%w: frozen %s create-new id", ErrCatalogPublishInvalidStage, kind)
+		}
 		if entity.ExpectedVersion != 0 || entity.RenameIntent != CatalogRenameNotApplicable || entity.ApprovedName != "" {
 			return fmt.Errorf("%w: frozen %s create-new fields", ErrCatalogPublishInvalidStage, kind)
 		}

@@ -194,6 +194,19 @@ func TestCatalogPublishFrozenIdentityRowsRejectCrossKindEntityIDReuse(t *testing
 	}
 }
 
+func TestCatalogPublishFrozenIdentityRowsAllowCanonicalNonV4ExistingID(t *testing.T) {
+	const canonicalV7CategoryID = "018f2f3d-7c3b-7b8e-8a9f-3c9c0c3b7f01"
+	request := validCatalogPublishRequest()
+	request.Rows[0].BindingID = "binding-row-1"
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
+	request.Rows[0].Category.CategoryID = canonicalV7CategoryID
+	request.Rows[0].Listing.CategoryID = canonicalV7CategoryID
+	set := frozenPublishIdentityFixture(request)
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, request.Rows); err != nil {
+		t.Fatalf("canonical non-v4 frozen existing identity = %v", err)
+	}
+}
+
 func frozenPublishIdentityFixture(request PublishApplyRequest) FrozenCatalogIdentitySet {
 	row := request.Rows[0]
 	set := FrozenCatalogIdentitySet{Rows: []FrozenCatalogIdentityRow{{
