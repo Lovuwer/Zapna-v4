@@ -28,7 +28,7 @@ FOR UPDATE;
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
-       approved_by_actor_id, approved_at, applied_at
+       identity_binding_set_hash, approved_by_actor_id, approved_at, applied_at
 FROM catalog_import_run
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
@@ -38,6 +38,7 @@ FOR UPDATE;
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
+       identity_binding_set_hash,
        preview_summary_json, accepted_row_count, needs_review_row_count,
        rejected_row_count, duplicate_candidate_count, missing_price_count,
        missing_stock_count, suspicious_unit_count, price_above_mrp_count,
@@ -72,7 +73,8 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
   AND version = @expected_version::bigint
 RETURNING import_run_id, state, version, preview_hash,
-          approved_decision_set_hash, provenance_hash, updated_at;
+          approved_decision_set_hash, provenance_hash,
+          identity_binding_set_hash, updated_at;
 
 -- name: ListCatalogImportPreviewRows :many
 SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
@@ -167,6 +169,7 @@ locked_run AS MATERIALIZED (
   SELECT run.tenant_id, run.store_id, run.outlet_id, run.import_run_id,
          run.version, run.state, run.preview_hash,
          run.approved_decision_set_hash, run.provenance_hash,
+         run.identity_binding_set_hash,
          run.approved_by_actor_id, run.approved_at
   FROM catalog_import_run run
   JOIN input ON run.tenant_id=input.tenant_id AND run.store_id=input.store_id
@@ -179,7 +182,9 @@ locked_approval AS MATERIALIZED (
          evidence.approved_at, evidence.approved_row_count,
          evidence.v2_025_import_run_version, evidence.v2_025_preview_hash,
          evidence.v2_025_approved_decision_set_hash,
-         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id
+         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id,
+         evidence.v2_025_identity_contract_version,
+         evidence.v2_025_identity_binding_set_hash
   FROM catalog_publish_approval_evidence evidence
   JOIN locked_run run
     ON evidence.tenant_id=run.tenant_id AND evidence.store_id=run.store_id
@@ -191,7 +196,8 @@ locked_approval AS MATERIALIZED (
 ),
 locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
-         ledger.attempt_fence_digest
+         ledger.attempt_fence_digest, ledger.identity_contract_version,
+         ledger.approved_identity_binding_set_hash
   FROM catalog_apply_ledger ledger
   JOIN locked_run run
     ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
@@ -206,6 +212,7 @@ locked_apply AS MATERIALIZED (
 )
 SELECT run.import_run_id, run.version AS import_run_version, run.state,
        run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.identity_binding_set_hash,
        run.approved_by_actor_id, run.approved_at,
        COALESCE(approval.approved_evidence_ref, '') AS approved_evidence_ref,
        COALESCE(approval.approved_evidence_hash, '') AS approved_evidence_hash,
@@ -217,10 +224,14 @@ SELECT run.import_run_id, run.version AS import_run_version, run.state,
        COALESCE(approval.v2_025_preview_hash, '') AS evidence_preview_hash,
        COALESCE(approval.v2_025_approved_decision_set_hash, '') AS evidence_decision_set_hash,
        COALESCE(approval.v2_025_provenance_hash, '') AS evidence_provenance_hash,
+       approval.v2_025_identity_contract_version AS evidence_identity_contract_version,
+       approval.v2_025_identity_binding_set_hash AS evidence_identity_binding_set_hash,
        approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
        apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
        COALESCE(apply.version, 0)::bigint AS apply_version,
-       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest
+       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest,
+       apply.identity_contract_version AS apply_identity_contract_version,
+       apply.approved_identity_binding_set_hash AS apply_identity_binding_set_hash
 FROM locked_run run
 LEFT JOIN locked_approval approval ON true
 LEFT JOIN locked_apply apply ON true;
@@ -231,14 +242,16 @@ INSERT INTO catalog_publish_approval_evidence (
   approved_evidence_hash, approved_rows_hash, approved_by_actor_id, approved_at,
   approved_row_count, state, v2_025_import_run_version, v2_025_preview_hash,
   v2_025_approved_decision_set_hash, v2_025_provenance_hash,
-  v2_025_apply_ledger_id
+  v2_025_apply_ledger_id, v2_025_identity_contract_version,
+  v2_025_identity_binding_set_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
   @approved_evidence_ref::text, @approved_evidence_hash::text,
   @approved_rows_hash::text, @approved_by_actor_id::text, @approved_at::timestamptz,
   @approved_row_count::integer, 'approved', @import_run_version::bigint,
   @preview_hash::text, @approved_decision_set_hash::text, @provenance_hash::text,
-  @apply_ledger_id::uuid
+  @apply_ledger_id::uuid, @identity_contract_version::smallint,
+  @identity_binding_set_hash::text
 )
 RETURNING approved_evidence_ref, state, created_at;
 
@@ -376,7 +389,8 @@ INSERT INTO catalog_apply_ledger (
   import_run_version, apply_state, approved_preview_hash,
   approved_decision_set_hash, approved_provenance_hash, approved_row_count,
   source_observed_at, source_observed_at_provenance, source_observation_digest,
-  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest
+  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest,
+  identity_contract_version, approved_identity_binding_set_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @apply_ledger_id::uuid,
   @import_run_id::uuid, @import_run_version::bigint, 'pending',
@@ -385,7 +399,8 @@ INSERT INTO catalog_apply_ledger (
   sqlc.narg('source_observed_at')::timestamptz,
   @source_observed_at_provenance::jsonb,
   @source_observation_digest::text, @applied_by_actor_id::text,
-  @approved_by_actor_id::text, @attempt_fence_digest::text
+  @approved_by_actor_id::text, @attempt_fence_digest::text,
+  @identity_contract_version::smallint, @identity_binding_set_hash::text
 )
 RETURNING apply_ledger_id, import_run_id, apply_state, version, created_at;
 

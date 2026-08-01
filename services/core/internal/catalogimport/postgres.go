@@ -857,6 +857,7 @@ func (store *PostgresStore) Approve(
 		if locked.ImportRunVersion != int64(command.ExpectedRunVersion) ||
 			locked.PreviewHash.String != command.ExpectedPreviewHash ||
 			!canApproveRunState(ImportRunState(locked.State)) ||
+			!validSHA256Digest(locked.IdentityBindingSetHash.String) ||
 			locked.EvidenceApplyLedgerID.Valid || locked.ApplyLedgerID.Valid {
 			return stalePreviewProblem()
 		}
@@ -938,6 +939,7 @@ func (store *PostgresStore) Approve(
 			SourceObservedAt: sourceObservedAt, SourceObservedAtProvenance: sourceEvidence,
 			SourceObservationDigest: provenanceHash, AppliedByActorID: "service:catalog-apply",
 			ApprovedByActorID: scope.ActorID, AttemptFenceDigest: attemptFence,
+			IdentityContractVersion: 1, IdentityBindingSetHash: locked.IdentityBindingSetHash.String,
 		}); err != nil {
 			return err
 		}
@@ -954,6 +956,7 @@ func (store *PostgresStore) Approve(
 				ImportRunVersion:  int64(command.ExpectedRunVersion + 1),
 				PreviewHash:       preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
 				ProvenanceHash: provenanceHash, ApplyLedgerID: applyLedgerID,
+				IdentityContractVersion: 1, IdentityBindingSetHash: locked.IdentityBindingSetHash.String,
 			},
 		); err != nil {
 			return err
@@ -1650,6 +1653,7 @@ func lockRunFromApproval(run db.GetCatalogImportRunRow) db.LockCatalogImportRunR
 		MappingProfileVersion: run.MappingProfileVersion, StockMutationMode: run.StockMutationMode,
 		State: run.State, Version: run.Version, PreviewHash: run.PreviewHash,
 		ApprovedDecisionSetHash: run.ApprovedDecisionSetHash, ProvenanceHash: run.ProvenanceHash,
+		IdentityBindingSetHash: run.IdentityBindingSetHash,
 		ApprovedByActorID: run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
 	}
 }
@@ -1695,6 +1699,7 @@ func importRunFromTransition(row db.TransitionCatalogImportRunRow) ImportRun {
 		ImportRunID: postgresUUIDString(row.ImportRunID), State: ImportRunState(row.State),
 		Version: uint64(row.Version), PreviewHash: row.PreviewHash.String,
 		ApprovedDecisionSetHash: row.ApprovedDecisionSetHash.String,
+		IdentityBindingSetHash: row.IdentityBindingSetHash.String,
 	}
 }
 

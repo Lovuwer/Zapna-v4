@@ -73,7 +73,8 @@ INSERT INTO catalog_apply_ledger (
   import_run_version, apply_state, approved_preview_hash,
   approved_decision_set_hash, approved_provenance_hash, approved_row_count,
   source_observed_at, source_observed_at_provenance, source_observation_digest,
-  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest
+  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest,
+  identity_contract_version, approved_identity_binding_set_hash
 ) VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::uuid, $6::bigint, 'pending',
@@ -82,7 +83,8 @@ INSERT INTO catalog_apply_ledger (
   $11::timestamptz,
   $12::jsonb,
   $13::text, $14::text,
-  $15::text, $16::text
+  $15::text, $16::text,
+  $17::smallint, $18::text
 )
 RETURNING apply_ledger_id, import_run_id, apply_state, version, created_at
 `
@@ -104,6 +106,8 @@ type CreateCatalogApplyLedgerParams struct {
 	AppliedByActorID           string
 	ApprovedByActorID          string
 	AttemptFenceDigest         string
+	IdentityContractVersion    int16
+	IdentityBindingSetHash     string
 }
 
 type CreateCatalogApplyLedgerRow struct {
@@ -132,6 +136,8 @@ func (q *Queries) CreateCatalogApplyLedger(ctx context.Context, db DBTX, arg Cre
 		arg.AppliedByActorID,
 		arg.ApprovedByActorID,
 		arg.AttemptFenceDigest,
+		arg.IdentityContractVersion,
+		arg.IdentityBindingSetHash,
 	)
 	var i CreateCatalogApplyLedgerRow
 	err := row.Scan(
@@ -393,6 +399,7 @@ const getCatalogImportRun = `-- name: GetCatalogImportRun :one
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
+       identity_binding_set_hash,
        preview_summary_json, accepted_row_count, needs_review_row_count,
        rejected_row_count, duplicate_candidate_count, missing_price_count,
        missing_stock_count, suspicious_unit_count, price_above_mrp_count,
@@ -422,6 +429,7 @@ type GetCatalogImportRunRow struct {
 	PreviewHash             pgtype.Text
 	ApprovedDecisionSetHash pgtype.Text
 	ProvenanceHash          pgtype.Text
+	IdentityBindingSetHash  pgtype.Text
 	PreviewSummaryJson      []byte
 	AcceptedRowCount        int32
 	NeedsReviewRowCount     int32
@@ -461,6 +469,7 @@ func (q *Queries) GetCatalogImportRun(ctx context.Context, db DBTX, arg GetCatal
 		&i.PreviewHash,
 		&i.ApprovedDecisionSetHash,
 		&i.ProvenanceHash,
+		&i.IdentityBindingSetHash,
 		&i.PreviewSummaryJson,
 		&i.AcceptedRowCount,
 		&i.NeedsReviewRowCount,
@@ -926,14 +935,16 @@ INSERT INTO catalog_publish_approval_evidence (
   approved_evidence_hash, approved_rows_hash, approved_by_actor_id, approved_at,
   approved_row_count, state, v2_025_import_run_version, v2_025_preview_hash,
   v2_025_approved_decision_set_hash, v2_025_provenance_hash,
-  v2_025_apply_ledger_id
+  v2_025_apply_ledger_id, v2_025_identity_contract_version,
+  v2_025_identity_binding_set_hash
 ) VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::text, $6::text,
   $7::text, $8::text, $9::timestamptz,
   $10::integer, 'approved', $11::bigint,
   $12::text, $13::text, $14::text,
-  $15::uuid
+  $15::uuid, $16::smallint,
+  $17::text
 )
 RETURNING approved_evidence_ref, state, created_at
 `
@@ -954,6 +965,8 @@ type InsertCatalogImportApprovalEvidenceParams struct {
 	ApprovedDecisionSetHash string
 	ProvenanceHash          string
 	ApplyLedgerID           pgtype.UUID
+	IdentityContractVersion int16
+	IdentityBindingSetHash  string
 }
 
 type InsertCatalogImportApprovalEvidenceRow struct {
@@ -979,6 +992,8 @@ func (q *Queries) InsertCatalogImportApprovalEvidence(ctx context.Context, db DB
 		arg.ApprovedDecisionSetHash,
 		arg.ProvenanceHash,
 		arg.ApplyLedgerID,
+		arg.IdentityContractVersion,
+		arg.IdentityBindingSetHash,
 	)
 	var i InsertCatalogImportApprovalEvidenceRow
 	err := row.Scan(&i.ApprovedEvidenceRef, &i.State, &i.CreatedAt)
@@ -1593,6 +1608,7 @@ locked_run AS MATERIALIZED (
   SELECT run.tenant_id, run.store_id, run.outlet_id, run.import_run_id,
          run.version, run.state, run.preview_hash,
          run.approved_decision_set_hash, run.provenance_hash,
+         run.identity_binding_set_hash,
          run.approved_by_actor_id, run.approved_at
   FROM catalog_import_run run
   JOIN input ON run.tenant_id=input.tenant_id AND run.store_id=input.store_id
@@ -1605,7 +1621,9 @@ locked_approval AS MATERIALIZED (
          evidence.approved_at, evidence.approved_row_count,
          evidence.v2_025_import_run_version, evidence.v2_025_preview_hash,
          evidence.v2_025_approved_decision_set_hash,
-         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id
+         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id,
+         evidence.v2_025_identity_contract_version,
+         evidence.v2_025_identity_binding_set_hash
   FROM catalog_publish_approval_evidence evidence
   JOIN locked_run run
     ON evidence.tenant_id=run.tenant_id AND evidence.store_id=run.store_id
@@ -1617,7 +1635,8 @@ locked_approval AS MATERIALIZED (
 ),
 locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
-         ledger.attempt_fence_digest
+         ledger.attempt_fence_digest, ledger.identity_contract_version,
+         ledger.approved_identity_binding_set_hash
   FROM catalog_apply_ledger ledger
   JOIN locked_run run
     ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
@@ -1632,6 +1651,7 @@ locked_apply AS MATERIALIZED (
 )
 SELECT run.import_run_id, run.version AS import_run_version, run.state,
        run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.identity_binding_set_hash,
        run.approved_by_actor_id, run.approved_at,
        COALESCE(approval.approved_evidence_ref, '') AS approved_evidence_ref,
        COALESCE(approval.approved_evidence_hash, '') AS approved_evidence_hash,
@@ -1643,10 +1663,14 @@ SELECT run.import_run_id, run.version AS import_run_version, run.state,
        COALESCE(approval.v2_025_preview_hash, '') AS evidence_preview_hash,
        COALESCE(approval.v2_025_approved_decision_set_hash, '') AS evidence_decision_set_hash,
        COALESCE(approval.v2_025_provenance_hash, '') AS evidence_provenance_hash,
+       approval.v2_025_identity_contract_version AS evidence_identity_contract_version,
+       approval.v2_025_identity_binding_set_hash AS evidence_identity_binding_set_hash,
        approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
        apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
        COALESCE(apply.version, 0)::bigint AS apply_version,
-       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest
+       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest,
+       apply.identity_contract_version AS apply_identity_contract_version,
+       apply.approved_identity_binding_set_hash AS apply_identity_binding_set_hash
 FROM locked_run run
 LEFT JOIN locked_approval approval ON true
 LEFT JOIN locked_apply apply ON true
@@ -1660,29 +1684,34 @@ type LockCatalogImportApprovalAndPendingApplyParams struct {
 }
 
 type LockCatalogImportApprovalAndPendingApplyRow struct {
-	ImportRunID               pgtype.UUID
-	ImportRunVersion          int64
-	State                     string
-	PreviewHash               pgtype.Text
-	ApprovedDecisionSetHash   pgtype.Text
-	ProvenanceHash            pgtype.Text
-	ApprovedByActorID         pgtype.Text
-	ApprovedAt                pgtype.Timestamptz
-	ApprovedEvidenceRef       string
-	ApprovedEvidenceHash      string
-	ApprovedRowsHash          string
-	EvidenceApprovedByActorID string
-	EvidenceApprovedAt        pgtype.Timestamptz
-	EvidenceApprovedRowCount  int32
-	EvidenceImportRunVersion  int64
-	EvidencePreviewHash       string
-	EvidenceDecisionSetHash   string
-	EvidenceProvenanceHash    string
-	EvidenceApplyLedgerID     pgtype.UUID
-	ApplyLedgerID             pgtype.UUID
-	ApplyState                string
-	ApplyVersion              int64
-	AttemptFenceDigest        string
+	ImportRunID                     pgtype.UUID
+	ImportRunVersion                int64
+	State                           string
+	PreviewHash                     pgtype.Text
+	ApprovedDecisionSetHash         pgtype.Text
+	ProvenanceHash                  pgtype.Text
+	IdentityBindingSetHash          pgtype.Text
+	ApprovedByActorID               pgtype.Text
+	ApprovedAt                      pgtype.Timestamptz
+	ApprovedEvidenceRef             string
+	ApprovedEvidenceHash            string
+	ApprovedRowsHash                string
+	EvidenceApprovedByActorID       string
+	EvidenceApprovedAt              pgtype.Timestamptz
+	EvidenceApprovedRowCount        int32
+	EvidenceImportRunVersion        int64
+	EvidencePreviewHash             string
+	EvidenceDecisionSetHash         string
+	EvidenceProvenanceHash          string
+	EvidenceIdentityContractVersion pgtype.Int2
+	EvidenceIdentityBindingSetHash  pgtype.Text
+	EvidenceApplyLedgerID           pgtype.UUID
+	ApplyLedgerID                   pgtype.UUID
+	ApplyState                      string
+	ApplyVersion                    int64
+	AttemptFenceDigest              string
+	ApplyIdentityContractVersion    pgtype.Int2
+	ApplyIdentityBindingSetHash     pgtype.Text
 }
 
 func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, db DBTX, arg LockCatalogImportApprovalAndPendingApplyParams) (LockCatalogImportApprovalAndPendingApplyRow, error) {
@@ -1700,6 +1729,7 @@ func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, 
 		&i.PreviewHash,
 		&i.ApprovedDecisionSetHash,
 		&i.ProvenanceHash,
+		&i.IdentityBindingSetHash,
 		&i.ApprovedByActorID,
 		&i.ApprovedAt,
 		&i.ApprovedEvidenceRef,
@@ -1712,11 +1742,15 @@ func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, 
 		&i.EvidencePreviewHash,
 		&i.EvidenceDecisionSetHash,
 		&i.EvidenceProvenanceHash,
+		&i.EvidenceIdentityContractVersion,
+		&i.EvidenceIdentityBindingSetHash,
 		&i.EvidenceApplyLedgerID,
 		&i.ApplyLedgerID,
 		&i.ApplyState,
 		&i.ApplyVersion,
 		&i.AttemptFenceDigest,
+		&i.ApplyIdentityContractVersion,
+		&i.ApplyIdentityBindingSetHash,
 	)
 	return i, err
 }
@@ -1725,7 +1759,7 @@ const lockCatalogImportRun = `-- name: LockCatalogImportRun :one
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
-       approved_by_actor_id, approved_at, applied_at
+       identity_binding_set_hash, approved_by_actor_id, approved_at, applied_at
 FROM catalog_import_run
 WHERE tenant_id = $1::uuid AND store_id = $2::uuid
   AND outlet_id = $3::uuid AND import_run_id = $4::uuid
@@ -1751,6 +1785,7 @@ type LockCatalogImportRunRow struct {
 	PreviewHash             pgtype.Text
 	ApprovedDecisionSetHash pgtype.Text
 	ProvenanceHash          pgtype.Text
+	IdentityBindingSetHash  pgtype.Text
 	ApprovedByActorID       pgtype.Text
 	ApprovedAt              pgtype.Timestamptz
 	AppliedAt               pgtype.Timestamptz
@@ -1776,6 +1811,7 @@ func (q *Queries) LockCatalogImportRun(ctx context.Context, db DBTX, arg LockCat
 		&i.PreviewHash,
 		&i.ApprovedDecisionSetHash,
 		&i.ProvenanceHash,
+		&i.IdentityBindingSetHash,
 		&i.ApprovedByActorID,
 		&i.ApprovedAt,
 		&i.AppliedAt,
@@ -2030,7 +2066,8 @@ WHERE tenant_id = $19::uuid AND store_id = $20::uuid
   AND outlet_id = $21::uuid AND import_run_id = $22::uuid
   AND version = $23::bigint
 RETURNING import_run_id, state, version, preview_hash,
-          approved_decision_set_hash, provenance_hash, updated_at
+          approved_decision_set_hash, provenance_hash,
+          identity_binding_set_hash, updated_at
 `
 
 type TransitionCatalogImportRunParams struct {
@@ -2066,6 +2103,7 @@ type TransitionCatalogImportRunRow struct {
 	PreviewHash             pgtype.Text
 	ApprovedDecisionSetHash pgtype.Text
 	ProvenanceHash          pgtype.Text
+	IdentityBindingSetHash  pgtype.Text
 	UpdatedAt               pgtype.Timestamptz
 }
 
@@ -2103,6 +2141,7 @@ func (q *Queries) TransitionCatalogImportRun(ctx context.Context, db DBTX, arg T
 		&i.PreviewHash,
 		&i.ApprovedDecisionSetHash,
 		&i.ProvenanceHash,
+		&i.IdentityBindingSetHash,
 		&i.UpdatedAt,
 	)
 	return i, err

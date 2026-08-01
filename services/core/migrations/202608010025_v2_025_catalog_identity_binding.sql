@@ -431,6 +431,98 @@ CREATE TRIGGER catalog_identity_allocation_registry_write_guard
 BEFORE INSERT OR UPDATE ON public.catalog_identity_allocation_registry
 FOR EACH ROW EXECUTE FUNCTION public.catalog_identity_allocation_registry_write_guard();
 
+-- Run state is the parent authority for identity bindings.  This guard keeps
+-- hashes absent before review, immutable after apply starts, and freezes the
+-- accepted set at the approval boundary.  The cryptographic equality is
+-- recomputed by the generated approval query; the trigger enforces the SQL
+-- state/row-presence boundary so a direct DML shortcut cannot bypass it.
+CREATE OR REPLACE FUNCTION public.catalog_import_run_identity_binding_state_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  accepted_count integer;
+  binding_count integer;
+  approval_count integer;
+  apply_count integer;
+  approval_contract smallint;
+  apply_contract smallint;
+  approval_hash text;
+  apply_hash text;
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.state IN ('created','validating','validation_failed','cancelled','superseded')
+       AND NEW.identity_binding_set_hash IS NOT NULL THEN
+      RAISE EXCEPTION 'catalog import identity hash forbidden for state' USING ERRCODE = '23514';
+    END IF;
+    IF OLD.state IN ('applying','applied','apply_failed','repair_required')
+       AND NEW.identity_binding_set_hash IS DISTINCT FROM OLD.identity_binding_set_hash THEN
+      RAISE EXCEPTION 'catalog import identity hash immutable after apply' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.state = 'approved' THEN
+      SELECT count(*) INTO accepted_count
+        FROM public.catalog_import_row_decision d
+       WHERE d.tenant_id=NEW.tenant_id AND d.store_id=NEW.store_id
+         AND d.outlet_id=NEW.outlet_id AND d.import_run_id=NEW.import_run_id
+         AND d.decision IN ('accept','edit_accept');
+      SELECT count(*) INTO binding_count
+        FROM public.catalog_import_identity_binding b
+       WHERE b.tenant_id=NEW.tenant_id AND b.store_id=NEW.store_id
+         AND b.outlet_id=NEW.outlet_id AND b.import_run_id=NEW.import_run_id
+         AND b.binding_state IN ('active','frozen');
+      IF accepted_count <> binding_count THEN
+        RAISE EXCEPTION 'catalog import identity binding set incomplete' USING ERRCODE = '23514';
+      END IF;
+      SELECT count(*), max(e.v2_025_identity_contract_version), max(e.v2_025_identity_binding_set_hash)
+        INTO approval_count, approval_contract, approval_hash
+        FROM public.catalog_publish_approval_evidence e
+       WHERE e.tenant_id=NEW.tenant_id AND e.store_id=NEW.store_id
+         AND e.outlet_id=NEW.outlet_id AND e.source_import_run_id=NEW.import_run_id
+         AND e.state='approved' AND e.v2_025_apply_ledger_id IS NOT NULL;
+      SELECT count(*), max(l.identity_contract_version), max(l.approved_identity_binding_set_hash)
+        INTO apply_count, apply_contract, apply_hash
+        FROM public.catalog_apply_ledger l
+       WHERE l.tenant_id=NEW.tenant_id AND l.store_id=NEW.store_id
+         AND l.outlet_id=NEW.outlet_id AND l.import_run_id=NEW.import_run_id
+         AND l.apply_state='pending';
+      IF approval_count <> 1 OR apply_count <> 1
+         OR approval_contract IS DISTINCT FROM 1
+         OR apply_contract IS DISTINCT FROM 1
+         OR approval_hash IS DISTINCT FROM NEW.identity_binding_set_hash
+         OR apply_hash IS DISTINCT FROM NEW.identity_binding_set_hash THEN
+        RAISE EXCEPTION 'catalog import identity approval tuple mismatch' USING ERRCODE = '23514';
+      END IF;
+      UPDATE public.catalog_import_identity_binding
+         SET binding_state='frozen', frozen_at=COALESCE(frozen_at, statement_timestamp()),
+             updated_at=statement_timestamp()
+       WHERE tenant_id=NEW.tenant_id AND store_id=NEW.store_id
+         AND outlet_id=NEW.outlet_id AND import_run_id=NEW.import_run_id
+         AND binding_state='active';
+      UPDATE public.catalog_identity_allocation_registry
+         SET lifecycle='frozen', updated_at=statement_timestamp()
+       WHERE tenant_id=NEW.tenant_id AND store_id=NEW.store_id
+         AND outlet_id=NEW.outlet_id AND import_run_id=NEW.import_run_id
+         AND lifecycle='reserved';
+    END IF;
+    IF OLD.state = 'approval_revoked' AND NEW.state = 'review_in_progress' THEN
+      IF current_user IS DISTINCT FROM 'zapna_core_owner'
+         OR current_setting('app.v2_025_rebind_context', true) IS NULL THEN
+        RAISE EXCEPTION 'catalog identity reopen authority required' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS catalog_import_run_identity_binding_state_guard_trigger
+  ON public.catalog_import_run;
+CREATE TRIGGER catalog_import_run_identity_binding_state_guard_trigger
+BEFORE UPDATE OF state, identity_binding_set_hash
+ON public.catalog_import_run
+FOR EACH ROW EXECUTE FUNCTION public.catalog_import_run_identity_binding_state_guard();
+
 -- Reopen is deliberately the sole security-definer operation.  Its marker is
 -- a scoped, length-prefixed value and is transaction-local.
 CREATE FUNCTION public.catalog_identity_rebind_marker_v1(

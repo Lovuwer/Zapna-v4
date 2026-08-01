@@ -130,6 +130,12 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"catalog_apply_ledger_one_pending_run_uidx",
 		"catalog_import_identity_binding_tenant_isolation",
 		"catalog_identity_allocation_registry_tenant_isolation",
+		"catalog_import_run_identity_binding_state_guard",
+		"catalog_import_run_identity_binding_state_guard_trigger",
+		"catalog import identity approval tuple mismatch",
+		"v2_025_identity_contract_version",
+		"v2_025_identity_binding_set_hash",
+		"approved_identity_binding_set_hash",
 		"catalog_identity_rebind_marker_v1",
 		"reopen_revoked_catalog_identity_bindings_for_review_v1",
 		"app.v2_025_rebind_context",
@@ -165,6 +171,15 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 	} {
 		if !strings.Contains(sql, "-- name: "+name+" ") {
 			t.Errorf("missing identity-binding SQLC operation %s", name)
+		}
+	}
+	for _, required := range []string{
+		"identity_contract_version", "approved_identity_binding_set_hash",
+		"v2_025_identity_contract_version", "v2_025_identity_binding_set_hash",
+		"run.identity_binding_set_hash",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("identity-binding query missing tuple field %q", required)
 		}
 	}
 }
