@@ -413,18 +413,58 @@ func TestCommercialConfigurationReadRejectsUntrustedAndWrongScopeClaims(t *testi
 		MembershipTenantIDs: []string{"tenant-a"},
 		Capabilities:        []string{CapabilityCommercialConfigurationRead},
 	}
-	if authorized := wrongTenant.HasTenantMembership("tenant-b") &&
-		RequireCapability(wrongTenant, CapabilityCommercialConfigurationRead) == nil; authorized {
-		t.Fatalf("wrong-tenant commercial read membership accepted: %#v", wrongTenant)
-	}
-
 	callerAuthoredExactClaim := Actor{
 		Type:         "anonymous",
 		Capabilities: []string{"commercial.configuration.read"},
 	}
-	if authorized := callerAuthoredExactClaim.HasTenantMembership("tenant-a") &&
-		RequireCapability(callerAuthoredExactClaim, CapabilityCommercialConfigurationRead) == nil; authorized {
-		t.Fatalf("caller-authored exact capability without trusted membership accepted: %#v", callerAuthoredExactClaim)
+
+	for _, tc := range []struct {
+		name   string
+		actor  Actor
+		object Object
+	}{
+		{
+			name:  "wrong tenant",
+			actor: wrongTenant,
+			object: Object{
+				ID:       "commercial-configuration-tenant-b",
+				Type:     "commercial_configuration",
+				TenantID: "tenant-b",
+				StoreID:  "store-b",
+				OutletID: "outlet-b",
+				Exists:   true,
+			},
+		},
+		{
+			name:  "anonymous exact claim without membership",
+			actor: callerAuthoredExactClaim,
+			object: Object{
+				ID:       "commercial-configuration-tenant-a",
+				Type:     "commercial_configuration",
+				TenantID: "tenant-a",
+				StoreID:  "store-a",
+				OutletID: "outlet-a",
+				Exists:   true,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := RequireCapability(tc.actor, CapabilityCommercialConfigurationRead); err != nil {
+				t.Fatalf("exact capability-only check failed before object predicate: %v", err)
+			}
+			decision := EvaluateObjectPredicate(
+				tc.actor,
+				tc.object,
+				CapabilityCommercialConfigurationRead,
+				PredicateOperatorTenantMembership,
+			)
+			if decision.Allowed || decision.Code != "object.not_found" ||
+				decision.AuditEvent != "authorization.object_hidden.denied" ||
+				decision.SafeDiff["authz_outcome"] != "hidden_cross_tenant" ||
+				decision.SafeDiff["response_shape_code"] != "object.not_found" {
+				t.Fatalf("commercial read predicate decision = %#v, want concealed denial", decision)
+			}
+		})
 	}
 }
 
