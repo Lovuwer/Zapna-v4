@@ -138,6 +138,9 @@ WHERE tenant_id = @tenant_id
   AND outlet_id = @outlet_id
 FOR UPDATE;
 
+-- name: ReadCurrentTransactionTenantID :one
+SELECT COALESCE(current_setting('app.tenant_id', true), '')::text AS tenant_id;
+
 -- name: LockCatalogCategories :many
 SELECT tenant_id, store_id, outlet_id, category_id, parent_category_id,
   display_name, sort_order, status, created_at, updated_at

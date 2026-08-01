@@ -169,6 +169,17 @@ func TestV2024IdentityLockAdapterSurface(t *testing.T) {
 	} = (*V2024Queries)(nil)
 }
 
+func TestV2024IdentityTenantReadUsesGeneratedQuery(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_024_catalog.sql")
+	if err != nil {
+		t.Fatalf("read identity query source: %v", err)
+	}
+	sqlText := string(content)
+	if !strings.Contains(sqlText, "-- name: ReadCurrentTransactionTenantID :one") || !strings.Contains(sqlText, "COALESCE(current_setting('app.tenant_id', true), '')") {
+		t.Fatal("transaction tenant identity must be a named generated query")
+	}
+}
+
 func TestV2024CatalogVisibleVersionsIgnoreLineageOnlyChanges(t *testing.T) {
 	content, err := os.ReadFile("queries/v2_024_catalog.sql")
 	if err != nil {

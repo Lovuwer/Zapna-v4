@@ -696,6 +696,10 @@ func (q *V2024Queries) LockCatalogPublishScope(ctx context.Context, arg LockCata
 	return q.queries.LockCatalogPublishScope(ctx, q.tx, v2024sqlc.LockCatalogPublishScopeParams(arg))
 }
 
+func (q *V2024Queries) ReadCurrentTransactionTenantID(ctx context.Context) (string, error) {
+	return q.queries.ReadCurrentTransactionTenantID(ctx, q.tx)
+}
+
 func (q *V2024Queries) ReadCatalogPublishStateItems(ctx context.Context, arg LockCatalogPublishScopeParams) ([]CatalogPublishStateItem, error) {
 	rows, err := q.queries.ReadCatalogPublishStateItems(ctx, q.tx, v2024sqlc.ReadCatalogPublishStateItemsParams(arg))
 	if err != nil {

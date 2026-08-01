@@ -1648,6 +1648,17 @@ func (q *Queries) ReadCheckoutListingSnapshot(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const readCurrentTransactionTenantID = `-- name: ReadCurrentTransactionTenantID :one
+SELECT COALESCE(current_setting('app.tenant_id', true), '')::text AS tenant_id
+`
+
+func (q *Queries) ReadCurrentTransactionTenantID(ctx context.Context, db DBTX) (string, error) {
+	row := db.QueryRow(ctx, readCurrentTransactionTenantID)
+	var tenant_id string
+	err := row.Scan(&tenant_id)
+	return tenant_id, err
+}
+
 const reclassifyCatalogPublishLedgerRepairRequired = `-- name: ReclassifyCatalogPublishLedgerRepairRequired :one
 UPDATE catalog_publish_ledger
 SET classification = 'repair_required'
