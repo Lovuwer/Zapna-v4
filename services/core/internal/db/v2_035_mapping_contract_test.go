@@ -8,6 +8,7 @@ import (
 )
 
 const v2035MappingMigration = "202607310035_v2_035_mapping_suggestions.sql"
+const v2035MappingProfilePredecessorMigration = "202608010035_v2_035_mapping_profile_predecessor.sql"
 
 func TestV2035MappingMigrationContract(t *testing.T) {
 	sql := readV2035MappingMigration(t)
@@ -158,6 +159,41 @@ func TestV2035MappingMigrationIdentifierIsUnique(t *testing.T) {
 	}
 	if len(matches) != 1 || filepath.Base(matches[0]) != v2035MappingMigration {
 		t.Fatalf("V2-035 migration identifier files = %v", matches)
+	}
+}
+
+func TestV2035MappingProfilePredecessorMigrationAndQueryContract(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations", v2035MappingProfilePredecessorMigration,
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration := string(raw)
+	for _, required := range []string{
+		"activation_predecessor_profile_id uuid",
+		"activation_predecessor_profile_version bigint",
+		"mapping_profile_activation_predecessor_fkey",
+		"protect_mapping_profile_activation_predecessor",
+		"GRANT UPDATE (\n  activation_predecessor_profile_id, activation_predecessor_profile_version",
+	} {
+		if !strings.Contains(migration, required) {
+			t.Errorf("profile-predecessor migration missing %q", required)
+		}
+	}
+	query := readV2035MappingQuery(t)
+	for _, required := range []string{
+		"sqlc.narg(activation_predecessor_profile_id)::uuid",
+		"sqlc.narg(activation_predecessor_profile_version)::bigint",
+		"mapping_profile_id = @activation_predecessor_profile_id::uuid",
+		"profile_version = @activation_predecessor_profile_version::bigint",
+	} {
+		if !strings.Contains(query, required) {
+			t.Errorf("profile-predecessor query missing %q", required)
+		}
+	}
+	if strings.Contains(query, "profile_version - 1") {
+		t.Error("profile revoke still guesses predecessor using profile_version - 1")
 	}
 }
 

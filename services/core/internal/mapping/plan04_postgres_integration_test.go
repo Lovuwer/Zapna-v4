@@ -145,6 +145,115 @@ func TestV2035Plan04PostgresCASReplayProfilesAndTenantIsolation(t *testing.T) {
 	}
 }
 
+func TestV2035Plan04PostgresRevokeRestoresExactActivationPredecessor(t *testing.T) {
+	t.Run("version gap restores v1 around approved v2", func(t *testing.T) {
+		state := newPlan04LiveState(t, "v2035-plan04-predecessor-gap")
+		reviewAllPlan04Suggestions(t, state)
+		enablePlan04Activation(t, state.ctx, state.pool, state.fixture)
+
+		first := createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-gap-v1",
+		).Profile
+		firstActive, err := state.store.ActivateProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, first.MappingProfileID, first.StateVersion,
+				"plan04-predecessor-gap-activate-v1", "predecessor-gap-activate-v1",
+			),
+		)
+		if err != nil {
+			t.Fatalf("activate v1: %v", err)
+		}
+		_ = createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-gap-v2",
+		)
+		third := createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-gap-v3",
+		).Profile
+		thirdActive, err := state.store.ActivateProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, third.MappingProfileID, third.StateVersion,
+				"plan04-predecessor-gap-activate-v3", "predecessor-gap-activate-v3",
+			),
+		)
+		if err != nil {
+			t.Fatalf("activate v3: %v", err)
+		}
+		revoked, err := state.store.RevokeProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, thirdActive.Profile.MappingProfileID,
+				thirdActive.Profile.StateVersion, "plan04-predecessor-gap-revoke-v3",
+				"predecessor-gap-revoke-v3",
+			),
+		)
+		if err != nil ||
+			revoked.Restored == nil ||
+			revoked.Restored.MappingProfileID != firstActive.Profile.MappingProfileID {
+			t.Fatalf("gap revoke result=%#v err=%v", revoked, err)
+		}
+	})
+
+	t.Run("nonmonotonic activation restores v3 after v2", func(t *testing.T) {
+		state := newPlan04LiveState(t, "v2035-plan04-predecessor-nonmonotonic")
+		reviewAllPlan04Suggestions(t, state)
+		enablePlan04Activation(t, state.ctx, state.pool, state.fixture)
+
+		_ = createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-nonmonotonic-v1",
+		)
+		second := createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-nonmonotonic-v2",
+		).Profile
+		third := createPlan04Profile(
+			t, state.ctx, state.store, state.request, state.run.MappingRunID,
+			"plan04-predecessor-nonmonotonic-v3",
+		).Profile
+		thirdActive, err := state.store.ActivateProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, third.MappingProfileID, third.StateVersion,
+				"plan04-predecessor-nonmonotonic-activate-v3",
+				"predecessor-nonmonotonic-activate-v3",
+			),
+		)
+		if err != nil {
+			t.Fatalf("activate v3: %v", err)
+		}
+		secondActive, err := state.store.ActivateProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, second.MappingProfileID, second.StateVersion,
+				"plan04-predecessor-nonmonotonic-activate-v2",
+				"predecessor-nonmonotonic-activate-v2",
+			),
+		)
+		if err != nil {
+			t.Fatalf("activate v2: %v", err)
+		}
+		revoked, err := state.store.RevokeProfile(
+			state.ctx,
+			plan04ProfileMutation(
+				state.request, secondActive.Profile.MappingProfileID,
+				secondActive.Profile.StateVersion,
+				"plan04-predecessor-nonmonotonic-revoke-v2",
+				"predecessor-nonmonotonic-revoke-v2",
+			),
+		)
+		if err != nil ||
+			revoked.Restored == nil ||
+			revoked.Restored.MappingProfileID != thirdActive.Profile.MappingProfileID {
+			t.Fatalf("nonmonotonic revoke result=%#v err=%v", revoked, err)
+		}
+	})
+}
+
 func setPlan04RecoveryGuards(
 	t *testing.T,
 	ctx context.Context,
