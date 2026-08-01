@@ -96,6 +96,27 @@ func TestCatalogIdentityBindingSetHashSortsRowsAndDefensivelyCopies(t *testing.T
 	}
 }
 
+func TestCatalogIdentityBindingSetHashBindsPersistedRunVersion(t *testing.T) {
+	scope := identityBindingTestScope()
+	binding := identityBindingTestFixture()
+	hash, err := ComputeCatalogIdentityBindingHash(scope, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding.BindingHash = hash
+	before, err := ComputeCatalogIdentityBindingSetHash(scope, binding.ImportRunID, 4, []CatalogIdentityBinding{binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := ComputeCatalogIdentityBindingSetHash(scope, binding.ImportRunID, 5, []CatalogIdentityBinding{binding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("set hash must bind the persisted run version")
+	}
+}
+
 func TestCatalogIdentityBindingRejectsMalformedIdentityAndMatchingInputs(t *testing.T) {
 	scope := identityBindingTestScope()
 	base := identityBindingTestFixture()

@@ -166,7 +166,11 @@ func (store *PostgresStore) BindCatalogIdentity(
 		for _, row := range rows {
 			set = append(set, catalogIdentityBindingFromListRow(row))
 		}
-		setHash, err := ComputeCatalogIdentityBindingSetHash(scope, command.ImportRunID, uint64(locked.RunVersion), set)
+		// The set hash binds the version that is persisted by this mutation.  A
+		// later read must be able to recompute the same tuple from the current
+		// run row; hashing the stale expected version would make every accepted
+		// binding appear corrupted immediately after its write.
+		setHash, err := ComputeCatalogIdentityBindingSetHash(scope, command.ImportRunID, uint64(locked.RunVersion+1), set)
 		if err != nil {
 			return err
 		}
