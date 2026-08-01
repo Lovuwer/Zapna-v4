@@ -87,6 +87,8 @@ type Service interface {
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
 	BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error)
 	Approve(context.Context, Scope, ApprovalCommand) (ApprovalResult, error)
+	ApplyApprovedImport(context.Context, Scope, ApprovedImportCommand) (SealedApplyResult, error)
+	RepairApply(context.Context, Scope, RepairApplyCommand) (SealedApplyResult, error)
 	Revoke(context.Context, Scope, RevokeCommand) (ImportRun, error)
 	Supersede(context.Context, Scope, SupersedeCommand) (ImportRun, error)
 }

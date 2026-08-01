@@ -39,6 +39,7 @@ type CatalogPublishLedger struct {
 	ListingFanoutUpdatedCount int32
 	ApplyLedgerID             sql.NullString
 	IdentityBindingSetHash    sql.NullString
+	CatalogPublishInputHash   sql.NullString
 }
 
 type Category struct {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,19 @@ func TestCatalogImageReadinessPublishPostgresAdapterAppliesThroughModuleInterfac
 				"published outcomes category=%d product=%d listing=%d stock=%d ledger=%d audit=%d",
 				categories, products, listings, stocks, ledgers, audits,
 			)
+		}
+		var unlinkedReceiptCount, unlinkedInputHashCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE apply_ledger_id IS NULL),
+			  count(*) FILTER (WHERE catalog_publish_input_hash IS NOT NULL)
+			FROM catalog_publish_ledger
+			WHERE tenant_id = $1::uuid AND store_id = $2::uuid AND outlet_id = $3::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&unlinkedReceiptCount, &unlinkedInputHashCount); err != nil {
+			return err
+		}
+		if unlinkedReceiptCount != 1 || unlinkedInputHashCount != 0 {
+			t.Fatalf("legacy receipt linkage count=%d input_hash_count=%d, want 1/0", unlinkedReceiptCount, unlinkedInputHashCount)
 		}
 		var (
 			productCatalogKind       string
@@ -350,11 +364,14 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 	pool := openCatalogPublishDatabase(t, ctx)
 
 	request, scope := catalogPublishPostgresFixture()
+	request.Rows[0].BindingID = uuid.NewString()
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("b", 64)
 	request.IdempotencyKeyHash = publishIdempotencyRef
 	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
 	applyLedgerID := uuid.NewString()
-	seedCatalogApplyLedgerCoordinate(t, ctx, pool, request, scope, applyLedgerID)
-	var publishLedgerID string
+	identityBindingSetHash := "sha256:" + strings.Repeat("a", 64)
+	seedCatalogApplyLedgerCoordinate(t, ctx, pool, request, scope, applyLedgerID, identityBindingSetHash)
+	var publishLedgerID, inputHash string
 	tenant := coredb.TenantContext{
 		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
 	}
@@ -367,7 +384,14 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		}
 		command := catalogPublishCommandFromLegacy(request)
 		command.ApplyLedgerID = applyLedgerID
+		command.FrozenIdentities = frozenCreateNewPublishIdentityFixture(request)
+		command.FrozenIdentities.IdentityBindingSetHash = identityBindingSetHash
+		command.IdentityBindingSetHash = command.FrozenIdentities.IdentityBindingSetHash
 		prepared, err := publisher.Prepare(ctx, command)
+		if err != nil {
+			return err
+		}
+		inputHash, err = publisher.InputHash(prepared)
 		if err != nil {
 			return err
 		}
@@ -396,24 +420,24 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		if err != nil {
 			return err
 		}
-		return finalizeCatalogApplyLedgerFixture(ctx, tx, scope, applyLedgerID, response)
+		return finalizeCatalogApplyLedgerFixture(ctx, tx, scope, applyLedgerID, inputHash, response)
 	})
 	if err != nil {
 		t.Fatalf("commit linked catalog receipt: %v", err)
 	}
 
 	if err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		var gotApplyLedgerID string
+		var gotApplyLedgerID, gotInputHash string
 		if err := tx.QueryRow(ctx, `
-			SELECT apply_ledger_id::text
+			SELECT apply_ledger_id::text, catalog_publish_input_hash
 			FROM catalog_publish_ledger
 			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
 			  AND publish_ledger_id=$4::uuid
-		`, scope.TenantID, scope.StoreID, scope.OutletID, publishLedgerID).Scan(&gotApplyLedgerID); err != nil {
+		`, scope.TenantID, scope.StoreID, scope.OutletID, publishLedgerID).Scan(&gotApplyLedgerID, &gotInputHash); err != nil {
 			return err
 		}
-		if gotApplyLedgerID != applyLedgerID {
-			t.Fatalf("linked apply ledger id = %q, want %q", gotApplyLedgerID, applyLedgerID)
+		if gotApplyLedgerID != applyLedgerID || gotInputHash != inputHash {
+			t.Fatalf("linked receipt apply ledger/input hash = %q/%q, want %q/%q", gotApplyLedgerID, gotInputHash, applyLedgerID, inputHash)
 		}
 		return nil
 	}); err != nil {
@@ -440,11 +464,14 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 	}
 
 	rollbackRequest, rollbackScope := catalogPublishPostgresFixture()
+	rollbackRequest.Rows[0].BindingID = uuid.NewString()
+	rollbackRequest.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
 	rollbackRequest.Rows[0].Product.ImageUploadID = "15151515-1515-4151-8151-151515151515"
 	rollbackRequest.IdempotencyKeyHash = publishIdempotencyRef
 	seedCatalogPublishPostgresFixture(t, ctx, pool, rollbackRequest, rollbackScope)
 	rollbackApplyLedgerID := uuid.NewString()
-	seedCatalogApplyLedgerCoordinate(t, ctx, pool, rollbackRequest, rollbackScope, rollbackApplyLedgerID)
+	rollbackIdentityBindingSetHash := "sha256:" + strings.Repeat("d", 64)
+	seedCatalogApplyLedgerCoordinate(t, ctx, pool, rollbackRequest, rollbackScope, rollbackApplyLedgerID, rollbackIdentityBindingSetHash)
 	rollbackMarker := errors.New("force linked receipt rollback")
 	rollbackTenant := coredb.TenantContext{
 		TenantID: rollbackScope.TenantID, RequestID: rollbackScope.RequestID, ActorID: rollbackScope.ActorID,
@@ -458,7 +485,14 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		}
 		command := catalogPublishCommandFromLegacy(rollbackRequest)
 		command.ApplyLedgerID = rollbackApplyLedgerID
+		command.FrozenIdentities = frozenCreateNewPublishIdentityFixture(rollbackRequest)
+		command.FrozenIdentities.IdentityBindingSetHash = rollbackIdentityBindingSetHash
+		command.IdentityBindingSetHash = rollbackIdentityBindingSetHash
 		prepared, err := publisher.Prepare(ctx, command)
+		if err != nil {
+			return err
+		}
+		inputHash, err := publisher.InputHash(prepared)
 		if err != nil {
 			return err
 		}
@@ -482,6 +516,7 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 			tx,
 			rollbackScope,
 			rollbackApplyLedgerID,
+			inputHash,
 			response,
 		); err != nil {
 			return err
@@ -514,6 +549,7 @@ func finalizeCatalogApplyLedgerFixture(
 	tx coredb.Tx,
 	scope PublishApplyScope,
 	applyLedgerID string,
+	catalogPublishInputHash string,
 	response PublishApplyResponse,
 ) error {
 	_, err := tx.Exec(ctx, `
@@ -525,15 +561,19 @@ func finalizeCatalogApplyLedgerFixture(
 		    stock_rebase_exception_count=0,
 		    before_hash=$4,
 		    after_hash=$5,
+		    catalog_publish_ledger_id=$6::uuid,
+		    catalog_publish_input_hash=$7,
 		    applied_at=statement_timestamp(),
 		    version=version+1
-		WHERE tenant_id=$6::uuid AND store_id=$7::uuid AND outlet_id=$8::uuid
-		  AND apply_ledger_id=$9::uuid AND apply_state='pending' AND version=1
+		WHERE tenant_id=$8::uuid AND store_id=$9::uuid AND outlet_id=$10::uuid
+		  AND apply_ledger_id=$11::uuid AND apply_state='pending' AND version=1
 	`, response.MutationCounts.Created.Product,
 		response.MutationCounts.Updated.Listing+response.MutationCounts.ListingFanoutUpdatedCount(),
 		response.MutationCounts.Created.Stock+response.MutationCounts.Updated.Stock,
 		response.BeforeHash,
 		response.AfterHash,
+		response.PublishLedgerID,
+		catalogPublishInputHash,
 		scope.TenantID,
 		scope.StoreID,
 		scope.OutletID,
@@ -549,6 +589,21 @@ func seedCatalogApplyLedgerCoordinate(
 	request PublishApplyRequest,
 	scope PublishApplyScope,
 	applyLedgerID string,
+	identityBindingSetHash string,
+) {
+	t.Helper()
+	seedCatalogApplyLedgerCoordinateBase(t, ctx, pool, request, scope, applyLedgerID, true, identityBindingSetHash)
+}
+
+func seedCatalogApplyLedgerCoordinateBase(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+	applyLedgerID string,
+	includeIdentity bool,
+	identityBindingSetHash string,
 ) {
 	t.Helper()
 	tenant := coredb.TenantContext{
@@ -596,6 +651,26 @@ func seedCatalogApplyLedgerCoordinate(
 			parseRunID, scope.ActorID); err != nil {
 			return err
 		}
+		if !includeIdentity {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO catalog_apply_ledger (
+				  tenant_id,store_id,outlet_id,apply_ledger_id,import_run_id,
+				  import_run_version,apply_state,approved_preview_hash,
+				  approved_decision_set_hash,approved_provenance_hash,
+				  approved_row_count,source_observed_at_provenance,
+				  source_observation_digest,applied_by_actor_id,
+				  approved_by_actor_id,attempt_fence_digest,version
+				) VALUES (
+				  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,1,'pending',
+				  $6,$7,$8,1,'{}'::jsonb,$9,$10,$11,$12,1
+				)
+			`, scope.TenantID, scope.StoreID, scope.OutletID, applyLedgerID,
+				request.SourceImportRunID, publishSafeHash("catalog-plan14-preview"),
+				publishSafeHash("catalog-plan14-decisions"), publishSafeHash("catalog-plan14-provenance"),
+				publishSafeHash("catalog-plan14-observation"), scope.ActorID,
+				request.ApprovedByActorID, publishSafeHash("catalog-plan14-attempt"))
+			return err
+		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO catalog_apply_ledger (
 			  tenant_id,store_id,outlet_id,apply_ledger_id,import_run_id,
@@ -603,21 +678,35 @@ func seedCatalogApplyLedgerCoordinate(
 			  approved_decision_set_hash,approved_provenance_hash,
 			  approved_row_count,source_observed_at_provenance,
 			  source_observation_digest,applied_by_actor_id,
-			  approved_by_actor_id,attempt_fence_digest,version
+			  approved_by_actor_id,attempt_fence_digest,
+			  identity_contract_version,approved_identity_binding_set_hash,version
 			) VALUES (
 			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,1,'pending',
-			  $6,$7,$8,1,'{}'::jsonb,$9,$10,$11,$12,1
+			  $6,$7,$8,1,'{}'::jsonb,$9,$10,$11,$12,1,$13,1
 			)
 		`, scope.TenantID, scope.StoreID, scope.OutletID, applyLedgerID,
 			request.SourceImportRunID, publishSafeHash("catalog-plan14-preview"),
 			publishSafeHash("catalog-plan14-decisions"), publishSafeHash("catalog-plan14-provenance"),
 			publishSafeHash("catalog-plan14-observation"), scope.ActorID,
-			request.ApprovedByActorID, publishSafeHash("catalog-plan14-attempt"))
+			request.ApprovedByActorID, publishSafeHash("catalog-plan14-attempt"),
+			identityBindingSetHash)
 		return err
 	})
 	if err != nil {
 		t.Fatalf("seed catalog apply ledger coordinate: %v", err)
 	}
+}
+
+func seedLegacyCatalogApplyLedgerCoordinate(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+	applyLedgerID string,
+) {
+	t.Helper()
+	seedCatalogApplyLedgerCoordinateBase(t, ctx, pool, request, scope, applyLedgerID, false, "")
 }
 
 type catalogPublishFailProductDataSource struct {
@@ -1681,7 +1770,7 @@ func TestCatalogIdentityPreReceiptMigrationLegacyLinkedRecoveryIntegration(t *te
 	request, scope := catalogPublishPostgresFixture()
 	seedCatalogPublishPostgresFixture(t, ctx, staged.Runtime, request, scope)
 	applyLedgerID := uuid.NewString()
-	seedCatalogApplyLedgerCoordinate(t, ctx, staged.Runtime, request, scope, applyLedgerID)
+	seedLegacyCatalogApplyLedgerCoordinate(t, ctx, staged.Runtime, request, scope, applyLedgerID)
 	publishLedgerID := uuid.NewString()
 	legacyHash := publishSafeHash("legacy-pre-receipt")
 	err = coredb.WithTenant(ctx, staged.Runtime, coredb.TenantContext{

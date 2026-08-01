@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -474,18 +475,16 @@ func (store *PostgresStore) mutationRecord(
 	idempotencyScope string,
 	key string,
 	requestHash string,
-	resourceID string,
+	_ string,
 ) idempotency.Record {
 	return idempotency.Record{
-		TenantID:     scope.TenantID,
-		Scope:        idempotencyScope,
-		Key:          key,
-		RequestHash:  requestHash,
-		ResourceType: "catalog_import_run",
-		ResourceID:   resourceID,
-		ActorType:    "tenant_member",
-		ActorID:      scope.ActorID,
-		ExpiresAt:    store.currentTime().Add(24 * time.Hour),
+		TenantID:    scope.TenantID,
+		Scope:       idempotencyScope,
+		Key:         key,
+		RequestHash: requestHash,
+		ActorType:   "tenant_member",
+		ActorID:     scope.ActorID,
+		ExpiresAt:   store.currentTime().Add(24 * time.Hour),
 	}
 }
 
@@ -831,6 +830,14 @@ func (store *PostgresStore) Decide(
 				return err
 			}
 		}
+		observationBytes := []byte("absent")
+		if command.Observation != nil {
+			var observationErr error
+			observationBytes, observationErr = command.Observation.canonicalBytes()
+			if observationErr != nil {
+				return observationErr
+			}
+		}
 		requestHash, err := workflowRequestHash(
 			"zapna.catalog-import.decision-request.v1",
 			scope,
@@ -840,7 +847,7 @@ func (store *PostgresStore) Decide(
 			uint64Bytes(command.ExpectedRowVersion),
 			[]byte(command.Decision),
 			[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
-			candidateBytes,
+			candidateBytes, observationBytes,
 		)
 		if err != nil {
 			return err
@@ -950,6 +957,31 @@ func (store *PostgresStore) Decide(
 		row.Decision = command.Decision
 		if command.Decision == DecisionEditAccept {
 			row.Candidate = *command.ApprovedCandidate
+		}
+		if command.Decision == DecisionAccept || command.Decision == DecisionEditAccept {
+			if StockMutationMode(locked.StockMutationMode) == StockMutationModeApply {
+				if command.Observation == nil {
+					return invalidDomainValue("observation", "accepted_stock_requires_provenance")
+				}
+				if command.Observation.Kind == ObservationKindOperatorAttested &&
+					strings.TrimSpace(command.Observation.AttestedByActorID) != scope.ActorID {
+					return invalidDomainValue("observation", "attester_actor_mismatch")
+				}
+				observation, observationErr := NormalizeObservation(ObservationInput{
+					Kind:              command.Observation.Kind,
+					SourceReference:   command.Observation.SourceReference,
+					OriginalValue:     command.Observation.OriginalValue,
+					Timezone:          command.Observation.Timezone,
+					Precision:         command.Observation.Precision,
+					EvidenceHash:      command.Observation.EvidenceHash,
+					ServerReceivedAt:  store.currentTime(),
+					AttestedByActorID: command.Observation.AttestedByActorID,
+				})
+				if observationErr != nil {
+					return observationErr
+				}
+				row.Observation = &observation
+			}
 		}
 		row.DecisionVersion++
 		parseRunID, err := postgresUUID(preview.ParseRunID)
@@ -1144,6 +1176,13 @@ func (store *PostgresStore) Approve(
 		if identityHash != locked.IdentityBindingSetHash.String {
 			return stalePreviewProblem()
 		}
+		catalogPublishRowsHash := preview.ApprovedRowsHash
+		if preview.StockMutationMode == StockMutationModeApply {
+			catalogPublishRowsHash, err = catalogPublishApprovedRowsHashForApproval(command.ImportRunID, preview, identityRows)
+			if err != nil {
+				return err
+			}
+		}
 		approvalTime := store.currentTime()
 		applyLedgerUUID := uuid.New()
 		applyLedgerID := postgresUUIDFromGoogle(applyLedgerUUID)
@@ -1179,7 +1218,7 @@ func (store *PostgresStore) Approve(
 			ApprovedPreviewHash: preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
 			ApprovedProvenanceHash: provenanceHash, ApprovedRowCount: boundedInt32(preview.Summary.Accepted),
 			SourceObservedAt: sourceObservedAt, SourceObservedAtProvenance: sourceEvidence,
-			SourceObservationDigest: provenanceHash, AppliedByActorID: "service:catalog-apply",
+			SourceObservationDigest: provenanceHash, AppliedByActorID: catalogApplyServiceActorID,
 			ApprovedByActorID: scope.ActorID, AttemptFenceDigest: attemptFence,
 			IdentityContractVersion: 1, IdentityBindingSetHash: identityHash,
 		}); err != nil {
@@ -1191,7 +1230,7 @@ func (store *PostgresStore) Approve(
 			db.InsertCatalogImportApprovalEvidenceParams{
 				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 				ImportRunID: importRunID, ApprovedEvidenceRef: command.ApprovalEvidenceRef,
-				ApprovedEvidenceHash: approvalEvidenceHash, ApprovedRowsHash: preview.ApprovedRowsHash,
+				ApprovedEvidenceHash: approvalEvidenceHash, ApprovedRowsHash: catalogPublishRowsHash,
 				ApprovedByActorID: scope.ActorID,
 				ApprovedAt:        pgtype.Timestamptz{Time: approvalTime, Valid: true},
 				ApprovedRowCount:  boundedInt32(preview.Summary.Accepted),
@@ -2066,6 +2105,34 @@ func verifyCatalogIdentityBindingsForApproval(
 		return "", stalePreviewProblem()
 	}
 	return identityHash, nil
+}
+
+func catalogPublishApprovedRowsHashForApproval(
+	importRunID string,
+	preview Preview,
+	rows []db.LockCatalogIdentityBindingSetForApprovalRow,
+) (string, error) {
+	previewByDecision := make(map[string]PreviewRow, len(preview.Rows))
+	for _, row := range preview.Rows {
+		if row.Decision != DecisionAccept && row.Decision != DecisionEditAccept {
+			continue
+		}
+		previewByDecision[row.DecisionID] = row
+	}
+	publishRows := make([]catalog.PublishApplyRow, 0, len(rows))
+	for _, raw := range rows {
+		binding := catalogIdentityBindingFromApprovalRow(raw)
+		previewRow, ok := previewByDecision[binding.DecisionID]
+		if !ok || previewRow.Observation == nil {
+			return "", stalePreviewProblem()
+		}
+		publishRow, err := buildPublishRow(importRunID, binding, previewRow.Candidate, *previewRow.Observation)
+		if err != nil {
+			return "", err
+		}
+		publishRows = append(publishRows, publishRow)
+	}
+	return catalog.ComputePublishApprovedRowsHash(publishRows), nil
 }
 
 func catalogEntityBindingFromPersisted(disposition string, id pgtype.UUID, stateHash string, version int64, rename string, approvedName pgtype.Text, productID, categoryID, listingID string) CatalogEntityBinding {

@@ -32,6 +32,7 @@ func TestGuardMatrixAndEmergencyPause(t *testing.T) {
 		GuardedActionApply,
 		GuardedActionPreviewRead,
 		GuardedActionEvidenceRepairRead,
+		GuardedActionRepair,
 	} {
 		if decision := EvaluateGuard(action, snapshot); !decision.Allowed {
 			t.Errorf("enabled guard %s denied: %#v", action, decision)
@@ -53,6 +54,7 @@ func TestGuardMatrixAndEmergencyPause(t *testing.T) {
 	for _, action := range []GuardedAction{
 		GuardedActionPreviewRead,
 		GuardedActionEvidenceRepairRead,
+		GuardedActionRepair,
 	} {
 		if decision := EvaluateGuard(action, snapshot); !decision.Allowed {
 			t.Errorf("emergency pause blocked recovery read %s: %#v", action, decision)

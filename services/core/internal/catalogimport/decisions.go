@@ -5,6 +5,30 @@ import (
 	"strings"
 )
 
+// DecisionObservation is the caller-supplied, transport-independent claim
+// describing the source stock observation attached to an accepted decision.
+// ServerReceivedAt is deliberately absent: the repository stamps that value
+// from its trusted clock when it persists the decision.
+type DecisionObservation struct {
+	Kind              ObservationProvenanceKind
+	SourceReference   string
+	OriginalValue     string
+	Timezone          string
+	Precision         ObservationPrecision
+	EvidenceHash      string
+	AttestedByActorID string
+}
+
+func (observation DecisionObservation) canonicalBytes() ([]byte, error) {
+	return canonicalBytes(
+		"zapna.catalog-import.decision-observation.v1",
+		[]byte(observation.Kind), []byte(observation.SourceReference),
+		[]byte(observation.OriginalValue), []byte(observation.Timezone),
+		[]byte(observation.Precision), []byte(observation.EvidenceHash),
+		[]byte(observation.AttestedByActorID),
+	)
+}
+
 type DecisionCommand struct {
 	ImportRunID        string
 	StagedRowID        string
@@ -12,11 +36,12 @@ type DecisionCommand struct {
 	ExpectedRowVersion uint64
 	Decision           RowDecision
 	ApprovedCandidate  *NormalizedCandidate
+	Observation        *DecisionObservation
 	// ReopenRevokedApproval is an explicit, approval-capability-gated request
 	// to reopen an approval_revoked run.  Decision-write callers must not be
 	// able to trigger this recovery transition implicitly.
 	ReopenRevokedApproval bool
-	IdempotencyKey     string
+	IdempotencyKey        string
 }
 
 type DecisionResult struct {
@@ -67,6 +92,9 @@ func (service *workflowService) Decide(ctx context.Context, scope Scope, command
 	case DecisionReject, DecisionHold:
 		if command.ApprovedCandidate != nil {
 			return DecisionResult{}, invalidDomainValue("approved_candidate", "excluded_decision_cannot_publish")
+		}
+		if command.Observation != nil {
+			return DecisionResult{}, invalidDomainValue("observation", "excluded_decision_cannot_publish")
 		}
 	}
 	return service.store.Decide(ctx, normalizedScope, command)

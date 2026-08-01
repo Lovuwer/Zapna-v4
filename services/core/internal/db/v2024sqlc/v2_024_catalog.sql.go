@@ -158,7 +158,8 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -212,6 +213,7 @@ func (q *Queries) GetCatalogPublishLedgerForRecovery(ctx context.Context, db DBT
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
 		&i.IdentityBindingSetHash,
+		&i.CatalogPublishInputHash,
 	)
 	return i, err
 }
@@ -224,7 +226,8 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -284,6 +287,7 @@ func (q *Queries) GetCatalogPublishLedgersBySourceImportRun(ctx context.Context,
 			&i.ListingFanoutUpdatedCount,
 			&i.ApplyLedgerID,
 			&i.IdentityBindingSetHash,
+			&i.CatalogPublishInputHash,
 		); err != nil {
 			return nil, err
 		}
@@ -423,7 +427,7 @@ INSERT INTO catalog_publish_ledger (
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, listing_fanout_updated_count,
   stock_created_count, stock_updated_count, idempotency_key_hash,
-  apply_ledger_id, identity_binding_set_hash, created_at
+  apply_ledger_id, identity_binding_set_hash, catalog_publish_input_hash, created_at
 )
 VALUES (
   $1, $2, $3, $4, $5,
@@ -433,7 +437,8 @@ VALUES (
   $18, $19, $20,
   $21, $22, $23,
   $24, $25, $26,
-  $27::uuid, $28::text, now()
+  $27::uuid, $28::text,
+  $29::text, now()
 )
 RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -442,7 +447,8 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 `
 
 type InsertCatalogPublishLedgerParams struct {
@@ -474,6 +480,7 @@ type InsertCatalogPublishLedgerParams struct {
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
 	IdentityBindingSetHash    sql.NullString
+	CatalogPublishInputHash   sql.NullString
 }
 
 func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error) {
@@ -506,6 +513,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		arg.IdempotencyKeyHash,
 		arg.ApplyLedgerID,
 		arg.IdentityBindingSetHash,
+		arg.CatalogPublishInputHash,
 	)
 	var i CatalogPublishLedger
 	err := row.Scan(
@@ -538,6 +546,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
 		&i.IdentityBindingSetHash,
+		&i.CatalogPublishInputHash,
 	)
 	return i, err
 }
@@ -597,7 +606,8 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -669,6 +679,7 @@ func (q *Queries) ListCatalogPublishLedgersForRecovery(ctx context.Context, db D
 			&i.ListingFanoutUpdatedCount,
 			&i.ApplyLedgerID,
 			&i.IdentityBindingSetHash,
+			&i.CatalogPublishInputHash,
 		); err != nil {
 			return nil, err
 		}
@@ -1680,7 +1691,8 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 `
 
 type ReclassifyCatalogPublishLedgerRepairRequiredParams struct {
@@ -1740,6 +1752,7 @@ func (q *Queries) ReclassifyCatalogPublishLedgerRepairRequired(ctx context.Conte
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
 		&i.IdentityBindingSetHash,
+		&i.CatalogPublishInputHash,
 	)
 	return i, err
 }
@@ -1765,7 +1778,8 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash,
+  catalog_publish_input_hash
 `
 
 type RecoverCatalogPublishLedgerAppliedParams struct {
@@ -1825,6 +1839,7 @@ func (q *Queries) RecoverCatalogPublishLedgerApplied(ctx context.Context, db DBT
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
 		&i.IdentityBindingSetHash,
+		&i.CatalogPublishInputHash,
 	)
 	return i, err
 }

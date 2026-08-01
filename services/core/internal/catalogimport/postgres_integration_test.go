@@ -57,6 +57,100 @@ func TestApproveIdentityBindingRollbackIntegration(t *testing.T) {
 	runPostgresWorkflowIntegration(t)
 }
 
+func TestRepeatableDecisionAndIdentityBindingIdempotencyIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "repeatable-decision-binding")
+	secondRow := PreviewRow{
+		Coordinate: RowCoordinate{
+			SourceSheetName: "Sheet1", SourceRowNumber: 3,
+			StagedRowID: "25100000-0000-4000-8000-000000000042",
+			RowSHA256:   "sha256:" + strings.Repeat("c", 64),
+		},
+		Candidate: NormalizedCandidate{Fields: map[CandidateField]string{CandidateFieldProductName: "Coffee"}},
+		Decision:  DecisionHold, DecisionVersion: 1,
+	}
+	seedCatalogImportParseWithRows(t, ctx, pool, []PreviewRow{secondRow})
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	scope := integrationScope(integrationCreator, "repeatable-decision-binding")
+	runID := "25100000-0000-4000-8000-000000000041"
+	secondRowID := secondRow.Coordinate.StagedRowID
+	created, err := service.Create(ctx, scope, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "repeatable-create-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := integrationPreviewInput()
+	input.Rows = append(input.Rows, secondRow)
+	validated, err := service.Validate(ctx, scope, ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "repeatable-validate-1", Input: input,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runVersion := validated.Version
+	for index, rowID := range []string{integrationRow, secondRowID} {
+		decision, err := service.Decide(ctx, scope, DecisionCommand{
+			ImportRunID: runID, StagedRowID: rowID,
+			ExpectedRunVersion: runVersion, ExpectedRowVersion: 1,
+			Decision: DecisionAccept, IdempotencyKey: fmt.Sprintf("repeatable-decision-%d", index+1),
+		})
+		if err != nil {
+			t.Fatalf("decision %d: %v", index+1, err)
+		}
+		runVersion = decision.RunVersion
+	}
+	page, err := service.Preview(ctx, scope, PreviewQuery{ImportRunID: runID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decisions := make(map[string]PreviewRow, len(page.Rows))
+	for _, row := range page.Rows {
+		decisions[row.Coordinate.StagedRowID] = row
+	}
+	for index, rowID := range []string{integrationRow, secondRowID} {
+		row, ok := decisions[rowID]
+		if !ok || row.DecisionID == "" {
+			t.Fatalf("missing decision coordinate for row %s", rowID)
+		}
+		selections := integrationIdentitySelections()
+		selections.BindingRowID = rowID
+		binding, err := service.BindCatalogIdentity(ctx, scope, BindCatalogIdentityCommand{
+			ImportRunID: runID, DecisionID: row.DecisionID,
+			ExpectedRunVersion: runVersion, ExpectedRowVersion: row.DecisionVersion,
+			IdempotencyKey: fmt.Sprintf("repeatable-binding-%d", index+1), Selections: selections,
+		})
+		if err != nil {
+			t.Fatalf("binding %d: %v", index+1, err)
+		}
+		runVersion = binding.RunVersion
+	}
+	var decisionCount, bindingCount int
+	var coordinatesAbsent bool
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE scope='catalog_import.decision'),
+			  count(*) FILTER (WHERE scope='catalog_import.identity_binding'),
+			  coalesce(bool_and(resource_type IS NULL AND resource_id IS NULL), false)
+			FROM idempotency_record
+			WHERE tenant_id=$1::uuid
+			  AND scope IN ('catalog_import.decision', 'catalog_import.identity_binding')
+		`, integrationTenant).Scan(&decisionCount, &bindingCount, &coordinatesAbsent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if decisionCount != 2 || bindingCount != 2 || !coordinatesAbsent {
+		t.Fatalf("repeatable idempotency records decisions=%d bindings=%d coordinates_absent=%t", decisionCount, bindingCount, coordinatesAbsent)
+	}
+}
+
 func runPostgresWorkflowIntegration(t *testing.T) {
 	ctx := context.Background()
 	pool := catalogImportIntegrationFixture(t, "workflow")
@@ -472,7 +566,7 @@ func runConcurrentMutationMatrixIntegration(t *testing.T) {
 		return service.Decide(ctx, integrationScope(integrationCreator, "matrix-decision"), DecisionCommand{
 			ImportRunID: importRunID, StagedRowID: integrationRow,
 			ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
-			Decision: DecisionAccept,
+			Decision:       DecisionAccept,
 			IdempotencyKey: fmt.Sprintf("matrix-decision-%d", index),
 		})
 	}))
@@ -622,7 +716,7 @@ func runConcurrentMutationMatrixIntegration(t *testing.T) {
 		`, integrationTenant, importRunID).Scan(&mutationAuditCount); err != nil {
 			return err
 		}
-			if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 8 ||
+		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 8 ||
 			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 6 {
 			return fmt.Errorf(
 				"concurrent matrix durable effects runs=%d state=%s version=%d decisions=%d ledgers=%d audits=%d",
@@ -685,7 +779,13 @@ func assertConcurrentOneWinner[T any](
 		t.Fatalf("unexpected concurrent mutation error: %v", result.err)
 	}
 	if successes != 1 || conflicts != 1 {
-		t.Fatalf("concurrent mutation successes=%d conflicts=%d", successes, conflicts)
+		t.Fatalf(
+			"concurrent mutation successes=%d conflicts=%d errors=[%v, %v]",
+			successes,
+			conflicts,
+			results[0].err,
+			results[1].err,
+		)
 	}
 	return winner
 }
@@ -806,6 +906,10 @@ func catalogImportIntegrationFixture(t *testing.T, suffix string) *pgxpool.Pool 
 }
 
 func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	seedCatalogImportParseWithRows(t, ctx, pool, nil)
+}
+
+func seedCatalogImportParseWithRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, extraRows []PreviewRow) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO auth_actor_identity (
@@ -903,10 +1007,32 @@ func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 		}); err != nil {
 			return err
 		}
+		for _, row := range extraRows {
+			stagedRowID, err := postgresUUID(row.Coordinate.StagedRowID)
+			if err != nil {
+				return err
+			}
+			values, err := json.Marshal(row.Candidate.Fields)
+			if err != nil {
+				return err
+			}
+			if _, err := queries.InsertImportStagedRow(ctx, tx, coredb.InsertImportStagedRowParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				ParseRunID: parseRunID, StagedRowID: stagedRowID,
+				SourceSheetName:   row.Coordinate.SourceSheetName,
+				SourceRowNumber:   int32(row.Coordinate.SourceRowNumber),
+				SourceColumnsJson: []byte(`["product_name"]`),
+				RawValuesJson:     values, NormalizedValuesJson: values,
+				ParserErrorsJson: []byte(`[]`), RowHash: row.Coordinate.RowSHA256,
+				RowState: "staged",
+			}); err != nil {
+				return err
+			}
+		}
 		_, err := queries.FinalizeImportParseRunCountsV2(ctx, tx, coredb.FinalizeImportParseRunCountsV2Params{
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 			ParseRunID: parseRunID, ExpectedVersion: 3,
-			RowCountTotal: stagedEvidencePageSize + 1,
+			RowCountTotal: stagedEvidencePageSize + 1 + int32(len(extraRows)),
 		})
 		return err
 	})
@@ -944,19 +1070,19 @@ func integrationIdentitySelections() corecatalog.CatalogRowIdentityRequest {
 	return corecatalog.CatalogRowIdentityRequest{
 		BindingRowID: integrationRow,
 		Category: corecatalog.CatalogEntityIdentityRequest{
-			Disposition: corecatalog.CatalogIdentityCreateNew,
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
 			RenameIntent: corecatalog.CatalogRenameNotApplicable,
 		},
 		Product: corecatalog.CatalogEntityIdentityRequest{
-			Disposition: corecatalog.CatalogIdentityCreateNew,
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
 			RenameIntent: corecatalog.CatalogRenameNotApplicable,
 		},
 		Listing: corecatalog.CatalogEntityIdentityRequest{
-			Disposition: corecatalog.CatalogIdentityCreateNew,
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
 			RenameIntent: corecatalog.CatalogRenameNotApplicable,
 		},
 		Stock: corecatalog.CatalogEntityIdentityRequest{
-			Disposition: corecatalog.CatalogIdentityCreateNew,
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
 			RenameIntent: corecatalog.CatalogRenameNotApplicable,
 		},
 	}

@@ -263,6 +263,7 @@ SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.vers
        apply.created_product_count, apply.updated_listing_count,
        apply.updated_stock_count, apply.stock_rebase_exception_count,
        apply.before_hash, apply.after_hash, apply.applied_at,
+       apply.catalog_publish_ledger_id, apply.catalog_publish_input_hash,
        receipt.publish_ledger_id, receipt.classification
 FROM catalog_apply_ledger apply
 LEFT JOIN catalog_publish_ledger receipt
@@ -295,6 +296,8 @@ type GetCatalogApplyOutcomeRow struct {
 	BeforeHash                pgtype.Text
 	AfterHash                 pgtype.Text
 	AppliedAt                 pgtype.Timestamptz
+	CatalogPublishLedgerID    pgtype.UUID
+	CatalogPublishInputHash   pgtype.Text
 	PublishLedgerID           pgtype.UUID
 	Classification            pgtype.Text
 }
@@ -323,6 +326,8 @@ func (q *Queries) GetCatalogApplyOutcome(ctx context.Context, db DBTX, arg GetCa
 		&i.BeforeHash,
 		&i.AfterHash,
 		&i.AppliedAt,
+		&i.CatalogPublishLedgerID,
+		&i.CatalogPublishInputHash,
 		&i.PublishLedgerID,
 		&i.Classification,
 	)
@@ -1046,11 +1051,13 @@ SET apply_state='applied', version=version+1,
     updated_stock_count = $3::integer,
     stock_rebase_exception_count = $4::integer,
     before_hash = $5::text, after_hash = $6::text,
-    applied_at = $7::timestamptz
-WHERE tenant_id = $8::uuid AND store_id = $9::uuid
-  AND outlet_id = $10::uuid AND apply_ledger_id = $11::uuid
-  AND import_run_id = $12::uuid AND apply_state='pending'
-  AND version = $13::bigint
+    catalog_publish_ledger_id = $7::uuid,
+    catalog_publish_input_hash = $8::text,
+    applied_at = $9::timestamptz
+WHERE tenant_id = $10::uuid AND store_id = $11::uuid
+  AND outlet_id = $12::uuid AND apply_ledger_id = $13::uuid
+  AND import_run_id = $14::uuid AND apply_state='pending'
+  AND version = $15::bigint
 RETURNING apply_ledger_id, apply_state, version, before_hash, after_hash, applied_at
 `
 
@@ -1061,6 +1068,8 @@ type LinkCatalogApplyOutcomeParams struct {
 	StockRebaseExceptionCount int32
 	BeforeHash                string
 	AfterHash                 string
+	CatalogPublishLedgerID    pgtype.UUID
+	CatalogPublishInputHash   string
 	AppliedAt                 pgtype.Timestamptz
 	TenantID                  pgtype.UUID
 	StoreID                   pgtype.UUID
@@ -1087,6 +1096,8 @@ func (q *Queries) LinkCatalogApplyOutcome(ctx context.Context, db DBTX, arg Link
 		arg.StockRebaseExceptionCount,
 		arg.BeforeHash,
 		arg.AfterHash,
+		arg.CatalogPublishLedgerID,
+		arg.CatalogPublishInputHash,
 		arg.AppliedAt,
 		arg.TenantID,
 		arg.StoreID,
@@ -1448,6 +1459,240 @@ func (q *Queries) LockActiveCatalogImportRunByParseGeneration(ctx context.Contex
 		&i.ParseRunVersion,
 		&i.State,
 		&i.Version,
+	)
+	return i, err
+}
+
+const lockCatalogApplyRecoveryContext = `-- name: LockCatalogApplyRecoveryContext :one
+SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.version,
+       apply.attempt_fence_digest, apply.approved_preview_hash,
+       apply.approved_decision_set_hash, apply.approved_provenance_hash,
+       apply.approved_row_count, apply.created_product_count,
+       apply.updated_listing_count, apply.updated_stock_count,
+       apply.stock_rebase_exception_count, apply.before_hash, apply.after_hash,
+       apply.applied_at, apply.catalog_publish_ledger_id,
+       apply.catalog_publish_input_hash,
+       apply.applied_by_actor_id,
+       apply.import_run_version AS apply_import_run_version,
+       run.version AS import_run_version, run.state AS import_run_state,
+       run.preview_hash, run.approved_decision_set_hash AS run_decision_set_hash,
+       run.provenance_hash, run.identity_binding_set_hash,
+       run.approved_by_actor_id, run.approved_at,
+       approval.approved_rows_hash AS catalog_publish_rows_hash,
+       receipt.publish_ledger_id, receipt.apply_ledger_id AS receipt_apply_ledger_id,
+       receipt.source_import_run_id AS receipt_source_import_run_id,
+       receipt.identity_binding_set_hash AS receipt_identity_binding_set_hash,
+       receipt.catalog_publish_input_hash AS receipt_catalog_publish_input_hash,
+       coalesce(receipt.actor_id, '')::text AS receipt_actor_id,
+       coalesce(receipt.approved_by_actor_id, '')::text AS receipt_approved_by_actor_id,
+       receipt.approved_at AS receipt_approved_at,
+       receipt.created_at AS receipt_created_at,
+       coalesce(receipt.classification, '')::text AS receipt_classification,
+       coalesce(receipt.before_hash, '')::text AS receipt_before_hash,
+       coalesce(receipt.after_hash, '')::text AS receipt_after_hash,
+       coalesce(receipt.approved_row_count, 0)::integer AS receipt_approved_row_count,
+       coalesce(receipt.category_created_count, 0)::integer AS category_created_count,
+       coalesce(receipt.category_updated_count, 0)::integer AS category_updated_count,
+       coalesce(receipt.product_created_count, 0)::integer AS product_created_count,
+       coalesce(receipt.product_updated_count, 0)::integer AS product_updated_count,
+       coalesce(receipt.listing_created_count, 0)::integer AS listing_created_count,
+       coalesce(receipt.listing_updated_count, 0)::integer AS listing_updated_count,
+       coalesce(receipt.listing_fanout_updated_count, 0)::integer AS listing_fanout_updated_count,
+       coalesce(receipt.stock_created_count, 0)::integer AS stock_created_count,
+       coalesce(receipt.stock_updated_count, 0)::integer AS stock_updated_count,
+       coalesce(stored.state, '')::text AS stored_response_state,
+       coalesce(stored.actor_id, '')::text AS stored_response_actor_id,
+       stored.response_status AS stored_response_status,
+       stored.response_body AS stored_response_body,
+       coalesce(audit_fact.audit_count, 0)::bigint AS audit_count,
+       coalesce(audit_fact.actor_id, '')::text AS apply_audit_actor_id,
+       coalesce(audit_fact.safe_new, '{}'::jsonb)::jsonb AS apply_audit_safe_new
+FROM catalog_apply_ledger apply
+JOIN catalog_import_run run
+  ON run.tenant_id=apply.tenant_id AND run.store_id=apply.store_id
+ AND run.outlet_id=apply.outlet_id AND run.import_run_id=apply.import_run_id
+JOIN catalog_publish_approval_evidence approval
+  ON approval.tenant_id=apply.tenant_id AND approval.store_id=apply.store_id
+ AND approval.outlet_id=apply.outlet_id
+ AND approval.source_import_run_id=apply.import_run_id
+ AND approval.v2_025_apply_ledger_id=apply.apply_ledger_id
+ AND approval.state='approved'
+LEFT JOIN LATERAL (
+  SELECT candidate.tenant_id, candidate.store_id, candidate.outlet_id, candidate.publish_ledger_id, candidate.source_import_run_id, candidate.actor_id, candidate.approved_by_actor_id, candidate.approved_at, candidate.classification, candidate.before_hash, candidate.after_hash, candidate.category_row_count, candidate.product_row_count, candidate.listing_row_count, candidate.stock_row_count, candidate.category_created_count, candidate.category_updated_count, candidate.product_created_count, candidate.product_updated_count, candidate.listing_created_count, candidate.listing_updated_count, candidate.stock_created_count, candidate.stock_updated_count, candidate.idempotency_key_hash, candidate.created_at, candidate.approved_row_count, candidate.listing_fanout_updated_count, candidate.apply_ledger_id, candidate.identity_binding_set_hash, candidate.catalog_publish_input_hash
+  FROM catalog_publish_ledger candidate
+  WHERE candidate.tenant_id=apply.tenant_id AND candidate.store_id=apply.store_id
+    AND candidate.outlet_id=apply.outlet_id AND candidate.apply_ledger_id=apply.apply_ledger_id
+  ORDER BY candidate.publish_ledger_id
+  LIMIT 1
+  FOR UPDATE
+) receipt ON true
+LEFT JOIN LATERAL (
+  SELECT candidate.state, candidate.actor_id, candidate.response_status,
+         COALESCE(candidate.response_body_bytes, convert_to(candidate.response_body::text, 'UTF8')) AS response_body
+  FROM idempotency_record candidate
+  WHERE candidate.tenant_id=apply.tenant_id
+    AND candidate.scope='catalog_import.apply'
+    AND candidate.resource_type='catalog_import_run'
+    AND candidate.resource_id=apply.import_run_id::text
+  LIMIT 1
+  FOR UPDATE
+) stored ON true
+LEFT JOIN LATERAL (
+  SELECT count(*)::bigint AS audit_count,
+         min(candidate.actor_id) AS actor_id,
+         min(candidate.safe_new::text)::jsonb AS safe_new
+  FROM api_audit_log candidate
+  WHERE candidate.tenant_id=apply.tenant_id
+    AND candidate.target_type='catalog_import_run'
+    AND candidate.target_id=apply.import_run_id::text
+    AND candidate.action='catalog_import.applied'
+) audit_fact ON true
+WHERE apply.tenant_id = $1::uuid AND apply.store_id = $2::uuid
+  AND apply.outlet_id = $3::uuid AND apply.apply_ledger_id = $4::uuid
+  AND apply.import_run_id = $5::uuid
+FOR UPDATE OF apply, run, approval
+`
+
+type LockCatalogApplyRecoveryContextParams struct {
+	TenantID      pgtype.UUID
+	StoreID       pgtype.UUID
+	OutletID      pgtype.UUID
+	ApplyLedgerID pgtype.UUID
+	ImportRunID   pgtype.UUID
+}
+
+type LockCatalogApplyRecoveryContextRow struct {
+	ApplyLedgerID                  pgtype.UUID
+	ImportRunID                    pgtype.UUID
+	ApplyState                     string
+	Version                        int64
+	AttemptFenceDigest             string
+	ApprovedPreviewHash            string
+	ApprovedDecisionSetHash        string
+	ApprovedProvenanceHash         string
+	ApprovedRowCount               int32
+	CreatedProductCount            pgtype.Int4
+	UpdatedListingCount            pgtype.Int4
+	UpdatedStockCount              pgtype.Int4
+	StockRebaseExceptionCount      pgtype.Int4
+	BeforeHash                     pgtype.Text
+	AfterHash                      pgtype.Text
+	AppliedAt                      pgtype.Timestamptz
+	CatalogPublishLedgerID         pgtype.UUID
+	CatalogPublishInputHash        pgtype.Text
+	AppliedByActorID               string
+	ApplyImportRunVersion          int64
+	ImportRunVersion               int64
+	ImportRunState                 string
+	PreviewHash                    pgtype.Text
+	RunDecisionSetHash             pgtype.Text
+	ProvenanceHash                 pgtype.Text
+	IdentityBindingSetHash         pgtype.Text
+	ApprovedByActorID              pgtype.Text
+	ApprovedAt                     pgtype.Timestamptz
+	CatalogPublishRowsHash         string
+	PublishLedgerID                pgtype.UUID
+	ReceiptApplyLedgerID           pgtype.UUID
+	ReceiptSourceImportRunID       pgtype.UUID
+	ReceiptIdentityBindingSetHash  pgtype.Text
+	ReceiptCatalogPublishInputHash pgtype.Text
+	ReceiptActorID                 string
+	ReceiptApprovedByActorID       string
+	ReceiptApprovedAt              pgtype.Timestamptz
+	ReceiptCreatedAt               pgtype.Timestamptz
+	ReceiptClassification          string
+	ReceiptBeforeHash              string
+	ReceiptAfterHash               string
+	ReceiptApprovedRowCount        int32
+	CategoryCreatedCount           int32
+	CategoryUpdatedCount           int32
+	ProductCreatedCount            int32
+	ProductUpdatedCount            int32
+	ListingCreatedCount            int32
+	ListingUpdatedCount            int32
+	ListingFanoutUpdatedCount      int32
+	StockCreatedCount              int32
+	StockUpdatedCount              int32
+	StoredResponseState            string
+	StoredResponseActorID          string
+	StoredResponseStatus           pgtype.Int4
+	StoredResponseBody             []byte
+	AuditCount                     int64
+	ApplyAuditActorID              string
+	ApplyAuditSafeNew              []byte
+}
+
+// Lateral subqueries lock any linked receipt and the original stored apply
+// response even when either fact is partial. The caller must fail closed
+// unless the complete agreement is present and exact.
+func (q *Queries) LockCatalogApplyRecoveryContext(ctx context.Context, db DBTX, arg LockCatalogApplyRecoveryContextParams) (LockCatalogApplyRecoveryContextRow, error) {
+	row := db.QueryRow(ctx, lockCatalogApplyRecoveryContext,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ApplyLedgerID,
+		arg.ImportRunID,
+	)
+	var i LockCatalogApplyRecoveryContextRow
+	err := row.Scan(
+		&i.ApplyLedgerID,
+		&i.ImportRunID,
+		&i.ApplyState,
+		&i.Version,
+		&i.AttemptFenceDigest,
+		&i.ApprovedPreviewHash,
+		&i.ApprovedDecisionSetHash,
+		&i.ApprovedProvenanceHash,
+		&i.ApprovedRowCount,
+		&i.CreatedProductCount,
+		&i.UpdatedListingCount,
+		&i.UpdatedStockCount,
+		&i.StockRebaseExceptionCount,
+		&i.BeforeHash,
+		&i.AfterHash,
+		&i.AppliedAt,
+		&i.CatalogPublishLedgerID,
+		&i.CatalogPublishInputHash,
+		&i.AppliedByActorID,
+		&i.ApplyImportRunVersion,
+		&i.ImportRunVersion,
+		&i.ImportRunState,
+		&i.PreviewHash,
+		&i.RunDecisionSetHash,
+		&i.ProvenanceHash,
+		&i.IdentityBindingSetHash,
+		&i.ApprovedByActorID,
+		&i.ApprovedAt,
+		&i.CatalogPublishRowsHash,
+		&i.PublishLedgerID,
+		&i.ReceiptApplyLedgerID,
+		&i.ReceiptSourceImportRunID,
+		&i.ReceiptIdentityBindingSetHash,
+		&i.ReceiptCatalogPublishInputHash,
+		&i.ReceiptActorID,
+		&i.ReceiptApprovedByActorID,
+		&i.ReceiptApprovedAt,
+		&i.ReceiptCreatedAt,
+		&i.ReceiptClassification,
+		&i.ReceiptBeforeHash,
+		&i.ReceiptAfterHash,
+		&i.ReceiptApprovedRowCount,
+		&i.CategoryCreatedCount,
+		&i.CategoryUpdatedCount,
+		&i.ProductCreatedCount,
+		&i.ProductUpdatedCount,
+		&i.ListingCreatedCount,
+		&i.ListingUpdatedCount,
+		&i.ListingFanoutUpdatedCount,
+		&i.StockCreatedCount,
+		&i.StockUpdatedCount,
+		&i.StoredResponseState,
+		&i.StoredResponseActorID,
+		&i.StoredResponseStatus,
+		&i.StoredResponseBody,
+		&i.AuditCount,
+		&i.ApplyAuditActorID,
+		&i.ApplyAuditSafeNew,
 	)
 	return i, err
 }
@@ -1975,8 +2220,9 @@ locked_approval AS MATERIALIZED (
 ),
 locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
-         ledger.attempt_fence_digest, ledger.identity_contract_version,
-         ledger.approved_identity_binding_set_hash
+         ledger.import_run_version, ledger.attempt_fence_digest, ledger.identity_contract_version,
+         ledger.approved_identity_binding_set_hash, ledger.applied_by_actor_id,
+         ledger.catalog_publish_ledger_id, ledger.catalog_publish_input_hash
   FROM catalog_apply_ledger ledger
   JOIN locked_run run
     ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
@@ -2006,11 +2252,15 @@ SELECT run.import_run_id, run.version AS import_run_version, run.state,
        approval.v2_025_identity_contract_version AS evidence_identity_contract_version,
        approval.v2_025_identity_binding_set_hash AS evidence_identity_binding_set_hash,
        approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
-       apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
+       apply.apply_ledger_id, COALESCE(apply.import_run_version, 0)::bigint AS apply_import_run_version,
+       COALESCE(apply.apply_state, '') AS apply_state,
        COALESCE(apply.version, 0)::bigint AS apply_version,
        COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest,
        apply.identity_contract_version AS apply_identity_contract_version,
-       apply.approved_identity_binding_set_hash AS apply_identity_binding_set_hash
+       apply.approved_identity_binding_set_hash AS apply_identity_binding_set_hash,
+       COALESCE(apply.applied_by_actor_id, '') AS apply_applied_by_actor_id,
+       apply.catalog_publish_ledger_id,
+       COALESCE(apply.catalog_publish_input_hash, '') AS catalog_publish_input_hash
 FROM locked_run run
 LEFT JOIN locked_approval approval ON true
 LEFT JOIN locked_apply apply ON true
@@ -2047,11 +2297,15 @@ type LockCatalogImportApprovalAndPendingApplyRow struct {
 	EvidenceIdentityBindingSetHash  pgtype.Text
 	EvidenceApplyLedgerID           pgtype.UUID
 	ApplyLedgerID                   pgtype.UUID
+	ApplyImportRunVersion           int64
 	ApplyState                      string
 	ApplyVersion                    int64
 	AttemptFenceDigest              string
 	ApplyIdentityContractVersion    pgtype.Int2
 	ApplyIdentityBindingSetHash     pgtype.Text
+	ApplyAppliedByActorID           string
+	CatalogPublishLedgerID          pgtype.UUID
+	CatalogPublishInputHash         string
 }
 
 func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, db DBTX, arg LockCatalogImportApprovalAndPendingApplyParams) (LockCatalogImportApprovalAndPendingApplyRow, error) {
@@ -2086,11 +2340,15 @@ func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, 
 		&i.EvidenceIdentityBindingSetHash,
 		&i.EvidenceApplyLedgerID,
 		&i.ApplyLedgerID,
+		&i.ApplyImportRunVersion,
 		&i.ApplyState,
 		&i.ApplyVersion,
 		&i.AttemptFenceDigest,
 		&i.ApplyIdentityContractVersion,
 		&i.ApplyIdentityBindingSetHash,
+		&i.ApplyAppliedByActorID,
+		&i.CatalogPublishLedgerID,
+		&i.CatalogPublishInputHash,
 	)
 	return i, err
 }
@@ -2281,7 +2539,8 @@ SET apply_state='pending', version=version+1,
     protected_action_audit_ref = $2::text,
     transition_recovery_evidence_id = $3::uuid,
     created_product_count=NULL, updated_listing_count=NULL, updated_stock_count=NULL,
-    stock_rebase_exception_count=NULL, before_hash=NULL, after_hash=NULL, applied_at=NULL
+    stock_rebase_exception_count=NULL, before_hash=NULL, after_hash=NULL, applied_at=NULL,
+    catalog_publish_ledger_id=NULL, catalog_publish_input_hash=NULL
 WHERE tenant_id = $4::uuid AND store_id = $5::uuid
   AND outlet_id = $6::uuid AND apply_ledger_id = $7::uuid
   AND import_run_id = $8::uuid
@@ -2426,14 +2685,16 @@ SET apply_state='rolled_forward', version=version+1,
     updated_stock_count = $4::integer,
     stock_rebase_exception_count = $5::integer,
     before_hash = $6::text, after_hash = $7::text,
-    applied_at = $8::timestamptz,
-    protected_action_audit_ref = $9::text,
-    transition_recovery_evidence_id = $10::uuid
-WHERE tenant_id = $11::uuid AND store_id = $12::uuid
-  AND outlet_id = $13::uuid AND apply_ledger_id = $14::uuid
-  AND import_run_id = $15::uuid AND apply_state='repair_required'
-  AND version = $16::bigint
-  AND attempt_fence_digest = $17::text
+    catalog_publish_ledger_id = $8::uuid,
+    catalog_publish_input_hash = $9::text,
+    applied_at = $10::timestamptz,
+    protected_action_audit_ref = $11::text,
+    transition_recovery_evidence_id = $12::uuid
+WHERE tenant_id = $13::uuid AND store_id = $14::uuid
+  AND outlet_id = $15::uuid AND apply_ledger_id = $16::uuid
+  AND import_run_id = $17::uuid AND apply_state='repair_required'
+  AND version = $18::bigint
+  AND attempt_fence_digest = $19::text
 RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest,
           before_hash, after_hash, applied_at
 `
@@ -2446,6 +2707,8 @@ type RollForwardCatalogApplyParams struct {
 	StockRebaseExceptionCount int32
 	BeforeHash                string
 	AfterHash                 string
+	CatalogPublishLedgerID    pgtype.UUID
+	CatalogPublishInputHash   string
 	AppliedAt                 pgtype.Timestamptz
 	ProtectedActionAuditRef   string
 	RecoveryEvidenceID        pgtype.UUID
@@ -2477,6 +2740,8 @@ func (q *Queries) RollForwardCatalogApply(ctx context.Context, db DBTX, arg Roll
 		arg.StockRebaseExceptionCount,
 		arg.BeforeHash,
 		arg.AfterHash,
+		arg.CatalogPublishLedgerID,
+		arg.CatalogPublishInputHash,
 		arg.AppliedAt,
 		arg.ProtectedActionAuditRef,
 		arg.RecoveryEvidenceID,

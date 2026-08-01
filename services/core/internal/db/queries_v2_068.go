@@ -642,13 +642,15 @@ UPDATE public.stock_snapshot
 SET
   quantity_available = $1::text,
   stock_state = $2::text,
+  source_import_run_id = $3::uuid,
+  freshness_at = $4::timestamptz,
   version = version + 1,
-  updated_at = $3::timestamptz
-WHERE tenant_id = $4
-  AND store_id = $5
-  AND outlet_id = $6
-  AND listing_id = $7
-  AND version = $8::bigint
+  updated_at = $5::timestamptz
+WHERE tenant_id = $6
+  AND store_id = $7
+  AND outlet_id = $8
+  AND listing_id = $9
+  AND version = $10::bigint
 RETURNING stock_snapshot_id, listing_id, quantity_available, stock_state,
   source_import_run_id, freshness_at, version, updated_at
 `
@@ -656,6 +658,8 @@ RETURNING stock_snapshot_id, listing_id, quantity_available, stock_state,
 type UpdateV2068StockProjectionParams struct {
 	QuantityAvailable string
 	StockState        string
+	SourceImportRunID pgtype.UUID
+	FreshnessAt       pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
 	TenantID          pgtype.UUID
 	StoreID           pgtype.UUID
@@ -679,6 +683,8 @@ func (q *Queries) UpdateV2068StockProjection(ctx context.Context, db DBTX, arg U
 	row := db.QueryRow(ctx, updateV2068StockProjection,
 		arg.QuantityAvailable,
 		arg.StockState,
+		arg.SourceImportRunID,
+		arg.FreshnessAt,
 		arg.UpdatedAt,
 		arg.TenantID,
 		arg.StoreID,
