@@ -114,3 +114,57 @@ func TestV2025SQLCConfigIncludesQueries(t *testing.T) {
 		t.Fatal("services/core/sqlc.yaml must include the V2-025 query source")
 	}
 }
+
+func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
+	source, err := os.ReadFile("../../migrations/202608010025_v2_025_catalog_identity_binding.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding migration: %v", err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE TABLE public.catalog_import_identity_binding",
+		"CREATE TABLE public.catalog_identity_allocation_registry",
+		"catalog_import_run_identity_binding_set_hash_state_check",
+		"catalog_publish_approval_v2_025_identity_tuple_check",
+		"catalog_apply_ledger_identity_tuple_check",
+		"catalog_apply_ledger_one_pending_run_uidx",
+		"catalog_import_identity_binding_tenant_isolation",
+		"catalog_identity_allocation_registry_tenant_isolation",
+		"catalog_identity_rebind_marker_v1",
+		"reopen_revoked_catalog_identity_bindings_for_review_v1",
+		"app.v2_025_rebind_context",
+		"SECURITY DEFINER",
+		"SET row_security = on",
+		"v2_025_catalog_identity_binding_expand_only",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("identity-binding migration missing invariant %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"CREATE ROLE", "ALTER ROLE", "DROP TABLE", "TRUNCATE",
+		"catalog_publish_ledger.identity_binding_set_hash",
+		"v2_033", "v2_068",
+	} {
+		if strings.Contains(strings.ToLower(sql), strings.ToLower(forbidden)) {
+			t.Errorf("identity-binding migration contains forbidden dependency %q", forbidden)
+		}
+	}
+}
+
+func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
+	source, err := os.ReadFile("queries/v2_025_catalog_import.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding queries: %v", err)
+	}
+	sql := string(source)
+	for _, name := range []string{
+		"LockCatalogIdentityBindingContext", "InsertCatalogIdentityBinding",
+		"InsertCatalogIdentityAllocation", "ListCatalogIdentityBindingsForRun",
+		"UpdateCatalogImportIdentityBindingSetHash", "LockCatalogIdentityBindingSetForApproval",
+	} {
+		if !strings.Contains(sql, "-- name: "+name+" ") {
+			t.Errorf("missing identity-binding SQLC operation %s", name)
+		}
+	}
+}
