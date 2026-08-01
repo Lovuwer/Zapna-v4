@@ -1,8 +1,10 @@
 package catalogimport
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/zapna/core/internal/catalog"
@@ -118,6 +120,105 @@ func TestCatalogIdentityBindingRejectsMalformedIdentityAndMatchingInputs(t *test
 
 	if strings.Contains(strings.Join([]string{base.BindingID, base.ApprovedRowHash, base.ResolverVersion}, "\x00"), "barcode") {
 		t.Fatal("identity binding fixture unexpectedly includes a matching field")
+	}
+}
+
+func TestBindCatalogIdentity(t *testing.T) {
+	denied := NewService(rejectingWorkflowStore{}, StaticGuards{ValidateEnabled: true})
+	if _, err := denied.BindCatalogIdentity(context.Background(), identityBindingTestScope(), validBindCatalogIdentityCommand()); !errors.Is(err, ErrCapabilityRequired) {
+		t.Fatalf("denied binding error = %v, want capability denial", err)
+	}
+
+	store := &recordingWorkflowStore{}
+	service := NewService(store, StaticGuards{ValidateEnabled: true}, allowingRouteAuthorizer{})
+	result, err := service.BindCatalogIdentity(context.Background(), identityBindingTestScope(), validBindCatalogIdentityCommand())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RunVersion != 8 || store.identityBinding.CanonicalRequestHash == "" || !validSHA256Digest(store.identityBinding.CanonicalRequestHash) {
+		t.Fatalf("binding command/result = %#v, stored=%#v", result, store.identityBinding)
+	}
+	if store.identityBinding.IdempotencyKey != "binding-key" || store.identityBinding.Selections.BindingRowID != identityBindingTestFixture().StagedRowID {
+		t.Fatalf("normalized binding command = %#v", store.identityBinding)
+	}
+}
+
+func TestCatalogIdentityBindingService(t *testing.T) {
+	service := NewService(rejectingWorkflowStore{}, StaticGuards{ValidateEnabled: true})
+	_, err := service.BindCatalogIdentity(context.Background(), identityBindingTestScope(), validBindCatalogIdentityCommand())
+	if !errors.Is(err, ErrCapabilityRequired) {
+		t.Fatalf("binding capability error = %v", err)
+	}
+}
+
+func TestCatalogIdentityBindingReplay(t *testing.T) {
+	command := validBindCatalogIdentityCommand()
+	first, err := catalogIdentityBindingRequestHash(identityBindingTestScope(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := catalogIdentityBindingRequestHash(identityBindingTestScope(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second || !validSHA256Digest(first) {
+		t.Fatalf("request hash is not stable: %q != %q", first, second)
+	}
+}
+
+func TestBindCatalogIdentityConcurrent(t *testing.T) {
+	service := NewService(rejectingWorkflowStore{}, StaticGuards{ValidateEnabled: true})
+	const workers = 8
+	errs := make(chan error, workers)
+	var group sync.WaitGroup
+	group.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer group.Done()
+			_, err := service.BindCatalogIdentity(context.Background(), identityBindingTestScope(), validBindCatalogIdentityCommand())
+			errs <- err
+		}()
+	}
+	group.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, ErrCapabilityRequired) {
+			t.Fatalf("concurrent binding error = %v", err)
+		}
+	}
+}
+
+func validBindCatalogIdentityCommand() BindCatalogIdentityCommand {
+	return BindCatalogIdentityCommand{
+		ImportRunID:        identityBindingTestFixture().ImportRunID,
+		DecisionID:         identityBindingTestFixture().DecisionID,
+		ExpectedRunVersion: 7,
+		ExpectedRowVersion: 4,
+		IdempotencyKey:     "binding-key",
+		Selections:         identityBindingSelectionsFixture(),
+	}
+}
+
+func identityBindingSelectionsFixture() catalog.CatalogRowIdentityRequest {
+	fixture := identityBindingTestFixture()
+	return catalog.CatalogRowIdentityRequest{
+		BindingRowID: fixture.StagedRowID,
+		Category: catalog.CatalogEntityIdentityRequest{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: fixture.Category.EntityID,
+			RenameIntent: catalog.CatalogRenamePreserve,
+		},
+		Product: catalog.CatalogEntityIdentityRequest{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: fixture.Product.EntityID,
+			RenameIntent: catalog.CatalogRenamePreserve,
+		},
+		Listing: catalog.CatalogEntityIdentityRequest{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: fixture.Listing.EntityID,
+			ExpectedVersion: fixture.Listing.ExpectedVersion, RenameIntent: catalog.CatalogRenameNotApplicable,
+		},
+		Stock: catalog.CatalogEntityIdentityRequest{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: fixture.Stock.EntityID,
+			ExpectedVersion: fixture.Stock.ExpectedVersion, RenameIntent: catalog.CatalogRenameNotApplicable,
+		},
 	}
 }
 

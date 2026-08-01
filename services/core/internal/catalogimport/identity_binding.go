@@ -3,6 +3,7 @@ package catalogimport
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -17,6 +18,22 @@ const (
 )
 
 var ErrCatalogIdentityBindingInvalid = errors.New("catalog_import.identity_binding_invalid")
+
+type BindCatalogIdentityCommand struct {
+	ImportRunID          string                            `json:"import_run_id"`
+	DecisionID           string                            `json:"decision_id"`
+	ExpectedRunVersion   uint64                            `json:"expected_run_version"`
+	ExpectedRowVersion   uint64                            `json:"expected_row_version"`
+	IdempotencyKey       string                            `json:"-"`
+	CanonicalRequestHash string                            `json:"-"`
+	Selections           catalog.CatalogRowIdentityRequest `json:"selections"`
+}
+
+type CatalogIdentityBindingResult struct {
+	Binding                CatalogIdentityBinding `json:"binding"`
+	IdentityBindingSetHash string                 `json:"identity_binding_set_hash"`
+	RunVersion             uint64                 `json:"run_version"`
+}
 
 // CatalogIdentityBinding is the immutable, product-owned identity decision
 // handed to the catalog publisher. It contains no source-row or matching
@@ -172,6 +189,19 @@ func ComputeCatalogIdentityBindingSetHash(scope Scope, importRunID string, runVe
 		)
 	}
 	return hashLengthPrefixed(catalogIdentityBindingSetHashDomain, fields...), nil
+}
+
+func catalogIdentityBindingRequestHash(scope Scope, command BindCatalogIdentityCommand) (string, error) {
+	selection, err := json.Marshal(command.Selections)
+	if err != nil {
+		return "", err
+	}
+	return domainHash(
+		"zapna.catalog-import.identity-binding-request.v1",
+		[]byte(scope.TenantID), []byte(scope.StoreID), []byte(scope.OutletID),
+		[]byte(scope.ActorID), []byte(command.ImportRunID), []byte(command.DecisionID),
+		uint64Bytes(command.ExpectedRunVersion), uint64Bytes(command.ExpectedRowVersion), selection,
+	)
 }
 
 // IdentityBindingSetHash is a short alias for callers that use the vocabulary

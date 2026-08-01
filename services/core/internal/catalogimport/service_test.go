@@ -29,6 +29,9 @@ func (rejectingWorkflowStore) Preview(context.Context, Scope, PreviewQuery) (Pre
 func (rejectingWorkflowStore) Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error) {
 	return DecisionResult{}, errRepositoryCalled
 }
+func (rejectingWorkflowStore) BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error) {
+	return CatalogIdentityBindingResult{}, errRepositoryCalled
+}
 func (rejectingWorkflowStore) Approve(context.Context, Scope, ApprovalCommand) (ApprovalResult, error) {
 	return ApprovalResult{}, errRepositoryCalled
 }
