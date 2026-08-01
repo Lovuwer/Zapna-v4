@@ -150,6 +150,7 @@ DECLARE
   locked_staged_row_id uuid;
   locked_decision_version bigint;
   locked_row_hash text;
+  existing_binding public.catalog_import_identity_binding;
   inserted_binding public.catalog_import_identity_binding;
 BEGIN
   BEGIN
@@ -198,7 +199,48 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'catalog identity binding staged row missing' USING ERRCODE = '40001';
   END IF;
-  INSERT INTO public.catalog_import_identity_binding (
+  SELECT * INTO existing_binding
+    FROM public.catalog_import_identity_binding binding
+   WHERE binding.tenant_id=p_tenant_id AND binding.store_id=p_store_id
+     AND binding.outlet_id=p_outlet_id AND binding.import_run_id=p_import_run_id
+     AND binding.decision_id=p_decision_id
+   FOR UPDATE;
+  IF FOUND THEN
+    IF existing_binding.binding_state = 'frozen' THEN
+      RAISE EXCEPTION 'catalog identity binding frozen' USING ERRCODE = '40001';
+    END IF;
+    UPDATE public.catalog_identity_allocation_registry
+       SET lifecycle='retired', updated_at=statement_timestamp()
+     WHERE tenant_id=p_tenant_id AND store_id=p_store_id
+       AND outlet_id=p_outlet_id AND binding_id=existing_binding.binding_id
+       AND lifecycle='reserved';
+    UPDATE public.catalog_import_identity_binding
+       SET parse_run_id=p_parse_run_id, staged_row_id=p_staged_row_id,
+           decision_version=p_decision_version, approved_row_hash=p_approved_row_hash,
+           category_disposition=p_category_disposition, product_disposition=p_product_disposition,
+           listing_disposition=p_listing_disposition, stock_disposition=p_stock_disposition,
+           category_id=p_category_id, product_id=p_product_id, listing_id=p_listing_id,
+           stock_id=p_stock_id, category_expected_state_hash=p_category_expected_state_hash,
+           product_expected_state_hash=p_product_expected_state_hash,
+           listing_expected_state_hash=p_listing_expected_state_hash,
+           stock_expected_state_hash=p_stock_expected_state_hash,
+           category_expected_version=p_category_expected_version,
+           product_expected_version=p_product_expected_version,
+           listing_expected_version=p_listing_expected_version,
+           stock_expected_version=p_stock_expected_version,
+           category_rename_intent=p_category_rename_intent,
+           product_rename_intent=p_product_rename_intent,
+           category_approved_name=p_category_approved_name,
+           product_approved_name=p_product_approved_name,
+           listing_product_id=p_listing_product_id, listing_category_id=p_listing_category_id,
+           stock_listing_id=p_stock_listing_id, resolver_version=p_resolver_version,
+           binding_hash=p_binding_hash, binding_version=existing_binding.binding_version+1,
+           binding_state='active', frozen_at=NULL, updated_at=statement_timestamp()
+     WHERE tenant_id=p_tenant_id AND store_id=p_store_id
+       AND outlet_id=p_outlet_id AND binding_id=existing_binding.binding_id
+    RETURNING * INTO inserted_binding;
+  ELSE
+    INSERT INTO public.catalog_import_identity_binding (
     tenant_id, store_id, outlet_id, import_run_id, parse_run_id,
     decision_id, staged_row_id, binding_id, decision_version,
     approved_row_hash, category_disposition, product_disposition,
@@ -224,7 +266,8 @@ BEGIN
     p_category_approved_name, p_product_approved_name, p_listing_product_id,
     p_listing_category_id, p_stock_listing_id, p_resolver_version,
     p_binding_hash, p_binding_version, p_binding_state, p_frozen_at
-  ) RETURNING * INTO inserted_binding;
+    ) RETURNING * INTO inserted_binding;
+  END IF;
   RETURN inserted_binding;
 END;
 $$;
@@ -249,6 +292,9 @@ DECLARE
   expected_allocation_id uuid;
   allocation_id uuid;
   decision_state text;
+  existing_lifecycle text;
+  existing_binding_id uuid;
+  existing_entity_kind text;
 BEGIN
   BEGIN
     configured_tenant_id := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
@@ -289,6 +335,25 @@ BEGIN
      OR p_entity_kind NOT IN ('category','product','listing','stock')
      OR expected_allocation_id IS DISTINCT FROM p_allocation_id THEN
     RAISE EXCEPTION 'catalog identity allocation binding stale' USING ERRCODE = '40001';
+  END IF;
+  SELECT lifecycle, binding_id, entity_kind
+    INTO existing_lifecycle, existing_binding_id, existing_entity_kind
+    FROM public.catalog_identity_allocation_registry registry
+   WHERE registry.tenant_id=p_tenant_id AND registry.store_id=p_store_id
+     AND registry.outlet_id=p_outlet_id AND registry.allocation_id=p_allocation_id
+   FOR UPDATE;
+  IF FOUND THEN
+    IF existing_binding_id IS DISTINCT FROM p_binding_id
+       OR existing_entity_kind IS DISTINCT FROM p_entity_kind
+       OR existing_lifecycle = 'consumed' THEN
+      RAISE EXCEPTION 'catalog identity allocation already reserved' USING ERRCODE = '23505';
+    END IF;
+    UPDATE public.catalog_identity_allocation_registry
+       SET binding_hash=p_binding_hash, binding_version=p_binding_version,
+           lifecycle='reserved', updated_at=statement_timestamp()
+     WHERE tenant_id=p_tenant_id AND store_id=p_store_id
+       AND outlet_id=p_outlet_id AND allocation_id=p_allocation_id;
+    RETURN p_allocation_id;
   END IF;
   INSERT INTO public.catalog_identity_allocation_registry (
     tenant_id, store_id, outlet_id, allocation_id, entity_kind,

@@ -73,9 +73,19 @@ func (store *PostgresStore) BindCatalogIdentity(
 		replayedResult, attemptID, replayed, err := beginWorkflowMutation[CatalogIdentityBindingResult](
 			ctx, store.idempotency, tx, record, 200,
 			func(value CatalogIdentityBindingResult) bool {
-				return value.Binding.ImportRunID == command.ImportRunID &&
-					validSHA256Digest(value.Binding.BindingHash) &&
-					validSHA256Digest(value.IdentityBindingSetHash) && value.RunVersion > 0
+				if value.Binding.ImportRunID != command.ImportRunID ||
+					value.Binding.DecisionID != command.DecisionID ||
+					value.Binding.StagedRowID != command.Selections.BindingRowID ||
+					value.Binding.DecisionVersion != command.ExpectedRowVersion ||
+					value.RunVersion != command.ExpectedRunVersion+1 ||
+					!validSHA256Digest(value.IdentityBindingSetHash) {
+					return false
+				}
+				if err := ValidateCatalogIdentityBinding(scope, value.Binding); err != nil {
+					return false
+				}
+				computed, err := ComputeCatalogIdentityBindingHash(scope, value.Binding)
+				return err == nil && computed == value.Binding.BindingHash
 			},
 		)
 		if err != nil {
@@ -684,7 +694,7 @@ func (store *PostgresStore) Decide(
 			func(value DecisionResult) bool {
 				return value.Decision == command.Decision &&
 					value.RowVersion == command.ExpectedRowVersion+1 &&
-					value.RunVersion == command.ExpectedRunVersion+1 &&
+					(value.RunVersion == command.ExpectedRunVersion+1 || value.RunVersion == command.ExpectedRunVersion+2) &&
 					validSHA256Digest(value.ApprovedDecisionSetHash)
 			},
 		)
@@ -706,8 +716,50 @@ func (store *PostgresStore) Decide(
 			return err
 		}
 		if locked.Version != int64(command.ExpectedRunVersion) ||
-			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress)) {
+			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress) && locked.State != string(ImportRunApprovalRevoked)) {
 			return stalePreviewProblem()
+		}
+		reopened := locked.State == string(ImportRunApprovalRevoked)
+		if reopened {
+			if !locked.IdentityBindingSetHash.Valid || !validSHA256Digest(locked.IdentityBindingSetHash.String) {
+				return stalePreviewProblem()
+			}
+			stagedRowID, stagedErr := postgresUUID(command.StagedRowID)
+			if stagedErr != nil {
+				return stagedErr
+			}
+			decisionContext, decisionErr := queries.LockCatalogImportDecisionByStagedRow(ctx, tx, db.LockCatalogImportDecisionByStagedRowParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, StagedRowID: stagedRowID,
+			})
+			if decisionErr != nil {
+				return decisionErr
+			}
+			if decisionContext.RowVersion != int64(command.ExpectedRowVersion) {
+				return stalePreviewProblem()
+			}
+			requestID, parseErr := postgresUUID(scope.RequestID)
+			if parseErr != nil {
+				return parseErr
+			}
+			if reopenErr := queries.ReopenRevokedCatalogIdentityBindingsForReview(ctx, tx, db.ReopenRevokedCatalogIdentityBindingsForReviewParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ExpectedRunVersion: locked.Version,
+				DecisionID:              decisionContext.DecisionID,
+				ExpectedDecisionVersion: int64(command.ExpectedRowVersion),
+				ExpectedBindingSetHash:  locked.IdentityBindingSetHash.String, RequestID: requestID,
+			}); reopenErr != nil {
+				return reopenErr
+			}
+			locked, err = queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+			})
+			if err != nil {
+				return err
+			}
+			if locked.Version != int64(command.ExpectedRunVersion+1) || locked.State != string(ImportRunReviewInProgress) {
+				return stalePreviewProblem()
+			}
 		}
 		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, locked)
 		if err != nil {
@@ -1162,6 +1214,18 @@ func (store *PostgresStore) endApproval(
 		}
 		if err != nil {
 			return err
+		}
+		if targetState == ImportRunApprovalRevoked {
+			if !locked.ApplyLedgerID.Valid || !locked.ApplyIdentityBindingSetHash.Valid || !validSHA256Digest(locked.ApplyIdentityBindingSetHash.String) {
+				return stalePreviewProblem()
+			}
+			if _, err := queries.RevokeCatalogApplyLedgerForApproval(ctx, tx, db.RevokeCatalogApplyLedgerForApprovalParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ApplyLedgerID: locked.ApplyLedgerID,
+				ExpectedVersion: locked.ApplyVersion, IdentityBindingSetHash: locked.ApplyIdentityBindingSetHash.String,
+			}); err != nil {
+				return err
+			}
 		}
 		transitioned, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
 			ids,

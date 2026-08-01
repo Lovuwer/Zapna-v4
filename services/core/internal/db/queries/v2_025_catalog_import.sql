@@ -273,6 +273,25 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND v2_025_apply_ledger_id = @apply_ledger_id::uuid
 RETURNING approved_evidence_ref, state;
 
+-- name: RevokeCatalogApplyLedgerForApproval :one
+UPDATE catalog_apply_ledger
+SET apply_state='approval_revoked', version=version+1
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND apply_ledger_id = @apply_ledger_id::uuid
+  AND apply_state='pending' AND version=sqlc.arg('expected_version')::bigint
+  AND identity_contract_version=1
+  AND approved_identity_binding_set_hash=sqlc.arg('identity_binding_set_hash')::text
+RETURNING apply_ledger_id, apply_state, version;
+
+-- name: ReopenRevokedCatalogIdentityBindingsForReview :exec
+SELECT public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
+  @expected_run_version::bigint, @decision_id::uuid,
+  @expected_decision_version::bigint, @expected_binding_set_hash::text,
+  @request_id::uuid
+);
+
 -- name: LockCatalogIdentityBindingContext :one
 SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
        run.state AS run_state, decision.decision_id,
@@ -286,6 +305,14 @@ WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
   AND run.outlet_id = @outlet_id::uuid AND run.import_run_id = @import_run_id::uuid
   AND decision.decision_id = @decision_id::uuid
 FOR UPDATE OF run, decision;
+
+-- name: LockCatalogImportDecisionByStagedRow :one
+SELECT decision_id, staged_row_id, row_version, decision, row_hash
+FROM catalog_import_row_decision
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND staged_row_id = @staged_row_id::uuid
+FOR UPDATE;
 
 -- name: InsertCatalogIdentityBinding :one
 WITH inserted AS (

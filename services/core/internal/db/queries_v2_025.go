@@ -1760,6 +1760,50 @@ func (q *Queries) LockCatalogImportApprovalAndPendingApply(ctx context.Context, 
 	return i, err
 }
 
+const lockCatalogImportDecisionByStagedRow = `-- name: LockCatalogImportDecisionByStagedRow :one
+SELECT decision_id, staged_row_id, row_version, decision, row_hash
+FROM catalog_import_row_decision
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND staged_row_id = $5::uuid
+FOR UPDATE
+`
+
+type LockCatalogImportDecisionByStagedRowParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+	StagedRowID pgtype.UUID
+}
+
+type LockCatalogImportDecisionByStagedRowRow struct {
+	DecisionID  pgtype.UUID
+	StagedRowID pgtype.UUID
+	RowVersion  int64
+	Decision    string
+	RowHash     string
+}
+
+func (q *Queries) LockCatalogImportDecisionByStagedRow(ctx context.Context, db DBTX, arg LockCatalogImportDecisionByStagedRowParams) (LockCatalogImportDecisionByStagedRowRow, error) {
+	row := db.QueryRow(ctx, lockCatalogImportDecisionByStagedRow,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.StagedRowID,
+	)
+	var i LockCatalogImportDecisionByStagedRowRow
+	err := row.Scan(
+		&i.DecisionID,
+		&i.StagedRowID,
+		&i.RowVersion,
+		&i.Decision,
+		&i.RowHash,
+	)
+	return i, err
+}
+
 const lockCatalogImportRun = `-- name: LockCatalogImportRun :one
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
@@ -1824,6 +1868,42 @@ func (q *Queries) LockCatalogImportRun(ctx context.Context, db DBTX, arg LockCat
 	return i, err
 }
 
+const reopenRevokedCatalogIdentityBindingsForReview = `-- name: ReopenRevokedCatalogIdentityBindingsForReview :exec
+SELECT public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::bigint, $6::uuid,
+  $7::bigint, $8::text,
+  $9::uuid
+)
+`
+
+type ReopenRevokedCatalogIdentityBindingsForReviewParams struct {
+	TenantID                pgtype.UUID
+	StoreID                 pgtype.UUID
+	OutletID                pgtype.UUID
+	ImportRunID             pgtype.UUID
+	ExpectedRunVersion      int64
+	DecisionID              pgtype.UUID
+	ExpectedDecisionVersion int64
+	ExpectedBindingSetHash  string
+	RequestID               pgtype.UUID
+}
+
+func (q *Queries) ReopenRevokedCatalogIdentityBindingsForReview(ctx context.Context, db DBTX, arg ReopenRevokedCatalogIdentityBindingsForReviewParams) error {
+	_, err := db.Exec(ctx, reopenRevokedCatalogIdentityBindingsForReview,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.ExpectedRunVersion,
+		arg.DecisionID,
+		arg.ExpectedDecisionVersion,
+		arg.ExpectedBindingSetHash,
+		arg.RequestID,
+	)
+	return err
+}
+
 const retryCatalogApply = `-- name: RetryCatalogApply :one
 UPDATE catalog_apply_ledger
 SET apply_state='pending', version=version+1,
@@ -1883,6 +1963,49 @@ func (q *Queries) RetryCatalogApply(ctx context.Context, db DBTX, arg RetryCatal
 		&i.AttemptFenceDigest,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const revokeCatalogApplyLedgerForApproval = `-- name: RevokeCatalogApplyLedgerForApproval :one
+UPDATE catalog_apply_ledger
+SET apply_state='approval_revoked', version=version+1
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND apply_ledger_id = $5::uuid
+  AND apply_state='pending' AND version=$6::bigint
+  AND identity_contract_version=1
+  AND approved_identity_binding_set_hash=$7::text
+RETURNING apply_ledger_id, apply_state, version
+`
+
+type RevokeCatalogApplyLedgerForApprovalParams struct {
+	TenantID               pgtype.UUID
+	StoreID                pgtype.UUID
+	OutletID               pgtype.UUID
+	ImportRunID            pgtype.UUID
+	ApplyLedgerID          pgtype.UUID
+	ExpectedVersion        int64
+	IdentityBindingSetHash string
+}
+
+type RevokeCatalogApplyLedgerForApprovalRow struct {
+	ApplyLedgerID pgtype.UUID
+	ApplyState    string
+	Version       int64
+}
+
+func (q *Queries) RevokeCatalogApplyLedgerForApproval(ctx context.Context, db DBTX, arg RevokeCatalogApplyLedgerForApprovalParams) (RevokeCatalogApplyLedgerForApprovalRow, error) {
+	row := db.QueryRow(ctx, revokeCatalogApplyLedgerForApproval,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.ApplyLedgerID,
+		arg.ExpectedVersion,
+		arg.IdentityBindingSetHash,
+	)
+	var i RevokeCatalogApplyLedgerForApprovalRow
+	err := row.Scan(&i.ApplyLedgerID, &i.ApplyState, &i.Version)
 	return i, err
 }
 

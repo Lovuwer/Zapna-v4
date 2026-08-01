@@ -129,6 +129,14 @@ func TestCatalogIdentityBindingRejectsMalformedIdentityAndMatchingInputs(t *test
 		"missing relationship": func(v *CatalogIdentityBinding) { v.Listing.ProductID = "" },
 		"missing resolver":     func(v *CatalogIdentityBinding) { v.ResolverVersion = "" },
 		"zero binding version": func(v *CatalogIdentityBinding) { v.BindingVersion = 0 },
+		"missing binding hash": func(v *CatalogIdentityBinding) { v.BindingHash = "" },
+		"create new requires uuid v4": func(v *CatalogIdentityBinding) {
+			v.Category.Disposition = catalog.CatalogIdentityCreateNew
+			v.Category.EntityID = "00000000-0000-1000-8000-000000000000"
+			v.Category.ExpectedVersion = 0
+			v.Category.RenameIntent = catalog.CatalogRenameNotApplicable
+			v.Category.ApprovedName = ""
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := base
@@ -141,6 +149,26 @@ func TestCatalogIdentityBindingRejectsMalformedIdentityAndMatchingInputs(t *test
 
 	if strings.Contains(strings.Join([]string{base.BindingID, base.ApprovedRowHash, base.ResolverVersion}, "\x00"), "barcode") {
 		t.Fatal("identity binding fixture unexpectedly includes a matching field")
+	}
+}
+
+func TestCatalogIdentityBindingHashNormalizesScopeUUIDCase(t *testing.T) {
+	binding := identityBindingTestFixture()
+	lower := identityBindingTestScope()
+	upper := lower
+	upper.TenantID = strings.ToUpper(upper.TenantID)
+	upper.StoreID = strings.ToUpper(upper.StoreID)
+	upper.OutletID = strings.ToUpper(upper.OutletID)
+	lowerHash, err := ComputeCatalogIdentityBindingHash(lower, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upperHash, err := ComputeCatalogIdentityBindingHash(upper, binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lowerHash != upperHash {
+		t.Fatalf("scope UUID casing changed identity hash: %q != %q", lowerHash, upperHash)
 	}
 }
 

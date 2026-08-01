@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/zapna/core/internal/catalog"
 )
 
@@ -83,8 +84,17 @@ type ApplyLedgerIdentityAgreement struct {
 // Validate checks the complete immutable binding shape without accepting
 // values that could cause catalog auto-matching or scope inference.
 func ValidateCatalogIdentityBinding(scope Scope, binding CatalogIdentityBinding) error {
-	_, _, err := normalizeIdentityBinding(scope, binding, false)
-	return err
+	normalized, hash, err := normalizeIdentityBinding(scope, binding, false)
+	if err != nil {
+		return err
+	}
+	if normalized.BindingHash == "" {
+		return invalidIdentityBinding("binding_hash", "required")
+	}
+	if normalized.BindingHash != hash {
+		return invalidIdentityBinding("binding_hash", "mismatch")
+	}
+	return nil
 }
 
 // NormalizeCatalogIdentityBinding canonicalizes UUID/string fields and fills
@@ -330,6 +340,12 @@ func normalizeCatalogEntityBinding(name string, kind catalog.CatalogEntityKind, 
 	if entity.EntityID, err = normalizeUUID(name+".entity_id", entity.EntityID); err != nil {
 		return CatalogEntityBinding{}, err
 	}
+	if entity.Disposition == catalog.CatalogIdentityCreateNew {
+		parsed, parseErr := uuid.Parse(entity.EntityID)
+		if parseErr != nil || parsed.Version() != 4 || parsed == uuid.Nil {
+			return CatalogEntityBinding{}, invalidIdentityBinding(name+".entity_id", "create_new_requires_uuid_v4")
+		}
+	}
 	for field, value := range map[string]string{"product_id": entity.ProductID, "category_id": entity.CategoryID, "listing_id": entity.ListingID} {
 		if strings.TrimSpace(value) == "" {
 			continue
@@ -381,8 +397,12 @@ func normalizeCatalogEntityBinding(name string, kind catalog.CatalogEntityKind, 
 }
 
 func identityBindingHashFields(scope Scope, binding CatalogIdentityBinding) []string {
+	tenantID, storeID, outletID, err := normalizeIdentityScope(scope)
+	if err != nil {
+		tenantID, storeID, outletID = scope.TenantID, scope.StoreID, scope.OutletID
+	}
 	fields := []string{
-		scope.TenantID, scope.StoreID, scope.OutletID,
+		tenantID, storeID, outletID,
 		binding.ImportRunID, binding.DecisionID, binding.StagedRowID,
 		fmt.Sprintf("%d", binding.DecisionVersion), binding.ApprovedRowHash,
 	}

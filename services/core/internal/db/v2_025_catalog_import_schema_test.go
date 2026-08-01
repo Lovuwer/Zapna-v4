@@ -83,6 +83,7 @@ func TestV2025CatalogImportQuerySourceContract(t *testing.T) {
 		"UpsertCatalogImportRowDecision", "LockCatalogImportApprovalAndPendingApply",
 		"InsertCatalogImportApprovalEvidence", "RevokeCatalogImportApprovalEvidence",
 		"SupersedeCatalogImportApprovalEvidence", "CreateCatalogApplyLedger",
+		"RevokeCatalogApplyLedgerForApproval", "ReopenRevokedCatalogIdentityBindingsForReview",
 		"ListCatalogImportApprovedRows", "InsertCatalogApplyPublishReceipt",
 		"LinkCatalogApplyOutcome",
 		"GetCatalogApplyOutcome", "InsertCatalogApplyRecoveryEvidence",
@@ -142,6 +143,10 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"approved_identity_binding_set_hash",
 		"catalog_identity_rebind_marker_v1",
 		"reopen_revoked_catalog_identity_bindings_for_review_v1",
+		"binding_version=existing_binding.binding_version+1",
+		"lifecycle='retired'",
+		"lifecycle='reserved'",
+		"catalog identity binding frozen",
 		"app.v2_025_rebind_context",
 		"SECURITY DEFINER",
 		"SET row_security = on",
@@ -188,6 +193,7 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 		"LockCatalogIdentityBindingContext", "InsertCatalogIdentityBinding",
 		"InsertCatalogIdentityAllocation", "ListCatalogIdentityBindingsForRun",
 		"UpdateCatalogImportIdentityBindingSetHash", "LockCatalogIdentityBindingSetForApproval",
+		"LockCatalogImportDecisionByStagedRow",
 	} {
 		if !strings.Contains(sql, "-- name: "+name+" ") {
 			t.Errorf("missing identity-binding SQLC operation %s", name)
