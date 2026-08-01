@@ -70,12 +70,13 @@ Before selecting models, dispatching implementation or review agents,
 adjudicating findings, or deciding production readiness, read
 [`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
 
-- GPT-5.6 is the default implementation owner.
-- Terra owns architecture, source authority, material-finding adjudication, and
-  independent production-readiness decisions.
-- Luna owns forensic code, security, concurrency, failure-path, test, and
-  evidence review.
-- Never use GPT-5.4 or GPT-5.5 for any repository task.
+- Every spawned subagent for planning, implementation, review, architecture,
+  adjudication, or production-readiness work must use `gpt-5.6-luna` with
+  reasoning effort `max`.
+- Do not spawn Terra, Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5 for any
+  repository task.
+- Review independence is still mandatory: a Luna implementation agent cannot
+  review or approve its own work; dispatch a separate Luna-max reviewer.
 - Use deterministic checks without agent review for trivial non-behavioral
   changes.
 - Reviewer findings must be reproduced or proven before repair.
@@ -86,16 +87,13 @@ adjudicating findings, or deciding production readiness, read
 
 ## Code Review Model Policy
 
-After a GPT-5.6 implementation agent finishes and verifies work, independent
-reviewers must review the implementation against the relevant plan and spec
-before the work is treated as review-clean.
+After a Luna-max implementation agent finishes and verifies work, a separate
+Luna-max reviewer must review the implementation against the relevant plan and
+spec before the work is treated as review-clean.
 
-Use `gpt-5.6 Luna` with reasoning effort `high` by default. Use `xhigh` for
-high-risk changes involving RLS, auth, payments, privacy, migrations,
-production-readiness gates, or repeated review loops.
-
-If `gpt-5.6 Luna` is unavailable, use `codex-auto-review` as the equivalent
-independent review model.
+Use `gpt-5.6-luna` with reasoning effort `max` for every required review. If
+Luna is unavailable, stop that agent-dependent lane and record the blocker;
+do not substitute another model.
 
 When a change has separable review surfaces, spawn multiple independent
 reviewers in parallel and give each reviewer a bounded focus. Fix valid
