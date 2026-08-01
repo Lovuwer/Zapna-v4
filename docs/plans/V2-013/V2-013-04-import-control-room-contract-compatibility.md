@@ -3,10 +3,15 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Correct the pre-generation V2-013 typed port for the V2-039
-unconfigured commercial state and V2-025 named hashes, while deleting
-ownerless read/projection assumptions.
+unconfigured commercial state, V2-025 named hashes, and the frozen identity
+binding-set hash, while deleting ownerless read/projection assumptions.
 
-**Architecture:** Preserve the transport-only port and in-memory fake while correcting two pre-generation assumptions. V2-013 models server-owned discriminated state and named hashes; it adds no URL, HTTP DTO authority, capability, persistence, or business-state inference.
+**Architecture:** Preserve the transport-only port and in-memory fake while
+correcting the pre-generation assumptions. V2-013 models server-owned
+discriminated state and named hashes, carries the server-owned identity
+binding-set hash as opaque display evidence, and derives none of them. It adds
+no URL, HTTP DTO authority, capability, persistence, or business-state
+inference.
 
 **Tech Stack:** TypeScript, Node test runner, existing operator-dashboard package, future V2-050 generated TypeScript client.
 
@@ -17,13 +22,19 @@ ownerless read/projection assumptions.
 - Owning adapter/spec: `docs/specs/V2-013-operator-dashboard-base.md`.
 - Accepted Plans 01-03 remain unchanged history.
 - Dependencies: V2-039 Plan 11 current-commercial read, V2-026 Plan 28 read
-  permission, and V2-025 Plan 07 import-run detail. V2-050 generation is a
+  permission, V2-025 Plan 07 import-run detail, and the review-clean V2-025
+  Plans 08-09 frozen catalog-identity correction. V2-050 generation is a
   successor, not an execution dependency of this pre-generation plan.
 - Dependency order is:
-  `V2-026 Plan 28 -> V2-039 Plan 11`, while V2-025 Plan 07 may proceed
-  independently after its own prerequisites; both product contracts then
-  precede this V2-013 Plan 04 consumer; serialized V2-050 follows Plan 04, and
-  the existing V2-013 Plan 02 then consumes the generated client.
+  `V2-026 Plan 28 -> V2-039 Plan 11`; V2-025 Plan 07 then the review-clean
+  V2-025 Plans 08-09 correction; both product contracts then precede this
+  V2-013 Plan 04 consumer. Plans 08-09 must be merged with dual
+  `APPROVE_SLICE_SCOPE` before this plan starts or resumes. Serialized V2-050
+  follows Plan 04, and the existing V2-013 Plan 02 then consumes the generated
+  client.
+- V2-025 Plan 08 augments Plan 07's run-detail state/presence contract; Plan
+  09 independently reviews that complete candidate. This plan consumes only
+  the review-clean result and never adds a parallel identity authority.
 - This plan must merge before serialized V2-050 generation. It contains no
   generated-client adapter execution. Its appended number is an authority
   correction, not permission to render the page early.
@@ -120,17 +131,47 @@ export type ImportRunSummary = {
   readonly version: number;
   readonly previewHash?: string;
   readonly approvedDecisionSetHash?: string;
+  readonly identityBindingSetHash?: string;
 };
 ```
 
-Remove required `projectionHash`. Do not rename/combine/derive the two
-V2-025-owned hashes. `version` is the mandatory optimistic-concurrency
-precondition. UI projection models may carry optional `previewHash` under that
-exact name; they must not relabel it as a generic projection hash.
+The server field `identity_binding_set_hash` maps to the exact
+`identityBindingSetHash` transport/display field. It is an opaque
+server-owned value: V2-013 preserves its presence and bytes, but never
+computes, compares, normalizes, combines, or derives it from rows, state,
+response bytes, IDs, or any local projection. The pre-generation fake may
+script the field; it may not manufacture a value or use its presence to claim
+success or enable a mutation.
+
+The V2-025 Plan 08 state/presence matrix is exact:
+
+| Import-run state | Server `identity_binding_set_hash` | V2-013 transport/display result |
+|---|---|---|
+| `created`, `validating`, `validation_failed`, `cancelled`, `superseded` | Must be SQL `NULL`/absent | Omitted |
+| `preview_ready`, `review_in_progress`, `approval_revoked` | SQL `NULL`/absent or canonical prefixed lowercase SHA-256 | Omitted or preserved exactly |
+| `approved`, `applying`, `applied`, `apply_failed`, `repair_required` | Must be canonical prefixed lowercase SHA-256 | Preserved exactly |
+
+The later generated-client adapter and the model boundary must preserve this
+matrix: a required value that is absent, a forbidden value that is present,
+or a malformed present value becomes the bounded `contract.incompatible`
+failure. V2-013 performs no repair, fallback to an empty string, state
+inference, or hash derivation. The optional field may be displayed as opaque
+evidence only; it never controls transitions, action availability, or
+publication semantics.
+
+Remove required `projectionHash`. Do not rename/combine/derive the three
+V2-025-owned hashes (`previewHash`, `approvedDecisionSetHash`, and
+`identityBindingSetHash`). `version` is the mandatory optimistic-concurrency
+precondition. UI projection models may carry optional `previewHash` and
+`identityBindingSetHash` under those exact names; they must not relabel either
+as a generic projection hash or derive either value.
 
 In `import-control-room-model.ts`, replace `ProjectionBase.projectionHash`
-with `ProjectionBase.previewHash?: string` and read only the server field
-`preview_hash`. The model never derives a hash from state or response bytes.
+with `ProjectionBase.previewHash?: string` and add optional
+`ProjectionBase.identityBindingSetHash?: string`; read only the server fields
+`preview_hash` and `identity_binding_set_hash`. The model never derives a hash
+from state or response bytes. The run-summary boundary enforces the matrix
+above before carrying the opaque identity hash for display.
 
 Delete the ownerless `PublishedCatalogStockConfirmation` type, its port result
 map entry, its read method, fake script entry, model field, fixtures, and
@@ -204,17 +245,29 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 - [ ] **Step 1: Write failing deletion and named-hash tests**
 
-Prove created carries neither hash, preview-ready may carry `previewHash`,
-approved carries both, and no type/model/fake uses `projectionHash` or
-`PublishedCatalogStockConfirmation`. Add a source-boundary assertion over the
-four owned files that fails on either forbidden identifier.
+Prove created carries neither named hash, preview-ready may carry
+`previewHash` and `identityBindingSetHash`, approved carries all required
+named hashes, and the full Plan 08 identity-binding matrix is enforced:
+forbidden present, required absent, malformed, uppercase, unprefixed, wrong-
+length, whitespace, or empty-but-present identity hashes become
+`contract.incompatible`. Prove the server field
+`identity_binding_set_hash` is copied unchanged to
+`identityBindingSetHash`, never derived or used to gate a transition, and no
+type/model/fake uses `projectionHash` or
+`PublishedCatalogStockConfirmation`. Add a source-boundary assertion over only
+the two implementation files (exclude both test files, which must name the
+forbidden identifiers as test expectations) that fails on either forbidden
+identifier.
 
 - [ ] **Step 2: Update types and models**
 
-Add mandatory `version` and the two optional named hashes. Rename any
-V2-025-derived model field to `previewHash`; retain no generic hash field and
-derive nothing from row data. Delete the unowned published-confirmation method
-and all associated maps/fixtures instead of substituting another read.
+Add mandatory `version` and the three optional transport fields
+`previewHash`, `approvedDecisionSetHash`, and `identityBindingSetHash`; apply
+the exact Plan 08 state presence matrix above. Rename any V2-025-derived model
+field to `previewHash`, carry the opaque identity hash under its exact
+camel-case name, retain no generic hash field, and derive nothing from row
+data, state, IDs, or response bytes. Delete the unowned published-confirmation
+method and all associated maps/fixtures instead of substituting another read.
 
 - [ ] **Step 3: Run tests and typecheck**
 
@@ -247,9 +300,13 @@ local storage.
 
 Plan 02 must apply the following exact import-run map:
 
-Plan 02 maps `getCatalogImportRun` version and named hashes according to
-V2-025 Plan 07's state/hash requiredness matrix. It adds no URL, hand-written
-transport DTO, generic hash, or published-confirmation call.
+Plan 02 maps `getCatalogImportRun` version and `preview_hash`,
+`approved_decision_set_hash`, and `identity_binding_set_hash` according to the
+V2-025 Plans 07-08 state/hash requiredness matrices. It maps the server
+identity field to `identityBindingSetHash` unchanged, preserves omission versus
+presence, and turns matrix violations into `contract.incompatible`; it adds no
+URL, hand-written transport DTO, generic hash, derived hash, or
+published-confirmation call.
 
 Plan 02 must add these control-flow tests:
 
@@ -269,7 +326,8 @@ the V2-050 generation checkpoint is merged.
   owns termination and may retain the worker between adjacent gates.
 - Require independent `gpt-5.6-luna` review at `high` for the pre-generation
   port/fake/model correction, version provenance, discriminated activation
-  result, hash naming, deletion of ownerless surfaces, and negatives.
+  result, Plan 07-08 hash presence/transport mapping, deletion of ownerless
+  surfaces, and negatives.
 - Plan 04 acceptance is: the two focused RED/GREEN tasks pass, typecheck
   passes, forbidden identifier checks pass, and the pre-generation changes
   are review-clean.
@@ -281,7 +339,7 @@ the V2-050 generation checkpoint is merged.
 ## Foundation Usage Evidence
 
 - Owning slice: V2-013 adapter compatibility.
-- Dependencies: V2-004, V2-025, V2-026, V2-039, V2-050.
+- Dependencies: V2-004, V2-025 Plans 07-09, V2-026, V2-039, V2-050.
 - Domain persistence/RLS owners: V2-025 and V2-039; V2-013 owns none.
 - Idempotency foundation owner: V2-004.
 - Auth/capability/audit owner: V2-026.
