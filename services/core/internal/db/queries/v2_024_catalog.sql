@@ -112,6 +112,28 @@ WHERE l.tenant_id = @tenant_id
   AND l.primary_image_state = 'ready'
   AND p.image_upload_id IS NOT NULL;
 
+-- name: CountPublishedSourceLineage :one
+-- Structural lineage intentionally does not reuse ListPublishedListings: image
+-- readiness, product/category visibility, and orderability are not lineage.
+SELECT
+  (
+    SELECT COUNT(*)::bigint
+    FROM listing AS l
+    WHERE l.tenant_id = sqlc.arg(tenant_id)::uuid
+      AND l.store_id = sqlc.arg(store_id)::uuid
+      AND l.outlet_id = sqlc.arg(outlet_id)::uuid
+      AND l.source_import_run_id = sqlc.arg(source_import_run_id)::uuid
+      AND l.status = 'published'
+  ) AS listing_count,
+  (
+    SELECT COUNT(*)::bigint
+    FROM stock_snapshot AS s
+    WHERE s.tenant_id = sqlc.arg(tenant_id)::uuid
+      AND s.store_id = sqlc.arg(store_id)::uuid
+      AND s.outlet_id = sqlc.arg(outlet_id)::uuid
+      AND s.source_import_run_id = sqlc.arg(source_import_run_id)::uuid
+  ) AS stock_count;
+
 -- name: UpsertCatalogCategory :one
 INSERT INTO category (
   tenant_id, store_id, outlet_id, category_id, parent_category_id,

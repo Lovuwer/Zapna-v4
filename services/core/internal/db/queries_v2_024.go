@@ -344,6 +344,21 @@ type GetPublishedListingDetailParams struct {
 	ListingID string
 }
 
+// CountPublishedSourceLineageParams identifies one immutable tenant/store/
+// outlet source lineage. It counts structural catalog rows only; visibility,
+// image readiness, and orderability are intentionally outside this query.
+type CountPublishedSourceLineageParams struct {
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	SourceImportRunID string
+}
+
+type PublishedSourceLineageCounts struct {
+	ListingCount int64
+	StockCount   int64
+}
+
 type ReadCheckoutListingSnapshotParams struct {
 	TenantID               string
 	StoreID                string
@@ -666,6 +681,14 @@ func (q *V2024Queries) GetPublishedListingDetail(ctx context.Context, arg GetPub
 		row.ListingSourceImportRunID, row.QuantityAvailable, row.StockState, row.StockVersion,
 		row.StockSourceImportRunID, row.FreshnessAt,
 	), err
+}
+
+func (q *V2024Queries) CountPublishedSourceLineage(ctx context.Context, arg CountPublishedSourceLineageParams) (PublishedSourceLineageCounts, error) {
+	row, err := q.queries.CountPublishedSourceLineage(ctx, q.tx, v2024sqlc.CountPublishedSourceLineageParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID,
+		SourceImportRunID: arg.SourceImportRunID,
+	})
+	return PublishedSourceLineageCounts{ListingCount: row.ListingCount, StockCount: row.StockCount}, err
 }
 
 func (q *V2024Queries) ReadCheckoutListingSnapshot(ctx context.Context, arg ReadCheckoutListingSnapshotParams) (CheckoutListingSnapshot, error) {

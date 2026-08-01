@@ -131,6 +131,53 @@ func (q *Queries) CatalogStockSnapshotExists(ctx context.Context, db DBTX, arg C
 	return exists, err
 }
 
+const countPublishedSourceLineage = `-- name: CountPublishedSourceLineage :one
+SELECT
+  (
+    SELECT COUNT(*)::bigint
+    FROM listing AS l
+    WHERE l.tenant_id = $1::uuid
+      AND l.store_id = $2::uuid
+      AND l.outlet_id = $3::uuid
+      AND l.source_import_run_id = $4::uuid
+      AND l.status = 'published'
+  ) AS listing_count,
+  (
+    SELECT COUNT(*)::bigint
+    FROM stock_snapshot AS s
+    WHERE s.tenant_id = $1::uuid
+      AND s.store_id = $2::uuid
+      AND s.outlet_id = $3::uuid
+      AND s.source_import_run_id = $4::uuid
+  ) AS stock_count
+`
+
+type CountPublishedSourceLineageParams struct {
+	TenantID          string
+	StoreID           string
+	OutletID          string
+	SourceImportRunID string
+}
+
+type CountPublishedSourceLineageRow struct {
+	ListingCount int64
+	StockCount   int64
+}
+
+// Structural lineage intentionally does not reuse ListPublishedListings: image
+// readiness, product/category visibility, and orderability are not lineage.
+func (q *Queries) CountPublishedSourceLineage(ctx context.Context, db DBTX, arg CountPublishedSourceLineageParams) (CountPublishedSourceLineageRow, error) {
+	row := db.QueryRow(ctx, countPublishedSourceLineage,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.SourceImportRunID,
+	)
+	var i CountPublishedSourceLineageRow
+	err := row.Scan(&i.ListingCount, &i.StockCount)
+	return i, err
+}
+
 const countTenantCatalogListingByID = `-- name: CountTenantCatalogListingByID :one
 SELECT count(*)
 FROM listing
