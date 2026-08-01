@@ -150,13 +150,27 @@ or independent catalog/stock transaction is permitted.
    V2-024 Plans 16-17 are review-clean.
 9. [V2-025-09](V2-025-09-catalog-identity-binding-independent-review.md)
    independently reviews the immutable Plan 08 candidate.
+10. [V2-025-10](V2-025-10-durable-apply-outcome-read-handoff.md) defines the
+   V2-025-owned, read-only durable apply-outcome handoff consumed by the
+   V2-024 published-confirmation reader. Its later operator transport is
+   frozen under the existing V2-050 `/v1/operator` namespace and is not a new
+   V2-024 `/v1/catalog` route.
+11. [V2-025-11](V2-025-11-durable-apply-outcome-read-review.md)
+   independently reviews the Plan 10 read seam and handoff contract.
 
 Plans are serialized by number. A later plan may start only after the previous
 implementation checkpoint has fresh focused verification and independent
 review with no valid P0-P2 finding, except that appended Plan 07 is an explicit
 pre-Plan-05 authority correction and does not reopen Plans 01-04.
 
-Catalog identity is a second explicit ordering exception: Plans 08-09 augment
+The read-only Plan 10-11 handoff is a second explicit ordering exception: it
+may start after Plan 09 is review-clean, must be review-clean before V2-024
+Plans 18-19 consume the durable outcome, and reserves the later shared route,
+OpenAPI, generated-client, and central-runtime work for serialized V2-050
+integration plan extending V2-050 Plans 02-03. It does not reopen or replace
+Plans 01-09.
+
+Catalog identity is the first explicit ordering exception: Plans 08-09 augment
 Plans 03-06 and block Plan 04 from starting or resuming until both are merged
 with dual `APPROVE_SLICE_SCOPE`. Accepted Plans 01-07 remain unchanged
 history. Plan 08 may edit only its declared serialized stage; its V2-050 stage
@@ -269,3 +283,6 @@ Terra separately records `APPROVE_PRODUCTION_READY` or
 invalidate an approved bounded slice. Missing migration authority, focused
 V2-068 schema, or a required repository verification command is a blocker, not
 partial completion.
+Plans 10-11 must additionally be review-clean before the V2-024 confirmation
+read consumes the handoff or the later accepted serialized V2-050 integration
+plan freezes its operator route contract.
