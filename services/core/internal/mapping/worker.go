@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const mappingProviderFinishTimeout = 5 * time.Second
+
 type MappingWorkerConfig struct {
 	Persistence RunPersistence
 	Provider    Provider
@@ -15,6 +17,13 @@ type MappingWorkerConfig struct {
 
 type MappingWorker struct {
 	config MappingWorkerConfig
+}
+
+// MappingJobExecution describes the provider result already persisted by the
+// worker. A nil delivery error means River must acknowledge the job even when
+// this outcome is unavailable, timed_out, or rejected.
+type MappingJobExecution struct {
+	ProviderOutcome ProviderOutcome
 }
 
 func NewMappingWorker(config MappingWorkerConfig) *MappingWorker {
@@ -28,13 +37,21 @@ func NewMappingWorker(config MappingWorkerConfig) *MappingWorker {
 }
 
 func (worker *MappingWorker) Execute(ctx context.Context, job MappingProviderJob) error {
+	_, err := worker.ExecuteResult(ctx, job)
+	return err
+}
+
+func (worker *MappingWorker) ExecuteResult(
+	ctx context.Context,
+	job MappingProviderJob,
+) (MappingJobExecution, error) {
 	if worker == nil || worker.config.Persistence == nil ||
 		worker.config.Provider == nil || !job.valid() {
-		return ErrMappingConfiguration
+		return MappingJobExecution{}, ErrMappingConfiguration
 	}
 	providerKey := worker.config.Provider.Key()
 	if !providerKey.Valid() || providerKey == ProviderNone {
-		return ErrMappingConfiguration
+		return MappingJobExecution{}, ErrMappingConfiguration
 	}
 	claim, err := worker.config.Persistence.ClaimProvider(ctx, ProviderClaimRequest{
 		MappingRunID:        job.MappingRunID,
@@ -44,37 +61,60 @@ func (worker *MappingWorker) Execute(ctx context.Context, job MappingProviderJob
 		Now:                 worker.config.Now().UTC(),
 		Lease:               worker.config.Lease,
 	})
-	if err != nil || claim.AlreadyCompleted {
-		return err
+	if err != nil {
+		return MappingJobExecution{}, err
+	}
+	if claim.AlreadyCompleted {
+		return MappingJobExecution{ProviderOutcome: claim.Run.ProviderOutcome}, nil
 	}
 
 	input, err := newProviderInput(claim.Sample, TargetFields())
 	if err != nil {
-		finishErr := worker.config.Persistence.FinishProvider(ctx, ProviderFinishRequest{
+		finishErr := worker.finishProvider(ctx, ProviderFinishRequest{
 			Claim:       claim,
 			ProviderErr: err,
 			Now:         worker.config.Now().UTC(),
 		})
 		if finishErr != nil {
-			return finishErr
+			return MappingJobExecution{}, finishErr
 		}
-		return err
+		_, outcome := providerFailureState(err)
+		if terminalMappingProviderError(err) {
+			return MappingJobExecution{ProviderOutcome: outcome}, nil
+		}
+		return MappingJobExecution{ProviderOutcome: outcome}, err
 	}
 
 	suggestions, providerErr := worker.config.Provider.Suggest(ctx, input)
-	finishErr := worker.config.Persistence.FinishProvider(ctx, ProviderFinishRequest{
+	finishErr := worker.finishProvider(ctx, ProviderFinishRequest{
 		Claim:       claim,
 		Suggestions: suggestions,
 		ProviderErr: providerErr,
 		Now:         worker.config.Now().UTC(),
 	})
 	if finishErr != nil {
-		return finishErr
+		return MappingJobExecution{}, finishErr
+	}
+	outcome := ProviderOutcomeSuggested
+	if providerErr != nil {
+		_, outcome = providerFailureState(providerErr)
 	}
 	if terminalMappingProviderError(providerErr) {
-		return nil
+		return MappingJobExecution{ProviderOutcome: outcome}, nil
 	}
-	return providerErr
+	return MappingJobExecution{ProviderOutcome: outcome}, providerErr
+}
+
+func (worker *MappingWorker) finishProvider(
+	ctx context.Context,
+	request ProviderFinishRequest,
+) error {
+	finishContext, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		mappingProviderFinishTimeout,
+	)
+	defer cancel()
+	return worker.config.Persistence.FinishProvider(finishContext, request)
 }
 
 func terminalMappingProviderError(err error) bool {

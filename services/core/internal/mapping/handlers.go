@@ -48,6 +48,7 @@ type ProfileHandlerService interface {
 	Create(context.Context, CreateProfileCommand) (ProfileMutationResult, error)
 	Activate(context.Context, ActivateProfileCommand) (ProfileMutationResult, error)
 	Revoke(context.Context, RevokeProfileCommand) (ProfileMutationResult, error)
+	Read(context.Context, ProfileQuery) (MappingProfile, error)
 	Active(context.Context, ActiveProfileQuery) (MappingProfile, error)
 }
 
@@ -367,8 +368,26 @@ func (handlers *HTTPHandlers) ReadActiveProfile(w http.ResponseWriter, r *http.R
 	})
 }
 
-func (handlers *HTTPHandlers) InternalActiveProfile(w http.ResponseWriter, r *http.Request) {
-	handlers.ReadActiveProfile(w, r)
+func (handlers *HTTPHandlers) InternalProfile(w http.ResponseWriter, r *http.Request) {
+	request, ok := handlers.authorized(w, r, authz.CapabilityMappingProfileRead)
+	if !ok {
+		return
+	}
+	profileID := strings.TrimSpace(chi.URLParam(r, "mapping_profile_id"))
+	if handlers.config.Profiles == nil || !canonicalMappingUUID(profileID) {
+		writeMappingProblem(w, request.Context.RequestID, mappingDependencyOrValidation(handlers.config.Profiles == nil))
+		return
+	}
+	result, err := handlers.config.Profiles.Read(r.Context(), ProfileQuery{
+		Context: request.Context, ProfileID: profileID,
+	})
+	if err != nil {
+		writeMappingError(w, request.Context.RequestID, err)
+		return
+	}
+	writeMappingJSON(w, http.StatusOK, mappingEnvelope[mappingProfileView]{
+		Data: safeProfileView(result), Meta: handlers.meta(request.Context.RequestID),
+	})
 }
 
 func (handlers *HTTPHandlers) authorized(
@@ -587,8 +606,9 @@ func writeMappingError(w http.ResponseWriter, requestID string, err error) {
 		code = "mapping.approval_required"
 	case errors.Is(err, ErrRequiredFieldMissing):
 		code = "mapping.required_field_missing"
+	case errors.Is(err, ErrMappingProviderDisabled):
+		code = "mapping.provider_disabled"
 	case errors.Is(err, ErrMappingSuggestionsDisabled),
-		errors.Is(err, ErrMappingProviderDisabled),
 		errors.Is(err, ErrMappingEmergencyStop):
 		code = "mapping.feature_disabled"
 	case errors.Is(err, ErrMappingConfiguration):
@@ -599,6 +619,14 @@ func writeMappingError(w http.ResponseWriter, requestID string, err error) {
 
 func writeMappingProblem(w http.ResponseWriter, requestID, code string) {
 	problem := api.NewProblem(code, requestID, nil, nil)
+	if code == "mapping.provider_disabled" {
+		problem = api.Problem{
+			Type:  "https://api.zapna.invalid/problems/mapping.provider_disabled",
+			Title: "Mapping provider disabled", Status: http.StatusServiceUnavailable,
+			Code: code, Detail: "The mapping provider is not enabled.",
+			RequestID: requestID, Fields: []api.ProblemField{}, Meta: map[string]any{},
+		}
+	}
 	w.Header().Set("Content-Type", api.ProblemContentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(problem.Status)

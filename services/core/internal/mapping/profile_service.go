@@ -90,10 +90,18 @@ type ActiveProfileQuery struct {
 
 type ActiveProfilePersistenceQuery = ActiveProfileQuery
 
+type ProfileQuery struct {
+	Context   RequestContext
+	ProfileID string
+}
+
+type ProfilePersistenceQuery = ProfileQuery
+
 type ProfilePersistence interface {
 	CreateProfile(context.Context, CreateProfilePersistenceRequest) (ProfileMutationResult, error)
 	ActivateProfile(context.Context, ProfileMutationRequest) (ProfileMutationResult, error)
 	RevokeProfile(context.Context, ProfileMutationRequest) (ProfileMutationResult, error)
+	Profile(context.Context, ProfilePersistenceQuery) (MappingProfile, error)
 	ActiveProfile(context.Context, ActiveProfilePersistenceQuery) (MappingProfile, error)
 }
 
@@ -167,6 +175,26 @@ func (service *ProfileService) Revoke(
 		return ProfileMutationResult{}, err
 	}
 	return service.config.Store.RevokeProfile(ctx, request)
+}
+
+func (service *ProfileService) Read(
+	ctx context.Context,
+	query ProfileQuery,
+) (MappingProfile, error) {
+	if service == nil || service.config.Store == nil ||
+		!query.Context.valid() || !canonicalMappingUUID(query.ProfileID) {
+		return MappingProfile{}, ErrMappingRequest
+	}
+	profile, err := service.config.Store.Profile(ctx, query)
+	if err != nil {
+		return MappingProfile{}, err
+	}
+	if profile.Scope != query.Context.Scope ||
+		profile.MappingProfileID != query.ProfileID ||
+		profile.State != ProfileStateActive {
+		return MappingProfile{}, ErrMappingNotFound
+	}
+	return profile, nil
 }
 
 func (service *ProfileService) Active(

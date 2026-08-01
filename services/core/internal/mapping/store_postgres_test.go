@@ -167,6 +167,57 @@ func TestV2035Plan04ProfileReplaysLoadVerifiedStoredBytesForEveryMutation(t *tes
 				return profile
 			}()},
 		},
+		{
+			name:  "activate nonmonotonic predecessor",
+			scope: MappingProfileActivateIdempotencyScope, status: http.StatusOK,
+			expected: profileReplayExpectation{
+				Context: request, Scope: MappingProfileActivateIdempotencyScope,
+				Key:         "profile-activate-nonmonotonic-replay",
+				RequestHash: "sha256:" + strings.Repeat("e", 64),
+				Status:      http.StatusOK, ProfileID: profileID,
+				State: ProfileStateActive, StateVersion: 2,
+				RestoredMode:           "superseded_optional",
+				RestoredProfileID:      "00000000-0000-4000-8000-000000000324",
+				RestoredProfileVersion: 3,
+			},
+			result: func() ProfileMutationResult {
+				profile := baseProfile
+				profile.ProfileVersion = 2
+				profile.State = ProfileStateActive
+				profile.StateVersion = 2
+				restored := baseProfile
+				restored.MappingProfileID = "00000000-0000-4000-8000-000000000324"
+				restored.ProfileVersion = 3
+				restored.State = ProfileStateSuperseded
+				restored.StateVersion = 2
+				return ProfileMutationResult{Profile: profile, Restored: &restored}
+			}(),
+		},
+		{
+			name:  "revoke gapped predecessor",
+			scope: MappingProfileRevokeIdempotencyScope, status: http.StatusOK,
+			expected: profileReplayExpectation{
+				Context: request, Scope: MappingProfileRevokeIdempotencyScope,
+				Key:         "profile-revoke-gapped-replay",
+				RequestHash: "sha256:" + strings.Repeat("f", 64),
+				Status:      http.StatusOK, ProfileID: profileID,
+				State: ProfileStateRevoked, StateVersion: 3,
+				RestoredMode:           "active_predecessor_optional",
+				RestoredProfileID:      "00000000-0000-4000-8000-000000000325",
+				RestoredProfileVersion: 1,
+			},
+			result: func() ProfileMutationResult {
+				profile := baseProfile
+				profile.ProfileVersion = 3
+				profile.State = ProfileStateRevoked
+				profile.StateVersion = 3
+				restored := baseProfile
+				restored.MappingProfileID = "00000000-0000-4000-8000-000000000325"
+				restored.State = ProfileStateActive
+				restored.StateVersion = 4
+				return ProfileMutationResult{Profile: profile, Restored: &restored}
+			}(),
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

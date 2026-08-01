@@ -144,6 +144,36 @@ func TestMappingActiveProfileReadIsTenantAndKindScoped(t *testing.T) {
 	}
 }
 
+func TestMappingConfigProfileByIDReadIsTenantScopedAndActiveOnly(t *testing.T) {
+	request := validMappingRequestContext()
+	profileID := uuid.NewString()
+	store := &profileStoreStub{profileResult: MappingProfile{
+		Scope: request.Scope, MappingProfileID: profileID,
+		ImportKind: importparser.ImportKindStockSheet, State: ProfileStateActive,
+	}}
+	service := NewProfileService(ProfileServiceConfig{Store: store})
+	got, err := service.Read(context.Background(), ProfileQuery{
+		Context: request, ProfileID: profileID,
+	})
+	if err != nil || got.MappingProfileID != profileID ||
+		store.profileQuery.ProfileID != profileID {
+		t.Fatalf("profile read = %#v query=%#v err=%v", got, store.profileQuery, err)
+	}
+	store.profileResult.State = ProfileStateApproved
+	if _, err := service.Read(context.Background(), ProfileQuery{
+		Context: request, ProfileID: profileID,
+	}); !errors.Is(err, ErrMappingNotFound) {
+		t.Fatalf("non-active internal profile error = %v", err)
+	}
+	store.profileResult.State = ProfileStateActive
+	store.profileResult.Scope.TenantID = uuid.NewString()
+	if _, err := service.Read(context.Background(), ProfileQuery{
+		Context: request, ProfileID: profileID,
+	}); !errors.Is(err, ErrMappingNotFound) {
+		t.Fatalf("cross-tenant internal profile error = %v", err)
+	}
+}
+
 func reviewedColumnSuggestions(kind importparser.ImportKind, fields ...TargetField) []StoredSuggestion {
 	result := make([]StoredSuggestion, 0, len(fields))
 	for index, field := range fields {
@@ -167,6 +197,8 @@ type profileStoreStub struct {
 	activateResult ProfileMutationResult
 	lastRevoke     ProfileMutationRequest
 	revokeResult   ProfileMutationResult
+	profileQuery   ProfilePersistenceQuery
+	profileResult  MappingProfile
 	activeResult   MappingProfile
 }
 
@@ -183,6 +215,11 @@ func (store *profileStoreStub) ActivateProfile(_ context.Context, request Profil
 func (store *profileStoreStub) RevokeProfile(_ context.Context, request ProfileMutationRequest) (ProfileMutationResult, error) {
 	store.lastRevoke = request
 	return store.revokeResult, nil
+}
+
+func (store *profileStoreStub) Profile(_ context.Context, query ProfilePersistenceQuery) (MappingProfile, error) {
+	store.profileQuery = query
+	return store.profileResult, nil
 }
 
 func (store *profileStoreStub) ActiveProfile(_ context.Context, _ ActiveProfilePersistenceQuery) (MappingProfile, error) {

@@ -3,6 +3,7 @@ package mapping
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 	v2035sqlc "github.com/zapna/core/internal/db/v2035sqlc"
@@ -365,12 +367,39 @@ func (store *PostgresMappingStore) mutateProfile(
 			if activate {
 				restoredMode = "superseded_optional"
 			}
-			result, err = store.loadProfileReplayTx(ctx, tx, profileReplayExpectation{
+			expectation := profileReplayExpectation{
 				Context: request.Context, Scope: scope, Key: request.IdempotencyKey,
 				RequestHash: request.RequestHash, Status: http.StatusOK,
 				ProfileID: request.ProfileID, State: state,
 				StateVersion: request.ExpectedVersion + 1, RestoredMode: restoredMode,
-			})
+			}
+			replayedProfile, loadErr := store.queries.GetV2035MappingProfile(
+				ctx,
+				tx,
+				v2035sqlc.GetV2035MappingProfileParams{
+					TenantID:         request.Context.Scope.TenantID,
+					StoreID:          request.Context.Scope.StoreID,
+					OutletID:         request.Context.Scope.OutletID,
+					MappingProfileID: request.ProfileID,
+				},
+			)
+			if errors.Is(loadErr, pgx.ErrNoRows) {
+				return ErrMappingIdempotencyConflict
+			}
+			if loadErr != nil {
+				return loadErr
+			}
+			if replayedProfile.ActivationPredecessorProfileID.Valid !=
+				replayedProfile.ActivationPredecessorProfileVersion.Valid {
+				return ErrMappingIdempotencyConflict
+			}
+			if replayedProfile.ActivationPredecessorProfileID.Valid {
+				expectation.RestoredProfileID =
+					replayedProfile.ActivationPredecessorProfileID.String
+				expectation.RestoredProfileVersion =
+					replayedProfile.ActivationPredecessorProfileVersion.Int64
+			}
+			result, err = store.loadProfileReplayTx(ctx, tx, expectation)
 			return err
 		}
 		if handled, err := rejectNonStartedReplay(begin); handled {
@@ -383,15 +412,17 @@ func (store *PostgresMappingStore) mutateProfile(
 		} else if err != nil {
 			return err
 		}
-		guards, err := store.guardSnapshotTx(ctx, tx, request.Context.Scope)
-		if err != nil {
-			return err
-		}
-		if guards[GuardEmergencyStop] {
-			return ErrMappingEmergencyStop
-		}
-		if !guards[GuardProfileActivation] {
-			return ErrMappingSuggestionsDisabled
+		if activate {
+			guards, err := store.guardSnapshotTx(ctx, tx, request.Context.Scope)
+			if err != nil {
+				return err
+			}
+			if guards[GuardEmergencyStop] {
+				return ErrMappingEmergencyStop
+			}
+			if !guards[GuardProfileActivation] {
+				return ErrMappingSuggestionsDisabled
+			}
 		}
 		profileRow, err := store.queries.GetV2035MappingProfileForUpdate(
 			ctx, tx, profileIdentityParams(request.Context.Scope, request.ProfileID),
@@ -409,6 +440,8 @@ func (store *PostgresMappingStore) mutateProfile(
 			if profileRow.State != string(ProfileStateApproved) {
 				return ErrMappingStaleVersion
 			}
+			predecessorID := sql.NullString{}
+			predecessorVersion := pgtype.Int8{}
 			activeRow, activeErr := store.queries.GetV2035ActiveMappingProfileForUpdate(
 				ctx,
 				tx,
@@ -431,10 +464,34 @@ func (store *PostgresMappingStore) mutateProfile(
 					return err
 				}
 				result.Restored = &restored
+				predecessorID = sql.NullString{
+					String: activeRow.MappingProfileID,
+					Valid:  true,
+				}
+				predecessorVersion = pgtype.Int8{
+					Int64: activeRow.ProfileVersion,
+					Valid: true,
+				}
 			} else if !errors.Is(activeErr, pgx.ErrNoRows) {
 				return activeErr
 			}
-			profileRow, err = store.transitionProfile(ctx, tx, profileRow, ProfileStateActive, request.Now)
+			profileRow, err = store.queries.ActivateV2035MappingProfile(
+				ctx,
+				tx,
+				v2035sqlc.ActivateV2035MappingProfileParams{
+					ActivationPredecessorProfileID:      predecessorID,
+					ActivationPredecessorProfileVersion: predecessorVersion,
+					UpdatedAt:                           request.Now,
+					TenantID:                            request.Context.Scope.TenantID,
+					StoreID:                             request.Context.Scope.StoreID,
+					OutletID:                            request.Context.Scope.OutletID,
+					MappingProfileID:                    profileRow.MappingProfileID,
+					ExpectedStateVersion:                profileRow.StateVersion,
+				},
+			)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrMappingStaleVersion
+			}
 			if err != nil {
 				return err
 			}
@@ -446,14 +503,17 @@ func (store *PostgresMappingStore) mutateProfile(
 			if err != nil {
 				return err
 			}
-			if profileRow.ProfileVersion > 1 {
-				prior, priorErr := store.queries.GetV2035PriorMappingProfileForUpdate(
+			if profileRow.ActivationPredecessorProfileID.Valid &&
+				profileRow.ActivationPredecessorProfileVersion.Valid {
+				prior, priorErr := store.queries.GetV2035ActivationPredecessorForUpdate(
 					ctx,
 					tx,
-					v2035sqlc.GetV2035PriorMappingProfileForUpdateParams{
+					v2035sqlc.GetV2035ActivationPredecessorForUpdateParams{
 						TenantID: request.Context.Scope.TenantID, StoreID: request.Context.Scope.StoreID,
 						OutletID: request.Context.Scope.OutletID, ImportKind: profileRow.ImportKind,
-						ProfileVersion: profileRow.ProfileVersion - 1,
+						ActivationPredecessorProfileID: profileRow.ActivationPredecessorProfileID.String,
+						ActivationPredecessorProfileVersion: profileRow.
+							ActivationPredecessorProfileVersion.Int64,
 					},
 				)
 				if priorErr == nil {
@@ -491,6 +551,36 @@ func (store *PostgresMappingStore) mutateProfile(
 			ctx, tx, request.Context.Scope.TenantID, scope, request.IdempotencyKey,
 			begin.Record.RequestID, result, http.StatusOK,
 		)
+	})
+	return result, err
+}
+
+func (store *PostgresMappingStore) Profile(
+	ctx context.Context,
+	query ProfilePersistenceQuery,
+) (MappingProfile, error) {
+	if !store.valid() || !query.Context.valid() ||
+		!canonicalMappingUUID(query.ProfileID) {
+		return MappingProfile{}, ErrMappingRequest
+	}
+	var result MappingProfile
+	err := coredb.WithTenant(ctx, store.beginner, mappingTenantContext(query.Context), func(ctx context.Context, tx coredb.Tx) error {
+		row, err := store.queries.GetV2035MappingProfile(
+			ctx, tx, v2035sqlc.GetV2035MappingProfileParams{
+				TenantID:         query.Context.Scope.TenantID,
+				StoreID:          query.Context.Scope.StoreID,
+				OutletID:         query.Context.Scope.OutletID,
+				MappingProfileID: query.ProfileID,
+			},
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMappingNotFound
+		}
+		if err != nil {
+			return err
+		}
+		result, err = mappingProfileFromDB(row)
+		return err
 	})
 	return result, err
 }
@@ -624,16 +714,18 @@ func (store *PostgresMappingStore) loadDecisionReplayTx(
 }
 
 type profileReplayExpectation struct {
-	Context          RequestContext
-	Scope            string
-	Key              string
-	RequestHash      string
-	Status           int
-	ProfileID        string
-	CreatedFromRunID string
-	State            ProfileState
-	StateVersion     int64
-	RestoredMode     string
+	Context                RequestContext
+	Scope                  string
+	Key                    string
+	RequestHash            string
+	Status                 int
+	ProfileID              string
+	CreatedFromRunID       string
+	State                  ProfileState
+	StateVersion           int64
+	RestoredMode           string
+	RestoredProfileID      string
+	RestoredProfileVersion int64
 }
 
 func (store *PostgresMappingStore) loadProfileReplayTx(
@@ -680,18 +772,23 @@ func (store *PostgresMappingStore) loadProfileReplayTx(
 		if result.Restored != nil &&
 			(result.Restored.MappingProfileID == result.Profile.MappingProfileID ||
 				result.Restored.State != ProfileStateSuperseded ||
-				result.Restored.ProfileVersion >= result.Profile.ProfileVersion) {
+				result.Restored.ProfileVersion == result.Profile.ProfileVersion) {
 			return ProfileMutationResult{}, ErrMappingIdempotencyConflict
 		}
 	case "active_predecessor_optional":
 		if result.Restored != nil &&
 			(result.Restored.MappingProfileID == result.Profile.MappingProfileID ||
 				result.Restored.State != ProfileStateActive ||
-				result.Profile.ProfileVersion < 2 ||
-				result.Restored.ProfileVersion != result.Profile.ProfileVersion-1) {
+				result.Restored.ProfileVersion == result.Profile.ProfileVersion) {
 			return ProfileMutationResult{}, ErrMappingIdempotencyConflict
 		}
 	default:
+		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
+	}
+	if expected.RestoredProfileID != "" &&
+		(result.Restored == nil ||
+			result.Restored.MappingProfileID != expected.RestoredProfileID ||
+			result.Restored.ProfileVersion != expected.RestoredProfileVersion) {
 		return ProfileMutationResult{}, ErrMappingIdempotencyConflict
 	}
 	result.Replayed = true

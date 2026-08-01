@@ -237,6 +237,14 @@ WHERE tenant_id = @tenant_id::uuid
   AND mapping_profile_id = @mapping_profile_id::uuid
 FOR UPDATE;
 
+-- name: GetV2035MappingProfile :one
+SELECT *
+FROM public.mapping_profile
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_profile_id = @mapping_profile_id::uuid;
+
 -- name: GetV2035ActiveMappingProfileForUpdate :one
 SELECT *
 FROM public.mapping_profile
@@ -247,16 +255,34 @@ WHERE tenant_id = @tenant_id::uuid
   AND state = 'active'
 FOR UPDATE;
 
--- name: GetV2035PriorMappingProfileForUpdate :one
+-- name: GetV2035ActivationPredecessorForUpdate :one
 SELECT *
 FROM public.mapping_profile
 WHERE tenant_id = @tenant_id::uuid
   AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid
   AND import_kind = @import_kind::text
-  AND profile_version = @profile_version::bigint
+  AND mapping_profile_id = @activation_predecessor_profile_id::uuid
+  AND profile_version = @activation_predecessor_profile_version::bigint
   AND state = 'superseded'
 FOR UPDATE;
+
+-- name: ActivateV2035MappingProfile :one
+UPDATE public.mapping_profile
+SET state = 'active',
+    state_version = state_version + 1,
+    activation_predecessor_profile_id =
+      sqlc.narg(activation_predecessor_profile_id)::uuid,
+    activation_predecessor_profile_version =
+      sqlc.narg(activation_predecessor_profile_version)::bigint,
+    updated_at = @updated_at::timestamptz
+WHERE tenant_id = @tenant_id::uuid
+  AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid
+  AND mapping_profile_id = @mapping_profile_id::uuid
+  AND state = 'approved'
+  AND state_version = @expected_state_version::bigint
+RETURNING *;
 
 -- name: TransitionV2035MappingProfile :one
 UPDATE public.mapping_profile

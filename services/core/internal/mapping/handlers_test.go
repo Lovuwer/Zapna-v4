@@ -54,6 +54,16 @@ func TestMappingHandlerDecisionUsesExactIdempotencyAndCAS(t *testing.T) {
 	}
 }
 
+func TestMappingHandlerProviderDisabledUsesExactProblemCode(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeMappingError(response, "mapping-provider-disabled-request", ErrMappingProviderDisabled)
+	if response.Code != http.StatusServiceUnavailable ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`"code":"mapping.provider_disabled"`)) ||
+		bytes.Contains(response.Body.Bytes(), []byte(`"code":"mapping.feature_disabled"`)) {
+		t.Fatalf("provider-disabled response=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 func TestMappingHandlerSuggestionListBoundsCursorAndReturnsSafeFields(t *testing.T) {
 	fixture := newMappingHandlerFixture()
 	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingRunRead}
@@ -122,6 +132,32 @@ func TestMappingHandlerActivationDelegatesOnlyAfterExactCapability(t *testing.T)
 	}
 	if _, sealed := fixture.profile.activate.Authorization.Snapshot(); !sealed {
 		t.Fatal("handler did not pass guard-issued sealed profile authorization")
+	}
+}
+
+func TestMappingConfigInternalProfileReadsExactPathIDNotQueryKind(t *testing.T) {
+	fixture := newMappingHandlerFixture()
+	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileRead}
+	profileID := uuid.NewString()
+	fixture.profile.profileResult = MappingProfile{
+		Scope: fixture.request.Context.Scope, MappingProfileID: profileID,
+		State: ProfileStateActive,
+	}
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/internal/mapping/profiles/"+profileID+"?import_kind=stock_sheet",
+		nil,
+	)
+	request = withMappingURLParam(request, "mapping_profile_id", profileID)
+	response := httptest.NewRecorder()
+	fixture.handlers.InternalProfile(response, request)
+	if response.Code != http.StatusOK ||
+		fixture.profile.profileQuery.ProfileID != profileID ||
+		fixture.profile.activeCalls != 0 {
+		t.Fatalf("internal profile response=%d query=%#v activeCalls=%d body=%s",
+			response.Code, fixture.profile.profileQuery, fixture.profile.activeCalls,
+			response.Body.String(),
+		)
 	}
 }
 
@@ -200,6 +236,9 @@ type profileHandlerStub struct {
 	activateCalls int
 	activate      ActivateProfileCommand
 	result        ProfileMutationResult
+	profileQuery  ProfileQuery
+	profileResult MappingProfile
+	activeCalls   int
 }
 
 func (*profileHandlerStub) Create(context.Context, CreateProfileCommand) (ProfileMutationResult, error) {
@@ -216,6 +255,12 @@ func (stub *profileHandlerStub) Revoke(context.Context, RevokeProfileCommand) (P
 	return stub.result, nil
 }
 
-func (*profileHandlerStub) Active(context.Context, ActiveProfileQuery) (MappingProfile, error) {
+func (stub *profileHandlerStub) Read(_ context.Context, query ProfileQuery) (MappingProfile, error) {
+	stub.profileQuery = query
+	return stub.profileResult, nil
+}
+
+func (stub *profileHandlerStub) Active(context.Context, ActiveProfileQuery) (MappingProfile, error) {
+	stub.activeCalls++
 	return MappingProfile{}, nil
 }
