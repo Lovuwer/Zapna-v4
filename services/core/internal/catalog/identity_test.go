@@ -11,6 +11,7 @@ func TestCatalogIdentityRequestContractRejectsMissingExplicitChoices(t *testing.
 	valid := validCatalogIdentityRow()
 	cases := []CatalogRowIdentityRequest{
 		valid,
+		func() CatalogRowIdentityRequest { r := valid; r.BindingRowID = "not-a-uuid"; return r }(),
 		func() CatalogRowIdentityRequest { r := valid; r.Category.Disposition = ""; return r }(),
 		func() CatalogRowIdentityRequest { r := valid; r.Product.SelectedID = "not-a-uuid"; return r }(),
 		func() CatalogRowIdentityRequest { r := valid; r.Listing.RenameIntent = CatalogRenamePreserve; return r }(),
@@ -121,7 +122,7 @@ func TestCatalogIdentityDispositionAndRenameMatrixIsClosed(t *testing.T) {
 func TestCatalogIdentityRowsRejectDuplicateEntityIDsAndAuthorityFields(t *testing.T) {
 	row := validCatalogIdentityRow()
 	duplicate := row
-	duplicate.BindingRowID = "binding-row-2"
+	duplicate.BindingRowID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	if err := ValidateCatalogIdentityRows([]CatalogRowIdentityRequest{row, duplicate}); err == nil {
 		t.Fatal("duplicate selected entity ID accepted")
 	}

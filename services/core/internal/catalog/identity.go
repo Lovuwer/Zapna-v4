@@ -181,7 +181,7 @@ func normalizeIdentityRows(rows []CatalogRowIdentityRequest) ([]CatalogRowIdenti
 	seenEntityIDs := make(map[string]CatalogEntityKind, len(rows)*4)
 	for i, row := range rows {
 		row.BindingRowID = strings.TrimSpace(row.BindingRowID)
-		if row.BindingRowID == "" {
+		if row.BindingRowID == "" || !validUUIDv4(row.BindingRowID) {
 			return nil, fmt.Errorf("%w: binding row id", ErrCatalogIdentityInvalidRequest)
 		}
 		if _, ok := seen[row.BindingRowID]; ok {

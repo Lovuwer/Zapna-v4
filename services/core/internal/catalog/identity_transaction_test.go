@@ -194,7 +194,7 @@ func identityScope() CatalogScope {
 
 func identityExistingRow() CatalogRowIdentityRequest {
 	return CatalogRowIdentityRequest{
-		BindingRowID: "binding-row-1",
+		BindingRowID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 		Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestCat, RenameIntent: CatalogRenamePreserve},
 		Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestProd, RenameIntent: CatalogRenamePreserve},
 		Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestList, ExpectedVersion: 4, RenameIntent: CatalogRenameNotApplicable},
@@ -294,7 +294,7 @@ func TestCatalogIdentityAllocationRelationshipsAndRejectsBadAllocator(t *testing
 	index := 0
 	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
 	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { value := ids[index]; index++; return value, nil })
-	row := CatalogRowIdentityRequest{BindingRowID: "binding-new", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
+	row := CatalogRowIdentityRequest{BindingRowID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
 	resolutions, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{row}, LockedAllocationProof{})
 	if err != nil {
 		t.Fatalf("create resolve = %v", err)
@@ -315,13 +315,13 @@ func TestCatalogIdentityAllocationRelationshipsAndRejectsBadAllocator(t *testing
 func TestCatalogIdentityTransactionProofIsStrictlyBoundAndCanonical(t *testing.T) {
 	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
 	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { return identityTestStock, nil })
-	facts := []LockedAllocationFact{{BindingID: "binding-new", BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 1, EntityKind: CatalogEntityStock, EntityID: identityTestStock}}
+	facts := []LockedAllocationFact{{BindingID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 1, EntityKind: CatalogEntityStock, EntityID: identityTestStock}}
 	proof, err := tx.SealLockedAllocations(facts)
 	if err != nil {
 		t.Fatalf("seal = %v", err)
 	}
 	other := newCatalogIdentityTransaction(fake, identityScope(), nil)
-	row := CatalogRowIdentityRequest{BindingRowID: "binding-new", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestCat, RenameIntent: CatalogRenamePreserve}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestProd, RenameIntent: CatalogRenamePreserve}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestList, ExpectedVersion: 4, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
+	row := CatalogRowIdentityRequest{BindingRowID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestCat, RenameIntent: CatalogRenamePreserve}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestProd, RenameIntent: CatalogRenamePreserve}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestList, ExpectedVersion: 4, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
 	if _, err := other.Resolve(context.Background(), []CatalogRowIdentityRequest{row}, proof); !errors.Is(err, ErrCatalogIdentityProofInvalid) {
 		t.Fatalf("cross-transaction proof = %v", err)
 	}
@@ -335,7 +335,7 @@ func TestCatalogIdentityConcurrentCancellationAndStaleFactsDoNoAllocation(t *tes
 	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet, cancelAt: "categories", cancel: cancel}
 	allocations := 0
 	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { allocations++; return identityTestCat, nil })
-	row := CatalogRowIdentityRequest{BindingRowID: "binding-new", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
+	row := CatalogRowIdentityRequest{BindingRowID: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", Category: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Product: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Listing: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}, Stock: CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}}
 	if _, err := tx.Resolve(ctx, []CatalogRowIdentityRequest{row}, LockedAllocationProof{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("mid-lock cancellation = %v", err)
 	}
