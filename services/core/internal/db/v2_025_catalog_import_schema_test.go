@@ -203,7 +203,7 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 	for _, required := range []string{
 		"identity_contract_version", "approved_identity_binding_set_hash",
 		"v2_025_identity_contract_version", "v2_025_identity_binding_set_hash",
-		"run.identity_binding_set_hash", "ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, decision_id) DO UPDATE",
+		"run.identity_binding_set_hash", "ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)\nDO UPDATE SET",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Errorf("identity-binding query missing tuple field %q", required)

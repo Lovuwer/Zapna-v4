@@ -30,6 +30,7 @@ func (observation DecisionObservation) canonicalBytes() ([]byte, error) {
 }
 
 type DecisionCommand struct {
+	DecisionID         string
 	ImportRunID        string
 	StagedRowID        string
 	ExpectedRunVersion uint64
@@ -67,6 +68,12 @@ func (service *workflowService) Decide(ctx context.Context, scope Scope, command
 	}
 	if command.StagedRowID, err = normalizeUUID("staged_row_id", command.StagedRowID); err != nil {
 		return DecisionResult{}, err
+	}
+	if strings.TrimSpace(command.DecisionID) != "" {
+		command.DecisionID, err = normalizeUUID("decision_id", command.DecisionID)
+		if err != nil {
+			return DecisionResult{}, err
+		}
 	}
 	if command.ExpectedRunVersion == 0 || command.ExpectedRowVersion == 0 || !command.Decision.Valid() {
 		return DecisionResult{}, invalidDomainValue("decision", "invalid_expected_version_or_decision")
