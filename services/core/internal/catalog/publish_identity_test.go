@@ -182,6 +182,18 @@ func TestCatalogPublishFrozenIdentityRowMappingRejectsMismatchedMutation(t *test
 	}
 }
 
+func TestCatalogPublishFrozenIdentityRowsRejectCrossKindEntityIDReuse(t *testing.T) {
+	request := validCatalogPublishRequest()
+	request.Rows[0].BindingID = "binding-row-1"
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
+	request.Rows[0].Product.ProductID = request.Rows[0].Category.CategoryID
+	request.Rows[0].Listing.ProductID = request.Rows[0].Category.CategoryID
+	set := frozenPublishIdentityFixture(request)
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, request.Rows); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("cross-kind frozen identity reuse = %v, want %v", err, ErrCatalogPublishInvalidStage)
+	}
+}
+
 func frozenPublishIdentityFixture(request PublishApplyRequest) FrozenCatalogIdentitySet {
 	row := request.Rows[0]
 	set := FrozenCatalogIdentitySet{Rows: []FrozenCatalogIdentityRow{{

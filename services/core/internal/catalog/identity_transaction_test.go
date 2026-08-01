@@ -328,6 +328,33 @@ func TestCatalogIdentityAllocationRejectsDuplicateUUIDAcrossCreateNewKinds(t *te
 	}
 }
 
+func TestCatalogIdentityPriorAllocationRejectsCrossKindExistingID(t *testing.T) {
+	const priorCategoryID = "88888888-8888-4888-8888-888888888888"
+	fake := identityExistingStore()
+	fake.products[0].ProductID = priorCategoryID
+	fake.listings[0].ProductID = priorCategoryID
+	fake.listings[0].CategoryID = priorCategoryID
+	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)
+	row := CatalogRowIdentityRequest{
+		BindingRowID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: priorCategoryID, RenameIntent: CatalogRenamePreserve},
+		Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestList, ExpectedVersion: 4, RenameIntent: CatalogRenameNotApplicable},
+		Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityExisting, SelectedID: identityTestStock, ExpectedVersion: 2, RenameIntent: CatalogRenameNotApplicable},
+	}
+	facts := []LockedAllocationFact{{
+		BindingID: row.BindingRowID, BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 1,
+		EntityKind: CatalogEntityCategory, EntityID: priorCategoryID,
+	}}
+	proof, err := tx.SealLockedAllocations(facts)
+	if err != nil {
+		t.Fatalf("seal prior allocation = %v", err)
+	}
+	if _, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{row}, proof); !errors.Is(err, ErrCatalogIdentityAllocationInvalid) {
+		t.Fatalf("prior category and existing product reused ID = %v, want %v", err, ErrCatalogIdentityAllocationInvalid)
+	}
+}
+
 func TestCatalogIdentityExistingPreserveFreezesNames(t *testing.T) {
 	fake := identityExistingStore()
 	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)

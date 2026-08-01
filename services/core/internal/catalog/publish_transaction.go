@@ -303,6 +303,7 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 		byBindingID[row.BindingID] = row
 	}
 	seenFrozen := make(map[string]struct{}, len(set.Rows))
+	assignedEntityKinds := make(map[string]CatalogEntityKind, len(set.Rows)*4)
 	for _, frozen := range set.Rows {
 		frozen.BindingID = strings.TrimSpace(frozen.BindingID)
 		if frozen.BindingID == "" || !canonicalIdentityHash(frozen.BindingHash) || frozen.BindingVersion == 0 || !canonicalIdentityHash(frozen.ApprovedRowHash) {
@@ -327,6 +328,19 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 		}
 		if err := validateFrozenEntityShape(frozen.Stock, CatalogEntityStock); err != nil {
 			return err
+		}
+		for _, entity := range []struct {
+			value CatalogResolvedEntity
+			kind  CatalogEntityKind
+		}{
+			{value: frozen.Category, kind: CatalogEntityCategory},
+			{value: frozen.Product, kind: CatalogEntityProduct},
+			{value: frozen.Listing, kind: CatalogEntityListing},
+			{value: frozen.Stock, kind: CatalogEntityStock},
+		} {
+			if err := assignCatalogEntityKind(assignedEntityKinds, entity.value.EntityID, entity.kind); err != nil {
+				return fmt.Errorf("%w: frozen identity entity kind: %v", ErrCatalogPublishInvalidStage, err)
+			}
 		}
 		if row.Category.CategoryID != frozen.Category.EntityID || row.Product.ProductID != frozen.Product.EntityID ||
 			row.Listing.ListingID != frozen.Listing.EntityID || row.Stock.StockSnapshotID != frozen.Stock.EntityID {
