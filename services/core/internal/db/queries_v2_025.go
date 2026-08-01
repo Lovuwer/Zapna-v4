@@ -290,6 +290,49 @@ func (q *Queries) DeleteUnapprovedCatalogImportDecisions(ctx context.Context, db
 	return result.RowsAffected(), nil
 }
 
+const dormantCatalogIdentityAllocation = `-- name: DormantCatalogIdentityAllocation :execrows
+UPDATE catalog_identity_allocation_registry
+SET lifecycle = 'dormant', updated_at = statement_timestamp()
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND allocation_id = $4::uuid
+  AND entity_kind = $5::text AND import_run_id = $6::uuid
+  AND decision_id = $7::uuid AND binding_id = $8::uuid
+  AND binding_hash = $9::text
+  AND binding_version = $10::bigint AND lifecycle = 'reserved'
+`
+
+type DormantCatalogIdentityAllocationParams struct {
+	TenantID       pgtype.UUID
+	StoreID        pgtype.UUID
+	OutletID       pgtype.UUID
+	AllocationID   pgtype.UUID
+	EntityKind     string
+	ImportRunID    pgtype.UUID
+	DecisionID     pgtype.UUID
+	BindingID      pgtype.UUID
+	BindingHash    string
+	BindingVersion int64
+}
+
+func (q *Queries) DormantCatalogIdentityAllocation(ctx context.Context, db DBTX, arg DormantCatalogIdentityAllocationParams) (int64, error) {
+	result, err := db.Exec(ctx, dormantCatalogIdentityAllocation,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.AllocationID,
+		arg.EntityKind,
+		arg.ImportRunID,
+		arg.DecisionID,
+		arg.BindingID,
+		arg.BindingHash,
+		arg.BindingVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCatalogApplyOutcome = `-- name: GetCatalogApplyOutcome :one
 SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.version,
        apply.approved_preview_hash, apply.approved_decision_set_hash,
@@ -2493,6 +2536,51 @@ func (q *Queries) LockCatalogImportRun(ctx context.Context, db DBTX, arg LockCat
 	return i, err
 }
 
+const reactivateCatalogIdentityAllocation = `-- name: ReactivateCatalogIdentityAllocation :execrows
+UPDATE catalog_identity_allocation_registry
+SET lifecycle = 'reserved', binding_hash = $1::text,
+    binding_version = $2::bigint, updated_at = statement_timestamp()
+WHERE tenant_id = $3::uuid AND store_id = $4::uuid
+  AND outlet_id = $5::uuid AND allocation_id = $6::uuid
+  AND entity_kind = $7::text AND import_run_id = $8::uuid
+  AND decision_id = $9::uuid AND binding_id = $10::uuid
+  AND binding_version = $11::bigint AND lifecycle = 'dormant'
+`
+
+type ReactivateCatalogIdentityAllocationParams struct {
+	BindingHash            string
+	BindingVersion         int64
+	TenantID               pgtype.UUID
+	StoreID                pgtype.UUID
+	OutletID               pgtype.UUID
+	AllocationID           pgtype.UUID
+	EntityKind             string
+	ImportRunID            pgtype.UUID
+	DecisionID             pgtype.UUID
+	BindingID              pgtype.UUID
+	PreviousBindingVersion int64
+}
+
+func (q *Queries) ReactivateCatalogIdentityAllocation(ctx context.Context, db DBTX, arg ReactivateCatalogIdentityAllocationParams) (int64, error) {
+	result, err := db.Exec(ctx, reactivateCatalogIdentityAllocation,
+		arg.BindingHash,
+		arg.BindingVersion,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.AllocationID,
+		arg.EntityKind,
+		arg.ImportRunID,
+		arg.DecisionID,
+		arg.BindingID,
+		arg.PreviousBindingVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const refreshCatalogIdentityAllocationFactsForBinding = `-- name: RefreshCatalogIdentityAllocationFactsForBinding :execrows
 UPDATE catalog_identity_allocation_registry
 SET binding_hash = $1::text,
@@ -2562,49 +2650,6 @@ func (q *Queries) ReopenRevokedCatalogIdentityBindingsForReview(ctx context.Cont
 		arg.RequestID,
 	)
 	return err
-}
-
-const retireCatalogIdentityAllocation = `-- name: RetireCatalogIdentityAllocation :execrows
-UPDATE catalog_identity_allocation_registry
-SET lifecycle = 'retired', updated_at = statement_timestamp()
-WHERE tenant_id = $1::uuid AND store_id = $2::uuid
-  AND outlet_id = $3::uuid AND allocation_id = $4::uuid
-  AND entity_kind = $5::text AND import_run_id = $6::uuid
-  AND decision_id = $7::uuid AND binding_id = $8::uuid
-  AND binding_hash = $9::text
-  AND binding_version = $10::bigint AND lifecycle = 'reserved'
-`
-
-type RetireCatalogIdentityAllocationParams struct {
-	TenantID       pgtype.UUID
-	StoreID        pgtype.UUID
-	OutletID       pgtype.UUID
-	AllocationID   pgtype.UUID
-	EntityKind     string
-	ImportRunID    pgtype.UUID
-	DecisionID     pgtype.UUID
-	BindingID      pgtype.UUID
-	BindingHash    string
-	BindingVersion int64
-}
-
-func (q *Queries) RetireCatalogIdentityAllocation(ctx context.Context, db DBTX, arg RetireCatalogIdentityAllocationParams) (int64, error) {
-	result, err := db.Exec(ctx, retireCatalogIdentityAllocation,
-		arg.TenantID,
-		arg.StoreID,
-		arg.OutletID,
-		arg.AllocationID,
-		arg.EntityKind,
-		arg.ImportRunID,
-		arg.DecisionID,
-		arg.BindingID,
-		arg.BindingHash,
-		arg.BindingVersion,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const retryCatalogApply = `-- name: RetryCatalogApply :one

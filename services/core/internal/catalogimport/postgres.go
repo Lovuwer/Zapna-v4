@@ -103,16 +103,16 @@ func deactivateCatalogIdentityBindingForDecision(
 		if allocation.Lifecycle != "reserved" {
 			continue
 		}
-		retired, retireErr := queries.RetireCatalogIdentityAllocation(ctx, tx, db.RetireCatalogIdentityAllocationParams{
+		dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
 			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 			AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
 			ImportRunID: importRunID, DecisionID: decisionID, BindingID: binding.BindingID,
 			BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
 		})
-		if retireErr != nil {
-			return retireErr
+		if dormantErr != nil {
+			return dormantErr
 		}
-		if retired != 1 {
+		if dormant != 1 {
 			return catalog.ErrCatalogIdentityAllocationInvalid
 		}
 	}
@@ -174,6 +174,9 @@ func (store *PostgresStore) BindCatalogIdentity(
 			}
 			result = replayedResult
 			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
+			return err
 		}
 		importRunID, err := postgresUUID(command.ImportRunID)
 		if err != nil {
@@ -255,9 +258,27 @@ func (store *PostgresStore) BindCatalogIdentity(
 			if allocationErr != nil {
 				return allocationErr
 			}
+			referencedAllocationKeys := make(map[string]struct{}, 4)
+			for _, referenced := range []struct {
+				disposition string
+				kind        string
+				id          pgtype.UUID
+			}{
+				{currentBinding.CategoryDisposition, string(catalog.CatalogEntityCategory), currentBinding.CategoryID},
+				{currentBinding.ProductDisposition, string(catalog.CatalogEntityProduct), currentBinding.ProductID},
+				{currentBinding.ListingDisposition, string(catalog.CatalogEntityListing), currentBinding.ListingID},
+				{currentBinding.StockDisposition, string(catalog.CatalogEntityStock), currentBinding.StockID},
+			} {
+				if referenced.disposition == string(catalog.CatalogIdentityCreateNew) {
+					referencedAllocationKeys[referenced.kind+":"+postgresUUIDString(referenced.id)] = struct{}{}
+				}
+			}
 			facts := make([]catalog.LockedAllocationFact, 0, len(allocationRows))
 			for _, allocation := range allocationRows {
-				if allocation.Lifecycle != "reserved" && allocation.Lifecycle != "frozen" {
+				if allocation.Lifecycle != "reserved" && allocation.Lifecycle != "frozen" && allocation.Lifecycle != "dormant" {
+					continue
+				}
+				if _, referenced := referencedAllocationKeys[allocation.EntityKind+":"+postgresUUIDString(allocation.AllocationID)]; !referenced {
 					continue
 				}
 				facts = append(facts, catalog.LockedAllocationFact{
@@ -303,25 +324,30 @@ func (store *PostgresStore) BindCatalogIdentity(
 			desiredAllocations[string(allocation.kind)+":"+allocation.id] = struct{}{}
 		}
 		retainedAllocations := make(map[string]struct{}, len(allocationRows))
+		dormantAllocations := make(map[string]db.LockCatalogIdentityAllocationsForBindingRow, len(allocationRows))
 		for _, allocation := range allocationRows {
+			key := allocation.EntityKind + ":" + postgresUUIDString(allocation.AllocationID)
+			if allocation.Lifecycle == "dormant" {
+				dormantAllocations[key] = allocation
+				continue
+			}
 			if allocation.Lifecycle != "reserved" {
 				continue
 			}
-			key := allocation.EntityKind + ":" + postgresUUIDString(allocation.AllocationID)
 			if _, retained := desiredAllocations[key]; retained {
 				retainedAllocations[key] = struct{}{}
 				continue
 			}
-			retired, retireErr := queries.RetireCatalogIdentityAllocation(ctx, tx, db.RetireCatalogIdentityAllocationParams{
+			dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
 				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 				AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
 				ImportRunID: importRunID, DecisionID: decisionID, BindingID: allocation.BindingID,
 				BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
 			})
-			if retireErr != nil {
-				return retireErr
+			if dormantErr != nil {
+				return dormantErr
 			}
-			if retired != 1 {
+			if dormant != 1 {
 				return catalog.ErrCatalogIdentityAllocationInvalid
 			}
 		}
@@ -331,7 +357,24 @@ func (store *PostgresStore) BindCatalogIdentity(
 		}
 		binding = catalogIdentityBindingFromInsert(inserted)
 		for _, allocation := range identityBindingAllocations(binding) {
-			if _, retained := retainedAllocations[string(allocation.kind)+":"+allocation.id]; retained {
+			key := string(allocation.kind) + ":" + allocation.id
+			if _, retained := retainedAllocations[key]; retained {
+				continue
+			}
+			if dormant, reusable := dormantAllocations[key]; reusable {
+				reactivated, reactivateErr := queries.ReactivateCatalogIdentityAllocation(ctx, tx, db.ReactivateCatalogIdentityAllocationParams{
+					TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					AllocationID: dormant.AllocationID, EntityKind: dormant.EntityKind,
+					ImportRunID: importRunID, DecisionID: decisionID, BindingID: inserted.BindingID,
+					BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
+					PreviousBindingVersion: dormant.BindingVersion,
+				})
+				if reactivateErr != nil {
+					return reactivateErr
+				}
+				if reactivated != 1 {
+					return catalog.ErrCatalogIdentityAllocationInvalid
+				}
 				continue
 			}
 			allocationID, err := postgresUUID(allocation.id)
@@ -976,6 +1019,9 @@ func (store *PostgresStore) Decide(
 			result = replayedResult
 			return nil
 		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
+			return err
+		}
 		importRunID, err := postgresUUID(command.ImportRunID)
 		if err != nil {
 			return err
@@ -1212,6 +1258,9 @@ func (store *PostgresStore) Approve(
 		if replayed {
 			result = replayedResult
 			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
+			return err
 		}
 		importRunID, err := postgresUUID(command.ImportRunID)
 		if err != nil {

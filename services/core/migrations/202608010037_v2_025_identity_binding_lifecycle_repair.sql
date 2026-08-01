@@ -8,6 +8,41 @@ CREATE UNIQUE INDEX catalog_apply_ledger_current_import_run_idx
   ON public.catalog_apply_ledger (tenant_id, store_id, outlet_id, import_run_id)
   WHERE apply_state <> 'approval_revoked';
 
+-- +goose StatementBegin
+DO $$
+DECLARE lifecycle_constraint text;
+BEGIN
+  SELECT c.conname INTO lifecycle_constraint
+  FROM pg_constraint c
+  WHERE c.conrelid='public.catalog_identity_allocation_registry'::regclass
+    AND c.contype='c' AND pg_get_constraintdef(c.oid) LIKE '%lifecycle%';
+  IF lifecycle_constraint IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE public.catalog_identity_allocation_registry DROP CONSTRAINT %I', lifecycle_constraint);
+  END IF;
+END $$;
+-- +goose StatementEnd
+ALTER TABLE public.catalog_identity_allocation_registry
+  ADD CONSTRAINT catalog_identity_allocation_lifecycle_check
+  CHECK (lifecycle IN ('reserved','dormant','frozen','consumed','retired'));
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.catalog_identity_command_authorized_v1(p_scope text)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.idempotency_record i
+    WHERE i.tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
+      AND i.scope=p_scope AND i.state='in_progress'
+      AND i.actor_id=current_setting('app.actor_id', true)
+      AND i.request_id=NULLIF(current_setting('app.v2_025_command_attempt', true), '')::uuid
+  )
+$$;
+-- +goose StatementEnd
+GRANT EXECUTE ON FUNCTION public.catalog_identity_command_authorized_v1(text)
+  TO zapna_core_runtime;
+
 -- Keep stable workflow coordinates immutable, while allowing the resolved
 -- V2-024 entity tuple to be corrected during pre-approval review.
 -- +goose StatementBegin
@@ -23,6 +58,15 @@ DECLARE
   decision_row_version bigint;
   expected_marker text;
 BEGIN
+  IF current_user = 'zapna_core_runtime'
+     AND NOT public.catalog_identity_command_authorized_v1(
+       CASE WHEN TG_OP='UPDATE' AND NEW.binding_state='inactive'
+         THEN 'catalog_import.decision'
+       WHEN TG_OP='UPDATE' AND NEW.binding_state='frozen'
+         THEN 'catalog_import.approve'
+       ELSE 'catalog_import.identity_binding' END) THEN
+    RAISE EXCEPTION 'catalog identity command authority required' USING ERRCODE='42501';
+  END IF;
   IF NEW.binding_hash IS NULL OR NEW.binding_hash !~ '^sha256:[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'catalog identity binding hash required' USING ERRCODE = '23514';
   END IF;
@@ -135,6 +179,15 @@ DECLARE
   parent_references_allocation boolean;
   expected_marker text;
 BEGIN
+  IF current_user = 'zapna_core_runtime'
+     AND NOT public.catalog_identity_command_authorized_v1(
+       CASE WHEN TG_OP='UPDATE' AND NEW.lifecycle='dormant'
+         THEN 'catalog_import.decision'
+       WHEN TG_OP='UPDATE' AND NEW.lifecycle='frozen'
+         THEN 'catalog_import.approve'
+       ELSE 'catalog_import.identity_binding' END) THEN
+    RAISE EXCEPTION 'catalog identity command authority required' USING ERRCODE='42501';
+  END IF;
   IF TG_OP = 'UPDATE' THEN
     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
        OR NEW.store_id IS DISTINCT FROM OLD.store_id
@@ -152,7 +205,7 @@ BEGIN
       END IF;
       RETURN NEW;
     END IF;
-    IF OLD.lifecycle = 'reserved' AND NEW.lifecycle = 'retired' THEN
+    IF OLD.lifecycle = 'reserved' AND NEW.lifecycle = 'dormant' THEN
       SELECT b.binding_state, b.binding_hash, b.binding_version
         INTO parent_state, parent_hash, parent_version
         FROM public.catalog_import_identity_binding b
@@ -167,7 +220,13 @@ BEGIN
       NEW.updated_at := statement_timestamp();
       RETURN NEW;
     END IF;
-    IF OLD.lifecycle = 'frozen' THEN
+    IF OLD.lifecycle = 'dormant' THEN
+      IF NEW.lifecycle <> 'reserved'
+         OR NEW.binding_version <= OLD.binding_version THEN
+        RAISE EXCEPTION 'catalog identity allocation immutable' USING ERRCODE = '42501';
+      END IF;
+      NEW.updated_at := statement_timestamp();
+    ELSIF OLD.lifecycle = 'frozen' THEN
       BEGIN
         expected_marker := public.catalog_identity_rebind_marker_v1(
           OLD.tenant_id, OLD.store_id, OLD.outlet_id, OLD.import_run_id,
@@ -301,17 +360,26 @@ BEGIN
     (b.stock_disposition='create_new')::int),0)::int
     INTO expected_allocation_count
     FROM public.catalog_import_identity_binding b
+    JOIN public.catalog_import_row_decision d ON d.tenant_id=b.tenant_id
+     AND d.store_id=b.store_id AND d.outlet_id=b.outlet_id
+     AND d.import_run_id=b.import_run_id AND d.decision_id=b.decision_id
    WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id AND b.outlet_id=p_outlet_id
-     AND b.import_run_id=p_import_run_id AND b.binding_state='frozen';
+     AND b.import_run_id=p_import_run_id AND b.binding_state='frozen'
+     AND d.decision IN ('accept','edit_accept') AND d.row_version=b.decision_version;
   SELECT count(*) INTO frozen_allocation_count
     FROM public.catalog_identity_allocation_registry a
     JOIN public.catalog_import_identity_binding b ON b.tenant_id=a.tenant_id
      AND b.store_id=a.store_id AND b.outlet_id=a.outlet_id
      AND b.import_run_id=a.import_run_id AND b.binding_id=a.binding_id
+    JOIN public.catalog_import_row_decision d ON d.tenant_id=b.tenant_id
+     AND d.store_id=b.store_id AND d.outlet_id=b.outlet_id
+     AND d.import_run_id=b.import_run_id AND d.decision_id=b.decision_id
    WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
      AND a.import_run_id=p_import_run_id AND a.lifecycle='frozen'
      AND a.decision_id=b.decision_id AND a.binding_hash=b.binding_hash
      AND a.binding_version=b.binding_version
+     AND b.binding_state='frozen'
+     AND d.decision IN ('accept','edit_accept') AND d.row_version=b.decision_version
      AND ((a.entity_kind='category' AND b.category_disposition='create_new' AND a.allocation_id=b.category_id)
        OR (a.entity_kind='product' AND b.product_disposition='create_new' AND a.allocation_id=b.product_id)
        OR (a.entity_kind='listing' AND b.listing_disposition='create_new' AND a.allocation_id=b.listing_id)
@@ -325,9 +393,6 @@ BEGIN
      OR locked_ledger.approved_identity_binding_set_hash IS DISTINCT FROM p_expected_binding_set_hash
      OR accepted_count <> frozen_binding_count
      OR expected_allocation_count <> frozen_allocation_count
-     OR frozen_allocation_count <> (SELECT count(*) FROM public.catalog_identity_allocation_registry a
-       WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
-         AND a.import_run_id=p_import_run_id AND a.lifecycle='frozen')
      OR EXISTS (SELECT 1 FROM public.catalog_publish_ledger r
        WHERE r.tenant_id=p_tenant_id AND r.store_id=p_store_id AND r.outlet_id=p_outlet_id
          AND r.apply_ledger_id=locked_evidence.v2_025_apply_ledger_id) THEN
@@ -342,33 +407,71 @@ BEGIN
      AND import_run_id=p_import_run_id AND version=p_expected_run_version;
   UPDATE public.catalog_import_identity_binding SET binding_state='active',
     frozen_at=NULL, binding_version=binding_version+1
-   WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
-     AND import_run_id=p_import_run_id AND binding_state='frozen';
+   WHERE catalog_import_identity_binding.tenant_id=p_tenant_id
+     AND catalog_import_identity_binding.store_id=p_store_id
+     AND catalog_import_identity_binding.outlet_id=p_outlet_id
+     AND catalog_import_identity_binding.import_run_id=p_import_run_id
+     AND catalog_import_identity_binding.binding_state='frozen'
+     AND EXISTS (
+       SELECT 1 FROM public.catalog_import_row_decision d
+       WHERE d.tenant_id=catalog_import_identity_binding.tenant_id
+         AND d.store_id=catalog_import_identity_binding.store_id
+         AND d.outlet_id=catalog_import_identity_binding.outlet_id
+         AND d.import_run_id=catalog_import_identity_binding.import_run_id
+         AND d.decision_id=catalog_import_identity_binding.decision_id
+         AND d.decision IN ('accept','edit_accept')
+         AND d.row_version=catalog_import_identity_binding.decision_version);
   GET DIAGNOSTICS updated_bindings = ROW_COUNT;
   UPDATE public.catalog_identity_allocation_registry a SET lifecycle='reserved',
     binding_version=a.binding_version+1
    WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
-     AND a.import_run_id=p_import_run_id AND a.lifecycle='frozen';
+     AND a.import_run_id=p_import_run_id AND a.lifecycle='frozen'
+     AND EXISTS (
+       SELECT 1
+       FROM public.catalog_import_identity_binding b
+       JOIN public.catalog_import_row_decision d ON d.tenant_id=b.tenant_id
+        AND d.store_id=b.store_id AND d.outlet_id=b.outlet_id
+        AND d.import_run_id=b.import_run_id AND d.decision_id=b.decision_id
+       WHERE b.tenant_id=a.tenant_id AND b.store_id=a.store_id
+         AND b.outlet_id=a.outlet_id AND b.import_run_id=a.import_run_id
+         AND b.binding_id=a.binding_id AND b.binding_state='active'
+         AND d.decision IN ('accept','edit_accept') AND d.row_version=b.decision_version
+         AND a.decision_id=b.decision_id AND a.binding_hash=b.binding_hash
+         AND a.binding_version+1=b.binding_version
+         AND ((a.entity_kind='category' AND b.category_disposition='create_new' AND a.allocation_id=b.category_id)
+           OR (a.entity_kind='product' AND b.product_disposition='create_new' AND a.allocation_id=b.product_id)
+           OR (a.entity_kind='listing' AND b.listing_disposition='create_new' AND a.allocation_id=b.listing_id)
+           OR (a.entity_kind='stock' AND b.stock_disposition='create_new' AND a.allocation_id=b.stock_id)));
   GET DIAGNOSTICS updated_allocations = ROW_COUNT;
-  SELECT count(*) INTO post_binding_count FROM public.catalog_import_identity_binding b
+  SELECT count(*) INTO post_binding_count
+    FROM public.catalog_import_identity_binding b
+    JOIN public.catalog_import_row_decision d ON d.tenant_id=b.tenant_id
+     AND d.store_id=b.store_id AND d.outlet_id=b.outlet_id
+     AND d.import_run_id=b.import_run_id AND d.decision_id=b.decision_id
    WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id AND b.outlet_id=p_outlet_id
-     AND b.import_run_id=p_import_run_id AND b.binding_state='active';
-  SELECT count(*) INTO post_allocation_count FROM public.catalog_identity_allocation_registry a
+     AND b.import_run_id=p_import_run_id AND b.binding_state='active'
+     AND d.decision IN ('accept','edit_accept') AND d.row_version=b.decision_version;
+  SELECT count(*) INTO post_allocation_count
+    FROM public.catalog_identity_allocation_registry a
+    JOIN public.catalog_import_identity_binding b ON b.tenant_id=a.tenant_id
+     AND b.store_id=a.store_id AND b.outlet_id=a.outlet_id
+     AND b.import_run_id=a.import_run_id AND b.binding_id=a.binding_id
+    JOIN public.catalog_import_row_decision d ON d.tenant_id=b.tenant_id
+     AND d.store_id=b.store_id AND d.outlet_id=b.outlet_id
+     AND d.import_run_id=b.import_run_id AND d.decision_id=b.decision_id
    WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
-     AND a.import_run_id=p_import_run_id AND a.lifecycle='reserved';
+     AND a.import_run_id=p_import_run_id AND a.lifecycle='reserved'
+     AND b.binding_state='active'
+     AND d.decision IN ('accept','edit_accept') AND d.row_version=b.decision_version
+     AND a.decision_id=b.decision_id AND a.binding_hash=b.binding_hash
+     AND a.binding_version=b.binding_version
+     AND ((a.entity_kind='category' AND b.category_disposition='create_new' AND a.allocation_id=b.category_id)
+       OR (a.entity_kind='product' AND b.product_disposition='create_new' AND a.allocation_id=b.product_id)
+       OR (a.entity_kind='listing' AND b.listing_disposition='create_new' AND a.allocation_id=b.listing_id)
+       OR (a.entity_kind='stock' AND b.stock_disposition='create_new' AND a.allocation_id=b.stock_id));
   IF updated_bindings <> accepted_count OR post_binding_count <> accepted_count
      OR updated_allocations <> expected_allocation_count
-     OR post_allocation_count <> expected_allocation_count
-     OR EXISTS (
-       SELECT 1 FROM public.catalog_identity_allocation_registry a
-       JOIN public.catalog_import_identity_binding b ON b.tenant_id=a.tenant_id
-        AND b.store_id=a.store_id AND b.outlet_id=a.outlet_id
-        AND b.import_run_id=a.import_run_id AND b.binding_id=a.binding_id
-       WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
-         AND a.import_run_id=p_import_run_id AND a.lifecycle='reserved'
-         AND (a.binding_hash IS DISTINCT FROM b.binding_hash
-           OR a.binding_version IS DISTINCT FROM b.binding_version
-           OR b.binding_state <> 'active')) THEN
+     OR post_allocation_count <> expected_allocation_count THEN
     RAISE EXCEPTION 'catalog identity reopen count mismatch' USING ERRCODE = '40001';
   END IF;
   PERFORM set_config('app.v2_025_rebind_context', '', true);

@@ -439,15 +439,25 @@ INSERT INTO catalog_identity_allocation_registry (
 ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO NOTHING
 RETURNING allocation_id;
 
--- name: RetireCatalogIdentityAllocation :execrows
+-- name: DormantCatalogIdentityAllocation :execrows
 UPDATE catalog_identity_allocation_registry
-SET lifecycle = 'retired', updated_at = statement_timestamp()
+SET lifecycle = 'dormant', updated_at = statement_timestamp()
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND allocation_id = @allocation_id::uuid
   AND entity_kind = @entity_kind::text AND import_run_id = @import_run_id::uuid
   AND decision_id = @decision_id::uuid AND binding_id = @binding_id::uuid
   AND binding_hash = @binding_hash::text
   AND binding_version = @binding_version::bigint AND lifecycle = 'reserved';
+
+-- name: ReactivateCatalogIdentityAllocation :execrows
+UPDATE catalog_identity_allocation_registry
+SET lifecycle = 'reserved', binding_hash = @binding_hash::text,
+    binding_version = @binding_version::bigint, updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND allocation_id = @allocation_id::uuid
+  AND entity_kind = @entity_kind::text AND import_run_id = @import_run_id::uuid
+  AND decision_id = @decision_id::uuid AND binding_id = @binding_id::uuid
+  AND binding_version = @previous_binding_version::bigint AND lifecycle = 'dormant';
 
 -- name: DeactivateCatalogIdentityBindingForDecision :execrows
 UPDATE catalog_import_identity_binding
