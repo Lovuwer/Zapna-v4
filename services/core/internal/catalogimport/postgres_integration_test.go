@@ -590,7 +590,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 		`, integrationTenant, importRunID).Scan(&mutationAuditCount); err != nil {
 			return err
 		}
-		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 7 ||
+			if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 8 ||
 			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 6 {
 			return fmt.Errorf(
 				"concurrent matrix durable effects runs=%d state=%s version=%d decisions=%d ledgers=%d audits=%d",
