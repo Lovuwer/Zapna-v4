@@ -1,6 +1,6 @@
 {
   "schema_version": "v2-024-sqlc-module-verification.v1",
-  "source_head": "f9ab8a2268de9cd98a1b8a9df9d40563d41764d7",
+  "source_head": "599fe65b575b02fc1020dedf601b06e925150d1a",
   "worker": "zapna-v2-029-test",
   "snapshot": "/home/jtkongogle25_gmail_com/zapna-v2024-task2-generate",
   "sqlc": {
@@ -75,7 +75,7 @@
     ],
     "input_sha256": {
       "services/core/internal/db/queries_v2_024.go": "5f1153ca55a8958b9af5c8c9ee6fc2bd8b5b57648f3d241f7ad1c2ee9678e072",
-      "services/core/internal/catalog/postgres_store.go": "0eb164e954f23dfff6bcb8fb9e6a301b0b20121837c80fa737cad03013296ece",
+      "services/core/internal/catalog/postgres_store.go": "dcf3f23a1b105381a574f99b49266228607b796c40dd109d657273b945390356",
       "services/core/internal/catalog/read_handlers.go": "08ca4e88c1c98b30c31215c42e87c0ae15c8198e619f7cb37cb8158faa9a1d10",
       "services/core/internal/catalog/snapshot.go": "2cba619d90f9dbf367a66fbe4d28c182ffb8891d6ff1992ea46324c8a92824e2",
       "services/core/internal/catalog/visibility.go": "7b9374affa0dd520a4994f549f80b2f12f7a31ff329bf8408c3b97ebf566c518",
