@@ -28,8 +28,9 @@ The coordinator supplies:
 - Plan 16 and owning spec/foundation hashes;
 - unit, race, vet, SQLC twice-clean, integration, RLS, concurrency, rollback,
   worker, database-lease, and cleanup evidence;
-- a proof that no migration, route, OpenAPI, generated client, V2-025,
-  V2-068, or central runtime file changed.
+- a proof that no applied migration, route, OpenAPI, generated client, V2-025,
+  V2-068, or central runtime file changed, plus the exact Plan 08 forward
+  migration prerequisite for the new catalog receipt column.
 
 Any candidate-source change invalidates the verdict.
 
@@ -51,6 +52,10 @@ Any candidate-source change invalidates the verdict.
   state hash, expected listing/stock version, and explicit rename intent.
 - [ ] Create-new allocation uses distinct valid UUIDv4 values, occurs only
   after all validation/locks, and cannot be replayed after a durable result.
+- [ ] Scope is an immutable trusted binder value; JSON/service requests cannot
+  supply scope, allocation IDs, or proof bytes. Prior allocation reuse requires
+  a sealed proof matching locked scope, binding ID/hash/version, kind, and ID;
+  malicious, stale, copied, cross-kind, and cross-scope proofs fail closed.
 - [ ] Barcode, SKU, category hint, source coordinate, display similarity, and
   AI output are absent from lookup predicates and resolver APIs.
 - [ ] Lock order is scope, category, product, listing, stock; same-ID
@@ -58,11 +63,26 @@ Any candidate-source change invalidates the verdict.
   stale behind catalog writers fail without effects.
 - [ ] The seam starts/commits/rolls back no transaction, exposes no raw
   transaction/query capability, and writes no catalog/import row.
+- [ ] Plan 14 publication has an executable typed sequence:
+  `Prepare` -> `RecheckFrozenIdentities` -> token-requiring `ApplyCatalog`.
+  The recheck locks and compares binding IDs/hashes/versions, approved-row
+  hashes, all identities/relationships/state hashes/versions/rename intents,
+  create-new absence, and the complete binding-set hash before any upsert.
+- [ ] The verification token is opaque, transaction/prepared-command bound,
+  and single-use; nil, foreign, stale, or reused tokens cannot publish.
+- [ ] `IdentityBindingSetHash` is carried unchanged through command, canonical
+  input hash, prepared publish, insert params, final/recovered receipt, and
+  response. Missing/mismatched apply-ledger or receipt agreement fails closed;
+  legacy empty/empty commands preserve their old hash bytes.
 - [ ] Cross-tenant/store/outlet lookup is concealed by exact predicates and
   forced RLS.
 - [ ] Cancellation, query error, invalid allocator output, and rollback
   suppress all returned/durable identity effects.
-- [ ] SQLC generation is twice clean and no handwritten duplicate query exists.
+- [ ] The exact
+  `corepack pnpm db:v2-024:sqlc:verify -- --evidence` command is recorded with
+  candidate `V2024_SOURCE_HEAD`, source/evidence hashes, pinned image digest,
+  exact three-file generated inventory, sole adapter, and second-run zero
+  diff; no handwritten duplicate query exists.
 - [ ] Plan 16 cloud gates selected nonzero tests with zero skips; database
   resources and lease were cleaned up.
 

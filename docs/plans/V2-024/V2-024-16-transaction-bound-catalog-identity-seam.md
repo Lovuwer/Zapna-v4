@@ -81,7 +81,6 @@ const (
 type CatalogEntityIdentityRequest struct {
 	Disposition        CatalogIdentityDisposition
 	SelectedID         string
-	PriorAllocatedID   string
 	ExpectedVersion    uint64
 	RenameIntent       CatalogRenameIntent
 	ApprovedName       string
@@ -114,9 +113,70 @@ type CatalogResolvedEntity struct {
 	ExpectedStateHash  string
 	ExpectedVersion    uint64
 	RenameIntent       CatalogRenameIntent
+	ApprovedName       string
 	ProductID          string
 	CategoryID         string
 	ListingID          string
+}
+
+// TrustedCatalogScope seals the existing CatalogScope at the transaction
+// binder boundary. Its payload is immutable and request JSON cannot construct
+// or replace it.
+type TrustedCatalogScope struct {
+	scope CatalogScope
+}
+
+type CatalogEntityKind string
+
+const (
+	CatalogEntityCategory CatalogEntityKind = "category"
+	CatalogEntityProduct  CatalogEntityKind = "product"
+	CatalogEntityListing  CatalogEntityKind = "listing"
+	CatalogEntityStock    CatalogEntityKind = "stock"
+)
+
+// LockedAllocationFact is loaded by the V2-025 Postgres adapter only after
+// locking both the binding and its allocation-registry row. The fields are
+// copied into an opaque proof whose payload is not exported.
+type LockedAllocationFact struct {
+	BindingID      string
+	BindingHash    string
+	BindingVersion uint64
+	EntityKind     CatalogEntityKind
+	EntityID       string
+}
+
+type LockedAllocationProof struct {
+	scopeDigest string
+	factsDigest string
+	facts       []LockedAllocationFact
+}
+
+type FrozenCatalogIdentitySet struct {
+	IdentityBindingSetHash string
+	Rows                   []FrozenCatalogIdentityRow
+}
+
+type FrozenCatalogIdentityRow struct {
+	BindingID       string
+	BindingHash     string
+	BindingVersion  uint64
+	ApprovedRowHash string
+	Category        CatalogResolvedEntity
+	Product         CatalogResolvedEntity
+	Listing         CatalogResolvedEntity
+	Stock           CatalogResolvedEntity
+}
+
+// ApplyIdentityVerification is opaque, transaction-owned, prepared-command
+// bound, and single-use. Only RecheckFrozenIdentities can construct it.
+type ApplyIdentityVerification struct {
+	owner       *CatalogPublishTransaction
+	inputHash   string
+	scopeDigest string
+	setHash     string
+	rowsDigest  string
+	consumed    bool
 }
 ```
 
@@ -131,11 +191,15 @@ observable semantics are exact:
 - `create_new` requires no selected ID, expected version `0`, and rename
   intent `not_applicable`. Its resolved expected state hash is the canonical
   domain-separated absent-state hash for the allocated coordinate.
-- On the first `create_new` resolution, `PriorAllocatedID` is empty and V2-024
-  allocates once. On every later pre-approval edit/replay, V2-025 supplies the
-  immutable prior UUIDv4; V2-024 validates scope/absence and reuses it without
-  invoking the allocator. A caller cannot supply an arbitrary prior ID unless
-  V2-025 proved it came from the locked binding row.
+- On the first `create_new` resolution there is no allocation proof and V2-024
+  allocates once. On every later pre-approval edit/replay, the trusted V2-025
+  Postgres adapter locks the binding and the single allocation-registry row,
+  then passes those facts to `SealLockedAllocations`. That constructor copies
+  and canonicalizes the facts into `LockedAllocationProof`; its payload is
+  unexported and cannot arrive in request JSON. V2-024 accepts a prior ID only
+  when the proof scope, binding ID/hash/version, entity kind, and ID all match
+  the current command. A missing, forged, stale, cross-binding, cross-kind, or
+  cross-scope proof fails before allocation or catalog reads.
 - Category/product `existing` requires explicit `preserve` or
   `rename_to_approved_display`. A changed approved display name with
   `preserve`, or an unchanged name with rename intent, fails closed.
@@ -156,6 +220,130 @@ observable semantics are exact:
 - `ResolverVersion` is the closed value
   `zapna.catalog.identity-resolver.v1`.
 
+The trusted boundary is exact:
+
+```go
+func (store *PostgresStore) BindCatalogIdentity(
+	tx coredb.Tx,
+	scope CatalogScope,
+) *CatalogIdentityTransaction
+
+func (tx *CatalogIdentityTransaction) SealLockedAllocations(
+	facts []LockedAllocationFact,
+) (LockedAllocationProof, error)
+
+func (tx *CatalogIdentityTransaction) Resolve(
+	ctx context.Context,
+	rows []CatalogRowIdentityRequest,
+	prior LockedAllocationProof,
+) ([]CatalogIdentityResolution, error)
+```
+
+The binder compares `CatalogScope` obtained from the already authorized,
+locked run with the V2-004 transaction tenant and locks that outlet before
+returning a transaction object containing `TrustedCatalogScope`. There is no
+exported trusted-scope constructor, no scope field in
+`CatalogRowIdentityRequest` or `CatalogPublishCommand`, and no method that
+accepts a second scope after binding. Tests compile hostile JSON-facing
+commands that try to inject tenant/store/outlet, allocation UUID, proof bytes,
+binding hash, or binding version and prove none can reach this contract.
+
+### Plan 14 executable apply-time interface augmentation
+
+Plan 16 owns this narrow, typed amendment to accepted Plan 14 Task 4; Plan 14
+is not edited. The existing `CatalogPublishTransaction` must expose:
+
+```go
+type CatalogPublishCommand struct {
+	SourceImportRunID      string
+	ApprovedEvidenceRef    string
+	ApprovedEvidenceHash   string
+	ApprovedByActorID      string
+	ApprovedAt             time.Time
+	ReceiptKeyHash         string
+	ApplyLedgerID          string
+	IdentityBindingSetHash string
+	FrozenIdentities       FrozenCatalogIdentitySet
+	Rows                   []PublishApplyRow
+}
+
+func (store *PostgresStore) BindCatalogPublish(
+	tx coredb.Tx,
+	scope CatalogScope,
+) (*CatalogPublishTransaction, error)
+
+func (tx *CatalogPublishTransaction) RecheckFrozenIdentities(
+	ctx context.Context,
+	prepared *PreparedCatalogPublish,
+) (*ApplyIdentityVerification, error)
+
+func (tx *CatalogPublishTransaction) ApplyCatalog(
+	ctx context.Context,
+	prepared *PreparedCatalogPublish,
+	verified *ApplyIdentityVerification,
+) error
+```
+
+`Prepare` rejects a V2-025 command unless the set hash is canonical, equals
+`FrozenIdentities.IdentityBindingSetHash`, and the sorted frozen rows map
+one-for-one to publish rows. `RecheckFrozenIdentities` runs inside the same
+transaction after `Prepare`, locks the scope and exact category, product,
+listing, and stock coordinates in the order below, then re-reads and compares:
+
+- binding ID/hash/version and approved-row hash;
+- every disposition, resolved ID, relationship ID, expected state hash,
+  expected version, and rename intent;
+- the complete canonical `IdentityBindingSetHash`;
+- `existing` presence and `create_new` absence;
+- category/product current display name: `preserve` requires exact equality,
+  while `rename_to_approved_display` requires the frozen approved name to
+  differ and authorizes only that rename.
+
+The returned token binds the transaction instance, prepared input hash,
+trusted scope digest, set hash, and frozen-row digest. `ApplyCatalog` rejects
+nil, foreign-transaction, foreign-command, stale, or already consumed tokens,
+marks the valid token consumed before the first upsert, and performs no
+identity inference. This guarantees lock/recheck before category, product,
+listing, or stock upsert.
+
+Plan 16 removes `Scope PublishApplyScope` from `CatalogPublishCommand`.
+`Prepare` reads only the binder's immutable `TrustedCatalogScope`; the caller
+cannot swap scope between bind, prepare, recheck, and finalize. The Plan 14
+legacy adapter is changed to bind its already authorized scope before building
+the scope-free command.
+
+The legacy non-import publisher remains compatible: `ApplyLedgerID == ""`
+requires both identity fields empty and uses a catalog-owned
+`RecheckLegacyPublishIdentities` token built from the already validated Plan
+14 request. `ApplyLedgerID != ""` requires the complete V2-025 frozen set.
+There is no partially populated mode.
+
+`SealLockedAllocations` is callable only on the bound transaction after the
+adapter's generated `LockCatalogIdentityAllocationsForProof` query returns.
+The implementation records the transaction identity in the MAC/domain digest,
+copies the normalized facts, and exposes no decoder or public payload fields.
+A static call-site test permits the method only in
+`catalogimport/postgres.go`; service, handler, fixture, and JSON packages
+cannot construct it.
+
+### Receipt and canonical hash agreement
+
+`IdentityBindingSetHash` is a first-class field in
+`CatalogPublishCommand`, `PreparedCatalogPublish`, `PublishApplyResponse`,
+`InsertCatalogPublishLedgerParams`, and the recovered/final receipt model.
+For V2-025 commands, `catalogPublishInputHash` includes the canonical set hash
+and frozen-row digest after scope, source run, approval evidence, and apply
+ledger ID. Legacy commands with an empty apply ledger and empty identity
+fields retain their prior canonical input bytes.
+
+`Finalize` rechecks the prepared command/set hash, writes
+`catalog_publish_ledger.identity_binding_set_hash`, returns it in the receipt,
+and refuses a recovered or existing receipt whose apply-ledger ID, input hash,
+or identity-set hash differs. The V2-025 apply ledger/stored response/recovery
+agreement is therefore typed, not prose: all four values must be exactly
+equal or recovery returns the stable repair-required classification without
+republishing.
+
 V2-024 computes state hashes with length-prefixed canonical fields and
 domain-separated prefixes:
 
@@ -175,17 +363,25 @@ persistence binder and starts, commits, and rolls back no transaction:
 
 1. validate and normalize the complete request before queries or allocation;
 2. lock the V2-024 outlet publication scope;
-3. lock selected existing categories by ascending UUID;
-4. lock selected existing products by ascending UUID;
-5. lock selected existing listings by ascending UUID;
-6. lock selected existing stock snapshots by ascending listing UUID, then
+3. validate the sealed prior-allocation proof against the bound scope and
+   command binding ID/hash/version; the V2-025 caller already holds its
+   binding/registry locks in their declared order;
+4. lock selected existing categories by ascending UUID;
+5. lock selected existing products by ascending UUID;
+6. lock selected existing listings by ascending UUID;
+7. lock selected existing stock snapshots by ascending listing UUID, then
    stock UUID;
-7. re-read relationships, compute state hashes, and compare every expected
+8. re-read relationships, compute state hashes, and compare every expected
    hash/version/rename intent;
-8. allocate distinct UUIDv4 values for valid `create_new` entities, rejecting
+9. allocate distinct UUIDv4 values for valid `create_new` entities, rejecting
    invalid/non-v4/duplicate allocator output;
-9. prove each allocated coordinate is absent in the same locked scope;
-10. return defensive-copy resolutions to the caller.
+10. prove each allocated coordinate is absent in the same locked scope;
+11. return defensive-copy resolutions to the caller.
+
+Apply-time order is the same catalog lock order. It additionally verifies the
+frozen set and creates `ApplyIdentityVerification` before the first upsert.
+The token is required by `ApplyCatalog`; calling `ApplyCatalog` before the
+recheck is impossible through the typed interface and fails closed in tests.
 
 Same-ID validation requests serialize on the same scope/entity locks. Two
 read-only validations may freeze the same unchanged state; a request whose
@@ -204,14 +400,23 @@ binding row.
 - Create `services/core/internal/catalog/identity_transaction_test.go`.
 - Modify `services/core/internal/catalog/postgres_store.go`.
 - Modify `services/core/internal/catalog/postgres_store_integration_test.go`.
+- Modify `services/core/internal/catalog/publish_transaction.go`.
+- Modify `services/core/internal/catalog/publish_transaction_test.go`.
+- Modify `services/core/internal/catalog/publish_models.go`.
+- Modify `services/core/internal/catalog/publish.go`.
+- Modify `services/core/internal/catalog/publish_test.go`.
 - Modify `services/core/internal/db/queries/v2_024_catalog.sql`.
 - Modify `services/core/internal/db/queries_v2_024.go`.
+- Modify `services/core/internal/db/v2_024_catalog_queries_test.go`.
 - Regenerate `services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go`.
 - Regenerate `services/core/internal/db/v2024sqlc/models.go` only if sqlc
   changes it.
 
-No migration, V2-025 file, V2-068 file, route, OpenAPI, generated client,
-central runtime, or legacy HTTP behavior is owned.
+Plan 16 owns the Go/query semantics for
+`catalog_publish_ledger.identity_binding_set_hash`; the coordinated
+forward-only V2-025 migration in Plan 08 supplies that nullable legacy-safe
+column before this path is enabled. No applied migration, V2-068 file, route,
+OpenAPI, generated client, central runtime, or legacy HTTP behavior is owned.
 
 ## Task 1: Freeze pure identity validation
 
@@ -242,8 +447,28 @@ if ($code -eq 0) { throw 'identity contract tests must fail before implementatio
 - [ ] Add focused SQLC queries for exact-ID category, product, listing, and
   stock lock/read operations. Reuse `LockCatalogPublishScope`; do not add a
   second scope lock or handwritten SQL.
-- [ ] Generate twice with the repository-pinned sqlc workflow and require the
-  second generation to produce no diff.
+- [ ] Run the exact repository-pinned generation/drift command
+  `corepack pnpm db:v2-024:sqlc:verify`. Then set `V2024_SOURCE_HEAD` to the
+  exact immutable candidate SHA, refresh the
+  source-hash claims in
+  `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json`,
+  and run the evidence form
+  `corepack pnpm db:v2-024:sqlc:verify -- --evidence`.
+- [ ] The reviewed source inventory is exactly
+  `services/core/sqlc.v2_024.yaml`,
+  `services/core/internal/db/queries/v2_024_catalog.sql`, the migration
+  directory consumed by that config, and the evidence manifest inputs. The
+  generated inventory is exactly
+  `services/core/internal/db/v2024sqlc/db.go`,
+  `services/core/internal/db/v2024sqlc/models.go`, and
+  `services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go`; the only
+  handwritten adapter allowed to import that package is
+  `services/core/internal/db/queries_v2_024.go`.
+- [ ] Run the same pinned command twice at the same source head and require
+  `git diff --exit-code --` over the generated inventory, adapter, config,
+  query, and evidence manifest after the second run. Record the exact source
+  head, command, pinned sqlc image digest printed by the verifier, inventory,
+  exit code, and zero-diff result.
 - [ ] Run:
 
 ```powershell
@@ -269,6 +494,10 @@ if ($code -ne 0) { exit $code }
   state.
 - [ ] Add rollback injection after each lock/allocation/absence-check boundary;
   assert zero durable catalog effects and response suppression.
+- [ ] Add malicious-boundary tests for request-injected scope/proof/allocation
+  fields, cross-tenant/store/outlet proof, wrong binding ID/hash/version,
+  cross-kind allocation reuse, stale proof, and a proof copied between
+  transactions. Every case fails before allocator or catalog mutation.
 - [ ] Add barrier-controlled same-ID/catalog-writer and distinct-create tests
   with no sleeps. Unchanged read-only same-ID validations return the same
   state facts in lock order; a validation stale behind a catalog writer fails.
@@ -287,7 +516,34 @@ if ($code -ne 0) { exit $code }
 - [ ] Commit as
   `feat(v2-024): expose transaction-bound identity allocation`.
 
-## Task 4: Prove live scope, concurrency, and rollback
+## Task 4: Recheck frozen identities before Plan 14 upserts
+
+- [ ] Add RED tests around `publish_transaction.go` proving V2-025 commands
+  require `IdentityBindingSetHash` and exact frozen rows, the canonical input
+  hash changes when any identity fact changes, and the prepared/final/recovered
+  receipt carries the same hash.
+- [ ] Implement `RecheckFrozenIdentities` and the opaque single-use
+  `ApplyIdentityVerification`; change `ApplyCatalog` to require it. Test
+  lock-before-upsert traces and nil/foreign/stale/reused-token rejection.
+- [ ] Cover missing/extra/reordered rows, binding ID/hash/version mismatch,
+  relationship drift, expected-state hash/version drift, rename preserve/
+  execute drift, occupied create-new coordinates, set-hash mismatch, receipt
+  mismatch, and legacy empty/empty compatibility.
+- [ ] Run:
+
+```powershell
+Push-Location services/core
+go test ./internal/catalog -run '^TestCatalogPublish.*(FrozenIdentity|BindingSetHash|Recheck|Receipt|Legacy)' -count=1
+go test -race ./internal/catalog -run '^TestCatalogPublish.*(FrozenIdentity|Recheck|Concurrent)' -count=1
+$code=$LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { exit $code }
+```
+
+- [ ] Commit as
+  `feat(v2-024): recheck frozen identities before publish`.
+
+## Task 5: Prove live scope, concurrency, and rollback
 
 - [ ] Request the coordinator's exclusive database lease before creating any
   database/container resource.
@@ -313,7 +569,7 @@ if ($code -ne 0) { exit $code }
   duration, database identity, cleanup result, and artifact path. Release the
   lease even on failure.
 
-## Task 5: Checkpoint and independent review
+## Task 6: Checkpoint and independent review
 
 - [ ] Run Plan 16 focused unit, race, vet, SQLC drift, and integration gates
   once at the immutable candidate.

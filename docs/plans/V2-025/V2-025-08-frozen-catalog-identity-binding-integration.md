@@ -76,6 +76,7 @@ type CatalogEntityBinding struct {
 	ExpectedStateHash  string
 	ExpectedVersion    uint64
 	RenameIntent       catalog.CatalogRenameIntent
+	ApprovedName       string
 	ProductID          string
 	CategoryID         string
 	ListingID          string
@@ -89,6 +90,13 @@ type BindCatalogIdentityCommand struct {
 	IdempotencyKey       string
 	CanonicalRequestHash string
 	Selections           catalog.CatalogRowIdentityRequest
+}
+
+type ApplyLedgerIdentityAgreement struct {
+	IdentityBindingSetHash string
+	CatalogPublishInputHash string
+	CatalogPublishLedgerID string
+	StoredResponseHash string
 }
 ```
 
@@ -105,7 +113,7 @@ but it must use one closed semantic vocabulary, not parallel string rules.
 - all four dispositions and resolved IDs;
 - category/product/listing/stock relationships;
 - expected state hashes and expected listing/stock versions;
-- category/product rename intent;
+- category/product rename intent and exact approved display name;
 - resolver version.
 
 `IdentityBindingSetHash` is SHA-256 over
@@ -113,6 +121,24 @@ but it must use one closed semantic vocabulary, not parallel string rules.
 all accepted bindings sorted by `(staged_row_id, decision_id, binding_id)`.
 It includes each binding hash and binding version. Rejected/held rows cannot
 have a live binding.
+
+The persisted apply/recovery agreement uses exact columns and typed fields:
+
+- `catalog_apply_ledger.approved_identity_binding_set_hash`;
+- `catalog_publish_approval_evidence.identity_binding_set_hash`;
+- `catalog_publish_ledger.identity_binding_set_hash`;
+- `ApplyLedger.IdentityBindingSetHash`,
+  `ApplyLedger.CatalogPublishInputHash`, and
+  `ApplyLedger.CatalogPublishLedgerID`;
+- `ApplyImportResponse.IdentityBindingSetHash`;
+- `CatalogApplyRecoveryFact.IdentityBindingSetHash` and its canonical digest.
+
+`apply.go`, `apply_postgres.go`, and `recovery.go` compare these values rather
+than accepting counts or presence as agreement. Stored response decoding also
+compares its exact hash to the locked ledger before returning replay. A
+recovery receipt must match apply ledger ID, V2-024 input hash, catalog publish
+ledger ID, and identity set hash; any one-field mismatch is durable
+repair-required evidence.
 
 The following invariants are non-negotiable:
 
@@ -145,6 +171,18 @@ The following invariants are non-negotiable:
   digest, and final evidence all bind `IdentityBindingSetHash`;
 - apply re-locks exact IDs in V2-024 order and rejects stale expected
   hashes/versions/relationships. It never falls back to matching.
+- JSON/service commands never carry tenant/store/outlet, prior allocation IDs,
+  binding hashes/versions, or proof bytes. The Postgres adapter derives the
+  catalog scope from the V2-004 transaction and authorized run, binds it once
+  into V2-024's immutable `catalog.TrustedCatalogScope`, locks current binding
+  plus allocation-registry rows, and constructs the sealed
+  `catalog.LockedAllocationProof`. A proof mismatch is corruption, not a
+  request conflict.
+- `IdentityBindingSetHash` is stored unchanged in approval evidence, pending
+  and terminal apply ledger, Plan 04 canonical input hash, V2-024
+  `CatalogPublishCommand`, prepared publish, catalog receipt, exact stored
+  response, recovery fact digest, and run detail. Any unequal or missing
+  required value becomes `repair_required`; recovery never republishes.
 
 ## State and API presence rules
 
@@ -156,6 +194,36 @@ The following invariants are non-negotiable:
   `approval_revoked`, because bindings may be incomplete;
 - required canonical SHA-256 for `approved`, `applying`, `applied`,
   `apply_failed`, and `repair_required`.
+
+Plan 08 explicitly augments Plan 07's owned read contract; it does not leave
+that augmentation to Plan 07 prose. Modify:
+
+- `services/core/internal/catalogimport/read.go` and `read_test.go`;
+- `services/core/internal/catalogimport/service.go` and `service_test.go`;
+- `services/core/internal/catalogimport/postgres.go` and
+  `postgres_integration_test.go`;
+- the Plan 07 handler/contract tests in serialized Stage D.
+
+Add `IdentityBindingSetHash string` to both `ImportRunDetail` and
+`CatalogImportRunResponse` (JSON
+`identity_binding_set_hash,omitempty`). The adapter distinguishes SQL `NULL`
+from text: forbidden states require `NULL`; optional states accept `NULL` or
+one canonical prefixed lowercase SHA-256; required states require a canonical
+value. Empty text, whitespace, uppercase, unprefixed/wrong-length hash,
+forbidden present, and required absent are persisted-state corruption and map
+to the existing safe dependency/repair response, never an empty successful
+field.
+
+The focused matrix covers every run state:
+
+| State | SQL value | Read/API result |
+|---|---|---|
+| `created`, `validating`, `validation_failed`, `cancelled`, `superseded` | `NULL` only | omitted |
+| `preview_ready`, `review_in_progress`, `approval_revoked` | `NULL` or canonical hash | omitted or exact hash |
+| `approved`, `applying`, `applied`, `apply_failed`, `repair_required` | canonical hash only | exact hash |
+
+Unit and live adapter tests exercise all 13 state/value combinations plus
+every corruption shape above and assert JSON omission versus exact presence.
 
 The binding mutation uses:
 
@@ -218,12 +286,34 @@ The forward migration creates
 - category/product rename intents;
 - resolver version, binding hash, created/updated/frozen timestamps.
 
+It also creates one durable cross-kind allocation authority,
+`public.catalog_identity_allocation_registry`, with scope, allocation UUID,
+closed entity kind (`category|product|listing|stock`), import run, decision,
+binding ID/hash/version, and closed lifecycle
+(`reserved|frozen|consumed|retired`). Its primary key is
+`(tenant_id, store_id, outlet_id, allocation_id)`, so the same UUID cannot be
+used by two kinds. A secondary unique coordinate including `entity_kind`
+supports exact joins. A deferred scoped FK connects registry and binding
+records; allocation ID and kind are immutable, while the binding hash/version
+may advance only with the same locked pre-approval binding update.
+
+The binding service locks run, decision, binding, then registry rows ordered
+by allocation UUID before calling V2-024. A first `create_new` receives one
+random UUIDv4 from V2-024 and reserves it once in the registry in the same
+transaction. Edit, replay, reactivation, ambiguous-commit recovery, approval,
+and apply reuse that registry fact and never invoke the allocator. An injected
+cross-kind collision loses on the single primary key; it is not silently
+regenerated within the attempt. After a proven rollback, a new command attempt
+may request one fresh random UUIDv4. Barrier tests prove both arrival orders,
+one winner/one stable loser, no duplicate binding, and no kind-specific-index
+escape.
+
 It adds:
 
 - one scoped primary key and one scoped unique decision binding;
 - an exact FK to the row decision and import run;
-- partial unique indexes for independent `create_new` category, product,
-  listing, and stock allocation IDs;
+- the single scoped allocation-registry primary key and supporting exact-join
+  index above; no four independent kind-specific uniqueness indexes;
 - closed enum/hash/version/relationship checks;
 - forced RLS and the existing V2-025 tenant policy/grant pattern;
 - triggers that make rejected/held bindings inactive without deleting
@@ -232,10 +322,62 @@ It adds:
 - `identity_binding_set_hash` on `catalog_import_run`;
 - frozen identity-set hash columns on
   `catalog_publish_approval_evidence` and `catalog_apply_ledger`;
+- nullable legacy-safe `identity_binding_set_hash` on V2-024
+  `catalog_publish_ledger`, required whenever a V2-025 apply ledger is linked;
 - all-or-none/state checks requiring those hashes from approval onward.
 
-The migration does not add IDs to V2-033, alter V2-024 tables, create V2-068
-objects, or rewrite the applied V2-025 migrations.
+The migration does not add IDs to V2-033, create V2-068 objects, or rewrite
+any applied migration. Its only V2-024 table alteration is the coordinated
+nullable receipt-agreement column required by Plan 16; V2-024 retains query
+and runtime ownership.
+
+### Exact SQL state and transition contract
+
+The migration uses canonical-hash checks equivalent to
+`^sha256:[0-9a-f]{64}$` and an explicit disjunction over every state:
+
+```sql
+CHECK (
+  (state IN ('created','validating','validation_failed','cancelled','superseded')
+   AND identity_binding_set_hash IS NULL)
+  OR
+  (state IN ('preview_ready','review_in_progress','approval_revoked')
+   AND (identity_binding_set_hash IS NULL
+        OR identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'))
+  OR
+  (state IN ('approved','applying','applied','apply_failed','repair_required')
+   AND identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$')
+);
+```
+
+Transition triggers make the behavioral rules equally exact:
+
+- entering `created`, `validating`, `validation_failed`, `cancelled`, or
+  `superseded` clears the run hash and deactivates, but never deletes,
+  non-frozen bindings;
+- `preview_ready` and `review_in_progress` permit `NULL` until the accepted set
+  is complete, then recompute atomically after every binding change;
+- entering `approval_revoked` from an approved state preserves the last
+  canonical frozen hash; `NULL` remains allowed only for legacy rows that
+  never had a V2-025 frozen approval;
+- entering `approved` freezes bindings/registry and requires exact equality
+  among recomputed run hash, approval evidence, and pending apply ledger;
+- `applying`, `applied`, `apply_failed`, and `repair_required` may not change
+  or clear the hash; attempts fail before row mutation;
+- returning from `approval_revoked` to review requires an explicit
+  unfreeze-to-new-binding-version operation; it preserves allocated UUIDs,
+  clears approval/apply artifacts atomically, and recomputes or clears only
+  the optional run hash;
+- legacy all-null approval/apply/receipt rows remain readable but cannot enter
+  a new apply transition until explicit reapproval creates a complete
+  agreement. New V2-025 rows use an all-present check; partial tuples are
+  rejected.
+
+Schema and live transition tests enumerate every state as both source and
+destination where allowed, and assert required preservation, clearing,
+rejection, binding/registry immutability, and rollback. They also mutate each
+agreement column independently to prove partial, cleared, malformed, or
+changed values are rejected.
 
 ## Owned files by serialized stage
 
@@ -260,6 +402,8 @@ objects, or rewrite the applied V2-025 migrations.
   `services/core/internal/db/v2_025_catalog_identity_binding_integration_test.go`.
 - Modify `services/core/internal/catalogimport/postgres.go`.
 - Modify `services/core/internal/catalogimport/postgres_integration_test.go`.
+- Modify `services/core/internal/catalogimport/read.go`.
+- Modify `services/core/internal/catalogimport/read_test.go`.
 
 ### Stage C: approval and atomic apply integration
 
@@ -270,7 +414,10 @@ objects, or rewrite the applied V2-025 migrations.
 - Create/modify Plan 04 owned `services/core/internal/catalogimport/apply.go`,
   `apply_postgres.go`, `apply_test.go`, and
   `apply_postgres_integration_test.go`.
-- Modify Plan 04 recovery files/tests only to bind the identity-set digest.
+- Modify Plan 04
+  `services/core/internal/catalogimport/recovery.go`,
+  `recovery_test.go`, and `recovery_postgres_integration_test.go` only to bind
+  and verify the identity-set agreement.
 - Consume V2-024 Plan 16 through its transaction binder; do not add V2-024 SQL
   or IDs in `catalogimport`.
 
@@ -339,8 +486,10 @@ if ($code -ne 0) { exit $code }
 
 - [ ] Obtain the exclusive database lease and complete the all-ref/worktree/
   untracked/applied migration audit before creating SQL.
-- [ ] Add RED schema tests for table/columns/checks/FKs/partial uniqueness,
-  trigger immutability, forced RLS, grants, and forbidden upstream objects.
+- [ ] Add RED schema tests for table/columns/checks/FKs, the single cross-kind
+  registry primary key, trigger immutability, the complete run-state
+  disjunction, agreement all-or-none rules, forced RLS, grants, and forbidden
+  upstream objects.
 - [ ] Create the approved forward migration and generated queries:
   lock run then decision, insert/update pre-approval binding, list complete
   accepted binding set in stable order, freeze set, and read frozen set for
@@ -350,9 +499,16 @@ if ($code -ne 0) { exit $code }
   replay/key-reuse handling, run/decision locks, V2-024 Plan 16 call, binding
   persistence, set-hash recomputation, safe audit, exact response completion,
   commit, and prepared-completion publish.
-- [ ] Supply immutable prior allocation IDs from the locked binding on every
-  edit. Tests prove edit, deactivate/reactivate, replay, and recovery do not
+- [ ] Lock binding and registry rows, construct only the sealed V2-024
+  `LockedAllocationProof`, and never copy a raw prior allocation into a
+  service/request command. Tests prove edit, deactivate/reactivate, replay,
+  recovery, malicious/cross-scope input, and wrong binding hash/version do not
   call the UUID factory again.
+- [ ] Add barrier-controlled cross-kind UUID collision tests against the
+  single registry key. Assert one random UUIDv4 allocation per new entity per
+  attempt, one winner/one stable loser in both arrival orders, no in-attempt
+  regeneration, and a fresh UUID only after proven rollback and a fresh
+  command attempt.
 - [ ] Add rollback injection after every boundary. A committed replay cannot
   call the UUID factory; an ambiguous result cannot retry allocation.
 - [ ] Run clean-head and pre-migration-head application plus two-tenant RLS,
@@ -418,18 +574,29 @@ if ($code -ne 0) { exit $code }
 - [ ] Add RED apply tests proving an approved row without a frozen binding
   cannot form a V2-024 command.
 - [ ] Join frozen bindings in stable approved-row order and populate exact
-  category/product/listing/stock IDs and relationships. Pass expected hashes/
-  versions and rename intent to the reviewed V2-024 capability.
-- [ ] Recheck `IdentityBindingSetHash` under locks and include it in apply
-  canonical request hash, V2-024 input hash, apply ledger, stored response,
-  recovery evidence digest, and receipt agreement.
+  category/product/listing/stock IDs, relationships, binding IDs/hashes/
+  versions, approved-row hashes, expected state hashes/versions, and rename
+  intent in `catalog.FrozenCatalogIdentitySet`.
+- [ ] Bind the trusted scope once with `BindCatalogPublish`; construct the
+  scope-free `catalog.CatalogPublishCommand` with `ApplyLedgerID`,
+  `IdentityBindingSetHash`, and frozen set; call `Prepare`, then
+  `RecheckFrozenIdentities`, then the verification-token requiring
+  `ApplyCatalog`. No Plan 04 path may call an upsert without that token.
+- [ ] Recheck `IdentityBindingSetHash` under locks and carry the exact value
+  through apply canonical request hash, V2-024 input hash/prepared command,
+  pending and terminal apply ledger, catalog publish ledger/final receipt,
+  stored response, run detail, and recovery evidence digest. Recovery compares
+  the typed `ApplyLedgerIdentityAgreement` field-by-field and classifies any
+  absence or mismatch as repair-required without republish.
 - [ ] Preserve the Plan 04 order: V2-004 begin/replay, V2-025 locks, V2-024
   identity/catalog locks, catalog apply, ascending V2-068 stock rebase,
   V2-024 finalize, ledger/run/audit/response completion, commit/publish.
-- [ ] Add hostile tests for same-ID stale state, relationship drift, rename
-  drift, create-new coordinate unexpectedly occupied, binding-set drift,
-  concurrent apply, rollback, ambiguous commit, and recovery without
-  republish/regeneration.
+- [ ] Add hostile tests for missing/extra/reordered frozen rows, binding
+  ID/hash/version drift, approved-row drift, same-ID stale state, relationship
+  drift, rename drift, create-new coordinate unexpectedly occupied,
+  command/prepared/ledger/receipt/stored-response/recovery set-hash mismatch,
+  concurrent apply, rollback, ambiguous commit, foreign verification token,
+  and recovery without republish/regeneration.
 - [ ] Use barriers to prove two approvals frozen against the same existing
   identity serialize at apply: the first valid apply commits and the second
   rejects its stale hash/version without catalog, stock, ledger, or response
@@ -460,6 +627,10 @@ if ($code -ne 0) { exit $code }
 - [ ] Register `bindCatalogImportRowIdentity`; extend preview/decision, approve,
   apply, repair, and run-detail schemas with the binding facts/hashes and
   presence rules above.
+- [ ] Extend Plan 07 `ImportRunDetail`, Postgres adapter, service mapping, and
+  `CatalogImportRunResponse` in the exact owned paths above. Run table-driven
+  tests for all 13 states, SQL `NULL` versus canonical presence, forbidden
+  present, required absent, and every malformed/corrupt hash form.
 - [ ] Compose the existing `catalogimport.Service` and V2-024 binder once.
   Add no internal HTTP client, second service/store, or provider call.
 - [ ] Generate OpenAPI/client twice; require the second generation clean.

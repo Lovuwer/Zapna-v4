@@ -53,6 +53,11 @@ creates a new candidate and invalidates prior verdicts.
   before approval/apply.
 - [ ] Existing choices bind exact scope, IDs, relationships, hashes, versions,
   and rename intent. New choices carry distinct V2-024-allocated UUIDv4 IDs.
+- [ ] Scope comes only from the authenticated V2-004 transaction and
+  authorized run. Requests cannot inject raw prior allocations or proof
+  material; reuse requires a sealed fact derived after locking the exact
+  binding and registry row. Stale, malicious, copied, wrong-binding/version/
+  kind, and cross-scope cases fail before allocation or catalog mutation.
 - [ ] No code/query/request derives or looks up identity from barcode, SKU,
   category hint, staged row, source ordering, display similarity, or Gemini.
 - [ ] Replay after commit and ambiguous recovery return durable coordinates
@@ -64,10 +69,29 @@ creates a new candidate and invalidates prior verdicts.
   no raw/nested transaction or internal HTTP path exists.
 - [ ] The forward migration was globally free/unapplied, is expand-only, uses
   forced RLS/exact FKs/checks/triggers/grants, and changes no applied file.
+- [ ] One scoped allocation-registry primary key enforces durable UUID
+  uniqueness across category/product/listing/stock. There are no four
+  kind-isolated escape indexes; barrier collisions yield one winner/one stable
+  loser in both orders, no same-attempt regeneration, and a fresh UUIDv4 only
+  after proven rollback/new attempt.
+- [ ] SQL checks encode absent/optional/required hash presence for all 13 run
+  states. Transition tests cover every allowed source/destination and prove
+  clearing, preservation, recomputation, frozen immutability, malformed/
+  partial rejection, and legacy all-null reapproval gating.
 - [ ] Approval requires a complete current binding set and freezes its hash in
   approval evidence and the pending apply ledger.
 - [ ] Apply locks and rechecks frozen identities before V2-024 catalog writes,
   preserves V2-068 order, and binds responses/receipts/recovery evidence.
+- [ ] The typed apply path is
+  `Prepare` -> `RecheckFrozenIdentities` -> token-requiring `ApplyCatalog`;
+  no Plan 04 upsert bypass exists. Frozen binding ID/hash/version,
+  approved-row hash, IDs/relationships/state hashes/versions/rename intent,
+  create-new absence, and set hash are all rechecked under locks.
+- [ ] The identical `IdentityBindingSetHash` appears in approval evidence,
+  pending/terminal apply ledger, canonical request hash, V2-024 command/input
+  hash/prepared value, catalog receipt, stored response, recovery digest, and
+  run detail. Every missing/mismatch permutation yields repair-required
+  without republish.
 - [ ] Same-ID concurrent/stale requests serialize safely; independent
   create-new requests never share IDs; every injected failure rolls back.
 - [ ] Wrong tenant/store/outlet is concealed and audit/problems contain no
@@ -76,6 +100,10 @@ creates a new candidate and invalidates prior verdicts.
   stored-response strategy; approval/apply remain protected actions.
 - [ ] OpenAPI/generated clients expose exact closed enums/versions/hashes,
   generation is twice clean, and no unowned shared file changed.
+- [ ] Plan 07 read ownership was concretely extended: both Go response types,
+  store adapter, service mapping, handler/OpenAPI, and tests distinguish SQL
+  `NULL` from canonical presence. The complete state/presence/corruption
+  matrix maps forbidden/required/malformed persisted facts safely.
 - [ ] All required gates selected nonzero tests with zero skips and recorded
   exact commands/exits/artifacts; DB and worker resources were cleaned up.
 

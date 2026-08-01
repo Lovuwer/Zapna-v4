@@ -170,11 +170,25 @@ must not overlap another shared contract/runtime owner.
   explicit category/product rename intent.
 - V2-024 Plan 16 allocates each independent create-new UUIDv4 once inside the
   V2-025 caller transaction; V2-025 never generates catalog IDs.
+- Trusted catalog scope is bound from the V2-004 transaction. Raw prior
+  allocation IDs never enter service/request commands; reuse requires a
+  sealed proof derived from locked binding plus allocation-registry facts.
+- One scoped allocation-registry primary key enforces UUID uniqueness across
+  category, product, listing, and stock, including concurrent cross-kind
+  collisions.
 - Barcode, local SKU, category hint, staged-row identity, display similarity,
   and Gemini output never auto-match catalog identities.
 - V2-025 persists and freezes resolver version, binding hashes, and the
   complete identity-binding-set hash before approval. Approval, apply,
-  recovery, and exact stored responses bind that set hash.
+  V2-024 command/input/prepared/final receipt, recovery, run detail, and exact
+  stored responses bind that same set hash.
+- Plan 04 must call the typed V2-024 sequence
+  `Prepare` -> `RecheckFrozenIdentities` -> verification-token
+  `ApplyCatalog`; exact frozen IDs/relationships/hashes/versions/rename intent
+  are locked and rechecked before any upsert.
+- Run-detail SQL/API presence is absent, optional, or required according to
+  the complete 13-state matrix in Plan 08; malformed/partial persisted hashes
+  are corruption, never successful empty values.
 - Same-ID operations serialize and reject stale facts. Independent
   create-new choices receive distinct IDs. Replay/ambiguous recovery never
   regenerates a durable identity.
