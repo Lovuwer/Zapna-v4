@@ -54,6 +54,30 @@
 | PLANNED | `V2-024-07-contracts-flags-observability-evidence.md` | OpenAPI and generated client updates, guard registry/gate evidence, observability, release evidence, and reviewer packet. |
 | BLOCKED_REVIEW | `V2-024-08-production-readiness-review.md` | Independent readiness review after all earlier slices have fresh verification and no blocking or material findings remain. |
 
+## Append-Only Compatibility And Consumer Prerequisites
+
+Plans 01-08 remain accepted history. The current appended sequence is:
+
+| Order | Plan | Scope |
+|---:|---|---|
+| 9 | `V2-024-09-catalog-kind-primary-image-compatibility-index.md` | Append-only compatibility index. |
+| 10 | `V2-024-10-catalog-kind-primary-image-domain.md` | Catalog-kind and primary-image domain contract. |
+| 11 | `V2-024-11-catalog-kind-primary-image-persistence-runtime.md` | Expand-only persistence and deep runtime behavior. |
+| 12 | `V2-024-12-catalog-kind-primary-image-v2-050-integration.md` | Serialized V2-050 compatibility integration. |
+| 13 | `V2-024-13-catalog-kind-primary-image-evidence-review.md` | Compatibility evidence and independent review. |
+| 14 | `V2-024-14-in-process-publish-transaction-seam.md` | Caller-transaction catalog publication seam required by V2-025. |
+| 15 | `V2-024-15-in-process-publish-transaction-seam-review.md` | Independent review of Plan 14. |
+| 16 | `V2-024-16-transaction-bound-catalog-identity-seam.md` | Explicit existing-identity validation and UUIDv4 `create_new` allocation in the caller transaction. |
+| 17 | `V2-024-17-catalog-identity-seam-independent-review.md` | Independent forensic and source-authority review of Plan 16. |
+
+Plan 16 is an authority correction to Plan 14 Task 4: the publisher's
+caller-supplied UUID locks do not define how V2-025 selects or allocates those
+UUIDs. Plans 16-17 must merge before V2-025 Plan 08 and before V2-025 Plan 04
+starts or resumes. Plan 16 owns one audited, forward-only V2-024 migration for
+the catalog receipt identity-set hash; Plan 08 consumes that column and owns
+the separate V2-025 binding/allocation schema. Neither plan adds a public API
+outside the serialized V2-050 stage.
+
 ## Execution Order
 
 - [ ] Start with `V2-024-01-catalog-schema-rls-core-queries.md`; every later slice needs durable IDs, tenant/outlet scope, constraints, and query names.
@@ -64,6 +88,11 @@
 - [ ] Run `V2-024-06-operator-visibility-overlay.md` after snapshot behavior defines which listing states block checkout.
 - [ ] Run `V2-024-07-contracts-flags-observability-evidence.md` after route shapes, guard names, metrics, and audit actions are stable.
 - [ ] Run `V2-024-08-production-readiness-review.md` only after plans 01 through 07 attach fresh verification evidence and independent slice reviews.
+- [ ] Preserve the accepted append-only order through Plans 09-15.
+- [ ] Run Plan 16 only from a base containing the reviewed Plan 14 seam.
+- [ ] Run Plan 17 against the immutable Plan 16 candidate. V2-025 identity
+  persistence/apply remains blocked until Luna and Terra both return
+  `APPROVE_SLICE_SCOPE`.
 
 ## Parallel Agent Split
 
@@ -103,6 +132,8 @@
 | `/v1/operator/catalog/listings/{listing_id}/visibility`, hide/unhide/pause overlays, capability checks, idempotency, reason codes, audit | `V2-024-06-operator-visibility-overlay.md` |
 | OpenAPI, generated clients, default-off guards, observability metrics, API/DB/release gates, no forbidden Phase 1 scope evidence | `V2-024-07-contracts-flags-observability-evidence.md` |
 | Verification evidence, independent review, rollout/rollback evidence, production readiness verdict | `V2-024-08-production-readiness-review.md` |
+| Explicit existing/create-new catalog identity choices, context-cancellable fallible trusted-scope binders, sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, NULL-safe V2-024 receipt migration and binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
+| Independent identity-seam forensic/source-authority verdict | `V2-024-17-catalog-identity-seam-independent-review.md` |
 
 ## Final Verification For V2-024 Plan Set
 
@@ -139,3 +170,5 @@ Expected outcome:
 - [ ] The plan set creates only the one-store Phase 1 catalog/listing/price/stock authority and does not authorize global catalog, POS/ERP, AI direct publish, order, payment, picker, rider, or search-engine implementation scope.
 - [ ] Guards, problem codes, table names, and route paths exactly match `docs/specs/V2-024-universal-catalog-data-model.md`.
 - [ ] Production readiness remains blocked until fresh evidence and independent review approve the declared V2-024 scope.
+- [ ] V2-025 cannot infer or generate V2-024 IDs; it consumes only the
+  reviewed Plan 16 resolution persisted under V2-025 Plan 08.

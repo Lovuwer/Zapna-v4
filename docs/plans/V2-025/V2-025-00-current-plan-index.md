@@ -24,6 +24,9 @@ account rebase. The two ledgers are one-to-one and cannot commit independently.
 
 **Planning base:** `6eac30ac49ec7c68dea63cb1e5779e6ba51bfa11`
 
+**Catalog-identity correction planning base:**
+`322f30acfcaf2b2a248edda8cfe21adb2cc8a062`.
+
 ## Immutable source authority
 
 | Authority | SHA-256 / commit |
@@ -140,11 +143,79 @@ or independent catalog/stock transaction is permitted.
    append-only correction for the missing run-detail service and
    `GET /v1/catalog-import/runs/{import_run_id}`. Despite its appended number,
    it must be reviewed and merged before Plan 05 starts or resumes.
+8. [V2-025-08](V2-025-08-frozen-catalog-identity-binding-integration.md) is the
+   append-only source-authority correction for explicit catalog identity
+   selection/allocation, forward persistence, approval freezing, apply,
+   recovery, API/generated clients, and evidence. It begins only after
+   V2-024 Plans 16-17 are review-clean.
+9. [V2-025-09](V2-025-09-catalog-identity-binding-independent-review.md)
+   independently reviews the immutable Plan 08 candidate.
 
 Plans are serialized by number. A later plan may start only after the previous
 implementation checkpoint has fresh focused verification and independent
 review with no valid P0-P2 finding, except that appended Plan 07 is an explicit
 pre-Plan-05 authority correction and does not reopen Plans 01-04.
+
+Catalog identity is a second explicit ordering exception: Plans 08-09 augment
+Plans 03-06 and block Plan 04 from starting or resuming until both are merged
+with dual `APPROVE_SLICE_SCOPE`. Accepted Plans 01-07 remain unchanged
+history. Plan 08 may edit only its declared serialized stage; its V2-050 stage
+must not overlap another shared contract/runtime owner.
+
+## Catalog identity correction invariants
+
+- Every accepted row carries explicit `existing` or `create_new` choices for
+  category, product, listing, and stock with exact IDs/relationships.
+- Existing choices bind expected state hashes, listing/stock versions, and
+  explicit category/product rename intent.
+- V2-024 Plan 16 allocates each independent create-new UUIDv4 once inside the
+  V2-025 caller transaction; V2-025 never generates catalog IDs.
+- Trusted catalog scope is bound from the V2-004 transaction. Raw prior
+  allocation IDs never enter service/request commands; reuse requires a
+  sealed proof derived from locked binding plus allocation-registry facts.
+- One scoped allocation-registry primary key enforces UUID uniqueness across
+  category, product, listing, and stock, including concurrent cross-kind
+  collisions.
+- Barcode, local SKU, category hint, staged-row identity, display similarity,
+  and Gemini output never auto-match catalog identities.
+- V2-025 persists and freezes resolver version, binding hashes, and the
+  complete identity-binding-set hash before approval. Approval, apply,
+  V2-024 command/input/prepared/final receipt, recovery, run detail, and exact
+  stored responses bind that same set hash.
+- V2-024 Plan 16 exclusively owns the forward receipt-hash migration, check,
+  insert trigger, immutability, SQLC query, and evidence. Plan 08 consumes the
+  reviewed receipt column and owns only its V2-025 run, approval-evidence,
+  apply-ledger, binding, and allocation-registry schema.
+- The exact `ApplyLedgerID` is part of the apply request hash,
+  stored-response hash, recovery-fact digest, and typed ledger/receipt
+  agreement; lookup-key equality alone is insufficient.
+- The only `approval_revoked -> review_in_progress` identity unfreeze is the
+  explicitly flagged `RecordDecision` path, guarded by both existing decision
+  and approval capabilities, through
+  `ReopenRevokedCatalogIdentityBindingsForReview`. It advances binding
+  versions once, preserves allocated UUIDs and revoked approval generations,
+  and requires reapproval to insert a new pending ledger.
+- Database enforcement is one V2-025-owned `SECURITY DEFINER` function owned
+  by existing `zapna_core_owner`, with PUBLIC/migrator execute revoked and
+  runtime granted only exact EXECUTE. Security-invoker triggers require both
+  owner context and the function's scoped transaction marker; equivalent
+  runtime DML fails even with a forged marker.
+- Every required/version-1 hash branch uses explicit SQL `IS NOT NULL` before
+  regex validation. Required run states, version-1 evidence/ledger tuples, and
+  apply-linked receipts reject SQL `NULL`.
+- Plan 04 must call the typed V2-024 sequence
+  `Prepare` -> `RecheckFrozenIdentities` -> verification-token
+  `ApplyCatalog`; exact frozen IDs/relationships/hashes/versions/rename intent
+  are locked and rechecked before any upsert.
+- Run-detail SQL/API presence is absent, optional, or required according to
+  the complete 13-state matrix in Plan 08; malformed/partial persisted hashes
+  are corruption, never successful empty values.
+- Same-ID operations serialize and reject stale facts. Independent
+  create-new choices receive distinct IDs. Replay/ambiguous recovery never
+  regenerates a durable identity.
+- V2-033 remains lineage only, V2-068 receives fixed listing/stock coordinates
+  only after catalog application, V2-004 owns transaction/idempotency/RLS, and
+  V2-050 owns routes/OpenAPI/generated clients.
 
 ## Migration reservation
 
@@ -162,6 +233,23 @@ Focused V2-068 schema uses a separately owned migration and must satisfy its
 own migration/environment audit. The V2-025 migration must not create
 V2-068-owned stock-account or commitment objects.
 
+Plan 08 proposes a separate forward-only candidate:
+
+`services/core/migrations/202608010025_v2_025_catalog_identity_binding.sql`
+
+The filename is not reserved until a fresh all-ref, all-worktree, untracked,
+coordinator-registry, and every-declared-environment applied-state/checksum
+audit proves it free and unapplied. Collision selects the next
+coordinator-approved identifier and updates Plans 08-09 before SQL exists.
+An applied identifier is immutable and blocks reuse; never rewrite an applied
+migration.
+
+This V2-025 candidate must not add or alter
+`catalog_publish_ledger.identity_binding_set_hash`. Its implementation base
+must contain the reviewed, coordinator-approved successor to provisional
+V2-024 migration
+`202608010024_v2_024_catalog_publish_identity_receipt.sql`.
+
 ## Development versus release evidence
 
 The legacy V2-024 internal HTTP caller cutover and staging attestations are
@@ -171,8 +259,9 @@ a thin compatibility adapter until an explicit release plan removes it.
 
 ## Completion rule
 
-This plan set is complete only when appended Plan 07 has merged before Plan 05
-and Plan 06 records exact commands, exit codes, selected test counts, zero
+This plan set is complete only when appended Plan 07 has merged before Plan 05,
+V2-024 Plans 16-17 and V2-025 Plans 08-09 are review-clean before Plan 04
+resumes, and Plan 06 records exact commands, exit codes, selected test counts, zero
 skips, artifact paths, generated drift status, and independent
 `APPROVE_SLICE_SCOPE` verdicts for the declared repository scope.
 Terra separately records `APPROVE_PRODUCTION_READY` or
