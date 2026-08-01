@@ -67,6 +67,20 @@ func TestPreviewFixtureBuildsDeterministically(t *testing.T) {
 	}
 }
 
+func TestBuildPreviewPreservesDecisionIDForApprovalIdentity(t *testing.T) {
+	input := validPreviewInput()
+	input.Rows[0].DecisionID = "77777777-7777-4777-8777-777777777777"
+	input.Rows[0].Decision = DecisionAccept
+
+	preview, err := BuildPreview(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := preview.Rows[0].DecisionID; got != input.Rows[0].DecisionID {
+		t.Fatalf("BuildPreview decision id=%q want=%q", got, input.Rows[0].DecisionID)
+	}
+}
+
 func TestPreviewHashStableUnderInputMapAndTimeRepresentationOrder(t *testing.T) {
 	fixture := loadPreviewFixture(t)
 	first, err := BuildPreview(fixture.Input)

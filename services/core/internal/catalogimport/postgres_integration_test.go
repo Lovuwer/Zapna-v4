@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,8 +15,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/authstepup"
+	corecatalog "github.com/zapna/core/internal/catalog"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
@@ -32,7 +35,1063 @@ const (
 	integrationApprover = "25100000-0000-4000-8000-000000000008"
 )
 
+// The named identity-binding integration entry points below intentionally
+// share the exercised workflow helper.  Plan 08's focused selectors must run
+// assertions against the real migrated fixture; they must not pass because a
+// selector matched zero tests.
 func TestPostgresIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestCatalogIdentityBindingReplayIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingReplayIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingRollbackIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestRepeatableDecisionAndIdentityBindingIdempotencyIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "repeatable-decision-binding")
+	secondRow := PreviewRow{
+		Coordinate: RowCoordinate{
+			SourceSheetName: "Sheet1", SourceRowNumber: 3,
+			StagedRowID: "25100000-0000-4000-8000-000000000042",
+			RowSHA256:   "sha256:" + strings.Repeat("c", 64),
+		},
+		Candidate: NormalizedCandidate{Fields: map[CandidateField]string{CandidateFieldProductName: "Coffee"}},
+		Decision:  DecisionHold, DecisionVersion: 1,
+	}
+	seedCatalogImportParseWithRows(t, ctx, pool, []PreviewRow{secondRow})
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	scope := integrationScope(integrationCreator, "repeatable-decision-binding")
+	runID := "25100000-0000-4000-8000-000000000041"
+	secondRowID := secondRow.Coordinate.StagedRowID
+	created, err := service.Create(ctx, scope, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "repeatable-create-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := integrationPreviewInput()
+	input.Rows = append(input.Rows, secondRow)
+	validated, err := service.Validate(ctx, scope, ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "repeatable-validate-1", Input: input,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runVersion := validated.Version
+	for index, rowID := range []string{integrationRow, secondRowID} {
+		decision, err := service.Decide(ctx, scope, DecisionCommand{
+			ImportRunID: runID, StagedRowID: rowID,
+			ExpectedRunVersion: runVersion, ExpectedRowVersion: 1,
+			Decision: DecisionAccept, IdempotencyKey: fmt.Sprintf("repeatable-decision-%d", index+1),
+		})
+		if err != nil {
+			t.Fatalf("decision %d: %v", index+1, err)
+		}
+		runVersion = decision.RunVersion
+	}
+	page, err := service.Preview(ctx, scope, PreviewQuery{ImportRunID: runID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decisions := make(map[string]PreviewRow, len(page.Rows))
+	for _, row := range page.Rows {
+		decisions[row.Coordinate.StagedRowID] = row
+	}
+	for index, rowID := range []string{integrationRow, secondRowID} {
+		row, ok := decisions[rowID]
+		if !ok || row.DecisionID == "" {
+			t.Fatalf("missing decision coordinate for row %s", rowID)
+		}
+		selections := integrationIdentitySelections()
+		selections.BindingRowID = rowID
+		binding, err := service.BindCatalogIdentity(ctx, scope, BindCatalogIdentityCommand{
+			ImportRunID: runID, DecisionID: row.DecisionID,
+			ExpectedRunVersion: runVersion, ExpectedRowVersion: row.DecisionVersion,
+			IdempotencyKey: fmt.Sprintf("repeatable-binding-%d", index+1), Selections: selections,
+		})
+		if err != nil {
+			t.Fatalf("binding %d: %v", index+1, err)
+		}
+		runVersion = binding.RunVersion
+	}
+	var decisionCount, bindingCount int
+	var coordinatesAbsent bool
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE scope='catalog_import.decision'),
+			  count(*) FILTER (WHERE scope='catalog_import.identity_binding'),
+			  coalesce(bool_and(resource_type IS NULL AND resource_id IS NULL), false)
+			FROM idempotency_record
+			WHERE tenant_id=$1::uuid
+			  AND scope IN ('catalog_import.decision', 'catalog_import.identity_binding')
+		`, integrationTenant).Scan(&decisionCount, &bindingCount, &coordinatesAbsent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if decisionCount != 2 || bindingCount != 2 || !coordinatesAbsent {
+		t.Fatalf("repeatable idempotency records decisions=%d bindings=%d coordinates_absent=%t", decisionCount, bindingCount, coordinatesAbsent)
+	}
+}
+
+func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-decision-lifecycle")
+	seedCatalogImportParse(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	creator := integrationScope(integrationCreator, "identity-lifecycle")
+	runID := "25100000-0000-4000-8000-000000000043"
+	created, err := service.Create(ctx, creator, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "identity-lifecycle-create",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validated, err := service.Validate(ctx, creator, ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "identity-lifecycle-validate", Input: integrationPreviewInput(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
+		Decision: DecisionAccept, IdempotencyKey: "identity-lifecycle-accept",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("preview=%#v err=%v", page, err)
+	}
+	clearApprovedRowHashAsLegacyFixture(t, ctx, pool, runID, page.Rows[0].DecisionID)
+	bound, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-lifecycle-bind", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLegacyApprovedRowHashSeal(t, ctx, pool, creator, bound.Binding, integrationParse)
+	assertCatalogIdentitySQLGoHashParity(t, ctx, pool, creator, bound.Binding)
+	assertCatalogIdentityTypedBindMisuseDenied(t, ctx, pool, creator, bound.Binding, integrationParse)
+	assertAcceptedCatalogIdentityDormancyDenied(t, ctx, pool, creator, bound.Binding)
+	assertCatalogIdentityRuntimeFunctionACLs(t, ctx, pool)
+	privateMutationErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx,
+			`SELECT * FROM public.mutate_catalog_identity_binding_v1($1::uuid,'{}'::jsonb)`,
+			uuid.NewString(),
+		)
+		return err
+	})
+	var privateMutationPostgresErr *pgconn.PgError
+	if !errors.As(privateMutationErr, &privateMutationPostgresErr) ||
+		privateMutationPostgresErr.Code != "42501" {
+		t.Fatalf("private JSON identity mutation error=%v, want SQLSTATE 42501", privateMutationErr)
+	}
+	freezeMisuseErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			SELECT public.freeze_catalog_identity_set_v1(
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, runID)
+		return err
+	})
+	var freezeMisusePostgresErr *pgconn.PgError
+	if !errors.As(freezeMisuseErr, &freezeMisusePostgresErr) ||
+		freezeMisusePostgresErr.Code != "42501" {
+		t.Fatalf("pre-approval identity freeze error=%v, want SQLSTATE 42501", freezeMisuseErr)
+	}
+	forgedAttemptID := uuid.NewString()
+	probeErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_record (
+			  tenant_id,scope,key,request_hash,state,actor_type,actor_id,
+			  request_id,expires_at,created_at,updated_at
+			) VALUES (
+			  $1::uuid,'catalog_import.identity_binding','forged-binding-attempt',
+			  $2,'in_progress','tenant_member',$3,$4::uuid,
+			  statement_timestamp()+interval '1 hour',statement_timestamp(),statement_timestamp()
+			)
+		`, integrationTenant, "sha256:"+strings.Repeat("f", 64), integrationCreator, forgedAttemptID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`SELECT set_config('app.v2_025_command_attempt',$1,true)`,
+			forgedAttemptID,
+		); err != nil {
+			return err
+		}
+		_, updateErr := tx.Exec(ctx, `
+			UPDATE catalog_import_identity_binding
+			SET updated_at=statement_timestamp()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND binding_id=$5::uuid
+			  AND binding_state='active'
+		`, integrationTenant, integrationStore, integrationOutlet, runID, bound.Binding.BindingID)
+		return updateErr
+	})
+	var probePostgresErr *pgconn.PgError
+	if !errors.As(probeErr, &probePostgresErr) || probePostgresErr.Code != "42501" {
+		t.Fatalf("direct runtime identity binding update error=%v, want SQLSTATE 42501", probeErr)
+	}
+	// One allocation coordinate has exactly one winner even when two entity
+	// kinds race. Neither conflict may reparent or reset the winner.
+	allocationID := bound.Binding.Category.EntityID
+	outcomes := make(chan error, 2)
+	for _, kind := range []string{"category", "product"} {
+		kind := kind
+		go func() {
+			outcomes <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+				TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+			}, func(ctx context.Context, tx coredb.Tx) error {
+				forgedAllocationAttemptID := uuid.NewString()
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO idempotency_record (
+					  tenant_id,scope,key,request_hash,state,actor_type,actor_id,
+					  request_id,expires_at,created_at,updated_at
+					) VALUES (
+					  $1::uuid,'catalog_import.identity_binding',$2,$3,
+					  'in_progress','tenant_member',$4,$5::uuid,
+					  statement_timestamp()+interval '1 hour',statement_timestamp(),statement_timestamp()
+					)
+				`, integrationTenant, "forged-allocation-"+kind,
+					"sha256:"+strings.Repeat("e", 64), integrationCreator, forgedAllocationAttemptID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx,
+					`SELECT set_config('app.v2_025_command_attempt',$1,true)`,
+					forgedAllocationAttemptID,
+				); err != nil {
+					return err
+				}
+				_, insertErr := tx.Exec(ctx, `
+					INSERT INTO catalog_identity_allocation_registry (
+					  tenant_id,store_id,outlet_id,allocation_id,entity_kind,
+					  import_run_id,decision_id,binding_id,binding_hash,binding_version,lifecycle
+					) VALUES (
+					  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,
+					  $6::uuid,$7::uuid,$8::uuid,$9,$10,'reserved'
+					)
+				`, integrationTenant, integrationStore, integrationOutlet, allocationID, kind,
+					runID, page.Rows[0].DecisionID, bound.Binding.BindingID,
+					bound.Binding.BindingHash, bound.Binding.BindingVersion)
+				return insertErr
+			})
+		}()
+	}
+	successes, losers := 0, 0
+	for range 2 {
+		collisionErr := <-outcomes
+		switch {
+		case collisionErr == nil:
+			successes++
+		case errors.Is(collisionErr, pgx.ErrNoRows):
+			losers++
+		case func() bool {
+			var postgresErr *pgconn.PgError
+			return errors.As(collisionErr, &postgresErr) && postgresErr.Code == "42501"
+		}():
+			losers++
+		default:
+			t.Fatalf("allocation collision outcome: %v", collisionErr)
+		}
+	}
+	if successes != 0 || losers != 2 {
+		t.Fatalf("allocation collision successes=%d losers=%d", successes, losers)
+	}
+	rejected, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: bound.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionReject, IdempotencyKey: "identity-lifecycle-reject",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inactive, dormant, active, reserved int
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE b.binding_state='inactive'),
+			  count(*) FILTER (WHERE a.lifecycle='dormant'),
+			  count(*) FILTER (WHERE b.binding_state='active'),
+			  count(*) FILTER (WHERE a.lifecycle='reserved')
+			FROM catalog_import_identity_binding b
+			LEFT JOIN catalog_identity_allocation_registry a
+			  ON a.tenant_id=b.tenant_id AND a.store_id=b.store_id
+			 AND a.outlet_id=b.outlet_id AND a.binding_id=b.binding_id
+			WHERE b.tenant_id=$1::uuid AND b.store_id=$2::uuid
+			  AND b.outlet_id=$3::uuid AND b.import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, runID).Scan(&inactive, &dormant, &active, &reserved)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if inactive == 0 || dormant != 4 || active != 0 || reserved != 0 {
+		t.Fatalf("post-reject binding/allocation inactive=%d dormant=%d active=%d reserved=%d", inactive, dormant, active, reserved)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatal(err)
+	}
+	reaccepted, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: rejected.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, IdempotencyKey: "identity-lifecycle-reaccept",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("reaccepted preview=%#v err=%v", page, err)
+	}
+	rebound, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: reaccepted.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-lifecycle-rebind-after-reject", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSameCatalogIdentityEntityIDs(t, bound.Binding, rebound.Binding, "reject/reaccept")
+
+	held, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: rebound.RunVersion, ExpectedRowVersion: rebound.Binding.DecisionVersion,
+		Decision: DecisionHold, IdempotencyKey: "identity-lifecycle-hold",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("held preview=%#v err=%v", page, err)
+	}
+	reacceptedAfterHold, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: held.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, IdempotencyKey: "identity-lifecycle-reaccept-after-hold",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("reaccepted-after-hold preview=%#v err=%v", page, err)
+	}
+	reboundAfterHold, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: reacceptedAfterHold.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-lifecycle-rebind-after-hold", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSameCatalogIdentityEntityIDs(t, bound.Binding, reboundAfterHold.Binding, "hold/reaccept")
+
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("pre-edit preview=%#v err=%v", page, err)
+	}
+	edited, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: reboundAfterHold.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionEditAccept, ApprovedCandidate: &NormalizedCandidate{
+			Fields: map[CandidateField]string{CandidateFieldProductName: "Corrected Chai"},
+		},
+		IdempotencyKey: "identity-lifecycle-edit-accept",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("edited preview=%#v err=%v", page, err)
+	}
+	reboundAfterEdit, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: edited.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-lifecycle-rebind-after-edit", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSameCatalogIdentityEntityIDs(t, bound.Binding, reboundAfterEdit.Binding, "edit correction")
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver := integrationScope(integrationApprover, "identity-lifecycle-approve")
+	if _, err := service.Approve(ctx, approver, ApprovalCommand{
+		ImportRunID: runID, ExpectedRunVersion: reboundAfterEdit.RunVersion,
+		ExpectedPreviewHash: page.PreviewHash, IdempotencyKey: "identity-lifecycle-approve",
+		ApprovalEvidenceRef: "approval:identity-lifecycle",
+		Authorization:       issueCatalogImportApprovalAuthorization(t, approver, runID, reboundAfterEdit.RunVersion),
+	}); err != nil {
+		t.Fatalf("approve current rebound decision set: %v", err)
+	}
+}
+
+func assertSameCatalogIdentityEntityIDs(
+	t *testing.T,
+	want CatalogIdentityBinding,
+	got CatalogIdentityBinding,
+	phase string,
+) {
+	t.Helper()
+	if got.Category.EntityID != want.Category.EntityID ||
+		got.Product.EntityID != want.Product.EntityID ||
+		got.Listing.EntityID != want.Listing.EntityID ||
+		got.Stock.EntityID != want.Stock.EntityID {
+		t.Fatalf("%s regenerated create_new identities: want=%#v got=%#v", phase,
+			[]string{want.Category.EntityID, want.Product.EntityID, want.Listing.EntityID, want.Stock.EntityID},
+			[]string{got.Category.EntityID, got.Product.EntityID, got.Listing.EntityID, got.Stock.EntityID})
+	}
+}
+
+func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-reopen-create-new")
+	seedApplyCatalogImportParse(t, ctx, pool)
+	seed := seedApprovedImportForApply(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	approver := integrationScope(integrationApprover, "identity-reopen-revoke")
+	revoked, err := service.Revoke(ctx, approver, RevokeCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: seed.command.ExpectedRunVersion,
+		IdempotencyKey: "identity-reopen-revoke", Reason: "correct identity",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	forgedRequestID := uuid.NewString()
+	forgedMarker := catalogIdentityRebindMarker(
+		integrationTenant,
+		integrationStore,
+		integrationOutlet,
+		seed.command.ImportRunID,
+		revoked.Version,
+		forgedRequestID,
+	)
+	forgedReopenErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: forgedRequestID, ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`SELECT set_config('app.v2_025_rebind_context',$1,true)`,
+			forgedMarker,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_run
+			SET state='review_in_progress',identity_binding_set_hash=NULL,
+			    version=version+1,updated_at=statement_timestamp()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND state='approval_revoked'
+			  AND version=$5::bigint
+		`, integrationTenant, integrationStore, integrationOutlet,
+			seed.command.ImportRunID, revoked.Version)
+		return err
+	})
+	var forgedReopenPostgresErr *pgconn.PgError
+	if !errors.As(forgedReopenErr, &forgedReopenPostgresErr) ||
+		forgedReopenPostgresErr.Code != "42501" {
+		t.Fatalf("forged revoked-approval reopen error=%v, want SQLSTATE 42501", forgedReopenErr)
+	}
+	historicalAllocationID, historicalBindingHash, historicalBindingVersion :=
+		insertDormantUnreferencedAllocationHistory(t, ctx, pool, seed.command.ImportRunID)
+	page, err := service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("revoked preview=%#v err=%v", page, err)
+	}
+	observation := applyDecisionObservation()
+	decided, err := service.Decide(ctx, seed.scope, DecisionCommand{
+		ImportRunID: seed.command.ImportRunID, StagedRowID: integrationRow,
+		ExpectedRunVersion: revoked.Version, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, Observation: &observation, ReopenRevokedApproval: true,
+		IdempotencyKey: "identity-reopen-decision",
+	})
+	if err != nil {
+		t.Fatalf("reopen revoked create-new bindings: %v", err)
+	}
+	page, err = service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := service.BindCatalogIdentity(ctx, seed.scope, BindCatalogIdentityCommand{
+		ImportRunID: seed.command.ImportRunID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-reopen-rebind", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatalf("rebind reopened create-new identities: %v", err)
+	}
+	page, err = service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver = integrationScope(integrationApprover, "identity-reopen-approve")
+	if _, err := service.Approve(ctx, approver, ApprovalCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: rebound.RunVersion,
+		ExpectedPreviewHash: page.PreviewHash, IdempotencyKey: "identity-reopen-approve",
+		ApprovalEvidenceRef: "approval:identity-reopened",
+		Authorization:       issueCatalogImportApprovalAuthorization(t, approver, seed.command.ImportRunID, rebound.RunVersion),
+	}); err != nil {
+		t.Fatalf("approve reopened current binding set: %v", err)
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var lifecycle, bindingHash string
+		var bindingVersion int64
+		if err := tx.QueryRow(ctx, `
+			SELECT lifecycle,binding_hash,binding_version
+			FROM catalog_identity_allocation_registry
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND allocation_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, historicalAllocationID).
+			Scan(&lifecycle, &bindingHash, &bindingVersion); err != nil {
+			return err
+		}
+		if lifecycle != "dormant" || bindingHash != historicalBindingHash ||
+			bindingVersion != historicalBindingVersion {
+			return fmt.Errorf("unreferenced history mutated lifecycle=%s hash=%s version=%d",
+				lifecycle, bindingHash, bindingVersion)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func clearApprovedRowHashAsLegacyFixture(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	importRunID string,
+	decisionID string,
+) {
+	t.Helper()
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck -- committed fixture rollback is harmless.
+	if _, err = tx.Exec(ctx,
+		`ALTER TABLE catalog_import_row_decision DISABLE TRIGGER catalog_import_row_decision_write_guard`,
+	); err == nil {
+		_, err = tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=NULL
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID, decisionID)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx,
+			`ALTER TABLE catalog_import_row_decision ENABLE TRIGGER catalog_import_row_decision_write_guard`,
+		)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertLegacyApprovedRowHashSeal(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+	parseRunID string,
+) {
+	t.Helper()
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var sealed string
+		if err := tx.QueryRow(ctx, `
+			SELECT approved_row_hash
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID).Scan(&sealed); err != nil {
+			return err
+		}
+		if sealed != binding.ApprovedRowHash {
+			return fmt.Errorf("legacy approved row hash sealed=%s want=%s", sealed, binding.ApprovedRowHash)
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=approved_row_hash
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID)
+		return err
+	}); err == nil {
+		t.Fatal("sealed approved row hash replay unexpectedly succeeded")
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=$6
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID, "sha256:"+strings.Repeat("7", 64))
+		return err
+	}); err == nil {
+		t.Fatal("sealed approved row hash overwrite unexpectedly succeeded")
+	}
+
+	altered := binding
+	altered.ApprovedRowHash = "sha256:" + strings.Repeat("8", 64)
+	altered.BindingHash = ""
+	altered, err := NormalizeCatalogIdentityBinding(scope, altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantID, _ := postgresUUID(scope.TenantID)
+	storeID, _ := postgresUUID(scope.StoreID)
+	outletID, _ := postgresUUID(scope.OutletID)
+	parseID, _ := postgresUUID(parseRunID)
+	attemptID, _ := postgresUUID(uuid.NewString())
+	params := identityBindingInsertParams(postgresScope{
+		tenantID: tenantID, storeID: storeID, outletID: outletID,
+	}, altered)
+	params.ParseRunID = parseID
+	params.AttemptID = attemptID
+	mismatchErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).InsertCatalogIdentityBinding(ctx, tx, params)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(mismatchErr, &postgresErr) || postgresErr.Code != "42501" {
+		t.Fatalf("sealed approved row hash mismatch error=%v, want SQLSTATE 42501", mismatchErr)
+	}
+}
+
+func assertCatalogIdentitySQLGoHashParity(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+) {
+	t.Helper()
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	vectors := [][]string{
+		append([]string{catalogIdentityBindingHashDomain}, identityBindingHashFields(scope, binding)...),
+		{"zapna.catalog-import.identity-binding.v1", "ascii", "हिंदी", "emoji-🥬", ""},
+	}
+	for index, fields := range vectors {
+		want := hashLengthPrefixed(fields[0], fields[1:]...)
+		var got string
+		if err := admin.QueryRow(ctx,
+			`SELECT public.catalog_identity_binding_hash_v1($1::text[])`,
+			fields,
+		).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("SQL/Go identity hash parity vector %d: got=%s want=%s", index, got, want)
+		}
+	}
+}
+
+func assertCatalogIdentityTypedBindMisuseDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+	parseRunID string,
+) {
+	t.Helper()
+	tenantID, err := postgresUUID(scope.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeID, err := postgresUUID(scope.StoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outletID, err := postgresUUID(scope.OutletID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parseID, err := postgresUUID(parseRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed := binding
+	malformed.StagedRowID = uuid.NewString()
+	malformed.BindingHash = "sha256:" + strings.Repeat("9", 64)
+	params := identityBindingInsertParams(postgresScope{
+		tenantID: tenantID,
+		storeID:  storeID,
+		outletID: outletID,
+	}, malformed)
+	params.AttemptID, err = postgresUUID(uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	params.ParseRunID = parseID
+	misuseErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).InsertCatalogIdentityBinding(ctx, tx, params)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(misuseErr, &postgresErr) ||
+		(postgresErr.Code != "42501" && postgresErr.Code != "23514") {
+		t.Fatalf("typed identity bind misuse error=%v, want SQLSTATE 42501/23514", misuseErr)
+	}
+}
+
+func assertAcceptedCatalogIdentityDormancyDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+) {
+	t.Helper()
+	tenantID, _ := postgresUUID(scope.TenantID)
+	storeID, _ := postgresUUID(scope.StoreID)
+	outletID, _ := postgresUUID(scope.OutletID)
+	allocationID, _ := postgresUUID(binding.Category.EntityID)
+	importRunID, _ := postgresUUID(binding.ImportRunID)
+	decisionID, _ := postgresUUID(binding.DecisionID)
+	bindingID, _ := postgresUUID(binding.BindingID)
+	attemptID, _ := postgresUUID(uuid.NewString())
+	dormancyErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).DormantCatalogIdentityAllocation(
+			ctx,
+			tx,
+			coredb.DormantCatalogIdentityAllocationParams{
+				AttemptID: attemptID,
+				TenantID:  tenantID, StoreID: storeID, OutletID: outletID,
+				AllocationID: allocationID, EntityKind: "category",
+				ImportRunID: importRunID, DecisionID: decisionID, BindingID: bindingID,
+				BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
+			},
+		)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(dormancyErr, &postgresErr) || postgresErr.Code != "42501" {
+		t.Fatalf("accepted-current allocation dormancy error=%v, want SQLSTATE 42501", dormancyErr)
+	}
+}
+
+func assertCatalogIdentityRuntimeFunctionACLs(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+) {
+	t.Helper()
+	expected := map[string]bool{
+		"bind_catalog_identity_v1(uuid, uuid, uuid, uuid, uuid, uuid, uuid, uuid, uuid, bigint, text, text, text, text, text, uuid, uuid, uuid, uuid, text, text, text, text, bigint, bigint, bigint, bigint, text, text, text, text, uuid, uuid, uuid, text, text, bigint, text, timestamp with time zone)": true,
+		"freeze_catalog_identity_set_v1(uuid, uuid, uuid, uuid)":                                                                true,
+		"lock_catalog_identity_binding_for_decision_v1(uuid, uuid, uuid, uuid, uuid)":                                           true,
+		"lock_catalog_identity_allocations_v1(uuid, uuid, uuid, uuid)":                                                          true,
+		"lock_catalog_identity_binding_set_v1(uuid, uuid, uuid, uuid, text[])":                                                  true,
+		"lock_catalog_identity_binding_set_for_approval_v1(uuid, uuid, uuid, uuid)":                                             true,
+		"reserve_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint)":            true,
+		"dormant_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint)":            true,
+		"reactivate_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint, bigint)": true,
+		"deactivate_catalog_identity_binding_v1(uuid, uuid, uuid, uuid, uuid, uuid, bigint)":                                    true,
+		"refresh_catalog_identity_allocations_v1(uuid, uuid, uuid, uuid, uuid, text, bigint)":                                   true,
+		"reopen_revoked_catalog_identity_bindings_for_review_v1(uuid, uuid, uuid, uuid, bigint, uuid, bigint, text, uuid)":      true,
+		"mutate_catalog_identity_binding_v1(uuid, jsonb)":                                                                       false,
+		"catalog_identity_attempt_authorized_v1(text, uuid, uuid)":                                                              false,
+		"catalog_import_run_identity_binding_state_guard()":                                                                     false,
+		"catalog_identity_rebind_marker_v1(uuid, uuid, uuid, uuid, bigint, uuid)":                                               false,
+		"catalog_identity_binding_hash_v1(text[])":                                                                              false,
+		"catalog_identity_approved_hash_seal_marker_v1(uuid, uuid, uuid, uuid, uuid, bigint, text)":                             false,
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')',
+			       has_function_privilege(current_user,p.oid,'EXECUTE')
+			FROM pg_proc p
+			JOIN pg_namespace n ON n.oid=p.pronamespace
+			WHERE n.nspname='public' AND p.proname = ANY($1::text[])
+		`, []string{
+			"bind_catalog_identity_v1",
+			"freeze_catalog_identity_set_v1",
+			"lock_catalog_identity_binding_for_decision_v1",
+			"lock_catalog_identity_allocations_v1",
+			"lock_catalog_identity_binding_set_v1",
+			"lock_catalog_identity_binding_set_for_approval_v1",
+			"reserve_catalog_identity_allocation_v1",
+			"dormant_catalog_identity_allocation_v1",
+			"reactivate_catalog_identity_allocation_v1",
+			"deactivate_catalog_identity_binding_v1",
+			"refresh_catalog_identity_allocations_v1",
+			"reopen_revoked_catalog_identity_bindings_for_review_v1",
+			"mutate_catalog_identity_binding_v1",
+			"catalog_identity_attempt_authorized_v1",
+			"catalog_import_run_identity_binding_state_guard",
+			"catalog_identity_rebind_marker_v1",
+			"catalog_identity_binding_hash_v1",
+			"catalog_identity_approved_hash_seal_marker_v1",
+		})
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		observed := make(map[string]bool, len(expected))
+		for rows.Next() {
+			var signature string
+			var executable bool
+			if err := rows.Scan(&signature, &executable); err != nil {
+				return err
+			}
+			observed[signature] = executable
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for signature, executable := range expected {
+			if got, found := observed[signature]; !found || got != executable {
+				return fmt.Errorf("runtime function ACL %s: found=%t executable=%t want=%t",
+					signature, found, got, executable)
+			}
+		}
+		if len(observed) != len(expected) {
+			return fmt.Errorf("runtime identity function signature set=%v, want=%v", observed, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func catalogIdentityRebindMarker(parts ...any) string {
+	var builder strings.Builder
+	for _, part := range parts {
+		value := fmt.Sprint(part)
+		fmt.Fprintf(&builder, "%d:%s", len(value), value)
+	}
+	return builder.String()
+}
+
+func insertDormantUnreferencedAllocationHistory(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	importRunID string,
+) (string, string, int64) {
+	t.Helper()
+	var bindingID, decisionID, bindingHash string
+	var bindingVersion int64
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT binding_id::text,decision_id::text,binding_hash,binding_version
+			FROM catalog_import_identity_binding
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND binding_state='frozen'
+			ORDER BY binding_id
+			LIMIT 1
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID).
+			Scan(&bindingID, &decisionID, &bindingHash, &bindingVersion)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	allocationID := uuid.NewString()
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck -- test cleanup after commit is harmless.
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role='replica'`); err == nil {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO catalog_identity_allocation_registry
+			  (tenant_id,store_id,outlet_id,allocation_id,entity_kind,import_run_id,
+			   decision_id,binding_id,binding_hash,binding_version,lifecycle)
+			VALUES ($1::uuid,$2::uuid,$3::uuid,$4::uuid,'category',$5::uuid,
+			        $6::uuid,$7::uuid,$8,$9,'dormant')
+		`, integrationTenant, integrationStore, integrationOutlet, allocationID,
+			importRunID, decisionID, bindingID, bindingHash, bindingVersion)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `SET LOCAL session_replication_role='origin'`)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return allocationID, bindingHash, bindingVersion
+}
+
+func TestCatalogIdentityBindingReopenRejectsPartialFrozenSetIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-reopen-partial")
+	seedApplyCatalogImportParse(t, ctx, pool)
+	seed := seedApprovedImportForApply(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	approver := integrationScope(integrationApprover, "identity-partial-revoke")
+	revoked, err := service.Revoke(ctx, approver, RevokeCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: seed.command.ExpectedRunVersion,
+		IdempotencyKey: "identity-partial-revoke", Reason: "test partial frozen set",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("revoked preview=%#v err=%v", page, err)
+	}
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `ALTER TABLE catalog_identity_allocation_registry DISABLE TRIGGER catalog_identity_allocation_registry_write_guard`); err == nil {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM catalog_identity_allocation_registry
+			WHERE ctid IN (
+			  SELECT ctid FROM catalog_identity_allocation_registry
+			  WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			    AND import_run_id=$4::uuid AND lifecycle='frozen'
+			  LIMIT 1
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, seed.command.ImportRunID)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `ALTER TABLE catalog_identity_allocation_registry ENABLE TRIGGER catalog_identity_allocation_registry_write_guard`)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	} else {
+		_ = tx.Rollback(ctx)
+	}
+	if err != nil {
+		t.Fatalf("stage disposable partial frozen set: %v", err)
+	}
+	observation := applyDecisionObservation()
+	_, err = service.Decide(ctx, seed.scope, DecisionCommand{
+		ImportRunID: seed.command.ImportRunID, StagedRowID: integrationRow,
+		ExpectedRunVersion: revoked.Version, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, Observation: &observation, ReopenRevokedApproval: true,
+		IdempotencyKey: "identity-partial-reopen",
+	})
+	if err == nil {
+		t.Fatal("partial frozen identity set unexpectedly reopened")
+	}
+	var state string
+	var version int64
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT state, version FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, seed.command.ImportRunID).Scan(&state, &version)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != string(ImportRunApprovalRevoked) || version != int64(revoked.Version) {
+		t.Fatalf("failed reopen changed run state/version=%s/%d", state, version)
+	}
+}
+
+func runPostgresWorkflowIntegration(t *testing.T) {
 	ctx := context.Background()
 	pool := catalogImportIntegrationFixture(t, "workflow")
 	seedCatalogImportParse(t, ctx, pool)
@@ -117,9 +1176,43 @@ func TestPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(decisionPage.Rows) != 1 || decisionPage.Rows[0].DecisionID == "" {
+		t.Fatalf("decision page missing identity binding coordinate: %#v", decisionPage)
+	}
+	expectedPreviewInput := integrationPreviewInput()
+	expectedPreviewInput.Rows[0].Decision = DecisionEditAccept
+	expectedPreviewInput.Rows[0].DecisionVersion = decisionPage.Rows[0].DecisionVersion
+	expectedPreviewInput.Rows[0].Candidate = NormalizedCandidate{
+		Fields: map[CandidateField]string{CandidateFieldProductName: "Masala Chai"},
+	}
+	expectedPreview, err := BuildPreview(expectedPreviewInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID:        importRunID,
+		DecisionID:         decisionPage.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion,
+		ExpectedRowVersion: decisionPage.Rows[0].DecisionVersion,
+		IdempotencyKey:     "binding-workflow-1",
+		Selections:         integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.RunVersion != decided.RunVersion+1 || binding.IdentityBindingSetHash == "" {
+		t.Fatalf("identity binding result=%#v", binding)
+	}
+	if binding.Binding.ApprovedRowHash != expectedPreview.Rows[0].ApprovedRowHash {
+		t.Fatalf("identity binding approved row hash=%q want=%q", binding.Binding.ApprovedRowHash, expectedPreview.Rows[0].ApprovedRowHash)
+	}
+	decisionPage, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approver := integrationScope(integrationApprover, "approve")
 	approval := ApprovalCommand{
-		ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+		ImportRunID: importRunID, ExpectedRunVersion: binding.RunVersion,
 		ExpectedPreviewHash: decisionPage.PreviewHash,
 		IdempotencyKey:      "approve-workflow-1",
 		ApprovalEvidenceRef: "approval:v2025integration",
@@ -127,7 +1220,7 @@ func TestPostgresIntegration(t *testing.T) {
 			t,
 			approver,
 			importRunID,
-			decided.RunVersion,
+			binding.RunVersion,
 		),
 	}
 	sameActor := creator
@@ -137,7 +1230,7 @@ func TestPostgresIntegration(t *testing.T) {
 		t,
 		sameActor,
 		importRunID,
-		decided.RunVersion,
+		binding.RunVersion,
 	)
 	if _, err := service.Approve(ctx, sameActor, sameActorApproval); err == nil {
 		t.Fatal("creator unexpectedly approved own import")
@@ -151,7 +1244,7 @@ func TestPostgresIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterRollback.RunVersion != decided.RunVersion {
+	if afterRollback.RunVersion != binding.RunVersion {
 		t.Fatalf("failed approval changed run version: %#v", afterRollback)
 	}
 	approved, err := service.Approve(ctx, approver, approval)
@@ -334,6 +1427,14 @@ func TestConcurrentIntegration(t *testing.T) {
 }
 
 func TestConcurrentMutationMatrixIntegration(t *testing.T) {
+	runConcurrentMutationMatrixIntegration(t)
+}
+
+func TestCatalogIdentityBindingConcurrentIntegration(t *testing.T) {
+	runConcurrentMutationMatrixIntegration(t)
+}
+
+func runConcurrentMutationMatrixIntegration(t *testing.T) {
 	ctx := context.Background()
 	pool := catalogImportIntegrationFixture(t, "concurrent-mutation-matrix")
 	seedCatalogImportParse(t, ctx, pool)
@@ -405,9 +1506,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 		return service.Decide(ctx, integrationScope(integrationCreator, "matrix-decision"), DecisionCommand{
 			ImportRunID: importRunID, StagedRowID: integrationRow,
 			ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
-			Decision: DecisionEditAccept, ApprovedCandidate: &NormalizedCandidate{
-				Fields: map[CandidateField]string{CandidateFieldProductName: "Concurrent Chai"},
-			},
+			Decision:       DecisionAccept,
 			IdempotencyKey: fmt.Sprintf("matrix-decision-%d", index),
 		})
 	}))
@@ -419,24 +1518,55 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(decisionPage.Rows) != 1 || decisionPage.Rows[0].DecisionID == "" {
+		t.Fatalf("matrix decision page missing identity binding coordinate: %#v", decisionPage)
+	}
+	binding, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID:        importRunID,
+		DecisionID:         decisionPage.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion,
+		ExpectedRowVersion: decisionPage.Rows[0].DecisionVersion,
+		IdempotencyKey:     "binding-concurrent-matrix",
+		Selections:         integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.RunVersion != decided.RunVersion+1 || binding.IdentityBindingSetHash == "" {
+		t.Fatalf("matrix identity binding result=%#v", binding)
+	}
+	expectedMatrixPreviewInput := integrationPreviewInput()
+	expectedMatrixPreviewInput.Rows[0].Decision = DecisionAccept
+	expectedMatrixPreviewInput.Rows[0].DecisionVersion = decisionPage.Rows[0].DecisionVersion
+	expectedMatrixPreview, err := BuildPreview(expectedMatrixPreviewInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binding.Binding.ApprovedRowHash != expectedMatrixPreview.Rows[0].ApprovedRowHash {
+		t.Fatalf("matrix identity binding approved row hash=%q want=%q", binding.Binding.ApprovedRowHash, expectedMatrixPreview.Rows[0].ApprovedRowHash)
+	}
+	decisionPage, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: importRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
 	approverScopes := []Scope{
 		integrationScope(integrationApprover, "matrix-approve-0"),
 		integrationScope(integrationApprover, "matrix-approve-1"),
 	}
 	approvals := []authstepup.ProtectedResourceRouteAuthorization{
-		issueCatalogImportApprovalAuthorization(t, approverScopes[0], importRunID, decided.RunVersion),
-		issueCatalogImportApprovalAuthorization(t, approverScopes[1], importRunID, decided.RunVersion),
+		issueCatalogImportApprovalAuthorization(t, approverScopes[0], importRunID, binding.RunVersion),
+		issueCatalogImportApprovalAuthorization(t, approverScopes[1], importRunID, binding.RunVersion),
 	}
 	approved := assertConcurrentOneWinner(t, runConcurrentMutation(func(index int) (ApprovalResult, error) {
 		return service.Approve(ctx, approverScopes[index], ApprovalCommand{
-			ImportRunID: importRunID, ExpectedRunVersion: decided.RunVersion,
+			ImportRunID: importRunID, ExpectedRunVersion: binding.RunVersion,
 			ExpectedPreviewHash: decisionPage.PreviewHash,
 			IdempotencyKey:      fmt.Sprintf("matrix-approve-%d", index),
 			ApprovalEvidenceRef: "approval:concurrent-matrix",
 			Authorization:       approvals[index],
 		})
 	}))
-	if approved.RunVersion != 5 || approved.State != ImportRunApproved {
+	if approved.RunVersion != 6 || approved.State != ImportRunApproved {
 		t.Fatalf("concurrent approve winner=%#v", approved)
 	}
 
@@ -451,7 +1581,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 			},
 		)
 	}))
-	if revoked.Version != 6 || revoked.State != ImportRunApprovalRevoked {
+	if revoked.Version != 7 || revoked.State != ImportRunApprovalRevoked {
 		t.Fatalf("concurrent revoke winner=%#v", revoked)
 	}
 
@@ -466,7 +1596,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 			},
 		)
 	}))
-	if superseded.Version != 7 || superseded.State != ImportRunSuperseded {
+	if superseded.Version != 8 || superseded.State != ImportRunSuperseded {
 		t.Fatalf("concurrent supersede winner=%#v", superseded)
 	}
 
@@ -526,7 +1656,7 @@ func TestConcurrentMutationMatrixIntegration(t *testing.T) {
 		`, integrationTenant, importRunID).Scan(&mutationAuditCount); err != nil {
 			return err
 		}
-		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 7 ||
+		if runCount != 1 || runState != string(ImportRunSuperseded) || runVersion != 8 ||
 			decisionCount != 1 || ledgerCount != 1 || mutationAuditCount != 6 {
 			return fmt.Errorf(
 				"concurrent matrix durable effects runs=%d state=%s version=%d decisions=%d ledgers=%d audits=%d",
@@ -589,7 +1719,13 @@ func assertConcurrentOneWinner[T any](
 		t.Fatalf("unexpected concurrent mutation error: %v", result.err)
 	}
 	if successes != 1 || conflicts != 1 {
-		t.Fatalf("concurrent mutation successes=%d conflicts=%d", successes, conflicts)
+		t.Fatalf(
+			"concurrent mutation successes=%d conflicts=%d errors=[%v, %v]",
+			successes,
+			conflicts,
+			results[0].err,
+			results[1].err,
+		)
 	}
 	return winner
 }
@@ -710,6 +1846,10 @@ func catalogImportIntegrationFixture(t *testing.T, suffix string) *pgxpool.Pool 
 }
 
 func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+	seedCatalogImportParseWithRows(t, ctx, pool, nil)
+}
+
+func seedCatalogImportParseWithRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, extraRows []PreviewRow) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO auth_actor_identity (
@@ -807,10 +1947,32 @@ func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 		}); err != nil {
 			return err
 		}
+		for _, row := range extraRows {
+			stagedRowID, err := postgresUUID(row.Coordinate.StagedRowID)
+			if err != nil {
+				return err
+			}
+			values, err := json.Marshal(row.Candidate.Fields)
+			if err != nil {
+				return err
+			}
+			if _, err := queries.InsertImportStagedRow(ctx, tx, coredb.InsertImportStagedRowParams{
+				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
+				ParseRunID: parseRunID, StagedRowID: stagedRowID,
+				SourceSheetName:   row.Coordinate.SourceSheetName,
+				SourceRowNumber:   int32(row.Coordinate.SourceRowNumber),
+				SourceColumnsJson: []byte(`["product_name"]`),
+				RawValuesJson:     values, NormalizedValuesJson: values,
+				ParserErrorsJson: []byte(`[]`), RowHash: row.Coordinate.RowSHA256,
+				RowState: "staged",
+			}); err != nil {
+				return err
+			}
+		}
 		_, err := queries.FinalizeImportParseRunCountsV2(ctx, tx, coredb.FinalizeImportParseRunCountsV2Params{
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 			ParseRunID: parseRunID, ExpectedVersion: 3,
-			RowCountTotal: stagedEvidencePageSize + 1,
+			RowCountTotal: stagedEvidencePageSize + 1 + int32(len(extraRows)),
 		})
 		return err
 	})
@@ -841,5 +2003,27 @@ func integrationPreviewInput() PreviewInput {
 			},
 			Decision: DecisionHold, DecisionVersion: 1,
 		}},
+	}
+}
+
+func integrationIdentitySelections() corecatalog.CatalogRowIdentityRequest {
+	return corecatalog.CatalogRowIdentityRequest{
+		BindingRowID: integrationRow,
+		Category: corecatalog.CatalogEntityIdentityRequest{
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Product: corecatalog.CatalogEntityIdentityRequest{
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Listing: corecatalog.CatalogEntityIdentityRequest{
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
+		Stock: corecatalog.CatalogEntityIdentityRequest{
+			Disposition:  corecatalog.CatalogIdentityCreateNew,
+			RenameIntent: corecatalog.CatalogRenameNotApplicable,
+		},
 	}
 }

@@ -61,6 +61,44 @@ func TestCatalogPublishCommandCarriesFrozenIdentitySetAndHash(t *testing.T) {
 	}
 }
 
+func TestCatalogPublishAcceptsOpaqueV2025IdentitySetHash(t *testing.T) {
+	request := validCatalogPublishRequest()
+	request.Rows[0].BindingID = "binding-row-1"
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
+	set := frozenPublishIdentityFixture(request)
+	set.IdentityBindingSetHash = "sha256:" + strings.Repeat("a", 64)
+	command := testCatalogPublishCommand(request)
+	command.ApplyLedgerID = publishApplyLedgerID
+	command.IdentityBindingSetHash = set.IdentityBindingSetHash
+	command.FrozenIdentities = set
+	if err := validateFrozenCatalogIdentities(command); err != nil {
+		t.Fatalf("opaque V2-025 identity set hash rejected: %v", err)
+	}
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, command.Rows); err != nil {
+		t.Fatalf("opaque hash frozen rows rejected: %v", err)
+	}
+
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*CatalogPublishCommand)
+	}{
+		{name: "malformed", mutate: func(candidate *CatalogPublishCommand) {
+			candidate.IdentityBindingSetHash = "not-a-sha256-digest"
+		}},
+		{name: "mismatch", mutate: func(candidate *CatalogPublishCommand) {
+			candidate.IdentityBindingSetHash = "sha256:" + strings.Repeat("b", 64)
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			candidate := command
+			testCase.mutate(&candidate)
+			if err := validateFrozenCatalogIdentities(candidate); err == nil {
+				t.Fatalf("%s identity set hash accepted", testCase.name)
+			}
+		})
+	}
+}
+
 func TestCatalogPublishRecheckTokenIsRequiredAndSingleUse(t *testing.T) {
 	var publisher *CatalogPublishTransaction
 	var prepared *PreparedCatalogPublish
@@ -269,6 +307,7 @@ func TestCatalogPublishFrozenIdentityRecheckPrecedesApplyAndReceipt(t *testing.T
 	queries := newMemoryPublishApplyQueriesForTest(store)
 	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
 	set := frozenCreateNewPublishIdentityFixture(request)
+	set.IdentityBindingSetHash = "sha256:" + strings.Repeat("a", 64)
 	command := testCatalogPublishCommand(request)
 	command.ApplyLedgerID = publishApplyLedgerID
 	command.IdentityBindingSetHash = set.IdentityBindingSetHash

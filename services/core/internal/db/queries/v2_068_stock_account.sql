@@ -113,6 +113,8 @@ UPDATE public.stock_snapshot
 SET
   quantity_available = @quantity_available::text,
   stock_state = @stock_state::text,
+  source_import_run_id = @source_import_run_id::uuid,
+  freshness_at = @freshness_at::timestamptz,
   version = version + 1,
   updated_at = @updated_at::timestamptz
 WHERE tenant_id = @tenant_id

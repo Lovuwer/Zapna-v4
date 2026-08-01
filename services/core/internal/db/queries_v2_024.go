@@ -381,6 +381,7 @@ type CatalogPublishLedger struct {
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
 	IdentityBindingSetHash    sql.NullString
+	CatalogPublishInputHash   sql.NullString
 	CreatedAt                 time.Time
 }
 
@@ -413,6 +414,7 @@ type InsertCatalogPublishLedgerParams struct {
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
 	IdentityBindingSetHash    sql.NullString
+	CatalogPublishInputHash   sql.NullString
 }
 
 type GetCatalogPublishLedgersBySourceImportRunParams struct {
@@ -880,8 +882,9 @@ func catalogPublishLedger(row v2024sqlc.CatalogPublishLedger) CatalogPublishLedg
 		ListingFanoutUpdatedCount: row.ListingFanoutUpdatedCount,
 		StockCreatedCount:         row.StockCreatedCount, StockUpdatedCount: row.StockUpdatedCount,
 		IdempotencyKeyHash: row.IdempotencyKeyHash, ApplyLedgerID: row.ApplyLedgerID,
-		IdentityBindingSetHash: row.IdentityBindingSetHash,
-		CreatedAt:              row.CreatedAt,
+		IdentityBindingSetHash:  row.IdentityBindingSetHash,
+		CatalogPublishInputHash: row.CatalogPublishInputHash,
+		CreatedAt:               row.CreatedAt,
 	}
 }
 

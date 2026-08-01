@@ -20,6 +20,7 @@ type ImportRun struct {
 	Version                 uint64
 	PreviewHash             string
 	ApprovedDecisionSetHash string
+	IdentityBindingSetHash  string
 }
 
 func (service *workflowService) Create(ctx context.Context, scope Scope, command CreateCommand) (ImportRun, error) {

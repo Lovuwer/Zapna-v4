@@ -830,7 +830,7 @@ func publishAcceptedAuditEntry(scope PublishApplyScope, request PublishApplyRequ
 	}
 }
 
-func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, applyLedgerID string, identityBindingSetHash string) coredb.InsertCatalogPublishLedgerParams {
+func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, ledgerID string, classification string, rowCounts PublishApplyRowCounts, mutationCounts PublishMutationCounts, beforeHash string, afterHash string, applyLedgerID string, identityBindingSetHash string, catalogPublishInputHash string) coredb.InsertCatalogPublishLedgerParams {
 	return coredb.InsertCatalogPublishLedgerParams{
 		TenantID:                  scope.TenantID,
 		StoreID:                   scope.StoreID,
@@ -860,6 +860,7 @@ func publishLedgerParams(scope PublishApplyScope, request PublishApplyRequest, l
 		IdempotencyKeyHash:        request.IdempotencyKeyHash,
 		ApplyLedgerID:             sql.NullString{String: applyLedgerID, Valid: applyLedgerID != ""},
 		IdentityBindingSetHash:    sql.NullString{String: identityBindingSetHash, Valid: identityBindingSetHash != ""},
+		CatalogPublishInputHash:   sql.NullString{String: catalogPublishInputHash, Valid: catalogPublishInputHash != ""},
 	}
 }
 

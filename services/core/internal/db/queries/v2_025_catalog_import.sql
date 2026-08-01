@@ -28,7 +28,7 @@ FOR UPDATE;
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
-       approved_by_actor_id, approved_at, applied_at
+       identity_binding_set_hash, approved_by_actor_id, approved_at, applied_at
 FROM catalog_import_run
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
@@ -38,6 +38,7 @@ FOR UPDATE;
 SELECT import_run_id, parse_run_id, parse_run_version, mapping_profile_id,
        mapping_profile_version, stock_mutation_mode, state, version,
        preview_hash, approved_decision_set_hash, provenance_hash,
+       identity_binding_set_hash,
        preview_summary_json, accepted_row_count, needs_review_row_count,
        rejected_row_count, duplicate_candidate_count, missing_price_count,
        missing_stock_count, suspicious_unit_count, price_above_mrp_count,
@@ -54,6 +55,12 @@ SET state = @new_state::text,
     preview_hash=sqlc.narg('preview_hash')::text,
     approved_decision_set_hash=sqlc.narg('approved_decision_set_hash')::text,
     provenance_hash=sqlc.narg('provenance_hash')::text,
+    identity_binding_set_hash = CASE
+      WHEN @new_state::text IN ('created','validating','validation_failed','cancelled','superseded') THEN NULL
+      WHEN sqlc.narg('identity_binding_set_hash')::text IS NOT NULL
+        THEN sqlc.narg('identity_binding_set_hash')::text
+      ELSE identity_binding_set_hash
+    END,
     preview_summary_json=sqlc.narg('preview_summary_json')::jsonb,
     accepted_row_count = @accepted_row_count::integer,
     needs_review_row_count = @needs_review_row_count::integer,
@@ -72,7 +79,8 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
   AND version = @expected_version::bigint
 RETURNING import_run_id, state, version, preview_hash,
-          approved_decision_set_hash, provenance_hash, updated_at;
+          approved_decision_set_hash, provenance_hash,
+          identity_binding_set_hash, updated_at;
 
 -- name: ListCatalogImportPreviewRows :many
 SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
@@ -103,7 +111,7 @@ INSERT INTO catalog_import_row_decision (
   tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
   staged_row_id, decision, normalized_approved_json, validation_errors_json,
   warnings_json, observation_provenance_json, observation_provenance_hash,
-  reviewed_by_actor_id, row_version, row_hash
+  reviewed_by_actor_id, row_version, row_hash, approved_row_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
   @parse_run_id::uuid, @decision_id::uuid, @staged_row_id::uuid, @decision::text,
@@ -111,7 +119,7 @@ INSERT INTO catalog_import_row_decision (
   @warnings_json::jsonb, @observation_provenance_json::jsonb,
   @observation_provenance_hash::text,
   sqlc.narg('reviewed_by_actor_id')::text, 1,
-  @row_hash::text
+  @row_hash::text, sqlc.narg('approved_row_hash')::text
 )
 ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)
 DO UPDATE SET
@@ -124,6 +132,7 @@ DO UPDATE SET
   reviewed_by_actor_id=EXCLUDED.reviewed_by_actor_id,
   row_version=catalog_import_row_decision.row_version+1,
   row_hash=EXCLUDED.row_hash,
+  approved_row_hash=EXCLUDED.approved_row_hash,
   updated_at=statement_timestamp()
 WHERE catalog_import_row_decision.row_version = @expected_row_version::bigint
   AND EXISTS (
@@ -167,6 +176,7 @@ locked_run AS MATERIALIZED (
   SELECT run.tenant_id, run.store_id, run.outlet_id, run.import_run_id,
          run.version, run.state, run.preview_hash,
          run.approved_decision_set_hash, run.provenance_hash,
+         run.identity_binding_set_hash,
          run.approved_by_actor_id, run.approved_at
   FROM catalog_import_run run
   JOIN input ON run.tenant_id=input.tenant_id AND run.store_id=input.store_id
@@ -179,7 +189,9 @@ locked_approval AS MATERIALIZED (
          evidence.approved_at, evidence.approved_row_count,
          evidence.v2_025_import_run_version, evidence.v2_025_preview_hash,
          evidence.v2_025_approved_decision_set_hash,
-         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id
+         evidence.v2_025_provenance_hash, evidence.v2_025_apply_ledger_id,
+         evidence.v2_025_identity_contract_version,
+         evidence.v2_025_identity_binding_set_hash
   FROM catalog_publish_approval_evidence evidence
   JOIN locked_run run
     ON evidence.tenant_id=run.tenant_id AND evidence.store_id=run.store_id
@@ -191,7 +203,9 @@ locked_approval AS MATERIALIZED (
 ),
 locked_apply AS MATERIALIZED (
   SELECT ledger.apply_ledger_id, ledger.apply_state, ledger.version,
-         ledger.attempt_fence_digest
+         ledger.import_run_version, ledger.attempt_fence_digest, ledger.identity_contract_version,
+         ledger.approved_identity_binding_set_hash, ledger.applied_by_actor_id,
+         ledger.catalog_publish_ledger_id, ledger.catalog_publish_input_hash
   FROM catalog_apply_ledger ledger
   JOIN locked_run run
     ON ledger.tenant_id=run.tenant_id AND ledger.store_id=run.store_id
@@ -206,6 +220,7 @@ locked_apply AS MATERIALIZED (
 )
 SELECT run.import_run_id, run.version AS import_run_version, run.state,
        run.preview_hash, run.approved_decision_set_hash, run.provenance_hash,
+       run.identity_binding_set_hash,
        run.approved_by_actor_id, run.approved_at,
        COALESCE(approval.approved_evidence_ref, '') AS approved_evidence_ref,
        COALESCE(approval.approved_evidence_hash, '') AS approved_evidence_hash,
@@ -217,10 +232,18 @@ SELECT run.import_run_id, run.version AS import_run_version, run.state,
        COALESCE(approval.v2_025_preview_hash, '') AS evidence_preview_hash,
        COALESCE(approval.v2_025_approved_decision_set_hash, '') AS evidence_decision_set_hash,
        COALESCE(approval.v2_025_provenance_hash, '') AS evidence_provenance_hash,
+       approval.v2_025_identity_contract_version AS evidence_identity_contract_version,
+       approval.v2_025_identity_binding_set_hash AS evidence_identity_binding_set_hash,
        approval.v2_025_apply_ledger_id AS evidence_apply_ledger_id,
-       apply.apply_ledger_id, COALESCE(apply.apply_state, '') AS apply_state,
+       apply.apply_ledger_id, COALESCE(apply.import_run_version, 0)::bigint AS apply_import_run_version,
+       COALESCE(apply.apply_state, '') AS apply_state,
        COALESCE(apply.version, 0)::bigint AS apply_version,
-       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest
+       COALESCE(apply.attempt_fence_digest, '') AS attempt_fence_digest,
+       apply.identity_contract_version AS apply_identity_contract_version,
+       apply.approved_identity_binding_set_hash AS apply_identity_binding_set_hash,
+       COALESCE(apply.applied_by_actor_id, '') AS apply_applied_by_actor_id,
+       apply.catalog_publish_ledger_id,
+       COALESCE(apply.catalog_publish_input_hash, '') AS catalog_publish_input_hash
 FROM locked_run run
 LEFT JOIN locked_approval approval ON true
 LEFT JOIN locked_apply apply ON true;
@@ -231,14 +254,16 @@ INSERT INTO catalog_publish_approval_evidence (
   approved_evidence_hash, approved_rows_hash, approved_by_actor_id, approved_at,
   approved_row_count, state, v2_025_import_run_version, v2_025_preview_hash,
   v2_025_approved_decision_set_hash, v2_025_provenance_hash,
-  v2_025_apply_ledger_id
+  v2_025_apply_ledger_id, v2_025_identity_contract_version,
+  v2_025_identity_binding_set_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
   @approved_evidence_ref::text, @approved_evidence_hash::text,
   @approved_rows_hash::text, @approved_by_actor_id::text, @approved_at::timestamptz,
   @approved_row_count::integer, 'approved', @import_run_version::bigint,
   @preview_hash::text, @approved_decision_set_hash::text, @provenance_hash::text,
-  @apply_ledger_id::uuid
+  @apply_ledger_id::uuid, @identity_contract_version::smallint,
+  @identity_binding_set_hash::text
 )
 RETURNING approved_evidence_ref, state, created_at;
 
@@ -260,13 +285,197 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND v2_025_apply_ledger_id = @apply_ledger_id::uuid
 RETURNING approved_evidence_ref, state;
 
+-- name: RevokeCatalogApplyLedgerForApproval :one
+UPDATE catalog_apply_ledger
+SET apply_state='approval_revoked', version=version+1
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND apply_ledger_id = @apply_ledger_id::uuid
+  AND apply_state='pending' AND version=sqlc.arg('expected_version')::bigint
+  AND identity_contract_version=1
+  AND approved_identity_binding_set_hash=sqlc.arg('identity_binding_set_hash')::text
+RETURNING apply_ledger_id, apply_state, version;
+
+-- name: ReopenRevokedCatalogIdentityBindingsForReview :exec
+SELECT public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
+  @expected_run_version::bigint, @decision_id::uuid,
+  @expected_decision_version::bigint, @expected_binding_set_hash::text,
+  @request_id::uuid
+);
+
+-- name: LockCatalogIdentityBindingContext :one
+SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
+       run.identity_binding_set_hash,
+       run.state AS run_state, decision.decision_id,
+       decision.staged_row_id, decision.row_version AS decision_version,
+       decision.approved_row_hash, decision.decision
+FROM catalog_import_run run
+JOIN catalog_import_row_decision decision
+  ON decision.tenant_id=run.tenant_id AND decision.store_id=run.store_id
+ AND decision.outlet_id=run.outlet_id AND decision.import_run_id=run.import_run_id
+WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
+  AND run.outlet_id = @outlet_id::uuid AND run.import_run_id = @import_run_id::uuid
+  AND decision.decision_id = @decision_id::uuid
+FOR UPDATE OF run, decision;
+
+-- name: LockCatalogIdentityBindingForDecision :one
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM public.lock_catalog_identity_binding_for_decision_v1(
+  @tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@import_run_id::uuid,@decision_id::uuid
+);
+
+-- name: LockCatalogIdentityAllocationsForBinding :many
+SELECT allocation_id, entity_kind, import_run_id, decision_id, binding_id,
+  binding_hash, binding_version, lifecycle
+FROM public.lock_catalog_identity_allocations_v1(
+  @tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@binding_id::uuid
+);
+
+-- name: LockCatalogImportDecisionByStagedRow :one
+SELECT decision_id, staged_row_id, row_version, decision, row_hash
+FROM catalog_import_row_decision
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND staged_row_id = @staged_row_id::uuid
+FOR UPDATE;
+
+-- name: InsertCatalogIdentityBinding :one
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM public.bind_catalog_identity_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,
+  @import_run_id::uuid,@parse_run_id::uuid,@decision_id::uuid,@staged_row_id::uuid,
+  @binding_id::uuid,@decision_version::bigint,@approved_row_hash::text,
+  @category_disposition::text,@product_disposition::text,
+  @listing_disposition::text,@stock_disposition::text,
+  @category_id::uuid,@product_id::uuid,@listing_id::uuid,@stock_id::uuid,
+  @category_expected_state_hash::text,@product_expected_state_hash::text,
+  @listing_expected_state_hash::text,@stock_expected_state_hash::text,
+  @category_expected_version::bigint,@product_expected_version::bigint,
+  @listing_expected_version::bigint,@stock_expected_version::bigint,
+  @category_rename_intent::text,@product_rename_intent::text,
+  sqlc.narg('category_approved_name')::text,sqlc.narg('product_approved_name')::text,
+  @listing_product_id::uuid,@listing_category_id::uuid,@stock_listing_id::uuid,
+  @resolver_version::text,@binding_hash::text,@binding_version::bigint,
+  @binding_state::text,sqlc.narg('frozen_at')::timestamptz
+);
+
+-- name: InsertCatalogIdentityAllocation :one
+SELECT * FROM public.reserve_catalog_identity_allocation_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@allocation_id::uuid,
+  @entity_kind::text, @import_run_id::uuid, @decision_id::uuid, @binding_id::uuid,
+  @binding_hash::text, @binding_version::bigint
+);
+
+-- name: DormantCatalogIdentityAllocation :one
+SELECT public.dormant_catalog_identity_allocation_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@allocation_id::uuid,
+  @entity_kind::text,@import_run_id::uuid,@decision_id::uuid,@binding_id::uuid,
+  @binding_hash::text,@binding_version::bigint
+);
+
+-- name: ReactivateCatalogIdentityAllocation :one
+SELECT public.reactivate_catalog_identity_allocation_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@allocation_id::uuid,
+  @entity_kind::text,@import_run_id::uuid,@decision_id::uuid,@binding_id::uuid,
+  @binding_hash::text,@binding_version::bigint,@previous_binding_version::bigint
+);
+
+-- name: DeactivateCatalogIdentityBindingForDecision :one
+SELECT public.deactivate_catalog_identity_binding_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,
+  @import_run_id::uuid,@decision_id::uuid,@binding_version::bigint
+);
+
+-- name: RefreshCatalogIdentityAllocationFactsForBinding :one
+SELECT public.refresh_catalog_identity_allocations_v1(
+  @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,
+  @binding_id::uuid,@binding_hash::text,@binding_version::bigint
+);
+
+-- name: ListCatalogIdentityBindingsForRun :many
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM catalog_import_identity_binding
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND binding_state IN ('active','frozen')
+ORDER BY staged_row_id, decision_id, binding_id;
+
+-- name: LockCatalogIdentityBindingSetForRun :many
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM public.lock_catalog_identity_binding_set_v1(
+  @tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@import_run_id::uuid,
+  ARRAY['active','frozen']::text[]
+);
+
+-- name: UpdateCatalogImportIdentityBindingSetHash :one
+UPDATE catalog_import_run
+SET identity_binding_set_hash = @identity_binding_set_hash::text,
+    version=version+1, updated_at=statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND version = @expected_version::bigint
+RETURNING import_run_id, state, version, identity_binding_set_hash;
+
+-- name: LockCatalogIdentityBindingSetForApproval :many
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM public.lock_catalog_identity_binding_set_for_approval_v1(
+  @tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@import_run_id::uuid
+);
+
 -- name: CreateCatalogApplyLedger :one
 INSERT INTO catalog_apply_ledger (
   tenant_id, store_id, outlet_id, apply_ledger_id, import_run_id,
   import_run_version, apply_state, approved_preview_hash,
   approved_decision_set_hash, approved_provenance_hash, approved_row_count,
   source_observed_at, source_observed_at_provenance, source_observation_digest,
-  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest
+  applied_by_actor_id, approved_by_actor_id, attempt_fence_digest,
+  identity_contract_version, approved_identity_binding_set_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @apply_ledger_id::uuid,
   @import_run_id::uuid, @import_run_version::bigint, 'pending',
@@ -275,7 +484,8 @@ INSERT INTO catalog_apply_ledger (
   sqlc.narg('source_observed_at')::timestamptz,
   @source_observed_at_provenance::jsonb,
   @source_observation_digest::text, @applied_by_actor_id::text,
-  @approved_by_actor_id::text, @attempt_fence_digest::text
+  @approved_by_actor_id::text, @attempt_fence_digest::text,
+  @identity_contract_version::smallint, @identity_binding_set_hash::text
 )
 RETURNING apply_ledger_id, import_run_id, apply_state, version, created_at;
 
@@ -330,6 +540,8 @@ SET apply_state='applied', version=version+1,
     updated_stock_count = @updated_stock_count::integer,
     stock_rebase_exception_count = @stock_rebase_exception_count::integer,
     before_hash = @before_hash::text, after_hash = @after_hash::text,
+    catalog_publish_ledger_id = @catalog_publish_ledger_id::uuid,
+    catalog_publish_input_hash = @catalog_publish_input_hash::text,
     applied_at = @applied_at::timestamptz
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND apply_ledger_id = @apply_ledger_id::uuid
@@ -344,6 +556,7 @@ SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.vers
        apply.created_product_count, apply.updated_listing_count,
        apply.updated_stock_count, apply.stock_rebase_exception_count,
        apply.before_hash, apply.after_hash, apply.applied_at,
+       apply.catalog_publish_ledger_id, apply.catalog_publish_input_hash,
        receipt.publish_ledger_id, receipt.classification
 FROM catalog_apply_ledger apply
 LEFT JOIN catalog_publish_ledger receipt
@@ -351,6 +564,98 @@ LEFT JOIN catalog_publish_ledger receipt
  AND receipt.outlet_id=apply.outlet_id AND receipt.apply_ledger_id=apply.apply_ledger_id
 WHERE apply.tenant_id = @tenant_id::uuid AND apply.store_id = @store_id::uuid
   AND apply.outlet_id = @outlet_id::uuid AND apply.apply_ledger_id = @apply_ledger_id::uuid;
+
+-- name: LockCatalogApplyRecoveryContext :one
+SELECT apply.apply_ledger_id, apply.import_run_id, apply.apply_state, apply.version,
+       apply.attempt_fence_digest, apply.approved_preview_hash,
+       apply.approved_decision_set_hash, apply.approved_provenance_hash,
+       apply.approved_row_count, apply.created_product_count,
+       apply.updated_listing_count, apply.updated_stock_count,
+       apply.stock_rebase_exception_count, apply.before_hash, apply.after_hash,
+       apply.applied_at, apply.catalog_publish_ledger_id,
+       apply.catalog_publish_input_hash,
+       apply.applied_by_actor_id,
+       apply.import_run_version AS apply_import_run_version,
+       run.version AS import_run_version, run.state AS import_run_state,
+       run.preview_hash, run.approved_decision_set_hash AS run_decision_set_hash,
+       run.provenance_hash, run.identity_binding_set_hash,
+       run.approved_by_actor_id, run.approved_at,
+       approval.approved_rows_hash AS catalog_publish_rows_hash,
+       receipt.publish_ledger_id, receipt.apply_ledger_id AS receipt_apply_ledger_id,
+       receipt.source_import_run_id AS receipt_source_import_run_id,
+       receipt.identity_binding_set_hash AS receipt_identity_binding_set_hash,
+       receipt.catalog_publish_input_hash AS receipt_catalog_publish_input_hash,
+       coalesce(receipt.actor_id, '')::text AS receipt_actor_id,
+       coalesce(receipt.approved_by_actor_id, '')::text AS receipt_approved_by_actor_id,
+       receipt.approved_at AS receipt_approved_at,
+       receipt.created_at AS receipt_created_at,
+       coalesce(receipt.classification, '')::text AS receipt_classification,
+       coalesce(receipt.before_hash, '')::text AS receipt_before_hash,
+       coalesce(receipt.after_hash, '')::text AS receipt_after_hash,
+       coalesce(receipt.approved_row_count, 0)::integer AS receipt_approved_row_count,
+       coalesce(receipt.category_created_count, 0)::integer AS category_created_count,
+       coalesce(receipt.category_updated_count, 0)::integer AS category_updated_count,
+       coalesce(receipt.product_created_count, 0)::integer AS product_created_count,
+       coalesce(receipt.product_updated_count, 0)::integer AS product_updated_count,
+       coalesce(receipt.listing_created_count, 0)::integer AS listing_created_count,
+       coalesce(receipt.listing_updated_count, 0)::integer AS listing_updated_count,
+       coalesce(receipt.listing_fanout_updated_count, 0)::integer AS listing_fanout_updated_count,
+       coalesce(receipt.stock_created_count, 0)::integer AS stock_created_count,
+       coalesce(receipt.stock_updated_count, 0)::integer AS stock_updated_count,
+       coalesce(stored.state, '')::text AS stored_response_state,
+       coalesce(stored.actor_id, '')::text AS stored_response_actor_id,
+       stored.response_status AS stored_response_status,
+       stored.response_body AS stored_response_body,
+       coalesce(audit_fact.audit_count, 0)::bigint AS audit_count,
+       coalesce(audit_fact.actor_id, '')::text AS apply_audit_actor_id,
+       coalesce(audit_fact.safe_new, '{}'::jsonb)::jsonb AS apply_audit_safe_new
+FROM catalog_apply_ledger apply
+JOIN catalog_import_run run
+  ON run.tenant_id=apply.tenant_id AND run.store_id=apply.store_id
+ AND run.outlet_id=apply.outlet_id AND run.import_run_id=apply.import_run_id
+JOIN catalog_publish_approval_evidence approval
+  ON approval.tenant_id=apply.tenant_id AND approval.store_id=apply.store_id
+ AND approval.outlet_id=apply.outlet_id
+ AND approval.source_import_run_id=apply.import_run_id
+ AND approval.v2_025_apply_ledger_id=apply.apply_ledger_id
+ AND approval.state='approved'
+LEFT JOIN LATERAL (
+  SELECT candidate.*
+  FROM catalog_publish_ledger candidate
+  WHERE candidate.tenant_id=apply.tenant_id AND candidate.store_id=apply.store_id
+    AND candidate.outlet_id=apply.outlet_id AND candidate.apply_ledger_id=apply.apply_ledger_id
+  ORDER BY candidate.publish_ledger_id
+  LIMIT 1
+  FOR UPDATE
+) receipt ON true
+LEFT JOIN LATERAL (
+  SELECT candidate.state, candidate.actor_id, candidate.response_status,
+         COALESCE(candidate.response_body_bytes, convert_to(candidate.response_body::text, 'UTF8')) AS response_body
+  FROM idempotency_record candidate
+  WHERE candidate.tenant_id=apply.tenant_id
+    AND candidate.scope='catalog_import.apply'
+    AND candidate.resource_type='catalog_import_run'
+    AND candidate.resource_id=apply.import_run_id::text
+  LIMIT 1
+  FOR UPDATE
+) stored ON true
+LEFT JOIN LATERAL (
+  SELECT count(*)::bigint AS audit_count,
+         min(candidate.actor_id) AS actor_id,
+         min(candidate.safe_new::text)::jsonb AS safe_new
+  FROM api_audit_log candidate
+  WHERE candidate.tenant_id=apply.tenant_id
+    AND candidate.target_type='catalog_import_run'
+    AND candidate.target_id=apply.import_run_id::text
+    AND candidate.action='catalog_import.applied'
+) audit_fact ON true
+WHERE apply.tenant_id = @tenant_id::uuid AND apply.store_id = @store_id::uuid
+  AND apply.outlet_id = @outlet_id::uuid AND apply.apply_ledger_id = @apply_ledger_id::uuid
+  AND apply.import_run_id = @import_run_id::uuid
+-- Lateral subqueries lock any linked receipt and the original stored apply
+-- response even when either fact is partial. The caller must fail closed
+-- unless the complete agreement is present and exact.
+FOR UPDATE OF apply, run, approval;
 
 -- name: InsertCatalogApplyRecoveryEvidence :one
 INSERT INTO catalog_apply_recovery_evidence (
@@ -404,7 +709,8 @@ SET apply_state='pending', version=version+1,
     protected_action_audit_ref = @protected_action_audit_ref::text,
     transition_recovery_evidence_id = @recovery_evidence_id::uuid,
     created_product_count=NULL, updated_listing_count=NULL, updated_stock_count=NULL,
-    stock_rebase_exception_count=NULL, before_hash=NULL, after_hash=NULL, applied_at=NULL
+    stock_rebase_exception_count=NULL, before_hash=NULL, after_hash=NULL, applied_at=NULL,
+    catalog_publish_ledger_id=NULL, catalog_publish_input_hash=NULL
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND apply_ledger_id = @apply_ledger_id::uuid
   AND import_run_id = @import_run_id::uuid
@@ -422,6 +728,8 @@ SET apply_state='rolled_forward', version=version+1,
     updated_stock_count = @updated_stock_count::integer,
     stock_rebase_exception_count = @stock_rebase_exception_count::integer,
     before_hash = @before_hash::text, after_hash = @after_hash::text,
+    catalog_publish_ledger_id = @catalog_publish_ledger_id::uuid,
+    catalog_publish_input_hash = @catalog_publish_input_hash::text,
     applied_at = @applied_at::timestamptz,
     protected_action_audit_ref = @protected_action_audit_ref::text,
     transition_recovery_evidence_id = @recovery_evidence_id::uuid

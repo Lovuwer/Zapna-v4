@@ -17,6 +17,7 @@ const (
 	GuardedActionValidate           GuardedAction = "validate"
 	GuardedActionApprove            GuardedAction = "approve"
 	GuardedActionApply              GuardedAction = "apply"
+	GuardedActionRepair             GuardedAction = "repair"
 	GuardedActionPreviewRead        GuardedAction = "preview_read"
 	GuardedActionEvidenceRepairRead GuardedAction = "evidence_repair_read"
 )
@@ -44,7 +45,7 @@ type GuardDecision struct {
 
 func EvaluateGuard(action GuardedAction, snapshot GuardSnapshot) GuardDecision {
 	switch action {
-	case GuardedActionPreviewRead, GuardedActionEvidenceRepairRead:
+	case GuardedActionPreviewRead, GuardedActionEvidenceRepairRead, GuardedActionRepair:
 		return GuardDecision{Allowed: true}
 	}
 

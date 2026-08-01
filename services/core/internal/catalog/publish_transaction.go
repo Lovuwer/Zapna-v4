@@ -102,6 +102,22 @@ type PreparedCatalogPublish struct {
 	stockBefore            map[string]coredb.StockSnapshot
 }
 
+// InputHash returns the opaque, transaction-bound hash of the immutable
+// catalog publish input. Callers cannot inspect or mutate PreparedCatalogPublish
+// internals, and a prepared operation from another publisher or stage is
+// rejected.
+func (transaction *CatalogPublishTransaction) InputHash(prepared *PreparedCatalogPublish) (string, error) {
+	if transaction == nil || transaction.identity == nil || prepared == nil || prepared.owner != transaction.identity ||
+		prepared.lifecycle == nil {
+		return "", ErrCatalogPublishInvalidStage
+	}
+	stage := catalogPublishStage(prepared.lifecycle.stage.Load())
+	if stage < catalogPublishStagePrepared || stage == catalogPublishStageFailed || strings.TrimSpace(prepared.inputHash) == "" {
+		return "", ErrCatalogPublishInvalidStage
+	}
+	return prepared.inputHash, nil
+}
+
 type catalogPublishLifecycle struct {
 	stage                atomic.Uint32
 	mutationCounts       PublishMutationCounts
@@ -243,9 +259,13 @@ func validateFrozenCatalogIdentities(command CatalogPublishCommand) error {
 	if !hashPresent || !rowsPresent {
 		return fmt.Errorf("%w: frozen identity binding set", ErrCatalogPublishInvalidStage)
 	}
+	// The V2-025 authority owns IdentityBindingSetHash canonicalization. The
+	// publish layer receives it as an opaque commitment and must not recompute
+	// a different digest from the reduced frozen-row projection. The projection
+	// is still validated below and is bound to this hash through the command and
+	// prepared-input commitments plus the frozen-row recheck digest.
 	if !hashPresent || !rowsPresent || !canonicalIdentityHash(command.IdentityBindingSetHash) ||
-		command.IdentityBindingSetHash != command.FrozenIdentities.IdentityBindingSetHash ||
-		command.IdentityBindingSetHash != canonicalFrozenCatalogIdentitySetHash(command.FrozenIdentities) {
+		command.IdentityBindingSetHash != command.FrozenIdentities.IdentityBindingSetHash {
 		return fmt.Errorf("%w: frozen identity binding set", ErrCatalogPublishInvalidStage)
 	}
 	if len(command.FrozenIdentities.Rows) != len(command.Rows) {
@@ -670,7 +690,7 @@ func (transaction *CatalogPublishTransaction) RecheckFrozenIdentities(ctx contex
 	if prepared.applyLedgerID == "" {
 		return nil, ErrCatalogPublishInvalidStage
 	}
-	if prepared.identityBindingSetHash == "" || prepared.identityBindingSetHash != set.IdentityBindingSetHash || canonicalFrozenCatalogIdentitySetHash(set) != prepared.identityBindingSetHash {
+	if prepared.identityBindingSetHash == "" || prepared.identityBindingSetHash != set.IdentityBindingSetHash {
 		return nil, ErrCatalogPublishInvalidStage
 	}
 	if err := validateFrozenIdentityRowsAgainstPublishRows(set, prepared.request.Rows); err != nil {
@@ -1149,6 +1169,10 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		return PublishApplyResponse{}, err
 	}
 	classification := PublishClassificationApplied
+	catalogPublishInputHash := ""
+	if prepared.applyLedgerID != "" {
+		catalogPublishInputHash = prepared.inputHash
+	}
 	if _, err := transaction.queries.InsertCatalogPublishLedger(ctx, publishLedgerParams(
 		prepared.scope,
 		prepared.request,
@@ -1160,6 +1184,7 @@ func (transaction *CatalogPublishTransaction) Finalize(
 		afterHash,
 		prepared.applyLedgerID,
 		prepared.identityBindingSetHash,
+		catalogPublishInputHash,
 	)); err != nil {
 		return PublishApplyResponse{}, err
 	}

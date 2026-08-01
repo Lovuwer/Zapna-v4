@@ -143,7 +143,11 @@ func (mode StockMutationMode) Valid() bool {
 }
 
 type PreviewRow struct {
-	Coordinate          RowCoordinate          `json:"coordinate"`
+	Coordinate RowCoordinate `json:"coordinate"`
+	// DecisionID is an internal persistence coordinate. It is intentionally
+	// omitted from the JSON preview contract; approval uses it to match each
+	// accepted row to exactly one frozen identity binding.
+	DecisionID          string                 `json:"-"`
 	Candidate           NormalizedCandidate    `json:"candidate"`
 	Issues              []IssueCode            `json:"issues"`
 	DuplicateCandidates []RowCoordinate        `json:"duplicate_candidates,omitempty"`
@@ -438,6 +442,12 @@ func normalizePreviewRow(input PreviewRow) (PreviewRow, error) {
 	if err != nil {
 		return PreviewRow{}, err
 	}
+	decisionID := strings.TrimSpace(input.DecisionID)
+	if decisionID != "" {
+		if decisionID, err = normalizeUUID("decision_id", decisionID); err != nil {
+			return PreviewRow{}, err
+		}
+	}
 	candidate, err := NormalizeCandidate(input.Candidate)
 	if err != nil {
 		return PreviewRow{}, err
@@ -498,6 +508,7 @@ func normalizePreviewRow(input PreviewRow) (PreviewRow, error) {
 	}
 	return PreviewRow{
 		Coordinate:          coordinate,
+		DecisionID:          decisionID,
 		Candidate:           candidate,
 		Issues:              issues,
 		DuplicateCandidates: duplicates,

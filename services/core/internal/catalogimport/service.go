@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/zapna/core/internal/authstepup"
+	"github.com/zapna/core/internal/catalog"
+	"github.com/zapna/core/internal/idempotency"
 )
 
 type Capability string
@@ -68,6 +70,7 @@ func (guards StaticGuards) Snapshot(context.Context, Scope) (GuardSnapshot, erro
 
 type WorkflowStore interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
+	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
 	Validate(context.Context, Scope, ValidateCommand, Preview) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
@@ -78,12 +81,63 @@ type WorkflowStore interface {
 
 type Service interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
+	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
+	BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error)
 	Approve(context.Context, Scope, ApprovalCommand) (ApprovalResult, error)
+	ApplyApprovedImport(context.Context, Scope, ApprovedImportCommand) (SealedApplyResult, error)
+	RepairApply(context.Context, Scope, RepairApplyCommand) (SealedApplyResult, error)
 	Revoke(context.Context, Scope, RevokeCommand) (ImportRun, error)
 	Supersede(context.Context, Scope, SupersedeCommand) (ImportRun, error)
+}
+
+type identityBindingStore interface {
+	BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error)
+}
+
+func (service *workflowService) BindCatalogIdentity(
+	ctx context.Context,
+	scope Scope,
+	command BindCatalogIdentityCommand,
+) (CatalogIdentityBindingResult, error) {
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate, CapabilityDecisionWrite)
+	if err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	if command.DecisionID, err = normalizeUUID("decision_id", command.DecisionID); err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	if command.ExpectedRunVersion == 0 || command.ExpectedRowVersion == 0 {
+		return CatalogIdentityBindingResult{}, invalidDomainValue("identity_binding", "expected_versions_required")
+	}
+	command.IdempotencyKey = strings.TrimSpace(command.IdempotencyKey)
+	if command.IdempotencyKey == "" {
+		return CatalogIdentityBindingResult{}, invalidDomainValue("idempotency_key", "required")
+	}
+	if err := catalog.ValidateCatalogIdentityRowRequest(command.Selections); err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	if command.Selections.BindingRowID == "" {
+		return CatalogIdentityBindingResult{}, invalidDomainValue("selections.binding_row_id", "required")
+	}
+	command.Selections.BindingRowID, err = normalizeUUID("staged_row_id", command.Selections.BindingRowID)
+	if err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	command.CanonicalRequestHash, err = catalogIdentityBindingRequestHash(normalizedScope, command)
+	if err != nil {
+		return CatalogIdentityBindingResult{}, err
+	}
+	store, ok := service.store.(identityBindingStore)
+	if !ok {
+		return CatalogIdentityBindingResult{}, idempotency.ErrStoreUnavailable
+	}
+	return store.BindCatalogIdentity(ctx, normalizedScope, command)
 }
 
 type workflowService struct {

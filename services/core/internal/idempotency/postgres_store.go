@@ -95,11 +95,14 @@ func (s *PostgresStore) beginTxAt(ctx context.Context, tx db.Tx, record Record, 
 	inserted, err := tx.Exec(ctx, `
 			INSERT INTO idempotency_record (
 				tenant_id, scope, key, request_hash, state, actor_type, actor_id,
-				request_id, expires_at, created_at, updated_at
+				request_id, expires_at, resource_type, resource_id, created_at, updated_at
 			)
-			VALUES ($1, $2, $3, $4, 'in_progress', $5, $6, $7, $8, now(), now())
+			VALUES (
+				$1, $2, $3, $4, 'in_progress', $5, $6, $7, $8,
+				NULLIF($9, ''), NULLIF($10, ''), now(), now()
+			)
 			ON CONFLICT (tenant_id, scope, key) DO NOTHING
-	`, record.TenantID, record.Scope, record.Key, record.RequestHash, record.ActorType, record.ActorID, record.RequestID, record.ExpiresAt)
+	`, record.TenantID, record.Scope, record.Key, record.RequestHash, record.ActorType, record.ActorID, record.RequestID, record.ExpiresAt, record.ResourceType, record.ResourceID)
 	if err != nil {
 		return BeginResult{}, err
 	}

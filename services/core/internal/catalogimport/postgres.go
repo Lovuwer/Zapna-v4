@@ -9,12 +9,14 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/catalog"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/uploads"
@@ -50,6 +52,468 @@ func NewPostgresStore(database any) *PostgresStore {
 }
 
 var _ WorkflowStore = (*PostgresStore)(nil)
+
+func (store *PostgresStore) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {
+	var result ImportRunDetail
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		importRunID, err := postgresUUID(query.ImportRunID)
+		if err != nil {
+			return err
+		}
+		row, err := queries.GetCatalogImportRun(ctx, tx, db.GetCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return readRunNotFound(err)
+		}
+		result, err = readCatalogImportRunDetail(row)
+		return err
+	})
+	return result, err
+}
+
+func deactivateCatalogIdentityBindingForDecision(
+	ctx context.Context,
+	tx db.Tx,
+	queries *db.Queries,
+	ids postgresScope,
+	importRunID pgtype.UUID,
+	decisionID pgtype.UUID,
+	attemptID pgtype.UUID,
+) error {
+	binding, err := queries.LockCatalogIdentityBindingForDecision(ctx, tx, db.LockCatalogIdentityBindingForDecisionParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, DecisionID: decisionID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if binding.BindingState != "active" {
+		return nil
+	}
+	allocations, err := queries.LockCatalogIdentityAllocationsForBinding(ctx, tx, db.LockCatalogIdentityAllocationsForBindingParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, BindingID: binding.BindingID,
+	})
+	if err != nil {
+		return err
+	}
+	for _, allocation := range allocations {
+		if allocation.Lifecycle != "reserved" {
+			continue
+		}
+		dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
+			AttemptID: attemptID,
+			TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
+			ImportRunID: importRunID, DecisionID: decisionID, BindingID: binding.BindingID,
+			BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
+		})
+		if dormantErr != nil {
+			return dormantErr
+		}
+		if dormant != 1 {
+			return catalog.ErrCatalogIdentityAllocationInvalid
+		}
+	}
+	deactivated, err := queries.DeactivateCatalogIdentityBindingForDecision(ctx, tx, db.DeactivateCatalogIdentityBindingForDecisionParams{
+		AttemptID: attemptID,
+		TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, DecisionID: decisionID, BindingVersion: binding.BindingVersion,
+	})
+	if err != nil {
+		return err
+	}
+	if deactivated != 1 {
+		return stalePreviewProblem()
+	}
+	return nil
+}
+
+// BindCatalogIdentity persists one fully resolved V2-024 identity decision in
+// the caller-owned tenant transaction.  Matching and allocation remain inside
+// catalog.BindCatalogIdentity; this adapter only records its returned facts.
+func (store *PostgresStore) BindCatalogIdentity(
+	ctx context.Context,
+	scope Scope,
+	command BindCatalogIdentityCommand,
+) (CatalogIdentityBindingResult, error) {
+	var result CatalogIdentityBindingResult
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		requestHash, err := catalogIdentityBindingRequestHash(scope, command)
+		if err != nil {
+			return err
+		}
+		if command.CanonicalRequestHash != "" && command.CanonicalRequestHash != requestHash {
+			return idempotency.ErrWrongRequestHash
+		}
+		record := store.mutationRecord(scope, "catalog_import.identity_binding", command.IdempotencyKey, requestHash, command.ImportRunID)
+		replayedResult, attemptID, replayed, err := beginWorkflowMutation[CatalogIdentityBindingResult](
+			ctx, store.idempotency, tx, record, 200,
+			func(value CatalogIdentityBindingResult) bool {
+				if value.Binding.ImportRunID != command.ImportRunID ||
+					value.Binding.DecisionID != command.DecisionID ||
+					value.Binding.StagedRowID != command.Selections.BindingRowID ||
+					value.Binding.DecisionVersion != command.ExpectedRowVersion ||
+					value.RunVersion != command.ExpectedRunVersion+1 ||
+					!validSHA256Digest(value.IdentityBindingSetHash) {
+					return false
+				}
+				if err := ValidateCatalogIdentityBinding(scope, value.Binding); err != nil {
+					return false
+				}
+				computed, err := ComputeCatalogIdentityBindingHash(scope, value.Binding)
+				return err == nil && computed == value.Binding.BindingHash
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if replayed {
+			if err := validateCatalogIdentityBindingReplay(ctx, queries, tx, ids, command, replayedResult); err != nil {
+				return err
+			}
+			result = replayedResult
+			return nil
+		}
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
+			return err
+		}
+		attemptUUID, err := postgresUUID(attemptID)
+		if err != nil {
+			return err
+		}
+		decisionID, err := postgresUUID(command.DecisionID)
+		if err != nil {
+			return err
+		}
+		locked, err := queries.LockCatalogIdentityBindingContext(ctx, tx, db.LockCatalogIdentityBindingContextParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID, DecisionID: decisionID,
+		})
+		if err != nil {
+			return err
+		}
+		if locked.RunVersion != int64(command.ExpectedRunVersion) ||
+			locked.DecisionVersion != int64(command.ExpectedRowVersion) ||
+			(locked.RunState != string(ImportRunPreviewReady) && locked.RunState != string(ImportRunReviewInProgress)) ||
+			(locked.Decision != string(DecisionAccept) && locked.Decision != string(DecisionEditAccept)) {
+			return stalePreviewProblem()
+		}
+		if command.Selections.BindingRowID != postgresUUIDString(locked.StagedRowID) {
+			return stalePreviewProblem()
+		}
+		// The staged decision row hash is not the canonical approved-row hash
+		// bound by V2-025 approval.  Rebuild the trusted preview while the run
+		// and decision rows remain locked, then persist the exact hash produced by
+		// BuildPreview.  Approval later recomputes this same preview and rejects
+		// any binding whose tuple does not match it.
+		lockedRun, err := queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		trustedPreview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, lockedRun)
+		if err != nil {
+			return err
+		}
+		var approvedRowHash string
+		for _, row := range trustedPreview.Rows {
+			if row.DecisionID != command.DecisionID {
+				continue
+			}
+			if row.Coordinate.StagedRowID != command.Selections.BindingRowID ||
+				row.DecisionVersion != command.ExpectedRowVersion ||
+				(row.Decision != DecisionAccept && row.Decision != DecisionEditAccept) {
+				return stalePreviewProblem()
+			}
+			approvedRowHash = row.ApprovedRowHash
+			break
+		}
+		if !validSHA256Digest(approvedRowHash) {
+			return stalePreviewProblem()
+		}
+		locked.ApprovedRowHash = pgtype.Text{String: approvedRowHash, Valid: true}
+		identityTx, err := catalog.BindCatalogIdentity(ctx, tx, catalog.CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		currentBinding, bindingErr := queries.LockCatalogIdentityBindingForDecision(ctx, tx, db.LockCatalogIdentityBindingForDecisionParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID, DecisionID: decisionID,
+		})
+		var priorProof catalog.LockedAllocationProof
+		var allocationRows []db.LockCatalogIdentityAllocationsForBindingRow
+		bindingID := ""
+		if bindingErr == nil {
+			bindingID = postgresUUIDString(currentBinding.BindingID)
+			var allocationErr error
+			allocationRows, allocationErr = queries.LockCatalogIdentityAllocationsForBinding(ctx, tx, db.LockCatalogIdentityAllocationsForBindingParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				BindingID: currentBinding.BindingID,
+			})
+			if allocationErr != nil {
+				return allocationErr
+			}
+			referencedAllocationKeys := make(map[string]struct{}, 4)
+			for _, referenced := range []struct {
+				disposition string
+				kind        string
+				id          pgtype.UUID
+			}{
+				{currentBinding.CategoryDisposition, string(catalog.CatalogEntityCategory), currentBinding.CategoryID},
+				{currentBinding.ProductDisposition, string(catalog.CatalogEntityProduct), currentBinding.ProductID},
+				{currentBinding.ListingDisposition, string(catalog.CatalogEntityListing), currentBinding.ListingID},
+				{currentBinding.StockDisposition, string(catalog.CatalogEntityStock), currentBinding.StockID},
+			} {
+				if referenced.disposition == string(catalog.CatalogIdentityCreateNew) {
+					referencedAllocationKeys[referenced.kind+":"+postgresUUIDString(referenced.id)] = struct{}{}
+				}
+			}
+			facts := make([]catalog.LockedAllocationFact, 0, len(allocationRows))
+			for _, allocation := range allocationRows {
+				if allocation.Lifecycle != "reserved" && allocation.Lifecycle != "frozen" && allocation.Lifecycle != "dormant" {
+					continue
+				}
+				if _, referenced := referencedAllocationKeys[allocation.EntityKind+":"+postgresUUIDString(allocation.AllocationID)]; !referenced {
+					continue
+				}
+				facts = append(facts, catalog.LockedAllocationFact{
+					// V2-024 proof keys are the stable staged-row binding
+					// coordinate, while the database binding UUID is only the
+					// lock/persistence key.
+					BindingID: command.Selections.BindingRowID, BindingHash: allocation.BindingHash,
+					BindingVersion: uint64(allocation.BindingVersion),
+					EntityKind:     catalog.CatalogEntityKind(allocation.EntityKind),
+					EntityID:       postgresUUIDString(allocation.AllocationID),
+				})
+			}
+			priorProof, err = identityTx.SealLockedAllocations(facts)
+			if err != nil {
+				return err
+			}
+		} else if !errors.Is(bindingErr, pgx.ErrNoRows) {
+			return bindingErr
+		}
+		resolutions, err := identityTx.Resolve(ctx, []catalog.CatalogRowIdentityRequest{command.Selections}, priorProof)
+		if err != nil {
+			return err
+		}
+		if len(resolutions) != 1 {
+			return ErrCatalogIdentityBindingInvalid
+		}
+		if bindingID == "" {
+			newBindingID, randomErr := uuid.NewRandom()
+			if randomErr != nil {
+				return randomErr
+			}
+			bindingID = newBindingID.String()
+		}
+		binding := catalogIdentityBindingFromResolution(scope, locked, resolutions[0], bindingID)
+		if bindingErr == nil {
+			binding.BindingVersion = uint64(currentBinding.BindingVersion)
+		}
+		binding, err = NormalizeCatalogIdentityBinding(scope, binding)
+		if err != nil {
+			return err
+		}
+		insertParams := identityBindingInsertParams(ids, binding)
+		insertParams.AttemptID = attemptUUID
+		insertParams.ParseRunID = locked.ParseRunID
+		desiredAllocations := make(map[string]struct{}, 4)
+		for _, allocation := range identityBindingAllocations(binding) {
+			desiredAllocations[string(allocation.kind)+":"+allocation.id] = struct{}{}
+		}
+		inserted, err := queries.InsertCatalogIdentityBinding(ctx, tx, insertParams)
+		if err != nil {
+			return err
+		}
+		binding = catalogIdentityBindingFromInsert(inserted)
+		retainedAllocations := make(map[string]struct{}, len(allocationRows))
+		dormantAllocations := make(map[string]db.LockCatalogIdentityAllocationsForBindingRow, len(allocationRows))
+		for _, allocation := range allocationRows {
+			key := allocation.EntityKind + ":" + postgresUUIDString(allocation.AllocationID)
+			if allocation.Lifecycle == "dormant" {
+				dormantAllocations[key] = allocation
+				continue
+			}
+			if allocation.Lifecycle != "reserved" {
+				continue
+			}
+			if _, retained := desiredAllocations[key]; retained {
+				retainedAllocations[key] = struct{}{}
+				continue
+			}
+			dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
+				AttemptID: attemptUUID,
+				TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
+				ImportRunID: importRunID, DecisionID: decisionID, BindingID: allocation.BindingID,
+				BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
+			})
+			if dormantErr != nil {
+				return dormantErr
+			}
+			if dormant != 1 {
+				return catalog.ErrCatalogIdentityAllocationInvalid
+			}
+		}
+		for _, allocation := range identityBindingAllocations(binding) {
+			key := string(allocation.kind) + ":" + allocation.id
+			if _, retained := retainedAllocations[key]; retained {
+				continue
+			}
+			if dormant, reusable := dormantAllocations[key]; reusable {
+				reactivated, reactivateErr := queries.ReactivateCatalogIdentityAllocation(ctx, tx, db.ReactivateCatalogIdentityAllocationParams{
+					AttemptID: attemptUUID,
+					TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					AllocationID: dormant.AllocationID, EntityKind: dormant.EntityKind,
+					ImportRunID: importRunID, DecisionID: decisionID, BindingID: inserted.BindingID,
+					BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
+					PreviousBindingVersion: dormant.BindingVersion,
+				})
+				if reactivateErr != nil {
+					return reactivateErr
+				}
+				if reactivated != 1 {
+					return catalog.ErrCatalogIdentityAllocationInvalid
+				}
+				continue
+			}
+			allocationID, err := postgresUUID(allocation.id)
+			if err != nil {
+				return err
+			}
+			if _, err := queries.InsertCatalogIdentityAllocation(ctx, tx, db.InsertCatalogIdentityAllocationParams{
+				AttemptID: attemptUUID,
+				TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				AllocationID: allocationID, EntityKind: string(allocation.kind),
+				ImportRunID: importRunID, DecisionID: decisionID,
+				BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
+				BindingVersion: int64(binding.BindingVersion),
+			}); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return catalog.ErrCatalogIdentityAllocationInvalid
+				}
+				return err
+			}
+		}
+		refreshed, err := queries.RefreshCatalogIdentityAllocationFactsForBinding(ctx, tx, db.RefreshCatalogIdentityAllocationFactsForBindingParams{
+			AttemptID: attemptUUID,
+			TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
+			BindingVersion: int64(binding.BindingVersion),
+		})
+		if err != nil {
+			return err
+		}
+		if refreshed != int64(len(retainedAllocations)) {
+			return catalog.ErrCatalogIdentityAllocationInvalid
+		}
+		rows, err := queries.ListCatalogIdentityBindingsForRun(ctx, tx, db.ListCatalogIdentityBindingsForRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		set := make([]CatalogIdentityBinding, 0, len(rows))
+		for _, row := range rows {
+			set = append(set, catalogIdentityBindingFromListRow(row))
+		}
+		// The set hash binds the version that is persisted by this mutation.  A
+		// later read must be able to recompute the same tuple from the current
+		// run row; hashing the stale expected version would make every accepted
+		// binding appear corrupted immediately after its write.
+		setHash, err := ComputeCatalogIdentityBindingSetHash(scope, command.ImportRunID, uint64(locked.RunVersion+1), set)
+		if err != nil {
+			return err
+		}
+		updated, err := queries.UpdateCatalogImportIdentityBindingSetHash(ctx, tx, db.UpdateCatalogImportIdentityBindingSetHashParams{
+			IdentityBindingSetHash: setHash, TenantID: ids.tenantID, StoreID: ids.storeID,
+			OutletID: ids.outletID, ImportRunID: importRunID, ExpectedVersion: locked.RunVersion,
+		})
+		if err != nil {
+			return err
+		}
+		result = CatalogIdentityBindingResult{Binding: binding, IdentityBindingSetHash: setHash, RunVersion: uint64(updated.Version)}
+		if _, err := completeWorkflowMutation(ctx, store.idempotency, tx, record, attemptID, 200, result); err != nil {
+			return err
+		}
+		return nil
+	})
+	return result, err
+}
+
+// validateCatalogIdentityBindingReplay re-reads the locked durable identity
+// rows before returning a stored response.  A response-shape check alone is
+// insufficient: a corrupted or stale idempotency payload must never be
+// treated as authoritative over the persisted binding tuple and run set hash.
+func validateCatalogIdentityBindingReplay(
+	ctx context.Context,
+	queries *db.Queries,
+	tx db.Tx,
+	ids postgresScope,
+	command BindCatalogIdentityCommand,
+	result CatalogIdentityBindingResult,
+) error {
+	importRunID, err := postgresUUID(command.ImportRunID)
+	if err != nil {
+		return err
+	}
+	decisionID, err := postgresUUID(command.DecisionID)
+	if err != nil {
+		return err
+	}
+	locked, err := queries.LockCatalogIdentityBindingContext(ctx, tx, db.LockCatalogIdentityBindingContextParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: importRunID, DecisionID: decisionID,
+	})
+	if err != nil {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	if locked.RunVersion != int64(result.RunVersion) ||
+		!locked.IdentityBindingSetHash.Valid || locked.IdentityBindingSetHash.String != result.IdentityBindingSetHash {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	if _, err := queries.LockCatalogIdentityBindingSetForRun(ctx, tx, db.LockCatalogIdentityBindingSetForRunParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+	}); err != nil {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	rows, err := queries.ListCatalogIdentityBindingsForRun(ctx, tx, db.ListCatalogIdentityBindingsForRunParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+	})
+	if err != nil {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	bindings := make([]CatalogIdentityBinding, 0, len(rows))
+	var persisted CatalogIdentityBinding
+	for _, row := range rows {
+		binding := catalogIdentityBindingFromListRow(row)
+		bindings = append(bindings, binding)
+		if binding.BindingID == result.Binding.BindingID {
+			persisted = binding
+		}
+	}
+	if persisted.BindingID == "" || persisted != result.Binding {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	setHash, err := ComputeCatalogIdentityBindingSetHash(
+		Scope{TenantID: postgresUUIDString(ids.tenantID), StoreID: postgresUUIDString(ids.storeID), OutletID: postgresUUIDString(ids.outletID)},
+		command.ImportRunID, uint64(locked.RunVersion), bindings,
+	)
+	if err != nil || setHash != result.IdentityBindingSetHash {
+		return idempotency.ErrDurableReplayUnverified
+	}
+	return nil
+}
 
 func beginWorkflowMutation[T any](
 	ctx context.Context,
@@ -159,18 +623,16 @@ func (store *PostgresStore) mutationRecord(
 	idempotencyScope string,
 	key string,
 	requestHash string,
-	resourceID string,
+	_ string,
 ) idempotency.Record {
 	return idempotency.Record{
-		TenantID:     scope.TenantID,
-		Scope:        idempotencyScope,
-		Key:          key,
-		RequestHash:  requestHash,
-		ResourceType: "catalog_import_run",
-		ResourceID:   resourceID,
-		ActorType:    "tenant_member",
-		ActorID:      scope.ActorID,
-		ExpiresAt:    store.currentTime().Add(24 * time.Hour),
+		TenantID:    scope.TenantID,
+		Scope:       idempotencyScope,
+		Key:         key,
+		RequestHash: requestHash,
+		ActorType:   "tenant_member",
+		ActorID:     scope.ActorID,
+		ExpiresAt:   store.currentTime().Add(24 * time.Hour),
 	}
 }
 
@@ -516,6 +978,14 @@ func (store *PostgresStore) Decide(
 				return err
 			}
 		}
+		observationBytes := []byte("absent")
+		if command.Observation != nil {
+			var observationErr error
+			observationBytes, observationErr = command.Observation.canonicalBytes()
+			if observationErr != nil {
+				return observationErr
+			}
+		}
 		requestHash, err := workflowRequestHash(
 			"zapna.catalog-import.decision-request.v1",
 			scope,
@@ -524,7 +994,8 @@ func (store *PostgresStore) Decide(
 			uint64Bytes(command.ExpectedRunVersion),
 			uint64Bytes(command.ExpectedRowVersion),
 			[]byte(command.Decision),
-			candidateBytes,
+			[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
+			candidateBytes, observationBytes,
 		)
 		if err != nil {
 			return err
@@ -536,6 +1007,10 @@ func (store *PostgresStore) Decide(
 			requestHash,
 			command.ImportRunID,
 		)
+		expectedReplayRunVersion := command.ExpectedRunVersion + 1
+		if command.ReopenRevokedApproval {
+			expectedReplayRunVersion++
+		}
 		replayedResult, attemptID, replayed, err := beginWorkflowMutation[DecisionResult](
 			ctx,
 			store.idempotency,
@@ -545,7 +1020,7 @@ func (store *PostgresStore) Decide(
 			func(value DecisionResult) bool {
 				return value.Decision == command.Decision &&
 					value.RowVersion == command.ExpectedRowVersion+1 &&
-					value.RunVersion == command.ExpectedRunVersion+1 &&
+					value.RunVersion == expectedReplayRunVersion &&
 					validSHA256Digest(value.ApprovedDecisionSetHash)
 			},
 		)
@@ -560,6 +1035,10 @@ func (store *PostgresStore) Decide(
 		if err != nil {
 			return err
 		}
+		attemptUUID, err := postgresUUID(attemptID)
+		if err != nil {
+			return err
+		}
 		locked, err := queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
 			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
 		})
@@ -567,8 +1046,54 @@ func (store *PostgresStore) Decide(
 			return err
 		}
 		if locked.Version != int64(command.ExpectedRunVersion) ||
-			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress)) {
+			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress) &&
+				(locked.State != string(ImportRunApprovalRevoked) || !command.ReopenRevokedApproval)) {
 			return stalePreviewProblem()
+		}
+		if command.ReopenRevokedApproval && locked.State != string(ImportRunApprovalRevoked) {
+			return stalePreviewProblem()
+		}
+		reopened := locked.State == string(ImportRunApprovalRevoked) && command.ReopenRevokedApproval
+		if reopened {
+			if !locked.IdentityBindingSetHash.Valid || !validSHA256Digest(locked.IdentityBindingSetHash.String) {
+				return stalePreviewProblem()
+			}
+			stagedRowID, stagedErr := postgresUUID(command.StagedRowID)
+			if stagedErr != nil {
+				return stagedErr
+			}
+			decisionContext, decisionErr := queries.LockCatalogImportDecisionByStagedRow(ctx, tx, db.LockCatalogImportDecisionByStagedRowParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, StagedRowID: stagedRowID,
+			})
+			if decisionErr != nil {
+				return decisionErr
+			}
+			if decisionContext.RowVersion != int64(command.ExpectedRowVersion) {
+				return stalePreviewProblem()
+			}
+			requestID, parseErr := postgresUUID(scope.RequestID)
+			if parseErr != nil {
+				return parseErr
+			}
+			if reopenErr := queries.ReopenRevokedCatalogIdentityBindingsForReview(ctx, tx, db.ReopenRevokedCatalogIdentityBindingsForReviewParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ExpectedRunVersion: locked.Version,
+				DecisionID:              decisionContext.DecisionID,
+				ExpectedDecisionVersion: int64(command.ExpectedRowVersion),
+				ExpectedBindingSetHash:  locked.IdentityBindingSetHash.String, RequestID: requestID,
+			}); reopenErr != nil {
+				return reopenErr
+			}
+			locked, err = queries.LockCatalogImportRun(ctx, tx, db.LockCatalogImportRunParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+			})
+			if err != nil {
+				return err
+			}
+			if locked.Version != int64(command.ExpectedRunVersion+1) || locked.State != string(ImportRunReviewInProgress) {
+				return stalePreviewProblem()
+			}
 		}
 		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, locked)
 		if err != nil {
@@ -585,7 +1110,42 @@ func (store *PostgresStore) Decide(
 		if command.Decision == DecisionEditAccept {
 			row.Candidate = *command.ApprovedCandidate
 		}
+		if command.Decision == DecisionAccept || command.Decision == DecisionEditAccept {
+			if StockMutationMode(locked.StockMutationMode) == StockMutationModeApply {
+				if command.Observation == nil {
+					return invalidDomainValue("observation", "accepted_stock_requires_provenance")
+				}
+				if command.Observation.Kind == ObservationKindOperatorAttested &&
+					strings.TrimSpace(command.Observation.AttestedByActorID) != scope.ActorID {
+					return invalidDomainValue("observation", "attester_actor_mismatch")
+				}
+				observation, observationErr := NormalizeObservation(ObservationInput{
+					Kind:              command.Observation.Kind,
+					SourceReference:   command.Observation.SourceReference,
+					OriginalValue:     command.Observation.OriginalValue,
+					Timezone:          command.Observation.Timezone,
+					Precision:         command.Observation.Precision,
+					EvidenceHash:      command.Observation.EvidenceHash,
+					ServerReceivedAt:  store.currentTime(),
+					AttestedByActorID: command.Observation.AttestedByActorID,
+				})
+				if observationErr != nil {
+					return observationErr
+				}
+				row.Observation = &observation
+			}
+		}
 		row.DecisionVersion++
+		preview.Rows[rowIndex] = row
+		recomputed, err := BuildPreview(PreviewInput{
+			TenantID: preview.TenantID, StoreID: preview.StoreID, OutletID: preview.OutletID,
+			ParseRunID: preview.ParseRunID, ParseRunVersion: preview.ParseRunVersion,
+			MappingProfile: preview.MappingProfile, StockMutationMode: preview.StockMutationMode, Rows: preview.Rows,
+		})
+		if err != nil {
+			return err
+		}
+		row = recomputed.Rows[rowIndex]
 		parseRunID, err := postgresUUID(preview.ParseRunID)
 		if err != nil {
 			return err
@@ -604,27 +1164,39 @@ func (store *PostgresStore) Decide(
 		if err != nil {
 			return err
 		}
-		preview.Rows[rowIndex] = row
-		recomputed, err := BuildPreview(PreviewInput{
-			TenantID: preview.TenantID, StoreID: preview.StoreID, OutletID: preview.OutletID,
-			ParseRunID: preview.ParseRunID, ParseRunVersion: preview.ParseRunVersion,
-			MappingProfile: preview.MappingProfile, StockMutationMode: preview.StockMutationMode, Rows: preview.Rows,
-		})
-		if err != nil {
+		if err := deactivateCatalogIdentityBindingForDecision(ctx, tx, queries, ids, importRunID, updated.DecisionID, attemptUUID); err != nil {
 			return err
 		}
 		provenanceHash, err := previewProvenanceHash(recomputed)
 		if err != nil {
 			return err
 		}
-		run, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
+		currentBindingRows, err := queries.ListCatalogIdentityBindingsForRun(ctx, tx, db.ListCatalogIdentityBindingsForRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		currentBindings := make([]CatalogIdentityBinding, 0, len(currentBindingRows))
+		for _, bindingRow := range currentBindingRows {
+			currentBindings = append(currentBindings, catalogIdentityBindingFromListRow(bindingRow))
+		}
+		identitySetHash, err := ComputeCatalogIdentityBindingSetHash(
+			scope, command.ImportRunID, uint64(locked.Version+1), currentBindings,
+		)
+		if err != nil {
+			return err
+		}
+		transition := transitionParams(
 			ids,
 			importRunID,
 			locked.Version,
 			ImportRunReviewInProgress,
 			recomputed,
 			provenanceHash,
-		))
+		)
+		transition.IdentityBindingSetHash = pgtype.Text{String: identitySetHash, Valid: true}
+		run, err := queries.TransitionCatalogImportRun(ctx, tx, transition)
 		if err != nil {
 			return err
 		}
@@ -718,6 +1290,7 @@ func (store *PostgresStore) Approve(
 		if locked.ImportRunVersion != int64(command.ExpectedRunVersion) ||
 			locked.PreviewHash.String != command.ExpectedPreviewHash ||
 			!canApproveRunState(ImportRunState(locked.State)) ||
+			!validSHA256Digest(locked.IdentityBindingSetHash.String) ||
 			locked.EvidenceApplyLedgerID.Valid || locked.ApplyLedgerID.Valid {
 			return stalePreviewProblem()
 		}
@@ -762,6 +1335,28 @@ func (store *PostgresStore) Approve(
 		if provenanceHash != locked.ProvenanceHash.String {
 			return stalePreviewProblem()
 		}
+		identityRows, err := queries.LockCatalogIdentityBindingSetForApproval(ctx, tx, db.LockCatalogIdentityBindingSetForApprovalParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		identityHash, err := verifyCatalogIdentityBindingsForApproval(
+			scope, command.ImportRunID, uint64(locked.ImportRunVersion), preview, identityRows,
+		)
+		if err != nil {
+			return err
+		}
+		if identityHash != locked.IdentityBindingSetHash.String {
+			return stalePreviewProblem()
+		}
+		catalogPublishRowsHash := preview.ApprovedRowsHash
+		if preview.StockMutationMode == StockMutationModeApply {
+			catalogPublishRowsHash, err = catalogPublishApprovedRowsHashForApproval(command.ImportRunID, preview, identityRows)
+			if err != nil {
+				return err
+			}
+		}
 		approvalTime := store.currentTime()
 		applyLedgerUUID := uuid.New()
 		applyLedgerID := postgresUUIDFromGoogle(applyLedgerUUID)
@@ -797,8 +1392,9 @@ func (store *PostgresStore) Approve(
 			ApprovedPreviewHash: preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
 			ApprovedProvenanceHash: provenanceHash, ApprovedRowCount: boundedInt32(preview.Summary.Accepted),
 			SourceObservedAt: sourceObservedAt, SourceObservedAtProvenance: sourceEvidence,
-			SourceObservationDigest: provenanceHash, AppliedByActorID: "service:catalog-apply",
+			SourceObservationDigest: provenanceHash, AppliedByActorID: catalogApplyServiceActorID,
 			ApprovedByActorID: scope.ActorID, AttemptFenceDigest: attemptFence,
+			IdentityContractVersion: 1, IdentityBindingSetHash: identityHash,
 		}); err != nil {
 			return err
 		}
@@ -808,13 +1404,14 @@ func (store *PostgresStore) Approve(
 			db.InsertCatalogImportApprovalEvidenceParams{
 				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 				ImportRunID: importRunID, ApprovedEvidenceRef: command.ApprovalEvidenceRef,
-				ApprovedEvidenceHash: approvalEvidenceHash, ApprovedRowsHash: preview.ApprovedRowsHash,
+				ApprovedEvidenceHash: approvalEvidenceHash, ApprovedRowsHash: catalogPublishRowsHash,
 				ApprovedByActorID: scope.ActorID,
 				ApprovedAt:        pgtype.Timestamptz{Time: approvalTime, Valid: true},
 				ApprovedRowCount:  boundedInt32(preview.Summary.Accepted),
 				ImportRunVersion:  int64(command.ExpectedRunVersion + 1),
 				PreviewHash:       preview.PreviewHash, ApprovedDecisionSetHash: preview.ApprovedRowsHash,
 				ProvenanceHash: provenanceHash, ApplyLedgerID: applyLedgerID,
+				IdentityContractVersion: 1, IdentityBindingSetHash: identityHash,
 			},
 		); err != nil {
 			return err
@@ -1005,6 +1602,18 @@ func (store *PostgresStore) endApproval(
 		}
 		if err != nil {
 			return err
+		}
+		if targetState == ImportRunApprovalRevoked {
+			if !locked.ApplyLedgerID.Valid || !locked.ApplyIdentityBindingSetHash.Valid || !validSHA256Digest(locked.ApplyIdentityBindingSetHash.String) {
+				return stalePreviewProblem()
+			}
+			if _, err := queries.RevokeCatalogApplyLedgerForApproval(ctx, tx, db.RevokeCatalogApplyLedgerForApprovalParams{
+				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				ImportRunID: importRunID, ApplyLedgerID: locked.ApplyLedgerID,
+				ExpectedVersion: locked.ApplyVersion, IdentityBindingSetHash: locked.ApplyIdentityBindingSetHash.String,
+			}); err != nil {
+				return err
+			}
 		}
 		transitioned, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
 			ids,
@@ -1197,6 +1806,10 @@ func upsertPreviewDecision(
 	if row.Decision != DecisionAccept || expectedRowVersion > 0 {
 		reviewer = pgtype.Text{String: scope.ActorID, Valid: true}
 	}
+	var approvedRowHash pgtype.Text
+	if validSHA256Digest(row.ApprovedRowHash) {
+		approvedRowHash = pgtype.Text{String: row.ApprovedRowHash, Valid: true}
+	}
 	return queries.UpsertCatalogImportRowDecision(ctx, tx, db.UpsertCatalogImportRowDecisionParams{
 		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 		ImportRunID: importRunID, ParseRunID: parseRunID,
@@ -1205,6 +1818,7 @@ func upsertPreviewDecision(
 		ValidationErrorsJson: issuesJSON, WarningsJson: duplicatesJSON,
 		ObservationProvenanceJson: observationJSON, ObservationProvenanceHash: observationHash,
 		ReviewedByActorID: reviewer, RowHash: row.Coordinate.RowSHA256,
+		ApprovedRowHash:    approvedRowHash,
 		ExpectedRowVersion: expectedRowVersion,
 	})
 }
@@ -1260,7 +1874,8 @@ func decodePreviewRow(row db.ListCatalogImportPreviewRowsRow) (PreviewRow, error
 			SourceSheetName: row.SourceSheetName, SourceRowNumber: uint64(row.SourceRowNumber),
 			StagedRowID: postgresUUIDString(row.StagedRowID), RowSHA256: row.RowHash,
 		},
-		Decision: DecisionHold, DecisionVersion: 1,
+		DecisionID: postgresUUIDString(row.DecisionID),
+		Decision:   DecisionHold, DecisionVersion: 1,
 	}
 	if len(row.NormalizedApprovedJson) > 0 {
 		if err := json.Unmarshal(row.NormalizedApprovedJson, &result.Candidate); err != nil {
@@ -1511,7 +2126,8 @@ func lockRunFromApproval(run db.GetCatalogImportRunRow) db.LockCatalogImportRunR
 		MappingProfileVersion: run.MappingProfileVersion, StockMutationMode: run.StockMutationMode,
 		State: run.State, Version: run.Version, PreviewHash: run.PreviewHash,
 		ApprovedDecisionSetHash: run.ApprovedDecisionSetHash, ProvenanceHash: run.ProvenanceHash,
-		ApprovedByActorID: run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
+		IdentityBindingSetHash: run.IdentityBindingSetHash,
+		ApprovedByActorID:      run.ApprovedByActorID, ApprovedAt: run.ApprovedAt, AppliedAt: run.AppliedAt,
 	}
 }
 
@@ -1556,7 +2172,212 @@ func importRunFromTransition(row db.TransitionCatalogImportRunRow) ImportRun {
 		ImportRunID: postgresUUIDString(row.ImportRunID), State: ImportRunState(row.State),
 		Version: uint64(row.Version), PreviewHash: row.PreviewHash.String,
 		ApprovedDecisionSetHash: row.ApprovedDecisionSetHash.String,
+		IdentityBindingSetHash:  row.IdentityBindingSetHash.String,
 	}
+}
+
+func catalogIdentityBindingFromResolution(scope Scope, locked db.LockCatalogIdentityBindingContextRow, resolution catalog.CatalogIdentityResolution, bindingID string) CatalogIdentityBinding {
+	return CatalogIdentityBinding{
+		BindingID: bindingID, ImportRunID: postgresUUIDString(locked.ImportRunID),
+		DecisionID: postgresUUIDString(locked.DecisionID), StagedRowID: postgresUUIDString(locked.StagedRowID),
+		DecisionVersion: uint64(locked.DecisionVersion), ApprovedRowHash: locked.ApprovedRowHash.String,
+		Category:        catalogEntityBindingFromResolved(resolution.Category),
+		Product:         catalogEntityBindingFromResolved(resolution.Product),
+		Listing:         catalogEntityBindingFromResolved(resolution.Listing),
+		Stock:           catalogEntityBindingFromResolved(resolution.Stock),
+		ResolverVersion: resolution.ResolverVersion, BindingVersion: 1,
+	}
+}
+
+func catalogEntityBindingFromResolved(entity catalog.CatalogResolvedEntity) CatalogEntityBinding {
+	return CatalogEntityBinding{
+		Disposition: entity.Disposition, EntityID: entity.EntityID,
+		ExpectedStateHash: entity.ExpectedStateHash, ExpectedVersion: entity.ExpectedVersion,
+		RenameIntent: entity.RenameIntent, ApprovedName: entity.ApprovedName,
+		ProductID: entity.ProductID, CategoryID: entity.CategoryID, ListingID: entity.ListingID,
+	}
+}
+
+func catalogIdentityBindingFromInsert(row db.InsertCatalogIdentityBindingRow) CatalogIdentityBinding {
+	return CatalogIdentityBinding{
+		BindingID: postgresUUIDString(row.BindingID), ImportRunID: postgresUUIDString(row.ImportRunID),
+		DecisionID: postgresUUIDString(row.DecisionID), StagedRowID: postgresUUIDString(row.StagedRowID),
+		DecisionVersion: uint64(row.DecisionVersion), ApprovedRowHash: row.ApprovedRowHash,
+		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, row.CategoryApprovedName, "", "", ""),
+		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, row.ProductApprovedName, "", "", ""),
+		Listing:         catalogEntityBindingFromPersisted(row.ListingDisposition, row.ListingID, row.ListingExpectedStateHash, row.ListingExpectedVersion, "not_applicable", pgtype.Text{}, postgresUUIDString(row.ListingProductID), postgresUUIDString(row.ListingCategoryID), ""),
+		Stock:           catalogEntityBindingFromPersisted(row.StockDisposition, row.StockID, row.StockExpectedStateHash, row.StockExpectedVersion, "not_applicable", pgtype.Text{}, "", "", postgresUUIDString(row.StockListingID)),
+		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
+		BindingVersion: uint64(row.BindingVersion),
+	}
+}
+
+func catalogIdentityBindingFromListRow(row db.ListCatalogIdentityBindingsForRunRow) CatalogIdentityBinding {
+	return CatalogIdentityBinding{
+		BindingID: postgresUUIDString(row.BindingID), ImportRunID: postgresUUIDString(row.ImportRunID),
+		DecisionID: postgresUUIDString(row.DecisionID), StagedRowID: postgresUUIDString(row.StagedRowID),
+		DecisionVersion: uint64(row.DecisionVersion), ApprovedRowHash: row.ApprovedRowHash,
+		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, row.CategoryApprovedName, "", "", ""),
+		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, row.ProductApprovedName, "", "", ""),
+		Listing:         catalogEntityBindingFromPersisted(row.ListingDisposition, row.ListingID, row.ListingExpectedStateHash, row.ListingExpectedVersion, "not_applicable", pgtype.Text{}, postgresUUIDString(row.ListingProductID), postgresUUIDString(row.ListingCategoryID), ""),
+		Stock:           catalogEntityBindingFromPersisted(row.StockDisposition, row.StockID, row.StockExpectedStateHash, row.StockExpectedVersion, "not_applicable", pgtype.Text{}, "", "", postgresUUIDString(row.StockListingID)),
+		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
+		BindingVersion: uint64(row.BindingVersion),
+	}
+}
+
+func catalogIdentityBindingFromApprovalRow(row db.LockCatalogIdentityBindingSetForApprovalRow) CatalogIdentityBinding {
+	return CatalogIdentityBinding{
+		BindingID: postgresUUIDString(row.BindingID), ImportRunID: postgresUUIDString(row.ImportRunID),
+		DecisionID: postgresUUIDString(row.DecisionID), StagedRowID: postgresUUIDString(row.StagedRowID),
+		DecisionVersion: uint64(row.DecisionVersion), ApprovedRowHash: row.ApprovedRowHash,
+		Category:        catalogEntityBindingFromPersisted(row.CategoryDisposition, row.CategoryID, row.CategoryExpectedStateHash, row.CategoryExpectedVersion, row.CategoryRenameIntent, row.CategoryApprovedName, "", "", ""),
+		Product:         catalogEntityBindingFromPersisted(row.ProductDisposition, row.ProductID, row.ProductExpectedStateHash, row.ProductExpectedVersion, row.ProductRenameIntent, row.ProductApprovedName, "", "", ""),
+		Listing:         catalogEntityBindingFromPersisted(row.ListingDisposition, row.ListingID, row.ListingExpectedStateHash, row.ListingExpectedVersion, "not_applicable", pgtype.Text{}, postgresUUIDString(row.ListingProductID), postgresUUIDString(row.ListingCategoryID), ""),
+		Stock:           catalogEntityBindingFromPersisted(row.StockDisposition, row.StockID, row.StockExpectedStateHash, row.StockExpectedVersion, "not_applicable", pgtype.Text{}, "", "", postgresUUIDString(row.StockListingID)),
+		ResolverVersion: row.ResolverVersion, BindingHash: row.BindingHash,
+		BindingVersion: uint64(row.BindingVersion),
+	}
+}
+
+func verifyCatalogIdentityBindingsForApproval(
+	scope Scope,
+	importRunID string,
+	runVersion uint64,
+	preview Preview,
+	rows []db.LockCatalogIdentityBindingSetForApprovalRow,
+) (string, error) {
+	accepted := make(map[string]PreviewRow)
+	for _, row := range preview.Rows {
+		if row.Decision != DecisionAccept && row.Decision != DecisionEditAccept {
+			continue
+		}
+		if row.DecisionID == "" {
+			return "", stalePreviewProblem()
+		}
+		if _, exists := accepted[row.DecisionID]; exists {
+			return "", stalePreviewProblem()
+		}
+		accepted[row.DecisionID] = row
+	}
+	if len(accepted) != len(rows) {
+		return "", stalePreviewProblem()
+	}
+	bindings := make([]CatalogIdentityBinding, 0, len(rows))
+	for _, row := range rows {
+		binding := catalogIdentityBindingFromApprovalRow(row)
+		acceptedRow, exists := accepted[binding.DecisionID]
+		if !exists || binding.ImportRunID != importRunID ||
+			binding.StagedRowID != acceptedRow.Coordinate.StagedRowID ||
+			binding.DecisionVersion != acceptedRow.DecisionVersion ||
+			binding.ApprovedRowHash != acceptedRow.ApprovedRowHash ||
+			!validSHA256Digest(binding.ApprovedRowHash) {
+			return "", stalePreviewProblem()
+		}
+		if err := ValidateCatalogIdentityBinding(scope, binding); err != nil {
+			return "", stalePreviewProblem()
+		}
+		bindings = append(bindings, binding)
+	}
+	identityHash, err := ComputeCatalogIdentityBindingSetHash(scope, importRunID, runVersion, bindings)
+	if err != nil {
+		return "", stalePreviewProblem()
+	}
+	return identityHash, nil
+}
+
+func catalogPublishApprovedRowsHashForApproval(
+	importRunID string,
+	preview Preview,
+	rows []db.LockCatalogIdentityBindingSetForApprovalRow,
+) (string, error) {
+	previewByDecision := make(map[string]PreviewRow, len(preview.Rows))
+	for _, row := range preview.Rows {
+		if row.Decision != DecisionAccept && row.Decision != DecisionEditAccept {
+			continue
+		}
+		previewByDecision[row.DecisionID] = row
+	}
+	publishRows := make([]catalog.PublishApplyRow, 0, len(rows))
+	for _, raw := range rows {
+		binding := catalogIdentityBindingFromApprovalRow(raw)
+		previewRow, ok := previewByDecision[binding.DecisionID]
+		if !ok || previewRow.Observation == nil {
+			return "", stalePreviewProblem()
+		}
+		publishRow, err := buildPublishRow(importRunID, binding, previewRow.Candidate, *previewRow.Observation)
+		if err != nil {
+			return "", err
+		}
+		publishRows = append(publishRows, publishRow)
+	}
+	return catalog.ComputePublishApprovedRowsHash(publishRows), nil
+}
+
+func catalogEntityBindingFromPersisted(disposition string, id pgtype.UUID, stateHash string, version int64, rename string, approvedName pgtype.Text, productID, categoryID, listingID string) CatalogEntityBinding {
+	return CatalogEntityBinding{
+		Disposition: catalog.CatalogIdentityDisposition(disposition), EntityID: postgresUUIDString(id),
+		ExpectedStateHash: stateHash, ExpectedVersion: uint64(version),
+		RenameIntent: catalog.CatalogRenameIntent(rename), ApprovedName: approvedName.String,
+		ProductID: productID, CategoryID: categoryID, ListingID: listingID,
+	}
+}
+
+func identityBindingInsertParams(ids postgresScope, binding CatalogIdentityBinding) db.InsertCatalogIdentityBindingParams {
+	categoryApprovedName := pgtype.Text{}
+	if binding.Category.ApprovedName != "" {
+		categoryApprovedName = pgtype.Text{String: binding.Category.ApprovedName, Valid: true}
+	}
+	productApprovedName := pgtype.Text{}
+	if binding.Product.ApprovedName != "" {
+		productApprovedName = pgtype.Text{String: binding.Product.ApprovedName, Valid: true}
+	}
+	return db.InsertCatalogIdentityBindingParams{
+		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		ImportRunID: postgresUUIDFromStringUnchecked(binding.ImportRunID), ParseRunID: pgtype.UUID{},
+		DecisionID: postgresUUIDFromStringUnchecked(binding.DecisionID), StagedRowID: postgresUUIDFromStringUnchecked(binding.StagedRowID),
+		BindingID: postgresUUIDFromStringUnchecked(binding.BindingID), DecisionVersion: int64(binding.DecisionVersion),
+		ApprovedRowHash:     binding.ApprovedRowHash,
+		CategoryDisposition: string(binding.Category.Disposition), ProductDisposition: string(binding.Product.Disposition),
+		ListingDisposition: string(binding.Listing.Disposition), StockDisposition: string(binding.Stock.Disposition),
+		CategoryID: postgresUUIDFromStringUnchecked(binding.Category.EntityID), ProductID: postgresUUIDFromStringUnchecked(binding.Product.EntityID),
+		ListingID: postgresUUIDFromStringUnchecked(binding.Listing.EntityID), StockID: postgresUUIDFromStringUnchecked(binding.Stock.EntityID),
+		CategoryExpectedStateHash: binding.Category.ExpectedStateHash, ProductExpectedStateHash: binding.Product.ExpectedStateHash,
+		ListingExpectedStateHash: binding.Listing.ExpectedStateHash, StockExpectedStateHash: binding.Stock.ExpectedStateHash,
+		CategoryExpectedVersion: int64(binding.Category.ExpectedVersion), ProductExpectedVersion: int64(binding.Product.ExpectedVersion),
+		ListingExpectedVersion: int64(binding.Listing.ExpectedVersion), StockExpectedVersion: int64(binding.Stock.ExpectedVersion),
+		CategoryRenameIntent: string(binding.Category.RenameIntent), ProductRenameIntent: string(binding.Product.RenameIntent),
+		CategoryApprovedName: categoryApprovedName, ProductApprovedName: productApprovedName,
+		ListingProductID: postgresUUIDFromStringUnchecked(binding.Listing.ProductID), ListingCategoryID: postgresUUIDFromStringUnchecked(binding.Listing.CategoryID),
+		StockListingID: postgresUUIDFromStringUnchecked(binding.Stock.ListingID), ResolverVersion: binding.ResolverVersion,
+		BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion), BindingState: "active",
+	}
+}
+
+func postgresUUIDFromStringUnchecked(value string) pgtype.UUID {
+	parsed, _ := uuid.Parse(value)
+	return postgresUUIDFromGoogle(parsed)
+}
+
+type identityBindingAllocation struct {
+	kind catalog.CatalogEntityKind
+	id   string
+}
+
+func identityBindingAllocations(binding CatalogIdentityBinding) []identityBindingAllocation {
+	allocations := make([]identityBindingAllocation, 0, 4)
+	for _, entity := range []struct {
+		kind  catalog.CatalogEntityKind
+		value CatalogEntityBinding
+	}{
+		{catalog.CatalogEntityCategory, binding.Category}, {catalog.CatalogEntityProduct, binding.Product},
+		{catalog.CatalogEntityListing, binding.Listing}, {catalog.CatalogEntityStock, binding.Stock},
+	} {
+		if entity.value.Disposition == catalog.CatalogIdentityCreateNew {
+			allocations = append(allocations, identityBindingAllocation{kind: entity.kind, id: entity.value.EntityID})
+		}
+	}
+	return allocations
 }
 
 func parseRunNotStagedProblem() error {

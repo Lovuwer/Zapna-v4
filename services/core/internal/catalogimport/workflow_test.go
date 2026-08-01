@@ -7,16 +7,20 @@ import (
 )
 
 type recordingWorkflowStore struct {
-	created  CreateCommand
-	preview  Preview
-	decision DecisionCommand
-	approval ApprovalCommand
-	revoked  RevokeCommand
+	created         CreateCommand
+	preview         Preview
+	decision        DecisionCommand
+	identityBinding BindCatalogIdentityCommand
+	approval        ApprovalCommand
+	revoked         RevokeCommand
 }
 
 func (store *recordingWorkflowStore) Create(_ context.Context, _ Scope, command CreateCommand) (ImportRun, error) {
 	store.created = command
 	return ImportRun{ImportRunID: command.ImportRunID, State: ImportRunCreated, Version: 1}, nil
+}
+func (store *recordingWorkflowStore) ReadRun(_ context.Context, _ Scope, query ReadRunQuery) (ImportRunDetail, error) {
+	return ImportRunDetail{ImportRunID: query.ImportRunID, State: ImportRunPreviewReady, Version: 1}, nil
 }
 func (store *recordingWorkflowStore) Validate(_ context.Context, _ Scope, _ ValidateCommand, preview Preview) (ImportRun, error) {
 	store.preview = preview
@@ -28,6 +32,10 @@ func (store *recordingWorkflowStore) Preview(_ context.Context, _ Scope, _ Previ
 func (store *recordingWorkflowStore) Decide(_ context.Context, _ Scope, command DecisionCommand) (DecisionResult, error) {
 	store.decision = command
 	return DecisionResult{Decision: command.Decision, RowVersion: command.ExpectedRowVersion + 1}, nil
+}
+func (store *recordingWorkflowStore) BindCatalogIdentity(_ context.Context, _ Scope, command BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error) {
+	store.identityBinding = command
+	return CatalogIdentityBindingResult{RunVersion: command.ExpectedRunVersion + 1}, nil
 }
 func (store *recordingWorkflowStore) Approve(_ context.Context, _ Scope, command ApprovalCommand) (ApprovalResult, error) {
 	store.approval = command
@@ -326,6 +334,9 @@ type failureWorkflowStore struct {
 func (store failureWorkflowStore) Create(context.Context, Scope, CreateCommand) (ImportRun, error) {
 	return ImportRun{}, store.err
 }
+func (store failureWorkflowStore) ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error) {
+	return ImportRunDetail{}, store.err
+}
 func (store failureWorkflowStore) Validate(context.Context, Scope, ValidateCommand, Preview) (ImportRun, error) {
 	return ImportRun{}, store.err
 }
@@ -334,6 +345,9 @@ func (store failureWorkflowStore) Preview(context.Context, Scope, PreviewQuery) 
 }
 func (store failureWorkflowStore) Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error) {
 	return DecisionResult{}, store.err
+}
+func (store failureWorkflowStore) BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error) {
+	return CatalogIdentityBindingResult{}, store.err
 }
 func (store failureWorkflowStore) Approve(context.Context, Scope, ApprovalCommand) (ApprovalResult, error) {
 	return ApprovalResult{}, store.err

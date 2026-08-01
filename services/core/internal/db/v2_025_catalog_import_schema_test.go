@@ -83,6 +83,7 @@ func TestV2025CatalogImportQuerySourceContract(t *testing.T) {
 		"UpsertCatalogImportRowDecision", "LockCatalogImportApprovalAndPendingApply",
 		"InsertCatalogImportApprovalEvidence", "RevokeCatalogImportApprovalEvidence",
 		"SupersedeCatalogImportApprovalEvidence", "CreateCatalogApplyLedger",
+		"RevokeCatalogApplyLedgerForApproval", "ReopenRevokedCatalogIdentityBindingsForReview",
 		"ListCatalogImportApprovedRows", "InsertCatalogApplyPublishReceipt",
 		"LinkCatalogApplyOutcome",
 		"GetCatalogApplyOutcome", "InsertCatalogApplyRecoveryEvidence",
@@ -112,5 +113,100 @@ func TestV2025SQLCConfigIncludesQueries(t *testing.T) {
 	}
 	if !strings.Contains(string(source), "internal/db/queries/v2_025_catalog_import.sql") {
 		t.Fatal("services/core/sqlc.yaml must include the V2-025 query source")
+	}
+}
+
+func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
+	source, err := os.ReadFile("../../migrations/202608010025_v2_025_catalog_identity_binding.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding migration: %v", err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE TABLE public.catalog_import_identity_binding",
+		"CREATE TABLE public.catalog_identity_allocation_registry",
+		"catalog_import_run_identity_binding_set_hash_state_check",
+		"catalog_publish_approval_v2_025_identity_tuple_check",
+		"catalog_apply_ledger_identity_tuple_check",
+		"catalog_apply_ledger_one_pending_run_uidx",
+		"catalog_import_identity_binding_tenant_isolation",
+		"catalog_identity_allocation_registry_tenant_isolation",
+		"GRANT SELECT, INSERT, UPDATE ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry",
+		"catalog_import_run_identity_binding_state_guard",
+		"catalog_import_run_identity_binding_state_guard_trigger",
+		"catalog import identity approval tuple mismatch",
+		"v2_025_identity_contract_version",
+		"v2_025_identity_binding_set_hash",
+		"approved_identity_binding_set_hash",
+		"catalog_identity_rebind_marker_v1",
+		"reopen_revoked_catalog_identity_bindings_for_review_v1",
+		"lifecycle='reserved'",
+		"catalog identity binding frozen",
+		"app.v2_025_rebind_context",
+		"current_user IS DISTINCT FROM 'zapna_core_owner'",
+		"SECURITY DEFINER",
+		"SET row_security = on",
+		"v2_025_catalog_identity_binding_expand_only",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("identity-binding migration missing invariant %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"CREATE ROLE", "ALTER ROLE", "DROP TABLE", "TRUNCATE",
+		"catalog_publish_ledger.identity_binding_set_hash",
+		"v2_033", "v2_068",
+		"insert_catalog_identity_binding_v1",
+		"reserve_catalog_identity_allocation_v1",
+		"listing_rename_intent",
+		"stock_rename_intent",
+	} {
+		if strings.Contains(strings.ToLower(sql), strings.ToLower(forbidden)) {
+			t.Errorf("identity-binding migration contains forbidden dependency %q", forbidden)
+		}
+	}
+}
+
+func TestV2025CatalogIdentityBindingStagedRowForeignKeyUsesParseRun(t *testing.T) {
+	source, err := os.ReadFile("../../migrations/202608010025_v2_025_catalog_identity_binding.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding migration: %v", err)
+	}
+	sql := string(source)
+	want := "REFERENCES public.stock_import_staged_row\n      (tenant_id, store_id, outlet_id, parse_run_id, staged_row_id)"
+	if !strings.Contains(sql, want) {
+		t.Fatalf("identity binding staged-row FK must reference the parse-run key")
+	}
+	wrong := "REFERENCES public.stock_import_staged_row\n      (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)"
+	if strings.Contains(sql, wrong) {
+		t.Fatalf("identity binding staged-row FK must not reference import_run_id")
+	}
+}
+
+func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
+	source, err := os.ReadFile("queries/v2_025_catalog_import.sql")
+	if err != nil {
+		t.Fatalf("read V2-025 identity-binding queries: %v", err)
+	}
+	sql := string(source)
+	for _, name := range []string{
+		"LockCatalogIdentityBindingContext", "InsertCatalogIdentityBinding",
+		"InsertCatalogIdentityAllocation", "ListCatalogIdentityBindingsForRun",
+		"UpdateCatalogImportIdentityBindingSetHash", "LockCatalogIdentityBindingSetForApproval",
+		"LockCatalogImportDecisionByStagedRow", "LockCatalogIdentityBindingForDecision",
+		"LockCatalogIdentityAllocationsForBinding", "LockCatalogIdentityBindingSetForRun",
+	} {
+		if !strings.Contains(sql, "-- name: "+name+" ") {
+			t.Errorf("missing identity-binding SQLC operation %s", name)
+		}
+	}
+	for _, required := range []string{
+		"identity_contract_version", "approved_identity_binding_set_hash",
+		"v2_025_identity_contract_version", "v2_025_identity_binding_set_hash",
+		"run.identity_binding_set_hash", "ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, decision_id) DO UPDATE",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("identity-binding query missing tuple field %q", required)
+		}
 	}
 }
