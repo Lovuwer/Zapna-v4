@@ -66,9 +66,9 @@ type DecisionSuggestionTypeReader interface {
 }
 
 type ReviewServiceConfig struct {
-	Store               DecisionPersistence
+	Store                DecisionPersistence
 	SuggestionTypeReader DecisionSuggestionTypeReader
-	Now                 func() time.Time
+	Now                  func() time.Time
 }
 
 type ReviewService struct {

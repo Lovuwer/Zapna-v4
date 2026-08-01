@@ -6885,8 +6885,10 @@ export function v2035MappingDatabaseChecks(
     "NextV2035MappingProfileVersion:one",
     "CreateV2035MappingProfile:one",
     "GetV2035MappingProfileForUpdate:one",
+    "GetV2035MappingProfile:one",
     "GetV2035ActiveMappingProfileForUpdate:one",
-    "GetV2035PriorMappingProfileForUpdate:one",
+    "GetV2035ActivationPredecessorForUpdate:one",
+    "ActivateV2035MappingProfile:one",
     "TransitionV2035MappingProfile:one",
     "GetV2035ActiveMappingProfile:one",
   ];

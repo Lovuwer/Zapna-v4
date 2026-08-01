@@ -186,9 +186,13 @@ SELECT 1;
 SELECT 1;
 -- name: GetV2035MappingProfileForUpdate :one
 SELECT 1;
+-- name: GetV2035MappingProfile :one
+SELECT 1;
 -- name: GetV2035ActiveMappingProfileForUpdate :one
 SELECT 1;
--- name: GetV2035PriorMappingProfileForUpdate :one
+-- name: GetV2035ActivationPredecessorForUpdate :one
+SELECT 1;
+-- name: ActivateV2035MappingProfile :one
 SELECT 1;
 -- name: TransitionV2035MappingProfile :one
 SELECT 1;
