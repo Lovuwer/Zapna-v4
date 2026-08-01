@@ -611,12 +611,16 @@ func decisionRequestHash(scope Scope, command DecisionCommand) (string, error) {
 		uint64Bytes(command.ExpectedRunVersion),
 		uint64Bytes(command.ExpectedRowVersion),
 		[]byte(command.Decision),
-		[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
 	}
 	if command.DecisionID != "" {
 		fields = append(fields, []byte("decision_id:"+command.DecisionID))
 	}
-	fields = append(fields, candidateBytes, observationBytes)
+	fields = append(
+		fields,
+		[]byte(fmt.Sprintf("reopen_revoked_approval=%t", command.ReopenRevokedApproval)),
+		candidateBytes,
+		observationBytes,
+	)
 	return workflowRequestHash("zapna.catalog-import.decision-request.v1", scope, fields...)
 }
 

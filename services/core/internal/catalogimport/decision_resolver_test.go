@@ -149,11 +149,48 @@ func TestDecisionRequestHashBindsPublicDecisionID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantPairOnly, err := workflowRequestHash(
+		"zapna.catalog-import.decision-request.v1",
+		validScope(),
+		[]byte(base.ImportRunID),
+		[]byte(base.StagedRowID),
+		uint64Bytes(base.ExpectedRunVersion),
+		uint64Bytes(base.ExpectedRowVersion),
+		[]byte(base.Decision),
+		[]byte("reopen_revoked_approval=false"),
+		[]byte("absent"),
+		[]byte("absent"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != wantPairOnly {
+		t.Fatalf("pair-only request hash = %q, want frozen legacy vector %q", first, wantPairOnly)
+	}
 	second := base
 	second.DecisionID = "11111111-1111-4111-8111-111111111111"
 	withPublicID, err := decisionRequestHash(validScope(), second)
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantWithPublicID, err := workflowRequestHash(
+		"zapna.catalog-import.decision-request.v1",
+		validScope(),
+		[]byte(second.ImportRunID),
+		[]byte(second.StagedRowID),
+		uint64Bytes(second.ExpectedRunVersion),
+		uint64Bytes(second.ExpectedRowVersion),
+		[]byte(second.Decision),
+		[]byte("decision_id:"+second.DecisionID),
+		[]byte("reopen_revoked_approval=false"),
+		[]byte("absent"),
+		[]byte("absent"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withPublicID != wantWithPublicID {
+		t.Fatalf("resolver-bound request hash = %q, want frozen resolver vector %q", withPublicID, wantWithPublicID)
 	}
 	if first == withPublicID {
 		t.Fatalf("pair-only and resolver-bound request hashes match: %q", first)
