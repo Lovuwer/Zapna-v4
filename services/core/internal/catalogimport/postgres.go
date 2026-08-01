@@ -52,6 +52,25 @@ func NewPostgresStore(database any) *PostgresStore {
 
 var _ WorkflowStore = (*PostgresStore)(nil)
 
+func (store *PostgresStore) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {
+	var result ImportRunDetail
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		importRunID, err := postgresUUID(query.ImportRunID)
+		if err != nil {
+			return err
+		}
+		row, err := queries.GetCatalogImportRun(ctx, tx, db.GetCatalogImportRunParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return readRunNotFound(err)
+		}
+		result, err = readCatalogImportRunDetail(row)
+		return err
+	})
+	return result, err
+}
+
 // BindCatalogIdentity persists one fully resolved V2-024 identity decision in
 // the caller-owned tenant transaction.  Matching and allocation remain inside
 // catalog.BindCatalogIdentity; this adapter only records its returned facts.
@@ -187,8 +206,8 @@ func (store *PostgresStore) BindCatalogIdentity(
 					// lock/persistence key.
 					BindingID: command.Selections.BindingRowID, BindingHash: allocation.BindingHash,
 					BindingVersion: uint64(allocation.BindingVersion),
-					EntityKind: catalog.CatalogEntityKind(allocation.EntityKind),
-					EntityID: postgresUUIDString(allocation.AllocationID),
+					EntityKind:     catalog.CatalogEntityKind(allocation.EntityKind),
+					EntityID:       postgresUUIDString(allocation.AllocationID),
 				})
 			}
 			priorProof, err = identityTx.SealLockedAllocations(facts)

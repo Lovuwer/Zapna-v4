@@ -70,6 +70,7 @@ func (guards StaticGuards) Snapshot(context.Context, Scope) (GuardSnapshot, erro
 
 type WorkflowStore interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
+	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
 	Validate(context.Context, Scope, ValidateCommand, Preview) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
@@ -80,6 +81,7 @@ type WorkflowStore interface {
 
 type Service interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
+	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)

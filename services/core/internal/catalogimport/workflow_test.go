@@ -19,6 +19,9 @@ func (store *recordingWorkflowStore) Create(_ context.Context, _ Scope, command 
 	store.created = command
 	return ImportRun{ImportRunID: command.ImportRunID, State: ImportRunCreated, Version: 1}, nil
 }
+func (store *recordingWorkflowStore) ReadRun(_ context.Context, _ Scope, query ReadRunQuery) (ImportRunDetail, error) {
+	return ImportRunDetail{ImportRunID: query.ImportRunID, State: ImportRunPreviewReady, Version: 1}, nil
+}
 func (store *recordingWorkflowStore) Validate(_ context.Context, _ Scope, _ ValidateCommand, preview Preview) (ImportRun, error) {
 	store.preview = preview
 	return ImportRun{State: ImportRunPreviewReady, Version: 2, PreviewHash: preview.PreviewHash}, nil
@@ -330,6 +333,9 @@ type failureWorkflowStore struct {
 
 func (store failureWorkflowStore) Create(context.Context, Scope, CreateCommand) (ImportRun, error) {
 	return ImportRun{}, store.err
+}
+func (store failureWorkflowStore) ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error) {
+	return ImportRunDetail{}, store.err
 }
 func (store failureWorkflowStore) Validate(context.Context, Scope, ValidateCommand, Preview) (ImportRun, error) {
 	return ImportRun{}, store.err

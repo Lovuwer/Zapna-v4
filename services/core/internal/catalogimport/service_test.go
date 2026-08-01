@@ -20,6 +20,9 @@ type rejectingWorkflowStore struct{}
 func (rejectingWorkflowStore) Create(context.Context, Scope, CreateCommand) (ImportRun, error) {
 	return ImportRun{}, errRepositoryCalled
 }
+func (rejectingWorkflowStore) ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error) {
+	return ImportRunDetail{}, errRepositoryCalled
+}
 func (rejectingWorkflowStore) Validate(context.Context, Scope, ValidateCommand, Preview) (ImportRun, error) {
 	return ImportRun{}, errRepositoryCalled
 }
