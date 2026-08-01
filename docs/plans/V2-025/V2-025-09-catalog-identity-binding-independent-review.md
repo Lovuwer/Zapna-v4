@@ -86,6 +86,10 @@ creates a new candidate and invalidates prior verdicts.
   null-or-version-1 tuples, new-row requirements, immutable hashes, terminal
   transition rejection, legacy one-time approval backfill, receipt prerequisite
   behavior, and cross-table corruption failure.
+- [ ] Every required/version-1 canonical-hash branch explicitly proves
+  `IS NOT NULL` before regex evaluation. Live cases reject NULL for each
+  required run state, version-1 evidence, version-1/pending-terminal ledger,
+  and apply-linked receipt.
 - [ ] `approval_revoked -> review_in_progress` can occur only through
   `RecordDecision` with `ReopenRevokedApproval=true`, after both existing
   decision and approval capabilities/guards, calling
@@ -93,6 +97,13 @@ creates a new candidate and invalidates prior verdicts.
   tests prove exact predicates, one version advance, UUID preservation,
   historical evidence/ledger preservation, new-ledger reapproval, replay,
   concurrency, bypass rejection, and rollback.
+- [ ] The reopen function is the sole V2-025 `SECURITY DEFINER` marker writer,
+  is owned by existing `zapna_core_owner` (`NOLOGIN NOBYPASSRLS`), fixes
+  search path/row security, verifies runtime session and exact tenant/request
+  context, revokes PUBLIC/migrator execution, and grants runtime only EXECUTE.
+  Security-invoker triggers require owner plus exact marker; direct equivalent
+  runtime DML with absent/forged marker fails live while function calls remain
+  atomic, RLS-scoped, cancellable, and concurrency-safe.
 - [ ] Approval requires a complete current binding set and freezes its hash in
   approval evidence and the pending apply ledger.
 - [ ] Apply locks and rechecks frozen identities before V2-024 catalog writes,

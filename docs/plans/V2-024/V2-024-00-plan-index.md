@@ -132,7 +132,7 @@ outside the serialized V2-050 stage.
 | `/v1/operator/catalog/listings/{listing_id}/visibility`, hide/unhide/pause overlays, capability checks, idempotency, reason codes, audit | `V2-024-06-operator-visibility-overlay.md` |
 | OpenAPI, generated clients, default-off guards, observability metrics, API/DB/release gates, no forbidden Phase 1 scope evidence | `V2-024-07-contracts-flags-observability-evidence.md` |
 | Verification evidence, independent review, rollout/rollback evidence, production readiness verdict | `V2-024-08-production-readiness-review.md` |
-| Explicit existing/create-new catalog identity choices, fallible trusted-scope binder, sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, V2-024 receipt migration and binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
+| Explicit existing/create-new catalog identity choices, context-cancellable fallible trusted-scope binders, sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, NULL-safe V2-024 receipt migration and binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
 | Independent identity-seam forensic/source-authority verdict | `V2-024-17-catalog-identity-seam-independent-review.md` |
 
 ## Final Verification For V2-024 Plan Set

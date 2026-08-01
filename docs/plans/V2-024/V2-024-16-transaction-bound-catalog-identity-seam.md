@@ -224,6 +224,7 @@ The trusted boundary is exact:
 
 ```go
 func (store *PostgresStore) BindCatalogIdentity(
+	ctx context.Context,
 	tx coredb.Tx,
 	scope CatalogScope,
 ) (*CatalogIdentityTransaction, error)
@@ -248,7 +249,8 @@ accepts a second scope after binding. Tests compile hostile JSON-facing
 commands that try to inject tenant/store/outlet, allocation UUID, proof bytes,
 binding hash, or binding version and prove none can reach this contract.
 
-`BindCatalogIdentity` validates the complete scope, verifies that the
+`BindCatalogIdentity` first checks `ctx.Err()`, then validates the complete
+scope, verifies that the
 transaction's tenant equals `scope.TenantID`, executes
 `LockCatalogPublishScope` for the exact tenant/store/outlet, and verifies the
 returned outlet coordinate before it constructs or returns the transaction
@@ -260,6 +262,13 @@ without translation. Every error returns a nil capability and occurs before
 existing-identity reads, proof sealing, absence checks, or UUID allocation.
 Hostile tests assert exact call traces and zero allocator calls for each
 tenant/store/outlet mismatch and malicious lock result.
+
+An already-cancelled/deadline-exceeded context returns `(nil, ctx.Err())`
+before scope validation, scope locking, transaction identity allocation, or
+capability construction. Cancellation while `LockCatalogPublishScope` is
+blocked returns `(nil, ctx.Err())` after that query unwinds and before any
+identity read, proof sealer, UUID factory, or capability allocation. Tests use
+channels/barriers, never sleeps, and assert the exact zero-work traces.
 
 ### Plan 14 executable apply-time interface augmentation
 
@@ -281,6 +290,7 @@ type CatalogPublishCommand struct {
 }
 
 func (store *PostgresStore) BindCatalogPublish(
+	ctx context.Context,
 	tx coredb.Tx,
 	scope CatalogScope,
 ) (*CatalogPublishTransaction, error)
@@ -324,6 +334,13 @@ Plan 16 removes `Scope PublishApplyScope` from `CatalogPublishCommand`.
 cannot swap scope between bind, prepare, recheck, and finalize. The Plan 14
 legacy adapter is changed to bind its already authorized scope before building
 the scope-free command.
+
+`BindCatalogPublish` has the same context contract as the identity binder:
+already-cancelled/deadline-exceeded contexts fail before the scope lock or
+transaction/capability identity exists; cancellation during the scope query
+returns `(nil, ctx.Err())` before `Prepare` can be called. Barrier tests assert
+no prepared command, ledger ID allocation, catalog identity read, or upsert
+capability escapes either cancellation point.
 
 The legacy non-import publisher remains compatible: `ApplyLedgerID == ""`
 requires both identity fields empty and uses a catalog-owned
@@ -383,7 +400,10 @@ The migration adds nullable legacy-safe
 ```sql
 CONSTRAINT catalog_publish_ledger_identity_binding_set_hash_shape_check CHECK (
   identity_binding_set_hash IS NULL
-  OR identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'
+  OR (
+    identity_binding_set_hash IS NOT NULL
+    AND identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'
+  )
 )
 ```
 
@@ -397,6 +417,26 @@ legacy unlinked/linked rows, new unlinked empty receipts, new linked missing/
 empty/malformed/canonical values, update clear/change attempts, recovery
 classification, rollback, RLS, and both clean-head and pre-migration-head
 application.
+
+The insert trigger uses an explicit `IS NULL` rejection before the regex; SQL
+three-valued logic must not allow a linked receipt with a null hash. Schema
+tests insert `apply_ledger_id IS NOT NULL` with hash `NULL` and require a
+constraint/trigger error, then repeat empty, malformed, and canonical cases.
+
+```sql
+IF NEW.apply_ledger_id IS NOT NULL
+   AND (
+     NEW.identity_binding_set_hash IS NULL
+     OR NOT (
+       NEW.identity_binding_set_hash IS NOT NULL
+       AND NEW.identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'
+     )
+   )
+THEN
+  RAISE EXCEPTION 'catalog publish identity binding hash required'
+    USING ERRCODE = '23514';
+END IF;
+```
 
 ```sql
 CREATE TRIGGER catalog_publish_ledger_identity_binding_hash_insert_trigger
@@ -585,6 +625,11 @@ if ($code -ne 0) { exit $code }
   cancellation. Require `(nil, error)`, the stable error mapping above, one
   scope-lock attempt where applicable, zero identity reads, and zero UUID
   allocations.
+- [ ] For both `BindCatalogIdentity` and `BindCatalogPublish`, add exact
+  already-cancelled, already-deadline-exceeded, and barrier-controlled
+  mid-scope-query cancellation tests. Assert `(nil, ctx.Err())` and prove no
+  capability/transaction identity, proof sealer, prepared command, ledger ID,
+  identity read, allocator call, or mutation becomes reachable.
 - [ ] Add barrier-controlled same-ID/catalog-writer and distinct-create tests
   with no sleeps. Unchanged read-only same-ID validations return the same
   state facts in lock order; a validation stale behind a catalog writer fails.

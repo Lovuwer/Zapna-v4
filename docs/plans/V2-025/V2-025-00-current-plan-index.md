@@ -195,6 +195,14 @@ must not overlap another shared contract/runtime owner.
   `ReopenRevokedCatalogIdentityBindingsForReview`. It advances binding
   versions once, preserves allocated UUIDs and revoked approval generations,
   and requires reapproval to insert a new pending ledger.
+- Database enforcement is one V2-025-owned `SECURITY DEFINER` function owned
+  by existing `zapna_core_owner`, with PUBLIC/migrator execute revoked and
+  runtime granted only exact EXECUTE. Security-invoker triggers require both
+  owner context and the function's scoped transaction marker; equivalent
+  runtime DML fails even with a forged marker.
+- Every required/version-1 hash branch uses explicit SQL `IS NOT NULL` before
+  regex validation. Required run states, version-1 evidence/ledger tuples, and
+  apply-linked receipts reject SQL `NULL`.
 - Plan 04 must call the typed V2-024 sequence
   `Prepare` -> `RecheckFrozenIdentities` -> verification-token
   `ApplyCatalog`; exact frozen IDs/relationships/hashes/versions/rename intent

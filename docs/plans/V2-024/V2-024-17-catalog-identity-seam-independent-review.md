@@ -60,10 +60,15 @@ Any candidate-source change invalidates the verdict.
   a sealed proof matching locked scope, binding ID/hash/version, kind, and ID;
   malicious, stale, copied, cross-kind, and cross-scope proofs fail closed.
 - [ ] `BindCatalogIdentity` returns
-  `(*CatalogIdentityTransaction, error)`, checks transaction tenant and exact
+  `(*CatalogIdentityTransaction, error)`, accepts `context.Context`, checks
+  transaction tenant and exact
   scope-lock result, and returns nil before every identity read/allocation on
   malformed, missing, wrong-store/outlet, malicious-result, query, or
   cancellation failure.
+- [ ] Both `BindCatalogIdentity` and `BindCatalogPublish` accept context and
+  return `(nil, ctx.Err())` for already-cancelled/deadline and barrier-driven
+  mid-scope-query cancellation before capability identity, prepared command,
+  proof, ledger ID, identity read, allocator, or mutation is reachable.
 - [ ] Barcode, SKU, category hint, source coordinate, display similarity, and
   AI output are absent from lookup predicates and resolver APIs.
 - [ ] Lock order is scope, category, product, listing, stock; same-ID
@@ -86,6 +91,9 @@ Any candidate-source change invalidates the verdict.
   trigger/immutability extension. New apply-linked receipts require canonical
   hashes, legacy linked nulls are repair-required, and Plan 08 neither creates
   nor alters the receipt column.
+- [ ] Receipt shape and required-insert branches use explicit `IS NOT NULL`/
+  `IS NULL` logic. A linked receipt with SQL `NULL` is rejected rather than
+  passing through three-valued regex evaluation.
 - [ ] Cross-tenant/store/outlet lookup is concealed by exact predicates and
   forced RLS.
 - [ ] Cancellation, query error, invalid allocator output, and rollback

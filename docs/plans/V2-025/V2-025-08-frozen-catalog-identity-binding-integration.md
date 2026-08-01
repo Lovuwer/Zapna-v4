@@ -351,9 +351,13 @@ CONSTRAINT catalog_import_run_identity_binding_set_hash_state_check CHECK (
   OR
   (state IN ('preview_ready','review_in_progress','approval_revoked')
    AND (identity_binding_set_hash IS NULL
-        OR identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'))
+        OR (
+          identity_binding_set_hash IS NOT NULL
+          AND identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'
+        )))
   OR
   (state IN ('approved','applying','applied','apply_failed','repair_required')
+   AND identity_binding_set_hash IS NOT NULL
    AND identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$')
 );
 ```
@@ -368,6 +372,7 @@ CONSTRAINT catalog_publish_approval_v2_025_identity_tuple_check CHECK (
    AND v2_025_identity_binding_set_hash IS NULL)
   OR
   (v2_025_identity_contract_version = 1
+   AND v2_025_identity_binding_set_hash IS NOT NULL
    AND v2_025_identity_binding_set_hash
        ~ '^sha256:[0-9a-f]{64}$')
 )
@@ -403,6 +408,7 @@ CONSTRAINT catalog_apply_ledger_identity_tuple_check CHECK (
    AND approved_identity_binding_set_hash IS NULL)
   OR
   (identity_contract_version = 1
+   AND approved_identity_binding_set_hash IS NOT NULL
    AND approved_identity_binding_set_hash
        ~ '^sha256:[0-9a-f]{64}$')
 )
@@ -503,6 +509,14 @@ recovery, RLS, and rollback. Cross-table corruption tests mutate run,
 evidence, apply ledger, and receipt one at a time and prove no apply, stored
 response, replay, or recovery success is returned.
 
+The NULL matrix is explicit: each of `approved`, `applying`, `applied`,
+`apply_failed`, and `repair_required` rejects a null run hash; approval
+evidence rejects version `1` with a null hash; apply ledger rejects version
+`1` with a null hash and every pending-to-terminal transition with a null
+tuple; the reviewed V2-024 receipt trigger rejects a non-null apply-ledger ID
+with a null receipt hash. Tests prove PostgreSQL returns an error rather than
+letting a regex evaluate to SQL `NULL`.
+
 ### Sole revoked-approval rebinding operation
 
 The only authorized unfreeze is an existing `RecordDecision` request with
@@ -513,8 +527,355 @@ the existing decision and approve guards. It introduces no new route,
 capability, protected action, step-up action, or free-standing store method;
 the unflagged decision path retains its current authorization. The store then
 begins the existing idempotency transaction, locks run/evidence/apply ledger,
-and calls only the generated
-`ReopenRevokedCatalogIdentityBindingsForReview` query.
+and calls only the generated SQLC wrapper:
+
+```sql
+-- name: ReopenRevokedCatalogIdentityBindingsForReview :one
+SELECT *
+FROM public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+  @tenant_id::uuid,
+  @store_id::uuid,
+  @outlet_id::uuid,
+  @import_run_id::uuid,
+  @expected_run_version::bigint,
+  @decision_id::uuid,
+  @expected_decision_version::bigint,
+  @expected_binding_set_hash::text,
+  @request_id::uuid
+);
+```
+
+The V2-025 migration owns exactly one narrow database authority:
+
+```sql
+CREATE FUNCTION public.catalog_identity_rebind_marker_v1(
+  p_tenant_id uuid,
+  p_store_id uuid,
+  p_outlet_id uuid,
+  p_import_run_id uuid,
+  p_old_run_version bigint,
+  p_request_id uuid
+) RETURNS text
+LANGUAGE sql
+IMMUTABLE
+STRICT
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $function$
+  SELECT concat(
+    length(p_tenant_id::text), ':', p_tenant_id::text,
+    length(p_store_id::text), ':', p_store_id::text,
+    length(p_outlet_id::text), ':', p_outlet_id::text,
+    length(p_import_run_id::text), ':', p_import_run_id::text,
+    length(p_old_run_version::text), ':', p_old_run_version::text,
+    length(p_request_id::text), ':', p_request_id::text
+  )
+$function$;
+ALTER FUNCTION public.catalog_identity_rebind_marker_v1(
+  uuid, uuid, uuid, uuid, bigint, uuid
+) OWNER TO zapna_core_owner;
+REVOKE ALL ON FUNCTION public.catalog_identity_rebind_marker_v1(
+  uuid, uuid, uuid, uuid, bigint, uuid
+) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+
+CREATE FUNCTION
+  public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+    p_tenant_id uuid,
+    p_store_id uuid,
+    p_outlet_id uuid,
+    p_import_run_id uuid,
+    p_expected_run_version bigint,
+    p_decision_id uuid,
+    p_expected_decision_version bigint,
+    p_expected_binding_set_hash text,
+    p_request_id uuid
+  )
+RETURNS TABLE (
+  run_version bigint,
+  reopened_binding_count integer,
+  reopened_allocation_count integer
+)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+SET row_security = on
+AS $function$
+DECLARE
+  configured_tenant_id uuid;
+  configured_request_id uuid;
+  locked_run record;
+  locked_evidence record;
+  locked_ledger record;
+  locked_decision_version bigint;
+  marker text;
+  total_binding_count integer;
+  expected_binding_count integer;
+  total_allocation_count integer;
+  expected_allocation_count integer;
+  updated_binding_count integer;
+  updated_allocation_count integer;
+  updated_run_version bigint;
+BEGIN
+  BEGIN
+    configured_tenant_id :=
+      NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+    configured_request_id :=
+      NULLIF(current_setting('app.request_id', true), '')::uuid;
+  EXCEPTION WHEN invalid_text_representation THEN
+    RAISE EXCEPTION 'invalid catalog identity reopen context'
+      USING ERRCODE = '42501';
+  END;
+
+  IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+     OR current_user IS DISTINCT FROM 'zapna_core_owner'
+     OR configured_tenant_id IS DISTINCT FROM p_tenant_id
+     OR configured_request_id IS DISTINCT FROM p_request_id
+     OR p_expected_binding_set_hash IS NULL
+     OR p_expected_binding_set_hash
+        !~ '^sha256:[0-9a-f]{64}$'
+  THEN
+    RAISE EXCEPTION 'catalog identity reopen authority required'
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT run.state, run.version, run.identity_binding_set_hash
+  INTO STRICT locked_run
+  FROM public.catalog_import_run AS run
+  WHERE run.tenant_id = p_tenant_id
+    AND run.store_id = p_store_id
+    AND run.outlet_id = p_outlet_id
+    AND run.import_run_id = p_import_run_id
+  FOR UPDATE;
+
+  SELECT evidence.state, evidence.v2_025_apply_ledger_id,
+    evidence.v2_025_identity_binding_set_hash
+  INTO STRICT locked_evidence
+  FROM public.catalog_publish_approval_evidence AS evidence
+  WHERE evidence.tenant_id = p_tenant_id
+    AND evidence.store_id = p_store_id
+    AND evidence.outlet_id = p_outlet_id
+    AND evidence.source_import_run_id = p_import_run_id
+    AND evidence.state = 'revoked'
+  ORDER BY evidence.created_at DESC
+  LIMIT 1
+  FOR UPDATE;
+
+  SELECT ledger.apply_state, ledger.approved_identity_binding_set_hash
+  INTO STRICT locked_ledger
+  FROM public.catalog_apply_ledger AS ledger
+  WHERE ledger.tenant_id = p_tenant_id
+    AND ledger.store_id = p_store_id
+    AND ledger.outlet_id = p_outlet_id
+    AND ledger.import_run_id = p_import_run_id
+    AND ledger.apply_ledger_id = locked_evidence.v2_025_apply_ledger_id
+  FOR UPDATE;
+
+  SELECT decision.row_version
+  INTO STRICT locked_decision_version
+  FROM public.catalog_import_row_decision AS decision
+  WHERE decision.tenant_id = p_tenant_id
+    AND decision.store_id = p_store_id
+    AND decision.outlet_id = p_outlet_id
+    AND decision.import_run_id = p_import_run_id
+    AND decision.decision_id = p_decision_id
+  FOR UPDATE;
+
+  IF locked_run.state IS DISTINCT FROM 'approval_revoked'
+     OR locked_run.version IS DISTINCT FROM p_expected_run_version
+     OR locked_decision_version IS DISTINCT FROM p_expected_decision_version
+     OR locked_run.identity_binding_set_hash
+        IS DISTINCT FROM p_expected_binding_set_hash
+     OR locked_evidence.v2_025_identity_binding_set_hash
+        IS DISTINCT FROM p_expected_binding_set_hash
+     OR locked_ledger.apply_state IS DISTINCT FROM 'approval_revoked'
+     OR locked_ledger.approved_identity_binding_set_hash
+        IS DISTINCT FROM p_expected_binding_set_hash
+     OR EXISTS (
+       SELECT 1
+       FROM public.catalog_publish_ledger AS receipt
+       WHERE receipt.tenant_id = p_tenant_id
+         AND receipt.store_id = p_store_id
+         AND receipt.outlet_id = p_outlet_id
+         AND receipt.apply_ledger_id =
+           locked_evidence.v2_025_apply_ledger_id
+     )
+  THEN
+    RAISE EXCEPTION 'stale catalog identity reopen'
+      USING ERRCODE = '40001';
+  END IF;
+
+  PERFORM 1
+  FROM public.catalog_import_identity_binding AS binding
+  WHERE binding.tenant_id = p_tenant_id
+    AND binding.store_id = p_store_id
+    AND binding.outlet_id = p_outlet_id
+    AND binding.import_run_id = p_import_run_id
+  ORDER BY binding.binding_id
+  FOR UPDATE;
+  SELECT count(*),
+         count(*) FILTER (
+           WHERE binding.binding_state = 'frozen'
+             AND binding.frozen_at IS NOT NULL
+         )
+    INTO total_binding_count, expected_binding_count
+  FROM public.catalog_import_identity_binding AS binding
+  WHERE binding.tenant_id = p_tenant_id
+    AND binding.store_id = p_store_id
+    AND binding.outlet_id = p_outlet_id
+    AND binding.import_run_id = p_import_run_id;
+
+  PERFORM 1
+  FROM public.catalog_identity_allocation_registry AS allocation
+  WHERE allocation.tenant_id = p_tenant_id
+    AND allocation.store_id = p_store_id
+    AND allocation.outlet_id = p_outlet_id
+    AND allocation.import_run_id = p_import_run_id
+  ORDER BY allocation.allocation_id
+  FOR UPDATE;
+  SELECT count(*),
+         count(*) FILTER (WHERE allocation.lifecycle = 'frozen')
+    INTO total_allocation_count, expected_allocation_count
+  FROM public.catalog_identity_allocation_registry AS allocation
+  WHERE allocation.tenant_id = p_tenant_id
+    AND allocation.store_id = p_store_id
+    AND allocation.outlet_id = p_outlet_id
+    AND allocation.import_run_id = p_import_run_id;
+
+  IF total_binding_count = 0
+     OR total_allocation_count = 0
+     OR total_binding_count <> expected_binding_count
+     OR total_allocation_count <> expected_allocation_count
+  THEN
+    RAISE EXCEPTION
+      'catalog identity reopen requires complete frozen row sets'
+      USING ERRCODE = '23514';
+  END IF;
+
+  marker := public.catalog_identity_rebind_marker_v1(
+    p_tenant_id, p_store_id, p_outlet_id, p_import_run_id,
+    p_expected_run_version, p_request_id
+  );
+  PERFORM set_config('app.v2_025_rebind_context', marker, true);
+
+  UPDATE public.catalog_import_run
+  SET state = 'review_in_progress',
+      identity_binding_set_hash = NULL,
+      version = version + 1
+  WHERE tenant_id = p_tenant_id
+    AND store_id = p_store_id
+    AND outlet_id = p_outlet_id
+    AND import_run_id = p_import_run_id
+    AND version = p_expected_run_version
+  RETURNING version INTO STRICT updated_run_version;
+
+  UPDATE public.catalog_import_identity_binding
+  SET binding_state = 'inactive',
+      frozen_at = NULL,
+      binding_version = binding_version + 1
+  WHERE tenant_id = p_tenant_id
+    AND store_id = p_store_id
+    AND outlet_id = p_outlet_id
+    AND import_run_id = p_import_run_id
+    AND binding_state = 'frozen';
+  GET DIAGNOSTICS updated_binding_count = ROW_COUNT;
+
+  UPDATE public.catalog_identity_allocation_registry
+  SET lifecycle = 'reserved',
+      binding_version = binding_version + 1
+  WHERE tenant_id = p_tenant_id
+    AND store_id = p_store_id
+    AND outlet_id = p_outlet_id
+    AND import_run_id = p_import_run_id
+    AND lifecycle = 'frozen';
+  GET DIAGNOSTICS updated_allocation_count = ROW_COUNT;
+
+  IF updated_binding_count IS DISTINCT FROM expected_binding_count
+     OR updated_allocation_count IS DISTINCT FROM expected_allocation_count
+  THEN
+    RAISE EXCEPTION 'partial catalog identity reopen'
+      USING ERRCODE = '40001';
+  END IF;
+
+  PERFORM set_config('app.v2_025_rebind_context', '', true);
+  RETURN QUERY
+  SELECT updated_run_version, updated_binding_count,
+    updated_allocation_count;
+END
+$function$;
+
+ALTER FUNCTION
+  public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+    uuid, uuid, uuid, uuid, bigint, uuid, bigint, text, uuid
+  ) OWNER TO zapna_core_owner;
+REVOKE ALL ON FUNCTION
+  public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+    uuid, uuid, uuid, uuid, bigint, uuid, bigint, text, uuid
+  ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+GRANT EXECUTE ON FUNCTION
+  public.reopen_revoked_catalog_identity_bindings_for_review_v1(
+    uuid, uuid, uuid, uuid, bigint, uuid, bigint, text, uuid
+  ) TO zapna_core_runtime;
+```
+
+`zapna_core_owner` is the existing `NOLOGIN NOBYPASSRLS` V2-004 object owner;
+no role is created. The function rejects unless `session_user` is a member of
+`zapna_core_runtime`, `current_user = 'zapna_core_owner'`, `app.tenant_id` and
+`app.request_id` exactly match the typed arguments, every UUID/version/hash is
+canonical, and the exact scoped rows below lock and agree. The fixed
+`pg_catalog, pg_temp` search path requires every application relation to be
+qualified `public.`. Runtime receives only `EXECUTE` on this function; PUBLIC,
+the migrator, parser/maintenance groups, and support roles receive none.
+
+Before its updates, the function sets one transaction-local marker,
+`app.v2_025_rebind_context`, to the exact length-prefixed
+tenant/store/outlet/run/old-run-version/request tuple. The run, binding, and
+allocation-registry guard trigger functions remain `SECURITY INVOKER` and
+permit their otherwise-forbidden transitions only when both:
+
+- `current_user = 'zapna_core_owner'`; and
+- the marker exactly equals the trigger row's scope/run/old version plus the
+  current `app.request_id`.
+
+The run guard's exceptional branch is exact:
+
+```sql
+IF OLD.state = 'approval_revoked'
+   AND NEW.state = 'review_in_progress'
+THEN
+  expected_marker :=
+    public.catalog_identity_rebind_marker_v1(
+      OLD.tenant_id,
+      OLD.store_id,
+      OLD.outlet_id,
+      OLD.import_run_id,
+      OLD.version,
+      NULLIF(current_setting('app.request_id', true), '')::uuid
+    );
+  IF current_user IS DISTINCT FROM 'zapna_core_owner'
+     OR current_setting('app.v2_025_rebind_context', true)
+        IS DISTINCT FROM expected_marker
+  THEN
+    RAISE EXCEPTION 'catalog identity reopen authority required'
+      USING ERRCODE = '42501';
+  END IF;
+END IF;
+```
+
+`catalog_identity_rebind_marker_v1` is an immutable, V2-025-owned
+length-prefixed formatter, not an authorizer; EXECUTE is revoked from PUBLIC,
+runtime, and migrator. Binding and allocation guards call the same formatter
+with the locked parent run's old version and apply the identical
+`current_user`/`IS DISTINCT FROM` test before allowing their exceptional
+transitions.
+
+The function clears the marker before returning. A runtime caller can set the
+same custom setting but remains the runtime login/current user, so direct
+equivalent DML still fails. A schema/source test proves this function is the
+only `SECURITY DEFINER` routine containing
+`app.v2_025_rebind_context`; no generic privileged executor or authorization
+framework is introduced. Trigger functions have `EXECUTE` revoked from PUBLIC,
+runtime, and migrator because PostgreSQL invokes them only as triggers.
 
 It is legal only when the locked run is `approval_revoked`, the request's run
 and decision versions match, approval evidence is `revoked`, its apply ledger
@@ -534,16 +895,23 @@ ledger/binding-set hashes agree. In one CTE and transaction it:
    agreement before apply;
 5. records the decision mutation and exact stored response atomically.
 
-The binding guard trigger permits frozen-to-inactive/unfrozen and registry
-`frozen -> reserved` only when the run transition is the same generated
-operation with the expected old/new run and binding versions. Direct binding
-updates, a second reopen, another source state, missing/mismatched historical
-facts, application started, receipt present, partial row sets, or clearing/
-replacing allocated IDs fail and roll back. Unit, generated-query-shape, and
-barrier-controlled integration tests cover the sole happy path, exact replay,
-key reuse, concurrent reopen, every rejected predicate, trigger bypass
-attempts, version increments, UUID preservation, and rollback at each CTE
-boundary.
+The security-definer function locks and validates all rows before setting the
+marker or updating. The binding guard permits frozen-to-inactive/unfrozen and
+registry `frozen -> reserved` only under the owner/marker conditions above
+with expected old/new binding versions. Direct runtime-role run/binding/
+registry DML—even with the same values and a forged marker—a second reopen,
+another source state, missing/mismatched historical facts, application
+started, receipt present, partial row sets, or clearing/replacing allocated IDs
+fails and rolls back.
+
+Unit, ACL/catalog, generated-query-shape, and barrier-controlled live tests
+prove the exact owner/flags/search-path/row-security/proacl inventory, PUBLIC
+revoke/runtime-only execute, no runtime owner membership or `SET ROLE`,
+function happy path, direct equivalent runtime DML denial, forged/missing
+marker denial, exact replay, key reuse, concurrent reopen, cancellation,
+every rejected predicate, version increments, UUID preservation, and rollback
+after each lock/update boundary. Both concurrent calls serialize; one commits
+and the other returns stale with no partial state.
 
 ## Owned files by serialized stage
 
@@ -664,9 +1032,16 @@ if ($code -ne 0) { exit $code }
 - [ ] Add
   `ReopenRevokedCatalogIdentityBindingsForReview` only to
   `queries/v2_025_catalog_import.sql` and call it only from `RecordDecision`.
-  Add flagged/unflagged capability/guard-order tests, query-shape/static-call-
-  site tests, and trigger-bypass live tests for every predicate and atomic
-  effect in the sole-operation section.
+  Implement only the named V2-025 `SECURITY DEFINER` function/ACL/owner/marker
+  contract above. Add flagged/unflagged capability/guard-order tests,
+  SQLC-query/static-call-site tests, exact `pg_proc`/`proacl`/owner/role/search-
+  path/row-security inventory tests, and trigger-bypass live tests for every
+  predicate and atomic effect in the sole-operation section.
+- [ ] As the runtime login, attempt direct equivalent run, binding, and
+  registry DML with no marker and a forged exact marker; require SQLSTATE
+  `42501`/stable transition rejection and unchanged rows. Then call the
+  granted function and prove atomic success, RLS scope, cancellation rollback,
+  barrier serialization, and no second authorized definer/marker writer.
 - [ ] Add per-table live corruption matrices for run, approval evidence, apply
   ledger, and the read-only V2-024 receipt prerequisite. Cover null/partial/
   malformed/version drift, insert and transition guards, immutable updates,
