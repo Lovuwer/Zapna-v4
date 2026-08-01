@@ -12,12 +12,24 @@ use the generic middleware transaction begin; its handler passes validated
 idempotency coordinates to the Plan 04 facade, which begins and completes the
 record inside the domain transaction.
 
+> **Historical authority note:** The shared V2-050 transport, contract, and
+> runtime work described here is superseded by the immutable V2-050 Plans 11/12
+> at commit `d4b1ceb103e23cb9588bb8e65da014946ce5350a` (Plan 11 blob
+> `132c33b806322c73dd43d0d67e358ca7ba6ac49d`; Plan 12 blob
+> `454b4f757328deebadf6390b463f2f4627065af2`). Those plans, not this
+> historical document, own the frozen `ScopedDecisionCoordinateResolver`
+> consumer contract.
+
 ## Preconditions and paths
 
 Block this lane until all of the following exact checkpoints are merged,
 verified, and review-clean:
 
-- V2-025 Plans 01-04;
+- V2-025 Plans 01-04 and append-only Plans 07-13, including an independent
+  `APPROVE_SLICE_SCOPE` for Plans 09, 11, and 13. The current V2-050 Plans
+  11/12 must receive the exact `DECISION_RESOLVER_IMPLEMENTATION_SHA` and
+  `DECISION_RESOLVER_REVIEW_SHA` and prove all accepted V2-025 implementation
+  and review SHAs are ancestors before generation or runtime composition.
 - focused V2-068 Plans 01-05;
 - V2-024 Plans 14-15;
 - V2-035 product Plans 01-05, including the reviewed constructors,

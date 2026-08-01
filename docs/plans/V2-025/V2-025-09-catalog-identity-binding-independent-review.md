@@ -9,9 +9,10 @@
 approval and carries them through atomic apply/recovery/API evidence without
 auto-matching, regeneration, cross-scope access, or partial effects.
 
-**Architecture:** Luna reviews forensic correctness at maximum effort. Terra
-independently reviews source authority and foundation ownership. Confirmed
-material findings return to the owning serialized Plan 08 stage.
+**Architecture:** Two separate `gpt-5.6-luna` reviewers at reasoning effort
+`max` independently review forensic correctness and source authority/foundation
+ownership. Neither implementation owner may review or approve the candidate;
+confirmed material findings return to the owning serialized Plan 08 stage.
 
 **Tech Stack:** Git/source review, recorded cloud evidence, focused Go/
 PostgreSQL/OpenAPI/client reproductions, and immutable candidate artifacts.
@@ -37,13 +38,13 @@ creates a new candidate and invalidates prior verdicts.
 
 ## Independent lanes
 
-- `gpt-5.6-luna` at `max`: domain hashes, idempotency, UUID replay rules,
+- `gpt-5.6-luna` reviewer A at `max`: domain hashes, idempotency, UUID replay rules,
   migration/schema/RLS, transaction/lock order, concurrency, cancellation,
   rollback, apply/recovery, API/privacy, generated artifacts, tests, and
   evidence.
-- Terra at `xhigh`: V2-024/V2-025 source authority, V2-004/V2-026/V2-050
-  foundation use, V2-033/V2-068 boundaries, migration authority, and absence
-  of auto-match/global-dedup/new-foundation behavior.
+- `gpt-5.6-luna` reviewer B at `max`: V2-024/V2-025 source authority,
+  V2-004/V2-026/V2-050 foundation use, V2-033/V2-068 boundaries, migration
+  authority, and absence of auto-match/global-dedup/new-foundation behavior.
 
 ## Mandatory review matrix
 
@@ -169,7 +170,9 @@ Each reviewer returns exactly:
 - `BLOCK_SLICE_SCOPE`.
 
 Conditional approval is `BLOCK_SLICE_SCOPE`. Plan 04 may resume only after
-both lanes approve the final candidate. Terra separately returns
-`APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; rollout-only
-evidence may block production readiness without invalidating the bounded
-review-clean prerequisite.
+both independent Luna-max lanes approve the final candidate. A separate
+`gpt-5.6-luna` reviewer at `max` returns `APPROVE_PRODUCTION_READY` or
+`BLOCK_NOT_PRODUCTION_READY`; rollout-only evidence may block production
+readiness without invalidating the bounded review-clean prerequisite. If any
+required Luna-max reviewer is unavailable, the slice is blocked and no model
+substitution is permitted.

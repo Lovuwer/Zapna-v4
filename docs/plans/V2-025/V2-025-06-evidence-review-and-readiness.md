@@ -4,10 +4,11 @@
 repair all valid material findings, and obtain an independent binary
 production-readiness verdict.
 
-**Architecture:** Implementation owners verify but do not self-approve.
-`codex-auto-review` reviews forensic correctness; Terra independently
-adjudicates authority and production readiness. Reviewers reuse recorded
-evidence and run only focused reproductions for material findings.
+**Architecture:** Implementation owners verify but do not self-approve. Two
+separate `gpt-5.6-luna` reviewers at reasoning effort `max` independently cover
+forensic correctness and source authority/foundation ownership. A separate
+Luna-max reviewer owns the production-readiness verdict. Reviewers reuse
+recorded evidence and run only focused reproductions for material findings.
 
 ## Immutable candidate
 
@@ -53,12 +54,12 @@ fresh result. Review agents do not repeat that full suite.
 
 ## Independent review lanes
 
-- `codex-auto-review` high: workflow state, approval, idempotency, replay, and failure paths.
-- `codex-auto-review` xhigh: RLS/privacy, migration/schema, stock concurrency, lock order,
-  commitments, consumption, and ambiguous commit.
-- Terra xhigh: exact source authority, foundation ownership, stale-branch
-  exclusion, migration applied-state, reproduced-finding adjudication, and
-  independent production-readiness decision.
+- `gpt-5.6-luna` reviewer A at `max`: workflow state, approval, idempotency,
+  replay, and failure paths.
+- `gpt-5.6-luna` reviewer B at `max`: RLS/privacy, migration/schema, stock
+  concurrency, lock order, commitments, consumption, exact source authority,
+  foundation ownership, stale-branch exclusion, migration applied-state, and
+  reproduced-finding adjudication.
 
 Reviewers are read-only. Each finding includes priority, exact path/line,
 reproduction, invariant violated, and repair requirement. Only reproduced
@@ -79,12 +80,15 @@ Both reviewers first record exactly `APPROVE_SLICE_SCOPE` or
 `BLOCK_SLICE_SCOPE` for the repository-owned milestone slice. A clean bounded
 slice may merge when both approve.
 
-Terra records exactly one:
+A separate `gpt-5.6-luna` production-readiness reviewer at `max` records exactly
+one:
 
 - `APPROVE_PRODUCTION_READY`
 - `BLOCK_NOT_PRODUCTION_READY`
 
-Conditional production approval is `BLOCK_NOT_PRODUCTION_READY`. Missing
+Conditional production approval is `BLOCK_NOT_PRODUCTION_READY`. If any
+required Luna-max reviewer is unavailable, record a blocker and do not
+substitute another model. Missing
 repository prerequisites, a required command, zero-skip proof, or
 rollback/concurrency evidence blocks the slice. Legacy V2-024 HTTP
 cutover/staging attestations remain release-only and may retain
