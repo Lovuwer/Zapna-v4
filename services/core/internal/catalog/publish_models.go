@@ -37,12 +37,16 @@ type PublishApplyRequest struct {
 }
 
 type PublishApplyRow struct {
-	BindingID     string                         `json:"-"`
-	Category      PublishCategoryInput           `json:"category"`
-	Product       PublishProductInput            `json:"product"`
-	Listing       PublishListingInput            `json:"listing"`
-	Stock         PublishStockInput              `json:"stock"`
-	Compatibility PublishApplyCompatibilityFacts `json:"-"`
+	BindingID string `json:"-"`
+	// ApprovedRowHash is the V2-025 provenance commitment. It is deliberately
+	// not a wire field; V2-024 verifies the commitment supplied by the trusted
+	// in-process caller against the frozen identity row before publishing.
+	ApprovedRowHash string                         `json:"-"`
+	Category        PublishCategoryInput           `json:"category"`
+	Product         PublishProductInput            `json:"product"`
+	Listing         PublishListingInput            `json:"listing"`
+	Stock           PublishStockInput              `json:"stock"`
+	Compatibility   PublishApplyCompatibilityFacts `json:"-"`
 }
 
 // PublishApplyCompatibilityFacts are resolved by the deep catalog command

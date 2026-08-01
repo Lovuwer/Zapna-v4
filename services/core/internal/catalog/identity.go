@@ -210,7 +210,7 @@ func normalizeIdentityRows(rows []CatalogRowIdentityRequest) ([]CatalogRowIdenti
 			if request.Disposition != CatalogIdentityExisting {
 				continue
 			}
-			if priorKind, exists := seenEntityIDs[request.SelectedID]; exists {
+			if priorKind, exists := seenEntityIDs[request.SelectedID]; exists && priorKind != kind {
 				return nil, fmt.Errorf("%w: duplicate entity id %s/%s", ErrCatalogIdentityInvalidRequest, priorKind, kind)
 			}
 			seenEntityIDs[request.SelectedID] = kind

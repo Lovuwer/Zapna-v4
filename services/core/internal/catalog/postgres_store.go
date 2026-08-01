@@ -64,18 +64,6 @@ func NewPublishApplyPostgresDataSource(beginner any, runtime ...PublishApplyPost
 	return publishApplyPostgresDataSource{beginner: beginner, runtime: dependencies}
 }
 
-// BindCatalogPublishTransaction binds V2-024 to an existing caller-owned
-// tenant transaction. It does not begin, commit, or roll back that transaction.
-func BindCatalogPublishTransaction(
-	tx coredb.Tx,
-	runtime ...PublishApplyPostgresRuntime,
-) (*CatalogPublishTransaction, error) {
-	if tx == nil {
-		return nil, errors.New("catalog publish transaction is nil")
-	}
-	return newCatalogPublishTransaction(newPublishApplyPostgresQueries(tx, runtime...), time.Now, newPublishLedgerID), nil
-}
-
 // BindCatalogPublish binds the catalog publisher to an already-open caller
 // transaction and seals the authorized tenant/store/outlet scope. It performs
 // no begin, commit, rollback, or nested transaction operation.

@@ -123,8 +123,9 @@ func TestCatalogIdentityRowsRejectDuplicateEntityIDsAndAuthorityFields(t *testin
 	row := validCatalogIdentityRow()
 	duplicate := row
 	duplicate.BindingRowID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	duplicate.Product.SelectedID = row.Category.SelectedID
 	if err := ValidateCatalogIdentityRows([]CatalogRowIdentityRequest{row, duplicate}); err == nil {
-		t.Fatal("duplicate selected entity ID accepted")
+		t.Fatal("cross-kind duplicate selected entity ID accepted")
 	}
 	requestType := reflect.TypeOf(CatalogEntityIdentityRequest{})
 	for _, forbidden := range []string{"TenantID", "StoreID", "OutletID", "Proof", "AllocationUUID", "BindingHash", "BindingVersion"} {
@@ -135,6 +136,33 @@ func TestCatalogIdentityRowsRejectDuplicateEntityIDsAndAuthorityFields(t *testin
 	encoded, err := json.Marshal(row.Category)
 	if err != nil || strings.Contains(string(encoded), "tenant") || strings.Contains(string(encoded), "proof") {
 		t.Fatalf("request JSON exposes authority fields: %s (%v)", encoded, err)
+	}
+}
+
+func TestCatalogIdentityRowsAllowSameKindReuseAndRejectCrossKindReuse(t *testing.T) {
+	first := validCatalogIdentityRow()
+	second := first
+	second.BindingRowID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	second.Product.SelectedID = "99999999-9999-4999-8999-999999999999"
+	second.Listing.SelectedID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	second.Stock.SelectedID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	// Reusing a category is valid: the same category may classify multiple
+	// imported products. The request validator must scope duplicate protection
+	// by entity kind, not by a global ID string.
+	second.Category.SelectedID = first.Category.SelectedID
+	if err := ValidateCatalogIdentityRows([]CatalogRowIdentityRequest{first, second}); err != nil {
+		t.Fatalf("same-kind category reuse rejected: %v", err)
+	}
+	// A product/category ID collision is still invalid because IDs are not
+	// interchangeable across the canonical entity tables.
+	second = first
+	second.BindingRowID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	second.Category.SelectedID = "99999999-9999-4999-8999-999999999999"
+	second.Product.SelectedID = first.Category.SelectedID
+	second.Listing.SelectedID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	second.Stock.SelectedID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	if err := ValidateCatalogIdentityRows([]CatalogRowIdentityRequest{first, second}); err == nil {
+		t.Fatal("cross-kind entity ID reuse accepted")
 	}
 }
 

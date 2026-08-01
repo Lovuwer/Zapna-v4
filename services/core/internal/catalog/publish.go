@@ -467,6 +467,8 @@ func normalizePublishApplyRequest(request PublishApplyRequest, r *http.Request) 
 }
 
 func normalizePublishApplyRow(row *PublishApplyRow) {
+	row.BindingID = strings.TrimSpace(row.BindingID)
+	row.ApprovedRowHash = strings.TrimSpace(row.ApprovedRowHash)
 	row.Category.CategoryID = strings.TrimSpace(row.Category.CategoryID)
 	row.Category.ParentCategoryID = strings.TrimSpace(row.Category.ParentCategoryID)
 	row.Category.DisplayName = strings.TrimSpace(row.Category.DisplayName)

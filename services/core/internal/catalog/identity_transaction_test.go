@@ -312,6 +312,50 @@ func TestCatalogIdentityAllocationRelationshipsAndRejectsBadAllocator(t *testing
 	}
 }
 
+func TestCatalogIdentityAllocationRejectsDuplicateUUIDAcrossCreateNewKinds(t *testing.T) {
+	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
+	duplicate := "99999999-9999-4999-8999-999999999999"
+	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { return duplicate, nil })
+	row := CatalogRowIdentityRequest{
+		BindingRowID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+	}
+	if _, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{row}, LockedAllocationProof{}); !errors.Is(err, ErrCatalogIdentityAllocationInvalid) {
+		t.Fatalf("duplicate create-new allocation = %v, want %v", err, ErrCatalogIdentityAllocationInvalid)
+	}
+}
+
+func TestCatalogIdentityExistingPreserveFreezesNames(t *testing.T) {
+	fake := identityExistingStore()
+	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)
+	resolutions, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{identityExistingRow()}, LockedAllocationProof{})
+	if err != nil {
+		t.Fatalf("resolve existing identity: %v", err)
+	}
+	if got := resolutions[0].Category.ApprovedName; got != "Staples" {
+		t.Fatalf("preserved category name = %q, want Staples", got)
+	}
+	if got := resolutions[0].Product.ApprovedName; got != "Rice" {
+		t.Fatalf("preserved product name = %q, want Rice", got)
+	}
+}
+
+func TestCatalogIdentityExistingPreserveRejectsChangedApprovedName(t *testing.T) {
+	row := identityExistingRow()
+	row.Category.ApprovedName = "Hostile category rename"
+	if _, err := newCatalogIdentityTransaction(identityExistingStore(), identityScope(), nil).Resolve(context.Background(), []CatalogRowIdentityRequest{row}, LockedAllocationProof{}); !errors.Is(err, ErrCatalogIdentityInvalidRequest) {
+		t.Fatalf("preserve category rename = %v, want %v", err, ErrCatalogIdentityInvalidRequest)
+	}
+	row = identityExistingRow()
+	row.Product.ApprovedName = "Hostile product rename"
+	if _, err := newCatalogIdentityTransaction(identityExistingStore(), identityScope(), nil).Resolve(context.Background(), []CatalogRowIdentityRequest{row}, LockedAllocationProof{}); !errors.Is(err, ErrCatalogIdentityInvalidRequest) {
+		t.Fatalf("preserve product rename = %v, want %v", err, ErrCatalogIdentityInvalidRequest)
+	}
+}
+
 func TestCatalogIdentityTransactionProofIsStrictlyBoundAndCanonical(t *testing.T) {
 	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
 	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) { return identityTestStock, nil })

@@ -276,6 +276,111 @@ func validateFrozenCatalogIdentities(command CatalogPublishCommand) error {
 	return nil
 }
 
+// validateFrozenIdentityRowsAgainstPublishRows binds the immutable V2-025
+// identity commitment to the exact V2-024 mutation rows. The per-row hash is
+// computed by the approval authority; V2-024 intentionally verifies, rather
+// than redefines, that canonical commitment while comparing every mutation
+// coordinate that it owns. This check must run before any query, ledger ID
+// allocation, or mutation so an attacker cannot substitute a different row
+// carrying the same binding ID.
+func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, rows []PublishApplyRow) error {
+	if len(set.Rows) == 0 {
+		return nil
+	}
+	if len(set.Rows) != len(rows) {
+		return fmt.Errorf("%w: frozen identity row count", ErrCatalogPublishInvalidStage)
+	}
+	byBindingID := make(map[string]PublishApplyRow, len(rows))
+	for _, source := range rows {
+		row := source
+		normalizePublishApplyRow(&row)
+		if row.BindingID == "" {
+			return fmt.Errorf("%w: publish binding row mapping", ErrCatalogPublishInvalidStage)
+		}
+		if _, exists := byBindingID[row.BindingID]; exists {
+			return fmt.Errorf("%w: publish binding row mapping", ErrCatalogPublishInvalidStage)
+		}
+		byBindingID[row.BindingID] = row
+	}
+	seenFrozen := make(map[string]struct{}, len(set.Rows))
+	for _, frozen := range set.Rows {
+		frozen.BindingID = strings.TrimSpace(frozen.BindingID)
+		if frozen.BindingID == "" || !canonicalIdentityHash(frozen.BindingHash) || frozen.BindingVersion == 0 || !canonicalIdentityHash(frozen.ApprovedRowHash) {
+			return fmt.Errorf("%w: frozen identity row", ErrCatalogPublishInvalidStage)
+		}
+		if _, exists := seenFrozen[frozen.BindingID]; exists {
+			return fmt.Errorf("%w: duplicate frozen identity row", ErrCatalogPublishInvalidStage)
+		}
+		seenFrozen[frozen.BindingID] = struct{}{}
+		row, exists := byBindingID[frozen.BindingID]
+		if !exists || row.ApprovedRowHash != frozen.ApprovedRowHash {
+			return fmt.Errorf("%w: frozen identity row commitment", ErrCatalogPublishInvalidStage)
+		}
+		if err := validateFrozenEntityShape(frozen.Category, CatalogEntityCategory); err != nil {
+			return err
+		}
+		if err := validateFrozenEntityShape(frozen.Product, CatalogEntityProduct); err != nil {
+			return err
+		}
+		if err := validateFrozenEntityShape(frozen.Listing, CatalogEntityListing); err != nil {
+			return err
+		}
+		if err := validateFrozenEntityShape(frozen.Stock, CatalogEntityStock); err != nil {
+			return err
+		}
+		if row.Category.CategoryID != frozen.Category.EntityID || row.Product.ProductID != frozen.Product.EntityID ||
+			row.Listing.ListingID != frozen.Listing.EntityID || row.Stock.StockSnapshotID != frozen.Stock.EntityID {
+			return fmt.Errorf("%w: frozen identity coordinate", ErrCatalogPublishInvalidStage)
+		}
+		if frozen.Listing.ProductID != frozen.Product.EntityID || frozen.Listing.CategoryID != frozen.Category.EntityID || frozen.Stock.ListingID != frozen.Listing.EntityID ||
+			row.Listing.ProductID != frozen.Product.EntityID || row.Listing.CategoryID != frozen.Category.EntityID || row.Stock.ListingID != frozen.Listing.EntityID {
+			return fmt.Errorf("%w: frozen identity relationship", ErrCatalogPublishInvalidStage)
+		}
+		if frozen.Listing.Disposition == CatalogIdentityExisting && row.Listing.Version != int64(frozen.Listing.ExpectedVersion) {
+			return fmt.Errorf("%w: frozen listing version", ErrCatalogPublishInvalidStage)
+		}
+		if frozen.Stock.Disposition == CatalogIdentityExisting && row.Stock.Version != int64(frozen.Stock.ExpectedVersion) {
+			return fmt.Errorf("%w: frozen stock version", ErrCatalogPublishInvalidStage)
+		}
+		if frozen.Category.Disposition == CatalogIdentityExisting && row.Category.DisplayName != frozen.Category.ApprovedName {
+			return fmt.Errorf("%w: frozen category approved name", ErrCatalogPublishInvalidStage)
+		}
+		if frozen.Product.Disposition == CatalogIdentityExisting && row.Product.DisplayName != frozen.Product.ApprovedName {
+			return fmt.Errorf("%w: frozen product approved name", ErrCatalogPublishInvalidStage)
+		}
+	}
+	return nil
+}
+
+func validateFrozenEntityShape(entity CatalogResolvedEntity, kind CatalogEntityKind) error {
+	if !knownCatalogEntityKind(kind) || !validUUIDv4(entity.EntityID) || !canonicalIdentityHash(entity.ExpectedStateHash) {
+		return fmt.Errorf("%w: frozen %s state", ErrCatalogPublishInvalidStage, kind)
+	}
+	switch entity.Disposition {
+	case CatalogIdentityExisting:
+		switch kind {
+		case CatalogEntityCategory, CatalogEntityProduct:
+			if entity.ExpectedVersion != 0 || entity.ApprovedName == "" {
+				return fmt.Errorf("%w: frozen %s name/version", ErrCatalogPublishInvalidStage, kind)
+			}
+			if entity.RenameIntent != CatalogRenamePreserve && entity.RenameIntent != CatalogRenameToApprovedDisplay {
+				return fmt.Errorf("%w: frozen %s rename intent", ErrCatalogPublishInvalidStage, kind)
+			}
+		case CatalogEntityListing, CatalogEntityStock:
+			if entity.ExpectedVersion == 0 || entity.RenameIntent != CatalogRenameNotApplicable || entity.ApprovedName != "" {
+				return fmt.Errorf("%w: frozen %s version/rename", ErrCatalogPublishInvalidStage, kind)
+			}
+		}
+	case CatalogIdentityCreateNew:
+		if entity.ExpectedVersion != 0 || entity.RenameIntent != CatalogRenameNotApplicable || entity.ApprovedName != "" {
+			return fmt.Errorf("%w: frozen %s create-new fields", ErrCatalogPublishInvalidStage, kind)
+		}
+	default:
+		return fmt.Errorf("%w: frozen %s disposition", ErrCatalogPublishInvalidStage, kind)
+	}
+	return nil
+}
+
 func (transaction *CatalogPublishTransaction) Prepare(
 	ctx context.Context,
 	command CatalogPublishCommand,
@@ -291,12 +396,16 @@ func (transaction *CatalogPublishTransaction) Prepare(
 	if command.ApplyLedgerID != "" && !api.IsUUID(command.ApplyLedgerID) {
 		return nil, fmt.Errorf("%w: invalid apply ledger id", ErrCatalogPublishInvalidStage)
 	}
-	if err := validateFrozenCatalogIdentities(command); err != nil {
-		return nil, err
-	}
 	request := command.legacyRequest(scope)
 	for index := range request.Rows {
 		normalizePublishApplyRow(&request.Rows[index])
+	}
+	command.Rows = request.Rows
+	if err := validateFrozenCatalogIdentities(command); err != nil {
+		return nil, err
+	}
+	if err := validateFrozenIdentityRowsAgainstPublishRows(command.FrozenIdentities, request.Rows); err != nil {
+		return nil, err
 	}
 	if result := validatePublishApplyRequest(request, scope, transaction.now().UTC()); !result.OK() {
 		return nil, publishApplyErrorFromValidation(firstValidationIssue(result))
@@ -546,6 +655,9 @@ func (transaction *CatalogPublishTransaction) RecheckFrozenIdentities(ctx contex
 	if prepared.identityBindingSetHash == "" || prepared.identityBindingSetHash != set.IdentityBindingSetHash || canonicalFrozenCatalogIdentitySetHash(set) != prepared.identityBindingSetHash {
 		return nil, ErrCatalogPublishInvalidStage
 	}
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, prepared.request.Rows); err != nil {
+		return nil, err
+	}
 	queries, ok := transaction.queries.(catalogPublishIdentityRecheckQueries)
 	if !ok {
 		return nil, ErrCatalogPublishInvalidStage
@@ -600,6 +712,16 @@ func (transaction *CatalogPublishTransaction) RecheckFrozenIdentities(ctx contex
 		if err := verifyFrozenEntity(frozen.Stock, stockByID, func(row coredb.StockSnapshot) string { return stockIdentityStateHash(row) }); err != nil {
 			return nil, err
 		}
+		if row, exists := categoryByID[frozen.Category.EntityID]; exists && frozen.Category.Disposition == CatalogIdentityExisting {
+			if err := verifyFrozenCatalogName(frozen.Category, row.DisplayName); err != nil {
+				return nil, err
+			}
+		}
+		if row, exists := productByID[frozen.Product.EntityID]; exists && frozen.Product.Disposition == CatalogIdentityExisting {
+			if err := verifyFrozenCatalogName(frozen.Product, row.DisplayName); err != nil {
+				return nil, err
+			}
+		}
 		if row, exists := listingByID[frozen.Listing.EntityID]; exists && (row.ProductID != frozen.Product.EntityID || row.CategoryID != frozen.Category.EntityID) {
 			return nil, ErrCatalogPublishInvalidStage
 		}
@@ -640,6 +762,25 @@ func verifyFrozenEntity[T any](frozen CatalogResolvedEntity, current map[string]
 		return ErrCatalogPublishInvalidStage
 	}
 	if state(current[frozen.EntityID]) != frozen.ExpectedStateHash {
+		return ErrCatalogPublishInvalidStage
+	}
+	return nil
+}
+
+func verifyFrozenCatalogName(frozen CatalogResolvedEntity, currentName string) error {
+	if strings.TrimSpace(frozen.ApprovedName) == "" {
+		return ErrCatalogPublishInvalidStage
+	}
+	switch frozen.RenameIntent {
+	case CatalogRenamePreserve:
+		if currentName != frozen.ApprovedName {
+			return ErrCatalogPublishInvalidStage
+		}
+	case CatalogRenameToApprovedDisplay:
+		if currentName == frozen.ApprovedName {
+			return ErrCatalogPublishInvalidStage
+		}
+	default:
 		return ErrCatalogPublishInvalidStage
 	}
 	return nil

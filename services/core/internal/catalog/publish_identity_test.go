@@ -125,14 +125,106 @@ func TestCatalogPublishIdentityHashChangesCanonicalInput(t *testing.T) {
 	}
 }
 
+func TestCatalogPublishFrozenIdentityRowMappingRejectsMismatchedMutation(t *testing.T) {
+	request := validCatalogPublishRequest()
+	request.Rows[0].BindingID = "binding-row-1"
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
+	set := frozenPublishIdentityFixture(request)
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, request.Rows); err != nil {
+		t.Fatalf("valid frozen/publish mapping rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*PublishApplyRow)
+	}{
+		{name: "category id", mutate: func(row *PublishApplyRow) { row.Category.CategoryID = "99999999-9999-4999-8999-999999999999" }},
+		{name: "product id", mutate: func(row *PublishApplyRow) { row.Product.ProductID = "99999999-9999-4999-8999-999999999999" }},
+		{name: "category display name", mutate: func(row *PublishApplyRow) { row.Category.DisplayName = "Household" }},
+		{name: "product display name", mutate: func(row *PublishApplyRow) { row.Product.DisplayName = "Basmati" }},
+		{name: "listing category relationship", mutate: func(row *PublishApplyRow) { row.Listing.CategoryID = "99999999-9999-4999-8999-999999999999" }},
+		{name: "listing relationship", mutate: func(row *PublishApplyRow) { row.Listing.ProductID = "99999999-9999-4999-8999-999999999999" }},
+		{name: "listing version", mutate: func(row *PublishApplyRow) { row.Listing.Version++ }},
+		{name: "stock id", mutate: func(row *PublishApplyRow) { row.Stock.StockSnapshotID = "abababab-abab-4bab-8bab-abababababab" }},
+		{name: "stock listing relationship", mutate: func(row *PublishApplyRow) { row.Stock.ListingID = "99999999-9999-4999-8999-999999999999" }},
+		{name: "stock version", mutate: func(row *PublishApplyRow) { row.Stock.Version++ }},
+		{name: "approved row hash", mutate: func(row *PublishApplyRow) { row.ApprovedRowHash = "sha256:" + strings.Repeat("d", 64) }},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			candidate := clonePublishApplyRows(request.Rows)
+			testCase.mutate(&candidate[0])
+			if err := validateFrozenIdentityRowsAgainstPublishRows(set, candidate); err == nil {
+				t.Fatalf("hostile %s mutation accepted", testCase.name)
+			}
+		})
+	}
+	for _, testCase := range []struct {
+		name   string
+		mutate func(*FrozenCatalogIdentitySet)
+	}{
+		{name: "frozen listing product relationship", mutate: func(candidate *FrozenCatalogIdentitySet) {
+			candidate.Rows[0].Listing.ProductID = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "frozen listing category relationship", mutate: func(candidate *FrozenCatalogIdentitySet) {
+			candidate.Rows[0].Listing.CategoryID = "99999999-9999-4999-8999-999999999999"
+		}},
+		{name: "frozen stock listing relationship", mutate: func(candidate *FrozenCatalogIdentitySet) {
+			candidate.Rows[0].Stock.ListingID = "99999999-9999-4999-8999-999999999999"
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			candidate := frozenPublishIdentityFixture(request)
+			testCase.mutate(&candidate)
+			if err := validateFrozenIdentityRowsAgainstPublishRows(candidate, request.Rows); err == nil {
+				t.Fatalf("hostile %s mutation accepted", testCase.name)
+			}
+		})
+	}
+}
+
+func frozenPublishIdentityFixture(request PublishApplyRequest) FrozenCatalogIdentitySet {
+	row := request.Rows[0]
+	set := FrozenCatalogIdentitySet{Rows: []FrozenCatalogIdentityRow{{
+		BindingID: row.BindingID, BindingHash: "sha256:" + strings.Repeat("b", 64), BindingVersion: 1, ApprovedRowHash: row.ApprovedRowHash,
+		Category: CatalogResolvedEntity{Disposition: CatalogIdentityExisting, EntityID: row.Category.CategoryID, ExpectedStateHash: "sha256:" + strings.Repeat("d", 64), RenameIntent: CatalogRenamePreserve, ApprovedName: row.Category.DisplayName},
+		Product:  CatalogResolvedEntity{Disposition: CatalogIdentityExisting, EntityID: row.Product.ProductID, ExpectedStateHash: "sha256:" + strings.Repeat("e", 64), RenameIntent: CatalogRenamePreserve, ApprovedName: row.Product.DisplayName},
+		Listing:  CatalogResolvedEntity{Disposition: CatalogIdentityExisting, EntityID: row.Listing.ListingID, ExpectedStateHash: "sha256:" + strings.Repeat("f", 64), ExpectedVersion: uint64(row.Listing.Version), RenameIntent: CatalogRenameNotApplicable, ProductID: row.Listing.ProductID, CategoryID: row.Listing.CategoryID},
+		Stock:    CatalogResolvedEntity{Disposition: CatalogIdentityExisting, EntityID: row.Stock.StockSnapshotID, ExpectedStateHash: "sha256:" + strings.Repeat("0", 64), ExpectedVersion: uint64(row.Stock.Version), RenameIntent: CatalogRenameNotApplicable, ListingID: row.Stock.ListingID},
+	}}}
+	set.IdentityBindingSetHash = canonicalFrozenCatalogIdentitySetHash(set)
+	return set
+}
+
+func frozenCreateNewPublishIdentityFixture(request PublishApplyRequest) FrozenCatalogIdentitySet {
+	set := frozenPublishIdentityFixture(request)
+	row := &set.Rows[0]
+	row.Category.Disposition = CatalogIdentityCreateNew
+	row.Category.ExpectedStateHash = "sha256:" + strings.Repeat("1", 64)
+	row.Category.RenameIntent = CatalogRenameNotApplicable
+	row.Category.ApprovedName = ""
+	row.Product.Disposition = CatalogIdentityCreateNew
+	row.Product.ExpectedStateHash = "sha256:" + strings.Repeat("2", 64)
+	row.Product.RenameIntent = CatalogRenameNotApplicable
+	row.Product.ApprovedName = ""
+	row.Listing.Disposition = CatalogIdentityCreateNew
+	row.Listing.ExpectedStateHash = "sha256:" + strings.Repeat("3", 64)
+	row.Listing.ExpectedVersion = 0
+	row.Stock.Disposition = CatalogIdentityCreateNew
+	row.Stock.ExpectedStateHash = "sha256:" + strings.Repeat("4", 64)
+	row.Stock.ExpectedVersion = 0
+	set.IdentityBindingSetHash = canonicalFrozenCatalogIdentitySetHash(set)
+	return set
+}
+
 func TestCatalogPublishFrozenIdentityRecheckPrecedesApplyAndReceipt(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()
 	request := validCatalogPublishRequest()
 	request.Rows[0].BindingID = "binding-row-1"
+	request.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
 	store.SetApprovedPublish(testApprovedPublishRecord(request))
 	queries := newMemoryPublishApplyQueriesForTest(store)
 	publisher := newCatalogPublishTransaction(queries, fixedPublishNow, func() string { return publishLedgerID }, testCatalogPublishScope())
-	set := frozenCreateNewIdentityFixture()
+	set := frozenCreateNewPublishIdentityFixture(request)
 	command := testCatalogPublishCommand(request)
 	command.ApplyLedgerID = publishApplyLedgerID
 	command.IdentityBindingSetHash = set.IdentityBindingSetHash
