@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,22 @@ func (rejectingWorkflowStore) Revoke(context.Context, Scope, RevokeCommand) (Imp
 }
 func (rejectingWorkflowStore) Supersede(context.Context, Scope, SupersedeCommand) (ImportRun, error) {
 	return ImportRun{}, errRepositoryCalled
+}
+
+type recordingApplyOutcomeStore struct {
+	rejectingWorkflowStore
+	calls int
+	query ApplyOutcomeReadQuery
+}
+
+func (store *recordingApplyOutcomeStore) ReadApplyOutcome(
+	_ context.Context,
+	_ Scope,
+	query ApplyOutcomeReadQuery,
+) (ApplyOutcomeRead, error) {
+	store.calls++
+	store.query = query
+	return ApplyOutcomeRead{ImportRunID: query.ImportRunID}, nil
 }
 
 func TestCreateDefaultDenyBeforeRepository(t *testing.T) {
@@ -135,6 +152,34 @@ func TestPreviewRequiresTrustedReadCapabilityBeforeRepository(t *testing.T) {
 	})
 	if !errors.Is(err, ErrCapabilityRequired) {
 		t.Fatalf("preview error = %v, want capability required", err)
+	}
+}
+
+func TestReadApplyOutcomeRequiresCapabilityBeforeLookup(t *testing.T) {
+	store := &recordingApplyOutcomeStore{}
+	service := NewService(store, StaticGuards{})
+	_, err := service.ReadApplyOutcome(context.Background(), validScope(), ApplyOutcomeReadQuery{
+		ImportRunID: outcomeRunID,
+	})
+	if !errors.Is(err, ErrCapabilityRequired) {
+		t.Fatalf("read outcome error=%v want capability required", err)
+	}
+	if store.calls != 0 {
+		t.Fatalf("outcome store calls=%d want zero", store.calls)
+	}
+}
+
+func TestReadApplyOutcomeNormalizesBeforeLookup(t *testing.T) {
+	store := &recordingApplyOutcomeStore{}
+	service := NewService(store, StaticGuards{}, allowingRouteAuthorizer{})
+	result, err := service.ReadApplyOutcome(context.Background(), validScope(), ApplyOutcomeReadQuery{
+		ImportRunID: strings.ToUpper(outcomeRunID),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.calls != 1 || store.query.ImportRunID != outcomeRunID || result.ImportRunID != outcomeRunID {
+		t.Fatalf("calls=%d query=%#v result=%#v", store.calls, store.query, result)
 	}
 }
 
