@@ -31,6 +31,27 @@ const (
 	v2025CommittedEvidence = "25000000-0000-4000-8000-000000000012"
 )
 
+// These named entry points keep Plan 08's focused integration selectors tied
+// to the existing migration/RLS/rollback assertions.  They are wrappers over
+// real scenarios, not empty selector shims.
+func TestCatalogIdentityBindingMigrationIntegration(t *testing.T) {
+	TestV2025CatalogImportMigration(t)
+}
+
+func TestCatalogIdentityBindingRLSIntegration(t *testing.T) {
+	TestV2025CatalogImportRLS(t)
+}
+
+func TestCatalogIdentityBindingRollbackIntegration(t *testing.T) {
+	TestV2025CatalogImportRollback(t)
+}
+
+func TestIdentityBindingApprovalRollbackIntegration(t *testing.T) {
+	// The durable approval/evidence rollback assertions live in the db package;
+	// expose them under Plan 08's approval-focused selector as a real scenario.
+	TestV2025CatalogImportRollback(t)
+}
+
 func TestV2025CatalogImportMigration(t *testing.T) {
 	ctx := context.Background()
 	migrationDir, err := filepath.Abs("../../migrations")

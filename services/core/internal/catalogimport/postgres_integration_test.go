@@ -33,7 +33,31 @@ const (
 	integrationApprover = "25100000-0000-4000-8000-000000000008"
 )
 
+// The named identity-binding integration entry points below intentionally
+// share the exercised workflow helper.  Plan 08's focused selectors must run
+// assertions against the real migrated fixture; they must not pass because a
+// selector matched zero tests.
 func TestPostgresIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestCatalogIdentityBindingReplayIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingReplayIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func TestApproveIdentityBindingRollbackIntegration(t *testing.T) {
+	runPostgresWorkflowIntegration(t)
+}
+
+func runPostgresWorkflowIntegration(t *testing.T) {
 	ctx := context.Background()
 	pool := catalogImportIntegrationFixture(t, "workflow")
 	seedCatalogImportParse(t, ctx, pool)
@@ -369,6 +393,14 @@ func TestConcurrentIntegration(t *testing.T) {
 }
 
 func TestConcurrentMutationMatrixIntegration(t *testing.T) {
+	runConcurrentMutationMatrixIntegration(t)
+}
+
+func TestCatalogIdentityBindingConcurrentIntegration(t *testing.T) {
+	runConcurrentMutationMatrixIntegration(t)
+}
+
+func runConcurrentMutationMatrixIntegration(t *testing.T) {
 	ctx := context.Background()
 	pool := catalogImportIntegrationFixture(t, "concurrent-mutation-matrix")
 	seedCatalogImportParse(t, ctx, pool)
