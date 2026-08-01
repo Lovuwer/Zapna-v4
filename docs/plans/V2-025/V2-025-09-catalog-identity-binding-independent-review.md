@@ -104,6 +104,13 @@ creates a new candidate and invalidates prior verdicts.
   Security-invoker triggers require owner plus exact marker; direct equivalent
   runtime DML with absent/forged marker fails live while function calls remain
   atomic, RLS-scoped, cancellable, and concurrency-safe.
+- [ ] Reopen completeness covers exactly one frozen binding per current
+  `accept`/`edit_accept` decision and only frozen allocation rows referenced by
+  accepted `create_new` dispositions. Live tests prove all-existing succeeds
+  with zero allocations, rejected/held inactive bindings and
+  disposition-changed unreferenced allocations are retained without blocking
+  or mutation, while a missing/non-frozen accepted binding or referenced
+  allocation fails before the marker with no partial state.
 - [ ] Approval requires a complete current binding set and freezes its hash in
   approval evidence and the pending apply ledger.
 - [ ] Apply locks and rechecks frozen identities before V2-024 catalog writes,

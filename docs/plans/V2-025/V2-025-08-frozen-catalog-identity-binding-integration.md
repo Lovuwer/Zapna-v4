@@ -609,9 +609,11 @@ DECLARE
   locked_ledger record;
   locked_decision_version bigint;
   marker text;
-  total_binding_count integer;
+  accepted_decision_count integer;
+  accepted_binding_count integer;
   expected_binding_count integer;
-  total_allocation_count integer;
+  referenced_allocation_count integer;
+  matched_allocation_count integer;
   expected_allocation_count integer;
   updated_binding_count integer;
   updated_allocation_count integer;
@@ -706,49 +708,149 @@ BEGIN
   END IF;
 
   PERFORM 1
+  FROM public.catalog_import_row_decision AS decision
+  WHERE decision.tenant_id = p_tenant_id
+    AND decision.store_id = p_store_id
+    AND decision.outlet_id = p_outlet_id
+    AND decision.import_run_id = p_import_run_id
+    AND decision.decision IN ('accept', 'edit_accept')
+  ORDER BY decision.decision_id
+  FOR UPDATE;
+
+  PERFORM 1
   FROM public.catalog_import_identity_binding AS binding
+  JOIN public.catalog_import_row_decision AS decision
+    ON decision.tenant_id = binding.tenant_id
+   AND decision.store_id = binding.store_id
+   AND decision.outlet_id = binding.outlet_id
+   AND decision.import_run_id = binding.import_run_id
+   AND decision.decision_id = binding.decision_id
   WHERE binding.tenant_id = p_tenant_id
     AND binding.store_id = p_store_id
     AND binding.outlet_id = p_outlet_id
     AND binding.import_run_id = p_import_run_id
+    AND decision.decision IN ('accept', 'edit_accept')
   ORDER BY binding.binding_id
-  FOR UPDATE;
-  SELECT count(*),
-         count(*) FILTER (
+  FOR UPDATE OF binding;
+
+  SELECT count(DISTINCT decision.decision_id),
+         count(binding.binding_id),
+         count(binding.binding_id) FILTER (
            WHERE binding.binding_state = 'frozen'
              AND binding.frozen_at IS NOT NULL
-         )
-    INTO total_binding_count, expected_binding_count
-  FROM public.catalog_import_identity_binding AS binding
-  WHERE binding.tenant_id = p_tenant_id
-    AND binding.store_id = p_store_id
-    AND binding.outlet_id = p_outlet_id
-    AND binding.import_run_id = p_import_run_id;
+         ),
+         COALESCE(sum(
+           (binding.category_disposition = 'create_new')::integer
+           + (binding.product_disposition = 'create_new')::integer
+           + (binding.listing_disposition = 'create_new')::integer
+           + (binding.stock_disposition = 'create_new')::integer
+         ) FILTER (
+           WHERE binding.binding_state = 'frozen'
+             AND binding.frozen_at IS NOT NULL
+         ), 0)
+    INTO accepted_decision_count, accepted_binding_count,
+      expected_binding_count, referenced_allocation_count
+  FROM public.catalog_import_row_decision AS decision
+  LEFT JOIN public.catalog_import_identity_binding AS binding
+    ON binding.tenant_id = decision.tenant_id
+   AND binding.store_id = decision.store_id
+   AND binding.outlet_id = decision.outlet_id
+   AND binding.import_run_id = decision.import_run_id
+   AND binding.decision_id = decision.decision_id
+  WHERE decision.tenant_id = p_tenant_id
+    AND decision.store_id = p_store_id
+    AND decision.outlet_id = p_outlet_id
+    AND decision.import_run_id = p_import_run_id
+    AND decision.decision IN ('accept', 'edit_accept');
 
   PERFORM 1
   FROM public.catalog_identity_allocation_registry AS allocation
+  JOIN public.catalog_import_identity_binding AS binding
+    ON binding.tenant_id = allocation.tenant_id
+   AND binding.store_id = allocation.store_id
+   AND binding.outlet_id = allocation.outlet_id
+   AND binding.import_run_id = allocation.import_run_id
+  JOIN public.catalog_import_row_decision AS decision
+    ON decision.tenant_id = binding.tenant_id
+   AND decision.store_id = binding.store_id
+   AND decision.outlet_id = binding.outlet_id
+   AND decision.import_run_id = binding.import_run_id
+   AND decision.decision_id = binding.decision_id
   WHERE allocation.tenant_id = p_tenant_id
     AND allocation.store_id = p_store_id
     AND allocation.outlet_id = p_outlet_id
     AND allocation.import_run_id = p_import_run_id
+    AND decision.decision IN ('accept', 'edit_accept')
+    AND binding.binding_state = 'frozen'
+    AND binding.frozen_at IS NOT NULL
+    AND (
+      (allocation.entity_kind = 'category'
+       AND binding.category_disposition = 'create_new'
+       AND allocation.allocation_id = binding.category_id)
+      OR
+      (allocation.entity_kind = 'product'
+       AND binding.product_disposition = 'create_new'
+       AND allocation.allocation_id = binding.product_id)
+      OR
+      (allocation.entity_kind = 'listing'
+       AND binding.listing_disposition = 'create_new'
+       AND allocation.allocation_id = binding.listing_id)
+      OR
+      (allocation.entity_kind = 'stock'
+       AND binding.stock_disposition = 'create_new'
+       AND allocation.allocation_id = binding.stock_id)
+    )
   ORDER BY allocation.allocation_id
-  FOR UPDATE;
+  FOR UPDATE OF allocation;
+
   SELECT count(*),
          count(*) FILTER (WHERE allocation.lifecycle = 'frozen')
-    INTO total_allocation_count, expected_allocation_count
+    INTO matched_allocation_count, expected_allocation_count
   FROM public.catalog_identity_allocation_registry AS allocation
+  JOIN public.catalog_import_identity_binding AS binding
+    ON binding.tenant_id = allocation.tenant_id
+   AND binding.store_id = allocation.store_id
+   AND binding.outlet_id = allocation.outlet_id
+   AND binding.import_run_id = allocation.import_run_id
+  JOIN public.catalog_import_row_decision AS decision
+    ON decision.tenant_id = binding.tenant_id
+   AND decision.store_id = binding.store_id
+   AND decision.outlet_id = binding.outlet_id
+   AND decision.import_run_id = binding.import_run_id
+   AND decision.decision_id = binding.decision_id
   WHERE allocation.tenant_id = p_tenant_id
     AND allocation.store_id = p_store_id
     AND allocation.outlet_id = p_outlet_id
-    AND allocation.import_run_id = p_import_run_id;
+    AND allocation.import_run_id = p_import_run_id
+    AND decision.decision IN ('accept', 'edit_accept')
+    AND binding.binding_state = 'frozen'
+    AND binding.frozen_at IS NOT NULL
+    AND (
+      (allocation.entity_kind = 'category'
+       AND binding.category_disposition = 'create_new'
+       AND allocation.allocation_id = binding.category_id)
+      OR
+      (allocation.entity_kind = 'product'
+       AND binding.product_disposition = 'create_new'
+       AND allocation.allocation_id = binding.product_id)
+      OR
+      (allocation.entity_kind = 'listing'
+       AND binding.listing_disposition = 'create_new'
+       AND allocation.allocation_id = binding.listing_id)
+      OR
+      (allocation.entity_kind = 'stock'
+       AND binding.stock_disposition = 'create_new'
+       AND allocation.allocation_id = binding.stock_id)
+    );
 
-  IF total_binding_count = 0
-     OR total_allocation_count = 0
-     OR total_binding_count <> expected_binding_count
-     OR total_allocation_count <> expected_allocation_count
+  IF accepted_decision_count = 0
+     OR accepted_binding_count <> accepted_decision_count
+     OR expected_binding_count <> accepted_decision_count
+     OR matched_allocation_count <> referenced_allocation_count
+     OR expected_allocation_count <> referenced_allocation_count
   THEN
     RAISE EXCEPTION
-      'catalog identity reopen requires complete frozen row sets'
+      'catalog identity reopen requires complete frozen accepted set'
       USING ERRCODE = '23514';
   END IF;
 
@@ -769,25 +871,62 @@ BEGIN
     AND version = p_expected_run_version
   RETURNING version INTO STRICT updated_run_version;
 
-  UPDATE public.catalog_import_identity_binding
+  UPDATE public.catalog_import_identity_binding AS binding
   SET binding_state = 'inactive',
       frozen_at = NULL,
       binding_version = binding_version + 1
-  WHERE tenant_id = p_tenant_id
-    AND store_id = p_store_id
-    AND outlet_id = p_outlet_id
-    AND import_run_id = p_import_run_id
-    AND binding_state = 'frozen';
+  FROM public.catalog_import_row_decision AS decision
+  WHERE binding.tenant_id = p_tenant_id
+    AND binding.store_id = p_store_id
+    AND binding.outlet_id = p_outlet_id
+    AND binding.import_run_id = p_import_run_id
+    AND decision.tenant_id = binding.tenant_id
+    AND decision.store_id = binding.store_id
+    AND decision.outlet_id = binding.outlet_id
+    AND decision.import_run_id = binding.import_run_id
+    AND decision.decision_id = binding.decision_id
+    AND decision.decision IN ('accept', 'edit_accept')
+    AND binding.binding_state = 'frozen'
+    AND binding.frozen_at IS NOT NULL;
   GET DIAGNOSTICS updated_binding_count = ROW_COUNT;
 
-  UPDATE public.catalog_identity_allocation_registry
+  UPDATE public.catalog_identity_allocation_registry AS allocation
   SET lifecycle = 'reserved',
-      binding_version = binding_version + 1
-  WHERE tenant_id = p_tenant_id
-    AND store_id = p_store_id
-    AND outlet_id = p_outlet_id
-    AND import_run_id = p_import_run_id
-    AND lifecycle = 'frozen';
+      binding_version = allocation.binding_version + 1
+  FROM public.catalog_import_identity_binding AS binding,
+       public.catalog_import_row_decision AS decision
+  WHERE allocation.tenant_id = p_tenant_id
+    AND allocation.store_id = p_store_id
+    AND allocation.outlet_id = p_outlet_id
+    AND allocation.import_run_id = p_import_run_id
+    AND binding.tenant_id = allocation.tenant_id
+    AND binding.store_id = allocation.store_id
+    AND binding.outlet_id = allocation.outlet_id
+    AND binding.import_run_id = allocation.import_run_id
+    AND decision.tenant_id = binding.tenant_id
+    AND decision.store_id = binding.store_id
+    AND decision.outlet_id = binding.outlet_id
+    AND decision.import_run_id = binding.import_run_id
+    AND decision.decision_id = binding.decision_id
+    AND decision.decision IN ('accept', 'edit_accept')
+    AND allocation.lifecycle = 'frozen'
+    AND (
+      (allocation.entity_kind = 'category'
+       AND binding.category_disposition = 'create_new'
+       AND allocation.allocation_id = binding.category_id)
+      OR
+      (allocation.entity_kind = 'product'
+       AND binding.product_disposition = 'create_new'
+       AND allocation.allocation_id = binding.product_id)
+      OR
+      (allocation.entity_kind = 'listing'
+       AND binding.listing_disposition = 'create_new'
+       AND allocation.allocation_id = binding.listing_id)
+      OR
+      (allocation.entity_kind = 'stock'
+       AND binding.stock_disposition = 'create_new'
+       AND allocation.allocation_id = binding.stock_id)
+    );
   GET DIAGNOSTICS updated_allocation_count = ROW_COUNT;
 
   IF updated_binding_count IS DISTINCT FROM expected_binding_count
@@ -895,14 +1034,25 @@ ledger/binding-set hashes agree. In one CTE and transaction it:
    agreement before apply;
 5. records the decision mutation and exact stored response atomically.
 
-The security-definer function locks and validates all rows before setting the
-marker or updating. The binding guard permits frozen-to-inactive/unfrozen and
-registry `frozen -> reserved` only under the owner/marker conditions above
-with expected old/new binding versions. Direct runtime-role run/binding/
-registry DML—even with the same values and a forged marker—a second reopen,
-another source state, missing/mismatched historical facts, application
-started, receipt present, partial row sets, or clearing/replacing allocated IDs
-fails and rolls back.
+The security-definer function locks and validates the complete frozen accepted
+binding set before setting the marker or updating. Completeness is exactly one
+frozen binding for each current `accept`/`edit_accept` decision, plus one
+frozen registry row for each category/product/listing/stock entity whose
+accepted binding disposition is `create_new`. A run whose accepted frozen set
+uses only `existing` dispositions therefore requires and updates zero
+allocation rows. Inactive bindings retained for rejected/held decisions and
+registry rows retained from an earlier `create_new` disposition but no longer
+referenced by the accepted binding set neither block nor participate in the
+reopen.
+
+The binding guard permits frozen-to-inactive/unfrozen and registry
+`frozen -> reserved` only for those accepted/referenced rows under the owner/
+marker conditions above with expected old/new binding versions. Direct
+runtime-role run/binding/registry DML—even with the same values and a forged
+marker—a second reopen, another source state, missing/mismatched historical
+facts, application started, receipt present, a missing/non-frozen binding in
+the accepted set, a missing/non-frozen referenced allocation, or clearing/
+replacing allocated IDs fails and rolls back.
 
 Unit, ACL/catalog, generated-query-shape, and barrier-controlled live tests
 prove the exact owner/flags/search-path/row-security/proacl inventory, PUBLIC
@@ -912,6 +1062,15 @@ marker denial, exact replay, key reuse, concurrent reopen, cancellation,
 every rejected predicate, version increments, UUID preservation, and rollback
 after each lock/update boundary. Both concurrent calls serialize; one commits
 and the other returns stale with no partial state.
+
+The live matrix includes: an all-existing accepted set with zero allocation
+rows; mixed accepted and rejected/held decisions with retained inactive
+bindings; an accepted binding changed from `create_new` to `existing` with its
+prior allocation retained and unreferenced; and corruption where one accepted
+binding or one allocation referenced by an accepted `create_new` disposition
+is missing or not frozen. The first three reopen successfully without
+mutating retained rows; each corruption case fails before the marker and
+leaves the run, bindings, registry, evidence, and ledger unchanged.
 
 ## Owned files by serialized stage
 
@@ -1042,6 +1201,15 @@ if ($code -ne 0) { exit $code }
   `42501`/stable transition rejection and unchanged rows. Then call the
   granted function and prove atomic success, RLS scope, cancellation rollback,
   barrier serialization, and no second authorized definer/marker writer.
+- [ ] Add live reopen cases for: all accepted bindings using `existing` with
+  zero referenced allocations; accepted plus rejected/held decisions whose
+  inactive bindings are retained; a retained prior allocation after its
+  accepted binding changes from `create_new` to `existing`; and a partial
+  frozen accepted set caused separately by a missing/non-frozen accepted
+  binding and a missing/non-frozen allocation referenced by accepted
+  `create_new`. Require success and no retained-row mutation for the first
+  three, pre-marker rollback for each corruption case, and exact updated-row
+  counts over accepted bindings/referenced allocations only.
 - [ ] Add per-table live corruption matrices for run, approval evidence, apply
   ledger, and the read-only V2-024 receipt prerequisite. Cover null/partial/
   malformed/version drift, insert and transition guards, immutable updates,
