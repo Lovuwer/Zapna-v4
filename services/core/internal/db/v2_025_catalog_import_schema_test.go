@@ -158,6 +158,8 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"v2_033", "v2_068",
 		"insert_catalog_identity_binding_v1",
 		"reserve_catalog_identity_allocation_v1",
+		"listing_rename_intent",
+		"stock_rename_intent",
 	} {
 		if strings.Contains(strings.ToLower(sql), strings.ToLower(forbidden)) {
 			t.Errorf("identity-binding migration contains forbidden dependency %q", forbidden)

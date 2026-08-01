@@ -78,9 +78,9 @@ CREATE TABLE public.catalog_import_identity_binding (
     OR (product_expected_version = 0 AND product_approved_name IS NOT NULL
       AND product_rename_intent IN ('preserve','rename_to_approved_display'))),
   CHECK (listing_disposition = 'create_new'
-    OR (listing_expected_version > 0 AND listing_rename_intent = 'not_applicable')),
+    OR listing_expected_version > 0),
   CHECK (stock_disposition = 'create_new'
-    OR (stock_expected_version > 0 AND stock_rename_intent = 'not_applicable')),
+    OR stock_expected_version > 0),
   CHECK ((category_disposition = 'create_new' AND category_expected_version = 0
       AND category_rename_intent = 'not_applicable' AND category_approved_name IS NULL)
     OR category_disposition = 'existing'),
