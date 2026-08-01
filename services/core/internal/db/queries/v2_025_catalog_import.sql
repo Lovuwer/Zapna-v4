@@ -57,6 +57,8 @@ SET state = @new_state::text,
     provenance_hash=sqlc.narg('provenance_hash')::text,
     identity_binding_set_hash = CASE
       WHEN @new_state::text IN ('created','validating','validation_failed','cancelled','superseded') THEN NULL
+      WHEN sqlc.narg('identity_binding_set_hash')::text IS NOT NULL
+        THEN sqlc.narg('identity_binding_set_hash')::text
       ELSE identity_binding_set_hash
     END,
     preview_summary_json=sqlc.narg('preview_summary_json')::jsonb,
@@ -434,12 +436,27 @@ INSERT INTO catalog_identity_allocation_registry (
   @entity_kind::text, @import_run_id::uuid, @decision_id::uuid, @binding_id::uuid,
   @binding_hash::text, @binding_version::bigint, 'reserved'
 )
-ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO UPDATE
-SET binding_id = EXCLUDED.binding_id,
-    binding_hash = EXCLUDED.binding_hash,
-    binding_version = EXCLUDED.binding_version,
-    lifecycle = 'reserved'
+ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO NOTHING
 RETURNING allocation_id;
+
+-- name: RetireCatalogIdentityAllocation :execrows
+UPDATE catalog_identity_allocation_registry
+SET lifecycle = 'retired', updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND allocation_id = @allocation_id::uuid
+  AND entity_kind = @entity_kind::text AND import_run_id = @import_run_id::uuid
+  AND decision_id = @decision_id::uuid AND binding_id = @binding_id::uuid
+  AND binding_hash = @binding_hash::text
+  AND binding_version = @binding_version::bigint AND lifecycle = 'reserved';
+
+-- name: DeactivateCatalogIdentityBindingForDecision :execrows
+UPDATE catalog_import_identity_binding
+SET binding_state = 'inactive', frozen_at = NULL,
+    binding_version = binding_version + 1, updated_at = statement_timestamp()
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND decision_id = @decision_id::uuid AND binding_state = 'active'
+  AND binding_version = @binding_version::bigint;
 
 -- name: RefreshCatalogIdentityAllocationFactsForBinding :execrows
 UPDATE catalog_identity_allocation_registry
@@ -465,6 +482,7 @@ SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
 FROM catalog_import_identity_binding
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND binding_state IN ('active','frozen')
 ORDER BY staged_row_id, decision_id, binding_id;
 
 -- name: LockCatalogIdentityBindingSetForRun :many
@@ -481,6 +499,7 @@ SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
 FROM catalog_import_identity_binding
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND binding_state IN ('active','frozen')
 ORDER BY staged_row_id, decision_id, binding_id
 FOR UPDATE;
 

@@ -213,6 +213,40 @@ func (q *Queries) CreateCatalogImportRun(ctx context.Context, db DBTX, arg Creat
 	return i, err
 }
 
+const deactivateCatalogIdentityBindingForDecision = `-- name: DeactivateCatalogIdentityBindingForDecision :execrows
+UPDATE catalog_import_identity_binding
+SET binding_state = 'inactive', frozen_at = NULL,
+    binding_version = binding_version + 1, updated_at = statement_timestamp()
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND decision_id = $5::uuid AND binding_state = 'active'
+  AND binding_version = $6::bigint
+`
+
+type DeactivateCatalogIdentityBindingForDecisionParams struct {
+	TenantID       pgtype.UUID
+	StoreID        pgtype.UUID
+	OutletID       pgtype.UUID
+	ImportRunID    pgtype.UUID
+	DecisionID     pgtype.UUID
+	BindingVersion int64
+}
+
+func (q *Queries) DeactivateCatalogIdentityBindingForDecision(ctx context.Context, db DBTX, arg DeactivateCatalogIdentityBindingForDecisionParams) (int64, error) {
+	result, err := db.Exec(ctx, deactivateCatalogIdentityBindingForDecision,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.DecisionID,
+		arg.BindingVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteUnapprovedCatalogImportDecisions = `-- name: DeleteUnapprovedCatalogImportDecisions :execrows
 DELETE FROM catalog_import_row_decision decision
 WHERE decision.tenant_id = $1::uuid
@@ -696,11 +730,7 @@ INSERT INTO catalog_identity_allocation_registry (
   $5::text, $6::uuid, $7::uuid, $8::uuid,
   $9::text, $10::bigint, 'reserved'
 )
-ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO UPDATE
-SET binding_id = EXCLUDED.binding_id,
-    binding_hash = EXCLUDED.binding_hash,
-    binding_version = EXCLUDED.binding_version,
-    lifecycle = 'reserved'
+ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO NOTHING
 RETURNING allocation_id
 `
 
@@ -1132,6 +1162,7 @@ SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
 FROM catalog_import_identity_binding
 WHERE tenant_id = $1::uuid AND store_id = $2::uuid
   AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND binding_state IN ('active','frozen')
 ORDER BY staged_row_id, decision_id, binding_id
 `
 
@@ -2072,6 +2103,7 @@ SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
 FROM catalog_import_identity_binding
 WHERE tenant_id = $1::uuid AND store_id = $2::uuid
   AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND binding_state IN ('active','frozen')
 ORDER BY staged_row_id, decision_id, binding_id
 FOR UPDATE
 `
@@ -2532,6 +2564,49 @@ func (q *Queries) ReopenRevokedCatalogIdentityBindingsForReview(ctx context.Cont
 	return err
 }
 
+const retireCatalogIdentityAllocation = `-- name: RetireCatalogIdentityAllocation :execrows
+UPDATE catalog_identity_allocation_registry
+SET lifecycle = 'retired', updated_at = statement_timestamp()
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND allocation_id = $4::uuid
+  AND entity_kind = $5::text AND import_run_id = $6::uuid
+  AND decision_id = $7::uuid AND binding_id = $8::uuid
+  AND binding_hash = $9::text
+  AND binding_version = $10::bigint AND lifecycle = 'reserved'
+`
+
+type RetireCatalogIdentityAllocationParams struct {
+	TenantID       pgtype.UUID
+	StoreID        pgtype.UUID
+	OutletID       pgtype.UUID
+	AllocationID   pgtype.UUID
+	EntityKind     string
+	ImportRunID    pgtype.UUID
+	DecisionID     pgtype.UUID
+	BindingID      pgtype.UUID
+	BindingHash    string
+	BindingVersion int64
+}
+
+func (q *Queries) RetireCatalogIdentityAllocation(ctx context.Context, db DBTX, arg RetireCatalogIdentityAllocationParams) (int64, error) {
+	result, err := db.Exec(ctx, retireCatalogIdentityAllocation,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.AllocationID,
+		arg.EntityKind,
+		arg.ImportRunID,
+		arg.DecisionID,
+		arg.BindingID,
+		arg.BindingHash,
+		arg.BindingVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const retryCatalogApply = `-- name: RetryCatalogApply :one
 UPDATE catalog_apply_ledger
 SET apply_state='pending', version=version+1,
@@ -2813,25 +2888,27 @@ SET state = $1::text,
     provenance_hash=$4::text,
     identity_binding_set_hash = CASE
       WHEN $1::text IN ('created','validating','validation_failed','cancelled','superseded') THEN NULL
+      WHEN $5::text IS NOT NULL
+        THEN $5::text
       ELSE identity_binding_set_hash
     END,
-    preview_summary_json=$5::jsonb,
-    accepted_row_count = $6::integer,
-    needs_review_row_count = $7::integer,
-    rejected_row_count = $8::integer,
-    duplicate_candidate_count = $9::integer,
-    missing_price_count = $10::integer,
-    missing_stock_count = $11::integer,
-    suspicious_unit_count = $12::integer,
-    price_above_mrp_count = $13::integer,
-    unsafe_image_count = $14::integer,
-    inactive_row_count = $15::integer,
-    approved_by_actor_id=$16::text,
-    approved_at=$17::timestamptz,
-    applied_at=$18::timestamptz
-WHERE tenant_id = $19::uuid AND store_id = $20::uuid
-  AND outlet_id = $21::uuid AND import_run_id = $22::uuid
-  AND version = $23::bigint
+    preview_summary_json=$6::jsonb,
+    accepted_row_count = $7::integer,
+    needs_review_row_count = $8::integer,
+    rejected_row_count = $9::integer,
+    duplicate_candidate_count = $10::integer,
+    missing_price_count = $11::integer,
+    missing_stock_count = $12::integer,
+    suspicious_unit_count = $13::integer,
+    price_above_mrp_count = $14::integer,
+    unsafe_image_count = $15::integer,
+    inactive_row_count = $16::integer,
+    approved_by_actor_id=$17::text,
+    approved_at=$18::timestamptz,
+    applied_at=$19::timestamptz
+WHERE tenant_id = $20::uuid AND store_id = $21::uuid
+  AND outlet_id = $22::uuid AND import_run_id = $23::uuid
+  AND version = $24::bigint
 RETURNING import_run_id, state, version, preview_hash,
           approved_decision_set_hash, provenance_hash,
           identity_binding_set_hash, updated_at
@@ -2842,6 +2919,7 @@ type TransitionCatalogImportRunParams struct {
 	PreviewHash             pgtype.Text
 	ApprovedDecisionSetHash pgtype.Text
 	ProvenanceHash          pgtype.Text
+	IdentityBindingSetHash  pgtype.Text
 	PreviewSummaryJson      []byte
 	AcceptedRowCount        int32
 	NeedsReviewRowCount     int32
@@ -2880,6 +2958,7 @@ func (q *Queries) TransitionCatalogImportRun(ctx context.Context, db DBTX, arg T
 		arg.PreviewHash,
 		arg.ApprovedDecisionSetHash,
 		arg.ProvenanceHash,
+		arg.IdentityBindingSetHash,
 		arg.PreviewSummaryJson,
 		arg.AcceptedRowCount,
 		arg.NeedsReviewRowCount,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/authstepup"
 	corecatalog "github.com/zapna/core/internal/catalog"
@@ -148,6 +150,310 @@ func TestRepeatableDecisionAndIdentityBindingIdempotencyIntegration(t *testing.T
 	}
 	if decisionCount != 2 || bindingCount != 2 || !coordinatesAbsent {
 		t.Fatalf("repeatable idempotency records decisions=%d bindings=%d coordinates_absent=%t", decisionCount, bindingCount, coordinatesAbsent)
+	}
+}
+
+func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-decision-lifecycle")
+	seedCatalogImportParse(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	creator := integrationScope(integrationCreator, "identity-lifecycle")
+	runID := "25100000-0000-4000-8000-000000000043"
+	created, err := service.Create(ctx, creator, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		StockMutationMode: StockMutationModeCatalogOnly, IdempotencyKey: "identity-lifecycle-create",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validated, err := service.Validate(ctx, creator, ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "identity-lifecycle-validate", Input: integrationPreviewInput(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: validated.Version, ExpectedRowVersion: 1,
+		Decision: DecisionAccept, IdempotencyKey: "identity-lifecycle-accept",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("preview=%#v err=%v", page, err)
+	}
+	bound, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
+		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-lifecycle-bind", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollbackProbe := errors.New("rollback mutable identity probe")
+	probeErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		correctedCategoryID := uuid.NewString()
+		tag, updateErr := tx.Exec(ctx, `
+			UPDATE catalog_import_identity_binding
+			SET category_disposition='existing', category_id=$1::uuid,
+			    category_expected_state_hash=$2, category_expected_version=0,
+			    category_rename_intent='preserve', category_approved_name='Corrected category',
+			    listing_category_id=$1::uuid,
+			    binding_hash=$3, binding_version=binding_version+1
+			WHERE tenant_id=$4::uuid AND store_id=$5::uuid AND outlet_id=$6::uuid
+			  AND import_run_id=$7::uuid AND binding_id=$8::uuid
+			  AND binding_state='active'
+		`, correctedCategoryID, "sha256:"+strings.Repeat("d", 64),
+			"sha256:"+strings.Repeat("e", 64), integrationTenant, integrationStore,
+			integrationOutlet, runID, bound.Binding.BindingID)
+		if updateErr != nil {
+			return updateErr
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("mutable identity probe updated no row")
+		}
+		return rollbackProbe
+	})
+	if !errors.Is(probeErr, rollbackProbe) {
+		t.Fatalf("pre-approval identity correction rejected: %v", probeErr)
+	}
+	// One allocation coordinate has exactly one winner even when two entity
+	// kinds race. Neither conflict may reparent or reset the winner.
+	allocationID := bound.Binding.Category.EntityID
+	outcomes := make(chan error, 2)
+	for _, kind := range []string{"category", "product"} {
+		kind := kind
+		go func() {
+			outcomes <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+				TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+			}, func(ctx context.Context, tx coredb.Tx) error {
+				queries := coredb.New(nil)
+				_, insertErr := queries.InsertCatalogIdentityAllocation(ctx, tx, coredb.InsertCatalogIdentityAllocationParams{
+					TenantID:     postgresUUIDFromStringUnchecked(integrationTenant),
+					StoreID:      postgresUUIDFromStringUnchecked(integrationStore),
+					OutletID:     postgresUUIDFromStringUnchecked(integrationOutlet),
+					AllocationID: postgresUUIDFromStringUnchecked(allocationID), EntityKind: kind,
+					ImportRunID: postgresUUIDFromStringUnchecked(runID),
+					DecisionID:  postgresUUIDFromStringUnchecked(page.Rows[0].DecisionID),
+					BindingID:   postgresUUIDFromStringUnchecked(bound.Binding.BindingID),
+					BindingHash: bound.Binding.BindingHash, BindingVersion: int64(bound.Binding.BindingVersion),
+				})
+				return insertErr
+			})
+		}()
+	}
+	successes, losers := 0, 0
+	for range 2 {
+		collisionErr := <-outcomes
+		switch {
+		case collisionErr == nil:
+			successes++
+		case errors.Is(collisionErr, pgx.ErrNoRows):
+			losers++
+		case func() bool {
+			var postgresErr *pgconn.PgError
+			return errors.As(collisionErr, &postgresErr) && postgresErr.Code == "42501"
+		}():
+			losers++
+		default:
+			t.Fatalf("allocation collision outcome: %v", collisionErr)
+		}
+	}
+	if successes != 0 || losers != 2 {
+		t.Fatalf("allocation collision successes=%d losers=%d", successes, losers)
+	}
+	rejected, err := service.Decide(ctx, creator, DecisionCommand{
+		ImportRunID: runID, StagedRowID: integrationRow,
+		ExpectedRunVersion: bound.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionReject, IdempotencyKey: "identity-lifecycle-reject",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inactive, retired, active, reserved int
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+			  count(*) FILTER (WHERE b.binding_state='inactive'),
+			  count(*) FILTER (WHERE a.lifecycle='retired'),
+			  count(*) FILTER (WHERE b.binding_state='active'),
+			  count(*) FILTER (WHERE a.lifecycle='reserved')
+			FROM catalog_import_identity_binding b
+			LEFT JOIN catalog_identity_allocation_registry a
+			  ON a.tenant_id=b.tenant_id AND a.store_id=b.store_id
+			 AND a.outlet_id=b.outlet_id AND a.binding_id=b.binding_id
+			WHERE b.tenant_id=$1::uuid AND b.store_id=$2::uuid
+			  AND b.outlet_id=$3::uuid AND b.import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, runID).Scan(&inactive, &retired, &active, &reserved)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if inactive == 0 || retired != 4 || active != 0 || reserved != 0 {
+		t.Fatalf("post-reject binding/allocation inactive=%d retired=%d active=%d reserved=%d", inactive, retired, active, reserved)
+	}
+	page, err = service.Preview(ctx, creator, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver := integrationScope(integrationApprover, "identity-lifecycle-approve")
+	if _, err := service.Approve(ctx, approver, ApprovalCommand{
+		ImportRunID: runID, ExpectedRunVersion: rejected.RunVersion,
+		ExpectedPreviewHash: page.PreviewHash, IdempotencyKey: "identity-lifecycle-approve",
+		ApprovalEvidenceRef: "approval:identity-lifecycle",
+		Authorization:       issueCatalogImportApprovalAuthorization(t, approver, runID, rejected.RunVersion),
+	}); err != nil {
+		t.Fatalf("approve current nonaccepted decision set: %v", err)
+	}
+}
+
+func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-reopen-create-new")
+	seedApplyCatalogImportParse(t, ctx, pool)
+	seed := seedApprovedImportForApply(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	approver := integrationScope(integrationApprover, "identity-reopen-revoke")
+	revoked, err := service.Revoke(ctx, approver, RevokeCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: seed.command.ExpectedRunVersion,
+		IdempotencyKey: "identity-reopen-revoke", Reason: "correct identity",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("revoked preview=%#v err=%v", page, err)
+	}
+	observation := applyDecisionObservation()
+	decided, err := service.Decide(ctx, seed.scope, DecisionCommand{
+		ImportRunID: seed.command.ImportRunID, StagedRowID: integrationRow,
+		ExpectedRunVersion: revoked.Version, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, Observation: &observation, ReopenRevokedApproval: true,
+		IdempotencyKey: "identity-reopen-decision",
+	})
+	if err != nil {
+		t.Fatalf("reopen revoked create-new bindings: %v", err)
+	}
+	page, err = service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := service.BindCatalogIdentity(ctx, seed.scope, BindCatalogIdentityCommand{
+		ImportRunID: seed.command.ImportRunID, DecisionID: page.Rows[0].DecisionID,
+		ExpectedRunVersion: decided.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		IdempotencyKey: "identity-reopen-rebind", Selections: integrationIdentitySelections(),
+	})
+	if err != nil {
+		t.Fatalf("rebind reopened create-new identities: %v", err)
+	}
+	page, err = service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approver = integrationScope(integrationApprover, "identity-reopen-approve")
+	if _, err := service.Approve(ctx, approver, ApprovalCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: rebound.RunVersion,
+		ExpectedPreviewHash: page.PreviewHash, IdempotencyKey: "identity-reopen-approve",
+		ApprovalEvidenceRef: "approval:identity-reopened",
+		Authorization:       issueCatalogImportApprovalAuthorization(t, approver, seed.command.ImportRunID, rebound.RunVersion),
+	}); err != nil {
+		t.Fatalf("approve reopened current binding set: %v", err)
+	}
+}
+
+func TestCatalogIdentityBindingReopenRejectsPartialFrozenSetIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "identity-reopen-partial")
+	seedApplyCatalogImportParse(t, ctx, pool)
+	seed := seedApprovedImportForApply(t, ctx, pool)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
+	}, allowingRouteAuthorizer{})
+	approver := integrationScope(integrationApprover, "identity-partial-revoke")
+	revoked, err := service.Revoke(ctx, approver, RevokeCommand{
+		ImportRunID: seed.command.ImportRunID, ExpectedRunVersion: seed.command.ExpectedRunVersion,
+		IdempotencyKey: "identity-partial-revoke", Reason: "test partial frozen set",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
+	if err != nil || len(page.Rows) != 1 {
+		t.Fatalf("revoked preview=%#v err=%v", page, err)
+	}
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `ALTER TABLE catalog_identity_allocation_registry DISABLE TRIGGER catalog_identity_allocation_registry_write_guard`); err == nil {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM catalog_identity_allocation_registry
+			WHERE ctid IN (
+			  SELECT ctid FROM catalog_identity_allocation_registry
+			  WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			    AND import_run_id=$4::uuid AND lifecycle='frozen'
+			  LIMIT 1
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, seed.command.ImportRunID)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, `ALTER TABLE catalog_identity_allocation_registry ENABLE TRIGGER catalog_identity_allocation_registry_write_guard`)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	} else {
+		_ = tx.Rollback(ctx)
+	}
+	if err != nil {
+		t.Fatalf("stage disposable partial frozen set: %v", err)
+	}
+	observation := applyDecisionObservation()
+	_, err = service.Decide(ctx, seed.scope, DecisionCommand{
+		ImportRunID: seed.command.ImportRunID, StagedRowID: integrationRow,
+		ExpectedRunVersion: revoked.Version, ExpectedRowVersion: page.Rows[0].DecisionVersion,
+		Decision: DecisionAccept, Observation: &observation, ReopenRevokedApproval: true,
+		IdempotencyKey: "identity-partial-reopen",
+	})
+	if err == nil {
+		t.Fatal("partial frozen identity set unexpectedly reopened")
+	}
+	var state string
+	var version int64
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT state, version FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, seed.command.ImportRunID).Scan(&state, &version)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state != string(ImportRunApprovalRevoked) || version != int64(revoked.Version) {
+		t.Fatalf("failed reopen changed run state/version=%s/%d", state, version)
 	}
 }
 
