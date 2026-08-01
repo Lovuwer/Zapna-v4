@@ -167,3 +167,83 @@ Expected outcome:
 - Commands that require Postgres, Redis, staging listeners, EAS credentials, mobile device-lab proof, dashboard exports, alert exports, or reviewer approvals identify missing prerequisites explicitly when those services or approvals are absent.
 - No unregistered external route, namespace alias, route-prefix/api-major drift, missing deprecation header, sunset handler execution, raw install persistence, unsupported old-client break, generated-client drift, EAS rollout decision gap, or missing rollback evidence is allowed.
 - Production rollout remains gated until the independent review returns `APPROVE_PRODUCTION_READY`.
+
+## Serialized operator-import integration amendment
+
+The following append-only lane is the current shared transport/runtime owner
+for the operator import control room. It extends Plans 02-03; it does not create
+a second V2-050 foundation and does not rewrite the completed plan history.
+
+- [ ] Execute `V2-050-11-operator-import-http-contract-runtime-integration.md`
+  only after the V2-029 Plans 14, 15, and 16 review-clean SHAs and the reviewed
+  V2-033, V2-035, V2-025, V2-039, V2-050 Plans 01-03, and forthcoming V2-024
+  Plan 18 implementation plus Plan 19 review-clean SHAs are ancestors. Before
+  Plan 11 Task 2, the forthcoming V2-025 Plan 12 typed scoped-decision-resolver
+  implementation SHA and Plan 13 independent review-clean SHA must also be
+  ancestors. Plan 18's typed published-confirmation seam is a hard prerequisite
+  for its route; no speculative adapter may land.
+- [ ] Before Plan 11 reserves a migration or adds a route record, obtain the
+  serialized API-platform owner approval bound to the exact candidate SHA and
+  hash of only the `/v1/catalog-import` namespace plus its nine-route
+  projection. The hash excludes the other ten new rows: their authority comes
+  from the owning reviewed V2-035 handoff (seven mapping), V2-039 handoff (two
+  commercial-configuration), and V2-024 Plans 18-19 handoff (one
+  published-confirmation). The migration must register the namespace and all
+  19 new public `api_route_version` rows, and startup must reconcile them
+  bidirectionally before readiness by extending the existing
+  `RegistryStore.ListRouteVersions` joined query. It returns a row slice;
+  duplicate keys from
+  `services/core/internal/apiversioning/testdata/v2-050-operator-import-duplicate-route-rows.json`
+  are rejected before any lookup map can overwrite a row.
+- [ ] Run the independent `V2-050-12-operator-import-http-contract-runtime-review.md`
+  against the exact Plan 11 implementation head. The reviewer returns only
+  `APPROVE_SLICE_SCOPE` or `BLOCK_SLICE_SCOPE`; this is not the production
+  readiness decision.
+- [ ] After Plans 11-12 are review-clean, V2-013 may begin its generated-client
+  adapter/UI slice. UI, dashboard, rollout, and release work are downstream
+  and excluded from Plans 11-12.
+
+Plan 11 is the sole executable replacement for the shared HTTP/OpenAPI/client/
+central-runtime portion of the historical V2-025 Plan 05. Plan 05 remains in
+the V2-025 archive as product context; workers must not execute its stale
+prerequisites or create a second route/client composition lane.
+
+### Operator-import route ownership projection
+
+| Route family | Product contract owner | Shared integration owner |
+|---|---|---|
+| `/v1/uploads/*`, `/v1/internal/uploads/*` | V2-029, including review-clean Plans 14-16 | V2-050 Plan 11 consumes existing records/artifacts |
+| `/v1/imports/parse-runs/*`, `/v1/internal/imports/parse-runs/*` | V2-033 | V2-050 Plan 11 consumes existing records/artifacts and Plan 09/10 exception |
+| `/v1/mapping/*`, `/v1/internal/mapping/*` | V2-035 | V2-050 Plan 11 |
+| `/v1/catalog-import/*` | V2-025 | V2-050 Plan 11 |
+| `/v1/operator/commercial-configuration*` | V2-039 | V2-050 Plan 11 |
+| `/v1/operator/imports/{import_run_id}/published-confirmation` | V2-024 Plan 18, consuming V2-025 Plans 10-11 | V2-050 Plan 11 after Plan 18/19 |
+
+The projection is an ownership map, not permission to change product modules.
+The V2-025 Plans 12-13 reviewed handoff is
+`ScopedDecisionCoordinateResolver.ResolveScopedDecisionCoordinate(ctx,
+trustedScope, decisionID)`, returning
+`ScopedDecisionCoordinate{DecisionID, ImportRunID, StagedRowID}` for trusted
+tenant/store/outlet scope. It conceals missing and cross-scope objects
+identically. Plan 11 Task 2 may consume this seam only after both exact SHAs
+are ancestors; V2-050 may not query V2-025 product tables or equate
+`DecisionID` with `StagedRowID`.
+Every route uses trusted tenant/store/outlet context, V2-004 idempotency where
+the product contract requires it, V2-026 protected actions for high-risk
+mutations, V2-050 required headers/problem envelopes, and the generated client.
+Upload create scopes remain `upload.create.stock_sheet.v1`,
+`upload.create.fresh_produce_sheet.v1`, and
+`upload.create.product_image.v1`. Mapping mutation scopes remain
+`v2-035.mapping.run.create.v1`,
+`v2-035.mapping.suggestion.decision.v1`,
+`v2-035.mapping.profile.create.v1`,
+`v2-035.mapping.profile.activate.v1`, and
+`v2-035.mapping.profile.revoke.v1`. Catalog-import scopes remain
+`catalog_import.create`, `catalog_import.validate`,
+`catalog_import.decision`, `catalog_import.identity_binding`,
+`catalog_import.approve`, `catalog_import.apply`, and
+`catalog_import.repair`. Transport aliases project exactly into product
+commands and never accept trusted scope, actor, authorization, or
+canonical-hash fields from JSON.
+No V2-048 flag/kill-switch/rollout dependency, Plan12B cutover, product
+persistence, or UI implementation is in this lane.
