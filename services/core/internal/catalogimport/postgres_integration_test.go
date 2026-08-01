@@ -196,6 +196,36 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCatalogIdentityRuntimeFunctionACLs(t, ctx, pool)
+	privateMutationErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx,
+			`SELECT * FROM public.mutate_catalog_identity_binding_v1($1::uuid,'{}'::jsonb)`,
+			uuid.NewString(),
+		)
+		return err
+	})
+	var privateMutationPostgresErr *pgconn.PgError
+	if !errors.As(privateMutationErr, &privateMutationPostgresErr) ||
+		privateMutationPostgresErr.Code != "42501" {
+		t.Fatalf("private JSON identity mutation error=%v, want SQLSTATE 42501", privateMutationErr)
+	}
+	freezeMisuseErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			SELECT public.freeze_catalog_identity_set_v1(
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, runID)
+		return err
+	})
+	var freezeMisusePostgresErr *pgconn.PgError
+	if !errors.As(freezeMisuseErr, &freezeMisusePostgresErr) ||
+		freezeMisusePostgresErr.Code != "42501" {
+		t.Fatalf("pre-approval identity freeze error=%v, want SQLSTATE 42501", freezeMisuseErr)
+	}
 	forgedAttemptID := uuid.NewString()
 	probeErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
@@ -463,6 +493,40 @@ func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	forgedRequestID := uuid.NewString()
+	forgedMarker := catalogIdentityRebindMarker(
+		integrationTenant,
+		integrationStore,
+		integrationOutlet,
+		seed.command.ImportRunID,
+		revoked.Version,
+		forgedRequestID,
+	)
+	forgedReopenErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: forgedRequestID, ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`SELECT set_config('app.v2_025_rebind_context',$1,true)`,
+			forgedMarker,
+		); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_run
+			SET state='review_in_progress',identity_binding_set_hash=NULL,
+			    version=version+1,updated_at=statement_timestamp()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND state='approval_revoked'
+			  AND version=$5::bigint
+		`, integrationTenant, integrationStore, integrationOutlet,
+			seed.command.ImportRunID, revoked.Version)
+		return err
+	})
+	var forgedReopenPostgresErr *pgconn.PgError
+	if !errors.As(forgedReopenErr, &forgedReopenPostgresErr) ||
+		forgedReopenPostgresErr.Code != "42501" {
+		t.Fatalf("forged revoked-approval reopen error=%v, want SQLSTATE 42501", forgedReopenErr)
+	}
 	historicalAllocationID, historicalBindingHash, historicalBindingVersion :=
 		insertDormantUnreferencedAllocationHistory(t, ctx, pool, seed.command.ImportRunID)
 	page, err := service.Preview(ctx, seed.scope, PreviewQuery{ImportRunID: seed.command.ImportRunID, Limit: 10})
@@ -527,6 +591,97 @@ func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertCatalogIdentityRuntimeFunctionACLs(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+) {
+	t.Helper()
+	expected := map[string]bool{
+		"bind_catalog_identity_v1(uuid, uuid, uuid, uuid, uuid, uuid, uuid, uuid, uuid, bigint, text, text, text, text, text, uuid, uuid, uuid, uuid, text, text, text, text, bigint, bigint, bigint, bigint, text, text, text, text, uuid, uuid, uuid, text, text, bigint, text, timestamp with time zone)": true,
+		"freeze_catalog_identity_set_v1(uuid, uuid, uuid, uuid)":                                                                true,
+		"lock_catalog_identity_binding_for_decision_v1(uuid, uuid, uuid, uuid, uuid)":                                           true,
+		"lock_catalog_identity_allocations_v1(uuid, uuid, uuid, uuid)":                                                          true,
+		"lock_catalog_identity_binding_set_v1(uuid, uuid, uuid, uuid, text[])":                                                  true,
+		"lock_catalog_identity_binding_set_for_approval_v1(uuid, uuid, uuid, uuid)":                                             true,
+		"reserve_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint)":            true,
+		"dormant_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint)":            true,
+		"reactivate_catalog_identity_allocation_v1(uuid, uuid, uuid, uuid, uuid, text, uuid, uuid, uuid, text, bigint, bigint)": true,
+		"deactivate_catalog_identity_binding_v1(uuid, uuid, uuid, uuid, uuid, uuid, bigint)":                                    true,
+		"refresh_catalog_identity_allocations_v1(uuid, uuid, uuid, uuid, uuid, text, bigint)":                                   true,
+		"reopen_revoked_catalog_identity_bindings_for_review_v1(uuid, uuid, uuid, uuid, bigint, uuid, bigint, text, uuid)":      true,
+		"mutate_catalog_identity_binding_v1(uuid, jsonb)":                                                                       false,
+		"catalog_identity_attempt_authorized_v1(text, uuid, uuid)":                                                              false,
+		"catalog_import_run_identity_binding_state_guard()":                                                                     false,
+		"catalog_identity_rebind_marker_v1(uuid, uuid, uuid, uuid, bigint, uuid)":                                               false,
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT p.proname || '(' || oidvectortypes(p.proargtypes) || ')',
+			       has_function_privilege(current_user,p.oid,'EXECUTE')
+			FROM pg_proc p
+			JOIN pg_namespace n ON n.oid=p.pronamespace
+			WHERE n.nspname='public' AND p.proname = ANY($1::text[])
+		`, []string{
+			"bind_catalog_identity_v1",
+			"freeze_catalog_identity_set_v1",
+			"lock_catalog_identity_binding_for_decision_v1",
+			"lock_catalog_identity_allocations_v1",
+			"lock_catalog_identity_binding_set_v1",
+			"lock_catalog_identity_binding_set_for_approval_v1",
+			"reserve_catalog_identity_allocation_v1",
+			"dormant_catalog_identity_allocation_v1",
+			"reactivate_catalog_identity_allocation_v1",
+			"deactivate_catalog_identity_binding_v1",
+			"refresh_catalog_identity_allocations_v1",
+			"reopen_revoked_catalog_identity_bindings_for_review_v1",
+			"mutate_catalog_identity_binding_v1",
+			"catalog_identity_attempt_authorized_v1",
+			"catalog_import_run_identity_binding_state_guard",
+			"catalog_identity_rebind_marker_v1",
+		})
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		observed := make(map[string]bool, len(expected))
+		for rows.Next() {
+			var signature string
+			var executable bool
+			if err := rows.Scan(&signature, &executable); err != nil {
+				return err
+			}
+			observed[signature] = executable
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for signature, executable := range expected {
+			if got, found := observed[signature]; !found || got != executable {
+				return fmt.Errorf("runtime function ACL %s: found=%t executable=%t want=%t",
+					signature, found, got, executable)
+			}
+		}
+		if len(observed) != len(expected) {
+			return fmt.Errorf("runtime identity function signature set=%v, want=%v", observed, expected)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func catalogIdentityRebindMarker(parts ...any) string {
+	var builder strings.Builder
+	for _, part := range parts {
+		value := fmt.Sprint(part)
+		fmt.Fprintf(&builder, "%d:%s", len(value), value)
+	}
+	return builder.String()
 }
 
 func insertDormantUnreferencedAllocationHistory(

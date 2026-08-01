@@ -451,6 +451,16 @@ BEGIN
    WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
      AND b.outlet_id=p_outlet_id AND b.import_run_id=p_import_run_id
      AND b.decision_id=p_decision_id AND b.binding_id=p_binding_id
+     AND b.binding_hash=p_binding_hash AND b.binding_version=p_binding_version
+     AND b.binding_state='active'
+     AND p_entity_kind IN ('category','product','listing','stock')
+     AND CASE p_entity_kind
+       WHEN 'category' THEN b.category_disposition='create_new' AND b.category_id=p_allocation_id
+       WHEN 'product' THEN b.product_disposition='create_new' AND b.product_id=p_allocation_id
+       WHEN 'listing' THEN b.listing_disposition='create_new' AND b.listing_id=p_allocation_id
+       WHEN 'stock' THEN b.stock_disposition='create_new' AND b.stock_id=p_allocation_id
+       ELSE false
+     END
    FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'catalog identity allocation binding mismatch' USING ERRCODE='42501';
@@ -511,6 +521,23 @@ BEGIN
        'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
     RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
   END IF;
+  PERFORM 1 FROM public.catalog_import_identity_binding b
+   WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
+     AND b.outlet_id=p_outlet_id AND b.import_run_id=p_import_run_id
+     AND b.decision_id=p_decision_id AND b.binding_id=p_binding_id
+     AND b.binding_hash=p_binding_hash AND b.binding_version=p_binding_version
+     AND b.binding_state='active'
+     AND CASE p_entity_kind
+       WHEN 'category' THEN b.category_disposition='create_new' AND b.category_id=p_allocation_id
+       WHEN 'product' THEN b.product_disposition='create_new' AND b.product_id=p_allocation_id
+       WHEN 'listing' THEN b.listing_disposition='create_new' AND b.listing_id=p_allocation_id
+       WHEN 'stock' THEN b.stock_disposition='create_new' AND b.stock_id=p_allocation_id
+       ELSE false
+     END
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'catalog identity allocation binding mismatch' USING ERRCODE='42501';
+  END IF;
   UPDATE public.catalog_identity_allocation_registry SET
     lifecycle='reserved',binding_hash=p_binding_hash,
     binding_version=p_binding_version,updated_at=statement_timestamp()
@@ -566,6 +593,8 @@ BEGIN
   FROM public.catalog_import_identity_binding b
   WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
     AND b.outlet_id=p_outlet_id AND b.binding_id=p_binding_id
+    AND b.binding_hash=p_binding_hash AND b.binding_version=p_binding_version
+    AND b.binding_state='active'
   FOR UPDATE;
   IF run_id IS NULL OR NOT public.catalog_identity_attempt_authorized_v1(
        'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
@@ -787,13 +816,170 @@ END;
 $$;
 -- +goose StatementEnd
 
+-- Typed public bind command. The JSON row constructor remains private to the
+-- owner implementation and is never executable by runtime.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.bind_catalog_identity_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_import_run_id uuid,p_parse_run_id uuid,p_decision_id uuid,p_staged_row_id uuid,
+  p_binding_id uuid,p_decision_version bigint,p_approved_row_hash text,
+  p_category_disposition text,p_product_disposition text,p_listing_disposition text,p_stock_disposition text,
+  p_category_id uuid,p_product_id uuid,p_listing_id uuid,p_stock_id uuid,
+  p_category_expected_state_hash text,p_product_expected_state_hash text,
+  p_listing_expected_state_hash text,p_stock_expected_state_hash text,
+  p_category_expected_version bigint,p_product_expected_version bigint,
+  p_listing_expected_version bigint,p_stock_expected_version bigint,
+  p_category_rename_intent text,p_product_rename_intent text,
+  p_category_approved_name text,p_product_approved_name text,
+  p_listing_product_id uuid,p_listing_category_id uuid,p_stock_listing_id uuid,
+  p_resolver_version text,p_binding_hash text,p_binding_version bigint,
+  p_binding_state text,p_frozen_at timestamptz
+) RETURNS SETOF public.catalog_import_identity_binding
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT * FROM public.mutate_catalog_identity_binding_v1(
+    p_attempt_id,jsonb_build_object(
+      'tenant_id',p_tenant_id,'store_id',p_store_id,'outlet_id',p_outlet_id,
+      'import_run_id',p_import_run_id,'parse_run_id',p_parse_run_id,
+      'decision_id',p_decision_id,'staged_row_id',p_staged_row_id,'binding_id',p_binding_id,
+      'decision_version',p_decision_version,'approved_row_hash',p_approved_row_hash,
+      'category_disposition',p_category_disposition,'product_disposition',p_product_disposition,
+      'listing_disposition',p_listing_disposition,'stock_disposition',p_stock_disposition,
+      'category_id',p_category_id,'product_id',p_product_id,'listing_id',p_listing_id,'stock_id',p_stock_id,
+      'category_expected_state_hash',p_category_expected_state_hash,
+      'product_expected_state_hash',p_product_expected_state_hash,
+      'listing_expected_state_hash',p_listing_expected_state_hash,
+      'stock_expected_state_hash',p_stock_expected_state_hash,
+      'category_expected_version',p_category_expected_version,
+      'product_expected_version',p_product_expected_version,
+      'listing_expected_version',p_listing_expected_version,
+      'stock_expected_version',p_stock_expected_version,
+      'category_rename_intent',p_category_rename_intent,
+      'product_rename_intent',p_product_rename_intent,
+      'category_approved_name',p_category_approved_name,'product_approved_name',p_product_approved_name,
+      'listing_product_id',p_listing_product_id,'listing_category_id',p_listing_category_id,
+      'stock_listing_id',p_stock_listing_id,'resolver_version',p_resolver_version,
+      'binding_hash',p_binding_hash,'binding_version',p_binding_version,
+      'binding_state',p_binding_state,'frozen_at',p_frozen_at))
+$$;
+-- +goose StatementEnd
+
+-- Approval remains an invoker-checked run transition; only the two identity
+-- table writes cross this narrow owner boundary.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.freeze_catalog_identity_set_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_import_run_id uuid
+) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE run_state text;
+BEGIN
+  SELECT r.state INTO run_state FROM public.catalog_import_run r
+  WHERE r.tenant_id=p_tenant_id AND r.store_id=p_store_id
+    AND r.outlet_id=p_outlet_id AND r.import_run_id=p_import_run_id
+  FOR UPDATE;
+  IF run_state IS DISTINCT FROM 'approved' THEN
+    RAISE EXCEPTION 'catalog identity freeze authority required' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.catalog_import_identity_binding SET
+    binding_state='frozen',frozen_at=COALESCE(frozen_at,statement_timestamp()),
+    updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND import_run_id=p_import_run_id AND binding_state='active';
+  UPDATE public.catalog_identity_allocation_registry SET
+    lifecycle='frozen',updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND import_run_id=p_import_run_id AND lifecycle='reserved';
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.catalog_import_run_identity_binding_state_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  accepted_count integer; binding_count integer; approval_count integer; apply_count integer;
+  approval_contract smallint; apply_contract smallint; approval_hash text; apply_hash text;
+  rebind_marker text;
+BEGIN
+  IF TG_OP='UPDATE' THEN
+    IF NEW.state IN ('created','validating','validation_failed','cancelled','superseded')
+       AND NEW.identity_binding_set_hash IS NOT NULL THEN
+      RAISE EXCEPTION 'catalog import identity hash forbidden for state' USING ERRCODE='23514';
+    END IF;
+    IF OLD.state IN ('applying','applied','apply_failed','repair_required')
+       AND NEW.identity_binding_set_hash IS DISTINCT FROM OLD.identity_binding_set_hash THEN
+      RAISE EXCEPTION 'catalog import identity hash immutable after apply' USING ERRCODE='23514';
+    END IF;
+    IF NEW.state='approved' THEN
+      SELECT count(*) INTO accepted_count FROM public.catalog_import_row_decision d
+       WHERE d.tenant_id=NEW.tenant_id AND d.store_id=NEW.store_id
+         AND d.outlet_id=NEW.outlet_id AND d.import_run_id=NEW.import_run_id
+         AND d.decision IN ('accept','edit_accept');
+      SELECT count(*) INTO binding_count FROM public.catalog_import_identity_binding b
+       WHERE b.tenant_id=NEW.tenant_id AND b.store_id=NEW.store_id
+         AND b.outlet_id=NEW.outlet_id AND b.import_run_id=NEW.import_run_id
+         AND b.binding_state IN ('active','frozen');
+      IF accepted_count<>binding_count THEN
+        RAISE EXCEPTION 'catalog import identity binding set incomplete' USING ERRCODE='23514';
+      END IF;
+      SELECT count(*),max(e.v2_025_identity_contract_version),max(e.v2_025_identity_binding_set_hash)
+        INTO approval_count,approval_contract,approval_hash
+        FROM public.catalog_publish_approval_evidence e
+       WHERE e.tenant_id=NEW.tenant_id AND e.store_id=NEW.store_id
+         AND e.outlet_id=NEW.outlet_id AND e.source_import_run_id=NEW.import_run_id
+         AND e.state='approved' AND e.v2_025_apply_ledger_id IS NOT NULL;
+      SELECT count(*),max(l.identity_contract_version),max(l.approved_identity_binding_set_hash)
+        INTO apply_count,apply_contract,apply_hash FROM public.catalog_apply_ledger l
+       WHERE l.tenant_id=NEW.tenant_id AND l.store_id=NEW.store_id
+         AND l.outlet_id=NEW.outlet_id AND l.import_run_id=NEW.import_run_id
+         AND l.apply_state='pending';
+      IF approval_count<>1 OR apply_count<>1 OR approval_contract IS DISTINCT FROM 1
+         OR apply_contract IS DISTINCT FROM 1
+         OR approval_hash IS DISTINCT FROM NEW.identity_binding_set_hash
+         OR apply_hash IS DISTINCT FROM NEW.identity_binding_set_hash THEN
+        RAISE EXCEPTION 'catalog import identity approval tuple mismatch' USING ERRCODE='23514';
+      END IF;
+      PERFORM public.freeze_catalog_identity_set_v1(
+        NEW.tenant_id,NEW.store_id,NEW.outlet_id,NEW.import_run_id);
+    END IF;
+    IF OLD.state='approval_revoked' AND NEW.state='review_in_progress' THEN
+      BEGIN
+        rebind_marker:=public.catalog_identity_rebind_marker_v1(
+          OLD.tenant_id,OLD.store_id,OLD.outlet_id,OLD.import_run_id,
+          OLD.version,NULLIF(current_setting('app.request_id',true),'')::uuid);
+      EXCEPTION WHEN invalid_text_representation OR null_value_not_allowed THEN
+        rebind_marker:=NULL;
+      END;
+      IF current_user IS DISTINCT FROM 'zapna_core_owner'
+         OR current_setting('app.v2_025_rebind_context',true) IS DISTINCT FROM rebind_marker THEN
+        RAISE EXCEPTION 'catalog identity reopen authority required' USING ERRCODE='42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose StatementBegin
 DO $$
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
     ALTER FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid) OWNER TO zapna_core_owner;
-    ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() SECURITY DEFINER;
     ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.bind_catalog_identity_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,
+      text,text,text,text,uuid,uuid,uuid,uuid,text,text,text,text,
+      bigint,bigint,bigint,bigint,text,text,text,text,uuid,uuid,uuid,
+      text,text,bigint,text,timestamptz
+    ) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.lock_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.lock_catalog_identity_binding_set_v1(uuid,uuid,uuid,uuid,text[]) OWNER TO zapna_core_owner;
@@ -808,6 +994,14 @@ BEGIN
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.catalog_import_run_identity_binding_state_guard()
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.bind_catalog_identity_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,
+      text,text,text,text,uuid,uuid,uuid,uuid,text,text,text,text,
+      bigint,bigint,bigint,bigint,text,text,text,text,uuid,uuid,uuid,
+      text,text,bigint,text,timestamptz
+    ) FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     GRANT EXECUTE ON FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid)
       TO zapna_core_owner;
     REVOKE ALL ON FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid)
@@ -830,7 +1024,13 @@ BEGIN
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.refresh_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid,uuid,text,bigint)
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
-    GRANT EXECUTE ON FUNCTION public.mutate_catalog_identity_binding_v1(uuid,jsonb) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.bind_catalog_identity_v1(
+      uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,
+      text,text,text,text,uuid,uuid,uuid,uuid,text,text,text,text,
+      bigint,bigint,bigint,bigint,text,text,text,text,uuid,uuid,uuid,
+      text,text,bigint,text,timestamptz
+    ) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid) TO zapna_core_runtime;
     GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid) TO zapna_core_runtime;
     GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid) TO zapna_core_runtime;
     GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_binding_set_v1(uuid,uuid,uuid,uuid,text[]) TO zapna_core_runtime;
