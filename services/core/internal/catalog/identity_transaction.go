@@ -162,9 +162,11 @@ func knownCatalogEntityKind(kind CatalogEntityKind) bool {
 type catalogEntityAssignment struct {
 	kind      CatalogEntityKind
 	allocated bool
+	owner     string
+	consumed  bool
 }
 
-func assignCatalogEntityKind(assignments map[string]catalogEntityAssignment, entityID string, kind CatalogEntityKind, requireUUIDv4 bool) error {
+func assignCatalogEntityKind(assignments map[string]catalogEntityAssignment, entityID string, kind CatalogEntityKind, requireUUIDv4 bool, owner string) error {
 	if assignments == nil || !knownCatalogEntityKind(kind) {
 		return ErrCatalogIdentityAllocationInvalid
 	}
@@ -178,7 +180,24 @@ func assignCatalogEntityKind(assignments map[string]catalogEntityAssignment, ent
 		}
 		return nil
 	}
-	assignments[key] = catalogEntityAssignment{kind: kind, allocated: requireUUIDv4}
+	assignments[key] = catalogEntityAssignment{kind: kind, allocated: requireUUIDv4, owner: strings.TrimSpace(owner)}
+	return nil
+}
+
+func consumePriorCatalogEntityAssignment(assignments map[string]catalogEntityAssignment, entityID string, kind CatalogEntityKind, owner string) error {
+	if assignments == nil || !knownCatalogEntityKind(kind) {
+		return ErrCatalogIdentityAllocationInvalid
+	}
+	key := strings.ToLower(strings.TrimSpace(entityID))
+	if !isCanonicalCatalogUUID(key) || !validUUIDv4(key) {
+		return ErrCatalogIdentityAllocationInvalid
+	}
+	prior, exists := assignments[key]
+	if !exists || !prior.allocated || prior.kind != kind || prior.owner != strings.TrimSpace(owner) || prior.consumed {
+		return fmt.Errorf("%w: prior allocation owner", ErrCatalogIdentityAllocationInvalid)
+	}
+	prior.consumed = true
+	assignments[key] = prior
 	return nil
 }
 
@@ -244,7 +263,7 @@ func (tx *CatalogIdentityTransaction) Resolve(ctx context.Context, rows []Catalo
 	resolutions := make([]CatalogIdentityResolution, 0, len(normalized))
 	assignedEntityKinds := make(map[string]catalogEntityAssignment, len(normalized)*4+len(prior.facts))
 	for _, fact := range prior.facts {
-		if err := assignCatalogEntityKind(assignedEntityKinds, fact.EntityID, fact.EntityKind, true); err != nil {
+		if err := assignCatalogEntityKind(assignedEntityKinds, fact.EntityID, fact.EntityKind, true, fact.BindingID); err != nil {
 			return nil, err
 		}
 	}
@@ -439,14 +458,16 @@ func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentit
 		if entity.ExpectedStateHash == "" {
 			return CatalogResolvedEntity{}, ErrCatalogIdentityConcurrentChange
 		}
-		if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, false); err != nil {
+		if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, false, ""); err != nil {
 			return CatalogResolvedEntity{}, err
 		}
 		return entity, nil
 	}
+	restoredFromPrior := false
 	for _, fact := range prior.facts {
 		if fact.BindingID == bindingID && fact.EntityKind == kind {
 			entity.EntityID = fact.EntityID
+			restoredFromPrior = true
 			break
 		}
 	}
@@ -463,7 +484,11 @@ func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentit
 	if exists(entity.EntityID) {
 		return CatalogResolvedEntity{}, ErrCatalogIdentityConcurrentChange
 	}
-	if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, true); err != nil {
+	if restoredFromPrior {
+		if err := consumePriorCatalogEntityAssignment(assigned, entity.EntityID, kind, bindingID); err != nil {
+			return CatalogResolvedEntity{}, err
+		}
+	} else if err := assignCatalogEntityKind(assigned, entity.EntityID, kind, true, bindingID); err != nil {
 		return CatalogResolvedEntity{}, err
 	}
 	entity.ExpectedStateHash = absentIdentityStateHash(kind, tx.trusted.scope, entity.EntityID)

@@ -407,6 +407,35 @@ func TestCatalogIdentityPriorProofRejectsDuplicateSameKindIDsAcrossBindings(t *t
 	}
 }
 
+func TestCatalogIdentityPriorProofAllowsExactOwnerReplayWithoutAllocation(t *testing.T) {
+	const priorCategoryID = "88888888-8888-4888-8888-888888888888"
+	fake := identityExistingStore()
+	fake.listings[0].CategoryID = priorCategoryID
+	allocations := 0
+	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) {
+		allocations++
+		return "99999999-9999-4999-8999-999999999999", nil
+	})
+	row := identityExistingRow()
+	row.BindingRowID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	row.Category = CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}
+	facts := []LockedAllocationFact{{
+		BindingID: row.BindingRowID, BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 1,
+		EntityKind: CatalogEntityCategory, EntityID: priorCategoryID,
+	}}
+	proof, err := tx.SealLockedAllocations(facts)
+	if err != nil {
+		t.Fatalf("seal prior replay proof = %v", err)
+	}
+	resolutions, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{row}, proof)
+	if err != nil {
+		t.Fatalf("exact prior owner replay = %v", err)
+	}
+	if allocations != 0 || resolutions[0].Category.EntityID != priorCategoryID {
+		t.Fatalf("prior replay allocation=%d resolution=%#v", allocations, resolutions)
+	}
+}
+
 func TestCatalogIdentityExistingPreserveFreezesNames(t *testing.T) {
 	fake := identityExistingStore()
 	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)

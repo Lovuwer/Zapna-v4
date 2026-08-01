@@ -339,7 +339,7 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 			{value: frozen.Stock, kind: CatalogEntityStock},
 		} {
 			requireUUIDv4 := entity.value.Disposition == CatalogIdentityCreateNew
-			if err := assignCatalogEntityKind(assignedEntityKinds, entity.value.EntityID, entity.kind, requireUUIDv4); err != nil {
+			if err := assignCatalogEntityKind(assignedEntityKinds, entity.value.EntityID, entity.kind, requireUUIDv4, frozen.BindingID); err != nil {
 				return fmt.Errorf("%w: frozen identity entity kind: %v", ErrCatalogPublishInvalidStage, err)
 			}
 		}
