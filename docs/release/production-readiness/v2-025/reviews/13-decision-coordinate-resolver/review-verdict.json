@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-025",
+  "plan": "13-decision-coordinate-resolver-review",
+  "checkpoint": "independent-slice-review",
+  "reviewed_source_commit": "6cc5c13fbec21687fbc234ddfa9d4e745d8ab372",
+  "integration_commit": "4baf0850427bafefca1cf365f3dc45997856bca3",
+  "reviewer": {
+    "role": "forensic_security_authority",
+    "actor": "/root/v2025_decision_resolver_final_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "p3_findings": 1
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "The bounded resolver is review-clean; shared HTTP/runtime integration and later milestone/release evidence remain downstream.",
+  "p3_notes": [
+    "A minimal test-only ownership expansion updated the stale V2-025 schema ON CONFLICT assertion without changing production behavior."
+  ],
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "credentials_logged": false,
+    "customer_or_upload_payloads_logged": false
+  }
+}
