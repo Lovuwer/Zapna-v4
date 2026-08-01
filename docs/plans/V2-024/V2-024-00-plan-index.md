@@ -69,6 +69,8 @@ Plans 01-08 remain accepted history. The current appended sequence is:
 | 15 | `V2-024-15-in-process-publish-transaction-seam-review.md` | Independent review of Plan 14. |
 | 16 | `V2-024-16-transaction-bound-catalog-identity-seam.md` | Explicit existing-identity validation and UUIDv4 `create_new` allocation in the caller transaction. |
 | 17 | `V2-024-17-catalog-identity-seam-independent-review.md` | Independent forensic and source-authority review of Plan 16. |
+| 18 | `V2-024-18-published-catalog-stock-confirmation-read.md` | Product-owned, tenant-scoped, refresh-safe confirmation read over durable V2-025 apply/run/receipt facts and existing V2-024 published catalog/stock authority. |
+| 19 | `V2-024-19-published-catalog-stock-confirmation-read-review.md` | Independent Luna-max slice-scope review of Plan 18. |
 
 Plan 16 is an authority correction to Plan 14 Task 4: the publisher's
 caller-supplied UUID locks do not define how V2-025 selects or allocates those
@@ -93,6 +95,13 @@ outside the serialized V2-050 stage.
 - [ ] Run Plan 17 against the immutable Plan 16 candidate. V2-025 identity
   persistence/apply remains blocked until Luna and Terra both return
   `APPROVE_SLICE_SCOPE`.
+- [ ] Run Plan 18 only after Plans 16-17 and the reviewed V2-025 durable
+  run/apply/receipt read contracts are available. It owns only the V2-024
+  product read seam; it must not wait on or edit the serialized V2-050
+  integration files.
+- [ ] Run Plan 19 after Plan 18's focused cloud-worker evidence is fresh. A
+  Luna-max `APPROVE_SLICE_SCOPE` is required before V2-013 can consume the
+  contract or V2-050 can register the later HTTP/OpenAPI/client operation.
 
 ## Parallel Agent Split
 
@@ -103,7 +112,12 @@ outside the serialized V2-050 stage.
 - [ ] Agent E owns checkout snapshot authority, emergency pause, stock availability decisions, and snapshot fixtures: plan 05.
 - [ ] Agent F owns operator visibility actions, capability checks, audit payloads, and operator route tests: plan 06.
 - [ ] Agent G owns OpenAPI/generated clients, guard registry/gates, observability, release evidence, and reviewer packet: plan 07.
+- [ ] Agent H owns the V2-024 product-owned published confirmation read seam,
+  exact state/scope/version contract, and focused tests: plan 18. It may not
+  edit V2-050 shared route/OpenAPI/client/runtime or V2-013/UI paths.
 - [ ] Reviewer agents are independent from implementation agents and receive only the spec excerpt, plan, diff, verification evidence, reviewer packet, and declared scope.
+- [ ] A separate Luna-max reviewer owns the immutable Plan 18 verdict and
+  evidence packet: plan 19.
 
 ## Cross-Plan Rules
 
@@ -134,6 +148,8 @@ outside the serialized V2-050 stage.
 | Verification evidence, independent review, rollout/rollback evidence, production readiness verdict | `V2-024-08-production-readiness-review.md` |
 | Explicit existing/create-new catalog identity choices, context-cancellable fallible trusted-scope binders, sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, NULL-safe V2-024 receipt migration and binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
 | Independent identity-seam forensic/source-authority verdict | `V2-024-17-catalog-identity-seam-independent-review.md` |
+| Tenant-scoped, refresh-safe published catalog/stock confirmation read; durable run/apply/receipt agreement; V2-024 published authority; no ownerless projection hash or second projection | `V2-024-18-published-catalog-stock-confirmation-read.md` |
+| Independent confirmation-read scope verdict and focused cloud-worker evidence | `V2-024-19-published-catalog-stock-confirmation-read-review.md` |
 
 ## Final Verification For V2-024 Plan Set
 
@@ -172,3 +188,9 @@ Expected outcome:
 - [ ] Production readiness remains blocked until fresh evidence and independent review approve the declared V2-024 scope.
 - [ ] V2-025 cannot infer or generate V2-024 IDs; it consumes only the
   reviewed Plan 16 resolution persisted under V2-025 Plan 08.
+- [ ] Plan 18's confirmation contract is the sole accepted owner for this
+  operator read; it is exact-scope, side-effect free, durable-fact based, and
+  refresh/version safe, while Plan 19 independently reviews it.
+- [ ] Plans 18-19 explicitly exclude V2-050 shared integration, V2-013/UI,
+  legacy Plan12B cutover, production rollout, new schema/writers, and any
+  second catalog/stock projection.
