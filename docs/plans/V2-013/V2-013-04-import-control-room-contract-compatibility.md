@@ -254,8 +254,10 @@ length, whitespace, or empty-but-present identity hashes become
 `identity_binding_set_hash` is copied unchanged to
 `identityBindingSetHash`, never derived or used to gate a transition, and no
 type/model/fake uses `projectionHash` or
-`PublishedCatalogStockConfirmation`. Add a source-boundary assertion over the
-four owned files that fails on either forbidden identifier.
+`PublishedCatalogStockConfirmation`. Add a source-boundary assertion over only
+the two implementation files (exclude both test files, which must name the
+forbidden identifiers as test expectations) that fails on either forbidden
+identifier.
 
 - [ ] **Step 2: Update types and models**
 
