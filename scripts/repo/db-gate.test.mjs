@@ -11,6 +11,10 @@ import {
 } from "../../tools/gate-runner/src/sql-contract/mutations.mjs";
 
 const dbGate = await import("./db-gate.ts");
+const v2035MappingPredecessorMigrationFixture = await readFile(
+  new URL("../../services/core/migrations/202608010035_v2_035_mapping_profile_predecessor.sql", import.meta.url),
+  "utf8",
+);
 const v2035MappingMigrationFixture = String.raw`-- +goose Up
 CREATE TABLE public.mapping_run (tenant_id uuid NOT NULL);
 CREATE TABLE public.mapping_suggestion (tenant_id uuid NOT NULL);
@@ -1620,8 +1624,12 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
 
 test("V2-035 database gate accepts only the reviewed mapping persistence surface", () => {
   const checks = dbGate.v2035MappingDatabaseChecks(
-    v2035MappingMigrationFixture,
+    [v2035MappingMigrationFixture, v2035MappingPredecessorMigrationFixture],
     v2035MappingQueryFixture,
+    [
+      "202607310035_v2_035_mapping_suggestions.sql",
+      "202608010035_v2_035_mapping_profile_predecessor.sql",
+    ],
   );
 
   assert.deepEqual(
@@ -1633,9 +1641,41 @@ test("V2-035 database gate accepts only the reviewed mapping persistence surface
       "DRIFT-DB-V2-035-WORKER-RESOLVER",
       "DRIFT-DB-V2-035-QUERY-SURFACE",
       "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+      "DRIFT-DB-V2-035-PREDECESSOR-MIGRATION",
     ],
   );
   assert.deepEqual(failedCodes(checks), []);
+});
+
+test("V2-035 database gate rejects predecessor migration drift and omission", () => {
+  const drifted = v2035MappingPredecessorMigrationFixture.replace(
+    "mapping_profile_activation_predecessor_fkey",
+    "mapping_profile_activation_predecessor_fkey_drifted",
+  );
+  const driftChecks = dbGate.v2035MappingDatabaseChecks(
+    [v2035MappingMigrationFixture, drifted],
+    v2035MappingQueryFixture,
+    [
+      "202607310035_v2_035_mapping_suggestions.sql",
+      "202608010035_v2_035_mapping_profile_predecessor.sql",
+    ],
+  );
+  assert.equal(
+    driftChecks.find((check) => check.code === "DRIFT-DB-V2-035-PREDECESSOR-MIGRATION")?.status,
+    "fail",
+  );
+  const omittedChecks = dbGate.v2035MappingDatabaseChecks(
+    v2035MappingMigrationFixture,
+    v2035MappingQueryFixture,
+    [
+      "202607310035_v2_035_mapping_suggestions.sql",
+      "202608010035_v2_035_mapping_profile_predecessor.sql",
+    ],
+  );
+  assert.equal(
+    omittedChecks.find((check) => check.code === "DRIFT-DB-V2-035-MIGRATION-INVENTORY")?.status,
+    "fail",
+  );
 });
 
 test("V2-035 database gate rejects resolver, RLS, recovery-query, and Down drift", () => {

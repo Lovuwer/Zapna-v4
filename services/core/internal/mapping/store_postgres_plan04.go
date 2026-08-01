@@ -190,6 +190,31 @@ func (store *PostgresMappingStore) Decide(
 	return result, err
 }
 
+func (store *PostgresMappingStore) SuggestionType(
+	ctx context.Context,
+	request RequestContext,
+	suggestionID string,
+) (SuggestionType, error) {
+	if !store.valid() || !request.valid() || !canonicalMappingUUID(suggestionID) {
+		return "", ErrMappingRequest
+	}
+	var suggestionType SuggestionType
+	err := coredb.WithTenant(ctx, store.beginner, mappingTenantContext(request), func(ctx context.Context, tx coredb.Tx) error {
+		row, err := store.queries.GetV2035MappingSuggestionForUpdate(
+			ctx, tx, suggestionIdentityParams(request.Scope, suggestionID),
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrMappingNotFound
+		}
+		if err != nil {
+			return err
+		}
+		suggestionType = SuggestionType(row.SuggestionType)
+		return nil
+	})
+	return suggestionType, err
+}
+
 func (store *PostgresMappingStore) CreateProfile(
 	ctx context.Context,
 	request CreateProfilePersistenceRequest,

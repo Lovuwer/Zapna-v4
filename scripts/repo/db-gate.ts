@@ -664,6 +664,12 @@ const v2033ImportParserContractPath =
   "scripts/repo/contracts/v2-033-db-contract.v2.json";
 const v2035MappingMigrationPath =
   `${migrationDir}/202607310035_v2_035_mapping_suggestions.sql`;
+const v2035MappingPredecessorMigrationPath =
+  `${migrationDir}/202608010035_v2_035_mapping_profile_predecessor.sql`;
+const v2035MappingMigrationNames = [
+  "202607310035_v2_035_mapping_suggestions.sql",
+  "202608010035_v2_035_mapping_profile_predecessor.sql",
+];
 const v2035MappingQueryPath =
   "services/core/internal/db/queries/v2_035_mapping.sql";
 const v2035MappingTables = [
@@ -917,10 +923,10 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     root,
     v2033ImportParserContractPath,
   );
-  const v2035MappingMigrationSQL = await readTextIfExists(
-    root,
+  const v2035MappingMigrationSQL = await Promise.all([
     v2035MappingMigrationPath,
-  );
+    v2035MappingPredecessorMigrationPath,
+  ].map((path) => readTextIfExists(root, path)));
   const v2035MappingQuerySQL = await readTextIfExists(
     root,
     v2035MappingQueryPath,
@@ -6786,10 +6792,19 @@ function v2033SqlContractChecks(migrationSources, querySource, manifestSource) {
 }
 
 export function v2035MappingDatabaseChecks(
-  migrationSQL,
+  migrationSources,
   querySQL,
-  migrationNames = ["202607310035_v2_035_mapping_suggestions.sql"],
+  migrationNames,
 ) {
+  const sources = Array.isArray(migrationSources)
+    ? migrationSources
+    : [migrationSources];
+  const migrationSQL = sources[0] ?? "";
+  const predecessorMigrationSQL = sources[1] ?? "";
+  const expectedMigrationNames = sources.length > 1
+    ? v2035MappingMigrationNames
+    : [v2035MappingMigrationNames[0]];
+  const names = migrationNames ?? expectedMigrationNames;
   const activeSQL = stripSQLComments(stripGooseDownSections(migrationSQL));
   const statements = topLevelSQLStatements(activeSQL);
   const parsed = statements.length > 0
@@ -6922,16 +6937,19 @@ export function v2035MappingDatabaseChecks(
     && /^BEGIN\s+RAISE\s+EXCEPTION\s+'v2_035_mapping_suggestions_expand_only'\s*;\s*END$/i
       .test(oneLine(stripSQLComments(downBodies[0] ?? "")));
 
-  return [
+  const predecessorIsStrict =
+    sources.length === 2 && v2035ProfilePredecessorMigrationIsStrict(predecessorMigrationSQL);
+
+  const checks = [
     check(
-      migrationNames.length === 1
-        && migrationNames[0] ===
-          "202607310035_v2_035_mapping_suggestions.sql"
-        && migrationSQL.trim() !== "",
+      names.length === expectedMigrationNames.length
+        && names.every((name, index) => name === expectedMigrationNames[index])
+        && sources.length === expectedMigrationNames.length
+        && sources.every((source) => typeof source === "string" && source.trim() !== ""),
       "DRIFT-DB-V2-035-MIGRATION-INVENTORY",
-      "V2-035 uses exactly its reserved additive mapping migration.",
-      `Keep exactly the reserved V2-035 migration at ${v2035MappingMigrationPath}.`,
-      [v2035MappingMigrationPath],
+      "V2-035 uses exactly its reserved mapping migration and predecessor repair.",
+      `Keep exactly the reserved V2-035 migrations at ${v2035MappingMigrationPath} and ${v2035MappingPredecessorMigrationPath}.`,
+      [v2035MappingMigrationPath, v2035MappingPredecessorMigrationPath],
     ),
     check(
       parsed && tableInventoryIsExact,
@@ -6969,6 +6987,59 @@ export function v2035MappingDatabaseChecks(
       [v2035MappingMigrationPath],
     ),
   ];
+  if (sources.length > 1 || names.length > 1) {
+    checks.push(
+      check(
+        predecessorIsStrict,
+        "DRIFT-DB-V2-035-PREDECESSOR-MIGRATION",
+        "The V2-035 predecessor migration binds exact profile activation lineage and remains expand-only.",
+        "Restore the exact profile predecessor columns, constraints, trigger, ACL, and fail-closed Down section.",
+        [v2035MappingPredecessorMigrationPath],
+      ),
+    );
+  }
+  return checks;
+}
+
+function v2035ProfilePredecessorMigrationIsStrict(sql) {
+  const active = stripSQLComments(stripGooseDownSections(sql));
+  const statements = topLevelSQLStatements(active);
+  if (
+    statements.length !== 8 ||
+    statements.some((statement) => statement.startsWith("__unparsed_sql__"))
+  ) {
+    return false;
+  }
+  const normalized = statements.map(oneLine);
+  if (
+    !/^ALTER TABLE public\.mapping_profile ADD COLUMN activation_predecessor_profile_id uuid, ADD COLUMN activation_predecessor_profile_version bigint$/i.test(normalized[0] ?? "") ||
+    !/^ALTER TABLE public\.mapping_profile ADD CONSTRAINT mapping_profile_activation_predecessor_pair_check CHECK \([\s\S]*mapping_profile_activation_predecessor_state_check CHECK \([\s\S]*mapping_profile_activation_predecessor_identity_check CHECK \([\s\S]*mapping_profile_activation_identity_unique UNIQUE \([\s\S]*mapping_profile_activation_predecessor_fkey FOREIGN KEY \([\s\S]*REFERENCES public\.mapping_profile/i.test(normalized[1] ?? "") ||
+    !/^COMMENT ON COLUMN public\.mapping_profile\.activation_predecessor_profile_id IS 'Exact active profile superseded by this profile activation; legacy NULL fails closed without guessed restore\.'$/i.test(normalized[2] ?? "") ||
+    !/^COMMENT ON COLUMN public\.mapping_profile\.activation_predecessor_profile_version IS 'Immutable profile version paired with activation_predecessor_profile_id\.'$/i.test(normalized[3] ?? "") ||
+    !/^CREATE FUNCTION public\.protect_mapping_profile_activation_predecessor\(\) RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS \$function\$/i.test(normalized[4] ?? "") ||
+    !/^CREATE TRIGGER mapping_profile_activation_predecessor_guard BEFORE UPDATE OF activation_predecessor_profile_id, activation_predecessor_profile_version ON public\.mapping_profile FOR EACH ROW EXECUTE FUNCTION public\.protect_mapping_profile_activation_predecessor\(\)$/i.test(normalized[5] ?? "") ||
+    !/^GRANT UPDATE \( activation_predecessor_profile_id, activation_predecessor_profile_version \) ON TABLE public\.mapping_profile TO zapna_core_runtime$/i.test(normalized[6] ?? "") ||
+    !/^REVOKE ALL ON FUNCTION public\.protect_mapping_profile_activation_predecessor\(\) FROM PUBLIC, zapna_core_runtime$/i.test(normalized[7] ?? "")
+  ) {
+    return false;
+  }
+  const functionBodies = sqlDollarQuotedBodies(statements[4] ?? "");
+  const body = functionBodies.length === 1 ? oneLine(stripSQLComments(functionBodies[0] ?? "")) : "";
+  if (
+    !/OLD\.activation_predecessor_profile_id IS NOT DISTINCT FROM NEW\.activation_predecessor_profile_id/i.test(body) ||
+    !/OLD\.activation_predecessor_profile_version IS NOT DISTINCT FROM NEW\.activation_predecessor_profile_version/i.test(body) ||
+    !/OLD\.state <> 'approved'/i.test(body) ||
+    !/NEW\.state <> 'active'/i.test(body) ||
+    !/NEW\.activation_predecessor_profile_id IS NULL/i.test(body) ||
+    !/NEW\.activation_predecessor_profile_version IS NULL/i.test(body) ||
+    !/mapping profile activation predecessor is immutable outside first activation/i.test(body)
+  ) {
+    return false;
+  }
+  const down = topLevelSQLStatements(stripSQLComments(gooseDownSection(sql)));
+  const downBodies = down.length === 1 ? sqlDollarQuotedBodies(down[0] ?? "") : [];
+  return down.length === 1 && downBodies.length === 1 &&
+    /v2_035_mapping_profile_predecessor_expand_only/i.test(downBodies[0] ?? "");
 }
 
 

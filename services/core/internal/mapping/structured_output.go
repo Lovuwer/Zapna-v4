@@ -76,6 +76,8 @@ func providerSuggestionAllowed(
 	case SuggestionTypeColumnMapping:
 		_, ok := columnRefs[proposed.SourceRef]
 		return ok && slices.Contains(input.allowedTargets, proposed.Target) &&
+			(proposed.ReasonCode == ReasonProviderHeaderMatch ||
+				proposed.ReasonCode == ReasonProviderHeaderAmbiguous) &&
 			proposed.SuggestedValue == ""
 	case SuggestionTypeRowWarning:
 		_, ok := input.allowedValues[proposed.SourceRef]

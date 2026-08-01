@@ -135,6 +135,38 @@ func TestMappingHandlerActivationDelegatesOnlyAfterExactCapability(t *testing.T)
 	}
 }
 
+func TestMappingHandlerCreateProfileBindsPathRunBeforeServiceAndIdempotency(t *testing.T) {
+	fixture := newMappingHandlerFixture()
+	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileCreate}
+	pathRunID := uuid.NewString()
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/mapping/runs/"+pathRunID+"/profiles",
+		bytes.NewBufferString(`{"mapping_run_id":"`+uuid.NewString()+`"}`),
+	)
+	request.Header.Set("Idempotency-Key", "handler-profile-create-0001")
+	request = withMappingURLParam(request, "mapping_run_id", pathRunID)
+	response := httptest.NewRecorder()
+	fixture.handlers.CreateProfile(response, request)
+	if response.Code != http.StatusBadRequest || fixture.profile.createCalls != 0 {
+		t.Fatalf("mismatched path/body response=%d createCalls=%d body=%s", response.Code, fixture.profile.createCalls, response.Body.String())
+	}
+
+	request = httptest.NewRequest(
+		http.MethodPost,
+		"/v1/mapping/runs/"+pathRunID+"/profiles",
+		bytes.NewBufferString(`{"mapping_run_id":"`+pathRunID+`"}`),
+	)
+	request.Header.Set("Idempotency-Key", "handler-profile-create-0002")
+	request = withMappingURLParam(request, "mapping_run_id", pathRunID)
+	response = httptest.NewRecorder()
+	fixture.handlers.CreateProfile(response, request)
+	if response.Code != http.StatusCreated || fixture.profile.createCalls != 1 ||
+		fixture.profile.create.MappingRunID != pathRunID {
+		t.Fatalf("path-bound profile response=%d createCalls=%d command=%#v body=%s", response.Code, fixture.profile.createCalls, fixture.profile.create, response.Body.String())
+	}
+}
+
 func TestMappingConfigInternalProfileReadsExactPathIDNotQueryKind(t *testing.T) {
 	fixture := newMappingHandlerFixture()
 	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileRead}
@@ -233,6 +265,8 @@ func (stub *reviewHandlerStub) Decide(_ context.Context, command DecisionCommand
 }
 
 type profileHandlerStub struct {
+	createCalls   int
+	create        CreateProfileCommand
 	activateCalls int
 	activate      ActivateProfileCommand
 	result        ProfileMutationResult
@@ -241,8 +275,10 @@ type profileHandlerStub struct {
 	activeCalls   int
 }
 
-func (*profileHandlerStub) Create(context.Context, CreateProfileCommand) (ProfileMutationResult, error) {
-	return ProfileMutationResult{}, nil
+func (stub *profileHandlerStub) Create(_ context.Context, command CreateProfileCommand) (ProfileMutationResult, error) {
+	stub.createCalls++
+	stub.create = command
+	return stub.result, nil
 }
 
 func (stub *profileHandlerStub) Activate(_ context.Context, command ActivateProfileCommand) (ProfileMutationResult, error) {
