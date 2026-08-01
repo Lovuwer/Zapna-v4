@@ -32,7 +32,8 @@ source/query/generated-artifact change creates a new candidate.
   opaque caller-owned session with no nested `WithTenant`, exported `pgx.Tx`,
   second scope, or query escape.
 - [ ] IDs, states, versions, approved/update/exception counts, identity-set
-  hash, catalog-publish input hash, ledger/receipt before and after hashes, and
+  hash, the selected approval-evidence catalog publish-row hash,
+  catalog-publish input hash, ledger/receipt before and after hashes, and
   receipt classification are copied from durable rows, never synthesized from
   transport success, response bytes, timestamps, or IDs.
 - [ ] The complete presence matrix rejects required-null, forbidden-present,

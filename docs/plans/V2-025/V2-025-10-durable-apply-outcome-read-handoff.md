@@ -93,6 +93,7 @@ type ApplyOutcomeRead struct {
     ApplyLedgerVersion *uint64
     Counts *ApplyOutcomeCounts
     IdentityBindingSetHash *string
+    CatalogPublishRowsHash *string
     CatalogPublishInputHash *string
     ApplyBeforeHash *string
     ApplyAfterHash *string
@@ -121,9 +122,9 @@ func (s *Service) ReadApplyOutcome(
 ```
 
 The result exposes exact import-run/apply-ledger/receipt IDs, states, versions,
-approved/update/exception counts, identity-binding-set hash, catalog-publish
-input hash, ledger/receipt before and after hashes, and receipt
-classification. It never exposes actors, source or
+approved/update/exception counts, identity-binding-set hash, catalog
+publish-row hash, catalog-publish input hash, ledger/receipt before and after
+hashes, and receipt classification. It never exposes actors, source or
 provenance values, row bodies, object keys, idempotency keys, response bytes,
 `confirmation_state`, a generic `projection_hash`, or recovery facts. V2-024
 Plan 18 alone decides whether published catalog/stock is confirmed.
@@ -173,6 +174,10 @@ result nor rejected.
 For terminal success, receipt and apply ledger must agree on run/apply IDs,
 identity-set hash, catalog-publish input hash, before hash, after hash,
 approved rows, created products, updated listings, and updated stock.
+`CatalogPublishRowsHash` comes from the selected immutable approval evidence
+linked to the selected apply ledger. The current schema does not duplicate
+that hash on the receipt, so Plan 10 must not invent or derive a receipt-side
+copy.
 `created_products = receipt.product_created_count`,
 `updated_listings = receipt.listing_updated_count +
 receipt.listing_fanout_updated_count`, and
