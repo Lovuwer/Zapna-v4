@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-035",
+  "plan": "07-independent-review",
+  "checkpoint": "product-and-runtime-handoff-review",
+  "reviewed_source_commit": "351b86afbf63992071f917928774eb4518ffefe4",
+  "integration_commit": "9ca989d845b0e11279616154411325b3c0159945",
+  "reviewer": {
+    "role": "forensic_security_authority",
+    "actor": "/root/v2035_product_final_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "p3_findings": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "The product and runtime handoff are review-clean; serialized V2-050 integration and the real Gemini credential smoke remain downstream.",
+  "privacy": {
+    "classification": "internal-safe-metadata",
+    "credentials_logged": false,
+    "raw_prompts_or_provider_responses_logged": false,
+    "customer_or_upload_payloads_logged": false
+  }
+}
