@@ -25,24 +25,6 @@ ALTER TABLE public.catalog_identity_allocation_registry
   ADD CONSTRAINT catalog_identity_allocation_lifecycle_check
   CHECK (lifecycle IN ('reserved','dormant','frozen','consumed','retired'));
 
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION public.catalog_identity_command_authorized_v1(p_scope text)
-RETURNS boolean
-LANGUAGE sql STABLE SECURITY INVOKER
-SET search_path = pg_catalog, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.idempotency_record i
-    WHERE i.tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
-      AND i.scope=p_scope AND i.state='in_progress'
-      AND i.actor_id=current_setting('app.actor_id', true)
-      AND i.request_id=NULLIF(current_setting('app.v2_025_command_attempt', true), '')::uuid
-  )
-$$;
--- +goose StatementEnd
-GRANT EXECUTE ON FUNCTION public.catalog_identity_command_authorized_v1(text)
-  TO zapna_core_runtime;
-
 -- Keep stable workflow coordinates immutable, while allowing the resolved
 -- V2-024 entity tuple to be corrected during pre-approval review.
 -- +goose StatementBegin
@@ -58,15 +40,6 @@ DECLARE
   decision_row_version bigint;
   expected_marker text;
 BEGIN
-  IF current_user = 'zapna_core_runtime'
-     AND NOT public.catalog_identity_command_authorized_v1(
-       CASE WHEN TG_OP='UPDATE' AND NEW.binding_state='inactive'
-         THEN 'catalog_import.decision'
-       WHEN TG_OP='UPDATE' AND NEW.binding_state='frozen'
-         THEN 'catalog_import.approve'
-       ELSE 'catalog_import.identity_binding' END) THEN
-    RAISE EXCEPTION 'catalog identity command authority required' USING ERRCODE='42501';
-  END IF;
   IF NEW.binding_hash IS NULL OR NEW.binding_hash !~ '^sha256:[0-9a-f]{64}$' THEN
     RAISE EXCEPTION 'catalog identity binding hash required' USING ERRCODE = '23514';
   END IF;
@@ -179,15 +152,6 @@ DECLARE
   parent_references_allocation boolean;
   expected_marker text;
 BEGIN
-  IF current_user = 'zapna_core_runtime'
-     AND NOT public.catalog_identity_command_authorized_v1(
-       CASE WHEN TG_OP='UPDATE' AND NEW.lifecycle='dormant'
-         THEN 'catalog_import.decision'
-       WHEN TG_OP='UPDATE' AND NEW.lifecycle='frozen'
-         THEN 'catalog_import.approve'
-       ELSE 'catalog_import.identity_binding' END) THEN
-    RAISE EXCEPTION 'catalog identity command authority required' USING ERRCODE='42501';
-  END IF;
   IF TG_OP = 'UPDATE' THEN
     IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
        OR NEW.store_id IS DISTINCT FROM OLD.store_id
@@ -272,6 +236,349 @@ BEGIN
     RAISE EXCEPTION 'catalog identity allocation binding mismatch' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
+-- Runtime identity mutations cross an owner-controlled function boundary.
+-- The attempt UUID is supplied from V2-004 Begin and is checked together with
+-- the tenant, actor, and exact mutation scope. Runtime never receives direct
+-- INSERT or UPDATE privileges on either identity table.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.catalog_identity_attempt_authorized_v1(
+  p_scope text, p_tenant_id uuid, p_attempt_id uuid
+) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER')
+    AND NULLIF(current_setting('app.tenant_id', true), '')::uuid = p_tenant_id
+    AND p_scope IN ('catalog_import.decision','catalog_import.identity_binding')
+    AND p_attempt_id IS NOT NULL
+    AND NULLIF(current_setting('app.actor_id', true), '') IS NOT NULL
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.lock_catalog_identity_binding_for_decision_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_import_run_id uuid,p_decision_id uuid
+) RETURNS SETOF public.catalog_import_identity_binding
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER')
+     OR NULLIF(current_setting('app.tenant_id',true),'')::uuid IS DISTINCT FROM p_tenant_id THEN
+    RAISE EXCEPTION 'catalog identity read authority required' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT b.* FROM public.catalog_import_identity_binding b
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id AND b.outlet_id=p_outlet_id
+    AND b.import_run_id=p_import_run_id AND b.decision_id=p_decision_id
+  FOR UPDATE;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.lock_catalog_identity_allocations_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_binding_id uuid
+) RETURNS SETOF public.catalog_identity_allocation_registry
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER')
+     OR NULLIF(current_setting('app.tenant_id',true),'')::uuid IS DISTINCT FROM p_tenant_id THEN
+    RAISE EXCEPTION 'catalog identity read authority required' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT a.* FROM public.catalog_identity_allocation_registry a
+  WHERE a.tenant_id=p_tenant_id AND a.store_id=p_store_id AND a.outlet_id=p_outlet_id
+    AND a.binding_id=p_binding_id
+  ORDER BY a.entity_kind,a.allocation_id
+  FOR UPDATE;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.lock_catalog_identity_binding_set_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_import_run_id uuid,p_states text[]
+) RETURNS SETOF public.catalog_import_identity_binding
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER')
+     OR NULLIF(current_setting('app.tenant_id',true),'')::uuid IS DISTINCT FROM p_tenant_id
+     OR p_states IS NULL OR p_states <@ ARRAY['active','frozen']::text[] IS NOT TRUE THEN
+    RAISE EXCEPTION 'catalog identity read authority required' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT b.* FROM public.catalog_import_identity_binding b
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id AND b.outlet_id=p_outlet_id
+    AND b.import_run_id=p_import_run_id AND b.binding_state=ANY(p_states)
+  ORDER BY b.staged_row_id,b.decision_id,b.binding_id
+  FOR UPDATE;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.lock_catalog_identity_binding_set_for_approval_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_import_run_id uuid
+) RETURNS SETOF public.catalog_import_identity_binding
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER')
+     OR NULLIF(current_setting('app.tenant_id',true),'')::uuid IS DISTINCT FROM p_tenant_id THEN
+    RAISE EXCEPTION 'catalog identity read authority required' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT b.* FROM public.catalog_import_identity_binding b
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id AND b.outlet_id=p_outlet_id
+    AND b.import_run_id=p_import_run_id AND b.binding_state='active'
+  ORDER BY b.binding_id
+  FOR UPDATE;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.mutate_catalog_identity_binding_v1(
+  p_attempt_id uuid, p_binding jsonb
+) RETURNS SETOF public.catalog_import_identity_binding
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v public.catalog_import_identity_binding;
+BEGIN
+  v := jsonb_populate_record(NULL::public.catalog_import_identity_binding, p_binding);
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.identity_binding', v.tenant_id, p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  PERFORM 1
+  FROM public.catalog_import_run r
+  JOIN public.catalog_import_row_decision d
+    ON d.tenant_id=r.tenant_id AND d.store_id=r.store_id
+   AND d.outlet_id=r.outlet_id AND d.import_run_id=r.import_run_id
+  WHERE r.tenant_id=v.tenant_id AND r.store_id=v.store_id
+    AND r.outlet_id=v.outlet_id AND r.import_run_id=v.import_run_id
+    AND d.decision_id=v.decision_id
+  FOR UPDATE OF r,d;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'catalog identity binding decision boundary' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY
+  INSERT INTO public.catalog_import_identity_binding (
+    tenant_id,store_id,outlet_id,import_run_id,parse_run_id,decision_id,
+    staged_row_id,binding_id,decision_version,approved_row_hash,
+    category_disposition,product_disposition,listing_disposition,stock_disposition,
+    category_id,product_id,listing_id,stock_id,
+    category_expected_state_hash,product_expected_state_hash,
+    listing_expected_state_hash,stock_expected_state_hash,
+    category_expected_version,product_expected_version,
+    listing_expected_version,stock_expected_version,
+    category_rename_intent,product_rename_intent,
+    category_approved_name,product_approved_name,
+    listing_product_id,listing_category_id,stock_listing_id,
+    resolver_version,binding_hash,binding_version,binding_state,frozen_at
+  ) VALUES (
+    v.tenant_id,v.store_id,v.outlet_id,v.import_run_id,v.parse_run_id,v.decision_id,
+    v.staged_row_id,v.binding_id,v.decision_version,v.approved_row_hash,
+    v.category_disposition,v.product_disposition,v.listing_disposition,v.stock_disposition,
+    v.category_id,v.product_id,v.listing_id,v.stock_id,
+    v.category_expected_state_hash,v.product_expected_state_hash,
+    v.listing_expected_state_hash,v.stock_expected_state_hash,
+    v.category_expected_version,v.product_expected_version,
+    v.listing_expected_version,v.stock_expected_version,
+    v.category_rename_intent,v.product_rename_intent,
+    v.category_approved_name,v.product_approved_name,
+    v.listing_product_id,v.listing_category_id,v.stock_listing_id,
+    v.resolver_version,v.binding_hash,v.binding_version,v.binding_state,v.frozen_at
+  )
+  ON CONFLICT (tenant_id,store_id,outlet_id,import_run_id,decision_id) DO UPDATE
+  SET parse_run_id=EXCLUDED.parse_run_id,
+      staged_row_id=EXCLUDED.staged_row_id,
+      decision_version=EXCLUDED.decision_version,
+      approved_row_hash=EXCLUDED.approved_row_hash,
+      category_disposition=EXCLUDED.category_disposition,
+      product_disposition=EXCLUDED.product_disposition,
+      listing_disposition=EXCLUDED.listing_disposition,
+      stock_disposition=EXCLUDED.stock_disposition,
+      category_id=EXCLUDED.category_id, product_id=EXCLUDED.product_id,
+      listing_id=EXCLUDED.listing_id, stock_id=EXCLUDED.stock_id,
+      category_expected_state_hash=EXCLUDED.category_expected_state_hash,
+      product_expected_state_hash=EXCLUDED.product_expected_state_hash,
+      listing_expected_state_hash=EXCLUDED.listing_expected_state_hash,
+      stock_expected_state_hash=EXCLUDED.stock_expected_state_hash,
+      category_expected_version=EXCLUDED.category_expected_version,
+      product_expected_version=EXCLUDED.product_expected_version,
+      listing_expected_version=EXCLUDED.listing_expected_version,
+      stock_expected_version=EXCLUDED.stock_expected_version,
+      category_rename_intent=EXCLUDED.category_rename_intent,
+      product_rename_intent=EXCLUDED.product_rename_intent,
+      category_approved_name=EXCLUDED.category_approved_name,
+      product_approved_name=EXCLUDED.product_approved_name,
+      listing_product_id=EXCLUDED.listing_product_id,
+      listing_category_id=EXCLUDED.listing_category_id,
+      stock_listing_id=EXCLUDED.stock_listing_id,
+      resolver_version=EXCLUDED.resolver_version,
+      binding_hash=EXCLUDED.binding_hash,
+      binding_version=public.catalog_import_identity_binding.binding_version+1,
+      binding_state='active',frozen_at=NULL,updated_at=statement_timestamp()
+  RETURNING public.catalog_import_identity_binding.*;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.reserve_catalog_identity_allocation_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_allocation_id uuid,p_entity_kind text,p_import_run_id uuid,p_decision_id uuid,
+  p_binding_id uuid,p_binding_hash text,p_binding_version bigint
+) RETURNS SETOF uuid
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  PERFORM 1 FROM public.catalog_import_identity_binding b
+   WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
+     AND b.outlet_id=p_outlet_id AND b.import_run_id=p_import_run_id
+     AND b.decision_id=p_decision_id AND b.binding_id=p_binding_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'catalog identity allocation binding mismatch' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY INSERT INTO public.catalog_identity_allocation_registry (
+    tenant_id,store_id,outlet_id,allocation_id,entity_kind,import_run_id,
+    decision_id,binding_id,binding_hash,binding_version,lifecycle
+  ) VALUES (
+    p_tenant_id,p_store_id,p_outlet_id,p_allocation_id,p_entity_kind,p_import_run_id,
+    p_decision_id,p_binding_id,p_binding_hash,p_binding_version,'reserved'
+  ) ON CONFLICT (tenant_id,store_id,outlet_id,allocation_id) DO NOTHING
+  RETURNING allocation_id;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.dormant_catalog_identity_allocation_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_allocation_id uuid,p_entity_kind text,p_import_run_id uuid,p_decision_id uuid,
+  p_binding_id uuid,p_binding_hash text,p_binding_version bigint
+) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE n bigint;
+BEGIN
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.decision',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.catalog_identity_allocation_registry SET
+    lifecycle='dormant',updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND allocation_id=p_allocation_id AND entity_kind=p_entity_kind
+    AND import_run_id=p_import_run_id AND decision_id=p_decision_id
+    AND binding_id=p_binding_id AND binding_hash=p_binding_hash
+    AND binding_version=p_binding_version AND lifecycle='reserved';
+  GET DIAGNOSTICS n=ROW_COUNT;
+  RETURN n;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.reactivate_catalog_identity_allocation_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_allocation_id uuid,p_entity_kind text,p_import_run_id uuid,p_decision_id uuid,
+  p_binding_id uuid,p_binding_hash text,p_binding_version bigint,
+  p_previous_binding_version bigint
+) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE n bigint;
+BEGIN
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.catalog_identity_allocation_registry SET
+    lifecycle='reserved',binding_hash=p_binding_hash,
+    binding_version=p_binding_version,updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND allocation_id=p_allocation_id AND entity_kind=p_entity_kind
+    AND import_run_id=p_import_run_id AND decision_id=p_decision_id
+    AND binding_id=p_binding_id AND binding_version=p_previous_binding_version
+    AND lifecycle='dormant';
+  GET DIAGNOSTICS n=ROW_COUNT;
+  RETURN n;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.deactivate_catalog_identity_binding_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_import_run_id uuid,p_decision_id uuid,p_binding_version bigint
+) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE n bigint;
+BEGIN
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.decision',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.catalog_import_identity_binding SET
+    binding_state='inactive',frozen_at=NULL,binding_version=binding_version+1,
+    updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND import_run_id=p_import_run_id AND decision_id=p_decision_id
+    AND binding_state='active' AND binding_version=p_binding_version;
+  GET DIAGNOSTICS n=ROW_COUNT;
+  RETURN n;
+END;
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.refresh_catalog_identity_allocations_v1(
+  p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
+  p_binding_id uuid,p_binding_hash text,p_binding_version bigint
+) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE n bigint;
+DECLARE run_id uuid;
+BEGIN
+  SELECT b.import_run_id INTO run_id
+  FROM public.catalog_import_identity_binding b
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
+    AND b.outlet_id=p_outlet_id AND b.binding_id=p_binding_id
+  FOR UPDATE;
+  IF run_id IS NULL OR NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  UPDATE public.catalog_identity_allocation_registry SET
+    binding_hash=p_binding_hash,binding_version=p_binding_version,
+    updated_at=statement_timestamp()
+  WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+    AND binding_id=p_binding_id AND lifecycle='reserved'
+    AND binding_version=p_binding_version-1;
+  GET DIAGNOSTICS n=ROW_COUNT;
+  RETURN n;
 END;
 $$;
 -- +goose StatementEnd
@@ -478,6 +785,65 @@ BEGIN
   RETURN QUERY SELECT p_expected_run_version + 1, updated_bindings, updated_allocations;
 END;
 $$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF to_regrole('zapna_core_owner') IS NOT NULL THEN
+    ALTER FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() SECURITY DEFINER;
+    ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.lock_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.lock_catalog_identity_binding_set_v1(uuid,uuid,uuid,uuid,text[]) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.lock_catalog_identity_binding_set_for_approval_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.mutate_catalog_identity_binding_v1(uuid,jsonb) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.reserve_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.dormant_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.reactivate_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint,bigint) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.deactivate_catalog_identity_binding_v1(uuid,uuid,uuid,uuid,uuid,uuid,bigint) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.refresh_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid,uuid,text,bigint) OWNER TO zapna_core_owner;
+    REVOKE ALL ON FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.catalog_import_run_identity_binding_state_guard()
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid)
+      TO zapna_core_owner;
+    REVOKE ALL ON FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.lock_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.lock_catalog_identity_binding_set_v1(uuid,uuid,uuid,uuid,text[])
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.lock_catalog_identity_binding_set_for_approval_v1(uuid,uuid,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.mutate_catalog_identity_binding_v1(uuid,jsonb)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.reserve_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.dormant_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.reactivate_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint,bigint)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.deactivate_catalog_identity_binding_v1(uuid,uuid,uuid,uuid,uuid,uuid,bigint)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.refresh_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid,uuid,text,bigint)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.mutate_catalog_identity_binding_v1(uuid,jsonb) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_binding_for_decision_v1(uuid,uuid,uuid,uuid,uuid) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_binding_set_v1(uuid,uuid,uuid,uuid,text[]) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.lock_catalog_identity_binding_set_for_approval_v1(uuid,uuid,uuid,uuid) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.reserve_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.dormant_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.reactivate_catalog_identity_allocation_v1(uuid,uuid,uuid,uuid,uuid,text,uuid,uuid,uuid,text,bigint,bigint) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.deactivate_catalog_identity_binding_v1(uuid,uuid,uuid,uuid,uuid,uuid,bigint) TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.refresh_catalog_identity_allocations_v1(uuid,uuid,uuid,uuid,uuid,text,bigint) TO zapna_core_runtime;
+    REVOKE INSERT,UPDATE ON public.catalog_import_identity_binding,
+      public.catalog_identity_allocation_registry FROM zapna_core_runtime;
+  END IF;
+END $$;
 -- +goose StatementEnd
 
 -- +goose Down

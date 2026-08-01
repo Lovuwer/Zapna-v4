@@ -196,9 +196,28 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 	if err != nil {
 		t.Fatal(err)
 	}
+	forgedAttemptID := uuid.NewString()
 	probeErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
 	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_record (
+			  tenant_id,scope,key,request_hash,state,actor_type,actor_id,
+			  request_id,expires_at,created_at,updated_at
+			) VALUES (
+			  $1::uuid,'catalog_import.identity_binding','forged-binding-attempt',
+			  $2,'in_progress','tenant_member',$3,$4::uuid,
+			  statement_timestamp()+interval '1 hour',statement_timestamp(),statement_timestamp()
+			)
+		`, integrationTenant, "sha256:"+strings.Repeat("f", 64), integrationCreator, forgedAttemptID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`SELECT set_config('app.v2_025_command_attempt',$1,true)`,
+			forgedAttemptID,
+		); err != nil {
+			return err
+		}
 		_, updateErr := tx.Exec(ctx, `
 			UPDATE catalog_import_identity_binding
 			SET updated_at=statement_timestamp()
@@ -222,17 +241,37 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 			outcomes <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
 				TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
 			}, func(ctx context.Context, tx coredb.Tx) error {
-				queries := coredb.New(nil)
-				_, insertErr := queries.InsertCatalogIdentityAllocation(ctx, tx, coredb.InsertCatalogIdentityAllocationParams{
-					TenantID:     postgresUUIDFromStringUnchecked(integrationTenant),
-					StoreID:      postgresUUIDFromStringUnchecked(integrationStore),
-					OutletID:     postgresUUIDFromStringUnchecked(integrationOutlet),
-					AllocationID: postgresUUIDFromStringUnchecked(allocationID), EntityKind: kind,
-					ImportRunID: postgresUUIDFromStringUnchecked(runID),
-					DecisionID:  postgresUUIDFromStringUnchecked(page.Rows[0].DecisionID),
-					BindingID:   postgresUUIDFromStringUnchecked(bound.Binding.BindingID),
-					BindingHash: bound.Binding.BindingHash, BindingVersion: int64(bound.Binding.BindingVersion),
-				})
+				forgedAllocationAttemptID := uuid.NewString()
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO idempotency_record (
+					  tenant_id,scope,key,request_hash,state,actor_type,actor_id,
+					  request_id,expires_at,created_at,updated_at
+					) VALUES (
+					  $1::uuid,'catalog_import.identity_binding',$2,$3,
+					  'in_progress','tenant_member',$4,$5::uuid,
+					  statement_timestamp()+interval '1 hour',statement_timestamp(),statement_timestamp()
+					)
+				`, integrationTenant, "forged-allocation-"+kind,
+					"sha256:"+strings.Repeat("e", 64), integrationCreator, forgedAllocationAttemptID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(ctx,
+					`SELECT set_config('app.v2_025_command_attempt',$1,true)`,
+					forgedAllocationAttemptID,
+				); err != nil {
+					return err
+				}
+				_, insertErr := tx.Exec(ctx, `
+					INSERT INTO catalog_identity_allocation_registry (
+					  tenant_id,store_id,outlet_id,allocation_id,entity_kind,
+					  import_run_id,decision_id,binding_id,binding_hash,binding_version,lifecycle
+					) VALUES (
+					  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5,
+					  $6::uuid,$7::uuid,$8::uuid,$9,$10,'reserved'
+					)
+				`, integrationTenant, integrationStore, integrationOutlet, allocationID, kind,
+					runID, page.Rows[0].DecisionID, bound.Binding.BindingID,
+					bound.Binding.BindingHash, bound.Binding.BindingVersion)
 				return insertErr
 			})
 		}()

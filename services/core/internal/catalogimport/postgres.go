@@ -79,6 +79,7 @@ func deactivateCatalogIdentityBindingForDecision(
 	ids postgresScope,
 	importRunID pgtype.UUID,
 	decisionID pgtype.UUID,
+	attemptID pgtype.UUID,
 ) error {
 	binding, err := queries.LockCatalogIdentityBindingForDecision(ctx, tx, db.LockCatalogIdentityBindingForDecisionParams{
 		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
@@ -104,7 +105,8 @@ func deactivateCatalogIdentityBindingForDecision(
 			continue
 		}
 		dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
-			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			AttemptID: attemptID,
+			TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 			AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
 			ImportRunID: importRunID, DecisionID: decisionID, BindingID: binding.BindingID,
 			BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
@@ -117,7 +119,8 @@ func deactivateCatalogIdentityBindingForDecision(
 		}
 	}
 	deactivated, err := queries.DeactivateCatalogIdentityBindingForDecision(ctx, tx, db.DeactivateCatalogIdentityBindingForDecisionParams{
-		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+		AttemptID: attemptID,
+		TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 		ImportRunID: importRunID, DecisionID: decisionID, BindingVersion: binding.BindingVersion,
 	})
 	if err != nil {
@@ -175,10 +178,11 @@ func (store *PostgresStore) BindCatalogIdentity(
 			result = replayedResult
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
 			return err
 		}
-		importRunID, err := postgresUUID(command.ImportRunID)
+		attemptUUID, err := postgresUUID(attemptID)
 		if err != nil {
 			return err
 		}
@@ -318,6 +322,7 @@ func (store *PostgresStore) BindCatalogIdentity(
 			return err
 		}
 		insertParams := identityBindingInsertParams(ids, binding)
+		insertParams.AttemptID = attemptUUID
 		insertParams.ParseRunID = locked.ParseRunID
 		desiredAllocations := make(map[string]struct{}, 4)
 		for _, allocation := range identityBindingAllocations(binding) {
@@ -339,7 +344,8 @@ func (store *PostgresStore) BindCatalogIdentity(
 				continue
 			}
 			dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
-				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				AttemptID: attemptUUID,
+				TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 				AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
 				ImportRunID: importRunID, DecisionID: decisionID, BindingID: allocation.BindingID,
 				BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
@@ -363,7 +369,8 @@ func (store *PostgresStore) BindCatalogIdentity(
 			}
 			if dormant, reusable := dormantAllocations[key]; reusable {
 				reactivated, reactivateErr := queries.ReactivateCatalogIdentityAllocation(ctx, tx, db.ReactivateCatalogIdentityAllocationParams{
-					TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					AttemptID: attemptUUID,
+					TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 					AllocationID: dormant.AllocationID, EntityKind: dormant.EntityKind,
 					ImportRunID: importRunID, DecisionID: decisionID, BindingID: inserted.BindingID,
 					BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
@@ -382,7 +389,8 @@ func (store *PostgresStore) BindCatalogIdentity(
 				return err
 			}
 			if _, err := queries.InsertCatalogIdentityAllocation(ctx, tx, db.InsertCatalogIdentityAllocationParams{
-				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				AttemptID: attemptUUID,
+				TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 				AllocationID: allocationID, EntityKind: string(allocation.kind),
 				ImportRunID: importRunID, DecisionID: decisionID,
 				BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
@@ -395,7 +403,8 @@ func (store *PostgresStore) BindCatalogIdentity(
 			}
 		}
 		refreshed, err := queries.RefreshCatalogIdentityAllocationFactsForBinding(ctx, tx, db.RefreshCatalogIdentityAllocationFactsForBindingParams{
-			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			AttemptID: attemptUUID,
+			TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 			BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
 			BindingVersion: int64(binding.BindingVersion),
 		})
@@ -1019,10 +1028,11 @@ func (store *PostgresStore) Decide(
 			result = replayedResult
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
+		importRunID, err := postgresUUID(command.ImportRunID)
+		if err != nil {
 			return err
 		}
-		importRunID, err := postgresUUID(command.ImportRunID)
+		attemptUUID, err := postgresUUID(attemptID)
 		if err != nil {
 			return err
 		}
@@ -1141,7 +1151,7 @@ func (store *PostgresStore) Decide(
 		if err != nil {
 			return err
 		}
-		if err := deactivateCatalogIdentityBindingForDecision(ctx, tx, queries, ids, importRunID, updated.DecisionID); err != nil {
+		if err := deactivateCatalogIdentityBindingForDecision(ctx, tx, queries, ids, importRunID, updated.DecisionID, attemptUUID); err != nil {
 			return err
 		}
 		preview.Rows[rowIndex] = row
@@ -1258,9 +1268,6 @@ func (store *PostgresStore) Approve(
 		if replayed {
 			result = replayedResult
 			return nil
-		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.v2_025_command_attempt', $1, true)`, attemptID); err != nil {
-			return err
 		}
 		importRunID, err := postgresUUID(command.ImportRunID)
 		if err != nil {
