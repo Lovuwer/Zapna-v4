@@ -4,8 +4,9 @@
 > `test-driven-development`, the relevant Go/database/security skills, and
 > `verification-before-completion`. The root coordinator owns the one final
 > plan-required full verification run. Every implementation checkpoint requires
-> independent `codex-auto-review`; Terra owns source-authority adjudication and the
-> final production-readiness decision.
+> separate `gpt-5.6-luna` reviewers at reasoning effort `max`; no legacy model
+> substitution is permitted. Production readiness remains an
+> independent verdict from the implementation owner.
 
 **Goal:** Implement the one-supermarket Phase 1 validate, preview, decide,
 approve, and apply workflow on the accepted V2-004, V2-024, V2-026, and V2-050
@@ -27,6 +28,9 @@ account rebase. The two ledgers are one-to-one and cannot commit independently.
 **Catalog-identity correction planning base:**
 `322f30acfcaf2b2a248edda8cfe21adb2cc8a062`.
 
+**Decision-coordinate resolver planning base:**
+`fd618a0c0de738fcf5bc28dc2b62c12d3588f444`.
+
 ## Immutable source authority
 
 | Authority | SHA-256 / commit |
@@ -36,6 +40,7 @@ account rebase. The two ledgers are one-to-one and cannot commit independently.
 | V2-068 spec | `2912a0208c94ddd2894ea617799c9418b6091a4abd6e521b92eaf44f0aca9b1b` |
 | Phase 1 execution program | `daad419e7cd6278b619724d0d4eff1a0070a179857be48a9699552fb59491e4c` |
 | Foundation usage guide | `635266fc1a58816bb831092dd444f2ebdfeed531a6327ae446352e62a741c685` |
+| V2-050 operator-import Plan 11/12 commit | `d4b1ceb103e23cb9588bb8e65da014946ce5350a` (Plan 11 blob `132c33b806322c73dd43d0d67e358ca7ba6ac49d`; Plan 12 blob `454b4f757328deebadf6390b463f2f4627065af2`) |
 
 Before implementation, recompute these values from the selected immutable
 implementation base. A mismatch stops the slice and requires a complete plan
@@ -134,9 +139,9 @@ or independent catalog/stock transaction is permitted.
    create/validate/preview/decision/approval state transitions.
 4. [V2-025-04](V2-025-04-atomic-in-process-apply.md) deepens V2-024 into the
    single atomic apply command and integrates focused V2-068 rebase.
-5. [V2-025-05](V2-025-05-v2-050-api-runtime-integration.md) adds thin `/v1`
-   adapters, V2-026 authorization, guards, OpenAPI, generated clients, and
-   runtime wiring.
+5. [V2-025-05](V2-025-05-v2-050-api-runtime-integration.md) is the historical
+   `/v1` adapter plan; its shared transport/runtime work is superseded by the
+   immutable V2-050 Plans 11/12 handoff at `d4b1ceb1`.
 6. [V2-025-06](V2-025-06-evidence-review-and-readiness.md) runs the final
    evidence and independent review loop.
 7. [V2-025-07](V2-025-07-catalog-import-run-detail-read-contract.md) is the
@@ -157,6 +162,16 @@ or independent catalog/stock transaction is permitted.
    V2-024 `/v1/catalog` route.
 11. [V2-025-11](V2-025-11-durable-apply-outcome-read-review.md)
    independently reviews the Plan 10 read seam and handoff contract.
+12. [V2-025-12](V2-025-12-tenant-scoped-decision-coordinate-resolver.md) is the
+   append-only product-owned correction for the missing tenant-scoped public
+   `decision_id` to exact `import_run_id`/`staged_row_id` handoff required by
+   V2-050 Plans 11/12. It owns only the typed `catalogimport` seam, the
+   existing V2-025 SQLC query, and their focused tests; it adds no migration,
+   route, OpenAPI, generated-client, or runtime-composition work.
+13. [V2-025-13](V2-025-13-tenant-scoped-decision-coordinate-resolver-review.md)
+   independently reviews the immutable Plan 12 candidate with a separate
+   `gpt-5.6-luna` reviewer at reasoning effort `max` and returns the bounded
+   `APPROVE_SLICE_SCOPE`/`BLOCK_SLICE_SCOPE` verdict.
 
 Plans are serialized by number. A later plan may start only after the previous
 implementation checkpoint has fresh focused verification and independent
@@ -169,6 +184,22 @@ Plans 18-19 consume the durable outcome, and reserves the later shared route,
 OpenAPI, generated-client, and central-runtime work for serialized V2-050
 integration plan extending V2-050 Plans 02-03. It does not reopen or replace
 Plans 01-09.
+
+The decision-coordinate resolver is a third explicit ordering exception. Plans
+12-13 may start only after Plans 01-04 and 07-11 have fresh focused evidence
+and independent review; Plans 05-06 remain paused because this correction
+supplies their missing seam. Plan 13 must return `APPROVE_SLICE_SCOPE` before
+V2-050 Plans 11/12 start or resume their decision and identity-binding routes.
+V2-050 consumes the exact `DECISION_RESOLVER_IMPLEMENTATION_SHA` and
+`DECISION_RESOLVER_REVIEW_SHA`, proves both are ancestors of its integration
+head, and calls only `ResolveScopedDecisionCoordinate` plus the existing
+`Service.Decide`/`Service.BindCatalogIdentity` commands. Both body pairs are
+assertions against the resolved triple; V2-050 must not query V2-025
+persistence, import SQLC, or alias a public decision ID to a client-selected
+coordinate. Any Plan 12 source/query/generated change creates a new
+implementation/review pair; Plans 01-04 and 07-11 remain accepted history,
+while the historical Plan 05/Plan 06 lanes resume only after this resolver pair
+is review-clean.
 
 Catalog identity is the first explicit ordering exception: Plans 08-09 augment
 Plans 03-06 and block Plan 04 from starting or resuming until both are merged
@@ -277,12 +308,15 @@ This plan set is complete only when appended Plan 07 has merged before Plan 05,
 V2-024 Plans 16-17 and V2-025 Plans 08-09 are review-clean before Plan 04
 resumes, and Plan 06 records exact commands, exit codes, selected test counts, zero
 skips, artifact paths, generated drift status, and independent
-`APPROVE_SLICE_SCOPE` verdicts for the declared repository scope.
-Terra separately records `APPROVE_PRODUCTION_READY` or
-`BLOCK_NOT_PRODUCTION_READY`; an external rollout-only blocker does not
+`APPROVE_SLICE_SCOPE` verdicts for the declared repository scope. A separate
+`gpt-5.6-luna` reviewer at reasoning effort `max` records
+`APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`; an external rollout-only blocker does not
 invalidate an approved bounded slice. Missing migration authority, focused
 V2-068 schema, or a required repository verification command is a blocker, not
 partial completion.
 Plans 10-11 must additionally be review-clean before the V2-024 confirmation
 read consumes the handoff or the later accepted serialized V2-050 integration
-plan freezes its operator route contract.
+plan freezes its operator route contract. Plans 12-13 must additionally be
+review-clean before V2-050 Plans 11/12 consume the decision-coordinate handoff,
+with both immutable resolver SHAs and the d4b1ceb1 consumer blobs recorded in
+the V2-050 evidence packet.
