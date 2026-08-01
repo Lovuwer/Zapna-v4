@@ -1,16 +1,16 @@
 {
   "schema_version": "v2-024-sqlc-module-verification.v1",
-  "source_head": "979d3a1f059f11054344d9f8cc41f2802878b271",
+  "source_head": "599fe65b575b02fc1020dedf601b06e925150d1a",
   "worker": "zapna-v2-029-test",
-  "snapshot": "/home/jtkongogle25_gmail_com/v2-024-plan11-sqlc-repair-979d3a1",
+  "snapshot": "/home/jtkongogle25_gmail_com/zapna-v2024-task2-generate",
   "sqlc": {
     "image": "sqlc/sqlc:1.29.0@sha256:0de3f476fb9c11192b4dd5413c531512e9fc5b3ec3cce075b7d7b4709a0c3e58",
     "config_sha256": "f23290bbeb4575d7ffc1e3f1af75cf42470b9ca300f23c018b0c8549c68c4e21",
-    "query_sha256": "ac7b24522841dc71a004cf565214764c7a1790b766b8acf85b59f70ee766b4f5",
+    "query_sha256": "392fbcf5fd23965ed5ecc315982dd187c500097003b0f805d0b59528b6baa0b3",
     "generated": {
       "services/core/internal/db/v2024sqlc/db.go": "2e40490a5f2b09bc03c9befc05e726593ad9bf262c3c4ffca2aff05c2ef12a98",
-      "services/core/internal/db/v2024sqlc/models.go": "74f3144f9d2d691a38d36fb078c70204bbbeba14bd45919f114cd4f52b9306e8",
-      "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "0220e107d20294dea5bd94a08db6925994da5afb244118412d18f0e6100a993d"
+      "services/core/internal/db/v2024sqlc/models.go": "032730a4aeae229a54495949ca34446d3f82bb61336d2f91fb73e069d2e4797e",
+      "services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go": "1bdc5ea15603c1ef5a75f5bba24cf9028849219155d284deac3b638fae87c909"
     },
     "drift_runs": 2,
     "drift_result": "pass"
@@ -74,13 +74,13 @@
       "Evidence is bound to the exact repaired source commit and the adapter, facade, verifier, tests, query, and generated outputs."
     ],
     "input_sha256": {
-      "services/core/internal/db/queries_v2_024.go": "c14be6264045dd8a5b9f39fd134b57c70a7fb1b7028dc415a707929abdd0d479",
-      "services/core/internal/catalog/postgres_store.go": "b98ef7cc3d04e87a31d1d723eb0e0ae227569a3552f19f644d0187636c2a3425",
-      "services/core/internal/catalog/read_handlers.go": "e09395543cebe0c7da20fdea65ddbf74d12faa575ff37fdd650855a2da2092ef",
-      "services/core/internal/catalog/snapshot.go": "d0e7db2ae21ea90f89bcf40fb44895b6fe383238ff3110abcd8fb84813dc69cf",
-      "services/core/internal/catalog/visibility.go": "1bbaf49918ddd3c692629cbe507413436270a680706a64ec289ef469df2d1de0",
-      "services/core/internal/catalog/postgres_store_integration_test.go": "a7b5564f6226592f689a7b122912d0044ba5a56bb9dd82717b8c41183f13a447",
-      "services/core/internal/db/v2_024_catalog_queries_test.go": "3c2e3f8e970097c8debcdad871e1cf058d2e47aa3672acd4e8f2fddba84d997f",
+      "services/core/internal/db/queries_v2_024.go": "5f1153ca55a8958b9af5c8c9ee6fc2bd8b5b57648f3d241f7ad1c2ee9678e072",
+      "services/core/internal/catalog/postgres_store.go": "dcf3f23a1b105381a574f99b49266228607b796c40dd109d657273b945390356",
+      "services/core/internal/catalog/read_handlers.go": "08ca4e88c1c98b30c31215c42e87c0ae15c8198e619f7cb37cb8158faa9a1d10",
+      "services/core/internal/catalog/snapshot.go": "2cba619d90f9dbf367a66fbe4d28c182ffb8891d6ff1992ea46324c8a92824e2",
+      "services/core/internal/catalog/visibility.go": "7b9374affa0dd520a4994f549f80b2f12f7a31ff329bf8408c3b97ebf566c518",
+      "services/core/internal/catalog/postgres_store_integration_test.go": "d7ddbe69bbceeea5a538a60a8a6b06b328c0273f7d8fc105fdc19bc2b42120da",
+      "services/core/internal/db/v2_024_catalog_queries_test.go": "731ed9b732668c236bb5ab02173d8e7e03ba69d8eccf9e2554c2d6ad3d496ecb",
       "scripts/repo/verify-v2-024-sqlc.mjs": "35b78ffaa7e8ca5f1740efc4fdc357744096d7912ef6f3cd7de9f2e3ba8b558d",
       "scripts/repo/verify-v2-024-sqlc.test.mjs": "52f0a3af67b3ff23c9c07721b09c1993a960855bc6569604cb9ce1e4284afcfc"
     },

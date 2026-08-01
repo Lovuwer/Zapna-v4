@@ -184,6 +184,20 @@ type LockCatalogPublishScopeParams struct {
 	OutletID string
 }
 
+type LockCatalogCategoriesParams struct {
+	TenantID    string
+	StoreID     string
+	OutletID    string
+	CategoryIDs []string
+}
+
+type LockCatalogStockSnapshotsParams struct {
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	StockSnapshotIDs []string
+}
+
 type CatalogPublishStateItem struct {
 	Kind    string
 	ID      string
@@ -255,6 +269,27 @@ type UpsertStockSnapshotParams struct {
 	SourceImportRunID string
 	FreshnessAt       time.Time
 	Version           int64
+}
+
+type ReplaceCatalogBootstrapStockSnapshotParams struct {
+	TenantID                   string
+	StoreID                    string
+	OutletID                   string
+	StockSnapshotID            string
+	ListingID                  string
+	QuantityAvailable          string
+	StockState                 string
+	NewSourceImportRunID       string
+	NewFreshnessAt             time.Time
+	BootstrapSourceImportRunID string
+	BootstrapFreshnessAt       time.Time
+}
+
+type ReadCatalogStockProjectionParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
 }
 
 type PublishedCatalogListing struct {
@@ -345,6 +380,7 @@ type CatalogPublishLedger struct {
 	StockUpdatedCount         int32
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
+	IdentityBindingSetHash    sql.NullString
 	CreatedAt                 time.Time
 }
 
@@ -376,6 +412,7 @@ type InsertCatalogPublishLedgerParams struct {
 	StockUpdatedCount         int32
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
+	IdentityBindingSetHash    sql.NullString
 }
 
 type GetCatalogPublishLedgersBySourceImportRunParams struct {
@@ -424,7 +461,12 @@ func (q *V2024Queries) ListPublishedCategories(ctx context.Context, arg ListPubl
 	}
 	result := make([]CatalogCategory, len(rows))
 	for index, row := range rows {
-		result[index] = catalogCategory(row)
+		result[index] = CatalogCategory{
+			TenantID: row.TenantID, StoreID: row.StoreID, OutletID: row.OutletID,
+			CategoryID: row.CategoryID, ParentCategoryID: row.ParentCategoryID,
+			DisplayName: row.DisplayName, SortOrder: row.SortOrder, Status: row.Status,
+			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		}
 	}
 	return result, nil
 }
@@ -432,6 +474,20 @@ func (q *V2024Queries) ListPublishedCategories(ctx context.Context, arg ListPubl
 func (q *V2024Queries) UpsertCatalogCategory(ctx context.Context, arg UpsertCatalogCategoryParams) (CatalogCategory, error) {
 	row, err := q.queries.UpsertCatalogCategory(ctx, q.tx, v2024sqlc.UpsertCatalogCategoryParams(arg))
 	return catalogCategory(row), err
+}
+
+func (q *V2024Queries) LockCatalogCategories(ctx context.Context, arg LockCatalogCategoriesParams) ([]CatalogCategory, error) {
+	rows, err := q.queries.LockCatalogCategories(ctx, q.tx, v2024sqlc.LockCatalogCategoriesParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID, CategoryIds: arg.CategoryIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]CatalogCategory, len(rows))
+	for index, row := range rows {
+		result[index] = catalogCategory(row)
+	}
+	return result, nil
 }
 
 func (q *V2024Queries) UpsertCatalogProduct(ctx context.Context, arg UpsertCatalogProductParams) (CatalogProduct, error) {
@@ -509,6 +565,20 @@ func (q *V2024Queries) LockCatalogListings(ctx context.Context, arg LockCatalogL
 	return result, nil
 }
 
+func (q *V2024Queries) LockCatalogStockSnapshots(ctx context.Context, arg LockCatalogStockSnapshotsParams) ([]StockSnapshot, error) {
+	rows, err := q.queries.LockCatalogStockSnapshots(ctx, q.tx, v2024sqlc.LockCatalogStockSnapshotsParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID, StockSnapshotIds: arg.StockSnapshotIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]StockSnapshot, len(rows))
+	for index, row := range rows {
+		result[index] = stockSnapshot(row)
+	}
+	return result, nil
+}
+
 func (q *V2024Queries) UpdateCatalogSiblingListingsForProductCompatibility(ctx context.Context, arg UpdateCatalogSiblingListingsForProductCompatibilityParams) ([]CatalogListing, error) {
 	rows, err := q.queries.UpdateCatalogSiblingListingsForProductCompatibility(ctx, q.tx, v2024sqlc.UpdateCatalogSiblingListingsForProductCompatibilityParams{
 		ListingIds: arg.ListingIDs, ExpectedVersions: arg.ExpectedVersions,
@@ -534,6 +604,25 @@ func (q *V2024Queries) UpsertStockSnapshot(ctx context.Context, arg UpsertStockS
 		StockSnapshotID: arg.StockSnapshotID, ListingID: arg.ListingID,
 		QuantityAvailable: arg.QuantityAvailable, StockState: arg.StockState,
 		SourceImportRunID: arg.SourceImportRunID, FreshnessAt: arg.FreshnessAt,
+	})
+	return stockSnapshot(row), err
+}
+
+func (q *V2024Queries) ReplaceCatalogBootstrapStockSnapshot(ctx context.Context, arg ReplaceCatalogBootstrapStockSnapshotParams) (StockSnapshot, error) {
+	row, err := q.queries.ReplaceCatalogBootstrapStockSnapshot(ctx, q.tx, v2024sqlc.ReplaceCatalogBootstrapStockSnapshotParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID,
+		StockSnapshotID: arg.StockSnapshotID, ListingID: arg.ListingID,
+		QuantityAvailable: arg.QuantityAvailable, StockState: arg.StockState,
+		NewSourceImportRunID: arg.NewSourceImportRunID, NewFreshnessAt: arg.NewFreshnessAt,
+		BootstrapSourceImportRunID: arg.BootstrapSourceImportRunID,
+		BootstrapFreshnessAt:       arg.BootstrapFreshnessAt,
+	})
+	return stockSnapshot(row), err
+}
+
+func (q *V2024Queries) ReadCatalogStockProjection(ctx context.Context, arg ReadCatalogStockProjectionParams) (StockSnapshot, error) {
+	row, err := q.queries.ReadCatalogStockProjection(ctx, q.tx, v2024sqlc.ReadCatalogStockProjectionParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID, ListingID: arg.ListingID,
 	})
 	return stockSnapshot(row), err
 }
@@ -605,6 +694,10 @@ func (q *V2024Queries) UpdateListingVisibility(ctx context.Context, arg UpdateLi
 
 func (q *V2024Queries) LockCatalogPublishScope(ctx context.Context, arg LockCatalogPublishScopeParams) (string, error) {
 	return q.queries.LockCatalogPublishScope(ctx, q.tx, v2024sqlc.LockCatalogPublishScopeParams(arg))
+}
+
+func (q *V2024Queries) ReadCurrentTransactionTenantID(ctx context.Context) (string, error) {
+	return q.queries.ReadCurrentTransactionTenantID(ctx, q.tx)
 }
 
 func (q *V2024Queries) ReadCatalogPublishStateItems(ctx context.Context, arg LockCatalogPublishScopeParams) ([]CatalogPublishStateItem, error) {
@@ -787,7 +880,8 @@ func catalogPublishLedger(row v2024sqlc.CatalogPublishLedger) CatalogPublishLedg
 		ListingFanoutUpdatedCount: row.ListingFanoutUpdatedCount,
 		StockCreatedCount:         row.StockCreatedCount, StockUpdatedCount: row.StockUpdatedCount,
 		IdempotencyKeyHash: row.IdempotencyKeyHash, ApplyLedgerID: row.ApplyLedgerID,
-		CreatedAt: row.CreatedAt,
+		IdentityBindingSetHash: row.IdentityBindingSetHash,
+		CreatedAt:              row.CreatedAt,
 	}
 }
 

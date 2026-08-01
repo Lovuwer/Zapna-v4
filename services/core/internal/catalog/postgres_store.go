@@ -64,16 +64,49 @@ func NewPublishApplyPostgresDataSource(beginner any, runtime ...PublishApplyPost
 	return publishApplyPostgresDataSource{beginner: beginner, runtime: dependencies}
 }
 
-// BindCatalogPublishTransaction binds V2-024 to an existing caller-owned
-// tenant transaction. It does not begin, commit, or roll back that transaction.
-func BindCatalogPublishTransaction(
+// BindCatalogPublish binds the catalog publisher to an already-open caller
+// transaction and seals the authorized tenant/store/outlet scope. It performs
+// no begin, commit, rollback, or nested transaction operation.
+func BindCatalogPublish(
+	ctx context.Context,
 	tx coredb.Tx,
+	scope PublishApplyScope,
 	runtime ...PublishApplyPostgresRuntime,
 ) (*CatalogPublishTransaction, error) {
-	if tx == nil {
-		return nil, errors.New("catalog publish transaction is nil")
+	if ctx == nil {
+		return nil, ErrCatalogPublishInvalidStage
 	}
-	return newCatalogPublishTransaction(newPublishApplyPostgresQueries(tx, runtime...), time.Now, newPublishLedgerID), nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validCatalogIdentityScope(CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID}) {
+		return nil, ErrCatalogIdentityInvalidScope
+	}
+	if tx == nil {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	identityQueries := newCatalogIdentityPostgresQueries(tx)
+	tenantID, err := identityQueries.TransactionTenantID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if tenantID != scope.TenantID {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	coordinate, err := identityQueries.LockCatalogPublishScopeCoordinate(ctx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if coordinate != scope.OutletID {
+		return nil, ErrCatalogIdentityScopeNotFound
+	}
+	return newCatalogPublishTransaction(newPublishApplyPostgresQueries(tx, runtime...), time.Now, newPublishLedgerID, scope), nil
 }
 
 type publishApplyPostgresDataSource struct {
@@ -185,6 +218,13 @@ func (q publishApplyPostgresQueries) LockCatalogProducts(
 	return q.catalog.LockCatalogProducts(ctx, arg)
 }
 
+func (q publishApplyPostgresQueries) LockCatalogCategories(
+	ctx context.Context,
+	arg coredb.LockCatalogCategoriesParams,
+) ([]coredb.CatalogCategory, error) {
+	return q.catalog.LockCatalogCategories(ctx, arg)
+}
+
 func (q publishApplyPostgresQueries) ListCatalogProductSiblingListingIDs(
 	ctx context.Context,
 	arg coredb.ListCatalogProductSiblingListingIDsParams,
@@ -197,6 +237,13 @@ func (q publishApplyPostgresQueries) LockCatalogListings(
 	arg coredb.LockCatalogListingsParams,
 ) ([]coredb.CatalogListing, error) {
 	return q.catalog.LockCatalogListings(ctx, arg)
+}
+
+func (q publishApplyPostgresQueries) LockCatalogStockSnapshots(
+	ctx context.Context,
+	arg coredb.LockCatalogStockSnapshotsParams,
+) ([]coredb.StockSnapshot, error) {
+	return q.catalog.LockCatalogStockSnapshots(ctx, arg)
 }
 
 func (q publishApplyPostgresQueries) ReadApprovedPublish(ctx context.Context, lookup PublishApprovalLookup) (PublishApprovedApplyRecord, error) {
@@ -294,55 +341,14 @@ func (q publishApplyPostgresQueries) ReplaceCatalogBootstrapStockSnapshot(
 	ctx context.Context,
 	arg coredb.UpsertStockSnapshotParams,
 ) (coredb.StockSnapshot, error) {
-	var row coredb.StockSnapshot
-	err := q.tx.QueryRow(ctx, `
-		UPDATE stock_snapshot
-		SET quantity_available = $6,
-		    stock_state = $7,
-		    source_import_run_id = $8::uuid,
-		    freshness_at = $9
-		WHERE tenant_id = $1::uuid
-		  AND store_id = $2::uuid
-		  AND outlet_id = $3::uuid
-		  AND stock_snapshot_id = $4::uuid
-		  AND listing_id = $5::uuid
-		  AND quantity_available = '0.000'
-		  AND stock_state = 'unknown'
-		  AND source_import_run_id = $10::uuid
-		  AND freshness_at = $11
-		  AND version = 1
-		RETURNING tenant_id::text, store_id::text, outlet_id::text,
-		          stock_snapshot_id::text, listing_id::text,
-		          quantity_available::text, stock_state,
-		          source_import_run_id::text, freshness_at, version,
-		          created_at, updated_at
-	`,
-		arg.TenantID,
-		arg.StoreID,
-		arg.OutletID,
-		arg.StockSnapshotID,
-		arg.ListingID,
-		arg.QuantityAvailable,
-		arg.StockState,
-		arg.SourceImportRunID,
-		arg.FreshnessAt,
-		catalogStockBootstrapSourceImportRunID,
-		catalogStockBootstrapFreshness,
-	).Scan(
-		&row.TenantID,
-		&row.StoreID,
-		&row.OutletID,
-		&row.StockSnapshotID,
-		&row.ListingID,
-		&row.QuantityAvailable,
-		&row.StockState,
-		&row.SourceImportRunID,
-		&row.FreshnessAt,
-		&row.Version,
-		&row.CreatedAt,
-		&row.UpdatedAt,
-	)
-	return row, err
+	return q.catalog.ReplaceCatalogBootstrapStockSnapshot(ctx, coredb.ReplaceCatalogBootstrapStockSnapshotParams{
+		TenantID: arg.TenantID, StoreID: arg.StoreID, OutletID: arg.OutletID,
+		StockSnapshotID: arg.StockSnapshotID, ListingID: arg.ListingID,
+		QuantityAvailable: arg.QuantityAvailable, StockState: arg.StockState,
+		NewSourceImportRunID: arg.SourceImportRunID, NewFreshnessAt: arg.FreshnessAt,
+		BootstrapSourceImportRunID: catalogStockBootstrapSourceImportRunID,
+		BootstrapFreshnessAt:       catalogStockBootstrapFreshness,
+	})
 }
 
 func (q publishApplyPostgresQueries) ReadCatalogStockProjection(
@@ -350,38 +356,9 @@ func (q publishApplyPostgresQueries) ReadCatalogStockProjection(
 	scope CatalogScope,
 	listingID string,
 ) (coredb.StockSnapshot, error) {
-	var row coredb.StockSnapshot
-	err := q.tx.QueryRow(ctx, `
-		SELECT tenant_id::text, store_id::text, outlet_id::text,
-		       stock_snapshot_id::text, listing_id::text,
-		       quantity_available::text, stock_state,
-		       source_import_run_id::text, freshness_at, version,
-		       created_at, updated_at
-		FROM stock_snapshot
-		WHERE tenant_id = $1::uuid
-		  AND store_id = $2::uuid
-		  AND outlet_id = $3::uuid
-		  AND listing_id = $4::uuid
-	`,
-		scope.TenantID,
-		scope.StoreID,
-		scope.OutletID,
-		listingID,
-	).Scan(
-		&row.TenantID,
-		&row.StoreID,
-		&row.OutletID,
-		&row.StockSnapshotID,
-		&row.ListingID,
-		&row.QuantityAvailable,
-		&row.StockState,
-		&row.SourceImportRunID,
-		&row.FreshnessAt,
-		&row.Version,
-		&row.CreatedAt,
-		&row.UpdatedAt,
-	)
-	return row, err
+	return q.catalog.ReadCatalogStockProjection(ctx, coredb.ReadCatalogStockProjectionParams{
+		TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID, ListingID: listingID,
+	})
 }
 
 func (q publishApplyPostgresQueries) InsertCatalogPublishLedger(ctx context.Context, arg coredb.InsertCatalogPublishLedgerParams) (coredb.CatalogPublishLedger, error) {

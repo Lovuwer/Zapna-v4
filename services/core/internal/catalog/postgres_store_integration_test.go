@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -358,19 +359,23 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
 	}
 	err := coredb.WithTenant(ctx, pool, tenant, func(ctx context.Context, tx coredb.Tx) error {
-		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+		publisher, err := BindCatalogPublish(ctx, tx, scope, PublishApplyPostgresRuntime{
 			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
 		})
 		if err != nil {
 			return err
 		}
-		command := catalogPublishCommandFromLegacy(scope, request)
+		command := catalogPublishCommandFromLegacy(request)
 		command.ApplyLedgerID = applyLedgerID
 		prepared, err := publisher.Prepare(ctx, command)
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
+		identityVerification, err := publisher.RecheckFrozenIdentities(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		if err := publisher.ApplyCatalog(ctx, prepared, identityVerification); err != nil {
 			return err
 		}
 		inputs, err := publisher.StockRebaseInputs(prepared)
@@ -382,11 +387,11 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 			inputs[0].ExpectedSnapshotState != string(StockStateUnknown) {
 			t.Fatalf("live protected stock input = %#v", inputs)
 		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		projectionVerification, err := publisher.applyLegacyStockProjection(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		response, err := publisher.Finalize(ctx, prepared, verification)
+		response, err := publisher.Finalize(ctx, prepared, projectionVerification)
 		publishLedgerID = response.PublishLedgerID
 		if err != nil {
 			return err
@@ -445,26 +450,30 @@ func TestCatalogPublishTransactionPostgresLinksApplyLedgerAndPreservesRollbackAn
 		TenantID: rollbackScope.TenantID, RequestID: rollbackScope.RequestID, ActorID: rollbackScope.ActorID,
 	}
 	err = coredb.WithTenant(ctx, pool, rollbackTenant, func(ctx context.Context, tx coredb.Tx) error {
-		publisher, err := BindCatalogPublishTransaction(tx, PublishApplyPostgresRuntime{
+		publisher, err := BindCatalogPublish(ctx, tx, rollbackScope, PublishApplyPostgresRuntime{
 			ImageReadinessResolver: V2029TransactionalImageReadinessResolver{},
 		})
 		if err != nil {
 			return err
 		}
-		command := catalogPublishCommandFromLegacy(rollbackScope, rollbackRequest)
+		command := catalogPublishCommandFromLegacy(rollbackRequest)
 		command.ApplyLedgerID = rollbackApplyLedgerID
 		prepared, err := publisher.Prepare(ctx, command)
 		if err != nil {
 			return err
 		}
-		if err := publisher.ApplyCatalog(ctx, prepared); err != nil {
-			return err
-		}
-		verification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		identityVerification, err := publisher.RecheckFrozenIdentities(ctx, prepared)
 		if err != nil {
 			return err
 		}
-		response, err := publisher.Finalize(ctx, prepared, verification)
+		if err := publisher.ApplyCatalog(ctx, prepared, identityVerification); err != nil {
+			return err
+		}
+		projectionVerification, err := publisher.applyLegacyStockProjection(ctx, prepared)
+		if err != nil {
+			return err
+		}
+		response, err := publisher.Finalize(ctx, prepared, projectionVerification)
 		if err != nil {
 			return err
 		}
@@ -926,4 +935,868 @@ func openCatalogPublishDatabase(t *testing.T, ctx context.Context) *pgxpool.Pool
 		}
 	})
 	return pool
+}
+
+func TestCatalogIdentityTransactionCreateAndScopeIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, publishScope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, publishScope)
+
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID:  publishScope.TenantID,
+		RequestID: publishScope.RequestID,
+		ActorID:   publishScope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: publishScope.TenantID,
+			StoreID:  publishScope.StoreID,
+			OutletID: publishScope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		createNew := func() CatalogEntityIdentityRequest {
+			return CatalogEntityIdentityRequest{
+				Disposition:  CatalogIdentityCreateNew,
+				RenameIntent: CatalogRenameNotApplicable,
+			}
+		}
+		resolutions, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{{
+			BindingRowID: uuid.NewString(),
+			Category:     createNew(),
+			Product:      createNew(),
+			Listing:      createNew(),
+			Stock:        createNew(),
+		}}, LockedAllocationProof{})
+		if err != nil {
+			return err
+		}
+		if len(resolutions) != 1 {
+			t.Fatalf("resolution count = %d, want 1", len(resolutions))
+		}
+		resolution := resolutions[0]
+		if resolution.ResolverVersion != CatalogIdentityResolverVersion ||
+			resolution.Listing.ProductID != resolution.ProductID ||
+			resolution.Listing.CategoryID != resolution.CategoryID ||
+			resolution.Stock.ListingID != resolution.ListingID {
+			t.Fatalf("resolution relationships/version = %#v", resolution)
+		}
+		seen := map[string]CatalogEntityKind{}
+		for _, entity := range []struct {
+			kind CatalogEntityKind
+			id   string
+		}{
+			{CatalogEntityCategory, resolution.CategoryID},
+			{CatalogEntityProduct, resolution.ProductID},
+			{CatalogEntityListing, resolution.ListingID},
+			{CatalogEntityStock, resolution.StockID},
+		} {
+			if !validUUIDv4(entity.id) {
+				t.Fatalf("allocated %s id = %q, want UUIDv4", entity.kind, entity.id)
+			}
+			if prior, ok := seen[entity.id]; ok {
+				t.Fatalf("allocated id %q reused for %s and %s", entity.id, prior, entity.kind)
+			}
+			seen[entity.id] = entity.kind
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("catalog identity integration: %v", err)
+	}
+}
+
+type catalogIdentityIntegrationFixture struct {
+	categoryID     string
+	productID      string
+	otherProductID string
+	listingID      string
+	stockID        string
+}
+
+func seedCatalogIdentityIntegrationRows(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+) catalogIdentityIntegrationFixture {
+	t.Helper()
+	fixture := catalogIdentityIntegrationFixture{
+		categoryID:     uuid.NewString(),
+		productID:      uuid.NewString(),
+		otherProductID: uuid.NewString(),
+		listingID:      uuid.NewString(),
+		stockID:        uuid.NewString(),
+	}
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO category (tenant_id, store_id, outlet_id, category_id, display_name, sort_order, status)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Integration category', 1, 'active')
+		`, scope.TenantID, scope.StoreID, scope.OutletID, fixture.categoryID); err != nil {
+			return err
+		}
+		for _, productID := range []string{fixture.productID, fixture.otherProductID} {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO product (
+				  tenant_id, store_id, outlet_id, product_id, display_name,
+				  pack_size, unit_of_measure, catalog_kind, status
+				) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'Integration product', '1', 'piece', 'packaged', 'published')
+			`, scope.TenantID, scope.StoreID, scope.OutletID, productID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO listing (
+			  tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
+			  mrp_paise, selling_price_paise, is_orderable, primary_image_state,
+			  status, source_import_run_id, version
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid,
+			          100, 90, false, 'pending', 'draft', $7::uuid, 1)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, fixture.listingID,
+			fixture.productID, fixture.categoryID, request.SourceImportRunID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO stock_snapshot (
+			  tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+			  quantity_available, stock_state, source_import_run_id, freshness_at, version
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			          '1.000', 'in_stock', $6::uuid, statement_timestamp(), 1)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, fixture.stockID,
+			fixture.listingID, request.SourceImportRunID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed catalog identity rows: %v", err)
+	}
+	return fixture
+}
+
+func catalogIdentityExistingRequest(
+	ids catalogIdentityIntegrationFixture,
+	bindingID string,
+	productID string,
+	listingID string,
+	stockID string,
+	categoryRename CatalogRenameIntent,
+	categoryName string,
+	productRename CatalogRenameIntent,
+	productName string,
+	listingVersion uint64,
+	stockVersion uint64,
+) CatalogRowIdentityRequest {
+	return CatalogRowIdentityRequest{
+		BindingRowID: bindingID,
+		Category: CatalogEntityIdentityRequest{
+			Disposition: CatalogIdentityExisting, SelectedID: ids.categoryID,
+			RenameIntent: categoryRename, ApprovedName: categoryName,
+		},
+		Product: CatalogEntityIdentityRequest{
+			Disposition: CatalogIdentityExisting, SelectedID: productID,
+			RenameIntent: productRename, ApprovedName: productName,
+		},
+		Listing: CatalogEntityIdentityRequest{
+			Disposition: CatalogIdentityExisting, SelectedID: listingID,
+			ExpectedVersion: listingVersion, RenameIntent: CatalogRenameNotApplicable,
+		},
+		Stock: CatalogEntityIdentityRequest{
+			Disposition: CatalogIdentityExisting, SelectedID: stockID,
+			ExpectedVersion: stockVersion, RenameIntent: CatalogRenameNotApplicable,
+		},
+	}
+}
+
+func assertCatalogIdentityHash(t *testing.T, name, value string) {
+	t.Helper()
+	if !canonicalIdentityHash(value) {
+		t.Fatalf("%s state hash = %q, want canonical sha256", name, value)
+	}
+}
+
+func TestCatalogIdentityExistingHashRenameAndIsolationIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	ids := seedCatalogIdentityIntegrationRows(t, ctx, pool, request, scope)
+
+	baseRow := catalogIdentityExistingRequest(
+		ids, uuid.NewString(), ids.productID, ids.listingID, ids.stockID,
+		CatalogRenamePreserve, "", CatalogRenamePreserve, "", 1, 1,
+	)
+	var resolved CatalogIdentityResolution
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		rows, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{baseRow}, LockedAllocationProof{})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			t.Fatalf("existing resolution count = %d, want 1", len(rows))
+		}
+		resolved = rows[0]
+		assertCatalogIdentityHash(t, "category", resolved.Category.ExpectedStateHash)
+		assertCatalogIdentityHash(t, "product", resolved.Product.ExpectedStateHash)
+		assertCatalogIdentityHash(t, "listing", resolved.Listing.ExpectedStateHash)
+		assertCatalogIdentityHash(t, "stock", resolved.Stock.ExpectedStateHash)
+		if resolved.Category.RenameIntent != CatalogRenamePreserve || resolved.Product.RenameIntent != CatalogRenamePreserve {
+			t.Fatalf("preserve rename intents = %#v", resolved)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("existing identity resolution: %v", err)
+	}
+	if resolved.CategoryID != ids.categoryID || resolved.ProductID != ids.productID ||
+		resolved.ListingID != ids.listingID || resolved.StockID != ids.stockID {
+		t.Fatalf("existing IDs = %#v, want seeded IDs", resolved)
+	}
+
+	renameRow := catalogIdentityExistingRequest(
+		ids, uuid.NewString(), ids.productID, ids.listingID, ids.stockID,
+		CatalogRenameToApprovedDisplay, "Renamed integration category",
+		CatalogRenameToApprovedDisplay, "Renamed integration product", 1, 1,
+	)
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		rows, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{renameRow}, LockedAllocationProof{})
+		if err != nil {
+			return err
+		}
+		if rows[0].Category.ApprovedName != "Renamed integration category" || rows[0].Product.ApprovedName != "Renamed integration product" {
+			t.Fatalf("rename approved names = %#v", rows[0])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("explicit rename resolution: %v", err)
+	}
+
+	wrongRelationship := baseRow
+	wrongRelationship.BindingRowID = uuid.NewString()
+	wrongRelationship.Product.SelectedID = ids.otherProductID
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = identityTx.Resolve(ctx, []CatalogRowIdentityRequest{wrongRelationship}, LockedAllocationProof{})
+		if !errors.Is(err, ErrCatalogIdentityConcurrentChange) {
+			t.Fatalf("wrong relationship error = %v, want %v", err, ErrCatalogIdentityConcurrentChange)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("wrong relationship transaction: %v", err)
+	}
+
+	for name, badScope := range map[string]CatalogScope{
+		"tenant": {TenantID: uuid.NewString(), StoreID: scope.StoreID, OutletID: scope.OutletID},
+		"store":  {TenantID: scope.TenantID, StoreID: uuid.NewString(), OutletID: scope.OutletID},
+		"outlet": {TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: uuid.NewString()},
+	} {
+		t.Run("scope_"+name, func(t *testing.T) {
+			err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+				TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+			}, func(ctx context.Context, tx coredb.Tx) error {
+				_, err := BindCatalogIdentity(ctx, tx, badScope)
+				if err == nil {
+					t.Fatalf("scope %s unexpectedly bound", name)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("scope %s transaction: %v", name, err)
+			}
+		})
+	}
+
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE listing SET version = version + 1 WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND listing_id=$4::uuid`, scope.TenantID, scope.StoreID, scope.OutletID, ids.listingID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("advance listing version: %v", err)
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = identityTx.Resolve(ctx, []CatalogRowIdentityRequest{baseRow}, LockedAllocationProof{})
+		if !errors.Is(err, ErrCatalogIdentityConcurrentChange) {
+			t.Fatalf("stale listing version error = %v, want %v", err, ErrCatalogIdentityConcurrentChange)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("stale version transaction: %v", err)
+	}
+}
+
+func TestCatalogIdentityCancellationRollbackAndRLSIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	ids := seedCatalogIdentityIntegrationRows(t, ctx, pool, request, scope)
+	createRow := CatalogRowIdentityRequest{
+		BindingRowID: uuid.NewString(),
+		Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+	}
+
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: scope.RequestID, ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		identityTx, err := BindCatalogIdentity(canceled, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if identityTx != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled bind = (%v,%v), want (nil,canceled)", identityTx, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("cancellation transaction: %v", err)
+	}
+
+	var beforeCount int
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM category WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&beforeCount)
+	})
+	if err != nil {
+		t.Fatalf("count categories before rollback: %v", err)
+	}
+	rollbackErr := errors.New("integration rollback boundary")
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{
+			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{createRow}, LockedAllocationProof{}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO category (tenant_id, store_id, outlet_id, category_id, display_name, sort_order, status)
+			VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'rolled back', 1, 'active')
+		`, scope.TenantID, scope.StoreID, scope.OutletID, uuid.NewString()); err != nil {
+			return err
+		}
+		return rollbackErr
+	})
+	if !errors.Is(err, rollbackErr) {
+		t.Fatalf("rollback error = %v, want %v", err, rollbackErr)
+	}
+	var afterCount int
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM category WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&afterCount)
+	})
+	if err != nil {
+		t.Fatalf("count categories after rollback: %v", err)
+	}
+	if beforeCount != afterCount {
+		t.Fatalf("rollback category count before=%d after=%d", beforeCount, afterCount)
+	}
+
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var rls, forced bool
+		for _, table := range []string{"category", "product", "listing", "stock_snapshot"} {
+			if err := tx.QueryRow(ctx, `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname=$1 AND relnamespace='public'::regnamespace`, table).Scan(&rls, &forced); err != nil {
+				return err
+			}
+			if !rls || !forced {
+				t.Fatalf("%s RLS flags rls=%t forced=%t", table, rls, forced)
+			}
+		}
+		for _, entityID := range []string{ids.categoryID, ids.productID, ids.listingID, ids.stockID} {
+			if entityID == "" {
+				t.Fatal("empty seeded identity")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RLS attestation transaction: %v", err)
+	}
+}
+
+func TestCatalogIdentityDistinctCreateSerializationIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	createRow := func() CatalogRowIdentityRequest {
+		return CatalogRowIdentityRequest{
+			BindingRowID: uuid.NewString(),
+			Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		}
+	}
+	firstReady := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	firstDone := make(chan error, 1)
+	secondReady := make(chan struct{})
+	secondDone := make(chan error, 1)
+	var first, second CatalogIdentityResolution
+	go func() {
+		firstDone <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+			if err != nil {
+				return err
+			}
+			rows, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{createRow()}, LockedAllocationProof{})
+			if err != nil {
+				return err
+			}
+			first = rows[0]
+			close(firstReady)
+			<-releaseFirst
+			return nil
+		})
+	}()
+	<-firstReady
+	go func() {
+		secondDone <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			close(secondReady)
+			identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+			if err != nil {
+				return err
+			}
+			rows, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{createRow()}, LockedAllocationProof{})
+			if err != nil {
+				return err
+			}
+			second = rows[0]
+			return nil
+		})
+	}()
+	<-secondReady
+	select {
+	case err := <-secondDone:
+		t.Fatalf("second identity transaction completed before first released: %v", err)
+	default:
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first identity transaction: %v", err)
+	}
+	if err := <-secondDone; err != nil {
+		t.Fatalf("second identity transaction: %v", err)
+	}
+	for name, firstID := range map[string]string{
+		"category": first.CategoryID, "product": first.ProductID, "listing": first.ListingID, "stock": first.StockID,
+	} {
+		if !validUUIDv4(firstID) {
+			t.Fatalf("first %s ID = %q, want UUIDv4", name, firstID)
+		}
+	}
+	if first.CategoryID == second.CategoryID || first.ProductID == second.ProductID ||
+		first.ListingID == second.ListingID || first.StockID == second.StockID {
+		t.Fatalf("distinct create IDs reused: first=%#v second=%#v", first, second)
+	}
+}
+
+func TestCatalogIdentitySameExistingIDBarrierWriterStalenessIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	ids := seedCatalogIdentityIntegrationRows(t, ctx, pool, request, scope)
+	row := catalogIdentityExistingRequest(
+		ids, uuid.NewString(), ids.productID, ids.listingID, ids.stockID,
+		CatalogRenamePreserve, "", CatalogRenamePreserve, "", 1, 1,
+	)
+	firstReady := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	writerReady := make(chan struct{})
+	firstDone := make(chan error, 1)
+	writerDone := make(chan error, 1)
+	go func() {
+		firstDone <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+			if err != nil {
+				return err
+			}
+			if _, err := identityTx.Resolve(ctx, []CatalogRowIdentityRequest{row}, LockedAllocationProof{}); err != nil {
+				return err
+			}
+			close(firstReady)
+			<-releaseFirst
+			return nil
+		})
+	}()
+	<-firstReady
+	go func() {
+		writerDone <- coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			close(writerReady)
+			_, err := tx.Exec(ctx, `
+				UPDATE listing SET version=version+1
+				WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND listing_id=$4::uuid
+			`, scope.TenantID, scope.StoreID, scope.OutletID, ids.listingID)
+			return err
+		})
+	}()
+	<-writerReady
+	select {
+	case err := <-writerDone:
+		t.Fatalf("catalog writer committed before identity lock release: %v", err)
+	default:
+	}
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first existing identity transaction: %v", err)
+	}
+	if err := <-writerDone; err != nil {
+		t.Fatalf("catalog writer transaction: %v", err)
+	}
+	validationErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		identityTx, err := BindCatalogIdentity(ctx, tx, CatalogScope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID})
+		if err != nil {
+			return err
+		}
+		_, err = identityTx.Resolve(ctx, []CatalogRowIdentityRequest{row}, LockedAllocationProof{})
+		if !errors.Is(err, ErrCatalogIdentityConcurrentChange) {
+			t.Fatalf("stale same-ID validation error = %v, want %v", err, ErrCatalogIdentityConcurrentChange)
+		}
+		return nil
+	})
+	if validationErr != nil {
+		t.Fatalf("stale same-ID validation transaction: %v", validationErr)
+	}
+}
+
+type catalogIdentityReceiptFixture struct {
+	sourceImportRunID string
+	applyLedgerID     string
+	publishLedgerID   string
+	identityHash      string
+}
+
+func seedCatalogIdentityReceiptFixture(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	request PublishApplyRequest,
+	scope PublishApplyScope,
+) catalogIdentityReceiptFixture {
+	t.Helper()
+	fixture := catalogIdentityReceiptFixture{
+		sourceImportRunID: request.SourceImportRunID,
+		applyLedgerID:     uuid.NewString(),
+		publishLedgerID:   uuid.NewString(),
+		identityHash:      publishSafeHash("integration-identity-binding-set"),
+	}
+	now := time.Now().UTC()
+	hash := publishSafeHash("integration-receipt")
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO catalog_publish_ledger (
+			  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+			  actor_id, approved_by_actor_id, approved_at, classification,
+			  before_hash, after_hash, idempotency_key_hash,
+			  approved_row_count, listing_fanout_updated_count,
+			  identity_binding_set_hash
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			          'service:apply', 'owner:integration', $6, 'repair_required',
+			          $7, $8, $9, 0, 0, $10)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, fixture.publishLedgerID,
+			fixture.sourceImportRunID, now, hash, hash, hash, fixture.identityHash)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed catalog identity receipt fixture: %v", err)
+	}
+	return fixture
+}
+
+func TestCatalogIdentityReceiptTriggersAndRecoveryIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := openCatalogPublishDatabase(t, ctx)
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, pool, request, scope)
+	receipt := seedCatalogIdentityReceiptFixture(t, ctx, pool, request, scope)
+	hash := publishSafeHash("integration-receipt")
+
+	insertReceipt := func(applyID string, identityHash any) error {
+		publishID := uuid.NewString()
+		return coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO catalog_publish_ledger (
+				  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+				  actor_id, approved_by_actor_id, approved_at, classification,
+				  before_hash, after_hash, idempotency_key_hash,
+				  approved_row_count, listing_fanout_updated_count, apply_ledger_id,
+				  identity_binding_set_hash
+				) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+				          'service:apply', 'owner:integration', statement_timestamp(), 'repair_required',
+				          $6, $6, $6, 0, 0, $7::uuid, $8)
+			`, scope.TenantID, scope.StoreID, scope.OutletID, publishID, receipt.sourceImportRunID,
+				hash, applyID, identityHash)
+			return err
+		})
+	}
+	if err := insertReceipt(receipt.applyLedgerID, nil); err == nil {
+		t.Fatal("linked receipt with empty identity hash accepted")
+	}
+	malformedHash := "sha256:bad"
+	if err := insertReceipt(receipt.applyLedgerID, malformedHash); err == nil {
+		t.Fatal("linked receipt with malformed identity hash accepted")
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO catalog_publish_ledger (
+			  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+			  actor_id, approved_by_actor_id, approved_at, classification,
+			  before_hash, after_hash, idempotency_key_hash,
+			  approved_row_count, listing_fanout_updated_count, identity_binding_set_hash
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			          'service:apply', 'owner:integration', statement_timestamp(), 'repair_required',
+			          $6, $6, $6, 0, 0, $7)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, uuid.NewString(), receipt.sourceImportRunID, hash, malformedHash)
+		return err
+	}); err == nil {
+		t.Fatal("unlinked receipt with malformed identity hash accepted")
+	}
+
+	var stored string
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT identity_binding_set_hash
+			FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND publish_ledger_id=$4::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID, receipt.publishLedgerID).Scan(&stored)
+	})
+	if err != nil {
+		t.Fatalf("read stored receipt identity hash: %v", err)
+	}
+	immutabilityErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_publish_ledger
+			SET identity_binding_set_hash=$1
+			WHERE tenant_id=$2::uuid AND store_id=$3::uuid AND outlet_id=$4::uuid AND publish_ledger_id=$5::uuid
+		`, publishSafeHash("changed"), scope.TenantID, scope.StoreID, scope.OutletID, receipt.publishLedgerID)
+		return err
+	})
+	if immutabilityErr == nil {
+		t.Fatal("receipt identity hash changed")
+	}
+	var after string
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT identity_binding_set_hash
+			FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND publish_ledger_id=$4::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID, receipt.publishLedgerID).Scan(&after)
+	})
+	if err != nil {
+		t.Fatalf("read receipt after rejected update: %v", err)
+	}
+	if stored != receipt.identityHash || after != receipt.identityHash {
+		t.Fatalf("stored receipt identity hash before=%q after=%q want=%q", stored, after, receipt.identityHash)
+	}
+}
+
+func TestCatalogIdentityPreReceiptMigrationLegacyLinkedRecoveryIntegration(t *testing.T) {
+	ctx := context.Background()
+	migrationDir, err := filepath.Abs("../../migrations")
+	if err != nil {
+		t.Fatalf("migration directory: %v", err)
+	}
+	staged, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(ctx, migrationDir, "v2024-pre-receipt", 202607310035)
+	if err != nil {
+		t.Fatalf("open pre-receipt migrated fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("cleanup pre-receipt migrated fixture: %v", err)
+		}
+	})
+	request, scope := catalogPublishPostgresFixture()
+	seedCatalogPublishPostgresFixture(t, ctx, staged.Runtime, request, scope)
+	applyLedgerID := uuid.NewString()
+	seedCatalogApplyLedgerCoordinate(t, ctx, staged.Runtime, request, scope, applyLedgerID)
+	publishLedgerID := uuid.NewString()
+	legacyHash := publishSafeHash("legacy-pre-receipt")
+	err = coredb.WithTenant(ctx, staged.Runtime, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		// The pre-identity schema has no receipt hash column, so seed a
+		// canonical legacy applied receipt first. The apply-ledger transition
+		// trigger then verifies its immutable facts before the identity
+		// migration is applied.
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO catalog_publish_ledger (
+			  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+			  actor_id, approved_by_actor_id, approved_at, classification,
+			  before_hash, after_hash,
+			  category_row_count, product_row_count, listing_row_count, stock_row_count,
+			  category_created_count, category_updated_count,
+			  product_created_count, product_updated_count,
+			  listing_created_count, listing_updated_count,
+			  stock_created_count, stock_updated_count,
+			  idempotency_key_hash, approved_row_count,
+			  listing_fanout_updated_count, apply_ledger_id
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			          $6, $7, statement_timestamp(), 'applied',
+			          $8, $8,
+			          0, 0, 0, 0,
+			          0, 0, 0, 0, 0, 0, 0, 0,
+			          $8, 1, 0, $9::uuid)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, publishLedgerID,
+			request.SourceImportRunID, scope.ActorID, request.ApprovedByActorID, legacyHash,
+			applyLedgerID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_apply_ledger
+			SET apply_state='applied', version=version+1,
+			    created_product_count=0, updated_listing_count=0,
+			    updated_stock_count=0, stock_rebase_exception_count=0,
+			    before_hash=$5, after_hash=$6, applied_at=statement_timestamp()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND apply_ledger_id=$4::uuid AND version=1
+		`, scope.TenantID, scope.StoreID, scope.OutletID, applyLedgerID, legacyHash, legacyHash)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seed and finalize legacy linked receipt before identity migration: %v", err)
+	}
+	if err := staged.ApplyRepositoryHead(ctx); err != nil {
+		t.Fatalf("apply receipt migration over legacy linked receipt: %v", err)
+	}
+	var linkedID string
+	var identityHash sql.NullString
+	var classification string
+	err = coredb.WithTenant(ctx, staged.Runtime, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT apply_ledger_id::text, identity_binding_set_hash, classification
+			FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid AND publish_ledger_id=$4::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID, publishLedgerID).Scan(&linkedID, &identityHash, &classification)
+	})
+	if err != nil {
+		t.Fatalf("read legacy linked receipt after migration: %v", err)
+	}
+	if linkedID != applyLedgerID || identityHash.Valid || classification != PublishClassificationApplied {
+		t.Fatalf("legacy linked receipt after migration id=%q hash=%v classification=%q", linkedID, identityHash, classification)
+	}
+	var repairCount int
+	err = coredb.WithTenant(ctx, staged.Runtime, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_publish_ledger
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND classification='applied'
+			  AND apply_ledger_id IS NOT NULL
+			  AND identity_binding_set_hash IS NULL
+		`, scope.TenantID, scope.StoreID, scope.OutletID).Scan(&repairCount)
+	})
+	if err != nil {
+		t.Fatalf("classify legacy receipt for recovery: %v", err)
+	}
+	if repairCount != 1 {
+		t.Fatalf("legacy linked receipt requiring repair count = %d, want 1", repairCount)
+	}
+	newPublishID := uuid.NewString()
+	err = coredb.WithTenant(ctx, staged.Runtime, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO catalog_publish_ledger (
+			  tenant_id, store_id, outlet_id, publish_ledger_id, source_import_run_id,
+			  actor_id, approved_by_actor_id, approved_at, classification,
+			  before_hash, after_hash,
+			  category_row_count, product_row_count, listing_row_count, stock_row_count,
+			  category_created_count, category_updated_count,
+			  product_created_count, product_updated_count,
+			  listing_created_count, listing_updated_count,
+			  stock_created_count, stock_updated_count,
+			  idempotency_key_hash, approved_row_count,
+			  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
+			) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid,
+			          $6, $7, statement_timestamp(), 'applied',
+			          $8, $8,
+			          0, 0, 0, 0,
+			          0, 0, 0, 0, 0, 0, 0, 0,
+			          $8, 1, 0, $9::uuid, NULL)
+		`, scope.TenantID, scope.StoreID, scope.OutletID, newPublishID, request.SourceImportRunID,
+			scope.ActorID, request.ApprovedByActorID, legacyHash, applyLedgerID)
+		return err
+	})
+	if err == nil {
+		t.Fatal("new linked NULL identity receipt accepted after migration")
+	}
+	recoveryClassification := PublishClassificationRepairRequired
+	t.Logf("legacy linked receipt remained readable with NULL identity hash; recovery classification=%s; new linked NULL rejected: %v", recoveryClassification, err)
 }

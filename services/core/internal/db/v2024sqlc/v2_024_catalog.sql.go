@@ -158,7 +158,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -211,6 +211,7 @@ func (q *Queries) GetCatalogPublishLedgerForRecovery(ctx context.Context, db DBT
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
+		&i.IdentityBindingSetHash,
 	)
 	return i, err
 }
@@ -223,7 +224,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -282,6 +283,7 @@ func (q *Queries) GetCatalogPublishLedgersBySourceImportRun(ctx context.Context,
 			&i.ApprovedRowCount,
 			&i.ListingFanoutUpdatedCount,
 			&i.ApplyLedgerID,
+			&i.IdentityBindingSetHash,
 		); err != nil {
 			return nil, err
 		}
@@ -421,7 +423,7 @@ INSERT INTO catalog_publish_ledger (
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, listing_fanout_updated_count,
   stock_created_count, stock_updated_count, idempotency_key_hash,
-  apply_ledger_id, created_at
+  apply_ledger_id, identity_binding_set_hash, created_at
 )
 VALUES (
   $1, $2, $3, $4, $5,
@@ -431,7 +433,7 @@ VALUES (
   $18, $19, $20,
   $21, $22, $23,
   $24, $25, $26,
-  $27::uuid, now()
+  $27::uuid, $28::text, now()
 )
 RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   source_import_run_id, actor_id, approved_by_actor_id, approved_at,
@@ -440,7 +442,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 `
 
 type InsertCatalogPublishLedgerParams struct {
@@ -471,6 +473,7 @@ type InsertCatalogPublishLedgerParams struct {
 	StockUpdatedCount         int32
 	IdempotencyKeyHash        string
 	ApplyLedgerID             sql.NullString
+	IdentityBindingSetHash    sql.NullString
 }
 
 func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg InsertCatalogPublishLedgerParams) (CatalogPublishLedger, error) {
@@ -502,6 +505,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		arg.StockUpdatedCount,
 		arg.IdempotencyKeyHash,
 		arg.ApplyLedgerID,
+		arg.IdentityBindingSetHash,
 	)
 	var i CatalogPublishLedger
 	err := row.Scan(
@@ -533,6 +537,7 @@ func (q *Queries) InsertCatalogPublishLedger(ctx context.Context, db DBTX, arg I
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
+		&i.IdentityBindingSetHash,
 	)
 	return i, err
 }
@@ -592,7 +597,7 @@ SELECT tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 FROM catalog_publish_ledger
 WHERE tenant_id = $1
   AND store_id = $2
@@ -663,6 +668,7 @@ func (q *Queries) ListCatalogPublishLedgersForRecovery(ctx context.Context, db D
 			&i.ApprovedRowCount,
 			&i.ListingFanoutUpdatedCount,
 			&i.ApplyLedgerID,
+			&i.IdentityBindingSetHash,
 		); err != nil {
 			return nil, err
 		}
@@ -902,6 +908,61 @@ func (q *Queries) ListPublishedListings(ctx context.Context, db DBTX, arg ListPu
 	return items, nil
 }
 
+const lockCatalogCategories = `-- name: LockCatalogCategories :many
+SELECT tenant_id, store_id, outlet_id, category_id, parent_category_id,
+  display_name, sort_order, status, created_at, updated_at
+FROM category
+WHERE tenant_id = $1
+  AND store_id = $2
+  AND outlet_id = $3
+  AND category_id = ANY($4::uuid[])
+ORDER BY category_id::text
+FOR UPDATE
+`
+
+type LockCatalogCategoriesParams struct {
+	TenantID    string
+	StoreID     string
+	OutletID    string
+	CategoryIds []string
+}
+
+func (q *Queries) LockCatalogCategories(ctx context.Context, db DBTX, arg LockCatalogCategoriesParams) ([]Category, error) {
+	rows, err := db.Query(ctx, lockCatalogCategories,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.CategoryIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Category{}
+	for rows.Next() {
+		var i Category
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.CategoryID,
+			&i.ParentCategoryID,
+			&i.DisplayName,
+			&i.SortOrder,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCatalogListings = `-- name: LockCatalogListings :many
 SELECT tenant_id, store_id, outlet_id, listing_id, product_id, category_id,
   mrp_paise, selling_price_paise, is_orderable, primary_image_state, status,
@@ -1080,6 +1141,64 @@ func (q *Queries) LockCatalogPublishScope(ctx context.Context, db DBTX, arg Lock
 	var outlet_id string
 	err := row.Scan(&outlet_id)
 	return outlet_id, err
+}
+
+const lockCatalogStockSnapshots = `-- name: LockCatalogStockSnapshots :many
+SELECT tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+  quantity_available, stock_state, source_import_run_id, freshness_at,
+  version, created_at, updated_at
+FROM stock_snapshot
+WHERE tenant_id = $1
+  AND store_id = $2
+  AND outlet_id = $3
+  AND stock_snapshot_id = ANY($4::uuid[])
+ORDER BY listing_id::text, stock_snapshot_id::text
+FOR UPDATE
+`
+
+type LockCatalogStockSnapshotsParams struct {
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	StockSnapshotIds []string
+}
+
+func (q *Queries) LockCatalogStockSnapshots(ctx context.Context, db DBTX, arg LockCatalogStockSnapshotsParams) ([]StockSnapshot, error) {
+	rows, err := db.Query(ctx, lockCatalogStockSnapshots,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.StockSnapshotIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StockSnapshot{}
+	for rows.Next() {
+		var i StockSnapshot
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.StockSnapshotID,
+			&i.ListingID,
+			&i.QuantityAvailable,
+			&i.StockState,
+			&i.SourceImportRunID,
+			&i.FreshnessAt,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readCatalogCheckoutClassificationState = `-- name: ReadCatalogCheckoutClassificationState :one
@@ -1363,6 +1482,49 @@ func (q *Queries) ReadCatalogPublishStateItems(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const readCatalogStockProjection = `-- name: ReadCatalogStockProjection :one
+SELECT tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+  quantity_available, stock_state, source_import_run_id, freshness_at,
+  version, created_at, updated_at
+FROM stock_snapshot
+WHERE tenant_id = $1::uuid
+  AND store_id = $2::uuid
+  AND outlet_id = $3::uuid
+  AND listing_id = $4::uuid
+`
+
+type ReadCatalogStockProjectionParams struct {
+	TenantID  string
+	StoreID   string
+	OutletID  string
+	ListingID string
+}
+
+func (q *Queries) ReadCatalogStockProjection(ctx context.Context, db DBTX, arg ReadCatalogStockProjectionParams) (StockSnapshot, error) {
+	row := db.QueryRow(ctx, readCatalogStockProjection,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ListingID,
+	)
+	var i StockSnapshot
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.StockSnapshotID,
+		&i.ListingID,
+		&i.QuantityAvailable,
+		&i.StockState,
+		&i.SourceImportRunID,
+		&i.FreshnessAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const readCheckoutListingSnapshot = `-- name: ReadCheckoutListingSnapshot :one
 SELECT
   l.tenant_id, l.store_id, l.outlet_id, l.listing_id, l.product_id,
@@ -1486,6 +1648,17 @@ func (q *Queries) ReadCheckoutListingSnapshot(ctx context.Context, db DBTX, arg 
 	return i, err
 }
 
+const readCurrentTransactionTenantID = `-- name: ReadCurrentTransactionTenantID :one
+SELECT COALESCE(current_setting('app.tenant_id', true), '')::text AS tenant_id
+`
+
+func (q *Queries) ReadCurrentTransactionTenantID(ctx context.Context, db DBTX) (string, error) {
+	row := db.QueryRow(ctx, readCurrentTransactionTenantID)
+	var tenant_id string
+	err := row.Scan(&tenant_id)
+	return tenant_id, err
+}
+
 const reclassifyCatalogPublishLedgerRepairRequired = `-- name: ReclassifyCatalogPublishLedgerRepairRequired :one
 UPDATE catalog_publish_ledger
 SET classification = 'repair_required'
@@ -1507,7 +1680,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 `
 
 type ReclassifyCatalogPublishLedgerRepairRequiredParams struct {
@@ -1566,6 +1739,7 @@ func (q *Queries) ReclassifyCatalogPublishLedgerRepairRequired(ctx context.Conte
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
+		&i.IdentityBindingSetHash,
 	)
 	return i, err
 }
@@ -1591,7 +1765,7 @@ RETURNING tenant_id, store_id, outlet_id, publish_ledger_id,
   category_updated_count, product_created_count, product_updated_count,
   listing_created_count, listing_updated_count, stock_created_count,
   stock_updated_count, idempotency_key_hash, created_at, approved_row_count,
-  listing_fanout_updated_count, apply_ledger_id
+  listing_fanout_updated_count, apply_ledger_id, identity_binding_set_hash
 `
 
 type RecoverCatalogPublishLedgerAppliedParams struct {
@@ -1650,6 +1824,74 @@ func (q *Queries) RecoverCatalogPublishLedgerApplied(ctx context.Context, db DBT
 		&i.ApprovedRowCount,
 		&i.ListingFanoutUpdatedCount,
 		&i.ApplyLedgerID,
+		&i.IdentityBindingSetHash,
+	)
+	return i, err
+}
+
+const replaceCatalogBootstrapStockSnapshot = `-- name: ReplaceCatalogBootstrapStockSnapshot :one
+UPDATE stock_snapshot
+SET quantity_available = $1,
+    stock_state = $2,
+    source_import_run_id = $3::uuid,
+    freshness_at = $4
+WHERE tenant_id = $5::uuid
+  AND store_id = $6::uuid
+  AND outlet_id = $7::uuid
+  AND stock_snapshot_id = $8::uuid
+  AND listing_id = $9::uuid
+  AND quantity_available = '0.000'
+  AND stock_state = 'unknown'
+  AND source_import_run_id = $10::uuid
+  AND freshness_at = $11
+  AND version = 1
+RETURNING tenant_id, store_id, outlet_id, stock_snapshot_id, listing_id,
+  quantity_available, stock_state, source_import_run_id, freshness_at,
+  version, created_at, updated_at
+`
+
+type ReplaceCatalogBootstrapStockSnapshotParams struct {
+	QuantityAvailable          string
+	StockState                 string
+	NewSourceImportRunID       string
+	NewFreshnessAt             time.Time
+	TenantID                   string
+	StoreID                    string
+	OutletID                   string
+	StockSnapshotID            string
+	ListingID                  string
+	BootstrapSourceImportRunID string
+	BootstrapFreshnessAt       time.Time
+}
+
+func (q *Queries) ReplaceCatalogBootstrapStockSnapshot(ctx context.Context, db DBTX, arg ReplaceCatalogBootstrapStockSnapshotParams) (StockSnapshot, error) {
+	row := db.QueryRow(ctx, replaceCatalogBootstrapStockSnapshot,
+		arg.QuantityAvailable,
+		arg.StockState,
+		arg.NewSourceImportRunID,
+		arg.NewFreshnessAt,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.StockSnapshotID,
+		arg.ListingID,
+		arg.BootstrapSourceImportRunID,
+		arg.BootstrapFreshnessAt,
+	)
+	var i StockSnapshot
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.OutletID,
+		&i.StockSnapshotID,
+		&i.ListingID,
+		&i.QuantityAvailable,
+		&i.StockState,
+		&i.SourceImportRunID,
+		&i.FreshnessAt,
+		&i.Version,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

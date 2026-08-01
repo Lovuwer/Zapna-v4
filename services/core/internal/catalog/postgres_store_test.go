@@ -3,6 +3,8 @@ package catalog
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -64,21 +66,13 @@ func TestPublishPostgresRuntimePassesSameCallerTransactionToReadinessAndCompleti
 	}
 }
 
-func TestBindCatalogPublishTransactionUsesExactCallerTransactionWithoutBeginningAnother(t *testing.T) {
-	tx := &catalogRuntimeTestTx{}
-	publisher, err := BindCatalogPublishTransaction(tx)
+func TestCatalogPublishHasOnlyContextAwareBinder(t *testing.T) {
+	source, err := os.ReadFile("postgres_store.go")
 	if err != nil {
-		t.Fatalf("bind catalog publish transaction: %v", err)
+		t.Fatalf("read postgres store source: %v", err)
 	}
-	queries, ok := publisher.queries.(publishApplyPostgresQueries)
-	if !ok {
-		t.Fatalf("bound query type = %T, want publishApplyPostgresQueries", publisher.queries)
-	}
-	if queries.tx != tx {
-		t.Fatalf("bound transaction = %p, want exact caller transaction %p", queries.tx, tx)
-	}
-	if _, err := BindCatalogPublishTransaction(nil); err == nil {
-		t.Fatal("nil caller transaction was accepted")
+	if strings.Contains(string(source), "BindCatalogPublishTransaction") {
+		t.Fatal("scope-free catalog publish binder remains exported")
 	}
 }
 

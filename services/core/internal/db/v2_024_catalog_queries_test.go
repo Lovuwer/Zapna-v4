@@ -90,6 +90,96 @@ func TestV2024CatalogSQLCSourceMatchesPublishedReadContract(t *testing.T) {
 	}
 }
 
+func TestCatalogIdentityLockQueriesHaveFullScopeAndStableOrder(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_024_catalog.sql")
+	if err != nil {
+		t.Fatalf("read identity query source: %v", err)
+	}
+	sqlText := string(content)
+	queryBlock := func(name string) string {
+		start := strings.Index(sqlText, "-- name: "+name)
+		if start < 0 {
+			return ""
+		}
+		block := sqlText[start:]
+		if end := strings.Index(block[len("-- name: "):], "\n-- name:"); end >= 0 {
+			block = block[:len("-- name: ")+end]
+		}
+		return block
+	}
+	lockText := strings.Join([]string{
+		queryBlock("LockCatalogCategories :many"),
+		queryBlock("LockCatalogProducts :many"),
+		queryBlock("LockCatalogListings :many"),
+		queryBlock("LockCatalogStockSnapshots :many"),
+	}, "\n")
+	for _, fragment := range []string{
+		"-- name: LockCatalogCategories :many",
+		"-- name: LockCatalogProducts :many",
+		"-- name: LockCatalogListings :many",
+		"-- name: LockCatalogStockSnapshots :many",
+		"tenant_id = @tenant_id",
+		"AND store_id = @store_id",
+		"AND outlet_id = @outlet_id",
+		"ORDER BY category_id::text",
+		"ORDER BY product_id::text",
+		"ORDER BY listing_id::text",
+		"ORDER BY listing_id::text, stock_snapshot_id::text",
+		"FOR UPDATE",
+	} {
+		if !strings.Contains(lockText, fragment) {
+			t.Fatalf("identity query source missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{"barcode =", "local_sku =", "display_name =", "ILIKE"} {
+		if strings.Contains(lockText, forbidden) {
+			t.Fatalf("identity lock query contains forbidden inference predicate %q", forbidden)
+		}
+	}
+}
+
+func TestCatalogIdentityReceiptMigrationUsesExplicitNullBranchesAndImmutableHash(t *testing.T) {
+	content, err := os.ReadFile("../../migrations/202608010024_v2_024_catalog_publish_identity_receipt.sql")
+	if err != nil {
+		t.Fatalf("read receipt migration: %v", err)
+	}
+	sqlText := string(content)
+	for _, fragment := range []string{
+		"identity_binding_set_hash",
+		"catalog_publish_ledger_identity_binding_set_hash_shape_check",
+		"identity_binding_set_hash IS NULL",
+		"identity_binding_set_hash IS NOT NULL",
+		"catalog_publish_ledger_require_identity_binding_hash",
+		"catalog_publish_ledger_forbid_identity_binding_hash_change",
+		"BEFORE INSERT",
+		"BEFORE UPDATE OF identity_binding_set_hash",
+	} {
+		if !strings.Contains(sqlText, fragment) {
+			t.Fatalf("receipt migration missing %q", fragment)
+		}
+	}
+}
+
+func TestV2024IdentityLockAdapterSurface(t *testing.T) {
+	var _ interface {
+		LockCatalogCategories(context.Context, LockCatalogCategoriesParams) ([]CatalogCategory, error)
+		LockCatalogProducts(context.Context, LockCatalogProductsParams) ([]CatalogProduct, error)
+		LockCatalogListings(context.Context, LockCatalogListingsParams) ([]CatalogListing, error)
+		LockCatalogStockSnapshots(context.Context, LockCatalogStockSnapshotsParams) ([]StockSnapshot, error)
+	} = (*V2024Queries)(nil)
+}
+
+func TestV2024IdentityTenantReadUsesGeneratedQuery(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_024_catalog.sql")
+	if err != nil {
+		t.Fatalf("read identity query source: %v", err)
+	}
+	sqlText := string(content)
+	if !strings.Contains(sqlText, "-- name: ReadCurrentTransactionTenantID :one") || !strings.Contains(sqlText, "COALESCE(current_setting('app.tenant_id', true), '')") {
+		t.Fatal("transaction tenant identity must be a named generated query")
+	}
+}
+
 func TestV2024CatalogVisibleVersionsIgnoreLineageOnlyChanges(t *testing.T) {
 	content, err := os.ReadFile("queries/v2_024_catalog.sql")
 	if err != nil {
