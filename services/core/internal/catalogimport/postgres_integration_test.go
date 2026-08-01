@@ -196,6 +196,9 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCatalogIdentitySQLGoHashParity(t, ctx, pool, creator, bound.Binding)
+	assertCatalogIdentityTypedBindMisuseDenied(t, ctx, pool, creator, bound.Binding, integrationParse)
+	assertAcceptedCatalogIdentityDormancyDenied(t, ctx, pool, creator, bound.Binding)
 	assertCatalogIdentityRuntimeFunctionACLs(t, ctx, pool)
 	privateMutationErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
@@ -593,6 +596,132 @@ func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *test
 	}
 }
 
+func assertCatalogIdentitySQLGoHashParity(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+) {
+	t.Helper()
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	vectors := [][]string{
+		append([]string{catalogIdentityBindingHashDomain}, identityBindingHashFields(scope, binding)...),
+		{"zapna.catalog-import.identity-binding.v1", "ascii", "हिंदी", "emoji-🥬", ""},
+	}
+	for index, fields := range vectors {
+		want := hashLengthPrefixed(fields[0], fields[1:]...)
+		var got string
+		if err := admin.QueryRow(ctx,
+			`SELECT public.catalog_identity_binding_hash_v1($1::text[])`,
+			fields,
+		).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("SQL/Go identity hash parity vector %d: got=%s want=%s", index, got, want)
+		}
+	}
+}
+
+func assertCatalogIdentityTypedBindMisuseDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+	parseRunID string,
+) {
+	t.Helper()
+	tenantID, err := postgresUUID(scope.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeID, err := postgresUUID(scope.StoreID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outletID, err := postgresUUID(scope.OutletID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parseID, err := postgresUUID(parseRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	malformed := binding
+	malformed.StagedRowID = uuid.NewString()
+	malformed.BindingHash = "sha256:" + strings.Repeat("9", 64)
+	params := identityBindingInsertParams(postgresScope{
+		tenantID: tenantID,
+		storeID:  storeID,
+		outletID: outletID,
+	}, malformed)
+	params.AttemptID, err = postgresUUID(uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	params.ParseRunID = parseID
+	misuseErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).InsertCatalogIdentityBinding(ctx, tx, params)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(misuseErr, &postgresErr) ||
+		(postgresErr.Code != "42501" && postgresErr.Code != "23514") {
+		t.Fatalf("typed identity bind misuse error=%v, want SQLSTATE 42501/23514", misuseErr)
+	}
+}
+
+func assertAcceptedCatalogIdentityDormancyDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+) {
+	t.Helper()
+	tenantID, _ := postgresUUID(scope.TenantID)
+	storeID, _ := postgresUUID(scope.StoreID)
+	outletID, _ := postgresUUID(scope.OutletID)
+	allocationID, _ := postgresUUID(binding.Category.EntityID)
+	importRunID, _ := postgresUUID(binding.ImportRunID)
+	decisionID, _ := postgresUUID(binding.DecisionID)
+	bindingID, _ := postgresUUID(binding.BindingID)
+	attemptID, _ := postgresUUID(uuid.NewString())
+	dormancyErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).DormantCatalogIdentityAllocation(
+			ctx,
+			tx,
+			coredb.DormantCatalogIdentityAllocationParams{
+				AttemptID: attemptID,
+				TenantID:  tenantID, StoreID: storeID, OutletID: outletID,
+				AllocationID: allocationID, EntityKind: "category",
+				ImportRunID: importRunID, DecisionID: decisionID, BindingID: bindingID,
+				BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
+			},
+		)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(dormancyErr, &postgresErr) || postgresErr.Code != "42501" {
+		t.Fatalf("accepted-current allocation dormancy error=%v, want SQLSTATE 42501", dormancyErr)
+	}
+}
+
 func assertCatalogIdentityRuntimeFunctionACLs(
 	t *testing.T,
 	ctx context.Context,
@@ -616,6 +745,7 @@ func assertCatalogIdentityRuntimeFunctionACLs(
 		"catalog_identity_attempt_authorized_v1(text, uuid, uuid)":                                                              false,
 		"catalog_import_run_identity_binding_state_guard()":                                                                     false,
 		"catalog_identity_rebind_marker_v1(uuid, uuid, uuid, uuid, bigint, uuid)":                                               false,
+		"catalog_identity_binding_hash_v1(text[])":                                                                              false,
 	}
 	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
@@ -643,6 +773,7 @@ func assertCatalogIdentityRuntimeFunctionACLs(
 			"catalog_identity_attempt_authorized_v1",
 			"catalog_import_run_identity_binding_state_guard",
 			"catalog_identity_rebind_marker_v1",
+			"catalog_identity_binding_hash_v1",
 		})
 		if err != nil {
 			return err

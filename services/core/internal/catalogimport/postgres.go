@@ -238,7 +238,7 @@ func (store *PostgresStore) BindCatalogIdentity(
 		if !validSHA256Digest(approvedRowHash) {
 			return stalePreviewProblem()
 		}
-		locked.ApprovedRowHash = approvedRowHash
+		locked.ApprovedRowHash = pgtype.Text{String: approvedRowHash, Valid: true}
 		identityTx, err := catalog.BindCatalogIdentity(ctx, tx, catalog.CatalogScope{
 			TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID,
 		})
@@ -317,6 +317,9 @@ func (store *PostgresStore) BindCatalogIdentity(
 			bindingID = newBindingID.String()
 		}
 		binding := catalogIdentityBindingFromResolution(scope, locked, resolutions[0], bindingID)
+		if bindingErr == nil {
+			binding.BindingVersion = uint64(currentBinding.BindingVersion)
+		}
 		binding, err = NormalizeCatalogIdentityBinding(scope, binding)
 		if err != nil {
 			return err
@@ -328,6 +331,11 @@ func (store *PostgresStore) BindCatalogIdentity(
 		for _, allocation := range identityBindingAllocations(binding) {
 			desiredAllocations[string(allocation.kind)+":"+allocation.id] = struct{}{}
 		}
+		inserted, err := queries.InsertCatalogIdentityBinding(ctx, tx, insertParams)
+		if err != nil {
+			return err
+		}
+		binding = catalogIdentityBindingFromInsert(inserted)
 		retainedAllocations := make(map[string]struct{}, len(allocationRows))
 		dormantAllocations := make(map[string]db.LockCatalogIdentityAllocationsForBindingRow, len(allocationRows))
 		for _, allocation := range allocationRows {
@@ -357,11 +365,6 @@ func (store *PostgresStore) BindCatalogIdentity(
 				return catalog.ErrCatalogIdentityAllocationInvalid
 			}
 		}
-		inserted, err := queries.InsertCatalogIdentityBinding(ctx, tx, insertParams)
-		if err != nil {
-			return err
-		}
-		binding = catalogIdentityBindingFromInsert(inserted)
 		for _, allocation := range identityBindingAllocations(binding) {
 			key := string(allocation.kind) + ":" + allocation.id
 			if _, retained := retainedAllocations[key]; retained {
@@ -1133,6 +1136,16 @@ func (store *PostgresStore) Decide(
 			}
 		}
 		row.DecisionVersion++
+		preview.Rows[rowIndex] = row
+		recomputed, err := BuildPreview(PreviewInput{
+			TenantID: preview.TenantID, StoreID: preview.StoreID, OutletID: preview.OutletID,
+			ParseRunID: preview.ParseRunID, ParseRunVersion: preview.ParseRunVersion,
+			MappingProfile: preview.MappingProfile, StockMutationMode: preview.StockMutationMode, Rows: preview.Rows,
+		})
+		if err != nil {
+			return err
+		}
+		row = recomputed.Rows[rowIndex]
 		parseRunID, err := postgresUUID(preview.ParseRunID)
 		if err != nil {
 			return err
@@ -1152,15 +1165,6 @@ func (store *PostgresStore) Decide(
 			return err
 		}
 		if err := deactivateCatalogIdentityBindingForDecision(ctx, tx, queries, ids, importRunID, updated.DecisionID, attemptUUID); err != nil {
-			return err
-		}
-		preview.Rows[rowIndex] = row
-		recomputed, err := BuildPreview(PreviewInput{
-			TenantID: preview.TenantID, StoreID: preview.StoreID, OutletID: preview.OutletID,
-			ParseRunID: preview.ParseRunID, ParseRunVersion: preview.ParseRunVersion,
-			MappingProfile: preview.MappingProfile, StockMutationMode: preview.StockMutationMode, Rows: preview.Rows,
-		})
-		if err != nil {
 			return err
 		}
 		provenanceHash, err := previewProvenanceHash(recomputed)
@@ -1802,6 +1806,10 @@ func upsertPreviewDecision(
 	if row.Decision != DecisionAccept || expectedRowVersion > 0 {
 		reviewer = pgtype.Text{String: scope.ActorID, Valid: true}
 	}
+	var approvedRowHash pgtype.Text
+	if validSHA256Digest(row.ApprovedRowHash) {
+		approvedRowHash = pgtype.Text{String: row.ApprovedRowHash, Valid: true}
+	}
 	return queries.UpsertCatalogImportRowDecision(ctx, tx, db.UpsertCatalogImportRowDecisionParams{
 		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
 		ImportRunID: importRunID, ParseRunID: parseRunID,
@@ -1810,6 +1818,7 @@ func upsertPreviewDecision(
 		ValidationErrorsJson: issuesJSON, WarningsJson: duplicatesJSON,
 		ObservationProvenanceJson: observationJSON, ObservationProvenanceHash: observationHash,
 		ReviewedByActorID: reviewer, RowHash: row.Coordinate.RowSHA256,
+		ApprovedRowHash:    approvedRowHash,
 		ExpectedRowVersion: expectedRowVersion,
 	})
 }
@@ -2171,7 +2180,7 @@ func catalogIdentityBindingFromResolution(scope Scope, locked db.LockCatalogIden
 	return CatalogIdentityBinding{
 		BindingID: bindingID, ImportRunID: postgresUUIDString(locked.ImportRunID),
 		DecisionID: postgresUUIDString(locked.DecisionID), StagedRowID: postgresUUIDString(locked.StagedRowID),
-		DecisionVersion: uint64(locked.DecisionVersion), ApprovedRowHash: locked.ApprovedRowHash,
+		DecisionVersion: uint64(locked.DecisionVersion), ApprovedRowHash: locked.ApprovedRowHash.String,
 		Category:        catalogEntityBindingFromResolved(resolution.Category),
 		Product:         catalogEntityBindingFromResolved(resolution.Product),
 		Listing:         catalogEntityBindingFromResolved(resolution.Listing),

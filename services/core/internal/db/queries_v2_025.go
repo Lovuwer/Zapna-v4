@@ -1785,7 +1785,7 @@ SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
        run.identity_binding_set_hash,
        run.state AS run_state, decision.decision_id,
        decision.staged_row_id, decision.row_version AS decision_version,
-       decision.row_hash AS approved_row_hash, decision.decision
+       decision.approved_row_hash, decision.decision
 FROM catalog_import_run run
 JOIN catalog_import_row_decision decision
   ON decision.tenant_id=run.tenant_id AND decision.store_id=run.store_id
@@ -1813,7 +1813,7 @@ type LockCatalogIdentityBindingContextRow struct {
 	DecisionID             pgtype.UUID
 	StagedRowID            pgtype.UUID
 	DecisionVersion        int64
-	ApprovedRowHash        string
+	ApprovedRowHash        pgtype.Text
 	Decision               string
 }
 
@@ -3023,7 +3023,7 @@ INSERT INTO catalog_import_row_decision (
   tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
   staged_row_id, decision, normalized_approved_json, validation_errors_json,
   warnings_json, observation_provenance_json, observation_provenance_hash,
-  reviewed_by_actor_id, row_version, row_hash
+  reviewed_by_actor_id, row_version, row_hash, approved_row_hash
 ) VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::uuid, $6::uuid, $7::uuid, $8::text,
@@ -3031,7 +3031,7 @@ INSERT INTO catalog_import_row_decision (
   $11::jsonb, $12::jsonb,
   $13::text,
   $14::text, 1,
-  $15::text
+  $15::text, $16::text
 )
 ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)
 DO UPDATE SET
@@ -3044,8 +3044,9 @@ DO UPDATE SET
   reviewed_by_actor_id=EXCLUDED.reviewed_by_actor_id,
   row_version=catalog_import_row_decision.row_version+1,
   row_hash=EXCLUDED.row_hash,
+  approved_row_hash=EXCLUDED.approved_row_hash,
   updated_at=statement_timestamp()
-WHERE catalog_import_row_decision.row_version = $16::bigint
+WHERE catalog_import_row_decision.row_version = $17::bigint
   AND EXISTS (
     SELECT 1 FROM catalog_import_run run
     WHERE run.tenant_id=EXCLUDED.tenant_id AND run.store_id=EXCLUDED.store_id
@@ -3071,6 +3072,7 @@ type UpsertCatalogImportRowDecisionParams struct {
 	ObservationProvenanceHash string
 	ReviewedByActorID         pgtype.Text
 	RowHash                   string
+	ApprovedRowHash           pgtype.Text
 	ExpectedRowVersion        int64
 }
 
@@ -3100,6 +3102,7 @@ func (q *Queries) UpsertCatalogImportRowDecision(ctx context.Context, db DBTX, a
 		arg.ObservationProvenanceHash,
 		arg.ReviewedByActorID,
 		arg.RowHash,
+		arg.ApprovedRowHash,
 		arg.ExpectedRowVersion,
 	)
 	var i UpsertCatalogImportRowDecisionRow

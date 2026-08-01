@@ -111,7 +111,7 @@ INSERT INTO catalog_import_row_decision (
   tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
   staged_row_id, decision, normalized_approved_json, validation_errors_json,
   warnings_json, observation_provenance_json, observation_provenance_hash,
-  reviewed_by_actor_id, row_version, row_hash
+  reviewed_by_actor_id, row_version, row_hash, approved_row_hash
 ) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
   @parse_run_id::uuid, @decision_id::uuid, @staged_row_id::uuid, @decision::text,
@@ -119,7 +119,7 @@ INSERT INTO catalog_import_row_decision (
   @warnings_json::jsonb, @observation_provenance_json::jsonb,
   @observation_provenance_hash::text,
   sqlc.narg('reviewed_by_actor_id')::text, 1,
-  @row_hash::text
+  @row_hash::text, sqlc.narg('approved_row_hash')::text
 )
 ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, staged_row_id)
 DO UPDATE SET
@@ -132,6 +132,7 @@ DO UPDATE SET
   reviewed_by_actor_id=EXCLUDED.reviewed_by_actor_id,
   row_version=catalog_import_row_decision.row_version+1,
   row_hash=EXCLUDED.row_hash,
+  approved_row_hash=EXCLUDED.approved_row_hash,
   updated_at=statement_timestamp()
 WHERE catalog_import_row_decision.row_version = @expected_row_version::bigint
   AND EXISTS (
@@ -308,7 +309,7 @@ SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
        run.identity_binding_set_hash,
        run.state AS run_state, decision.decision_id,
        decision.staged_row_id, decision.row_version AS decision_version,
-       decision.row_hash AS approved_row_hash, decision.decision
+       decision.approved_row_hash, decision.decision
 FROM catalog_import_run run
 JOIN catalog_import_row_decision decision
   ON decision.tenant_id=run.tenant_id AND decision.store_id=run.store_id

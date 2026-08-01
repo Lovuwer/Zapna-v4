@@ -1,5 +1,16 @@
 -- +goose Up
 
+ALTER TABLE public.catalog_import_row_decision
+  ADD COLUMN IF NOT EXISTS approved_row_hash text;
+ALTER TABLE public.catalog_import_row_decision
+  DROP CONSTRAINT IF EXISTS catalog_import_row_decision_approved_row_hash_check;
+ALTER TABLE public.catalog_import_row_decision
+  ADD CONSTRAINT catalog_import_row_decision_approved_row_hash_check
+  CHECK (
+    approved_row_hash IS NULL
+    OR approved_row_hash ~ '^sha256:[0-9a-f]{64}$'
+  );
+
 -- Revoked attempts remain immutable history, while a reopened run needs one
 -- new current apply attempt.
 ALTER TABLE public.catalog_apply_ledger
@@ -149,6 +160,9 @@ DECLARE
   parent_state text;
   parent_hash text;
   parent_version bigint;
+  parent_decision_version bigint;
+  decision_state text;
+  decision_version bigint;
   parent_references_allocation boolean;
   expected_marker text;
 BEGIN
@@ -170,15 +184,31 @@ BEGIN
       RETURN NEW;
     END IF;
     IF OLD.lifecycle = 'reserved' AND NEW.lifecycle = 'dormant' THEN
-      SELECT b.binding_state, b.binding_hash, b.binding_version
-        INTO parent_state, parent_hash, parent_version
+      SELECT b.binding_state,b.binding_hash,b.binding_version,b.decision_version,
+             d.decision,d.row_version,
+             ((OLD.entity_kind='category' AND b.category_disposition='create_new' AND OLD.allocation_id=b.category_id)
+           OR (OLD.entity_kind='product' AND b.product_disposition='create_new' AND OLD.allocation_id=b.product_id)
+           OR (OLD.entity_kind='listing' AND b.listing_disposition='create_new' AND OLD.allocation_id=b.listing_id)
+           OR (OLD.entity_kind='stock' AND b.stock_disposition='create_new' AND OLD.allocation_id=b.stock_id))
+        INTO parent_state,parent_hash,parent_version,parent_decision_version,
+             decision_state,decision_version,parent_references_allocation
         FROM public.catalog_import_identity_binding b
+        JOIN public.catalog_import_row_decision d
+          ON d.tenant_id=b.tenant_id AND d.store_id=b.store_id
+         AND d.outlet_id=b.outlet_id AND d.import_run_id=b.import_run_id
+         AND d.decision_id=b.decision_id
        WHERE b.tenant_id=OLD.tenant_id AND b.store_id=OLD.store_id
-         AND b.outlet_id=OLD.outlet_id AND b.binding_id=OLD.binding_id;
+         AND b.outlet_id=OLD.outlet_id AND b.import_run_id=OLD.import_run_id
+         AND b.decision_id=OLD.decision_id AND b.binding_id=OLD.binding_id
+       FOR UPDATE OF b,d;
       IF NEW.binding_hash IS DISTINCT FROM OLD.binding_hash
          OR NEW.binding_version IS DISTINCT FROM OLD.binding_version
-         OR parent_state <> 'active' OR parent_hash IS DISTINCT FROM OLD.binding_hash
-         OR parent_version IS DISTINCT FROM OLD.binding_version THEN
+         OR parent_state <> 'active'
+         OR (
+           decision_state IN ('accept','edit_accept')
+           AND decision_version IS NOT DISTINCT FROM parent_decision_version
+           AND parent_references_allocation
+         ) THEN
         RAISE EXCEPTION 'catalog identity allocation binding mismatch' USING ERRCODE = '42501';
       END IF;
       NEW.updated_at := statement_timestamp();
@@ -487,10 +517,38 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE n bigint;
+DECLARE decision_state text;
+DECLARE decision_version bigint;
+DECLARE binding_decision_version bigint;
+DECLARE binding_state text;
+DECLARE binding_references_allocation boolean;
 BEGIN
   IF NOT public.catalog_identity_attempt_authorized_v1(
        'catalog_import.decision',p_tenant_id,p_attempt_id) THEN
     RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  SELECT d.decision,d.row_version,b.decision_version,b.binding_state,
+         ((p_entity_kind='category' AND b.category_disposition='create_new' AND p_allocation_id=b.category_id)
+       OR (p_entity_kind='product' AND b.product_disposition='create_new' AND p_allocation_id=b.product_id)
+       OR (p_entity_kind='listing' AND b.listing_disposition='create_new' AND p_allocation_id=b.listing_id)
+       OR (p_entity_kind='stock' AND b.stock_disposition='create_new' AND p_allocation_id=b.stock_id))
+    INTO decision_state,decision_version,binding_decision_version,binding_state,
+         binding_references_allocation
+  FROM public.catalog_import_identity_binding b
+  JOIN public.catalog_import_row_decision d
+    ON d.tenant_id=b.tenant_id AND d.store_id=b.store_id
+   AND d.outlet_id=b.outlet_id AND d.import_run_id=b.import_run_id
+   AND d.decision_id=b.decision_id
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
+    AND b.outlet_id=p_outlet_id AND b.import_run_id=p_import_run_id
+    AND b.decision_id=p_decision_id AND b.binding_id=p_binding_id
+  FOR UPDATE OF b,d;
+  IF NOT FOUND OR binding_state<>'active' OR (
+    decision_state IN ('accept','edit_accept')
+    AND decision_version IS NOT DISTINCT FROM binding_decision_version
+    AND binding_references_allocation
+  ) THEN
+    RAISE EXCEPTION 'catalog identity allocation remains accepted' USING ERRCODE='42501';
   END IF;
   UPDATE public.catalog_identity_allocation_registry SET
     lifecycle='dormant',updated_at=statement_timestamp()
@@ -816,8 +874,25 @@ END;
 $$;
 -- +goose StatementEnd
 
--- Typed public bind command. The JSON row constructor remains private to the
--- owner implementation and is never executable by runtime.
+-- Exact byte-length-prefixed hash primitive shared by the typed bind command.
+-- Its input array begins with the domain and then follows Go's canonical field
+-- order. Runtime cannot execute this private parity primitive.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.catalog_identity_binding_hash_v1(p_fields text[])
+RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT 'sha256:' || encode(
+    sha256(convert_to(string_agg(octet_length(value)::text || ':' || value, '' ORDER BY ordinal), 'UTF8')),
+    'hex')
+  FROM unnest(p_fields) WITH ORDINALITY AS input(value,ordinal)
+$$;
+-- +goose StatementEnd
+
+-- Typed public bind command. It locks and proves the exact accepted decision,
+-- canonical field vocabulary and expected prior binding before the private
+-- JSON row constructor can execute.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.bind_catalog_identity_v1(
   p_attempt_id uuid,p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,
@@ -835,10 +910,144 @@ CREATE OR REPLACE FUNCTION public.bind_catalog_identity_v1(
   p_resolver_version text,p_binding_hash text,p_binding_version bigint,
   p_binding_state text,p_frozen_at timestamptz
 ) RETURNS SETOF public.catalog_import_identity_binding
-LANGUAGE sql VOLATILE SECURITY DEFINER
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-  SELECT * FROM public.mutate_catalog_identity_binding_v1(
+DECLARE
+  locked record;
+  prior public.catalog_import_identity_binding;
+  canonical_hash text;
+BEGIN
+  IF NOT public.catalog_identity_attempt_authorized_v1(
+       'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
+    RAISE EXCEPTION 'catalog identity mutation authority required' USING ERRCODE='42501';
+  END IF;
+  SELECT r.state AS run_state,r.parse_run_id,d.decision,d.staged_row_id,
+         d.row_version,d.approved_row_hash AS row_hash
+    INTO locked
+  FROM public.catalog_import_run r
+  JOIN public.catalog_import_row_decision d
+    ON d.tenant_id=r.tenant_id AND d.store_id=r.store_id
+   AND d.outlet_id=r.outlet_id AND d.import_run_id=r.import_run_id
+  WHERE r.tenant_id=p_tenant_id AND r.store_id=p_store_id
+    AND r.outlet_id=p_outlet_id AND r.import_run_id=p_import_run_id
+    AND d.decision_id=p_decision_id
+  FOR UPDATE OF r,d;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'catalog identity decision target missing' USING ERRCODE='42501';
+  END IF;
+  IF locked.run_state NOT IN ('preview_ready','review_in_progress')
+     OR locked.parse_run_id IS DISTINCT FROM p_parse_run_id THEN
+    RAISE EXCEPTION 'catalog identity run boundary mismatch' USING ERRCODE='42501';
+  END IF;
+  IF locked.decision NOT IN ('accept','edit_accept') THEN
+    RAISE EXCEPTION 'catalog identity decision state mismatch' USING ERRCODE='42501';
+  END IF;
+  IF locked.staged_row_id IS DISTINCT FROM p_staged_row_id THEN
+    RAISE EXCEPTION 'catalog identity staged row mismatch' USING ERRCODE='42501';
+  END IF;
+  IF locked.row_version IS DISTINCT FROM p_decision_version THEN
+    RAISE EXCEPTION 'catalog identity decision version mismatch' USING ERRCODE='42501';
+  END IF;
+  IF locked.row_hash IS DISTINCT FROM p_approved_row_hash THEN
+    RAISE EXCEPTION 'catalog identity approved row hash mismatch' USING ERRCODE='42501';
+  END IF;
+  IF p_binding_state IS DISTINCT FROM 'active' OR p_frozen_at IS NOT NULL
+     OR p_binding_id IS NULL OR p_decision_version < 1 OR p_binding_version < 1
+     OR p_approved_row_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_resolver_version IS NULL OR p_resolver_version='' OR p_resolver_version<>btrim(p_resolver_version)
+     OR p_binding_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_category_expected_state_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_product_expected_state_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_listing_expected_state_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_stock_expected_state_hash !~ '^sha256:[0-9a-f]{64}$'
+     OR p_category_id IS NULL OR p_product_id IS NULL
+     OR p_listing_id IS NULL OR p_stock_id IS NULL
+     OR p_listing_product_id IS DISTINCT FROM p_product_id
+     OR p_listing_category_id IS DISTINCT FROM p_category_id
+     OR p_stock_listing_id IS DISTINCT FROM p_listing_id
+     OR p_category_id IN (p_product_id,p_listing_id,p_stock_id)
+     OR p_product_id IN (p_listing_id,p_stock_id)
+     OR p_listing_id=p_stock_id THEN
+    RAISE EXCEPTION 'catalog identity canonical shape mismatch' USING ERRCODE='23514';
+  END IF;
+  IF NOT (
+    (p_category_disposition='create_new'
+      AND substring(p_category_id::text,15,1)='4'
+      AND p_category_expected_version=0
+      AND p_category_rename_intent='not_applicable'
+      AND p_category_approved_name IS NULL)
+    OR
+    (p_category_disposition='existing'
+      AND p_category_expected_version=0
+      AND p_category_rename_intent IN ('preserve','rename_to_approved_display')
+      AND p_category_approved_name IS NOT NULL
+      AND p_category_approved_name=btrim(p_category_approved_name)
+      AND p_category_approved_name<>'')
+  ) OR NOT (
+    (p_product_disposition='create_new'
+      AND substring(p_product_id::text,15,1)='4'
+      AND p_product_expected_version=0
+      AND p_product_rename_intent='not_applicable'
+      AND p_product_approved_name IS NULL)
+    OR
+    (p_product_disposition='existing'
+      AND p_product_expected_version=0
+      AND p_product_rename_intent IN ('preserve','rename_to_approved_display')
+      AND p_product_approved_name IS NOT NULL
+      AND p_product_approved_name=btrim(p_product_approved_name)
+      AND p_product_approved_name<>'')
+  ) OR NOT (
+    (p_listing_disposition='create_new'
+      AND substring(p_listing_id::text,15,1)='4'
+      AND p_listing_expected_version=0)
+    OR (p_listing_disposition='existing' AND p_listing_expected_version>0)
+  ) OR NOT (
+    (p_stock_disposition='create_new'
+      AND substring(p_stock_id::text,15,1)='4'
+      AND p_stock_expected_version=0)
+    OR (p_stock_disposition='existing' AND p_stock_expected_version>0)
+  ) THEN
+    RAISE EXCEPTION 'catalog identity disposition shape mismatch' USING ERRCODE='23514';
+  END IF;
+  canonical_hash := public.catalog_identity_binding_hash_v1(ARRAY[
+    'zapna.catalog-import.identity-binding.v1',
+    p_tenant_id::text,p_store_id::text,p_outlet_id::text,
+    p_import_run_id::text,p_decision_id::text,p_staged_row_id::text,
+    p_decision_version::text,p_approved_row_hash,
+    p_category_disposition,p_category_id::text,p_category_expected_state_hash,
+    p_category_expected_version::text,p_category_rename_intent,
+    coalesce(p_category_approved_name,''),'','','',
+    p_product_disposition,p_product_id::text,p_product_expected_state_hash,
+    p_product_expected_version::text,p_product_rename_intent,
+    coalesce(p_product_approved_name,''),'','','',
+    p_listing_disposition,p_listing_id::text,p_listing_expected_state_hash,
+    p_listing_expected_version::text,'not_applicable','',
+    p_listing_product_id::text,p_listing_category_id::text,'',
+    p_stock_disposition,p_stock_id::text,p_stock_expected_state_hash,
+    p_stock_expected_version::text,'not_applicable','','','',
+    p_stock_listing_id::text,p_resolver_version
+  ]);
+  IF canonical_hash IS DISTINCT FROM p_binding_hash THEN
+    RAISE EXCEPTION 'catalog identity binding hash mismatch' USING ERRCODE='23514';
+  END IF;
+  SELECT b.* INTO prior FROM public.catalog_import_identity_binding b
+  WHERE b.tenant_id=p_tenant_id AND b.store_id=p_store_id
+    AND b.outlet_id=p_outlet_id AND b.import_run_id=p_import_run_id
+    AND b.decision_id=p_decision_id
+  FOR UPDATE;
+  IF FOUND THEN
+    IF prior.binding_id IS DISTINCT FROM p_binding_id
+       OR prior.parse_run_id IS DISTINCT FROM p_parse_run_id
+       OR prior.staged_row_id IS DISTINCT FROM p_staged_row_id
+       OR prior.binding_state NOT IN ('active','inactive')
+       OR prior.binding_version IS DISTINCT FROM p_binding_version THEN
+      RAISE EXCEPTION 'catalog identity stale binding target' USING ERRCODE='40001';
+    END IF;
+  ELSIF p_binding_version IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'catalog identity initial binding version' USING ERRCODE='40001';
+  END IF;
+  RETURN QUERY SELECT * FROM public.mutate_catalog_identity_binding_v1(
     p_attempt_id,jsonb_build_object(
       'tenant_id',p_tenant_id,'store_id',p_store_id,'outlet_id',p_outlet_id,
       'import_run_id',p_import_run_id,'parse_run_id',p_parse_run_id,
@@ -861,7 +1070,8 @@ AS $$
       'listing_product_id',p_listing_product_id,'listing_category_id',p_listing_category_id,
       'stock_listing_id',p_stock_listing_id,'resolver_version',p_resolver_version,
       'binding_hash',p_binding_hash,'binding_version',p_binding_version,
-      'binding_state',p_binding_state,'frozen_at',p_frozen_at))
+      'binding_state',p_binding_state,'frozen_at',p_frozen_at));
+END;
 $$;
 -- +goose StatementEnd
 
@@ -974,6 +1184,7 @@ BEGIN
     ALTER FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() OWNER TO zapna_core_owner;
     ALTER FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.catalog_identity_binding_hash_v1(text[]) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.bind_catalog_identity_v1(
       uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,
       text,text,text,text,uuid,uuid,uuid,uuid,text,text,text,text,
@@ -995,6 +1206,8 @@ BEGIN
     REVOKE ALL ON FUNCTION public.catalog_import_run_identity_binding_state_guard()
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid)
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.catalog_identity_binding_hash_v1(text[])
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.bind_catalog_identity_v1(
       uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,uuid,bigint,text,
