@@ -188,6 +188,7 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 	if err != nil || len(page.Rows) != 1 {
 		t.Fatalf("preview=%#v err=%v", page, err)
 	}
+	clearApprovedRowHashAsLegacyFixture(t, ctx, pool, runID, page.Rows[0].DecisionID)
 	bound, err := service.BindCatalogIdentity(ctx, creator, BindCatalogIdentityCommand{
 		ImportRunID: runID, DecisionID: page.Rows[0].DecisionID,
 		ExpectedRunVersion: decided.RunVersion, ExpectedRowVersion: page.Rows[0].DecisionVersion,
@@ -196,6 +197,7 @@ func TestCatalogIdentityBindingDecisionLifecycleAndAllocationCollisionIntegratio
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertLegacyApprovedRowHashSeal(t, ctx, pool, creator, bound.Binding, integrationParse)
 	assertCatalogIdentitySQLGoHashParity(t, ctx, pool, creator, bound.Binding)
 	assertCatalogIdentityTypedBindMisuseDenied(t, ctx, pool, creator, bound.Binding, integrationParse)
 	assertAcceptedCatalogIdentityDormancyDenied(t, ctx, pool, creator, bound.Binding)
@@ -596,6 +598,132 @@ func TestCatalogIdentityBindingRevokedApprovalReopenCreateNewIntegration(t *test
 	}
 }
 
+func clearApprovedRowHashAsLegacyFixture(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	importRunID string,
+	decisionID string,
+) {
+	t.Helper()
+	adminConfig, err := pgx.ParseConfig(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminConfig.Database = pool.Config().ConnConfig.Database
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck -- committed fixture rollback is harmless.
+	if _, err = tx.Exec(ctx,
+		`ALTER TABLE catalog_import_row_decision DISABLE TRIGGER catalog_import_row_decision_write_guard`,
+	); err == nil {
+		_, err = tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=NULL
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, integrationTenant, integrationStore, integrationOutlet, importRunID, decisionID)
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx,
+			`ALTER TABLE catalog_import_row_decision ENABLE TRIGGER catalog_import_row_decision_write_guard`,
+		)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertLegacyApprovedRowHashSeal(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	binding CatalogIdentityBinding,
+	parseRunID string,
+) {
+	t.Helper()
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var sealed string
+		if err := tx.QueryRow(ctx, `
+			SELECT approved_row_hash
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID).Scan(&sealed); err != nil {
+			return err
+		}
+		if sealed != binding.ApprovedRowHash {
+			return fmt.Errorf("legacy approved row hash sealed=%s want=%s", sealed, binding.ApprovedRowHash)
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=approved_row_hash
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID)
+		return err
+	}); err == nil {
+		t.Fatal("sealed approved row hash replay unexpectedly succeeded")
+	}
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := tx.Exec(ctx, `
+			UPDATE catalog_import_row_decision
+			SET approved_row_hash=$6
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid AND decision_id=$5::uuid
+		`, scope.TenantID, scope.StoreID, scope.OutletID,
+			binding.ImportRunID, binding.DecisionID, "sha256:"+strings.Repeat("7", 64))
+		return err
+	}); err == nil {
+		t.Fatal("sealed approved row hash overwrite unexpectedly succeeded")
+	}
+
+	altered := binding
+	altered.ApprovedRowHash = "sha256:" + strings.Repeat("8", 64)
+	altered.BindingHash = ""
+	altered, err := NormalizeCatalogIdentityBinding(scope, altered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenantID, _ := postgresUUID(scope.TenantID)
+	storeID, _ := postgresUUID(scope.StoreID)
+	outletID, _ := postgresUUID(scope.OutletID)
+	parseID, _ := postgresUUID(parseRunID)
+	attemptID, _ := postgresUUID(uuid.NewString())
+	params := identityBindingInsertParams(postgresScope{
+		tenantID: tenantID, storeID: storeID, outletID: outletID,
+	}, altered)
+	params.ParseRunID = parseID
+	params.AttemptID = attemptID
+	mismatchErr := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		_, err := coredb.New(nil).InsertCatalogIdentityBinding(ctx, tx, params)
+		return err
+	})
+	var postgresErr *pgconn.PgError
+	if !errors.As(mismatchErr, &postgresErr) || postgresErr.Code != "42501" {
+		t.Fatalf("sealed approved row hash mismatch error=%v, want SQLSTATE 42501", mismatchErr)
+	}
+}
+
 func assertCatalogIdentitySQLGoHashParity(
 	t *testing.T,
 	ctx context.Context,
@@ -746,6 +874,7 @@ func assertCatalogIdentityRuntimeFunctionACLs(
 		"catalog_import_run_identity_binding_state_guard()":                                                                     false,
 		"catalog_identity_rebind_marker_v1(uuid, uuid, uuid, uuid, bigint, uuid)":                                               false,
 		"catalog_identity_binding_hash_v1(text[])":                                                                              false,
+		"catalog_identity_approved_hash_seal_marker_v1(uuid, uuid, uuid, uuid, uuid, bigint, text)":                             false,
 	}
 	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
 		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
@@ -774,6 +903,7 @@ func assertCatalogIdentityRuntimeFunctionACLs(
 			"catalog_import_run_identity_binding_state_guard",
 			"catalog_identity_rebind_marker_v1",
 			"catalog_identity_binding_hash_v1",
+			"catalog_identity_approved_hash_seal_marker_v1",
 		})
 		if err != nil {
 			return err

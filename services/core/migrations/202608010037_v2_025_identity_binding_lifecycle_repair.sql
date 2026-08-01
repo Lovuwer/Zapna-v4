@@ -11,6 +11,107 @@ ALTER TABLE public.catalog_import_row_decision
     OR approved_row_hash ~ '^sha256:[0-9a-f]{64}$'
   );
 
+-- Legacy accepted decisions predate the durable approved-row hash. The typed
+-- bind command may seal NULL exactly once without manufacturing a new decision
+-- version; the invoker trigger requires an owner-only, coordinate-bound marker.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.catalog_identity_approved_hash_seal_marker_v1(
+  p_tenant_id uuid,p_store_id uuid,p_outlet_id uuid,p_import_run_id uuid,
+  p_decision_id uuid,p_row_version bigint,p_approved_row_hash text
+) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+  SELECT concat(
+    length(p_tenant_id::text),':',p_tenant_id::text,
+    length(p_store_id::text),':',p_store_id::text,
+    length(p_outlet_id::text),':',p_outlet_id::text,
+    length(p_import_run_id::text),':',p_import_run_id::text,
+    length(p_decision_id::text),':',p_decision_id::text,
+    length(p_row_version::text),':',p_row_version::text,
+    length(p_approved_row_hash),':',p_approved_row_hash)
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.enforce_catalog_import_row_decision_write_v1()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  parent_state text;
+  target_tenant_id uuid;
+  target_store_id uuid;
+  target_outlet_id uuid;
+  target_import_run_id uuid;
+  expected_seal_marker text;
+BEGIN
+  target_tenant_id:=CASE WHEN TG_OP='DELETE' THEN OLD.tenant_id ELSE NEW.tenant_id END;
+  target_store_id:=CASE WHEN TG_OP='DELETE' THEN OLD.store_id ELSE NEW.store_id END;
+  target_outlet_id:=CASE WHEN TG_OP='DELETE' THEN OLD.outlet_id ELSE NEW.outlet_id END;
+  target_import_run_id:=CASE WHEN TG_OP='DELETE' THEN OLD.import_run_id ELSE NEW.import_run_id END;
+  SELECT run.state INTO parent_state FROM public.catalog_import_run run
+  WHERE run.tenant_id=target_tenant_id AND run.store_id=target_store_id
+    AND run.outlet_id=target_outlet_id AND run.import_run_id=target_import_run_id
+  FOR UPDATE;
+  IF parent_state IS NULL OR parent_state NOT IN ('preview_ready','review_in_progress') THEN
+    RAISE EXCEPTION 'catalog_import_decision_run_not_reviewable';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.catalog_publish_approval_evidence evidence
+    WHERE evidence.tenant_id=target_tenant_id AND evidence.store_id=target_store_id
+      AND evidence.outlet_id=target_outlet_id
+      AND evidence.source_import_run_id=target_import_run_id
+      AND evidence.state='approved'
+  ) THEN
+    RAISE EXCEPTION 'catalog_import_decision_approval_active';
+  END IF;
+  IF TG_OP='DELETE' THEN
+    RETURN OLD;
+  END IF;
+  IF TG_OP='INSERT' THEN
+    IF NEW.row_version<>1 THEN
+      RAISE EXCEPTION 'catalog_import_decision_initial_version_invalid';
+    END IF;
+  ELSE
+    IF OLD.approved_row_hash IS NULL
+       AND NEW.approved_row_hash ~ '^sha256:[0-9a-f]{64}$'
+       AND NEW.row_version=OLD.row_version
+       AND (to_jsonb(NEW)-ARRAY['approved_row_hash','updated_at'])
+           IS NOT DISTINCT FROM
+           (to_jsonb(OLD)-ARRAY['approved_row_hash','updated_at']) THEN
+      expected_seal_marker:=public.catalog_identity_approved_hash_seal_marker_v1(
+        OLD.tenant_id,OLD.store_id,OLD.outlet_id,OLD.import_run_id,
+        OLD.decision_id,OLD.row_version,NEW.approved_row_hash);
+      IF current_user IS DISTINCT FROM 'zapna_core_owner'
+         OR current_setting('app.v2_025_approved_hash_seal',true)
+            IS DISTINCT FROM expected_seal_marker THEN
+        RAISE EXCEPTION 'catalog_import_decision_approved_hash_seal_forbidden'
+          USING ERRCODE='42501';
+      END IF;
+      NEW.updated_at:=statement_timestamp();
+      RETURN NEW;
+    END IF;
+    IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
+       OR NEW.store_id IS DISTINCT FROM OLD.store_id
+       OR NEW.outlet_id IS DISTINCT FROM OLD.outlet_id
+       OR NEW.import_run_id IS DISTINCT FROM OLD.import_run_id
+       OR NEW.parse_run_id IS DISTINCT FROM OLD.parse_run_id
+       OR NEW.decision_id IS DISTINCT FROM OLD.decision_id
+       OR NEW.staged_row_id IS DISTINCT FROM OLD.staged_row_id
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at
+       OR NEW.row_version<>OLD.row_version+1 THEN
+      RAISE EXCEPTION 'catalog_import_decision_immutable_or_stale';
+    END IF;
+  END IF;
+  NEW.updated_at:=statement_timestamp();
+  RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+
 -- Revoked attempts remain immutable history, while a reopened run needs one
 -- new current apply attempt.
 ALTER TABLE public.catalog_apply_ledger
@@ -917,6 +1018,8 @@ DECLARE
   locked record;
   prior public.catalog_import_identity_binding;
   canonical_hash text;
+  seal_marker text;
+  sealed_count bigint;
 BEGIN
   IF NOT public.catalog_identity_attempt_authorized_v1(
        'catalog_import.identity_binding',p_tenant_id,p_attempt_id) THEN
@@ -949,7 +1052,8 @@ BEGIN
   IF locked.row_version IS DISTINCT FROM p_decision_version THEN
     RAISE EXCEPTION 'catalog identity decision version mismatch' USING ERRCODE='42501';
   END IF;
-  IF locked.row_hash IS DISTINCT FROM p_approved_row_hash THEN
+  IF locked.row_hash IS NOT NULL
+     AND locked.row_hash IS DISTINCT FROM p_approved_row_hash THEN
     RAISE EXCEPTION 'catalog identity approved row hash mismatch' USING ERRCODE='42501';
   END IF;
   IF p_binding_state IS DISTINCT FROM 'active' OR p_frozen_at IS NOT NULL
@@ -1046,6 +1150,22 @@ BEGIN
     END IF;
   ELSIF p_binding_version IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'catalog identity initial binding version' USING ERRCODE='40001';
+  END IF;
+  IF locked.row_hash IS NULL THEN
+    seal_marker:=public.catalog_identity_approved_hash_seal_marker_v1(
+      p_tenant_id,p_store_id,p_outlet_id,p_import_run_id,p_decision_id,
+      p_decision_version,p_approved_row_hash);
+    PERFORM set_config('app.v2_025_approved_hash_seal',seal_marker,true);
+    UPDATE public.catalog_import_row_decision SET approved_row_hash=p_approved_row_hash
+    WHERE tenant_id=p_tenant_id AND store_id=p_store_id AND outlet_id=p_outlet_id
+      AND import_run_id=p_import_run_id AND decision_id=p_decision_id
+      AND staged_row_id=p_staged_row_id AND row_version=p_decision_version
+      AND decision IN ('accept','edit_accept') AND approved_row_hash IS NULL;
+    GET DIAGNOSTICS sealed_count=ROW_COUNT;
+    PERFORM set_config('app.v2_025_approved_hash_seal','',true);
+    IF sealed_count<>1 THEN
+      RAISE EXCEPTION 'catalog identity approved row hash seal race' USING ERRCODE='40001';
+    END IF;
   END IF;
   RETURN QUERY SELECT * FROM public.mutate_catalog_identity_binding_v1(
     p_attempt_id,jsonb_build_object(
@@ -1183,6 +1303,8 @@ BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
     ALTER FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.catalog_import_run_identity_binding_state_guard() OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.enforce_catalog_import_row_decision_write_v1() OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.catalog_identity_approved_hash_seal_marker_v1(uuid,uuid,uuid,uuid,uuid,bigint,text) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.catalog_identity_binding_hash_v1(text[]) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.bind_catalog_identity_v1(
@@ -1204,6 +1326,8 @@ BEGIN
     REVOKE ALL ON FUNCTION public.catalog_identity_attempt_authorized_v1(text,uuid,uuid)
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.catalog_import_run_identity_binding_state_guard()
+      FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.catalog_identity_approved_hash_seal_marker_v1(uuid,uuid,uuid,uuid,uuid,bigint,text)
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.freeze_catalog_identity_set_v1(uuid,uuid,uuid,uuid)
       FROM PUBLIC,zapna_core_runtime,zapna_core_migrator;
