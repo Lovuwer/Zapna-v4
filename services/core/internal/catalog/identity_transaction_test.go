@@ -355,6 +355,58 @@ func TestCatalogIdentityPriorAllocationRejectsCrossKindExistingID(t *testing.T) 
 	}
 }
 
+func TestCatalogIdentityAllocationRejectsDuplicateUUIDAcrossCreateNewRows(t *testing.T) {
+	const duplicateCategoryID = "88888888-8888-4888-8888-888888888888"
+	ids := []string{duplicateCategoryID, "99999999-9999-4999-8999-999999999999", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", duplicateCategoryID, "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"}
+	index := 0
+	fake := &identityQueryFake{tenant: identityTestTenant, coordinate: identityTestOutlet}
+	tx := newCatalogIdentityTransaction(fake, identityScope(), func() (string, error) {
+		value := ids[index]
+		index++
+		return value, nil
+	})
+	createNewRow := func(bindingID string) CatalogRowIdentityRequest {
+		return CatalogRowIdentityRequest{
+			BindingRowID: bindingID,
+			Category:     CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Product:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Listing:      CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+			Stock:        CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable},
+		}
+	}
+	rows := []CatalogRowIdentityRequest{
+		createNewRow("cccccccc-cccc-4ccc-8ccc-cccccccccccc"),
+		createNewRow("dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+	}
+	if _, err := tx.Resolve(context.Background(), rows, LockedAllocationProof{}); !errors.Is(err, ErrCatalogIdentityAllocationInvalid) {
+		t.Fatalf("duplicate same-kind create-new allocation = %v, want %v", err, ErrCatalogIdentityAllocationInvalid)
+	}
+}
+
+func TestCatalogIdentityPriorProofRejectsDuplicateSameKindIDsAcrossBindings(t *testing.T) {
+	const duplicateCategoryID = "88888888-8888-4888-8888-888888888888"
+	fake := identityExistingStore()
+	fake.listings[0].CategoryID = duplicateCategoryID
+	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)
+	first := identityExistingRow()
+	first.BindingRowID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	first.Category = CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}
+	second := identityExistingRow()
+	second.BindingRowID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	second.Category = CatalogEntityIdentityRequest{Disposition: CatalogIdentityCreateNew, RenameIntent: CatalogRenameNotApplicable}
+	facts := []LockedAllocationFact{
+		{BindingID: first.BindingRowID, BindingHash: "sha256:" + strings.Repeat("a", 64), BindingVersion: 1, EntityKind: CatalogEntityCategory, EntityID: duplicateCategoryID},
+		{BindingID: second.BindingRowID, BindingHash: "sha256:" + strings.Repeat("b", 64), BindingVersion: 1, EntityKind: CatalogEntityCategory, EntityID: duplicateCategoryID},
+	}
+	proof, err := tx.SealLockedAllocations(facts)
+	if err != nil {
+		t.Fatalf("seal duplicate prior proof = %v", err)
+	}
+	if _, err := tx.Resolve(context.Background(), []CatalogRowIdentityRequest{first, second}, proof); !errors.Is(err, ErrCatalogIdentityAllocationInvalid) {
+		t.Fatalf("duplicate same-kind prior IDs = %v, want %v", err, ErrCatalogIdentityAllocationInvalid)
+	}
+}
+
 func TestCatalogIdentityExistingPreserveFreezesNames(t *testing.T) {
 	fake := identityExistingStore()
 	tx := newCatalogIdentityTransaction(fake, identityScope(), nil)

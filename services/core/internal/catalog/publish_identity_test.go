@@ -207,6 +207,25 @@ func TestCatalogPublishFrozenIdentityRowsAllowCanonicalNonV4ExistingID(t *testin
 	}
 }
 
+func TestCatalogPublishFrozenCreateNewRowsRejectSameKindEntityIDReuse(t *testing.T) {
+	firstRequest := validCatalogPublishRequest()
+	firstRequest.Rows[0].BindingID = "binding-row-1"
+	firstRequest.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("c", 64)
+	secondRequest := validCatalogPublishRequest()
+	secondRequest.Rows[0].BindingID = "binding-row-2"
+	secondRequest.Rows[0].ApprovedRowHash = "sha256:" + strings.Repeat("d", 64)
+	secondRequest.Rows[0].Category.CategoryID = firstRequest.Rows[0].Category.CategoryID
+	secondRequest.Rows[0].Listing.CategoryID = firstRequest.Rows[0].Category.CategoryID
+	firstSet := frozenCreateNewPublishIdentityFixture(firstRequest)
+	secondSet := frozenCreateNewPublishIdentityFixture(secondRequest)
+	set := FrozenCatalogIdentitySet{Rows: append(firstSet.Rows, secondSet.Rows...)}
+	set.IdentityBindingSetHash = canonicalFrozenCatalogIdentitySetHash(set)
+	request := PublishApplyRequest{Rows: append(firstRequest.Rows, secondRequest.Rows...)}
+	if err := validateFrozenIdentityRowsAgainstPublishRows(set, request.Rows); !errors.Is(err, ErrCatalogPublishInvalidStage) {
+		t.Fatalf("duplicate same-kind frozen create-new IDs = %v, want %v", err, ErrCatalogPublishInvalidStage)
+	}
+}
+
 func frozenPublishIdentityFixture(request PublishApplyRequest) FrozenCatalogIdentitySet {
 	row := request.Rows[0]
 	set := FrozenCatalogIdentitySet{Rows: []FrozenCatalogIdentityRow{{

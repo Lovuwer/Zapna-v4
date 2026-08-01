@@ -159,7 +159,12 @@ func knownCatalogEntityKind(kind CatalogEntityKind) bool {
 // crossing kinds is never valid, even when one side came from an existing row.
 // Existing catalog IDs need only be canonical UUIDs; newly allocated and
 // proof-restored IDs must additionally be UUIDv4.
-func assignCatalogEntityKind(assignments map[string]CatalogEntityKind, entityID string, kind CatalogEntityKind, requireUUIDv4 bool) error {
+type catalogEntityAssignment struct {
+	kind      CatalogEntityKind
+	allocated bool
+}
+
+func assignCatalogEntityKind(assignments map[string]catalogEntityAssignment, entityID string, kind CatalogEntityKind, requireUUIDv4 bool) error {
 	if assignments == nil || !knownCatalogEntityKind(kind) {
 		return ErrCatalogIdentityAllocationInvalid
 	}
@@ -167,10 +172,13 @@ func assignCatalogEntityKind(assignments map[string]CatalogEntityKind, entityID 
 	if !isCanonicalCatalogUUID(key) || (requireUUIDv4 && !validUUIDv4(key)) {
 		return ErrCatalogIdentityAllocationInvalid
 	}
-	if priorKind, exists := assignments[key]; exists && priorKind != kind {
-		return fmt.Errorf("%w: duplicate entity id %s/%s", ErrCatalogIdentityAllocationInvalid, priorKind, kind)
+	if prior, exists := assignments[key]; exists {
+		if prior.kind != kind || prior.allocated || requireUUIDv4 {
+			return fmt.Errorf("%w: duplicate entity id %s/%s", ErrCatalogIdentityAllocationInvalid, prior.kind, kind)
+		}
+		return nil
 	}
-	assignments[key] = kind
+	assignments[key] = catalogEntityAssignment{kind: kind, allocated: requireUUIDv4}
 	return nil
 }
 
@@ -234,7 +242,7 @@ func (tx *CatalogIdentityTransaction) Resolve(ctx context.Context, rows []Catalo
 		stockByID[row.StockSnapshotID] = row
 	}
 	resolutions := make([]CatalogIdentityResolution, 0, len(normalized))
-	assignedEntityKinds := make(map[string]CatalogEntityKind, len(normalized)*4+len(prior.facts))
+	assignedEntityKinds := make(map[string]catalogEntityAssignment, len(normalized)*4+len(prior.facts))
 	for _, fact := range prior.facts {
 		if err := assignCatalogEntityKind(assignedEntityKinds, fact.EntityID, fact.EntityKind, true); err != nil {
 			return nil, err
@@ -326,7 +334,7 @@ func (tx *CatalogIdentityTransaction) validatePriorProof(prior LockedAllocationP
 	return nil
 }
 
-func (tx *CatalogIdentityTransaction) resolveCategory(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogCategory, prior LockedAllocationProof, bindingID string, assigned map[string]CatalogEntityKind) (CatalogResolvedEntity, error) {
+func (tx *CatalogIdentityTransaction) resolveCategory(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogCategory, prior LockedAllocationProof, bindingID string, assigned map[string]catalogEntityAssignment) (CatalogResolvedEntity, error) {
 	entity, err := tx.resolveEntity(request, CatalogEntityCategory, func(id string) bool { _, ok := current[id]; return ok }, func(id string) string {
 		row, ok := current[id]
 		if !ok {
@@ -351,7 +359,7 @@ func (tx *CatalogIdentityTransaction) resolveCategory(request CatalogEntityIdent
 	return entity, nil
 }
 
-func (tx *CatalogIdentityTransaction) resolveProduct(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogProduct, prior LockedAllocationProof, bindingID string, assigned map[string]CatalogEntityKind) (CatalogResolvedEntity, error) {
+func (tx *CatalogIdentityTransaction) resolveProduct(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogProduct, prior LockedAllocationProof, bindingID string, assigned map[string]catalogEntityAssignment) (CatalogResolvedEntity, error) {
 	entity, err := tx.resolveEntity(request, CatalogEntityProduct, func(id string) bool { _, ok := current[id]; return ok }, func(id string) string {
 		row, ok := current[id]
 		if !ok {
@@ -376,7 +384,7 @@ func (tx *CatalogIdentityTransaction) resolveProduct(request CatalogEntityIdenti
 	return entity, nil
 }
 
-func (tx *CatalogIdentityTransaction) resolveListing(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogListing, resolution CatalogIdentityResolution, prior LockedAllocationProof, bindingID string, assigned map[string]CatalogEntityKind) (CatalogResolvedEntity, error) {
+func (tx *CatalogIdentityTransaction) resolveListing(request CatalogEntityIdentityRequest, current map[string]coredb.CatalogListing, resolution CatalogIdentityResolution, prior LockedAllocationProof, bindingID string, assigned map[string]catalogEntityAssignment) (CatalogResolvedEntity, error) {
 	entity, err := tx.resolveEntity(request, CatalogEntityListing, func(id string) bool { _, ok := current[id]; return ok }, func(id string) string {
 		row, ok := current[id]
 		if !ok {
@@ -398,7 +406,7 @@ func (tx *CatalogIdentityTransaction) resolveListing(request CatalogEntityIdenti
 	return entity, nil
 }
 
-func (tx *CatalogIdentityTransaction) resolveStock(request CatalogEntityIdentityRequest, current map[string]coredb.StockSnapshot, resolution CatalogIdentityResolution, prior LockedAllocationProof, bindingID string, assigned map[string]CatalogEntityKind) (CatalogResolvedEntity, error) {
+func (tx *CatalogIdentityTransaction) resolveStock(request CatalogEntityIdentityRequest, current map[string]coredb.StockSnapshot, resolution CatalogIdentityResolution, prior LockedAllocationProof, bindingID string, assigned map[string]catalogEntityAssignment) (CatalogResolvedEntity, error) {
 	entity, err := tx.resolveEntity(request, CatalogEntityStock, func(id string) bool { _, ok := current[id]; return ok }, func(id string) string {
 		row, ok := current[id]
 		if !ok {
@@ -420,7 +428,7 @@ func (tx *CatalogIdentityTransaction) resolveStock(request CatalogEntityIdentity
 	return entity, nil
 }
 
-func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentityRequest, kind CatalogEntityKind, exists func(string) bool, state func(string) string, bindingID string, prior LockedAllocationProof, assigned map[string]CatalogEntityKind) (CatalogResolvedEntity, error) {
+func (tx *CatalogIdentityTransaction) resolveEntity(request CatalogEntityIdentityRequest, kind CatalogEntityKind, exists func(string) bool, state func(string) string, bindingID string, prior LockedAllocationProof, assigned map[string]catalogEntityAssignment) (CatalogResolvedEntity, error) {
 	entity := CatalogResolvedEntity{Disposition: request.Disposition, ExpectedVersion: request.ExpectedVersion, RenameIntent: request.RenameIntent, ApprovedName: request.ApprovedName}
 	if request.Disposition == CatalogIdentityExisting {
 		entity.EntityID = request.SelectedID

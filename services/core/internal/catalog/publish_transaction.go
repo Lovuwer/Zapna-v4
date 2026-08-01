@@ -303,7 +303,7 @@ func validateFrozenIdentityRowsAgainstPublishRows(set FrozenCatalogIdentitySet, 
 		byBindingID[row.BindingID] = row
 	}
 	seenFrozen := make(map[string]struct{}, len(set.Rows))
-	assignedEntityKinds := make(map[string]CatalogEntityKind, len(set.Rows)*4)
+	assignedEntityKinds := make(map[string]catalogEntityAssignment, len(set.Rows)*4)
 	for _, frozen := range set.Rows {
 		frozen.BindingID = strings.TrimSpace(frozen.BindingID)
 		if frozen.BindingID == "" || !canonicalIdentityHash(frozen.BindingHash) || frozen.BindingVersion == 0 || !canonicalIdentityHash(frozen.ApprovedRowHash) {
