@@ -82,6 +82,7 @@ type WorkflowStore interface {
 type Service interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
 	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
+	ReadApplyOutcome(context.Context, Scope, ApplyOutcomeReadQuery) (ApplyOutcomeRead, error)
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
 	Preview(context.Context, Scope, PreviewQuery) (PreviewPage, error)
 	Decide(context.Context, Scope, DecisionCommand) (DecisionResult, error)
@@ -95,6 +96,30 @@ type Service interface {
 
 type identityBindingStore interface {
 	BindCatalogIdentity(context.Context, Scope, BindCatalogIdentityCommand) (CatalogIdentityBindingResult, error)
+}
+
+type applyOutcomeReadStore interface {
+	ReadApplyOutcome(context.Context, Scope, ApplyOutcomeReadQuery) (ApplyOutcomeRead, error)
+}
+
+func (service *workflowService) ReadApplyOutcome(
+	ctx context.Context,
+	scope Scope,
+	query ApplyOutcomeReadQuery,
+) (ApplyOutcomeRead, error) {
+	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionPreviewRead, CapabilityRunRead)
+	if err != nil {
+		return ApplyOutcomeRead{}, err
+	}
+	query.ImportRunID, err = normalizeUUID("import_run_id", query.ImportRunID)
+	if err != nil {
+		return ApplyOutcomeRead{}, err
+	}
+	store, ok := service.store.(applyOutcomeReadStore)
+	if !ok {
+		return ApplyOutcomeRead{}, idempotency.ErrStoreUnavailable
+	}
+	return store.ReadApplyOutcome(ctx, normalizedScope, query)
 }
 
 func (service *workflowService) BindCatalogIdentity(
