@@ -226,7 +226,7 @@ The trusted boundary is exact:
 func (store *PostgresStore) BindCatalogIdentity(
 	tx coredb.Tx,
 	scope CatalogScope,
-) *CatalogIdentityTransaction
+) (*CatalogIdentityTransaction, error)
 
 func (tx *CatalogIdentityTransaction) SealLockedAllocations(
 	facts []LockedAllocationFact,
@@ -247,6 +247,19 @@ exported trusted-scope constructor, no scope field in
 accepts a second scope after binding. Tests compile hostile JSON-facing
 commands that try to inject tenant/store/outlet, allocation UUID, proof bytes,
 binding hash, or binding version and prove none can reach this contract.
+
+`BindCatalogIdentity` validates the complete scope, verifies that the
+transaction's tenant equals `scope.TenantID`, executes
+`LockCatalogPublishScope` for the exact tenant/store/outlet, and verifies the
+returned outlet coordinate before it constructs or returns the transaction
+capability. Malformed scope returns `ErrCatalogIdentityInvalidScope`;
+transaction-tenant mismatch, absent/wrong-store/wrong-outlet scope, and a
+lock result that does not equal the requested outlet return the concealed
+`ErrCatalogIdentityScopeNotFound`; lock/query/cancellation failures propagate
+without translation. Every error returns a nil capability and occurs before
+existing-identity reads, proof sealing, absence checks, or UUID allocation.
+Hostile tests assert exact call traces and zero allocator calls for each
+tenant/store/outlet mismatch and malicious lock result.
 
 ### Plan 14 executable apply-time interface augmentation
 
@@ -338,11 +351,67 @@ fields retain their prior canonical input bytes.
 
 `Finalize` rechecks the prepared command/set hash, writes
 `catalog_publish_ledger.identity_binding_set_hash`, returns it in the receipt,
-and refuses a recovered or existing receipt whose apply-ledger ID, input hash,
-or identity-set hash differs. The V2-025 apply ledger/stored response/recovery
-agreement is therefore typed, not prose: all four values must be exactly
-equal or recovery returns the stable repair-required classification without
-republishing.
+and refuses a recovered or existing receipt whose apply-ledger ID, publish
+ledger ID, input hash, or identity-set hash differs. The V2-025 apply ledger/
+stored response/recovery agreement is therefore typed, not prose: all four
+values must be exactly equal or recovery returns the stable repair-required
+classification without republishing.
+
+### Forward-only V2-024 receipt migration prerequisite
+
+Plan 16, not Plan 08, owns the additive receipt column required by its SQLC
+and runtime contract. The tracked-ref planning scan at
+`7603d50ca60825fbb8ddc9abaf523550d5a768f2` found only
+`202607090024_v2_024_catalog_core.sql` and
+`202607290024_v2_024_catalog_kind_primary_image_state.sql` across available
+local/remote refs; the worktree inventory was captured separately. Therefore
+the provisional next candidate is:
+
+`services/core/migrations/202608010024_v2_024_catalog_publish_identity_receipt.sql`
+
+This planning scan does not reserve the filename. Before creating SQL and
+again before merge, the V2-024 migration owner must fetch/prune refs; scan all
+refs, worktrees, tracked/untracked files, and the coordinator registry; query
+every declared environment migration ledger/checksum; and select the next
+coordinator-approved V2-024 identifier if any collision exists. An applied
+identifier is immutable and blocks reuse.
+
+The migration adds nullable legacy-safe
+`catalog_publish_ledger.identity_binding_set_hash` and the named check
+`catalog_publish_ledger_identity_binding_set_hash_shape_check`:
+
+```sql
+CONSTRAINT catalog_publish_ledger_identity_binding_set_hash_shape_check CHECK (
+  identity_binding_set_hash IS NULL
+  OR identity_binding_set_hash ~ '^sha256:[0-9a-f]{64}$'
+)
+```
+
+It also installs
+`catalog_publish_ledger_require_identity_binding_hash()` as a `BEFORE INSERT`
+trigger: `apply_ledger_id IS NOT NULL` requires a canonical identity hash;
+legacy linked rows already present at migration time may remain `NULL` and
+are classified repair-required by recovery. The existing receipt immutability
+trigger is extended so the hash cannot be cleared or changed. Tests cover
+legacy unlinked/linked rows, new unlinked empty receipts, new linked missing/
+empty/malformed/canonical values, update clear/change attempts, recovery
+classification, rollback, RLS, and both clean-head and pre-migration-head
+application.
+
+```sql
+CREATE TRIGGER catalog_publish_ledger_identity_binding_hash_insert_trigger
+BEFORE INSERT ON public.catalog_publish_ledger
+FOR EACH ROW
+EXECUTE FUNCTION
+  public.catalog_publish_ledger_require_identity_binding_hash();
+
+CREATE TRIGGER catalog_publish_ledger_identity_binding_hash_update_trigger
+BEFORE UPDATE OF identity_binding_set_hash
+ON public.catalog_publish_ledger
+FOR EACH ROW
+EXECUTE FUNCTION
+  public.catalog_publish_ledger_forbid_identity_binding_hash_change();
+```
 
 V2-024 computes state hashes with length-prefixed canonical fields and
 domain-separated prefixes:
@@ -405,18 +474,23 @@ binding row.
 - Modify `services/core/internal/catalog/publish_models.go`.
 - Modify `services/core/internal/catalog/publish.go`.
 - Modify `services/core/internal/catalog/publish_test.go`.
+- Create the coordinator-approved successor to provisional
+  `services/core/migrations/202608010024_v2_024_catalog_publish_identity_receipt.sql`.
 - Modify `services/core/internal/db/queries/v2_024_catalog.sql`.
 - Modify `services/core/internal/db/queries_v2_024.go`.
 - Modify `services/core/internal/db/v2_024_catalog_queries_test.go`.
 - Regenerate `services/core/internal/db/v2024sqlc/v2_024_catalog.sql.go`.
 - Regenerate `services/core/internal/db/v2024sqlc/models.go` only if sqlc
   changes it.
+- Modify
+  `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json`.
 
-Plan 16 owns the Go/query semantics for
-`catalog_publish_ledger.identity_binding_set_hash`; the coordinated
-forward-only V2-025 migration in Plan 08 supplies that nullable legacy-safe
-column before this path is enabled. No applied migration, V2-068 file, route,
-OpenAPI, generated client, central runtime, or legacy HTTP behavior is owned.
+Plan 16 exclusively owns the V2-024 receipt migration, column, check, trigger,
+Go/query semantics, generated code, and SQLC evidence update for
+`catalog_publish_ledger.identity_binding_set_hash`. Plan 08 consumes that
+reviewed prerequisite and must not add or alter the receipt column. No applied
+migration, V2-068 file, route, OpenAPI, generated client, central runtime, or
+legacy HTTP behavior is owned.
 
 ## Task 1: Freeze pure identity validation
 
@@ -442,6 +516,10 @@ if ($code -eq 0) { throw 'identity contract tests must fail before implementatio
 
 ## Task 2: Add generated lock/read queries
 
+- [ ] Complete and record the V2-024 all-ref/worktree/untracked/coordinator/
+  environment migration audit, then create only the approved forward
+  successor to the provisional receipt migration. Add RED schema/trigger
+  tests for every legacy/new insert and immutable-update case specified above.
 - [ ] Add query-shape tests proving full tenant/store/outlet predicates,
   `FOR UPDATE`, stable entity ordering, and no barcode/SKU/name predicates.
 - [ ] Add focused SQLC queries for exact-ID category, product, listing, and
@@ -469,6 +547,10 @@ if ($code -eq 0) { throw 'identity contract tests must fail before implementatio
   query, and evidence manifest after the second run. Record the exact source
   head, command, pinned sqlc image digest printed by the verifier, inventory,
   exit code, and zero-diff result.
+- [ ] The Task 2 changed-path gate must include the approved V2-024 migration
+  and
+  `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json`;
+  omission of either path fails the checkpoint.
 - [ ] Run:
 
 ```powershell
@@ -498,6 +580,11 @@ if ($code -ne 0) { exit $code }
   fields, cross-tenant/store/outlet proof, wrong binding ID/hash/version,
   cross-kind allocation reuse, stale proof, and a proof copied between
   transactions. Every case fails before allocator or catalog mutation.
+- [ ] Add binder tests for malformed scope, transaction-tenant mismatch,
+  missing/wrong store or outlet, forged lock result, query failure, and
+  cancellation. Require `(nil, error)`, the stable error mapping above, one
+  scope-lock attempt where applicable, zero identity reads, and zero UUID
+  allocations.
 - [ ] Add barrier-controlled same-ID/catalog-writer and distinct-create tests
   with no sleeps. Unchanged read-only same-ID validations return the same
   state facts in lock order; a validation stale behind a catalog writer fails.
@@ -574,7 +661,8 @@ if ($code -ne 0) { exit $code }
 - [ ] Run Plan 16 focused unit, race, vet, SQLC drift, and integration gates
   once at the immutable candidate.
 - [ ] Run `git diff --check` locally and verify the changed-path manifest
-  contains only Plan 16 owned files.
+  contains only Plan 16 owned files and includes the approved V2-024 migration
+  plus the SQLC evidence JSON.
 - [ ] Commit the verified checkpoint as
   `feat(v2-024): add catalog identity allocation seam`.
 - [ ] Stop for Plan 17. The implementation owner cannot review or approve its

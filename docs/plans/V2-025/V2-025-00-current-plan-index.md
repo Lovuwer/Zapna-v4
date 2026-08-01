@@ -182,6 +182,19 @@ must not overlap another shared contract/runtime owner.
   complete identity-binding-set hash before approval. Approval, apply,
   V2-024 command/input/prepared/final receipt, recovery, run detail, and exact
   stored responses bind that same set hash.
+- V2-024 Plan 16 exclusively owns the forward receipt-hash migration, check,
+  insert trigger, immutability, SQLC query, and evidence. Plan 08 consumes the
+  reviewed receipt column and owns only its V2-025 run, approval-evidence,
+  apply-ledger, binding, and allocation-registry schema.
+- The exact `ApplyLedgerID` is part of the apply request hash,
+  stored-response hash, recovery-fact digest, and typed ledger/receipt
+  agreement; lookup-key equality alone is insufficient.
+- The only `approval_revoked -> review_in_progress` identity unfreeze is the
+  explicitly flagged `RecordDecision` path, guarded by both existing decision
+  and approval capabilities, through
+  `ReopenRevokedCatalogIdentityBindingsForReview`. It advances binding
+  versions once, preserves allocated UUIDs and revoked approval generations,
+  and requires reapproval to insert a new pending ledger.
 - Plan 04 must call the typed V2-024 sequence
   `Prepare` -> `RecheckFrozenIdentities` -> verification-token
   `ApplyCatalog`; exact frozen IDs/relationships/hashes/versions/rename intent
@@ -222,6 +235,12 @@ audit proves it free and unapplied. Collision selects the next
 coordinator-approved identifier and updates Plans 08-09 before SQL exists.
 An applied identifier is immutable and blocks reuse; never rewrite an applied
 migration.
+
+This V2-025 candidate must not add or alter
+`catalog_publish_ledger.identity_binding_set_hash`. Its implementation base
+must contain the reviewed, coordinator-approved successor to provisional
+V2-024 migration
+`202608010024_v2_024_catalog_publish_identity_receipt.sql`.
 
 ## Development versus release evidence
 

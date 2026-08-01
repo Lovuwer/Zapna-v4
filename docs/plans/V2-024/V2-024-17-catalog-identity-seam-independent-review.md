@@ -28,9 +28,12 @@ The coordinator supplies:
 - Plan 16 and owning spec/foundation hashes;
 - unit, race, vet, SQLC twice-clean, integration, RLS, concurrency, rollback,
   worker, database-lease, and cleanup evidence;
+- the V2-024 all-ref/worktree/untracked/coordinator/environment audit and
+  checksum for the new forward-only receipt migration;
+- the changed-path proof including the V2-024 receipt migration and
+  `docs/release/production-readiness/v2-024/reviews/11-catalog-kind-primary-image-persistence-runtime/sqlc-module-verification.json`;
 - a proof that no applied migration, route, OpenAPI, generated client, V2-025,
-  V2-068, or central runtime file changed, plus the exact Plan 08 forward
-  migration prerequisite for the new catalog receipt column.
+  V2-068, or central runtime file changed.
 
 Any candidate-source change invalidates the verdict.
 
@@ -56,6 +59,11 @@ Any candidate-source change invalidates the verdict.
   supply scope, allocation IDs, or proof bytes. Prior allocation reuse requires
   a sealed proof matching locked scope, binding ID/hash/version, kind, and ID;
   malicious, stale, copied, cross-kind, and cross-scope proofs fail closed.
+- [ ] `BindCatalogIdentity` returns
+  `(*CatalogIdentityTransaction, error)`, checks transaction tenant and exact
+  scope-lock result, and returns nil before every identity read/allocation on
+  malformed, missing, wrong-store/outlet, malicious-result, query, or
+  cancellation failure.
 - [ ] Barcode, SKU, category hint, source coordinate, display similarity, and
   AI output are absent from lookup predicates and resolver APIs.
 - [ ] Lock order is scope, category, product, listing, stock; same-ID
@@ -74,6 +82,10 @@ Any candidate-source change invalidates the verdict.
   input hash, prepared publish, insert params, final/recovered receipt, and
   response. Missing/mismatched apply-ledger or receipt agreement fails closed;
   legacy empty/empty commands preserve their old hash bytes.
+- [ ] Plan 16 alone owns the forward-only V2-024 receipt column/check/insert
+  trigger/immutability extension. New apply-linked receipts require canonical
+  hashes, legacy linked nulls are repair-required, and Plan 08 neither creates
+  nor alters the receipt column.
 - [ ] Cross-tenant/store/outlet lookup is concealed by exact predicates and
   forced RLS.
 - [ ] Cancellation, query error, invalid allocator output, and rollback
@@ -82,7 +94,8 @@ Any candidate-source change invalidates the verdict.
   `corepack pnpm db:v2-024:sqlc:verify -- --evidence` command is recorded with
   candidate `V2024_SOURCE_HEAD`, source/evidence hashes, pinned image digest,
   exact three-file generated inventory, sole adapter, and second-run zero
-  diff; no handwritten duplicate query exists.
+  diff. The SQLC evidence JSON and approved migration are in the owned-path
+  manifest; no handwritten duplicate query exists.
 - [ ] Plan 16 cloud gates selected nonzero tests with zero skips; database
   resources and lease were cleaned up.
 

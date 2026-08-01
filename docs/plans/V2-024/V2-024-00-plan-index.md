@@ -73,9 +73,10 @@ Plans 01-08 remain accepted history. The current appended sequence is:
 Plan 16 is an authority correction to Plan 14 Task 4: the publisher's
 caller-supplied UUID locks do not define how V2-025 selects or allocates those
 UUIDs. Plans 16-17 must merge before V2-025 Plan 08 and before V2-025 Plan 04
-starts or resumes. Plan 16 adds no migration or public API; Plan 08 supplies
-the coordinated forward-only catalog receipt column and durable allocation
-registry required before the typed apply path is enabled.
+starts or resumes. Plan 16 owns one audited, forward-only V2-024 migration for
+the catalog receipt identity-set hash; Plan 08 consumes that column and owns
+the separate V2-025 binding/allocation schema. Neither plan adds a public API
+outside the serialized V2-050 stage.
 
 ## Execution Order
 
@@ -131,7 +132,7 @@ registry required before the typed apply path is enabled.
 | `/v1/operator/catalog/listings/{listing_id}/visibility`, hide/unhide/pause overlays, capability checks, idempotency, reason codes, audit | `V2-024-06-operator-visibility-overlay.md` |
 | OpenAPI, generated clients, default-off guards, observability metrics, API/DB/release gates, no forbidden Phase 1 scope evidence | `V2-024-07-contracts-flags-observability-evidence.md` |
 | Verification evidence, independent review, rollout/rollback evidence, production readiness verdict | `V2-024-08-production-readiness-review.md` |
-| Explicit existing/create-new catalog identity choices, trusted scope and sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
+| Explicit existing/create-new catalog identity choices, fallible trusted-scope binder, sealed prior-allocation proof, exact relationships/hashes/versions/rename intent, UUIDv4 allocation, apply-time lock/recheck token, V2-024 receipt migration and binding-set hash command/prepared/receipt agreement, no auto-match, same-ID serialization | `V2-024-16-transaction-bound-catalog-identity-seam.md` |
 | Independent identity-seam forensic/source-authority verdict | `V2-024-17-catalog-identity-seam-independent-review.md` |
 
 ## Final Verification For V2-024 Plan Set

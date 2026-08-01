@@ -25,6 +25,7 @@ The coordinator freezes:
 - base/candidate commits and ancestry;
 - full changed-path manifest grouped by Plan 08 stage;
 - owning spec/plan/foundation hashes and reviewed V2-024 Plan 16 head;
+- reviewed V2-024 receipt-migration filename/checksum and SQLC evidence hash;
 - migration all-ref/worktree/untracked/applied audit and checksum;
 - schema/RLS/grant/trigger and sqlc twice-clean artifacts;
 - unit/race/live concurrency/replay/rollback/recovery results;
@@ -69,6 +70,9 @@ creates a new candidate and invalidates prior verdicts.
   no raw/nested transaction or internal HTTP path exists.
 - [ ] The forward migration was globally free/unapplied, is expand-only, uses
   forced RLS/exact FKs/checks/triggers/grants, and changes no applied file.
+- [ ] Migration ownership is acyclic: reviewed V2-024 Plan 16 exclusively
+  owns the receipt hash column/check/insert/immutability/query/evidence; Plan
+  08 adds no receipt DDL and owns only V2-025-namespaced schema.
 - [ ] One scoped allocation-registry primary key enforces durable UUID
   uniqueness across category/product/listing/stock. There are no four
   kind-isolated escape indexes; barrier collisions yield one winner/one stable
@@ -78,6 +82,17 @@ creates a new candidate and invalidates prior verdicts.
   states. Transition tests cover every allowed source/destination and prove
   clearing, preservation, recomputation, frozen immutability, malformed/
   partial rejection, and legacy all-null reapproval gating.
+- [ ] Named per-table checks/triggers enforce approval-evidence and apply-ledger
+  null-or-version-1 tuples, new-row requirements, immutable hashes, terminal
+  transition rejection, legacy one-time approval backfill, receipt prerequisite
+  behavior, and cross-table corruption failure.
+- [ ] `approval_revoked -> review_in_progress` can occur only through
+  `RecordDecision` with `ReopenRevokedApproval=true`, after both existing
+  decision and approval capabilities/guards, calling
+  `ReopenRevokedCatalogIdentityBindingsForReview`; call-site/query/trigger
+  tests prove exact predicates, one version advance, UUID preservation,
+  historical evidence/ledger preservation, new-ledger reapproval, replay,
+  concurrency, bypass rejection, and rollback.
 - [ ] Approval requires a complete current binding set and freezes its hash in
   approval evidence and the pending apply ledger.
 - [ ] Apply locks and rechecks frozen identities before V2-024 catalog writes,
@@ -92,6 +107,10 @@ creates a new candidate and invalidates prior verdicts.
   hash/prepared value, catalog receipt, stored response, recovery digest, and
   run detail. Every missing/mismatch permutation yields repair-required
   without republish.
+- [ ] The exact `ApplyLedgerID` is included in the apply canonical request
+  hash, stored-response hash, recovery-fact digest, and typed agreement.
+  Missing, malformed, wrong-run/scope/receipt, or single-field drift never
+  replays or recovers successfully.
 - [ ] Same-ID concurrent/stale requests serialize safely; independent
   create-new requests never share IDs; every injected failure rolls back.
 - [ ] Wrong tenant/store/outlet is concealed and audit/problems contain no

@@ -93,10 +93,11 @@ type BindCatalogIdentityCommand struct {
 }
 
 type ApplyLedgerIdentityAgreement struct {
-	IdentityBindingSetHash string
-	CatalogPublishInputHash string
-	CatalogPublishLedgerID string
-	StoredResponseHash string
+	ApplyLedgerID            string
+	IdentityBindingSetHash   string
+	CatalogPublishInputHash  string
+	CatalogPublishLedgerID   string
+	StoredResponseHash       string
 }
 ```
 
@@ -125,19 +126,22 @@ have a live binding.
 The persisted apply/recovery agreement uses exact columns and typed fields:
 
 - `catalog_apply_ledger.approved_identity_binding_set_hash`;
-- `catalog_publish_approval_evidence.identity_binding_set_hash`;
+- `catalog_publish_approval_evidence.v2_025_identity_binding_set_hash`;
 - `catalog_publish_ledger.identity_binding_set_hash`;
 - `ApplyLedger.IdentityBindingSetHash`,
+  `ApplyLedger.ApplyLedgerID`,
   `ApplyLedger.CatalogPublishInputHash`, and
   `ApplyLedger.CatalogPublishLedgerID`;
 - `ApplyImportResponse.IdentityBindingSetHash`;
 - `CatalogApplyRecoveryFact.IdentityBindingSetHash` and its canonical digest.
 
 `apply.go`, `apply_postgres.go`, and `recovery.go` compare these values rather
-than accepting counts or presence as agreement. Stored response decoding also
-compares its exact hash to the locked ledger before returning replay. A
-recovery receipt must match apply ledger ID, V2-024 input hash, catalog publish
-ledger ID, and identity set hash; any one-field mismatch is durable
+than accepting counts or presence as agreement. `ApplyLedgerID` is included in
+the apply canonical request hash, stored-response hash, and recovery-fact
+digest, not merely used as a lookup key. Stored response decoding compares its
+exact ID and hash to the locked ledger before returning replay. A recovery
+receipt must match `ApplyLedgerID`, identity binding set hash, V2-024 input
+hash, and catalog publish ledger ID; any one-field mismatch is durable
 repair-required evidence.
 
 The following invariants are non-negotiable:
@@ -320,24 +324,28 @@ It adds:
   allocation evidence, forbid allocation-ID replacement or mutation after
   approval, and reject scope/relationship drift and unfreezing;
 - `identity_binding_set_hash` on `catalog_import_run`;
-- frozen identity-set hash columns on
-  `catalog_publish_approval_evidence` and `catalog_apply_ledger`;
-- nullable legacy-safe `identity_binding_set_hash` on V2-024
-  `catalog_publish_ledger`, required whenever a V2-025 apply ledger is linked;
+- V2-025-namespaced identity-contract/version and frozen-set-hash columns on
+  `catalog_publish_approval_evidence`;
+- identity-contract/version and approved-set-hash columns on
+  `catalog_apply_ledger`;
 - all-or-none/state checks requiring those hashes from approval onward.
 
 The migration does not add IDs to V2-033, create V2-068 objects, or rewrite
-any applied migration. Its only V2-024 table alteration is the coordinated
-nullable receipt-agreement column required by Plan 16; V2-024 retains query
-and runtime ownership.
+any applied migration. It does not add, alter, check, or trigger
+`catalog_publish_ledger.identity_binding_set_hash`: the reviewed V2-024 Plan
+16 migration owns that receipt column before Plan 08 begins. Plan 08 only
+reads and compares the V2-024 receipt through the reviewed generated query.
 
-### Exact SQL state and transition contract
+### Executable per-table SQL contract
 
-The migration uses canonical-hash checks equivalent to
-`^sha256:[0-9a-f]{64}$` and an explicit disjunction over every state:
+The V2-025 migration adds named constraints and triggers; generic adapter
+validation does not substitute for them.
+
+`catalog_import_run.identity_binding_set_hash` uses
+`catalog_import_run_identity_binding_set_hash_state_check`:
 
 ```sql
-CHECK (
+CONSTRAINT catalog_import_run_identity_binding_set_hash_state_check CHECK (
   (state IN ('created','validating','validation_failed','cancelled','superseded')
    AND identity_binding_set_hash IS NULL)
   OR
@@ -350,7 +358,111 @@ CHECK (
 );
 ```
 
-Transition triggers make the behavioral rules equally exact:
+`catalog_publish_approval_evidence` adds
+`v2_025_identity_contract_version smallint` and
+`v2_025_identity_binding_set_hash text`, plus:
+
+```sql
+CONSTRAINT catalog_publish_approval_v2_025_identity_tuple_check CHECK (
+  (v2_025_identity_contract_version IS NULL
+   AND v2_025_identity_binding_set_hash IS NULL)
+  OR
+  (v2_025_identity_contract_version = 1
+   AND v2_025_identity_binding_set_hash
+       ~ '^sha256:[0-9a-f]{64}$')
+)
+```
+
+The named `catalog_publish_approval_identity_binding_guard()` trigger requires
+the version-1/canonical tuple on every new V2-025 approval row whose
+`v2_025_apply_ledger_id` is non-null. Once present, neither value may change or
+clear when evidence moves `approved -> revoked|superseded`. A legacy all-null
+row remains revocable/supersedable, but cannot be reused for a new approval or
+apply. The only allowed legacy null-to-version-1 transition is the existing
+`Approve` generated query under run/decision/binding locks; it must match the
+recomputed run hash and the pending apply-ledger tuple in the same transaction.
+
+```sql
+CREATE TRIGGER catalog_publish_approval_identity_binding_guard_trigger
+BEFORE INSERT OR UPDATE OF
+  state,
+  v2_025_apply_ledger_id,
+  v2_025_identity_contract_version,
+  v2_025_identity_binding_set_hash
+ON public.catalog_publish_approval_evidence
+FOR EACH ROW
+EXECUTE FUNCTION public.catalog_publish_approval_identity_binding_guard();
+```
+
+`catalog_apply_ledger` adds `identity_contract_version smallint` and
+`approved_identity_binding_set_hash text`, plus:
+
+```sql
+CONSTRAINT catalog_apply_ledger_identity_tuple_check CHECK (
+  (identity_contract_version IS NULL
+   AND approved_identity_binding_set_hash IS NULL)
+  OR
+  (identity_contract_version = 1
+   AND approved_identity_binding_set_hash
+       ~ '^sha256:[0-9a-f]{64}$')
+)
+```
+
+The migration replaces the one-ledger-per-run unique constraint with a unique
+partial index on `(tenant_id, store_id, outlet_id, import_run_id)` where
+`apply_state = 'pending'`, and expands the closed apply state with
+`approval_revoked`. The existing `Revoke` generated query transitions the
+locked, never-started ledger `pending -> approval_revoked` in the same
+transaction that revokes evidence. This preserves every approval generation
+and permits a later approval to insert a new pending ledger rather than mutate
+the revoked generation.
+
+```sql
+ALTER TABLE public.catalog_apply_ledger
+  DROP CONSTRAINT
+    catalog_apply_ledger_tenant_id_store_id_outlet_id_import_ru_key;
+ALTER TABLE public.catalog_apply_ledger
+  DROP CONSTRAINT catalog_apply_ledger_apply_state_check;
+ALTER TABLE public.catalog_apply_ledger
+  ADD CONSTRAINT catalog_apply_ledger_apply_state_check
+  CHECK (apply_state IN (
+    'pending','approval_revoked','applied','failed',
+    'repair_required','rolled_forward'
+  ));
+CREATE UNIQUE INDEX catalog_apply_ledger_one_pending_run_uidx
+  ON public.catalog_apply_ledger
+    (tenant_id, store_id, outlet_id, import_run_id)
+  WHERE apply_state = 'pending';
+```
+
+The named `catalog_apply_ledger_identity_binding_guard()` trigger requires the
+version-1/canonical tuple on every new ledger insert, forbids clear/change once
+present, and rejects any transition from `pending` to
+`approval_revoked|applied|failed|repair_required|rolled_forward` while the
+tuple is absent. A legacy all-null pending ledger may receive the tuple exactly
+once only through the existing `Approve` generated query when the locked run
+and approval evidence carry the same canonical hash; any other backfill is
+rejected.
+
+```sql
+CREATE TRIGGER catalog_apply_ledger_identity_binding_guard_trigger
+BEFORE INSERT OR UPDATE OF
+  apply_state,
+  identity_contract_version,
+  approved_identity_binding_set_hash
+ON public.catalog_apply_ledger
+FOR EACH ROW
+EXECUTE FUNCTION public.catalog_apply_ledger_identity_binding_guard();
+```
+
+The V2-024 Plan 16 prerequisite owns
+`catalog_publish_ledger.identity_binding_set_hash`, its shape check,
+insert-time required trigger for apply-linked receipts, and immutability
+trigger. Plan 08 adds no receipt DDL. Its generated receipt read compares the
+locked receipt hash with the apply ledger and treats a legacy null or any
+mismatch as repair-required.
+
+The run trigger behavior is exact:
 
 - entering `created`, `validating`, `validation_failed`, `cancelled`, or
   `superseded` clears the run hash and deactivates, but never deletes,
@@ -364,20 +476,74 @@ Transition triggers make the behavioral rules equally exact:
   among recomputed run hash, approval evidence, and pending apply ledger;
 - `applying`, `applied`, `apply_failed`, and `repair_required` may not change
   or clear the hash; attempts fail before row mutation;
-- returning from `approval_revoked` to review requires an explicit
-  unfreeze-to-new-binding-version operation; it preserves allocated UUIDs,
-  clears approval/apply artifacts atomically, and recomputes or clears only
-  the optional run hash;
+- `approval_revoked -> review_in_progress` is accepted only through the sole
+  operation defined below; every other unfreeze or binding-version advance is
+  rejected;
 - legacy all-null approval/apply/receipt rows remain readable but cannot enter
-  a new apply transition until explicit reapproval creates a complete
-  agreement. New V2-025 rows use an all-present check; partial tuples are
-  rejected.
+  a new apply transition until explicit reapproval creates complete matching
+  tuples. Partial tuples are rejected.
 
-Schema and live transition tests enumerate every state as both source and
-destination where allowed, and assert required preservation, clearing,
-rejection, binding/registry immutability, and rollback. They also mutate each
-agreement column independently to prove partial, cleared, malformed, or
-changed values are rejected.
+The migration installs the exact run-guard event surface below; its function
+enforces the state disjunction and sole-operation predicate above:
+
+```sql
+CREATE TRIGGER catalog_import_run_identity_binding_state_guard_trigger
+BEFORE UPDATE OF state, identity_binding_set_hash
+ON public.catalog_import_run
+FOR EACH ROW
+EXECUTE FUNCTION public.catalog_import_run_identity_binding_state_guard();
+```
+
+Schema and live tests exercise each table independently: null/partial/version
+0/version 2/empty/uppercase/unprefixed/wrong-length/non-hex/canonical values;
+insert, clear, change, revoke, supersede, pending-to-each-terminal transition,
+old-ledger preservation/new-ledger creation on reapproval, active-ledger
+partial uniqueness, legacy one-time approval backfill, receipt insert/update/
+recovery, RLS, and rollback. Cross-table corruption tests mutate run,
+evidence, apply ledger, and receipt one at a time and prove no apply, stored
+response, replay, or recovery success is returned.
+
+### Sole revoked-approval rebinding operation
+
+The only authorized unfreeze is an existing `RecordDecision` request with
+`ReopenRevokedApproval=true`. Before store access, that flagged branch requires
+both existing
+`catalog.import.decision.write` and `catalog.import.approve` capabilities plus
+the existing decision and approve guards. It introduces no new route,
+capability, protected action, step-up action, or free-standing store method;
+the unflagged decision path retains its current authorization. The store then
+begins the existing idempotency transaction, locks run/evidence/apply ledger,
+and calls only the generated
+`ReopenRevokedCatalogIdentityBindingsForReview` query.
+
+It is legal only when the locked run is `approval_revoked`, the request's run
+and decision versions match, approval evidence is `revoked`, its apply ledger
+is `approval_revoked`, no catalog receipt exists, and the old run/evidence/
+ledger/binding-set hashes agree. In one CTE and transaction it:
+
+1. transitions the run to `review_in_progress` and sets the optional run
+   identity-set hash to `NULL`;
+2. changes every frozen binding for the run to `inactive`, clears only
+   `frozen_at`, and increments each binding version exactly once;
+3. changes matching allocation-registry lifecycle `frozen -> reserved`,
+   advances its binding version/hash coordinate, and preserves allocation UUID
+   and entity kind;
+4. preserves revoked approval evidence and the `approval_revoked` apply ledger
+   as immutable historical facts; the next `Approve` must insert a new pending
+   ledger and new approval evidence with a complete matching version-1
+   agreement before apply;
+5. records the decision mutation and exact stored response atomically.
+
+The binding guard trigger permits frozen-to-inactive/unfrozen and registry
+`frozen -> reserved` only when the run transition is the same generated
+operation with the expected old/new run and binding versions. Direct binding
+updates, a second reopen, another source state, missing/mismatched historical
+facts, application started, receipt present, partial row sets, or clearing/
+replacing allocated IDs fail and roll back. Unit, generated-query-shape, and
+barrier-controlled integration tests cover the sole happy path, exact replay,
+key reuse, concurrent reopen, every rejected predicate, trigger bypass
+attempts, version increments, UUID preservation, and rollback at each CTE
+boundary.
 
 ## Owned files by serialized stage
 
@@ -488,12 +654,24 @@ if ($code -ne 0) { exit $code }
   untracked/applied migration audit before creating SQL.
 - [ ] Add RED schema tests for table/columns/checks/FKs, the single cross-kind
   registry primary key, trigger immutability, the complete run-state
-  disjunction, agreement all-or-none rules, forced RLS, grants, and forbidden
-  upstream objects.
+  disjunction, approval-evidence and apply-ledger all-or-none/version checks,
+  apply-ledger `approval_revoked` state/active partial uniqueness, receipt
+  prerequisite ownership, forced RLS, grants, and forbidden upstream objects.
 - [ ] Create the approved forward migration and generated queries:
   lock run then decision, insert/update pre-approval binding, list complete
   accepted binding set in stable order, freeze set, and read frozen set for
   apply. No handwritten adapter SQL.
+- [ ] Add
+  `ReopenRevokedCatalogIdentityBindingsForReview` only to
+  `queries/v2_025_catalog_import.sql` and call it only from `RecordDecision`.
+  Add flagged/unflagged capability/guard-order tests, query-shape/static-call-
+  site tests, and trigger-bypass live tests for every predicate and atomic
+  effect in the sole-operation section.
+- [ ] Add per-table live corruption matrices for run, approval evidence, apply
+  ledger, and the read-only V2-024 receipt prerequisite. Cover null/partial/
+  malformed/version drift, insert and transition guards, immutable updates,
+  legacy behavior, reapproval generations, cross-table mismatches, and
+  rollback.
 - [ ] Generate sqlc twice and require the second run clean.
 - [ ] Implement the Postgres command in one `coredb.WithTenant`: `BeginTx`,
   replay/key-reuse handling, run/decision locks, V2-024 Plan 16 call, binding
@@ -552,7 +730,10 @@ if ($code -ne 0) { exit $code }
   extra, stale, mutated, wrong-scope, or resolver-version binding rolls back
   approval and ledger creation.
 - [ ] Prove decision/binding mutation after approval is denied, while revoke
-  preserves immutable binding evidence for repair/reapproval rules.
+  transitions the never-started pending ledger to `approval_revoked` and
+  preserves its immutable binding agreement. Prove the sole `RecordDecision`
+  reopen advances binding versions/preserves allocation IDs and that
+  reapproval inserts a new evidence generation and pending ledger.
 - [ ] Run approval unit/integration/RLS/replay/rollback gates:
 
 ```powershell
@@ -588,6 +769,10 @@ if ($code -ne 0) { exit $code }
   stored response, run detail, and recovery evidence digest. Recovery compares
   the typed `ApplyLedgerIdentityAgreement` field-by-field and classifies any
   absence or mismatch as repair-required without republish.
+- [ ] Include the exact `ApplyLedgerID` in the apply request hash, stored
+  response hash, recovery-fact digest, and every
+  `ApplyLedgerIdentityAgreement` comparison. It is never inferred from the
+  receipt or accepted only because a query used it as a key.
 - [ ] Preserve the Plan 04 order: V2-004 begin/replay, V2-025 locks, V2-024
   identity/catalog locks, catalog apply, ascending V2-068 stock rebase,
   V2-024 finalize, ledger/run/audit/response completion, commit/publish.
@@ -595,8 +780,9 @@ if ($code -ne 0) { exit $code }
   ID/hash/version drift, approved-row drift, same-ID stale state, relationship
   drift, rename drift, create-new coordinate unexpectedly occupied,
   command/prepared/ledger/receipt/stored-response/recovery set-hash mismatch,
-  concurrent apply, rollback, ambiguous commit, foreign verification token,
-  and recovery without republish/regeneration.
+  missing/malformed/wrong-run/wrong-scope/wrong-receipt `ApplyLedgerID`,
+  single-field agreement drift, concurrent apply, rollback, ambiguous commit,
+  foreign verification token, and recovery without republish/regeneration.
 - [ ] Use barriers to prove two approvals frozen against the same existing
   identity serialize at apply: the first valid apply commits and the second
   rejects its stale hash/version without catalog, stock, ledger, or response
@@ -627,6 +813,11 @@ if ($code -ne 0) { exit $code }
 - [ ] Register `bindCatalogImportRowIdentity`; extend preview/decision, approve,
   apply, repair, and run-detail schemas with the binding facts/hashes and
   presence rules above.
+- [ ] Add optional default-false
+  `reopen_revoked_approval` only to the existing record-decision request and
+  generated client. Handler tests prove `true` requires both existing
+  capabilities/guards before store access and cannot be used from another run
+  state; `false` preserves the accepted decision-write contract.
 - [ ] Extend Plan 07 `ImportRunDetail`, Postgres adapter, service mapping, and
   `CatalogImportRunResponse` in the exact owned paths above. Run table-driven
   tests for all 13 states, SQL `NULL` versus canonical presence, forbidden
