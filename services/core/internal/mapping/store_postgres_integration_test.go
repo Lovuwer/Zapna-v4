@@ -214,6 +214,91 @@ func TestV2035MappingPostgresRunIdempotencyAuditAndWorkerRecovery(t *testing.T) 
 		assertV2035AuditTrail(t, ctx, pool, fixture, created.Run.MappingRunID)
 	})
 
+	t.Run("provider cancellation durably records timeout", func(t *testing.T) {
+		fixture := seedV2035MappingFixture(t, ctx, pool)
+		service := NewRunService(RunServiceConfig{
+			Persistence: store,
+			ProviderKey: ProviderFake,
+			ModelID:     "fake-v1",
+			NewID:       uuid.NewString,
+			Now:         fixedMappingNow,
+		})
+		created, err := service.Create(
+			ctx,
+			fixture.createCommand(
+				"mapping-postgres-provider-cancelled",
+				RunModeProviderIfAvailable,
+			),
+		)
+		if err != nil {
+			t.Fatalf("create cancellable provider mapping run: %v", err)
+		}
+		jobs := enqueuer.snapshot()
+		job := jobs[len(jobs)-1]
+		workerCtx, cancel := context.WithCancel(ctx)
+		worker := NewMappingWorker(MappingWorkerConfig{
+			Persistence: store,
+			Provider: cancelingFakeProvider{
+				cancel: cancel,
+				FakeProvider: FakeProvider{
+					Mode: FakeProviderTimeout,
+				},
+			},
+			Now:   fixedMappingNow,
+			Lease: time.Minute,
+		})
+		execution, err := worker.ExecuteResult(workerCtx, job)
+		if err != nil {
+			t.Fatalf("execute cancelled provider worker: %v", err)
+		}
+		if execution.ProviderOutcome != ProviderOutcomeTimedOut {
+			t.Fatalf("cancelled provider execution = %#v", execution)
+		}
+		var outcome, state, attempt, idempotencyState string
+		err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+			TenantID:  fixture.scope.TenantID,
+			ActorID:   fixture.actorID,
+			RequestID: uuid.NewString(),
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT run.provider_outcome, run.state,
+				  COALESCE(run.provider_attempt_id::text, ''),
+				  record.state
+				FROM public.mapping_run AS run
+				JOIN public.idempotency_record AS record
+				  ON record.tenant_id=run.tenant_id
+				 AND record.scope=$5
+				 AND record.key=$6
+				WHERE run.tenant_id=$1::uuid
+				  AND run.store_id=$2::uuid
+				  AND run.outlet_id=$3::uuid
+				  AND run.mapping_run_id=$4::uuid
+			`,
+				fixture.scope.TenantID,
+				fixture.scope.StoreID,
+				fixture.scope.OutletID,
+				created.Run.MappingRunID,
+				MappingProviderIdempotencyScope,
+				job.IdempotencyRef,
+			).Scan(&outcome, &state, &attempt, &idempotencyState)
+		})
+		if err != nil {
+			t.Fatalf("inspect cancelled provider durability: %v", err)
+		}
+		if outcome != string(ProviderOutcomeTimedOut) ||
+			state != string(RunStateReviewReady) ||
+			attempt != "" ||
+			idempotencyState != idempotency.StateCompleted {
+			t.Fatalf(
+				"cancelled provider outcome/state/attempt/idempotency=%s/%s/%q/%s",
+				outcome,
+				state,
+				attempt,
+				idempotencyState,
+			)
+		}
+	})
+
 	t.Run("expired lease restarts V2-004 attempt", func(t *testing.T) {
 		fixture := seedV2035MappingFixture(t, ctx, pool)
 		now := fixedMappingNow()
@@ -285,6 +370,19 @@ func TestV2035MappingPostgresRunIdempotencyAuditAndWorkerRecovery(t *testing.T) 
 		}
 		assertV2035ProviderCompleted(t, ctx, pool, fixture, created.Run.MappingRunID, job.IdempotencyRef, 1)
 	})
+}
+
+type cancelingFakeProvider struct {
+	cancel context.CancelFunc
+	FakeProvider
+}
+
+func (provider cancelingFakeProvider) Suggest(
+	ctx context.Context,
+	input ProviderInput,
+) ([]Suggestion, error) {
+	provider.cancel()
+	return provider.FakeProvider.Suggest(ctx, input)
 }
 
 type v2035MappingFixture struct {

@@ -606,8 +606,9 @@ func writeMappingError(w http.ResponseWriter, requestID string, err error) {
 		code = "mapping.approval_required"
 	case errors.Is(err, ErrRequiredFieldMissing):
 		code = "mapping.required_field_missing"
+	case errors.Is(err, ErrMappingProviderDisabled):
+		code = "mapping.provider_disabled"
 	case errors.Is(err, ErrMappingSuggestionsDisabled),
-		errors.Is(err, ErrMappingProviderDisabled),
 		errors.Is(err, ErrMappingEmergencyStop):
 		code = "mapping.feature_disabled"
 	case errors.Is(err, ErrMappingConfiguration):
@@ -618,6 +619,14 @@ func writeMappingError(w http.ResponseWriter, requestID string, err error) {
 
 func writeMappingProblem(w http.ResponseWriter, requestID, code string) {
 	problem := api.NewProblem(code, requestID, nil, nil)
+	if code == "mapping.provider_disabled" {
+		problem = api.Problem{
+			Type:  "https://api.zapna.invalid/problems/mapping.provider_disabled",
+			Title: "Mapping provider disabled", Status: http.StatusServiceUnavailable,
+			Code: code, Detail: "The mapping provider is not enabled.",
+			RequestID: requestID, Fields: []api.ProblemField{}, Meta: map[string]any{},
+		}
+	}
 	w.Header().Set("Content-Type", api.ProblemContentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(problem.Status)

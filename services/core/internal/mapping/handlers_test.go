@@ -54,6 +54,16 @@ func TestMappingHandlerDecisionUsesExactIdempotencyAndCAS(t *testing.T) {
 	}
 }
 
+func TestMappingHandlerProviderDisabledUsesExactProblemCode(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeMappingError(response, "mapping-provider-disabled-request", ErrMappingProviderDisabled)
+	if response.Code != http.StatusServiceUnavailable ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`"code":"mapping.provider_disabled"`)) ||
+		bytes.Contains(response.Body.Bytes(), []byte(`"code":"mapping.feature_disabled"`)) {
+		t.Fatalf("provider-disabled response=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 func TestMappingHandlerSuggestionListBoundsCursorAndReturnsSafeFields(t *testing.T) {
 	fixture := newMappingHandlerFixture()
 	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingRunRead}

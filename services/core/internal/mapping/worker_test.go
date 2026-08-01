@@ -81,6 +81,44 @@ func TestMappingJobWorkerReturnsDeliverySuccessWithDurableTerminalOutcome(t *tes
 	}
 }
 
+func TestMappingWorkerCancellationDurablyFinishesBuiltInTimeoutWithoutRetry(t *testing.T) {
+	store, run, job := providerPendingMemoryStore(t)
+	valueKey := struct{ name string }{"mapping-finish-value"}
+	persistence := &cancellationFinishPersistence{
+		memoryRunPersistence: store,
+		valueKey:             valueKey,
+	}
+	worker := NewMappingWorker(MappingWorkerConfig{
+		Persistence: persistence,
+		Provider:    FakeProvider{Mode: FakeProviderTimeout},
+		Now:         fixedMappingNow,
+		Lease:       time.Minute,
+	})
+	ctx := context.WithValue(context.Background(), valueKey, "preserved")
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	execution, err := worker.ExecuteResult(ctx, job)
+	if err != nil {
+		t.Fatalf("terminal cancellation requested retry: %v", err)
+	}
+	persisted := store.runs[run.MappingRunID]
+	if persistence.finishContextErr != nil ||
+		persistence.finishValue != "preserved" ||
+		execution.ProviderOutcome != ProviderOutcomeTimedOut ||
+		persisted.ProviderOutcome != ProviderOutcomeTimedOut ||
+		persisted.ProviderAttemptID != "" ||
+		persisted.ProviderLeaseExpiresAt != nil {
+		t.Fatalf(
+			"finish ctx/value/execution/run = %v/%#v/%#v/%#v",
+			persistence.finishContextErr,
+			persistence.finishValue,
+			execution,
+			persisted,
+		)
+	}
+}
+
 func TestMappingWorkerCrashBeforeAndAfterProviderRecoversWithFreshAttempts(t *testing.T) {
 	for _, crashPoint := range []string{"before_provider", "after_provider"} {
 		t.Run(crashPoint, func(t *testing.T) {
@@ -138,6 +176,25 @@ func TestMappingWorkerCrashBeforeAndAfterProviderRecoversWithFreshAttempts(t *te
 			}
 		})
 	}
+}
+
+type cancellationFinishPersistence struct {
+	*memoryRunPersistence
+	valueKey         any
+	finishContextErr error
+	finishValue      any
+}
+
+func (store *cancellationFinishPersistence) FinishProvider(
+	ctx context.Context,
+	request ProviderFinishRequest,
+) error {
+	store.finishContextErr = ctx.Err()
+	store.finishValue = ctx.Value(store.valueKey)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return store.memoryRunPersistence.FinishProvider(ctx, request)
 }
 
 func TestMappingWorkerRejectsStaleVersionAndSnapshotDrift(t *testing.T) {

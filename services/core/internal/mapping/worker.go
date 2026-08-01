@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const mappingProviderFinishTimeout = 5 * time.Second
+
 type MappingWorkerConfig struct {
 	Persistence RunPersistence
 	Provider    Provider
@@ -68,7 +70,7 @@ func (worker *MappingWorker) ExecuteResult(
 
 	input, err := newProviderInput(claim.Sample, TargetFields())
 	if err != nil {
-		finishErr := worker.config.Persistence.FinishProvider(ctx, ProviderFinishRequest{
+		finishErr := worker.finishProvider(ctx, ProviderFinishRequest{
 			Claim:       claim,
 			ProviderErr: err,
 			Now:         worker.config.Now().UTC(),
@@ -84,7 +86,7 @@ func (worker *MappingWorker) ExecuteResult(
 	}
 
 	suggestions, providerErr := worker.config.Provider.Suggest(ctx, input)
-	finishErr := worker.config.Persistence.FinishProvider(ctx, ProviderFinishRequest{
+	finishErr := worker.finishProvider(ctx, ProviderFinishRequest{
 		Claim:       claim,
 		Suggestions: suggestions,
 		ProviderErr: providerErr,
@@ -101,6 +103,18 @@ func (worker *MappingWorker) ExecuteResult(
 		return MappingJobExecution{ProviderOutcome: outcome}, nil
 	}
 	return MappingJobExecution{ProviderOutcome: outcome}, providerErr
+}
+
+func (worker *MappingWorker) finishProvider(
+	ctx context.Context,
+	request ProviderFinishRequest,
+) error {
+	finishContext, cancel := context.WithTimeout(
+		context.WithoutCancel(ctx),
+		mappingProviderFinishTimeout,
+	)
+	defer cancel()
+	return worker.config.Persistence.FinishProvider(finishContext, request)
 }
 
 func terminalMappingProviderError(err error) bool {
