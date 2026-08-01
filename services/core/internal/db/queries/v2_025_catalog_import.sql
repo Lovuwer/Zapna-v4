@@ -294,6 +294,7 @@ SELECT public.reopen_revoked_catalog_identity_bindings_for_review_v1(
 
 -- name: LockCatalogIdentityBindingContext :one
 SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
+       run.identity_binding_set_hash,
        run.state AS run_state, decision.decision_id,
        decision.staged_row_id, decision.row_version AS decision_version,
        decision.row_hash AS approved_row_hash, decision.decision
@@ -306,6 +307,32 @@ WHERE run.tenant_id = @tenant_id::uuid AND run.store_id = @store_id::uuid
   AND decision.decision_id = @decision_id::uuid
 FOR UPDATE OF run, decision;
 
+-- name: LockCatalogIdentityBindingForDecision :one
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM catalog_import_identity_binding
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+  AND decision_id = @decision_id::uuid
+FOR UPDATE;
+
+-- name: LockCatalogIdentityAllocationsForBinding :many
+SELECT allocation_id, entity_kind, import_run_id, decision_id, binding_id,
+  binding_hash, binding_version, lifecycle
+FROM catalog_identity_allocation_registry
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND binding_id = @binding_id::uuid
+ORDER BY entity_kind, allocation_id
+FOR UPDATE;
+
 -- name: LockCatalogImportDecisionByStagedRow :one
 SELECT decision_id, staged_row_id, row_version, decision, row_hash
 FROM catalog_import_row_decision
@@ -315,62 +342,95 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
 FOR UPDATE;
 
 -- name: InsertCatalogIdentityBinding :one
-WITH inserted AS (
-  SELECT public.insert_catalog_identity_binding_v1(
+INSERT INTO catalog_import_identity_binding (
+  tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
+  staged_row_id, binding_id, decision_version, approved_row_hash,
+  category_disposition, product_disposition, listing_disposition, stock_disposition,
+  category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version,
+  listing_expected_version, stock_expected_version,
+  category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name,
+  listing_product_id, listing_category_id, stock_listing_id,
+  resolver_version, binding_hash, binding_version, binding_state, frozen_at
+) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @import_run_id::uuid,
   @parse_run_id::uuid, @decision_id::uuid, @staged_row_id::uuid, @binding_id::uuid,
   @decision_version::bigint, @approved_row_hash::text,
-  @category_disposition::text, @product_disposition::text,
-  @listing_disposition::text, @stock_disposition::text,
-  @category_id::uuid, @product_id::uuid, @listing_id::uuid, @stock_id::uuid,
-  @category_expected_state_hash::text, @product_expected_state_hash::text,
+  @category_disposition::text, @product_disposition::text, @listing_disposition::text,
+  @stock_disposition::text, @category_id::uuid, @product_id::uuid, @listing_id::uuid,
+  @stock_id::uuid, @category_expected_state_hash::text, @product_expected_state_hash::text,
   @listing_expected_state_hash::text, @stock_expected_state_hash::text,
   @category_expected_version::bigint, @product_expected_version::bigint,
   @listing_expected_version::bigint, @stock_expected_version::bigint,
   @category_rename_intent::text, @product_rename_intent::text,
-  sqlc.narg('category_approved_name')::text,
-  sqlc.narg('product_approved_name')::text,
+  sqlc.narg('category_approved_name')::text, sqlc.narg('product_approved_name')::text,
   @listing_product_id::uuid, @listing_category_id::uuid, @stock_listing_id::uuid,
   @resolver_version::text, @binding_hash::text, @binding_version::bigint,
   @binding_state::text, sqlc.narg('frozen_at')::timestamptz
-  ) AS value
 )
-SELECT (value).binding_id::uuid AS binding_id, (value).import_run_id::uuid AS import_run_id,
-  (value).parse_run_id::uuid AS parse_run_id, (value).decision_id::uuid AS decision_id,
-  (value).staged_row_id::uuid AS staged_row_id, (value).decision_version::bigint AS decision_version,
-  (value).approved_row_hash::text AS approved_row_hash,
-  (value).category_disposition::text AS category_disposition,
-  (value).product_disposition::text AS product_disposition,
-  (value).listing_disposition::text AS listing_disposition,
-  (value).stock_disposition::text AS stock_disposition, (value).category_id::uuid AS category_id,
-  (value).product_id::uuid AS product_id, (value).listing_id::uuid AS listing_id,
-  (value).stock_id::uuid AS stock_id,
-  (value).category_expected_state_hash::text AS category_expected_state_hash,
-  (value).product_expected_state_hash::text AS product_expected_state_hash,
-  (value).listing_expected_state_hash::text AS listing_expected_state_hash,
-  (value).stock_expected_state_hash::text AS stock_expected_state_hash,
-  (value).category_expected_version::bigint AS category_expected_version,
-  (value).product_expected_version::bigint AS product_expected_version,
-  (value).listing_expected_version::bigint AS listing_expected_version,
-  (value).stock_expected_version::bigint AS stock_expected_version,
-  (value).category_rename_intent::text AS category_rename_intent,
-  (value).product_rename_intent::text AS product_rename_intent,
-  (value).category_approved_name::text AS category_approved_name,
-  (value).product_approved_name::text AS product_approved_name,
-  (value).listing_product_id::uuid AS listing_product_id,
-  (value).listing_category_id::uuid AS listing_category_id,
-  (value).stock_listing_id::uuid AS stock_listing_id,
-  (value).resolver_version::text AS resolver_version, (value).binding_hash::text AS binding_hash,
-  (value).binding_version::bigint AS binding_version, (value).binding_state::text AS binding_state,
-  (value).frozen_at::timestamptz AS frozen_at
-FROM inserted;
+ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, decision_id) DO UPDATE
+SET parse_run_id = EXCLUDED.parse_run_id,
+    staged_row_id = EXCLUDED.staged_row_id,
+    decision_version = EXCLUDED.decision_version,
+    approved_row_hash = EXCLUDED.approved_row_hash,
+    category_disposition = EXCLUDED.category_disposition,
+    product_disposition = EXCLUDED.product_disposition,
+    listing_disposition = EXCLUDED.listing_disposition,
+    stock_disposition = EXCLUDED.stock_disposition,
+    category_id = EXCLUDED.category_id,
+    product_id = EXCLUDED.product_id,
+    listing_id = EXCLUDED.listing_id,
+    stock_id = EXCLUDED.stock_id,
+    category_expected_state_hash = EXCLUDED.category_expected_state_hash,
+    product_expected_state_hash = EXCLUDED.product_expected_state_hash,
+    listing_expected_state_hash = EXCLUDED.listing_expected_state_hash,
+    stock_expected_state_hash = EXCLUDED.stock_expected_state_hash,
+    category_expected_version = EXCLUDED.category_expected_version,
+    product_expected_version = EXCLUDED.product_expected_version,
+    listing_expected_version = EXCLUDED.listing_expected_version,
+    stock_expected_version = EXCLUDED.stock_expected_version,
+    category_rename_intent = EXCLUDED.category_rename_intent,
+    product_rename_intent = EXCLUDED.product_rename_intent,
+    category_approved_name = EXCLUDED.category_approved_name,
+    product_approved_name = EXCLUDED.product_approved_name,
+    listing_product_id = EXCLUDED.listing_product_id,
+    listing_category_id = EXCLUDED.listing_category_id,
+    stock_listing_id = EXCLUDED.stock_listing_id,
+    resolver_version = EXCLUDED.resolver_version,
+    binding_hash = EXCLUDED.binding_hash,
+    binding_version = catalog_import_identity_binding.binding_version + 1,
+    binding_state = 'active',
+    frozen_at = NULL,
+    updated_at = statement_timestamp()
+RETURNING binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at;
 
 -- name: InsertCatalogIdentityAllocation :one
-SELECT public.reserve_catalog_identity_allocation_v1(
+INSERT INTO catalog_identity_allocation_registry (
+  tenant_id, store_id, outlet_id, allocation_id, entity_kind, import_run_id,
+  decision_id, binding_id, binding_hash, binding_version, lifecycle
+) VALUES (
   @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @allocation_id::uuid,
   @entity_kind::text, @import_run_id::uuid, @decision_id::uuid, @binding_id::uuid,
-  @binding_hash::text, @binding_version::bigint
-) AS allocation_id;
+  @binding_hash::text, @binding_version::bigint, 'reserved'
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO UPDATE
+SET binding_id = EXCLUDED.binding_id,
+    binding_hash = EXCLUDED.binding_hash,
+    binding_version = EXCLUDED.binding_version,
+    lifecycle = 'reserved'
+RETURNING allocation_id;
 
 -- name: ListCatalogIdentityBindingsForRun :many
 SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
@@ -387,6 +447,23 @@ FROM catalog_import_identity_binding
 WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
 ORDER BY staged_row_id, decision_id, binding_id;
+
+-- name: LockCatalogIdentityBindingSetForRun :many
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM catalog_import_identity_binding
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND import_run_id = @import_run_id::uuid
+ORDER BY staged_row_id, decision_id, binding_id
+FOR UPDATE;
 
 -- name: UpdateCatalogImportIdentityBindingSetHash :one
 UPDATE catalog_import_run

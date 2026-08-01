@@ -683,11 +683,20 @@ func (q *Queries) InsertCatalogApplyRecoveryEvidence(ctx context.Context, db DBT
 }
 
 const insertCatalogIdentityAllocation = `-- name: InsertCatalogIdentityAllocation :one
-SELECT public.reserve_catalog_identity_allocation_v1(
+INSERT INTO catalog_identity_allocation_registry (
+  tenant_id, store_id, outlet_id, allocation_id, entity_kind, import_run_id,
+  decision_id, binding_id, binding_hash, binding_version, lifecycle
+) VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::text, $6::uuid, $7::uuid, $8::uuid,
-  $9::text, $10::bigint
-) AS allocation_id
+  $9::text, $10::bigint, 'reserved'
+)
+ON CONFLICT (tenant_id, store_id, outlet_id, allocation_id) DO UPDATE
+SET binding_id = EXCLUDED.binding_id,
+    binding_hash = EXCLUDED.binding_hash,
+    binding_version = EXCLUDED.binding_version,
+    lifecycle = 'reserved'
+RETURNING allocation_id
 `
 
 type InsertCatalogIdentityAllocationParams struct {
@@ -722,55 +731,79 @@ func (q *Queries) InsertCatalogIdentityAllocation(ctx context.Context, db DBTX, 
 }
 
 const insertCatalogIdentityBinding = `-- name: InsertCatalogIdentityBinding :one
-WITH inserted AS (
-  SELECT public.insert_catalog_identity_binding_v1(
+INSERT INTO catalog_import_identity_binding (
+  tenant_id, store_id, outlet_id, import_run_id, parse_run_id, decision_id,
+  staged_row_id, binding_id, decision_version, approved_row_hash,
+  category_disposition, product_disposition, listing_disposition, stock_disposition,
+  category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version,
+  listing_expected_version, stock_expected_version,
+  category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name,
+  listing_product_id, listing_category_id, stock_listing_id,
+  resolver_version, binding_hash, binding_version, binding_state, frozen_at
+) VALUES (
   $1::uuid, $2::uuid, $3::uuid, $4::uuid,
   $5::uuid, $6::uuid, $7::uuid, $8::uuid,
   $9::bigint, $10::text,
-  $11::text, $12::text,
-  $13::text, $14::text,
-  $15::uuid, $16::uuid, $17::uuid, $18::uuid,
-  $19::text, $20::text,
+  $11::text, $12::text, $13::text,
+  $14::text, $15::uuid, $16::uuid, $17::uuid,
+  $18::uuid, $19::text, $20::text,
   $21::text, $22::text,
   $23::bigint, $24::bigint,
   $25::bigint, $26::bigint,
   $27::text, $28::text,
-  $29::text,
-  $30::text,
+  $29::text, $30::text,
   $31::uuid, $32::uuid, $33::uuid,
   $34::text, $35::text, $36::bigint,
   $37::text, $38::timestamptz
-  ) AS value
 )
-SELECT (value).binding_id::uuid AS binding_id, (value).import_run_id::uuid AS import_run_id,
-  (value).parse_run_id::uuid AS parse_run_id, (value).decision_id::uuid AS decision_id,
-  (value).staged_row_id::uuid AS staged_row_id, (value).decision_version::bigint AS decision_version,
-  (value).approved_row_hash::text AS approved_row_hash,
-  (value).category_disposition::text AS category_disposition,
-  (value).product_disposition::text AS product_disposition,
-  (value).listing_disposition::text AS listing_disposition,
-  (value).stock_disposition::text AS stock_disposition, (value).category_id::uuid AS category_id,
-  (value).product_id::uuid AS product_id, (value).listing_id::uuid AS listing_id,
-  (value).stock_id::uuid AS stock_id,
-  (value).category_expected_state_hash::text AS category_expected_state_hash,
-  (value).product_expected_state_hash::text AS product_expected_state_hash,
-  (value).listing_expected_state_hash::text AS listing_expected_state_hash,
-  (value).stock_expected_state_hash::text AS stock_expected_state_hash,
-  (value).category_expected_version::bigint AS category_expected_version,
-  (value).product_expected_version::bigint AS product_expected_version,
-  (value).listing_expected_version::bigint AS listing_expected_version,
-  (value).stock_expected_version::bigint AS stock_expected_version,
-  (value).category_rename_intent::text AS category_rename_intent,
-  (value).product_rename_intent::text AS product_rename_intent,
-  (value).category_approved_name::text AS category_approved_name,
-  (value).product_approved_name::text AS product_approved_name,
-  (value).listing_product_id::uuid AS listing_product_id,
-  (value).listing_category_id::uuid AS listing_category_id,
-  (value).stock_listing_id::uuid AS stock_listing_id,
-  (value).resolver_version::text AS resolver_version, (value).binding_hash::text AS binding_hash,
-  (value).binding_version::bigint AS binding_version, (value).binding_state::text AS binding_state,
-  (value).frozen_at::timestamptz AS frozen_at
-FROM inserted
+ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, decision_id) DO UPDATE
+SET parse_run_id = EXCLUDED.parse_run_id,
+    staged_row_id = EXCLUDED.staged_row_id,
+    decision_version = EXCLUDED.decision_version,
+    approved_row_hash = EXCLUDED.approved_row_hash,
+    category_disposition = EXCLUDED.category_disposition,
+    product_disposition = EXCLUDED.product_disposition,
+    listing_disposition = EXCLUDED.listing_disposition,
+    stock_disposition = EXCLUDED.stock_disposition,
+    category_id = EXCLUDED.category_id,
+    product_id = EXCLUDED.product_id,
+    listing_id = EXCLUDED.listing_id,
+    stock_id = EXCLUDED.stock_id,
+    category_expected_state_hash = EXCLUDED.category_expected_state_hash,
+    product_expected_state_hash = EXCLUDED.product_expected_state_hash,
+    listing_expected_state_hash = EXCLUDED.listing_expected_state_hash,
+    stock_expected_state_hash = EXCLUDED.stock_expected_state_hash,
+    category_expected_version = EXCLUDED.category_expected_version,
+    product_expected_version = EXCLUDED.product_expected_version,
+    listing_expected_version = EXCLUDED.listing_expected_version,
+    stock_expected_version = EXCLUDED.stock_expected_version,
+    category_rename_intent = EXCLUDED.category_rename_intent,
+    product_rename_intent = EXCLUDED.product_rename_intent,
+    category_approved_name = EXCLUDED.category_approved_name,
+    product_approved_name = EXCLUDED.product_approved_name,
+    listing_product_id = EXCLUDED.listing_product_id,
+    listing_category_id = EXCLUDED.listing_category_id,
+    stock_listing_id = EXCLUDED.stock_listing_id,
+    resolver_version = EXCLUDED.resolver_version,
+    binding_hash = EXCLUDED.binding_hash,
+    binding_version = catalog_import_identity_binding.binding_version + 1,
+    binding_state = 'active',
+    frozen_at = NULL,
+    updated_at = statement_timestamp()
+RETURNING binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
 `
 
 type InsertCatalogIdentityBindingParams struct {
@@ -840,8 +873,8 @@ type InsertCatalogIdentityBindingRow struct {
 	StockExpectedVersion      int64
 	CategoryRenameIntent      string
 	ProductRenameIntent       string
-	CategoryApprovedName      string
-	ProductApprovedName       string
+	CategoryApprovedName      pgtype.Text
+	ProductApprovedName       pgtype.Text
 	ListingProductID          pgtype.UUID
 	ListingCategoryID         pgtype.UUID
 	StockListingID            pgtype.UUID
@@ -1419,8 +1452,71 @@ func (q *Queries) LockActiveCatalogImportRunByParseGeneration(ctx context.Contex
 	return i, err
 }
 
+const lockCatalogIdentityAllocationsForBinding = `-- name: LockCatalogIdentityAllocationsForBinding :many
+SELECT allocation_id, entity_kind, import_run_id, decision_id, binding_id,
+  binding_hash, binding_version, lifecycle
+FROM catalog_identity_allocation_registry
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND binding_id = $4::uuid
+ORDER BY entity_kind, allocation_id
+FOR UPDATE
+`
+
+type LockCatalogIdentityAllocationsForBindingParams struct {
+	TenantID  pgtype.UUID
+	StoreID   pgtype.UUID
+	OutletID  pgtype.UUID
+	BindingID pgtype.UUID
+}
+
+type LockCatalogIdentityAllocationsForBindingRow struct {
+	AllocationID   pgtype.UUID
+	EntityKind     string
+	ImportRunID    pgtype.UUID
+	DecisionID     pgtype.UUID
+	BindingID      pgtype.UUID
+	BindingHash    string
+	BindingVersion int64
+	Lifecycle      string
+}
+
+func (q *Queries) LockCatalogIdentityAllocationsForBinding(ctx context.Context, db DBTX, arg LockCatalogIdentityAllocationsForBindingParams) ([]LockCatalogIdentityAllocationsForBindingRow, error) {
+	rows, err := db.Query(ctx, lockCatalogIdentityAllocationsForBinding,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.BindingID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockCatalogIdentityAllocationsForBindingRow{}
+	for rows.Next() {
+		var i LockCatalogIdentityAllocationsForBindingRow
+		if err := rows.Scan(
+			&i.AllocationID,
+			&i.EntityKind,
+			&i.ImportRunID,
+			&i.DecisionID,
+			&i.BindingID,
+			&i.BindingHash,
+			&i.BindingVersion,
+			&i.Lifecycle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockCatalogIdentityBindingContext = `-- name: LockCatalogIdentityBindingContext :one
 SELECT run.import_run_id, run.parse_run_id, run.version AS run_version,
+       run.identity_binding_set_hash,
        run.state AS run_state, decision.decision_id,
        decision.staged_row_id, decision.row_version AS decision_version,
        decision.row_hash AS approved_row_hash, decision.decision
@@ -1443,15 +1539,16 @@ type LockCatalogIdentityBindingContextParams struct {
 }
 
 type LockCatalogIdentityBindingContextRow struct {
-	ImportRunID     pgtype.UUID
-	ParseRunID      pgtype.UUID
-	RunVersion      int64
-	RunState        string
-	DecisionID      pgtype.UUID
-	StagedRowID     pgtype.UUID
-	DecisionVersion int64
-	ApprovedRowHash string
-	Decision        string
+	ImportRunID            pgtype.UUID
+	ParseRunID             pgtype.UUID
+	RunVersion             int64
+	IdentityBindingSetHash pgtype.Text
+	RunState               string
+	DecisionID             pgtype.UUID
+	StagedRowID            pgtype.UUID
+	DecisionVersion        int64
+	ApprovedRowHash        string
+	Decision               string
 }
 
 func (q *Queries) LockCatalogIdentityBindingContext(ctx context.Context, db DBTX, arg LockCatalogIdentityBindingContextParams) (LockCatalogIdentityBindingContextRow, error) {
@@ -1467,12 +1564,126 @@ func (q *Queries) LockCatalogIdentityBindingContext(ctx context.Context, db DBTX
 		&i.ImportRunID,
 		&i.ParseRunID,
 		&i.RunVersion,
+		&i.IdentityBindingSetHash,
 		&i.RunState,
 		&i.DecisionID,
 		&i.StagedRowID,
 		&i.DecisionVersion,
 		&i.ApprovedRowHash,
 		&i.Decision,
+	)
+	return i, err
+}
+
+const lockCatalogIdentityBindingForDecision = `-- name: LockCatalogIdentityBindingForDecision :one
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM catalog_import_identity_binding
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+  AND decision_id = $5::uuid
+FOR UPDATE
+`
+
+type LockCatalogIdentityBindingForDecisionParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+	DecisionID  pgtype.UUID
+}
+
+type LockCatalogIdentityBindingForDecisionRow struct {
+	BindingID                 pgtype.UUID
+	ImportRunID               pgtype.UUID
+	ParseRunID                pgtype.UUID
+	DecisionID                pgtype.UUID
+	StagedRowID               pgtype.UUID
+	DecisionVersion           int64
+	ApprovedRowHash           string
+	CategoryDisposition       string
+	ProductDisposition        string
+	ListingDisposition        string
+	StockDisposition          string
+	CategoryID                pgtype.UUID
+	ProductID                 pgtype.UUID
+	ListingID                 pgtype.UUID
+	StockID                   pgtype.UUID
+	CategoryExpectedStateHash string
+	ProductExpectedStateHash  string
+	ListingExpectedStateHash  string
+	StockExpectedStateHash    string
+	CategoryExpectedVersion   int64
+	ProductExpectedVersion    int64
+	ListingExpectedVersion    int64
+	StockExpectedVersion      int64
+	CategoryRenameIntent      string
+	ProductRenameIntent       string
+	CategoryApprovedName      pgtype.Text
+	ProductApprovedName       pgtype.Text
+	ListingProductID          pgtype.UUID
+	ListingCategoryID         pgtype.UUID
+	StockListingID            pgtype.UUID
+	ResolverVersion           string
+	BindingHash               string
+	BindingVersion            int64
+	BindingState              string
+	FrozenAt                  pgtype.Timestamptz
+}
+
+func (q *Queries) LockCatalogIdentityBindingForDecision(ctx context.Context, db DBTX, arg LockCatalogIdentityBindingForDecisionParams) (LockCatalogIdentityBindingForDecisionRow, error) {
+	row := db.QueryRow(ctx, lockCatalogIdentityBindingForDecision,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.DecisionID,
+	)
+	var i LockCatalogIdentityBindingForDecisionRow
+	err := row.Scan(
+		&i.BindingID,
+		&i.ImportRunID,
+		&i.ParseRunID,
+		&i.DecisionID,
+		&i.StagedRowID,
+		&i.DecisionVersion,
+		&i.ApprovedRowHash,
+		&i.CategoryDisposition,
+		&i.ProductDisposition,
+		&i.ListingDisposition,
+		&i.StockDisposition,
+		&i.CategoryID,
+		&i.ProductID,
+		&i.ListingID,
+		&i.StockID,
+		&i.CategoryExpectedStateHash,
+		&i.ProductExpectedStateHash,
+		&i.ListingExpectedStateHash,
+		&i.StockExpectedStateHash,
+		&i.CategoryExpectedVersion,
+		&i.ProductExpectedVersion,
+		&i.ListingExpectedVersion,
+		&i.StockExpectedVersion,
+		&i.CategoryRenameIntent,
+		&i.ProductRenameIntent,
+		&i.CategoryApprovedName,
+		&i.ProductApprovedName,
+		&i.ListingProductID,
+		&i.ListingCategoryID,
+		&i.StockListingID,
+		&i.ResolverVersion,
+		&i.BindingHash,
+		&i.BindingVersion,
+		&i.BindingState,
+		&i.FrozenAt,
 	)
 	return i, err
 }
@@ -1555,6 +1766,130 @@ func (q *Queries) LockCatalogIdentityBindingSetForApproval(ctx context.Context, 
 	items := []LockCatalogIdentityBindingSetForApprovalRow{}
 	for rows.Next() {
 		var i LockCatalogIdentityBindingSetForApprovalRow
+		if err := rows.Scan(
+			&i.BindingID,
+			&i.ImportRunID,
+			&i.ParseRunID,
+			&i.DecisionID,
+			&i.StagedRowID,
+			&i.DecisionVersion,
+			&i.ApprovedRowHash,
+			&i.CategoryDisposition,
+			&i.ProductDisposition,
+			&i.ListingDisposition,
+			&i.StockDisposition,
+			&i.CategoryID,
+			&i.ProductID,
+			&i.ListingID,
+			&i.StockID,
+			&i.CategoryExpectedStateHash,
+			&i.ProductExpectedStateHash,
+			&i.ListingExpectedStateHash,
+			&i.StockExpectedStateHash,
+			&i.CategoryExpectedVersion,
+			&i.ProductExpectedVersion,
+			&i.ListingExpectedVersion,
+			&i.StockExpectedVersion,
+			&i.CategoryRenameIntent,
+			&i.ProductRenameIntent,
+			&i.CategoryApprovedName,
+			&i.ProductApprovedName,
+			&i.ListingProductID,
+			&i.ListingCategoryID,
+			&i.StockListingID,
+			&i.ResolverVersion,
+			&i.BindingHash,
+			&i.BindingVersion,
+			&i.BindingState,
+			&i.FrozenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCatalogIdentityBindingSetForRun = `-- name: LockCatalogIdentityBindingSetForRun :many
+SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
+  decision_version, approved_row_hash, category_disposition, product_disposition,
+  listing_disposition, stock_disposition, category_id, product_id, listing_id, stock_id,
+  category_expected_state_hash, product_expected_state_hash,
+  listing_expected_state_hash, stock_expected_state_hash,
+  category_expected_version, product_expected_version, listing_expected_version,
+  stock_expected_version, category_rename_intent, product_rename_intent,
+  category_approved_name, product_approved_name, listing_product_id,
+  listing_category_id, stock_listing_id, resolver_version, binding_hash,
+  binding_version, binding_state, frozen_at
+FROM catalog_import_identity_binding
+WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+  AND outlet_id = $3::uuid AND import_run_id = $4::uuid
+ORDER BY staged_row_id, decision_id, binding_id
+FOR UPDATE
+`
+
+type LockCatalogIdentityBindingSetForRunParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+}
+
+type LockCatalogIdentityBindingSetForRunRow struct {
+	BindingID                 pgtype.UUID
+	ImportRunID               pgtype.UUID
+	ParseRunID                pgtype.UUID
+	DecisionID                pgtype.UUID
+	StagedRowID               pgtype.UUID
+	DecisionVersion           int64
+	ApprovedRowHash           string
+	CategoryDisposition       string
+	ProductDisposition        string
+	ListingDisposition        string
+	StockDisposition          string
+	CategoryID                pgtype.UUID
+	ProductID                 pgtype.UUID
+	ListingID                 pgtype.UUID
+	StockID                   pgtype.UUID
+	CategoryExpectedStateHash string
+	ProductExpectedStateHash  string
+	ListingExpectedStateHash  string
+	StockExpectedStateHash    string
+	CategoryExpectedVersion   int64
+	ProductExpectedVersion    int64
+	ListingExpectedVersion    int64
+	StockExpectedVersion      int64
+	CategoryRenameIntent      string
+	ProductRenameIntent       string
+	CategoryApprovedName      pgtype.Text
+	ProductApprovedName       pgtype.Text
+	ListingProductID          pgtype.UUID
+	ListingCategoryID         pgtype.UUID
+	StockListingID            pgtype.UUID
+	ResolverVersion           string
+	BindingHash               string
+	BindingVersion            int64
+	BindingState              string
+	FrozenAt                  pgtype.Timestamptz
+}
+
+func (q *Queries) LockCatalogIdentityBindingSetForRun(ctx context.Context, db DBTX, arg LockCatalogIdentityBindingSetForRunParams) ([]LockCatalogIdentityBindingSetForRunRow, error) {
+	rows, err := db.Query(ctx, lockCatalogIdentityBindingSetForRun,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockCatalogIdentityBindingSetForRunRow{}
+	for rows.Next() {
+		var i LockCatalogIdentityBindingSetForRunRow
 		if err := rows.Scan(
 			&i.BindingID,
 			&i.ImportRunID,

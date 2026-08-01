@@ -12,6 +12,10 @@ type DecisionCommand struct {
 	ExpectedRowVersion uint64
 	Decision           RowDecision
 	ApprovedCandidate  *NormalizedCandidate
+	// ReopenRevokedApproval is an explicit, approval-capability-gated request
+	// to reopen an approval_revoked run.  Decision-write callers must not be
+	// able to trigger this recovery transition implicitly.
+	ReopenRevokedApproval bool
 	IdempotencyKey     string
 }
 
@@ -26,6 +30,12 @@ func (service *workflowService) Decide(ctx context.Context, scope Scope, command
 	normalizedScope, err := service.guardedScope(ctx, scope, GuardedActionValidate, CapabilityDecisionWrite)
 	if err != nil {
 		return DecisionResult{}, err
+	}
+	if command.ReopenRevokedApproval {
+		normalizedScope, err = service.guardedScope(ctx, normalizedScope, GuardedActionApprove, CapabilityApprove)
+		if err != nil {
+			return DecisionResult{}, err
+		}
 	}
 	if command.ImportRunID, err = normalizeUUID("import_run_id", command.ImportRunID); err != nil {
 		return DecisionResult{}, err

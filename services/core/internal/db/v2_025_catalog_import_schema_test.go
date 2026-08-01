@@ -131,10 +131,7 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"catalog_apply_ledger_one_pending_run_uidx",
 		"catalog_import_identity_binding_tenant_isolation",
 		"catalog_identity_allocation_registry_tenant_isolation",
-		"insert_catalog_identity_binding_v1",
-		"reserve_catalog_identity_allocation_v1",
-		"REVOKE INSERT, UPDATE, DELETE ON public.catalog_import_identity_binding",
-		"GRANT EXECUTE ON FUNCTION public.insert_catalog_identity_binding_v1",
+		"GRANT SELECT, INSERT, UPDATE ON public.catalog_import_identity_binding, public.catalog_identity_allocation_registry",
 		"catalog_import_run_identity_binding_state_guard",
 		"catalog_import_run_identity_binding_state_guard_trigger",
 		"catalog import identity approval tuple mismatch",
@@ -143,11 +140,10 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"approved_identity_binding_set_hash",
 		"catalog_identity_rebind_marker_v1",
 		"reopen_revoked_catalog_identity_bindings_for_review_v1",
-		"binding_version=existing_binding.binding_version+1",
-		"lifecycle='retired'",
 		"lifecycle='reserved'",
 		"catalog identity binding frozen",
 		"app.v2_025_rebind_context",
+		"current_user IS DISTINCT FROM 'zapna_core_owner'",
 		"SECURITY DEFINER",
 		"SET row_security = on",
 		"v2_025_catalog_identity_binding_expand_only",
@@ -160,6 +156,8 @@ func TestV2025CatalogIdentityBindingMigrationContract(t *testing.T) {
 		"CREATE ROLE", "ALTER ROLE", "DROP TABLE", "TRUNCATE",
 		"catalog_publish_ledger.identity_binding_set_hash",
 		"v2_033", "v2_068",
+		"insert_catalog_identity_binding_v1",
+		"reserve_catalog_identity_allocation_v1",
 	} {
 		if strings.Contains(strings.ToLower(sql), strings.ToLower(forbidden)) {
 			t.Errorf("identity-binding migration contains forbidden dependency %q", forbidden)
@@ -193,7 +191,8 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 		"LockCatalogIdentityBindingContext", "InsertCatalogIdentityBinding",
 		"InsertCatalogIdentityAllocation", "ListCatalogIdentityBindingsForRun",
 		"UpdateCatalogImportIdentityBindingSetHash", "LockCatalogIdentityBindingSetForApproval",
-		"LockCatalogImportDecisionByStagedRow",
+		"LockCatalogImportDecisionByStagedRow", "LockCatalogIdentityBindingForDecision",
+		"LockCatalogIdentityAllocationsForBinding", "LockCatalogIdentityBindingSetForRun",
 	} {
 		if !strings.Contains(sql, "-- name: "+name+" ") {
 			t.Errorf("missing identity-binding SQLC operation %s", name)
@@ -202,8 +201,7 @@ func TestV2025CatalogIdentityBindingQueries(t *testing.T) {
 	for _, required := range []string{
 		"identity_contract_version", "approved_identity_binding_set_hash",
 		"v2_025_identity_contract_version", "v2_025_identity_binding_set_hash",
-		"run.identity_binding_set_hash", "insert_catalog_identity_binding_v1",
-		"reserve_catalog_identity_allocation_v1",
+		"run.identity_binding_set_hash", "ON CONFLICT (tenant_id, store_id, outlet_id, import_run_id, decision_id) DO UPDATE",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Errorf("identity-binding query missing tuple field %q", required)
