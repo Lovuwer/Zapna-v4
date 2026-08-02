@@ -38,6 +38,7 @@ export type OperatorDashboardApiClient = Readonly<{
   readImportRun(input: { importRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRunResponse"]>>;
   validateImportRun(input: { importRunId: string; body: components["schemas"]["ValidateCatalogImportRunRequest"]; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRunResponse"]>>;
   readImportPreview(input: { importRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportPreviewResponse"]>>;
+  readImportRowActionCoordinate(input: { importRunId: string; stagedRowId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRowActionCoordinateResponse"]>>;
   writeImportRowDecision(input: { decisionId: string; body: components["schemas"]["RecordCatalogImportDecisionRequest"]; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportDecisionResponse"]>>;
   approveImportRun(input: { importRunId: string; body: components["schemas"]["CatalogImportApprovalRequest"]; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportApprovalResponse"]>>;
   applyImportRun(input: { importRunId: string; body: components["schemas"]["CatalogImportApplyRequest"]; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportApplyResponse"]>>;
@@ -149,6 +150,13 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readImportRun = (input) => read(generated.GET("/v1/catalog-import/runs/{import_run_id}", { params: { path: { import_run_id: input.importRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.validateImportRun = (input) => read(generated.POST("/v1/catalog-import/runs/{import_run_id}/validate", { params: { path: { import_run_id: input.importRunId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: input.body, signal: input.signal }));
   client.readImportPreview = (input) => read(generated.GET("/v1/catalog-import/runs/{import_run_id}/preview", { params: { path: { import_run_id: input.importRunId }, query: { limit: input.pageSize, ...(input.cursor ? { cursor: input.cursor } : {}) }, header: scopeHeaders(input.scope) }, signal: input.signal }));
+  client.readImportRowActionCoordinate = (input) => read(generated.GET("/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate", {
+    params: {
+      path: { import_run_id: input.importRunId, staged_row_id: input.stagedRowId },
+      header: scopeHeaders(input.scope)
+    },
+    signal: input.signal
+  }));
   client.writeImportRowDecision = (input) => read(generated.POST("/v1/catalog-import/rows/{decision_id}", { params: { path: { decision_id: input.decisionId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: input.body, signal: input.signal }));
   client.approveImportRun = (input) => read(generated.POST("/v1/catalog-import/runs/{import_run_id}/approve", { params: { path: { import_run_id: input.importRunId }, header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));
   client.applyImportRun = (input) => read(generated.POST("/v1/catalog-import/runs/{import_run_id}/apply", { params: { path: { import_run_id: input.importRunId }, header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));

@@ -176,6 +176,7 @@ export type ImportRunSummary = {
   readonly previewHash?: string;
   readonly approvedDecisionSetHash?: string;
   readonly identityBindingSetHash?: string;
+  readonly actionCoordinates?: components["schemas"]["CatalogImportActionCoordinates"];
 };
 export type NormalizedImportRow = {
   readonly catalogKind: "packaged" | "fresh_produce";

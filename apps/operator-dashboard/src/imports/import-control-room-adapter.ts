@@ -78,7 +78,37 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   adapter.createImportRun = async (input) => result(await api.createImportRun({ importRunId: input.importRunId, parseRunId: input.parseRunId, parseRunVersion: input.parseRunVersion, stockMutationMode: input.stockMutationMode, mappingProfile: input.mappingProfile, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
   adapter.readImportRun = async (input) => result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
   adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
-  adapter.readImportPreview = async (input) => result(await api.readImportPreview({ importRunId: input.importRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), mapPreview);
+  adapter.readImportPreview = async (input) => {
+    const preview = await api.readImportPreview({ importRunId: input.importRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal });
+    if (!preview.ok) return result(preview, () => { throw new Error(preview.error.code); });
+    const coordinates = await Promise.all(preview.data.rows.map((row) => api.readImportRowActionCoordinate({
+      importRunId: input.importRunId,
+      stagedRowId: row.coordinate.staged_row_id,
+      scope,
+      signal: input.signal
+    })));
+    const failed = coordinates.find((coordinate) => !coordinate.ok);
+    if (failed && !failed.ok) return result(failed, () => { throw new Error(failed.error.code); });
+    try {
+      return {
+        ok: true,
+        data: mapPreview(preview.data, coordinates.map((coordinate) => {
+          if (!coordinate.ok) throw new Error("coordinate_unavailable");
+          return coordinate.data;
+        })),
+        serverVersion: 0
+      };
+    } catch {
+      return {
+        ok: false,
+        problem: {
+          code: "contract.incompatible",
+          title: "The server returned inconsistent row action coordinates.",
+          retryable: false
+        }
+      };
+    }
+  };
   adapter.writeImportRowDecision = async (input) => {
     const mutation = await api.writeImportRowDecision({ decisionId: input.decisionId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal });
     if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); });
@@ -129,11 +159,36 @@ function mapSuggestion(data: components["schemas"]["MappingSuggestionResponse"])
 }
 
 function mapImportRun(data: components["schemas"]["CatalogImportRunResponse"]): ImportRunSummary {
-  return { importRunId: data.import_run_id, state: data.state, version: data.version, ...(data.preview_hash ? { previewHash: data.preview_hash } : {}), ...(data.approved_decision_set_hash ? { approvedDecisionSetHash: data.approved_decision_set_hash } : {}), ...(data.identity_binding_set_hash ? { identityBindingSetHash: data.identity_binding_set_hash } : {}) };
+  return { importRunId: data.import_run_id, state: data.state, version: data.version, ...(data.preview_hash ? { previewHash: data.preview_hash } : {}), ...(data.approved_decision_set_hash ? { approvedDecisionSetHash: data.approved_decision_set_hash } : {}), ...(data.identity_binding_set_hash ? { identityBindingSetHash: data.identity_binding_set_hash } : {}), ...(data.action_coordinates ? { actionCoordinates: data.action_coordinates } : {}) };
 }
 
-function mapPreview(data: components["schemas"]["CatalogImportPreviewResponse"]): ImportPreviewPage {
-  return { importRunId: data.import_run_id, previewHash: data.preview_hash, nextCursor: data.page.next_cursor || undefined, items: data.rows.map((row) => ({ decisionId: row.coordinate.staged_row_id, rowNumber: row.coordinate.source_row_number, decision: row.decision, issueCodes: row.issues, normalizedRow: normalizedRow(row.candidate.fields) })) };
+function mapPreview(
+  data: components["schemas"]["CatalogImportPreviewResponse"],
+  coordinates: readonly components["schemas"]["CatalogImportRowActionCoordinateResponse"][]
+): ImportPreviewPage {
+  if (coordinates.length !== data.rows.length) throw new Error("coordinate_count_mismatch");
+  return {
+    importRunId: data.import_run_id,
+    previewHash: data.preview_hash,
+    nextCursor: data.page.next_cursor || undefined,
+    items: data.rows.map((row, index) => {
+      const coordinate = coordinates[index];
+      if (!coordinate ||
+        coordinate.import_run_id !== data.import_run_id ||
+        coordinate.staged_row_id !== row.coordinate.staged_row_id ||
+        coordinate.run_version < 1 ||
+        coordinate.decision_version < 1) {
+        throw new Error("coordinate_mismatch");
+      }
+      return {
+        decisionId: coordinate.decision_id,
+        rowNumber: row.coordinate.source_row_number,
+        decision: row.decision,
+        issueCodes: row.issues,
+        normalizedRow: normalizedRow(row.candidate.fields)
+      };
+    })
+  };
 }
 
 function normalizedRow(fields: Record<string, string>): NormalizedImportRow | undefined {
