@@ -62,11 +62,13 @@ export type ServerIssuedStepUpProof = {
 };
 
 type RequestControl = { readonly signal?: AbortSignal };
-type MutationControl = RequestControl & {
-  readonly expectedVersion: number;
+type IdempotentMutationControl = RequestControl & {
   readonly idempotencyKey: string;
 };
-type ProtectedMutationControl = MutationControl & {
+type VersionedMutationControl = IdempotentMutationControl & {
+  readonly expectedVersion: number;
+};
+type ProtectedMutationControl = VersionedMutationControl & {
   readonly stepUpProof: ServerIssuedStepUpProof;
 };
 type PageRequest = RequestControl & {
@@ -237,7 +239,7 @@ export type Page<T> = {
 };
 
 export interface ImportControlRoomPort {
-  createUpload(input: MutationControl & {
+  createUpload(input: IdempotentMutationControl & {
     readonly importKind: ImportKind;
     readonly filename: string;
     readonly contentType: string;
@@ -245,23 +247,23 @@ export interface ImportControlRoomPort {
     readonly contentSha256: string;
     readonly source: Blob;
   }): Promise<PortResult<UploadSummary>>;
-  finalizeUpload(input: MutationControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
+  finalizeUpload(input: IdempotentMutationControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
   readUploadMetadata(input: RequestControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
-  createParseRun(input: MutationControl & { readonly uploadId: string; readonly importKind: ImportKind }): Promise<PortResult<ParseRunSummary>>;
+  createParseRun(input: IdempotentMutationControl & { readonly uploadId: string; readonly importKind: ImportKind }): Promise<PortResult<ParseRunSummary>>;
   readParseRunSummary(input: RequestControl & { readonly parseRunId: string }): Promise<PortResult<ParseRunSummary>>;
   listParseRows(input: PageRequest & { readonly parseRunId: string }): Promise<PortResult<Page<SafeStagedRow>>>;
-  createMappingRun(input: MutationControl & {
+  createMappingRun(input: IdempotentMutationControl & {
     readonly parseRunId: string;
     readonly providerMode: MappingProviderMode;
   }): Promise<PortResult<MappingRunSummary>>;
   readMappingRun(input: RequestControl & { readonly mappingRunId: string }): Promise<PortResult<MappingRunSummary>>;
   listMappingSuggestions(input: PageRequest & { readonly mappingRunId: string }): Promise<PortResult<Page<MappingSuggestion>>>;
-  writeMappingDecision(input: MutationControl & {
+  writeMappingDecision(input: VersionedMutationControl & {
     readonly mappingRunId: string;
     readonly suggestionId: string;
     readonly decision: MappingDecision;
   }): Promise<PortResult<MappingRunSummary>>;
-  createImportRun(input: MutationControl & {
+  createImportRun(input: IdempotentMutationControl & {
     readonly importRunId: string;
     readonly parseRunId: string;
     readonly parseRunVersion: number;
@@ -269,9 +271,9 @@ export interface ImportControlRoomPort {
     readonly mappingProfile?: components["schemas"]["CatalogImportMappingProfileBinding"];
   }): Promise<PortResult<ImportRunSummary>>;
   readImportRun(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
-  validateImportRun(input: MutationControl & { readonly importRunId: string; readonly body: components["schemas"]["ValidateCatalogImportRunRequest"] }): Promise<PortResult<ImportRunSummary>>;
+  validateImportRun(input: IdempotentMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["ValidateCatalogImportRunRequest"] }): Promise<PortResult<ImportRunSummary>>;
   readImportPreview(input: PageRequest & { readonly importRunId: string }): Promise<PortResult<ImportPreviewPage>>;
-  writeImportRowDecision(input: MutationControl & {
+  writeImportRowDecision(input: IdempotentMutationControl & {
     readonly importRunId: string;
     readonly decisionId: string;
     readonly decision: ImportRowDecision;
@@ -345,6 +347,14 @@ const mutationMethods = new Set<ImportControlRoomPortMethod>([
 ]);
 
 const protectedMutationMethods = new Set<ImportControlRoomPortMethod>([
+  "approveImportRun",
+  "applyImportRun",
+  "repairImportRun",
+  "activateCommercialConfiguration"
+]);
+
+const versionedMutationMethods = new Set<ImportControlRoomPortMethod>([
+  "writeMappingDecision",
   "approveImportRun",
   "applyImportRun",
   "repairImportRun",
@@ -603,12 +613,13 @@ function validateControls(method: ImportControlRoomPortMethod, input: Readonly<R
     );
   }
   if (mutationMethods.has(method)) {
-    if (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 0) {
-      throw new TypeError(`${method} requires a server-issued expected version.`);
-    }
     if (typeof input.idempotencyKey !== "string" || input.idempotencyKey.trim() === "") {
       throw new TypeError(`${method} requires an idempotency key.`);
     }
+  }
+  if (versionedMutationMethods.has(method) &&
+    (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 1)) {
+    throw new TypeError(`${method} requires a positive server-issued expected version.`);
   }
   if (protectedMutationMethods.has(method) && !isObject(input.stepUpProof)) {
     throw new TypeError(`${method} requires a server-issued step-up proof.`);

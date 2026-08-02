@@ -1,4 +1,9 @@
 export const IMPORT_CONTROL_ROOM_CAPABILITIES = [
+  "upload.request",
+  "upload.finalize.request",
+  "upload.metadata_read",
+  "import.parser.parse.start",
+  "import.parser.parse.read",
   "mapping.run.create",
   "mapping.run.read",
   "mapping.suggestion.review",

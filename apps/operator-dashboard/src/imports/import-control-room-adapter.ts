@@ -77,12 +77,12 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   };
   adapter.createImportRun = async (input) => result(await api.createImportRun({ importRunId: input.importRunId, parseRunId: input.parseRunId, parseRunVersion: input.parseRunVersion, stockMutationMode: input.stockMutationMode, mappingProfile: input.mappingProfile, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
   adapter.readImportRun = async (input) => result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
-  adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun, input.expectedVersion);
+  adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
   adapter.readImportPreview = async (input) => result(await api.readImportPreview({ importRunId: input.importRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), mapPreview);
   adapter.writeImportRowDecision = async (input) => {
     const mutation = await api.writeImportRowDecision({ decisionId: input.decisionId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal });
-    if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
-    return result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun, input.expectedVersion);
+    if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); });
+    return result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
   };
   adapter.approveImportRun = async (input) => result(await api.approveImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ importRunId: data.import_run_id, state: data.state, version: data.run_version } satisfies ImportRunSummary), input.expectedVersion);
   adapter.applyImportRun = async (input) => result(await api.applyImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ importRunId: data.import_run_id, state: data.state, version: data.run_version, identityBindingSetHash: data.identity_binding_set_hash } satisfies ImportRunSummary), input.expectedVersion);

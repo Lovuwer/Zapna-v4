@@ -2,6 +2,7 @@ export const IMPORT_CONTROL_ROOM_PROJECTION_KINDS = [
   "loading",
   "empty",
   "retryable_failure",
+  "quarantined",
   "scanning",
   "staged",
   "mapping",
@@ -42,6 +43,11 @@ export type ImportControlRoomProjection =
   | (ProjectionBase & {
       readonly kind: "retryable_failure";
       readonly problem: ImportControlRoomProblem;
+    })
+  | (ProjectionBase & {
+      readonly kind: "quarantined";
+      readonly problem: ImportControlRoomProblem;
+      readonly importRunId?: string;
     })
   | (ProjectionBase & {
       readonly kind: "scanning";
@@ -293,7 +299,7 @@ function positiveInteger(input: unknown): input is number {
 
 function incompatibleProjection(serverVersion: number): ImportControlRoomProjection {
   return {
-    kind: "retryable_failure",
+    kind: "quarantined",
     serverVersion,
     problem: {
       code: "contract.incompatible",
