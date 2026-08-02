@@ -145,11 +145,13 @@ func protectedRouteAllowCacheKey(route RouteContext, mobile MobileHeaders) strin
 }
 
 func forceUpgradeRouteAllowed(route RouteContext) bool {
-	return IsForceUpgradeAllowedRoute(route.Pattern)
+	return route.ForceUpgradeAllowed && IsForceUpgradeAllowedRoute(route.Pattern)
 }
 
 func killSwitchRouteAllowed(route RouteContext) bool {
-	return IsKillSwitchAllowedRoute(route.Pattern)
+	return route.ForceUpgradeAllowed &&
+		route.KillSwitchAllowed &&
+		IsKillSwitchAllowedRoute(route.Pattern)
 }
 
 func writeMobileBlockProblem(w http.ResponseWriter, requestID string, decision CompatibilityDecision) {

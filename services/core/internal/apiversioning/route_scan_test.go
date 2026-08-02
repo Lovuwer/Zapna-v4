@@ -101,6 +101,101 @@ func TestRouteInventorySanitizesPublicRoutesAndNamespaces(t *testing.T) {
 	}
 }
 
+func TestRouteInventoryIncludesNormalizedContractMetadataAndRejectsDuplicates(t *testing.T) {
+	route := RuntimeRoute{
+		Method:               http.MethodPost,
+		Path:                 "/v1/customer/orders",
+		NamespacePathPrefix:  "/v1/customer",
+		APIMajor:             1,
+		SchemaVersion:        "1.0.0",
+		Status:               RouteStatusActive,
+		AuthClass:            "internal_network",
+		IdempotencyRequired:  true,
+		ForceUpgradeAllowed:  true,
+		KillSwitchAllowed:    true,
+		MobileImpactRequired: true,
+	}
+	inventory, err := BuildRouteInventory([]RuntimeRoute{route}, RuntimeInventoryOptions{IncludeInternal: true})
+	if err != nil {
+		t.Fatalf("BuildRouteInventory returned error: %v", err)
+	}
+	if len(inventory.Routes) != 1 {
+		t.Fatalf("routes = %#v, want one route", inventory.Routes)
+	}
+	got := inventory.Routes[0]
+	if got.AuthClass != "internal" || !got.ForceUpgradeAllowed || !got.KillSwitchAllowed || !got.MobileImpactRequired {
+		t.Fatalf("route metadata = %#v, want normalized auth and contract flags", got)
+	}
+	if _, err := BuildRouteInventory([]RuntimeRoute{route, route}, RuntimeInventoryOptions{IncludeInternal: true}); err == nil {
+		t.Fatal("duplicate runtime route should be rejected")
+	}
+}
+
+func TestPublicMigrationDocURLRejectsUnsafeURLs(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+		want string
+	}{
+		{name: "safe docs URL", url: "https://docs.zapna.test/orders-v2", want: "https://docs.zapna.test/orders-v2"},
+		{name: "query", url: "https://docs.zapna.test/orders-v2?token=secret", want: ""},
+		{name: "empty query", url: "https://docs.zapna.test/orders-v2?", want: ""},
+		{name: "userinfo", url: "https://attacker:secret@docs.zapna.test/orders-v2", want: ""},
+		{name: "fragment", url: "https://docs.zapna.test/orders-v2#private", want: ""},
+		{name: "empty fragment", url: "https://docs.zapna.test/orders-v2#", want: ""},
+		{name: "explicit port", url: "https://docs.zapna.test:8443/orders-v2", want: ""},
+		{name: "private address", url: "https://10.0.0.4/orders-v2", want: ""},
+		{name: "link local address", url: "https://169.254.169.254/latest", want: ""},
+		{name: "localhost", url: "https://localhost/orders-v2", want: ""},
+		{name: "non HTTPS", url: "http://docs.zapna.test/orders-v2", want: ""},
+		{name: "unapproved host", url: "https://example.com/orders-v2", want: ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := publicMigrationDocURL(tc.url); got != tc.want {
+				t.Fatalf("publicMigrationDocURL(%q) = %q, want %q", tc.url, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRouteVersionContractDriftCoversRegistryManagedFields(t *testing.T) {
+	runtime := RuntimeRoute{
+		AuthClass:           "internal_network",
+		IdempotencyRequired: true,
+		ForceUpgradeAllowed: true,
+		KillSwitchAllowed:   true,
+	}
+	registry := RouteVersionInventoryRow{
+		AuthClass:           "service",
+		IdempotencyRequired: true,
+		ForceUpgradeAllowed: true,
+		KillSwitchAllowed:   true,
+	}
+	if routeVersionContractDrift(runtime, registry) {
+		t.Fatal("equivalent normalized auth classes should not drift")
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*RouteVersionInventoryRow)
+	}{
+		{name: "auth", mutate: func(row *RouteVersionInventoryRow) { row.AuthClass = "bearer" }},
+		{name: "idempotency", mutate: func(row *RouteVersionInventoryRow) { row.IdempotencyRequired = false }},
+		{name: "force upgrade", mutate: func(row *RouteVersionInventoryRow) { row.ForceUpgradeAllowed = false }},
+		{name: "kill switch", mutate: func(row *RouteVersionInventoryRow) { row.KillSwitchAllowed = false }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := registry
+			tc.mutate(&candidate)
+			if !routeVersionContractDrift(runtime, candidate) {
+				t.Fatal("registry contract drift was not detected")
+			}
+		})
+	}
+}
+
 func TestStartupRouteRegistryReconcileFailsClosedOutsideLocal(t *testing.T) {
 	routes := []RuntimeRoute{
 		{Method: http.MethodGet, Path: "/v1/customer/orders", NamespacePathPrefix: "/v1/customer", APIMajor: 1, SchemaVersion: "1.0.0", Status: RouteStatusActive, AuthClass: "bearer"},
@@ -154,6 +249,28 @@ func TestStartupRouteRegistryReconcileAllowsEmittedHiddenInternalRoutes(t *testi
 
 	if len(report.Mismatches) != 0 {
 		t.Fatalf("hidden internal emitted route should reconcile without mismatch: %#v", report.Mismatches)
+	}
+}
+
+func TestStartupRouteRegistryReconcileDetectsDuplicateOpenAPIRoutes(t *testing.T) {
+	report := ReconcileReport{Environment: "ci"}
+	routes := []RuntimeRoute{{
+		Method:              http.MethodGet,
+		Path:                "/v1/_meta/version-policy",
+		NamespacePathPrefix: "/v1/_meta",
+		APIMajor:            1,
+		SchemaVersion:       "1.0.0",
+		Status:              RouteStatusActive,
+		AuthClass:           "none",
+	}}
+
+	reconcileOpenAPIRouteKeys(&report, routes, []string{
+		"GET /v1/_meta/version-policy",
+		"get /v1/_meta/version-policy",
+	})
+
+	if len(report.Mismatches) != 1 || report.Mismatches[0].MismatchType != "openapi_duplicate_route" {
+		t.Fatalf("report = %#v, want one duplicate OpenAPI mismatch", report)
 	}
 }
 
@@ -286,7 +403,10 @@ func runtimeRoutesFromRegistryForTest(t *testing.T, ctx context.Context, store *
 			APIMajor:            int(row.APIMajor),
 			SchemaVersion:       row.SchemaVersion,
 			Status:              RouteLifecycleStatus(row.Status),
-			AuthClass:           "bearer",
+			AuthClass:           row.AuthClass,
+			IdempotencyRequired: row.IdempotencyRequired,
+			ForceUpgradeAllowed: row.ForceUpgradeAllowed,
+			KillSwitchAllowed:   row.KillSwitchAllowed,
 		})
 	}
 	return routes

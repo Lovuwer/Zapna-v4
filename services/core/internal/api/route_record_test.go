@@ -457,6 +457,17 @@ func TestV2033SampleHandoffRoutesAreHiddenPurposeBoundServiceContracts(t *testin
 	}
 }
 
+func TestV2050RuntimeRouteCompatibilityFlagsStayInsideCanonicalAllowlists(t *testing.T) {
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		if record.ForceUpgradeAllowed && !apiversioning.IsForceUpgradeAllowedRoute(record.Path) {
+			t.Errorf("%s is not a canonical force-upgrade exception", record.Path)
+		}
+		if record.KillSwitchAllowed && !apiversioning.IsKillSwitchAllowedRoute(record.Path) {
+			t.Errorf("%s is not a canonical kill-switch exception", record.Path)
+		}
+	}
+}
+
 func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *testing.T) {
 	want := map[string]string{
 		"POST /v1/imports/parse-runs":                                "createImportParseRun",

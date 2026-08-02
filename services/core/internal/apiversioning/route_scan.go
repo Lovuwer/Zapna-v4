@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	urlpkg "net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ type RuntimeRoute struct {
 	SchemaVersion        string
 	Status               RouteLifecycleStatus
 	AuthClass            string
+	IdempotencyRequired  bool
 	ForceUpgradeAllowed  bool
 	KillSwitchAllowed    bool
 	MobileImpactRequired bool
@@ -64,10 +67,16 @@ type RouteInventory struct {
 func BuildRouteInventory(routes []RuntimeRoute, options RuntimeInventoryOptions) (RouteInventory, error) {
 	inventory := RouteInventory{Routes: []PublicRoute{}, Namespaces: []PublicNamespace{}}
 	namespaceByPrefix := map[string]PublicNamespace{}
+	seenRoutes := map[string]struct{}{}
 	for _, route := range routes {
 		if err := validateRuntimeRoute(route); err != nil {
 			return RouteInventory{}, err
 		}
+		key := routeVersionKey(route.Method, route.Path, route.APIMajor)
+		if _, exists := seenRoutes[key]; exists {
+			return RouteInventory{}, fmt.Errorf("duplicate runtime route %s", key)
+		}
+		seenRoutes[key] = struct{}{}
 		if route.Internal && !options.IncludeInternal {
 			continue
 		}
@@ -217,11 +226,53 @@ func publicAuthClass(authClass string) string {
 	return authClass
 }
 
+func normalizedRegistryAuthClass(authClass string) string {
+	switch strings.ToLower(strings.TrimSpace(authClass)) {
+	case "", "none", "public":
+		return "public"
+	case "internal_network", "service_token", "service":
+		return "service"
+	case "bearer":
+		return "bearer"
+	case "provider_signature":
+		return "provider_signature"
+	default:
+		return strings.ToLower(strings.TrimSpace(authClass))
+	}
+}
+
 func publicMigrationDocURL(url string) string {
-	if strings.Contains(url, "localhost") || strings.Contains(url, "127.0.0.1") {
+	raw := strings.TrimSpace(url)
+	if strings.Contains(raw, "#") {
 		return ""
 	}
-	return url
+	parsed, err := urlpkg.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.Port() != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.Opaque != "" {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" || strings.Contains(host, "localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return ""
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast()) {
+		return ""
+	}
+	if !safePublicMigrationDocHost(host) {
+		return ""
+	}
+	return parsed.String()
+}
+
+// safePublicMigrationDocHost is deliberately a small allowlist. Migration
+// links are rendered to clients and must never become an open redirect or a
+// private-network URL.
+func safePublicMigrationDocHost(host string) bool {
+	switch host {
+	case "docs.zapna.in", "docs.zapna.test", "docs.zapna.invalid", "support.zapna.in", "status.zapna.in":
+		return true
+	default:
+		return false
+	}
 }
 
 func surfaceForNamespace(prefix string) string {
@@ -334,7 +385,7 @@ func ReconcileStartupRouteRegistry(ctx context.Context, store *RegistryStore, ro
 		if route.Internal || route.Hidden || isUnversionedExternalException(route.Path) {
 			if registryRoute, ok := routeVersions[key]; ok {
 				runtimeRouteKeys[key] = struct{}{}
-				if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion {
+				if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) {
 					addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "route_version_drift", Method: route.Method, RoutePattern: route.Path})
 				}
 			}
@@ -351,7 +402,7 @@ func ReconcileStartupRouteRegistry(ctx context.Context, store *RegistryStore, ro
 			addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "missing_route_version", Method: route.Method, RoutePattern: route.Path})
 			continue
 		}
-		if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion {
+		if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) {
 			addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "route_version_drift", Method: route.Method, RoutePattern: route.Path})
 		}
 	}
@@ -386,6 +437,11 @@ func reconcileOpenAPIRouteKeys(report *ReconcileReport, routes []RuntimeRoute, o
 	for _, key := range openAPIRouteKeys {
 		normalized := normalizeOpenAPIRouteKey(key)
 		if normalized == "" {
+			continue
+		}
+		if _, duplicate := openAPIByKey[normalized]; duplicate {
+			method, path := splitOpenAPIRouteKey(normalized)
+			addRegistryMismatch(report, RegistryMismatch{Environment: report.Environment, MismatchType: "openapi_duplicate_route", Method: method, RoutePattern: path})
 			continue
 		}
 		openAPIByKey[normalized] = struct{}{}
@@ -437,18 +493,28 @@ func splitOpenAPIRouteKey(key string) (string, string) {
 }
 
 type RouteVersionInventoryRow struct {
-	RoutePattern  string
-	Method        string
-	APIMajor      int32
-	SchemaVersion string
-	Status        string
+	// mobile_impact_matrix is intentionally not projected here: the runtime
+	// MobileImpactRequired guard is a different contract, and Plan11 owns the
+	// later raw mobile-impact/namespace/internal reconciliation expansion.
+	RoutePattern        string
+	Method              string
+	APIMajor            int32
+	SchemaVersion       string
+	Status              string
+	AuthClass           string
+	IdempotencyRequired bool
+	ForceUpgradeAllowed bool
+	KillSwitchAllowed   bool
 }
 
 func (store *RegistryStore) ListRouteVersions(ctx context.Context) (map[string]RouteVersionInventoryRow, error) {
 	rows, err := store.db.Query(ctx, `
-		SELECT route_pattern, method, api_major, schema_version, status
+		SELECT route_pattern, method, api_major, schema_version, status,
+		       auth_class, idempotency_required, force_upgrade_allowed,
+		       kill_switch_allowed
 		FROM api_route_version
 		WHERE status <> 'archived'
+		ORDER BY route_pattern, method, api_major
 	`)
 	if err != nil {
 		return nil, err
@@ -457,12 +523,33 @@ func (store *RegistryStore) ListRouteVersions(ctx context.Context) (map[string]R
 	versions := map[string]RouteVersionInventoryRow{}
 	for rows.Next() {
 		var row RouteVersionInventoryRow
-		if err := rows.Scan(&row.RoutePattern, &row.Method, &row.APIMajor, &row.SchemaVersion, &row.Status); err != nil {
+		if err := rows.Scan(
+			&row.RoutePattern,
+			&row.Method,
+			&row.APIMajor,
+			&row.SchemaVersion,
+			&row.Status,
+			&row.AuthClass,
+			&row.IdempotencyRequired,
+			&row.ForceUpgradeAllowed,
+			&row.KillSwitchAllowed,
+		); err != nil {
 			return nil, err
 		}
-		versions[routeVersionKey(row.Method, row.RoutePattern, int(row.APIMajor))] = row
+		key := routeVersionKey(row.Method, row.RoutePattern, int(row.APIMajor))
+		if _, exists := versions[key]; exists {
+			return nil, fmt.Errorf("duplicate registry route %s", key)
+		}
+		versions[key] = row
 	}
 	return versions, rows.Err()
+}
+
+func routeVersionContractDrift(route RuntimeRoute, registry RouteVersionInventoryRow) bool {
+	return normalizedRegistryAuthClass(route.AuthClass) != normalizedRegistryAuthClass(registry.AuthClass) ||
+		route.IdempotencyRequired != registry.IdempotencyRequired ||
+		route.ForceUpgradeAllowed != registry.ForceUpgradeAllowed ||
+		route.KillSwitchAllowed != registry.KillSwitchAllowed
 }
 
 func routeVersionKey(method, routePattern string, apiMajor int) string {

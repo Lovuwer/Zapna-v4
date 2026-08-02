@@ -345,6 +345,8 @@ func IngressMiddlewareOrderFor(record RouteRecord) []string {
 var schemaVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func normalizeRouteRecord(record RouteRecord) RouteRecord {
+	record.ForceUpgradeAllowed = record.ForceUpgradeAllowed && apiversioning.IsForceUpgradeAllowedRoute(record.Path)
+	record.KillSwitchAllowed = record.KillSwitchAllowed && apiversioning.IsKillSwitchAllowedRoute(record.Path)
 	if record.LifecycleStatus == "" {
 		record.LifecycleStatus = "active"
 	}
@@ -1612,8 +1614,8 @@ func metaRouteRecord(method, path, operationID string) RouteRecord {
 	record.AuditEvent = "api.versioning.read"
 	record.GeneratedClientTag = "meta"
 	record.PackageExportName = operationID
-	record.ForceUpgradeAllowed = true
-	record.KillSwitchAllowed = true
+	record.ForceUpgradeAllowed = apiversioning.IsForceUpgradeAllowedRoute(path)
+	record.KillSwitchAllowed = apiversioning.IsKillSwitchAllowedRoute(path)
 	record.MobileImpactRequired = true
 	return normalizeRouteRecord(record)
 }

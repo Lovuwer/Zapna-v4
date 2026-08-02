@@ -182,6 +182,80 @@ func TestProtectedRouteGuardAllowsApprovedRoutesDuringBlocks(t *testing.T) {
 	}
 }
 
+func TestProtectedRouteGuardHonorsRouteContextAllowFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		route           RouteContext
+		decision        CompatibilityDecisionKind
+		wantStatus      int
+		wantHandlerCall bool
+	}{
+		{
+			name:            "force upgrade flag is required even for a fixed route",
+			route:           RouteContext{Pattern: "/v1/auth/logout", Method: http.MethodPost},
+			decision:        DecisionForceUpgrade,
+			wantStatus:      http.StatusUpgradeRequired,
+			wantHandlerCall: false,
+		},
+		{
+			name:            "otp send fixed allowlist does not bypass missing route flag",
+			route:           RouteContext{Pattern: "/v1/auth/otp/send", Method: http.MethodPost},
+			decision:        DecisionForceUpgrade,
+			wantStatus:      http.StatusUpgradeRequired,
+			wantHandlerCall: false,
+		},
+		{
+			name:            "session context fixed allowlist does not bypass missing route flag",
+			route:           RouteContext{Pattern: "/v1/auth/session/context", Method: http.MethodPost},
+			decision:        DecisionForceUpgrade,
+			wantStatus:      http.StatusUpgradeRequired,
+			wantHandlerCall: false,
+		},
+		{
+			name:            "step up fixed allowlist does not bypass missing route flag",
+			route:           RouteContext{Pattern: "/v1/auth/step-up/challenges", Method: http.MethodPost},
+			decision:        DecisionKillSwitchBlocked,
+			wantStatus:      http.StatusServiceUnavailable,
+			wantHandlerCall: false,
+		},
+		{
+			name:            "kill switch requires both route flags",
+			route:           RouteContext{Pattern: "/v1/_meta/version-policy", Method: http.MethodGet, ForceUpgradeAllowed: true},
+			decision:        DecisionKillSwitchBlocked,
+			wantStatus:      http.StatusServiceUnavailable,
+			wantHandlerCall: false,
+		},
+		{
+			name:            "kill switch allows explicitly approved route",
+			route:           RouteContext{Pattern: "/v1/_meta/version-policy", Method: http.MethodGet, ForceUpgradeAllowed: true, KillSwitchAllowed: true},
+			decision:        DecisionKillSwitchBlocked,
+			wantStatus:      http.StatusNoContent,
+			wantHandlerCall: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			guarded := ProtectedRouteGuard(
+				tc.route,
+				staticDecisionProvider(CompatibilityDecision{Decision: tc.decision, Policy: testCompatibilityPolicy(time.Now().UTC())}),
+				func() string { return "req-route-flags" },
+			)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusNoContent)
+			}))
+
+			response := httptest.NewRecorder()
+			guarded.ServeHTTP(response, mobileHeaderRequest(tc.route.Method, tc.route.Pattern))
+			if called != tc.wantHandlerCall {
+				t.Fatalf("handler called = %t, want %t", called, tc.wantHandlerCall)
+			}
+			if response.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", response.Code, tc.wantStatus, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestProtectedRouteGuardWarningHeaders(t *testing.T) {
 	deadline := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	guarded := ProtectedRouteGuard(

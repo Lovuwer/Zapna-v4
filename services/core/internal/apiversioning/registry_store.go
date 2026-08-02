@@ -94,6 +94,9 @@ func (store *RegistryStore) ListNamespaces(ctx context.Context) (map[string]Name
 		); err != nil {
 			return nil, err
 		}
+		if _, exists := namespaces[namespace.PathPrefix]; exists {
+			return nil, fmt.Errorf("duplicate registry namespace %q", namespace.PathPrefix)
+		}
 		namespaces[namespace.PathPrefix] = namespace
 	}
 	return namespaces, rows.Err()
