@@ -749,9 +749,9 @@ func TestV2033PostCutoverOwnerFunctionsAreAnExactClosedSet(t *testing.T) {
 	if len(v2033CutoverFunctionSignatures) != 14 {
 		t.Fatalf("V2-033 original cutover inventory size = %d, want 14", len(v2033CutoverFunctionSignatures))
 	}
-	if len(v2033PostCutoverOwnerFunctionSignatures) != 5 {
+	if len(v2033PostCutoverOwnerFunctionSignatures) != 6 {
 		t.Fatalf(
-			"V2-033 post-cutover owner-function inventory size = %d, want 5",
+			"V2-033 post-cutover owner-function inventory size = %d, want 6",
 			len(v2033PostCutoverOwnerFunctionSignatures),
 		)
 	}

@@ -321,7 +321,7 @@ func parseRunSummaryFromDB(row coredb.GetImportParseRunV2Row) (ParseRunSummary, 
 	}
 	uploadID, ok := readUUID(row.UploadID)
 	if !ok || !slices.Contains(RunStates(), RunState(row.State)) || !slices.Contains(SourceFormats(), SourceFormat(row.SourceFormat)) ||
-		!validImportKind(ImportKind(row.ImportKind)) || !strings.HasPrefix(row.UploadSha256, "sha256:") {
+		!validImportKind(ImportKind(row.ImportKind)) || !strings.HasPrefix(row.UploadSha256, "sha256:") || row.Version < 1 {
 		return ParseRunSummary{}, ErrParseRunReadDependency
 	}
 	createdAt, ok := readTime(row.CreatedAt)
@@ -334,7 +334,8 @@ func parseRunSummaryFromDB(row coredb.GetImportParseRunV2Row) (ParseRunSummary, 
 	}
 	return ParseRunSummary{
 		ParseRunID: parseRunID, UploadID: uploadID, UploadSHA256: row.UploadSha256, ParserVersion: row.ParserVersion,
-		State: RunState(row.State), SourceFormat: SourceFormat(row.SourceFormat), ImportKind: ImportKind(row.ImportKind), RowCountTotal: row.RowCountTotal,
+		Version: uint64(row.Version),
+		State:   RunState(row.State), SourceFormat: SourceFormat(row.SourceFormat), ImportKind: ImportKind(row.ImportKind), RowCountTotal: row.RowCountTotal,
 		RowCountStaged: row.RowCountStaged, RowCountError: row.RowCountError,
 		StartedAt: readOptionalTime(row.StartedAt), CompletedAt: readOptionalTime(row.CompletedAt), CreatedAt: createdAt, UpdatedAt: updatedAt,
 	}, nil

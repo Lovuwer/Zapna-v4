@@ -21,7 +21,7 @@ func (parseRunReadHTTPStore) Summary(context.Context, importparser.ParseRunReadR
 	now := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 	return importparser.ParseRunSummary{
 		ParseRunID: "55555555-5555-4555-8555-555555555555", UploadID: "44444444-4444-4444-8444-444444444444",
-		UploadSHA256: "sha256:" + strings.Repeat("a", 64), ParserVersion: "v2-033-test.1",
+		UploadSHA256: "sha256:" + strings.Repeat("a", 64), ParserVersion: "v2-033-test.1", Version: 1,
 		State: importparser.RunStateStaged, SourceFormat: importparser.SourceFormatCSV,
 		ImportKind: importparser.ImportKindStockSheet, CreatedAt: now, UpdatedAt: now,
 	}, nil

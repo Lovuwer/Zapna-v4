@@ -69,9 +69,9 @@ type parseRouteTx struct {
 func (*parseRouteTx) GuardSnapshot(context.Context, uploads.Scope) (importparser.GuardSnapshot, error) {
 	return importparser.GuardSnapshot{importparser.GuardParserEnabled: true}, nil
 }
-func (tx *parseRouteTx) CreateParseRun(_ context.Context, record importparser.ParseRunRecord) (importparser.ImportKind, error) {
+func (tx *parseRouteTx) CreateParseRun(_ context.Context, record importparser.ParseRunRecord) (importparser.ParseRunCreated, error) {
 	tx.created++
-	return record.ImportKind, nil
+	return importparser.ParseRunCreated{ImportKind: record.ImportKind, Version: 1}, nil
 }
 func (tx *parseRouteTx) EnqueueParseRun(context.Context, importparser.ParseRunJob) error {
 	tx.queued++
