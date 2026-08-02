@@ -4,7 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/importparser"
+	"github.com/zapna/core/internal/mapping"
 )
 
 func TestTrustedPreviewRowDerivesFactsAndNeverAutomaticallyAccepts(t *testing.T) {
@@ -68,4 +71,128 @@ func TestTrustedPreviewRowDerivesParserIssue(t *testing.T) {
 	if len(row.Issues) != 1 || row.Issues[0] != IssueMissingRequiredField {
 		t.Fatalf("parser errors were not derived as a blocking issue: %#v", row.Issues)
 	}
+}
+
+func TestTrustedProfilePreviewRowDerivesKindSpecificFieldsFromSafeSourceValues(t *testing.T) {
+	tests := []struct {
+		name          string
+		kind          importparser.ImportKind
+		profileFields map[mapping.TargetField]string
+		sourceValues  map[string]string
+		want          map[CandidateField]string
+	}{
+		{
+			name: "stock sheet",
+			kind: importparser.ImportKindStockSheet,
+			profileFields: map[mapping.TargetField]string{
+				mapping.TargetDisplayName:       "column:1",
+				mapping.TargetSellingPricePaise: "column:2",
+				mapping.TargetStockQuantity:     "column:3",
+				mapping.TargetItemCode:          "column:4",
+			},
+			sourceValues: map[string]string{
+				"column:1": "Tea", "column:2": "10.50", "column:3": "2", "column:4": "SKU-7",
+			},
+			want: map[CandidateField]string{
+				CandidateFieldProductName:       "Tea",
+				CandidateFieldCatalogKind:       "packaged",
+				CandidateFieldSellingPricePaise: "1050",
+				CandidateFieldStockQuantity:     "2.000",
+				CandidateFieldItemCode:          "SKU-7",
+			},
+		},
+		{
+			name: "fresh produce sheet",
+			kind: importparser.ImportKindFreshProduceSheet,
+			profileFields: map[mapping.TargetField]string{
+				mapping.TargetDisplayName:       "column:1",
+				mapping.TargetPackSize:          "column:2",
+				mapping.TargetUnit:              "column:3",
+				mapping.TargetSellingPricePaise: "column:4",
+				mapping.TargetStockQuantity:     "column:5",
+			},
+			sourceValues: map[string]string{
+				"column:1": "Tomato", "column:2": "500", "column:3": "g", "column:4": "12.50", "column:5": "3",
+			},
+			want: map[CandidateField]string{
+				CandidateFieldProductName:       "Tomato",
+				CandidateFieldCatalogKind:       "fresh_produce",
+				CandidateFieldPackSize:          "500",
+				CandidateFieldUnitOfMeasure:     "g",
+				CandidateFieldSellingPricePaise: "1250",
+				CandidateFieldStockQuantity:     "3.000",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			row, err := trustedProfilePreviewRow(
+				context.Background(), nil, postgresScope{}, db.ListImportStagedRowsSafeRow{
+					StagedRowID:      mustPostgresUUID(t, "11111111-1111-4111-8111-111111111111"),
+					SourceSheetName:  "Products",
+					SourceRowNumber:  7,
+					ParserErrorsJson: []byte(`[{}]`),
+					RowHash:          validHash(),
+					RowState:         "staged",
+				},
+				mapping.ActiveProfileCoordinate{
+					ProfileID: "22222222-2222-4222-8222-222222222222", ParseRunID: "33333333-3333-4333-8333-333333333333",
+					ProfileVersion: 4, ImportKind: test.kind, FieldMap: test.profileFields,
+				}, test.sourceValues,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Decision != DecisionHold || row.DecisionVersion != 1 {
+				t.Fatalf("profile row was not held at version one: %#v", row)
+			}
+			if row.Coordinate.SourceSheetName != "Products" || row.Coordinate.SourceRowNumber != 7 ||
+				row.Coordinate.RowSHA256 != validHash() || row.Coordinate.StagedRowID != "11111111-1111-4111-8111-111111111111" {
+				t.Fatalf("server coordinate/hash not preserved: %#v", row.Coordinate)
+			}
+			if len(row.Issues) != 1 || row.Issues[0] != IssueMissingRequiredField {
+				t.Fatalf("server parser issue not preserved: %#v", row.Issues)
+			}
+			for field, want := range test.want {
+				if row.Candidate.Fields[field] != want {
+					t.Fatalf("candidate[%s] = %q, want %q (%#v)", field, row.Candidate.Fields[field], want, row.Candidate.Fields)
+				}
+			}
+		})
+	}
+}
+
+func TestTrustedProfilePreviewRowFailsClosedForMissingOrNonCanonicalSourceValues(t *testing.T) {
+	profile := mapping.ActiveProfileCoordinate{
+		ProfileID: "22222222-2222-4222-8222-222222222222", ParseRunID: "33333333-3333-4333-8333-333333333333",
+		ProfileVersion: 1, ImportKind: importparser.ImportKindStockSheet,
+		FieldMap: map[mapping.TargetField]string{mapping.TargetDisplayName: "column:1"},
+	}
+	baseRow := db.ListImportStagedRowsSafeRow{
+		StagedRowID:     mustPostgresUUID(t, "11111111-1111-4111-8111-111111111111"),
+		SourceSheetName: "Products", SourceRowNumber: 7, ParserErrorsJson: []byte(`[]`), RowHash: validHash(), RowState: "staged",
+	}
+	for _, test := range []struct {
+		name         string
+		fieldMap     map[mapping.TargetField]string
+		sourceValues map[string]string
+	}{
+		{name: "missing value", fieldMap: profile.FieldMap, sourceValues: map[string]string{}},
+		{name: "non canonical source ref", fieldMap: map[mapping.TargetField]string{mapping.TargetDisplayName: "column:01"}, sourceValues: map[string]string{"column:01": "Tea"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profile.FieldMap = test.fieldMap
+			_, err := trustedProfilePreviewRow(context.Background(), nil, postgresScope{}, baseRow, profile, test.sourceValues)
+			assertProblemCode(t, err, ProblemMappingProfileRequired)
+		})
+	}
+}
+
+func mustPostgresUUID(t *testing.T, value string) pgtype.UUID {
+	t.Helper()
+	parsed, err := postgresUUID(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
 }

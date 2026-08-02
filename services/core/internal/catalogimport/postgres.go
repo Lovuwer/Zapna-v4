@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 	"github.com/zapna/core/internal/catalog"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
+	"github.com/zapna/core/internal/importparser"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -946,7 +949,7 @@ func (store *PostgresStore) Validate(
 		if parseRun.State != "staged" || parseRun.Version != locked.ParseRunVersion {
 			return parseRunNotStagedProblem()
 		}
-		trustedPreview, err := deriveTrustedPreview(ctx, tx, queries, ids, locked)
+		trustedPreview, err := deriveTrustedPreview(ctx, tx, queries, ids, scope, locked, parseRun)
 		if err != nil {
 			return err
 		}
@@ -2073,11 +2076,10 @@ func deriveTrustedPreview(
 	tx db.Tx,
 	queries *db.Queries,
 	ids postgresScope,
+	scope Scope,
 	run db.LockCatalogImportRunRow,
+	parseRun db.GetImportParseRunV2Row,
 ) (Preview, error) {
-	if run.MappingProfileID.Valid {
-		return Preview{}, mappingProfileRequiredProblem()
-	}
 	input := PreviewInput{
 		TenantID:          postgresUUIDString(ids.tenantID),
 		StoreID:           postgresUUIDString(ids.storeID),
@@ -2085,6 +2087,28 @@ func deriveTrustedPreview(
 		ParseRunID:        postgresUUIDString(run.ParseRunID),
 		ParseRunVersion:   uint64(run.ParseRunVersion),
 		StockMutationMode: StockMutationMode(run.StockMutationMode),
+	}
+	var profile *mapping.ActiveProfileCoordinate
+	var sourceValuesByRow map[string]map[string]string
+	if run.MappingProfileID.Valid {
+		var err error
+		profile, sourceValuesByRow, err = loadTrustedMappingProfile(
+			ctx, tx, ids, scope, run, parseRun,
+		)
+		if err != nil {
+			return Preview{}, mappingProfileRequiredProblem()
+		}
+		profileID := postgresUUIDString(run.MappingProfileID)
+		if profile.ProfileID != profileID ||
+			profile.ProfileVersion != run.MappingProfileVersion.Int64 ||
+			profile.ParseRunID != postgresUUIDString(run.ParseRunID) ||
+			profile.ImportKind != importparser.ImportKind(parseRun.ImportKind) {
+			return Preview{}, mappingProfileRequiredProblem()
+		}
+		input.MappingProfile = &MappingProfileBinding{
+			ProfileID: profile.ProfileID,
+			Version:   uint64(profile.ProfileVersion),
+		}
 	}
 	cursor := db.ListImportStagedRowsSafeParams{
 		TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
@@ -2100,7 +2124,17 @@ func deriveTrustedPreview(
 			if row.RowState != "staged" && row.RowState != "parser_error" {
 				continue
 			}
-			previewRow, err := trustedPreviewRow(ctx, tx, ids, row)
+			var previewRow PreviewRow
+			var err error
+			if profile == nil {
+				previewRow, err = trustedPreviewRow(ctx, tx, ids, row)
+			} else {
+				values, ok := sourceValuesByRow[postgresUUIDString(row.StagedRowID)]
+				if !ok {
+					return Preview{}, mappingProfileRequiredProblem()
+				}
+				previewRow, err = trustedProfilePreviewRow(ctx, tx, ids, row, *profile, values)
+			}
 			if err != nil {
 				return Preview{}, err
 			}
@@ -2115,6 +2149,98 @@ func deriveTrustedPreview(
 		cursor.AfterStagedRowID = last.StagedRowID
 	}
 	return BuildPreview(input)
+}
+
+func loadTrustedMappingProfile(
+	ctx context.Context,
+	tx db.Tx,
+	ids postgresScope,
+	scope Scope,
+	run db.LockCatalogImportRunRow,
+	parseRun db.GetImportParseRunV2Row,
+) (*mapping.ActiveProfileCoordinate, map[string]map[string]string, error) {
+	if !run.MappingProfileID.Valid || !run.MappingProfileVersion.Valid ||
+		run.MappingProfileVersion.Int64 < 1 ||
+		postgresUUIDString(run.ParseRunID) == "" ||
+		postgresUUIDString(parseRun.ResultParseRunID) != postgresUUIDString(run.ParseRunID) {
+		return nil, nil, mappingProfileRequiredProblem()
+	}
+	kind := importparser.ImportKind(parseRun.ImportKind)
+	if kind != importparser.ImportKindStockSheet && kind != importparser.ImportKindFreshProduceSheet {
+		return nil, nil, mappingProfileRequiredProblem()
+	}
+	profileID := postgresUUIDString(run.MappingProfileID)
+	request := mapping.RequestContext{
+		Scope: mapping.Scope{
+			TenantID: postgresUUIDString(ids.tenantID),
+			StoreID:  postgresUUIDString(ids.storeID),
+			OutletID: postgresUUIDString(ids.outletID),
+		},
+		ActorID:   scope.ActorID,
+		RequestID: scope.RequestID,
+	}
+	profileSession := mapping.NewActiveProfileReadSession(tx)
+	if profileSession == nil {
+		return nil, nil, mappingProfileRequiredProblem()
+	}
+	profile, err := profileSession.ReadActiveProfile(
+		ctx, request, kind, profileID, run.MappingProfileVersion.Int64,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	if profile.ProfileID != profileID || profile.ProfileVersion != run.MappingProfileVersion.Int64 ||
+		profile.ImportKind != kind || profile.ParseRunID != postgresUUIDString(run.ParseRunID) {
+		return nil, nil, mappingProfileRequiredProblem()
+	}
+	refs := make([]string, 0, len(profile.FieldMap))
+	for _, sourceRef := range profile.FieldMap {
+		if strings.TrimSpace(sourceRef) != sourceRef || !canonicalProfileColumnRef(sourceRef) {
+			return nil, nil, mappingProfileRequiredProblem()
+		}
+		refs = append(refs, sourceRef)
+	}
+	if len(refs) == 0 {
+		return nil, nil, mappingProfileRequiredProblem()
+	}
+	sourceSession, err := importparser.BindProfileSourceValues(ctx, tx, uploads.Scope{
+		TenantID: postgresUUIDString(ids.tenantID),
+		StoreID:  postgresUUIDString(ids.storeID),
+		OutletID: postgresUUIDString(ids.outletID),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	sourceRows, err := sourceSession.Read(ctx, importparser.ProfileSourceValuesQuery{
+		ParseRunID: postgresUUIDString(run.ParseRunID),
+		SourceRefs: refs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	sourceValuesByRow := make(map[string]map[string]string, len(sourceRows))
+	for _, sourceRow := range sourceRows {
+		if sourceRow.StagedRowID == "" {
+			return nil, nil, mappingProfileRequiredProblem()
+		}
+		if _, exists := sourceValuesByRow[sourceRow.StagedRowID]; exists {
+			return nil, nil, mappingProfileRequiredProblem()
+		}
+		sourceValuesByRow[sourceRow.StagedRowID] = sourceRow.SourceValues
+	}
+	return &profile, sourceValuesByRow, nil
+}
+
+func canonicalProfileColumnRef(value string) bool {
+	if !strings.HasPrefix(value, "column:") {
+		return false
+	}
+	index := strings.TrimPrefix(value, "column:")
+	if index == "" || strings.TrimLeft(index, "0123456789") != "" {
+		return false
+	}
+	parsed, err := strconv.ParseUint(index, 10, 32)
+	return err == nil && parsed > 0 && strconv.FormatUint(parsed, 10) == index
 }
 
 func trustedPreviewRow(
@@ -2137,6 +2263,123 @@ func trustedPreviewRow(
 	if err != nil {
 		return PreviewRow{}, mappingProfileRequiredProblem()
 	}
+	return trustedPreviewRowFromCandidate(ctx, tx, ids, row, candidate)
+}
+
+func trustedProfilePreviewRow(
+	ctx context.Context,
+	tx db.Tx,
+	ids postgresScope,
+	row db.ListImportStagedRowsSafeRow,
+	profile mapping.ActiveProfileCoordinate,
+	sourceValues map[string]string,
+) (PreviewRow, error) {
+	fields := make(map[CandidateField]string, len(profile.FieldMap))
+	for target, sourceRef := range profile.FieldMap {
+		candidateField, ok := candidateFieldForMappingTarget(target)
+		if !ok || !canonicalProfileColumnRef(sourceRef) {
+			return PreviewRow{}, mappingProfileRequiredProblem()
+		}
+		value, exists := sourceValues[sourceRef]
+		if !exists {
+			return PreviewRow{}, mappingProfileRequiredProblem()
+		}
+		normalizedValue, err := normalizeProfileSourceValue(candidateField, value)
+		if err != nil {
+			return PreviewRow{}, mappingProfileRequiredProblem()
+		}
+		fields[candidateField] = normalizedValue
+	}
+	catalogKind, ok := catalogKindForImportKind(profile.ImportKind)
+	if !ok {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	// Catalog kind is derived from the server-stored parse import kind. It is
+	// never read from profile source values or accepted from the caller.
+	fields[CandidateFieldCatalogKind] = string(catalogKind)
+	candidate, err := NormalizeCandidate(NormalizedCandidate{Fields: fields})
+	if err != nil {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
+	return trustedPreviewRowFromCandidate(ctx, tx, ids, row, candidate)
+}
+
+func normalizeProfileSourceValue(field CandidateField, value string) (string, error) {
+	switch field {
+	case CandidateFieldSellingPricePaise, CandidateFieldMRPPaise:
+		normalized, err := importparser.NormalizeMoneyPaise(value)
+		if err != nil {
+			return "", err
+		}
+		if normalized == nil {
+			return "", nil
+		}
+		return *normalized, nil
+	case CandidateFieldStockQuantity:
+		normalized, err := importparser.NormalizeQuantity(value)
+		if err != nil {
+			return "", err
+		}
+		if normalized == nil {
+			return "", nil
+		}
+		return *normalized, nil
+	default:
+		return value, nil
+	}
+}
+
+func catalogKindForImportKind(kind importparser.ImportKind) (catalog.CatalogKind, bool) {
+	switch kind {
+	case importparser.ImportKindStockSheet:
+		return catalog.CatalogKindPackaged, true
+	case importparser.ImportKindFreshProduceSheet:
+		return catalog.CatalogKindFreshProduce, true
+	default:
+		return "", false
+	}
+}
+
+func candidateFieldForMappingTarget(target mapping.TargetField) (CandidateField, bool) {
+	switch target {
+	case mapping.TargetItemCode:
+		return CandidateFieldItemCode, true
+	case mapping.TargetBarcode:
+		return CandidateFieldBarcode, true
+	case mapping.TargetDisplayName:
+		return CandidateFieldProductName, true
+	case mapping.TargetBrand:
+		return CandidateFieldBrand, true
+	case mapping.TargetCategory:
+		return CandidateFieldCategoryHint, true
+	case mapping.TargetPackSize:
+		return CandidateFieldPackSize, true
+	case mapping.TargetUnit:
+		return CandidateFieldUnitOfMeasure, true
+	case mapping.TargetMRPPaise:
+		return CandidateFieldMRPPaise, true
+	case mapping.TargetSellingPricePaise:
+		return CandidateFieldSellingPricePaise, true
+	case mapping.TargetStockQuantity:
+		return CandidateFieldStockQuantity, true
+	case mapping.TargetTaxHints:
+		return CandidateFieldTaxHint, true
+	case mapping.TargetActiveMarker:
+		return CandidateFieldActive, true
+	case mapping.TargetImageReference:
+		return CandidateFieldImageUploadID, true
+	default:
+		return "", false
+	}
+}
+
+func trustedPreviewRowFromCandidate(
+	ctx context.Context,
+	tx db.Tx,
+	ids postgresScope,
+	row db.ListImportStagedRowsSafeRow,
+	candidate NormalizedCandidate,
+) (PreviewRow, error) {
 	delete(candidate.Fields, CandidateFieldPrimaryImageState)
 	delete(candidate.Fields, CandidateFieldImageReadinessHash)
 	if imageUploadID := candidate.Fields[CandidateFieldImageUploadID]; imageUploadID != "" {
