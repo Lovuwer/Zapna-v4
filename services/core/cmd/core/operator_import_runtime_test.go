@@ -206,3 +206,18 @@ func TestOperatorImportCatalogEmergencyPauseReachesProductGuard(t *testing.T) {
 		t.Fatalf("repair guard decision = %#v, want emergency-pause exception", decision)
 	}
 }
+
+func TestOperatorImportRuntimeEnableDoesNotEnableCatalogMutationGuards(t *testing.T) {
+	guards := operatorImportCatalogGuards(runtimeConfig{OperatorImportRuntimeEnabled: true})
+	for _, action := range []catalogimport.GuardedAction{
+		catalogimport.GuardedActionCreate,
+		catalogimport.GuardedActionValidate,
+		catalogimport.GuardedActionApprove,
+		catalogimport.GuardedActionApply,
+	} {
+		decision := catalogimport.EvaluateGuard(action, catalogimport.GuardSnapshot(guards))
+		if decision.Allowed || decision.Reason != catalogimport.GuardReasonDisabled {
+			t.Fatalf("%s guard decision = %#v, want explicit default-off denial", action, decision)
+		}
+	}
+}
