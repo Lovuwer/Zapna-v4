@@ -37,6 +37,14 @@ idempotency, protected actions, transaction ownership, recovery, or privacy.
   active profile; blank/duplicate header lookup matches persistence; malformed,
   missing, out-of-range, duplicate-row, wrong-scope, or inconsistent facts fail
   closed; no full raw row reaches V2-025, an API, logs, provider, or evidence.
+  Prove the SQLC query calls the fixed V2-033 function rather than directly
+  selecting `raw_values_json`; the function validates tenant/actor/request,
+  active `catalog.import.validate`, scope/parent/ref bounds, and is executable
+  only by the runtime role. It projects only requested ref/value pairs inside
+  PostgreSQL, is migration-authority-owned, uses safe fixed search path and
+  fully-qualified objects, and revokes all non-runtime execution before grant.
+  Direct runtime raw SELECT and raw-role function execution must remain denied,
+  and the pre-existing elevated raw reader must remain unchanged.
 - [ ] **Decision identity:** prove the separate row action-coordinate read
   resolves the canonical public ID from the exact run/staged pair, rejects
   duplicates and parent mismatch, conceals cross-tenant absence, and leaves the
@@ -62,7 +70,10 @@ idempotency, protected actions, transaction ownership, recovery, or privacy.
   compatibility/drift/usage gates pass.
 - [ ] **Migration authority:** prove the V2-050 route migration path came from
   the recorded Plan 11 allocator/ref/worktree/applied-state scan and exact
-  owner approval, with no guessed number or collision.
+  owner approval, with no guessed number or collision. Separately prove the
+  V2-033 requested-source function migration was allocator-approved first,
+  contains no table/column/grant broadening, and precedes the V2-050 route
+  reservation.
 - [ ] **UI safety:** prove the controller, not React, owns the generated
   adapter and proof closure; unknown/partial action facts quarantine with no
   mutation; secrets, blobs, signed fields, raw provider data, recovery bytes,
@@ -76,7 +87,7 @@ ledger otherwise. The minimum review commands are:
 
 ```powershell
 Push-Location services/core
-go test ./internal/importparser ./internal/mapping ./internal/catalogimport ./internal/api ./internal/httpserver ./cmd/core -run 'Test.*(ParseRun.*Version|ProfileSourceValues|ActiveProfile|PublicMappingProfileRead|TrustedPreview|RowActionCoordinate|ActionCoordinates|Recovery|OpenAPI|Runtime|Composition)' -count=1
+go test ./internal/importparser ./internal/db ./internal/mapping ./internal/catalogimport ./internal/api ./internal/httpserver ./cmd/core -run 'Test.*(ParseRun.*Version|ProfileSourceValues|ProfileSourceValueFunctionACL|ActiveProfile|PublicMappingProfileRead|TrustedPreview|RowActionCoordinate|ActionCoordinates|Recovery|OpenAPI|Runtime|Composition)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
@@ -85,6 +96,11 @@ corepack pnpm api:compat --report json --spec V2-050
 corepack pnpm storefront-api:usage --report json --spec V2-050
 corepack pnpm --filter @zapna/operator-dashboard test:imports
 corepack pnpm --filter @zapna/operator-dashboard typecheck
+Push-Location services/core
+go test -tags=integration ./internal/db -run 'Test.*ProfileSourceValueFunctionACL' -count=1
+$code=$LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { exit $code }
 ```
 
 All commands run through `zapna-cloud-worker`; local review is limited to Git,

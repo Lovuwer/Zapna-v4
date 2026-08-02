@@ -37,7 +37,10 @@ generated TypeScript client, Next 15.3.3, React 19.1.0.
   preview/run JSON and does not weaken the body-pair assertion, locked-row
   recheck, idempotency ordering, RLS, or concealment rules.
 - No new table, persistence authority, API namespace, capability, or state
-  machine is authorized. Two read-only routes are authorized: the V2-035
+  machine is authorized. One V2-033 forward-only migration may add only the
+  fixed requested-source-value function/ACL described below; it must not grant
+  the runtime role direct `raw_values_json` column access or weaken the
+  existing elevated raw-reader. Two read-only routes are authorized: the V2-035
   public profile read and the V2-025 row action-coordinate read. Their V2-050
   registry rows share one forward-only migration whose filename is not
   guessed here: Task 4 must complete the V2-050 Plan 11 allocator/ref/
@@ -114,10 +117,29 @@ The existing internal service-token profile route remains unchanged.
 
 V2-033 adds a caller-transaction read session that accepts the trusted
 tenant/store/outlet/parse-run coordinate plus the deduplicated `column:N`
-references from that already-validated active profile. Its explicit SQLC query
-reads `source_columns_json` and `raw_values_json` under exact scope and returns
-all staged-row candidates needed to detect corruption. Raw JSON is decoded and
-resolved entirely inside V2-033; it is never returned to V2-025.
+references from that already-validated active profile. The ordinary runtime
+role intentionally lacks direct `raw_values_json` SELECT. Therefore its SQLC
+query must call one V2-033-owned `SECURITY DEFINER` fixed function, never query
+that column directly. The function validates exact `app.tenant_id`,
+`app.actor_id`, and `app.request_id` context, exact tenant/store/outlet/
+parse-run scope, a staged parent, the actor's active
+`catalog.import.validate` capability, canonical requested refs, and bounded
+pagination. Only `zapna_core_runtime` receives execute; PUBLIC, the raw
+executor, and maintenance roles are explicitly revoked.
+
+The fixed function validates the complete requested-ref set before emitting
+anything, performs the ordinal-to-persistence-key lookup inside PostgreSQL,
+and returns only staged coordinate plus requested-ref/value projection. It
+never returns `raw_values_json`, `source_columns_json`, or an unrequested cell
+to the runtime. The existing
+`list_import_parser_raw_values_v1` function, its distinct raw pool/role,
+capability, guard, and audit behavior remain unchanged.
+
+The function owner is the established migration authority, never the runtime
+role. It is `SECURITY DEFINER` with fixed
+`SET search_path = pg_catalog, pg_temp`; every repository object reference is
+schema-qualified. The migration revokes PUBLIC and every non-runtime role
+before granting only exact execute to `zapna_core_runtime`.
 
 The resolver uses the same deterministic duplicate/blank-header persistence-key
 algorithm as `persistedParsedRow`, requires canonical one-based `column:N`
@@ -264,6 +286,9 @@ if ($code -eq 0) { throw 'V2-033 parse-version RED unexpectedly passed' }
 - Create `services/core/internal/importparser/profile_source_values.go`
 - Modify `services/core/internal/db/queries/v2_033_import_parser.sql`
 - Regenerate `services/core/internal/db/queries_v2_033.go`
+- Create allocator-approved
+  `services/core/migrations/<reserved>_v2_033_profile_source_values.sql`
+- Modify the existing migration authority inventory and focused ACL tests
 - Create focused V2-033 source-value session unit/integration tests
 - Modify `services/core/internal/mapping/profile_service.go`
 - Create `services/core/internal/mapping/profile_read_session.go`
@@ -292,17 +317,42 @@ if ($code -eq 0) { throw 'V2-033 parse-version RED unexpectedly passed' }
 
 ```powershell
 Push-Location services/core
-go test ./internal/importparser ./internal/mapping ./internal/catalogimport -run 'Test.*(ProfileSourceValues|ActiveProfileReadSession|PublicMappingProfileRead|ProfileBearingTrustedPreview)' -count=1
+go test ./internal/importparser ./internal/db ./internal/mapping ./internal/catalogimport -run 'Test.*(ProfileSourceValues|ProfileSourceValueFunctionACL|ActiveProfileReadSession|PublicMappingProfileRead|ProfileBearingTrustedPreview)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -eq 0) { throw 'mapping-profile RED unexpectedly passed' }
 ```
 
+- [ ] Against the isolated authority test database, run:
+
+```powershell
+Push-Location services/core
+go test -tags=integration ./internal/db -run 'Test.*ProfileSourceValueFunctionACL' -count=1
+$code=$LASTEXITCODE
+Pop-Location
+if ($code -ne 0) { exit $code }
+```
+
+  Require a nonzero selected count, zero skips, and fresh
+  `ZAPNA_AUTHORITY_TEST_CLUSTER_URL`/migration-directory evidence.
+
+- [ ] Before writing the V2-033 migration, scan `main`, every local ref/
+  worktree, repository migration history, and available non-production applied
+  state; reserve and record a collision-free V2-033 filename.
 - [ ] Implement the V2-033 caller-transaction source-value session and its
-  explicit SQLC read. Factor the persistence-key algorithm so write/read use
-  one implementation. Decode raw JSON only inside V2-033 and return the exact
+  explicit SQLC call to the fixed function. The function must validate session
+  context, active `catalog.import.validate`, exact staged parent/scope,
+  canonical requested refs, and bounds before emitting; it returns only the
+  requested ref/value projection. It must be owned by the migration authority,
+  use fixed safe search path and qualified objects, and be executable only by
+  `zapna_core_runtime`. Prove `proowner`, `proconfig`, `prosecdef`, effective
+  privileges, runtime direct-raw denial, raw-role function denial, and the
+  unchanged elevated function/ACL through unit SQL-shape plus tagged authority
+  database integration tests.
+- [ ] Factor the persistence-key algorithm so write/read use one
+  implementation. Decode raw JSON only inside V2-033 and return the exact
   requested `column:N` subset; do not add raw values to an existing safe/public
-  projection and do not add a schema column or migration.
+  projection and do not add a table or schema column.
 - [ ] Implement the mapping-owned caller-transaction session and inject both
   narrow owner factories. Reuse `RequirementsFor`, closed `TargetField`
   values, and existing profile state/version checks. Do not query V2-033 or
