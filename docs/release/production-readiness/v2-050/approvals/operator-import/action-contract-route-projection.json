@@ -1,0 +1,43 @@
+{
+  "schema_version": "v2-050.operator-import-action-contract-projection.v1",
+  "candidate_source_sha": "4be977c31e8c23046ae2c392dfef034f8303555f",
+  "migration": {
+    "filename": "202608020041_v2_050_operator_import_action_contract_routes.sql",
+    "forward_only": true
+  },
+  "routes": [
+    {
+      "route_version_id": "00000000-0000-0000-0000-000000050320",
+      "namespace_id": "00000000-0000-0000-0000-000000050116",
+      "namespace_path_prefix": "/v1/mapping",
+      "owner_spec_id": "V2-035",
+      "method": "GET",
+      "route_pattern": "/v1/mapping/profiles/{mapping_profile_id}",
+      "operation_id": "getMappingProfile",
+      "response_schema": "MappingProfileEnvelope",
+      "capability": "mapping.profile.read",
+      "api_major": 1,
+      "schema_version": "1.0.0",
+      "status": "active",
+      "auth_class": "bearer",
+      "idempotency_required": false
+    },
+    {
+      "route_version_id": "00000000-0000-0000-0000-000000050321",
+      "namespace_id": "00000000-0000-0000-0000-000000050117",
+      "namespace_path_prefix": "/v1/catalog-import",
+      "owner_spec_id": "V2-025",
+      "method": "GET",
+      "route_pattern": "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate",
+      "operation_id": "getCatalogImportRowActionCoordinate",
+      "response_schema": "CatalogImportRowActionCoordinateEnvelope",
+      "capability": "catalog.import.decision.write",
+      "catalog_guard": "catalog_import.validate.enabled",
+      "api_major": 1,
+      "schema_version": "1.0.0",
+      "status": "active",
+      "auth_class": "bearer",
+      "idempotency_required": false
+    }
+  ]
+}
