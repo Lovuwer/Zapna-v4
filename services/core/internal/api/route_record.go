@@ -71,9 +71,12 @@ type RouteRecord struct {
 	Capabilities          []string
 	StepUpAction          string
 	StepUpActions         []string
+	ExpectedVersionFields []string
 	IdempotencyScope      string
 	IdempotencyStrategy   string
 	UploadGuard           string
+	FeatureGuard          string
+	EmergencyGuard        string
 	CatalogGuard          string
 	CatalogEmergencyGuard string
 	RateLimitPolicyKey    string
@@ -137,6 +140,7 @@ func allowedRoutePath(path string) bool {
 	}
 	for _, prefix := range []string{
 		"/v1/customer/", "/v1/operator/", "/v1/owner/", "/v1/admin/", "/v1/auth/", "/v1/catalog/",
+		"/v1/mapping/", "/v1/catalog-import/",
 		"/v1/picker/", "/v1/rider/",
 		"/v1/internal/", "/v1/support/", "/v1/uploads/", "/v1/imports/",
 		"/v1/mobile/customer/", "/v1/mobile/picker/", "/v1/mobile/rider/",
@@ -207,11 +211,20 @@ func OperationFromRouteRecord(record RouteRecord) (huma.Operation, error) {
 	if record.UploadGuard != "" {
 		extensions["x-zapna-upload-guard"] = record.UploadGuard
 	}
+	if record.FeatureGuard != "" {
+		extensions["x-zapna-feature-guard"] = record.FeatureGuard
+	}
+	if record.EmergencyGuard != "" {
+		extensions["x-zapna-emergency-guard"] = record.EmergencyGuard
+	}
 	if record.StepUpAction != "" {
 		extensions["x-zapna-step-up-action"] = record.StepUpAction
 	}
 	if len(record.StepUpActions) > 0 {
 		extensions["x-zapna-step-up-actions"] = append([]string(nil), record.StepUpActions...)
+	}
+	if len(record.ExpectedVersionFields) > 0 {
+		extensions["x-zapna-expected-version-fields"] = append([]string(nil), record.ExpectedVersionFields...)
 	}
 	return huma.Operation{
 		Method:      record.Method,
@@ -451,7 +464,7 @@ func inferNamespacePathPrefix(path string) string {
 
 func isCanonicalNamespace(prefix string) bool {
 	switch prefix {
-	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog", "/v1/picker", "/v1/rider",
+	case "/v1/customer", "/v1/operator", "/v1/owner", "/v1/admin", "/v1/auth", "/v1/catalog", "/v1/mapping", "/v1/catalog-import", "/v1/picker", "/v1/rider",
 		"/v1/internal", "/v1/support", "/v1/uploads", "/v1/imports",
 		"/v1/mobile/customer", "/v1/mobile/picker", "/v1/mobile/rider",
 		"/v1/web/{surface}", "/v1/webhooks/{provider}", "/v1/_meta", "/v1/openapi.json", "/v1/version":
@@ -514,6 +527,27 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		uploadVariantOriginRouteRecord(true),
 		sourceTruthGuardrailCheckRouteRecord(),
 		sourceTruthDiagnosticsRouteRecord(),
+		commercialConfigurationReadRouteRecord(),
+		commercialConfigurationActivationRouteRecord(),
+		publishedConfirmationRouteRecord(),
+		mappingRouteRecords()[0],
+		mappingRouteRecords()[1],
+		mappingRouteRecords()[2],
+		mappingRouteRecords()[3],
+		mappingRouteRecords()[4],
+		mappingRouteRecords()[5],
+		mappingRouteRecords()[6],
+		mappingInternalRouteRecords()[0],
+		mappingInternalRouteRecords()[1],
+		catalogImportRouteRecords()[0],
+		catalogImportRouteRecords()[1],
+		catalogImportRouteRecords()[2],
+		catalogImportRouteRecords()[3],
+		catalogImportRouteRecords()[4],
+		catalogImportRouteRecords()[5],
+		catalogImportRouteRecords()[6],
+		catalogImportRouteRecords()[7],
+		catalogImportRouteRecords()[8],
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/routes", "listAPIRoutes"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/api-namespaces", "listAPINamespaces"),

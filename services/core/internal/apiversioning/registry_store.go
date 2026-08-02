@@ -33,13 +33,15 @@ func NewRegistryStore(db registryDB) *RegistryStore {
 }
 
 type Namespace struct {
-	NamespaceID string
-	PathPrefix  string
-	APIMajor    int32
-	OwnerSpecID string
-	OwnerTeam   string
-	Surface     string
-	Status      string
+	NamespaceID           string
+	PathPrefix            string
+	APIMajor              int32
+	OwnerSpecID           string
+	OwnerTeam             string
+	Surface               string
+	AllowedCallers        []string
+	AllowedTemplateValues []byte
+	Status                string
 }
 
 type CreateNamespaceParams struct {
@@ -71,7 +73,8 @@ func (store *RegistryStore) CreateNamespace(ctx context.Context, params CreateNa
 
 func (store *RegistryStore) ListNamespaces(ctx context.Context) (map[string]Namespace, error) {
 	rows, err := store.db.Query(ctx, `
-		SELECT namespace_id::text, path_prefix, api_major, owner_spec_id, owner_team, surface, status
+		SELECT namespace_id::text, path_prefix, api_major, owner_spec_id, owner_team, surface,
+		       allowed_callers, allowed_template_values, status
 		FROM api_namespace_registry
 		ORDER BY path_prefix
 	`)
@@ -90,6 +93,8 @@ func (store *RegistryStore) ListNamespaces(ctx context.Context) (map[string]Name
 			&namespace.OwnerSpecID,
 			&namespace.OwnerTeam,
 			&namespace.Surface,
+			&namespace.AllowedCallers,
+			&namespace.AllowedTemplateValues,
 			&namespace.Status,
 		); err != nil {
 			return nil, err
@@ -105,7 +110,8 @@ func (store *RegistryStore) ListNamespaces(ctx context.Context) (map[string]Name
 func (store *RegistryStore) FindNamespaceForRoute(ctx context.Context, routePattern string) (Namespace, error) {
 	var namespace Namespace
 	err := store.db.QueryRow(ctx, `
-		SELECT namespace_id::text, path_prefix, api_major, owner_spec_id, owner_team, surface, status
+		SELECT namespace_id::text, path_prefix, api_major, owner_spec_id, owner_team, surface,
+		       allowed_callers, allowed_template_values, status
 		FROM api_namespace_registry
 		WHERE status = 'active'
 		  AND api_segment_boundary_prefix_match(path_prefix, $1)
@@ -118,6 +124,8 @@ func (store *RegistryStore) FindNamespaceForRoute(ctx context.Context, routePatt
 		&namespace.OwnerSpecID,
 		&namespace.OwnerTeam,
 		&namespace.Surface,
+		&namespace.AllowedCallers,
+		&namespace.AllowedTemplateValues,
 		&namespace.Status,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

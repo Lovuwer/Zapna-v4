@@ -3,19 +3,21 @@ package authz
 import "slices"
 
 const (
-	PredicateNone                                = "none"
-	PredicateCustomerOwnership                   = "customer_ownership"
-	PredicateOperatorTenantMembership            = "operator_tenant_membership"
-	PredicatePickerAssignment                    = "picker_assignment"
-	PredicateRiderAssignment                     = "rider_assignment"
-	PredicateOwnerCapability                     = "owner_capability"
-	PredicateSupportCaseAccess                   = "support_case_access"
-	PredicatePlatformAdminCase                   = "platform_admin_case"
-	PredicateSystemWorkerSource                  = "system_worker_source"
-	PredicateServiceTenantScope                  = "service_tenant_scope"
-	PredicateProviderServerMapping               = "provider_server_owned_mapping"
-	PredicateTenantUploadScopeOrExactSupportCase = "tenant_upload_scope_or_exact_support_case"
-	PredicateUploadOwnerUploaderPending          = "upload_owner_uploader_pending"
+	PredicateNone                                               = "none"
+	PredicateCustomerOwnership                                  = "customer_ownership"
+	PredicateOperatorTenantMembership                           = "operator_tenant_membership"
+	PredicatePickerAssignment                                   = "picker_assignment"
+	PredicateRiderAssignment                                    = "rider_assignment"
+	PredicateOwnerCapability                                    = "owner_capability"
+	PredicateSupportCaseAccess                                  = "support_case_access"
+	PredicatePlatformAdminCase                                  = "platform_admin_case"
+	PredicateSystemWorkerSource                                 = "system_worker_source"
+	PredicateServiceTenantScope                                 = "service_tenant_scope"
+	PredicateProviderServerMapping                              = "provider_server_owned_mapping"
+	PredicateTenantUploadScopeOrExactSupportCase                = "tenant_upload_scope_or_exact_support_case"
+	PredicateUploadOwnerUploaderPending                         = "upload_owner_uploader_pending"
+	PredicateCommercialConfigurationTenantStoreOutletMembership = "commercial_configuration_tenant_store_outlet_membership"
+	PredicateCatalogImportRunTenantStoreOutletMembership        = "catalog_import_run_tenant_store_outlet_membership"
 )
 
 type Object struct {
@@ -94,6 +96,14 @@ func EvaluateObjectPredicate(actor Actor, object Object, capability string, pred
 		if (actor.Type == "service" || actor.Type == "worker") && actor.HasTenantMembership(object.TenantID) &&
 			object.StoreID != "" && object.OutletID != "" {
 			return allow("authorization.service_tenant_scope.allowed")
+		}
+	case PredicateCommercialConfigurationTenantStoreOutletMembership:
+		if actor.HasTenantMembership(object.TenantID) && object.StoreID != "" && object.OutletID != "" {
+			return allow("authorization.commercial_configuration_scope.allowed")
+		}
+	case PredicateCatalogImportRunTenantStoreOutletMembership:
+		if actor.HasTenantMembership(object.TenantID) && object.StoreID != "" && object.OutletID != "" {
+			return allow("authorization.catalog_import_scope.allowed")
 		}
 	case PredicateProviderServerMapping:
 		if actor.Type == "provider" && object.ProviderAccountRef != "" {

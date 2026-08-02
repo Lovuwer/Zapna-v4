@@ -1,0 +1,124 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
+	all := RuntimeRouteRecords(testBuildInfo())
+	want := map[string]struct {
+		method, path, request, response, capability, predicate, namespace string
+		idempotency                                                       string
+		internal, hidden                                                  bool
+	}{
+		"createMappingRun":                       {http.MethodPost, "/v1/mapping/runs", "CreateMappingRunRequest", "MappingRunEnvelope", "mapping.run.create", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.run.create.v1", false, false},
+		"getMappingRun":                          {http.MethodGet, "/v1/mapping/runs/{mapping_run_id}", "GetMappingRunRequest", "MappingRunEnvelope", "mapping.run.read", "operator_tenant_membership", "/v1/mapping", "", false, false},
+		"listMappingSuggestions":                 {http.MethodGet, "/v1/mapping/runs/{mapping_run_id}/suggestions", "ListMappingSuggestionsRequest", "MappingSuggestionPageEnvelope", "mapping.run.read", "operator_tenant_membership", "/v1/mapping", "", false, false},
+		"reviewMappingSuggestion":                {http.MethodPost, "/v1/mapping/suggestions/{suggestion_id}/decision", "ReviewMappingSuggestionRequest", "MappingSuggestionEnvelope", "mapping.suggestion.review", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.suggestion.decision.v1", false, false},
+		"createMappingProfile":                   {http.MethodPost, "/v1/mapping/runs/{mapping_run_id}/profiles", "CreateMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.create", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.create.v1", false, false},
+		"activateMappingProfile":                 {http.MethodPost, "/v1/mapping/profiles/{mapping_profile_id}/activate", "ActivateMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.activate", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.activate.v1", false, false},
+		"revokeMappingProfile":                   {http.MethodPost, "/v1/mapping/profiles/{mapping_profile_id}/revoke", "RevokeMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.revoke", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.revoke.v1", false, false},
+		"createCatalogImportRun":                 {http.MethodPost, "/v1/catalog-import/runs", "CreateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.run.create", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.create", false, false},
+		"getCatalogImportRun":                    {http.MethodGet, "/v1/catalog-import/runs/{import_run_id}", "GetCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.run.read", predicateCatalogImportScope, operatorImportNamespace, "", false, false},
+		"validateCatalogImportRun":               {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/validate", "ValidateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.validate", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.validate", false, false},
+		"getCatalogImportPreview":                {http.MethodGet, "/v1/catalog-import/runs/{import_run_id}/preview", "GetCatalogImportPreviewRequest", "CatalogImportPreviewEnvelope", "catalog.import.run.read", predicateCatalogImportScope, operatorImportNamespace, "", false, false},
+		"recordCatalogImportDecision":            {http.MethodPost, "/v1/catalog-import/rows/{decision_id}", "RecordCatalogImportDecisionRequest", "CatalogImportDecisionEnvelope", "catalog.import.decision.write", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.decision", false, false},
+		"bindCatalogImportRowIdentity":           {http.MethodPost, "/v1/catalog-import/rows/{decision_id}/identity-binding", "BindCatalogImportRowIdentityRequest", "CatalogIdentityBindingEnvelope", "catalog.import.decision.write", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.identity_binding", false, false},
+		"approveCatalogImportRun":                {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/approve", "ApproveCatalogImportRunRequest", "CatalogImportApprovalEnvelope", "catalog.import.approve", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.approve", false, false},
+		"applyCatalogImportRun":                  {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/apply", "ApplyCatalogImportRunRequest", "CatalogImportApplyEnvelope", "catalog.import.apply", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.apply", false, false},
+		"repairCatalogImportRun":                 {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/repair", "RepairCatalogImportRunRequest", "CatalogImportRepairEnvelope", "catalog.import.repair", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.repair", false, false},
+		"getCurrentCommercialConfiguration":      {http.MethodGet, "/v1/operator/commercial-configuration", "GetCurrentCommercialConfigurationRequest", "CommercialConfigurationCurrentEnvelope", "commercial.configuration.read", predicateCommercialScope, "/v1/operator", "", false, false},
+		"activateCommercialConfiguration":        {http.MethodPost, "/v1/operator/commercial-configuration/activations", "ActivateCommercialConfigurationRequest", "CommercialConfigurationActivationEnvelope", "commercial.configuration.activate", predicateCommercialScope, "/v1/operator", "commercial.configuration.activate.v1", false, false},
+		"getOperatorImportPublishedConfirmation": {http.MethodGet, "/v1/operator/imports/{import_run_id}/published-confirmation", "GetOperatorImportPublishedConfirmationRequest", "CatalogPublishedImportConfirmationEnvelope", "catalog.import.run.read", predicateCatalogImportScope, "/v1/operator", "", false, false},
+	}
+	seen := map[string]bool{}
+	public := 0
+	for _, record := range all {
+		candidate, ok := want[record.OperationID]
+		if !ok {
+			continue
+		}
+		seen[record.OperationID] = true
+		public++
+		if record.Method != candidate.method || record.Path != candidate.path || record.RequestSchema != candidate.request || record.ResponseSchema != candidate.response || record.Capability != candidate.capability || record.ObjectPredicate != candidate.predicate || record.NamespacePathPrefix != candidate.namespace || record.IdempotencyScope != candidate.idempotency || record.AuthClass != AuthClassBearer || record.AuthAudience != "tenant_member" || record.AuthAdapter != "ZapnaAuthAdapter" || record.TenantSource != TenantSourceJWTMembership || record.APIMajor != 1 || record.SchemaVersion != operatorImportSchemaVersion || record.LifecycleStatus != "active" || record.Internal != candidate.internal || record.Hidden != candidate.hidden {
+			t.Fatalf("route %s metadata = %#v", record.OperationID, record)
+		}
+		wantExpected := map[string][]string{
+			"validateCatalogImportRun":        {"body.expected_run_version"},
+			"recordCatalogImportDecision":     {"body.expected_run_version", "body.expected_row_version"},
+			"bindCatalogImportRowIdentity":    {"body.expected_run_version", "body.expected_row_version"},
+			"approveCatalogImportRun":         {"body.expected_run_version"},
+			"applyCatalogImportRun":           {"body.expected_run_version", "body.expected_apply_version"},
+			"repairCatalogImportRun":          {"body.expected_run_version", "body.expected_apply_version"},
+			"reviewMappingSuggestion":         {"body.expected_version"},
+			"activateMappingProfile":          {"body.expected_version"},
+			"revokeMappingProfile":            {"body.expected_version"},
+			"activateCommercialConfiguration": {"body.expected_version"},
+		}
+		if got, ok := wantExpected[record.OperationID]; ok && len(got) != len(record.ExpectedVersionFields) {
+			t.Fatalf("route %s expected-version fields = %#v, want %#v", record.OperationID, record.ExpectedVersionFields, got)
+		}
+		if err := ValidateRouteRecord(record); err != nil {
+			t.Fatalf("route %s invalid: %v", record.OperationID, err)
+		}
+	}
+	if public != len(want) {
+		t.Fatalf("operator import public route count = %d, want %d", public, len(want))
+	}
+	for operationID := range want {
+		if !seen[operationID] {
+			t.Fatalf("missing operator import route %s", operationID)
+		}
+	}
+
+	internalCount := 0
+	for _, record := range all {
+		if record.OperationID == "internalGetMappingRun" || record.OperationID == "internalGetMappingProfile" {
+			internalCount++
+			if !record.Internal || !record.Hidden || record.AuthClass != AuthClassServiceToken || record.AuthAudience != "internal" {
+				t.Fatalf("internal mapping route listener metadata = %#v", record)
+			}
+		}
+	}
+	if internalCount != 2 {
+		t.Fatalf("internal mapping route count = %d, want 2", internalCount)
+	}
+	keys := map[string]bool{}
+	for _, record := range all {
+		key := record.Method + " " + record.Path + " v" + fmt.Sprint(record.APIMajor)
+		if keys[key] {
+			t.Fatalf("duplicate runtime route key %s", key)
+		}
+		keys[key] = true
+	}
+}
+
+func TestV2050OperatorImportDuplicateFixtureIsSameRouteKey(t *testing.T) {
+	path := filepath.Join("..", "apiversioning", "testdata", "v2-050-operator-import-duplicate-route-rows.json")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read duplicate fixture: %v", err)
+	}
+	var fixture struct {
+		Rows []struct {
+			RouteVersionID string `json:"route_version_id"`
+			RoutePattern   string `json:"route_pattern"`
+			Method         string `json:"method"`
+			APIMajor       int    `json:"api_major"`
+		} `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &fixture); err != nil {
+		t.Fatalf("decode duplicate fixture: %v", err)
+	}
+	if len(fixture.Rows) != 2 || fixture.Rows[0].RouteVersionID == fixture.Rows[1].RouteVersionID {
+		t.Fatalf("fixture rows = %#v", fixture.Rows)
+	}
+	if fixture.Rows[0].Method != fixture.Rows[1].Method || fixture.Rows[0].RoutePattern != fixture.Rows[1].RoutePattern || fixture.Rows[0].APIMajor != fixture.Rows[1].APIMajor {
+		t.Fatalf("fixture does not contain duplicate normalized route key: %#v", fixture.Rows)
+	}
+}

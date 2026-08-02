@@ -1,0 +1,32 @@
+{
+  "rows": [
+    {
+      "route_version_id": "00000000-0000-0000-0000-000000050401",
+      "namespace_id": "00000000-0000-0000-0000-000000050116",
+      "route_pattern": "/v1/catalog-import/runs",
+      "method": "POST",
+      "api_major": 1,
+      "schema_version": "1.0.0",
+      "status": "active",
+      "auth_class": "bearer",
+      "idempotency_required": true,
+      "force_upgrade_allowed": false,
+      "kill_switch_allowed": false,
+      "mobile_impact_matrix": {}
+    },
+    {
+      "route_version_id": "00000000-0000-0000-0000-000000050402",
+      "namespace_id": "00000000-0000-0000-0000-000000050116",
+      "route_pattern": "/v1/catalog-import/runs",
+      "method": "POST",
+      "api_major": 1,
+      "schema_version": "1.0.0",
+      "status": "active",
+      "auth_class": "bearer",
+      "idempotency_required": true,
+      "force_upgrade_allowed": false,
+      "kill_switch_allowed": false,
+      "mobile_impact_matrix": {}
+    }
+  ]
+}

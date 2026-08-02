@@ -1,7 +1,9 @@
 package apiversioning
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -379,13 +381,22 @@ func ReconcileStartupRouteRegistry(ctx context.Context, store *RegistryStore, ro
 		report.FailClosed = environment != "local"
 		return report, err
 	}
+	routeVersionsByKey := make(map[string]RouteVersionInventoryRow, len(routeVersions))
+	for _, row := range routeVersions {
+		key := routeVersionKey(row.Method, row.RoutePattern, int(row.APIMajor))
+		if _, exists := routeVersionsByKey[key]; exists {
+			addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "duplicate_registry_route", Method: row.Method, RoutePattern: row.RoutePattern})
+			continue
+		}
+		routeVersionsByKey[key] = row
+	}
 	runtimeRouteKeys := map[string]struct{}{}
 	for _, route := range routes {
 		key := routeVersionKey(route.Method, route.Path, route.APIMajor)
 		if route.Internal || route.Hidden || isUnversionedExternalException(route.Path) {
-			if registryRoute, ok := routeVersions[key]; ok {
+			if registryRoute, ok := routeVersionsByKey[key]; ok {
 				runtimeRouteKeys[key] = struct{}{}
-				if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) {
+				if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) || routeNamespaceProjectionDrift(route, registryRoute) {
 					addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "route_version_drift", Method: route.Method, RoutePattern: route.Path})
 				}
 			}
@@ -397,16 +408,16 @@ func ReconcileStartupRouteRegistry(ctx context.Context, store *RegistryStore, ro
 			continue
 		}
 		runtimeRouteKeys[key] = struct{}{}
-		registryRoute, ok := routeVersions[key]
+		registryRoute, ok := routeVersionsByKey[key]
 		if !ok {
 			addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "missing_route_version", Method: route.Method, RoutePattern: route.Path})
 			continue
 		}
-		if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) {
+		if registryRoute.Status != string(route.Status) || registryRoute.SchemaVersion != route.SchemaVersion || routeVersionContractDrift(route, registryRoute) || routeNamespaceProjectionDrift(route, registryRoute) {
 			addRegistryMismatch(&report, RegistryMismatch{Environment: environment, MismatchType: "route_version_drift", Method: route.Method, RoutePattern: route.Path})
 		}
 	}
-	for key, registryRoute := range routeVersions {
+	for key, registryRoute := range routeVersionsByKey {
 		if registryRoute.Status != string(RouteStatusActive) && registryRoute.Status != string(RouteStatusDeprecated) {
 			continue
 		}
@@ -493,37 +504,60 @@ func splitOpenAPIRouteKey(key string) (string, string) {
 }
 
 type RouteVersionInventoryRow struct {
-	// mobile_impact_matrix is intentionally not projected here: the runtime
-	// MobileImpactRequired guard is a different contract, and Plan11 owns the
-	// later raw mobile-impact/namespace/internal reconciliation expansion.
-	RoutePattern        string
-	Method              string
-	APIMajor            int32
-	SchemaVersion       string
-	Status              string
-	AuthClass           string
-	IdempotencyRequired bool
-	ForceUpgradeAllowed bool
-	KillSwitchAllowed   bool
+	RouteVersionID                 string
+	NamespaceID                    string
+	RoutePattern                   string
+	Method                         string
+	APIMajor                       int32 // route_api_major
+	SchemaVersion                  string
+	Status                         string // route_status
+	AuthClass                      string
+	IdempotencyRequired            bool
+	ForceUpgradeAllowed            bool
+	KillSwitchAllowed              bool
+	MobileImpactMatrix             []byte
+	NamespacePathPrefix            string
+	NamespaceAPIMajor              int32 // namespace_api_major
+	NamespaceOwnerSpecID           string
+	NamespaceOwnerTeam             string
+	NamespaceSurface               string
+	NamespaceAllowedCallers        []string
+	NamespaceAllowedTemplateValues []byte
+	NamespaceStatus                string // namespace_status
 }
 
-func (store *RegistryStore) ListRouteVersions(ctx context.Context) (map[string]RouteVersionInventoryRow, error) {
+func (store *RegistryStore) ListRouteVersions(ctx context.Context) ([]RouteVersionInventoryRow, error) {
 	rows, err := store.db.Query(ctx, `
-		SELECT route_pattern, method, api_major, schema_version, status,
-		       auth_class, idempotency_required, force_upgrade_allowed,
-		       kill_switch_allowed
-		FROM api_route_version
-		WHERE status <> 'archived'
-		ORDER BY route_pattern, method, api_major
+		SELECT route_version_id::text, route.namespace_id::text,
+		       route.route_pattern, route.method,
+		       route.api_major AS route_api_major,
+		       route.schema_version, route.status AS route_status,
+		       route.auth_class, route.idempotency_required,
+		       route.force_upgrade_allowed, route.kill_switch_allowed,
+		       route.mobile_impact_matrix,
+		       namespace.path_prefix,
+		       namespace.api_major AS namespace_api_major,
+		       namespace.owner_spec_id, namespace.owner_team,
+		       namespace.surface, namespace.allowed_callers,
+		       namespace.allowed_template_values,
+		       namespace.status AS namespace_status
+		FROM api_route_version AS route
+		JOIN api_namespace_registry AS namespace
+		  ON namespace.namespace_id = route.namespace_id
+		WHERE route.status <> 'archived'
+		ORDER BY route.route_pattern, route.method, route.api_major, route.route_version_id
 	`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	versions := map[string]RouteVersionInventoryRow{}
+	versions := []RouteVersionInventoryRow{}
+	seen := map[string]struct{}{}
 	for rows.Next() {
 		var row RouteVersionInventoryRow
 		if err := rows.Scan(
+			&row.RouteVersionID,
+			&row.NamespaceID,
 			&row.RoutePattern,
 			&row.Method,
 			&row.APIMajor,
@@ -533,14 +567,24 @@ func (store *RegistryStore) ListRouteVersions(ctx context.Context) (map[string]R
 			&row.IdempotencyRequired,
 			&row.ForceUpgradeAllowed,
 			&row.KillSwitchAllowed,
+			&row.MobileImpactMatrix,
+			&row.NamespacePathPrefix,
+			&row.NamespaceAPIMajor,
+			&row.NamespaceOwnerSpecID,
+			&row.NamespaceOwnerTeam,
+			&row.NamespaceSurface,
+			&row.NamespaceAllowedCallers,
+			&row.NamespaceAllowedTemplateValues,
+			&row.NamespaceStatus,
 		); err != nil {
 			return nil, err
 		}
 		key := routeVersionKey(row.Method, row.RoutePattern, int(row.APIMajor))
-		if _, exists := versions[key]; exists {
+		if _, exists := seen[key]; exists {
 			return nil, fmt.Errorf("duplicate registry route %s", key)
 		}
-		versions[key] = row
+		seen[key] = struct{}{}
+		versions = append(versions, row)
 	}
 	return versions, rows.Err()
 }
@@ -550,6 +594,113 @@ func routeVersionContractDrift(route RuntimeRoute, registry RouteVersionInventor
 		route.IdempotencyRequired != registry.IdempotencyRequired ||
 		route.ForceUpgradeAllowed != registry.ForceUpgradeAllowed ||
 		route.KillSwitchAllowed != registry.KillSwitchAllowed
+}
+
+func routeNamespaceProjectionDrift(route RuntimeRoute, registry RouteVersionInventoryRow) bool {
+	if registry.NamespacePathPrefix != route.NamespacePathPrefix ||
+		registry.NamespaceAPIMajor != int32(route.APIMajor) ||
+		registry.NamespaceStatus != string(RouteStatusActive) ||
+		registry.NamespaceID == "" || registry.RouteVersionID == "" {
+		return true
+	}
+	want, ok := expectedNamespaceProjection(route.NamespacePathPrefix)
+	if !ok {
+		return false
+	}
+	// The route registry historically stores an opaque matrix for older
+	// namespaces while RuntimeRoute exposes only the V2-050 boolean. For the
+	// namespaces owned by this serialized lane the matrix is frozen to `{}` and
+	// every new route is non-mobile-impacting, so compare the projection there.
+	if mobileImpactRequiredFromJSON(registry.MobileImpactMatrix) != route.MobileImpactRequired {
+		return true
+	}
+	if registry.NamespaceOwnerSpecID != want.ownerSpecID || registry.NamespaceOwnerTeam != want.ownerTeam ||
+		registry.NamespaceSurface != want.surface || !equalStringSlices(registry.NamespaceAllowedCallers, want.allowedCallers) ||
+		!jsonEqual(registry.NamespaceAllowedTemplateValues, want.allowedTemplateValues) {
+		return true
+	}
+	return false
+}
+
+type namespaceProjection struct {
+	ownerSpecID           string
+	ownerTeam             string
+	surface               string
+	allowedCallers        []string
+	allowedTemplateValues []byte
+}
+
+func expectedNamespaceProjection(path string) (namespaceProjection, bool) {
+	projections := map[string]namespaceProjection{
+		"/v1/mapping":        {ownerSpecID: "V2-035", ownerTeam: "Import Mapping", surface: "operator", allowedCallers: []string{"tenant_operator", "tenant_manager", "generated_ui_client"}, allowedTemplateValues: []byte(`{}`)},
+		"/v1/catalog-import": {ownerSpecID: "V2-025", ownerTeam: "Catalog Import", surface: "catalog_import", allowedCallers: []string{"tenant_owner", "tenant_operator", "generated_ui_client", "internal_service"}, allowedTemplateValues: []byte(`{}`)},
+		"/v1/operator":       {ownerSpecID: "V2-050", ownerTeam: "Store Operations", surface: "operator", allowedCallers: []string{"tenant_operator", "tenant_manager", "support_scoped_action"}, allowedTemplateValues: []byte(`{}`)},
+	}
+	value, ok := projections[path]
+	return value, ok
+}
+
+func equalStringSlices(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func jsonEqual(left, right []byte) bool {
+	var l, r any
+	if json.Unmarshal(left, &l) != nil || json.Unmarshal(right, &r) != nil {
+		return bytes.Equal(bytes.TrimSpace(left), bytes.TrimSpace(right))
+	}
+	return reflectDeepEqualJSON(l, r)
+}
+
+func reflectDeepEqualJSON(left, right any) bool {
+	// Marshal after decoding provides deterministic object-key ordering in Go.
+	lb, lerr := json.Marshal(left)
+	rb, rerr := json.Marshal(right)
+	return lerr == nil && rerr == nil && bytes.Equal(lb, rb)
+}
+
+func mobileImpactRequiredFromJSON(value []byte) bool {
+	if len(bytes.TrimSpace(value)) == 0 || jsonEqual(value, []byte(`{}`)) {
+		return false
+	}
+	var payload map[string]any
+	if json.Unmarshal(value, &payload) != nil {
+		return true
+	}
+	for _, item := range payload {
+		if truthyJSON(item) {
+			return true
+		}
+	}
+	return false
+}
+
+func truthyJSON(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case map[string]any:
+		for _, nested := range typed {
+			if truthyJSON(nested) {
+				return true
+			}
+		}
+	case []any:
+		for _, nested := range typed {
+			if truthyJSON(nested) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func routeVersionKey(method, routePattern string, apiMajor int) string {
