@@ -468,6 +468,31 @@ func TestV2050RuntimeRouteCompatibilityFlagsStayInsideCanonicalAllowlists(t *tes
 	}
 }
 
+func TestV2050SessionContextRegistryRepairMatchesRuntimeIdempotency(t *testing.T) {
+	var found *RouteRecord
+	for _, record := range RuntimeRouteRecords(buildinfo.Info{Service: "core", Version: "test"}) {
+		if record.Method == http.MethodPost && record.Path == "/v1/auth/session/context" {
+			found = &record
+			break
+		}
+	}
+	if found == nil || found.IdempotencyScope != "auth.session.context.v1" {
+		t.Fatalf("session context runtime idempotency metadata = %#v", found)
+	}
+
+	migration := readTestFile(t, filepath.Join("..", "..", "migrations", "202608010039_v2_050_canonical_route_exceptions.sql"))
+	for _, required := range []string{
+		"route_pattern = '/v1/auth/session/context'",
+		"method = 'POST'",
+		"api_major = 1",
+		"idempotency_required = true",
+	} {
+		if !strings.Contains(migration, required) {
+			t.Fatalf("V2-050 registry repair is missing %q", required)
+		}
+	}
+}
+
 func TestV2033RuntimeRouteInventoryHasExactlyThreePublicAndTwoInternalRoutes(t *testing.T) {
 	want := map[string]string{
 		"POST /v1/imports/parse-runs":                                "createImportParseRun",
