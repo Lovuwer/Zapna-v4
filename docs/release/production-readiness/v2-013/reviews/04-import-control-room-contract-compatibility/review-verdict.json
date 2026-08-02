@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-013",
+  "plan": "04-import-control-room-contract-compatibility",
+  "checkpoint": "pre-generation-typed-contract",
+  "reviewed_source_commit": "f1c131d1c3f9146abc8d12457fa9d2a2b915aaab",
+  "integration_commit": "e40b23893da91bb5184891c739eb0ba2e934c3b4",
+  "reviewer": {
+    "role": "forensic_contract_authority",
+    "actor": "/root/v2013_plan04_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "p3_findings": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "The pre-generation typed contract is review-clean; V2-050 generation, generated-client adapters, runtime wiring, and UI verification remain downstream."
+}
