@@ -667,6 +667,7 @@ func parseRunCreateRouteRecord() RouteRecord {
 		"source_format":  "csv",
 		"import_kind":    "stock_sheet",
 		"parser_version": "v2-033.1",
+		"version":        1,
 	}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
@@ -699,6 +700,7 @@ func parseRunSummaryRouteRecord() RouteRecord {
 		"upload_sha256":  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		"parser_version": "v2-033.1", "state": "staged", "source_format": "csv",
 		"import_kind":     "stock_sheet",
+		"version":         1,
 		"row_count_total": 2, "row_count_staged": 2, "row_count_error": 0,
 		"created_at": "2026-07-18T00:00:00Z", "updated_at": "2026-07-18T00:00:01Z",
 	}

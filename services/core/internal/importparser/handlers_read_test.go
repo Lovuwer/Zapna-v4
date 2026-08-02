@@ -80,13 +80,28 @@ func TestParseRunSummaryEveryStateIsSafe(t *testing.T) {
 				}
 			}
 			if !strings.Contains(body, `"state":"`+string(state)+`"`) || !strings.Contains(body, `"upload_sha256":"sha256:`) ||
-				!strings.Contains(body, `"import_kind":"stock_sheet"`) {
+				!strings.Contains(body, `"import_kind":"stock_sheet"`) || !strings.Contains(body, `"version":1`) {
 				t.Fatalf("summary missing safe evidence: %s", body)
 			}
 			if len(audits.Entries) != 1 || audits.Entries[0].SafeDiff["import_kind"] != string(ImportKindStockSheet) {
 				t.Fatalf("summary audits = %#v", audits.Entries)
 			}
 		})
+	}
+}
+
+func TestParseRunSummaryAndRowsRejectMissingDurableVersion(t *testing.T) {
+	store := &parseRunReadStoreStub{summary: readSummary(RunStateStaged)}
+	store.summary.Version = 0
+	handler, audits := parseRunReadHarness(store, []string{authz.CapabilityImportParserParseRead})
+	if response := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID, ""); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid summary version status/body = %d/%s", response.Code, response.Body.String())
+	}
+	if response := serveParseRunRead(handler, "/v1/imports/parse-runs/"+parseTestRunID+"/rows", ""); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invalid rows version status/body = %d/%s", response.Code, response.Body.String())
+	}
+	if store.safeCalls != 0 || store.rawCalls != 0 || len(audits.Entries) != 0 {
+		t.Fatalf("invalid durable version caused side effects: safe=%d raw=%d audits=%#v", store.safeCalls, store.rawCalls, audits.Entries)
 	}
 }
 
