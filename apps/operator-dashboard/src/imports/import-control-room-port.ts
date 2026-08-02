@@ -1,3 +1,5 @@
+import type { components } from "@zapna/api-client-ts";
+
 export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
   "createUpload",
   "finalizeUpload",
@@ -236,6 +238,7 @@ export type Page<T> = {
 
 export interface ImportControlRoomPort {
   createUpload(input: MutationControl & {
+    readonly importKind: ImportKind;
     readonly filename: string;
     readonly contentType: string;
     readonly sizeBytes: number;
@@ -259,24 +262,29 @@ export interface ImportControlRoomPort {
     readonly decision: MappingDecision;
   }): Promise<PortResult<MappingRunSummary>>;
   createImportRun(input: MutationControl & {
+    readonly importRunId: string;
     readonly parseRunId: string;
-    readonly mappingProfileId?: string;
+    readonly parseRunVersion: number;
+    readonly stockMutationMode: "apply_stock" | "catalog_only";
+    readonly mappingProfile?: components["schemas"]["CatalogImportMappingProfileBinding"];
   }): Promise<PortResult<ImportRunSummary>>;
   readImportRun(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
-  validateImportRun(input: MutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
+  validateImportRun(input: MutationControl & { readonly importRunId: string; readonly body: components["schemas"]["ValidateCatalogImportRunRequest"] }): Promise<PortResult<ImportRunSummary>>;
   readImportPreview(input: PageRequest & { readonly importRunId: string }): Promise<PortResult<ImportPreviewPage>>;
   writeImportRowDecision(input: MutationControl & {
     readonly importRunId: string;
     readonly decisionId: string;
     readonly decision: ImportRowDecision;
     readonly normalizedRow?: NormalizedImportRow;
+    readonly body: components["schemas"]["RecordCatalogImportDecisionRequest"];
   }): Promise<PortResult<ImportRunSummary>>;
-  approveImportRun(input: ProtectedMutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
-  applyImportRun(input: ProtectedMutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
+  approveImportRun(input: ProtectedMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["CatalogImportApprovalRequest"] }): Promise<PortResult<ImportRunSummary>>;
+  applyImportRun(input: ProtectedMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["CatalogImportApplyRequest"] }): Promise<PortResult<ImportRunSummary>>;
   repairImportRun(input: ProtectedMutationControl & {
     readonly importRunId: string;
     readonly failedApplyLedgerId: string;
     readonly command: ImportRepairCommand;
+    readonly body: components["schemas"]["CatalogImportRepairRequest"];
   }): Promise<PortResult<ImportRunSummary>>;
   readPublishedImportResult(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<PublishedImportResult>>;
   readCurrentCommercialFacts(input: RequestControl): Promise<PortResult<CommercialConfigurationState>>;

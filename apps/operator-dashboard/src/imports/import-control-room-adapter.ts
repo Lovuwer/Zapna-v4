@@ -1,0 +1,187 @@
+import type { OperatorDashboardApiClient, OperatorScope, OperatorApiResult } from "../api-client";
+import type {
+  ImportControlRoomPort,
+  PortResult,
+  UploadSummary,
+  ParseRunSummary,
+  SafeStagedRow,
+  MappingRunSummary,
+  MappingSuggestion,
+  ImportRunSummary,
+  ImportPreviewPage,
+  NormalizedImportRow,
+  CommercialConfigurationState,
+  ConfiguredCommercialConfigurationState
+} from "./import-control-room-port";
+import type { components } from "@zapna/api-client-ts";
+
+export type ImportControlRoomAdapterOptions = Readonly<{
+  scope: OperatorScope;
+  uploadStorageOrigins: ReadonlySet<string>;
+  production?: boolean;
+  sourceTransfer?: (target: components["schemas"]["TransferTarget"], source: Blob, input: { sizeBytes: number; contentType: string; sha256: string; signal?: AbortSignal }) => Promise<void>;
+}>;
+
+export type PublishedConfirmation = Readonly<{
+  importRunId: string;
+  importRunState: components["schemas"]["CatalogPublishedImportConfirmationResponse"]["import_run_state"];
+  confirmationState: components["schemas"]["CatalogPublishedImportConfirmationResponse"]["confirmation_state"];
+  applyState?: components["schemas"]["CatalogPublishedImportConfirmationResponse"]["apply_state"];
+  projectionState: components["schemas"]["CatalogPublishedImportConfirmationResponse"]["projection_state"];
+  version: number;
+  applyLedgerId?: string;
+  catalogPublishLedgerId?: string;
+  counts?: components["schemas"]["CatalogPublishedImportConfirmationResponse"]["counts"];
+}>;
+
+export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, options: ImportControlRoomAdapterOptions): ImportControlRoomPort & {
+  readPublishedImportConfirmation(input: { importRunId: string; signal?: AbortSignal }): Promise<PortResult<PublishedConfirmation>>;
+} {
+  const scope = options.scope;
+  const result = <T>(response: OperatorApiResult<T>, mapper: (value: T) => unknown, serverVersion = 0): PortResult<any> => {
+    if (!response.ok) return { ok: false, problem: { code: response.error.code, title: response.error.title, retryable: response.error.retryable }, serverVersion };
+    try {
+      return { ok: true, data: mapper(response.data), serverVersion };
+    } catch {
+      return { ok: false, problem: { code: "contract.incompatible", title: "The server returned an unsupported import projection.", retryable: false }, serverVersion };
+    }
+  };
+  const adapter = {} as Partial<ImportControlRoomPort> & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
+
+  adapter.createUpload = async (input) => {
+    const response = await api.createUpload({ kind: input.importKind, filename: input.filename, contentType: input.contentType, sizeBytes: input.sizeBytes, sha256: input.contentSha256, idempotencyKey: input.idempotencyKey, scope, signal: input.signal });
+    if (!response.ok) return result(response, () => { throw new Error(response.error.code); });
+    try {
+      if (!options.sourceTransfer) throw new Error("source_transfer_required");
+      await options.sourceTransfer(response.data.transfer, input.source, { sizeBytes: input.sizeBytes, contentType: input.contentType, sha256: input.contentSha256, signal: input.signal });
+      const finalized = await api.finalizeUpload({ uploadId: response.data.upload_id, idempotencyKey: input.idempotencyKey, signal: input.signal });
+      if (!finalized.ok) return result(finalized, () => { throw new Error(finalized.error.code); });
+      return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.processing_state, finalized.data.scan_state) }, serverVersion: 0 };
+    } catch (error) {
+      return { ok: false, problem: { code: error instanceof Error ? error.message : "upload.transfer_failed", title: "The file could not be transferred.", retryable: true } };
+    }
+  };
+  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.processing_state, data.scan_state) } satisfies UploadSummary));
+  adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.processing_state, data.scan_state) } satisfies UploadSummary));
+  adapter.createParseRun = async (input) => result(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapParseRun);
+  adapter.readParseRunSummary = async (input) => result(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }), mapParseRun);
+  adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
+  adapter.createMappingRun = async (input) => result(await api.createMappingRun({ parseRunId: input.parseRunId, mode: input.providerMode, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapMappingRun);
+  adapter.readMappingRun = async (input) => result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun);
+  adapter.listMappingSuggestions = async (input) => result(await api.listMappingSuggestions({ mappingRunId: input.mappingRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.suggestions.map(mapSuggestion), nextCursor: data.page.next_cursor || undefined }));
+  adapter.writeMappingDecision = async (input) => {
+    const decision = input.decision.kind === "edit" ? { decision: "edit" as const, editedValue: input.decision.editedValue } : { decision: input.decision.kind };
+    const mutation = await api.reviewMappingSuggestion({ suggestionId: input.suggestionId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, signal: input.signal, ...decision });
+    if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
+    return result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun, input.expectedVersion);
+  };
+  adapter.createImportRun = async (input) => result(await api.createImportRun({ importRunId: input.importRunId, parseRunId: input.parseRunId, parseRunVersion: input.parseRunVersion, stockMutationMode: input.stockMutationMode, mappingProfile: input.mappingProfile, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
+  adapter.readImportRun = async (input) => result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
+  adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun, input.expectedVersion);
+  adapter.readImportPreview = async (input) => result(await api.readImportPreview({ importRunId: input.importRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), mapPreview);
+  adapter.writeImportRowDecision = async (input) => {
+    const mutation = await api.writeImportRowDecision({ decisionId: input.decisionId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal });
+    if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
+    return result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun, input.expectedVersion);
+  };
+  adapter.approveImportRun = async (input) => result(await api.approveImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ importRunId: data.import_run_id, state: data.state, version: data.run_version } satisfies ImportRunSummary), input.expectedVersion);
+  adapter.applyImportRun = async (input) => result(await api.applyImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ importRunId: data.import_run_id, state: data.state, version: data.run_version, identityBindingSetHash: data.identity_binding_set_hash } satisfies ImportRunSummary), input.expectedVersion);
+  adapter.repairImportRun = async (input) => result(await api.repairImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ importRunId: data.import_run_id, state: data.state, version: data.run_version } satisfies ImportRunSummary), input.expectedVersion);
+  adapter.readPublishedImportResult = async (input) => {
+    const confirmation = await adapter.readPublishedImportConfirmation!({ importRunId: input.importRunId, signal: input.signal });
+    if (!confirmation.ok || confirmation.data.confirmationState !== "confirmed" || !confirmation.data.catalogPublishLedgerId) return { ok: false, problem: { code: "system.dependency_unready", title: "Publication confirmation is not available yet.", retryable: true } };
+    const counts = confirmation.data.counts;
+    const publishedListingCount = counts?.observed_current_listings;
+    const stockConfirmationCount = counts?.observed_current_stock;
+    if (typeof publishedListingCount !== "number" || !Number.isSafeInteger(publishedListingCount) || publishedListingCount < 0 || typeof stockConfirmationCount !== "number" || !Number.isSafeInteger(stockConfirmationCount) || stockConfirmationCount < 0) return { ok: false, problem: { code: "contract.incompatible", title: "Publication counts are not available yet.", retryable: false } };
+    return { ok: true, serverVersion: confirmation.data.version, data: { importRunId: input.importRunId, catalogPublishId: confirmation.data.catalogPublishLedgerId, publishedListingCount, stockConfirmationCount } };
+  };
+  adapter.readCurrentCommercialFacts = async (input) => result(await api.readCurrentCommercialConfiguration({ scope, signal: input.signal }), mapCommercial);
+  adapter.activateCommercialConfiguration = async (input) => result(await api.activateCommercialConfiguration({ body: { minimum_order_subtotal_paise: input.minimumOrderSubtotalPaise, delivery_fee_paise: input.deliveryFeePaise, free_delivery_subtotal_threshold_paise: input.freeDeliverySubtotalThresholdPaise, expected_version: input.expectedVersion }, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ configured: true, version: data.version, minimumOrderSubtotalPaise: data.minimum_order_subtotal_paise, deliveryFeePaise: data.delivery_fee_paise, freeDeliverySubtotalThresholdPaise: data.free_delivery_subtotal_threshold_paise } satisfies ConfiguredCommercialConfigurationState), input.expectedVersion);
+  adapter.readPublishedImportConfirmation = async (input) => result(await api.readPublishedImportConfirmation({ importRunId: input.importRunId, scope, signal: input.signal }), mapConfirmation);
+  return adapter as ImportControlRoomPort & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
+}
+
+function mapUploadState(processing: string, scan: string): UploadSummary["state"] {
+  if (scan === "quarantined") return "quarantined";
+  if (scan === "failed") return "failed_validation";
+  if (scan === "pending") return "scanning";
+  if (processing === "ready") return "ready";
+  if (processing === "failed") return "failed_processing";
+  if (processing === "deleted") return "deleted";
+  return processing === "processing" ? "processing" : "scan_queued";
+}
+
+function mapParseRun(data: components["schemas"]["ImportParseRunSummary"] | components["schemas"]["ImportParseRunCreated"]): ParseRunSummary {
+  return { parseRunId: data.parse_run_id, uploadId: data.upload_id, importKind: data.import_kind, state: data.state, ...(typeof (data as any).row_count_staged === "number" ? { stagedRowCount: (data as any).row_count_staged } : {}) };
+}
+
+function mapStagedRow(data: components["schemas"]["ImportParseRunRow"]): SafeStagedRow {
+  return { stagedRowId: data.staged_row_id, rowNumber: data.source_row_number, issueCodes: data.parser_errors.map((error) => error.code) };
+}
+
+function mapMappingRun(data: components["schemas"]["MappingRunResponse"]): MappingRunSummary {
+  return { mappingRunId: data.mapping_run_id, parseRunId: data.parse_run_id, importKind: data.import_kind, state: data.state };
+}
+
+function mapSuggestion(data: components["schemas"]["MappingSuggestionResponse"]): MappingSuggestion {
+  return { suggestionId: data.suggestion_id, suggestionType: data.suggestion_type, sourceRef: data.source_ref, targetField: data.target_field ?? "display_name", ...(data.suggested_value ? { suggestedValue: data.suggested_value } : {}), confidence: data.confidence, reasonCode: data.reason_code, status: data.review_state, provider: data.provider_key };
+}
+
+function mapImportRun(data: components["schemas"]["CatalogImportRunResponse"]): ImportRunSummary {
+  return { importRunId: data.import_run_id, state: data.state, version: data.version, ...(data.preview_hash ? { previewHash: data.preview_hash } : {}), ...(data.approved_decision_set_hash ? { approvedDecisionSetHash: data.approved_decision_set_hash } : {}), ...(data.identity_binding_set_hash ? { identityBindingSetHash: data.identity_binding_set_hash } : {}) };
+}
+
+function mapPreview(data: components["schemas"]["CatalogImportPreviewResponse"]): ImportPreviewPage {
+  return { importRunId: data.import_run_id, previewHash: data.preview_hash, nextCursor: data.page.next_cursor || undefined, items: data.rows.map((row) => ({ decisionId: row.coordinate.staged_row_id, rowNumber: row.coordinate.source_row_number, decision: row.decision, issueCodes: row.issues, normalizedRow: normalizedRow(row.candidate.fields) })) };
+}
+
+function normalizedRow(fields: Record<string, string>): NormalizedImportRow | undefined {
+  const price = Number(fields.selling_price_paise ?? "");
+  const stock = Number(fields.stock_quantity ?? "");
+  if (!fields.display_name || !fields.item_code || !fields.pack_size || !fields.unit || !fields.category || !Number.isSafeInteger(price) || !Number.isSafeInteger(stock)) return undefined;
+  return { catalogKind: fields.catalog_kind === "fresh_produce" ? "fresh_produce" : "packaged", itemCode: fields.item_code, productName: fields.display_name, fixedPack: fields.pack_size, unitOfMeasure: fields.unit, category: fields.category, sellingPricePaise: price, integerPackStock: stock, ...(fields.mrp_paise ? { mrpPaise: Number(fields.mrp_paise) } : {}), ...(fields.barcode ? { barcodeOrPlu: fields.barcode } : {}), ...(fields.brand ? { brand: fields.brand } : {}) };
+}
+
+function mapCommercial(data: components["schemas"]["CommercialConfigurationCurrentResponse"]): CommercialConfigurationState {
+  if (!data.configured && data.version === 0) return { configured: false, version: 0 };
+  const version = data.version;
+  const minimumOrderSubtotalPaise = data.minimum_order_subtotal_paise;
+  const deliveryFeePaise = data.delivery_fee_paise;
+  const freeDeliverySubtotalThresholdPaise = data.free_delivery_subtotal_threshold_paise;
+  if (data.configured && typeof version === "number" && Number.isSafeInteger(version) && typeof minimumOrderSubtotalPaise === "number" && Number.isSafeInteger(minimumOrderSubtotalPaise) && typeof deliveryFeePaise === "number" && Number.isSafeInteger(deliveryFeePaise) && typeof freeDeliverySubtotalThresholdPaise === "number" && Number.isSafeInteger(freeDeliverySubtotalThresholdPaise)) return { configured: true, version, minimumOrderSubtotalPaise, deliveryFeePaise, freeDeliverySubtotalThresholdPaise };
+  throw new Error("contract.incompatible");
+}
+
+function mapConfirmation(data: components["schemas"]["CatalogPublishedImportConfirmationResponse"]): PublishedConfirmation {
+  const importRunStates = new Set(["created", "validating", "preview_ready", "review_in_progress", "approved", "applying", "applied", "validation_failed", "approval_revoked", "apply_failed", "repair_required", "cancelled", "superseded"]);
+  const applyStates = new Set(["pending", "approval_revoked", "applied", "failed", "repair_required", "rolled_forward"]);
+  const projectionStates = new Set(["not_observed", "current", "partially_superseded", "superseded"]);
+  const confirmationStates = new Set(["not_applied", "pending", "confirmed", "failed", "repair_required"]);
+  const applyState = (data.apply_state as string | null | undefined) ?? undefined;
+  const counts = (data.counts as components["schemas"]["CatalogPublishedImportConfirmationCounts"] | null | undefined) ?? undefined;
+  if (typeof data.import_run_id !== "string" || data.import_run_id.trim() === "" || !Number.isSafeInteger(data.version) || data.version < 1 || !importRunStates.has(data.import_run_state) || (applyState !== undefined && !applyStates.has(applyState)) || !projectionStates.has(data.projection_state) || !confirmationStates.has(data.confirmation_state) || (counts !== undefined && !validCounts(counts, false))) throw new Error("contract.incompatible");
+  const hasApplyLedger = typeof data.apply_ledger_id === "string" && data.apply_ledger_id.trim() !== "";
+  const hasPublishLedger = typeof data.catalog_publish_ledger_id === "string" && data.catalog_publish_ledger_id.trim() !== "";
+  if (data.confirmation_state === "not_applied") {
+    if (data.import_run_state === "approval_revoked") {
+      if (!hasApplyLedger || hasPublishLedger || applyState !== "approval_revoked" || counts !== undefined || data.projection_state !== "not_observed") throw new Error("contract.incompatible");
+    } else if (!["created", "validating", "preview_ready", "review_in_progress", "validation_failed", "cancelled", "superseded"].includes(data.import_run_state) || hasApplyLedger || hasPublishLedger || applyState !== undefined || counts !== undefined || data.projection_state !== "not_observed") throw new Error("contract.incompatible");
+  } else if (data.confirmation_state === "pending") {
+    if (!["approved", "applying"].includes(data.import_run_state) || applyState !== "pending" || hasApplyLedger || hasPublishLedger || data.projection_state !== "not_observed") throw new Error("contract.incompatible");
+  } else if (data.confirmation_state === "confirmed") {
+    if (data.import_run_state !== "applied" || !["applied", "rolled_forward"].includes(applyState ?? "") || !hasApplyLedger || !hasPublishLedger || data.projection_state === "not_observed" || !counts || !validCounts(counts, true)) throw new Error("contract.incompatible");
+  } else if (data.confirmation_state === "failed") {
+    if (data.import_run_state !== "apply_failed" || applyState !== "failed" || !hasApplyLedger || hasPublishLedger || data.projection_state === "not_observed") throw new Error("contract.incompatible");
+  } else if (data.import_run_state !== "repair_required" || applyState !== "repair_required" || !hasApplyLedger || hasPublishLedger || data.projection_state === "not_observed") throw new Error("contract.incompatible");
+  return { importRunId: data.import_run_id, importRunState: data.import_run_state, confirmationState: data.confirmation_state, ...(applyState ? { applyState: applyState as PublishedConfirmation["applyState"] } : {}), projectionState: data.projection_state, version: data.version, ...(data.apply_ledger_id ? { applyLedgerId: data.apply_ledger_id } : {}), ...(data.catalog_publish_ledger_id ? { catalogPublishLedgerId: data.catalog_publish_ledger_id } : {}), ...(counts ? { counts } : {}) };
+}
+
+const confirmationCountFields = ["approved_rows", "created_products", "updated_listings", "updated_stock", "expected_published_listings", "expected_published_stock", "observed_current_listings", "observed_current_stock", "stock_rebase_exceptions"] as const;
+
+function validCounts(value: components["schemas"]["CatalogPublishedImportConfirmationCounts"], requireAll: boolean): boolean {
+  const record = value as Record<string, unknown>;
+  if (Object.keys(record).some((key) => !(confirmationCountFields as readonly string[]).includes(key))) return false;
+  if (requireAll && confirmationCountFields.some((key) => !Object.prototype.hasOwnProperty.call(record, key))) return false;
+  return confirmationCountFields.every((key) => !Object.prototype.hasOwnProperty.call(record, key) || typeof record[key] === "number" && Number.isSafeInteger(record[key]) && (record[key] as number) >= 0);
+}
