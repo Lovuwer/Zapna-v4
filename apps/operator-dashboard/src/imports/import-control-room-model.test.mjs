@@ -17,6 +17,12 @@ const knownProjectionFixtures = [
     version: 3,
     problem: { code: "provider.unavailable", title: "Provider unavailable", retryable: true }
   },
+  {
+    state: "quarantined",
+    version: 3,
+    problem: { code: "contract.incompatible", title: "Unsupported backend facts", retryable: false }
+  },
+  { state: "uploaded", version: 3, upload_id: "upload-1" },
   { state: "scanning", version: 4, upload_id: "upload-1", progress_label: "Security scan queued" },
   { state: "staged", version: 5, upload_id: "upload-1", parse_run_id: "parse-1", row_count: 12 },
   { state: "mapping", version: 6, parse_run_id: "parse-1", mapping_run_id: "mapping-1", reviewed_count: 2, suggestion_count: 5 },
@@ -72,7 +78,7 @@ test("projection mapper fails closed for unknown server enum members", () => {
     version: 98,
     catalog_publish_id: "must-not-be-trusted"
   }), {
-    kind: "retryable_failure",
+    kind: "quarantined",
     serverVersion: 98,
     problem: {
       code: "contract.incompatible",
@@ -168,7 +174,7 @@ test("run-summary boundary preserves named hashes and enforces the Plan 08 matri
 test("malformed projections become the same bounded incompatible-contract failure", () => {
   for (const malformed of [null, [], {}, { state: "staged" }, { state: "staged", version: -1 }]) {
     const projection = toImportControlRoomProjection(malformed);
-    assert.equal(projection.kind, "retryable_failure");
+    assert.equal(projection.kind, "quarantined");
     assert.equal(projection.problem.code, "contract.incompatible");
     assert.equal(projection.problem.retryable, false);
   }

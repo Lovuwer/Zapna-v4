@@ -2,6 +2,8 @@ export const IMPORT_CONTROL_ROOM_PROJECTION_KINDS = [
   "loading",
   "empty",
   "retryable_failure",
+  "quarantined",
+  "uploaded",
   "scanning",
   "staged",
   "mapping",
@@ -28,6 +30,26 @@ export type SafeImportAuditMetadata = {
   readonly reasonCode?: string;
 };
 
+/**
+ * The browser-facing row projection is deliberately smaller than the generated
+ * preview/decision DTO.  In particular, it does not carry staged-row IDs,
+ * decision IDs, hashes, or expected versions.  Those values stay inside the
+ * controller until the owning port has a complete server-issued mutation
+ * coordinate.
+ */
+export type SafeImportRow = {
+  readonly rowNumber: number;
+  readonly decision: "accept" | "edit_accept" | "reject" | "hold";
+  readonly issueCodes: readonly string[];
+};
+
+export type SafeMappingProfile = {
+  readonly importKind: "stock_sheet" | "fresh_produce_sheet";
+  readonly state: "candidate" | "approved" | "active" | "superseded" | "revoked" | "expired";
+  readonly profileVersion: number;
+  readonly stateVersion: number;
+};
+
 type ProjectionBase = {
   readonly serverVersion: number;
   readonly previewHash?: string;
@@ -44,6 +66,15 @@ export type ImportControlRoomProjection =
       readonly problem: ImportControlRoomProblem;
     })
   | (ProjectionBase & {
+      readonly kind: "quarantined";
+      readonly problem: ImportControlRoomProblem;
+      readonly importRunId?: string;
+    })
+  | (ProjectionBase & {
+      readonly kind: "uploaded";
+      readonly uploadId: string;
+    })
+  | (ProjectionBase & {
       readonly kind: "scanning";
       readonly uploadId: string;
     })
@@ -52,6 +83,7 @@ export type ImportControlRoomProjection =
       readonly uploadId: string;
       readonly parseRunId: string;
       readonly rowCount: number;
+      readonly parseRunVersion?: number;
     })
   | (ProjectionBase & {
       readonly kind: "mapping";
@@ -59,12 +91,14 @@ export type ImportControlRoomProjection =
       readonly mappingRunId: string;
       readonly reviewedCount: number;
       readonly suggestionCount: number;
+      readonly mappingState?: string;
     })
   | (ProjectionBase & {
       readonly kind: "validation_blocked";
       readonly importRunId: string;
       readonly previewHash: string;
       readonly blockingIssueCount: number;
+      readonly rowCount?: number;
     })
   | (ProjectionBase & {
       readonly kind: "partial_acceptance";
@@ -73,12 +107,14 @@ export type ImportControlRoomProjection =
       readonly acceptedCount: number;
       readonly rejectedCount: number;
       readonly heldCount: number;
+      readonly rowCount?: number;
     })
   | (ProjectionBase & {
       readonly kind: "awaiting_approval";
       readonly importRunId: string;
       readonly previewHash: string;
       readonly approvedRowCount: number;
+      readonly rowCount?: number;
     })
   | (ProjectionBase & {
       readonly kind: "applying";
@@ -116,6 +152,10 @@ export function toImportControlRoomProjection(input: unknown): ImportControlRoom
     case "retryable_failure": {
       const problem = safeProblem(input.problem);
       return problem ? { ...common, kind: "retryable_failure", problem } : incompatibleProjection(serverVersion);
+    }
+    case "uploaded": {
+      const uploadId = nonEmptyString(input.upload_id);
+      return uploadId ? { ...common, kind: "uploaded", uploadId } : incompatibleProjection(serverVersion);
     }
     case "scanning": {
       const uploadId = nonEmptyString(input.upload_id);
@@ -293,7 +333,7 @@ function positiveInteger(input: unknown): input is number {
 
 function incompatibleProjection(serverVersion: number): ImportControlRoomProjection {
   return {
-    kind: "retryable_failure",
+    kind: "quarantined",
     serverVersion,
     problem: {
       code: "contract.incompatible",

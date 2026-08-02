@@ -1,3 +1,5 @@
+import type { components } from "@zapna/api-client-ts";
+
 export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
   "createUpload",
   "finalizeUpload",
@@ -9,6 +11,10 @@ export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
   "readMappingRun",
   "listMappingSuggestions",
   "writeMappingDecision",
+  "createMappingProfile",
+  "readMappingProfile",
+  "activateMappingProfile",
+  "revokeMappingProfile",
   "createImportRun",
   "readImportRun",
   "validateImportRun",
@@ -60,11 +66,13 @@ export type ServerIssuedStepUpProof = {
 };
 
 type RequestControl = { readonly signal?: AbortSignal };
-type MutationControl = RequestControl & {
-  readonly expectedVersion: number;
+type IdempotentMutationControl = RequestControl & {
   readonly idempotencyKey: string;
 };
-type ProtectedMutationControl = MutationControl & {
+type VersionedMutationControl = IdempotentMutationControl & {
+  readonly expectedVersion: number;
+};
+type ProtectedMutationControl = VersionedMutationControl & {
   readonly stepUpProof: ServerIssuedStepUpProof;
 };
 type PageRequest = RequestControl & {
@@ -92,6 +100,7 @@ export type ParseRunSummary = {
   readonly parseRunId: string;
   readonly uploadId: string;
   readonly importKind: ImportKind;
+  readonly version: number;
   readonly state:
     | "created"
     | "upload_verified"
@@ -106,7 +115,11 @@ export type ParseRunSummary = {
 };
 export type SafeStagedRow = {
   readonly stagedRowId: string;
+  readonly sourceSheetName: string;
   readonly rowNumber: number;
+  readonly rowHash: string;
+  /** Safe server projection keyed only by canonical column:N references. */
+  readonly normalizedValues: Readonly<Record<string, string>>;
   readonly issueCodes: readonly string[];
 };
 export type MappingRunSummary = {
@@ -124,6 +137,24 @@ export type MappingRunSummary = {
     | "rejected_suspicious"
     | "cancelled"
     | "expired";
+};
+export type MappingProfileState = "candidate" | "approved" | "active" | "superseded" | "revoked" | "expired";
+export type MappingProfileFieldMap = Readonly<Partial<Record<MappingTargetField, string>>>;
+export type MappingProfileSummary = {
+  readonly mappingProfileId: string;
+  readonly parseRunId: string;
+  readonly importKind: ImportKind;
+  readonly profileVersion: number;
+  readonly fieldMap: MappingProfileFieldMap;
+  readonly createdFromRunId: string;
+  readonly state: MappingProfileState;
+  readonly stateVersion: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+export type MappingProfileMutationResult = {
+  readonly profile: MappingProfileSummary;
+  readonly restoredProfile?: MappingProfileSummary;
 };
 export type MappingSuggestion = {
   readonly suggestionId: string;
@@ -172,6 +203,7 @@ export type ImportRunSummary = {
   readonly previewHash?: string;
   readonly approvedDecisionSetHash?: string;
   readonly identityBindingSetHash?: string;
+  readonly actionCoordinates?: components["schemas"]["CatalogImportActionCoordinates"];
 };
 export type NormalizedImportRow = {
   readonly catalogKind: "packaged" | "fresh_produce";
@@ -191,6 +223,11 @@ export type NormalizedImportRow = {
 };
 export type ImportPreviewRow = {
   readonly decisionId: string;
+  /** Internal server-issued mutation coordinate; never render or persist. */
+  readonly stagedRowId: string;
+  /** Exact versions returned by the row action-coordinate read. */
+  readonly runVersion: number;
+  readonly decisionVersion: number;
   readonly rowNumber: number;
   readonly decision: ImportRowDecision;
   readonly normalizedRow?: NormalizedImportRow;
@@ -235,48 +272,58 @@ export type Page<T> = {
 };
 
 export interface ImportControlRoomPort {
-  createUpload(input: MutationControl & {
+  createUpload(input: IdempotentMutationControl & {
+    readonly importKind: ImportKind;
     readonly filename: string;
     readonly contentType: string;
     readonly sizeBytes: number;
     readonly contentSha256: string;
     readonly source: Blob;
   }): Promise<PortResult<UploadSummary>>;
-  finalizeUpload(input: MutationControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
+  finalizeUpload(input: IdempotentMutationControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
   readUploadMetadata(input: RequestControl & { readonly uploadId: string }): Promise<PortResult<UploadSummary>>;
-  createParseRun(input: MutationControl & { readonly uploadId: string; readonly importKind: ImportKind }): Promise<PortResult<ParseRunSummary>>;
+  createParseRun(input: IdempotentMutationControl & { readonly uploadId: string; readonly importKind: ImportKind }): Promise<PortResult<ParseRunSummary>>;
   readParseRunSummary(input: RequestControl & { readonly parseRunId: string }): Promise<PortResult<ParseRunSummary>>;
   listParseRows(input: PageRequest & { readonly parseRunId: string }): Promise<PortResult<Page<SafeStagedRow>>>;
-  createMappingRun(input: MutationControl & {
+  createMappingRun(input: IdempotentMutationControl & {
     readonly parseRunId: string;
     readonly providerMode: MappingProviderMode;
   }): Promise<PortResult<MappingRunSummary>>;
   readMappingRun(input: RequestControl & { readonly mappingRunId: string }): Promise<PortResult<MappingRunSummary>>;
   listMappingSuggestions(input: PageRequest & { readonly mappingRunId: string }): Promise<PortResult<Page<MappingSuggestion>>>;
-  writeMappingDecision(input: MutationControl & {
+  writeMappingDecision(input: VersionedMutationControl & {
     readonly mappingRunId: string;
     readonly suggestionId: string;
     readonly decision: MappingDecision;
   }): Promise<PortResult<MappingRunSummary>>;
-  createImportRun(input: MutationControl & {
+  createMappingProfile(input: IdempotentMutationControl & { readonly mappingRunId: string }): Promise<PortResult<MappingProfileMutationResult>>;
+  readMappingProfile(input: RequestControl & { readonly mappingProfileId: string }): Promise<PortResult<MappingProfileMutationResult>>;
+  activateMappingProfile(input: ProtectedMutationControl & { readonly mappingProfileId: string }): Promise<PortResult<MappingProfileMutationResult>>;
+  revokeMappingProfile(input: ProtectedMutationControl & { readonly mappingProfileId: string }): Promise<PortResult<MappingProfileMutationResult>>;
+  createImportRun(input: IdempotentMutationControl & {
+    readonly importRunId: string;
     readonly parseRunId: string;
-    readonly mappingProfileId?: string;
+    readonly parseRunVersion: number;
+    readonly stockMutationMode: "apply_stock" | "catalog_only";
+    readonly mappingProfile?: components["schemas"]["CatalogImportMappingProfileBinding"];
   }): Promise<PortResult<ImportRunSummary>>;
   readImportRun(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
-  validateImportRun(input: MutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
+  validateImportRun(input: IdempotentMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["ValidateCatalogImportRunRequest"] }): Promise<PortResult<ImportRunSummary>>;
   readImportPreview(input: PageRequest & { readonly importRunId: string }): Promise<PortResult<ImportPreviewPage>>;
-  writeImportRowDecision(input: MutationControl & {
+  writeImportRowDecision(input: IdempotentMutationControl & {
     readonly importRunId: string;
     readonly decisionId: string;
     readonly decision: ImportRowDecision;
     readonly normalizedRow?: NormalizedImportRow;
+    readonly body: components["schemas"]["RecordCatalogImportDecisionRequest"];
   }): Promise<PortResult<ImportRunSummary>>;
-  approveImportRun(input: ProtectedMutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
-  applyImportRun(input: ProtectedMutationControl & { readonly importRunId: string }): Promise<PortResult<ImportRunSummary>>;
+  approveImportRun(input: ProtectedMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["CatalogImportApprovalRequest"] }): Promise<PortResult<ImportRunSummary>>;
+  applyImportRun(input: ProtectedMutationControl & { readonly importRunId: string; readonly body: components["schemas"]["CatalogImportApplyRequest"] }): Promise<PortResult<ImportRunSummary>>;
   repairImportRun(input: ProtectedMutationControl & {
     readonly importRunId: string;
     readonly failedApplyLedgerId: string;
     readonly command: ImportRepairCommand;
+    readonly body: components["schemas"]["CatalogImportRepairRequest"];
   }): Promise<PortResult<ImportRunSummary>>;
   readPublishedImportResult(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<PublishedImportResult>>;
   readCurrentCommercialFacts(input: RequestControl): Promise<PortResult<CommercialConfigurationState>>;
@@ -294,6 +341,10 @@ type PortResultByMethod = {
   readMappingRun: PortResult<MappingRunSummary>;
   listMappingSuggestions: PortResult<Page<MappingSuggestion>>;
   writeMappingDecision: PortResult<MappingRunSummary>;
+  createMappingProfile: PortResult<MappingProfileMutationResult>;
+  readMappingProfile: PortResult<MappingProfileMutationResult>;
+  activateMappingProfile: PortResult<MappingProfileMutationResult>;
+  revokeMappingProfile: PortResult<MappingProfileMutationResult>;
   createImportRun: PortResult<ImportRunSummary>;
   readImportRun: PortResult<ImportRunSummary>;
   validateImportRun: PortResult<ImportRunSummary>;
@@ -327,6 +378,9 @@ const mutationMethods = new Set<ImportControlRoomPortMethod>([
   "createParseRun",
   "createMappingRun",
   "writeMappingDecision",
+  "createMappingProfile",
+  "activateMappingProfile",
+  "revokeMappingProfile",
   "createImportRun",
   "validateImportRun",
   "writeImportRowDecision",
@@ -337,6 +391,18 @@ const mutationMethods = new Set<ImportControlRoomPortMethod>([
 ]);
 
 const protectedMutationMethods = new Set<ImportControlRoomPortMethod>([
+  "activateMappingProfile",
+  "revokeMappingProfile",
+  "approveImportRun",
+  "applyImportRun",
+  "repairImportRun",
+  "activateCommercialConfiguration"
+]);
+
+const versionedMutationMethods = new Set<ImportControlRoomPortMethod>([
+  "activateMappingProfile",
+  "revokeMappingProfile",
+  "writeMappingDecision",
   "approveImportRun",
   "applyImportRun",
   "repairImportRun",
@@ -419,6 +485,18 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
   writeMappingDecision(input: Parameters<ImportControlRoomPort["writeMappingDecision"]>[0]) {
     return this.invoke("writeMappingDecision", input);
   }
+  createMappingProfile(input: Parameters<ImportControlRoomPort["createMappingProfile"]>[0]) {
+    return this.invoke("createMappingProfile", input);
+  }
+  readMappingProfile(input: Parameters<ImportControlRoomPort["readMappingProfile"]>[0]) {
+    return this.invoke("readMappingProfile", input);
+  }
+  activateMappingProfile(input: Parameters<ImportControlRoomPort["activateMappingProfile"]>[0]) {
+    return this.invoke("activateMappingProfile", input);
+  }
+  revokeMappingProfile(input: Parameters<ImportControlRoomPort["revokeMappingProfile"]>[0]) {
+    return this.invoke("revokeMappingProfile", input);
+  }
   createImportRun(input: Parameters<ImportControlRoomPort["createImportRun"]>[0]) {
     return this.invoke("createImportRun", input);
   }
@@ -463,11 +541,11 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
     this.invocationLog.push(safeInvocation(method, record));
     const queue = this.queues.get(method);
     if (!queue || queue.length === 0) throw new Error(`No scripted response for ${method}.`);
-    return validateScriptedResponse(method, queue.shift()) as PortResultByMethod[Method];
+    return validateScriptedResponse(method, queue.shift(), record) as PortResultByMethod[Method];
   }
 }
 
-function validateScriptedResponse(method: ImportControlRoomPortMethod, value: unknown): unknown {
+function validateScriptedResponse(method: ImportControlRoomPortMethod, value: unknown, input: Readonly<Record<string, unknown>>): unknown {
   if (!isObject(value) || typeof value.ok !== "boolean") return incompatibleResult();
   if (!value.ok) return value;
   const serverVersion = value.serverVersion;
@@ -481,8 +559,95 @@ function validateScriptedResponse(method: ImportControlRoomPortMethod, value: un
   if (importRunSummaryMethods.has(method)) {
     return validateImportRunResult(value) ? value : incompatibleResult(serverVersion);
   }
+  if (mappingProfileMethods.has(method)) {
+    return validateMappingProfileResult(value) && validateMappingProfileOperation(method, input, value) ? value : incompatibleResult(serverVersion);
+  }
+  if (parseRunMethods.has(method)) {
+    return validateParseRunResult(value) ? value : incompatibleResult(serverVersion);
+  }
   return value;
 }
+
+function validateMappingProfileOperation(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>, value: Readonly<Record<string, unknown>>): boolean {
+  const result = value.data;
+  if (!isObject(result) || !isObject(result.profile)) return false;
+  const profile = result.profile;
+  if (method === "createMappingProfile") return profile.createdFromRunId === input.mappingRunId && profile.state === "approved" && profile.stateVersion === 1;
+  if (method === "readMappingProfile") return profile.mappingProfileId === input.mappingProfileId;
+  if (typeof input.expectedVersion !== "number" || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.expectedVersion >= Number.MAX_SAFE_INTEGER) return false;
+  if (profile.mappingProfileId !== input.mappingProfileId || profile.stateVersion !== input.expectedVersion + 1) return false;
+  const restored = result.restoredProfile;
+  if (restored !== undefined && (!isObject(restored) || restored.importKind !== profile.importKind)) return false;
+  if (method === "activateMappingProfile") return profile.state === "active" && (restored === undefined || restored.state === "superseded");
+  return method === "revokeMappingProfile" && profile.state === "revoked" && (restored === undefined || restored.state === "active");
+}
+
+const parseRunMethods = new Set<ImportControlRoomPortMethod>(["createParseRun", "readParseRunSummary"]);
+
+function validateParseRunResult(result: Readonly<Record<string, unknown>>): boolean {
+  if (!isObject(result.data)) return false;
+  const parseRun = result.data;
+  return typeof parseRun.parseRunId === "string" &&
+    typeof parseRun.uploadId === "string" &&
+    mappingImportKinds.has(parseRun.importKind as ImportKind) &&
+    isPositiveSafeInteger(parseRun.version) &&
+    result.serverVersion === parseRun.version &&
+    typeof parseRun.state === "string";
+}
+
+const mappingProfileMethods = new Set<ImportControlRoomPortMethod>([
+  "createMappingProfile",
+  "readMappingProfile",
+  "activateMappingProfile",
+  "revokeMappingProfile"
+]);
+
+function validateMappingProfileResult(result: Readonly<Record<string, unknown>>): boolean {
+  if (!isObject(result.data)) return false;
+  const profile = result.data.profile;
+  if (!validateMappingProfileSummary(profile)) return false;
+  if (result.serverVersion !== profile.stateVersion) return false;
+  if (hasOwn(result.data, "restoredProfile") && result.data.restoredProfile !== undefined && !validateMappingProfileSummary(result.data.restoredProfile)) return false;
+  return true;
+}
+
+function validateMappingProfileSummary(value: unknown): value is MappingProfileSummary {
+  if (!isObject(value) ||
+    typeof value.mappingProfileId !== "string" ||
+    typeof value.parseRunId !== "string" ||
+    typeof value.importKind !== "string" ||
+    !isPositiveSafeInteger(value.profileVersion) ||
+    !isObject(value.fieldMap) ||
+    typeof value.createdFromRunId !== "string" ||
+    typeof value.state !== "string" ||
+    !mappingProfileStates.has(value.state as MappingProfileState) ||
+    !isPositiveSafeInteger(value.stateVersion) ||
+    typeof value.createdAt !== "string" ||
+    typeof value.updatedAt !== "string" ||
+    !canonicalUUID(value.mappingProfileId) ||
+    !canonicalUUID(value.parseRunId) ||
+    !canonicalUUID(value.createdFromRunId) ||
+    !canonicalDateTime(value.createdAt) ||
+    !canonicalDateTime(value.updatedAt)) return false;
+  if (!mappingImportKinds.has(value.importKind as ImportKind)) return false;
+  const fieldMap = value.fieldMap as Readonly<Record<string, unknown>>;
+  const entries = Object.entries(fieldMap);
+  const requiredFields = value.importKind === "fresh_produce_sheet"
+    ? ["display_name", "pack_size", "unit", "selling_price_paise", "stock_quantity"]
+    : ["display_name", "selling_price_paise", "stock_quantity"];
+  return entries.length > 0 && requiredFields.every((field) => hasOwn(fieldMap, field)) && entries.every(([key, source]) => mappingTargetFields.has(key) && typeof source === "string" && /^column:[1-9][0-9]*$/.test(source));
+}
+
+const mappingProfileStates = new Set<MappingProfileState>([
+  "candidate",
+  "approved",
+  "active",
+  "superseded",
+  "revoked",
+  "expired"
+]);
+
+const mappingImportKinds = new Set<ImportKind>(["stock_sheet", "fresh_produce_sheet"]);
 
 function validateCommercialResult(
   result: Readonly<Record<string, unknown>>,
@@ -498,9 +663,9 @@ function validateCommercialResult(
   }
   return data.configured === true &&
     isPositiveSafeInteger(data.version) &&
-    safeInteger(data.minimumOrderSubtotalPaise) &&
-    safeInteger(data.deliveryFeePaise) &&
-    safeInteger(data.freeDeliverySubtotalThresholdPaise);
+    isPositiveSafeInteger(data.minimumOrderSubtotalPaise) &&
+    nonNegativeSafeInteger(data.deliveryFeePaise) &&
+    nonNegativeSafeInteger(data.freeDeliverySubtotalThresholdPaise);
 }
 
 function validateImportRunResult(result: Readonly<Record<string, unknown>>): boolean {
@@ -581,8 +746,12 @@ function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-function safeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value);
+function canonicalUUID(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+function canonicalDateTime(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function validateControls(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): void {
@@ -595,12 +764,18 @@ function validateControls(method: ImportControlRoomPortMethod, input: Readonly<R
     );
   }
   if (mutationMethods.has(method)) {
-    if (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 0) {
-      throw new TypeError(`${method} requires a server-issued expected version.`);
-    }
     if (typeof input.idempotencyKey !== "string" || input.idempotencyKey.trim() === "") {
       throw new TypeError(`${method} requires an idempotency key.`);
     }
+  }
+  const minimumExpectedVersion = method === "activateCommercialConfiguration" ? 0 : 1;
+  if (versionedMutationMethods.has(method) &&
+    (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < minimumExpectedVersion)) {
+    throw new TypeError(
+      method === "activateCommercialConfiguration"
+        ? `${method} requires a non-negative server-issued expected version.`
+        : `${method} requires a positive server-issued expected version.`
+    );
   }
   if (protectedMutationMethods.has(method) && !isObject(input.stepUpProof)) {
     throw new TypeError(`${method} requires a server-issued step-up proof.`);
@@ -647,6 +822,7 @@ function safeInvocation(method: ImportControlRoomPortMethod, input: Readonly<Rec
     "uploadId",
     "parseRunId",
     "mappingRunId",
+    "mappingProfileId",
     "importRunId",
     "catalogPublishId"
   ]);
