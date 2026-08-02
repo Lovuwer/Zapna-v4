@@ -443,12 +443,15 @@ test("mapping profile mutations retain state/profile versions and protected cont
     createdAt: "2026-08-01T10:00:00.000Z",
     updatedAt: "2026-08-01T10:01:00.000Z"
   };
-  const response = { ok: true, data: { profile }, serverVersion: 8 };
+  const createResponse = { ok: true, data: { profile: { ...profile, state: "approved", stateVersion: 1 } }, serverVersion: 1 };
+  const readResponse = { ok: true, data: { profile }, serverVersion: 8 };
+  const activateResponse = { ok: true, data: { profile: { ...profile, state: "active", stateVersion: 9 } }, serverVersion: 9 };
+  const revokeResponse = { ok: true, data: { profile: { ...profile, state: "revoked", stateVersion: 10 } }, serverVersion: 10 };
   const fake = new InMemoryImportControlRoomPort({
-    createMappingProfile: [response],
-    readMappingProfile: [response],
-    activateMappingProfile: [response],
-    revokeMappingProfile: [response]
+    createMappingProfile: [createResponse],
+    readMappingProfile: [readResponse],
+    activateMappingProfile: [activateResponse],
+    revokeMappingProfile: [revokeResponse]
   });
   const control = {
     mappingProfileId: profile.mappingProfileId,
@@ -467,7 +470,7 @@ test("mapping profile mutations retain state/profile versions and protected cont
   assert.equal((await fake.createMappingProfile({ mappingRunId: profile.createdFromRunId, idempotencyKey: "profile-create-1" })).ok, true);
   assert.equal((await fake.readMappingProfile({ mappingProfileId: profile.mappingProfileId })).ok, true);
   assert.equal((await fake.activateMappingProfile(control)).ok, true);
-  assert.equal((await fake.revokeMappingProfile({ ...control, idempotencyKey: "profile-revoke-1" })).ok, true);
+  assert.equal((await fake.revokeMappingProfile({ ...control, expectedVersion: 9, idempotencyKey: "profile-revoke-1", stepUpProof: { ...control.stepUpProof, action: "mapping_profile_revoke", expectedVersion: 9 } })).ok, true);
   assert.deepEqual(fake.callsFor("activateMappingProfile"), [{
     method: "activateMappingProfile",
     resourceId: profile.mappingProfileId,

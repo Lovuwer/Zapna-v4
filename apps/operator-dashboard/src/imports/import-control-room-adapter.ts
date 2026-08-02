@@ -87,10 +87,10 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
     if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
     return result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun, input.expectedVersion);
   };
-  adapter.createMappingProfile = async (input) => mappingProfileResult(await api.createMappingProfile({ mappingRunId: input.mappingRunId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }));
-  adapter.readMappingProfile = async (input) => mappingProfileResult(await api.readMappingProfile({ mappingProfileId: input.mappingProfileId, scope, signal: input.signal }));
-  adapter.activateMappingProfile = async (input) => mappingProfileResult(await api.activateMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }));
-  adapter.revokeMappingProfile = async (input) => mappingProfileResult(await api.revokeMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }));
+  adapter.createMappingProfile = async (input) => mappingProfileResult(await api.createMappingProfile({ mappingRunId: input.mappingRunId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), { operation: "create", mappingRunId: input.mappingRunId });
+  adapter.readMappingProfile = async (input) => mappingProfileResult(await api.readMappingProfile({ mappingProfileId: input.mappingProfileId, scope, signal: input.signal }), { operation: "read", mappingProfileId: input.mappingProfileId });
+  adapter.activateMappingProfile = async (input) => mappingProfileResult(await api.activateMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), { operation: "activate", mappingProfileId: input.mappingProfileId, expectedStateVersion: input.expectedVersion });
+  adapter.revokeMappingProfile = async (input) => mappingProfileResult(await api.revokeMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), { operation: "revoke", mappingProfileId: input.mappingProfileId, expectedStateVersion: input.expectedVersion });
   adapter.createImportRun = async (input) => result(await api.createImportRun({ importRunId: input.importRunId, parseRunId: input.parseRunId, parseRunVersion: input.parseRunVersion, stockMutationMode: input.stockMutationMode, mappingProfile: input.mappingProfile, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
   adapter.readImportRun = async (input) => result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
   adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
@@ -164,10 +164,17 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   return adapter as ImportControlRoomPort & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
 }
 
-function mappingProfileResult(response: OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>): PortResult<MappingProfileMutationResult> {
+type MappingProfileOperationContext =
+  | Readonly<{ operation: "create"; mappingRunId: string }>
+  | Readonly<{ operation: "read"; mappingProfileId: string }>
+  | Readonly<{ operation: "activate"; mappingProfileId: string; expectedStateVersion: number }>
+  | Readonly<{ operation: "revoke"; mappingProfileId: string; expectedStateVersion: number }>;
+
+function mappingProfileResult(response: OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>, context: MappingProfileOperationContext): PortResult<MappingProfileMutationResult> {
   if (!response.ok) return { ok: false, problem: { code: response.error.code, title: response.error.title, retryable: response.error.retryable }, serverVersion: 0 };
   try {
     const data = mapMappingProfileMutation(response.data);
+    if (!validMappingProfileOperation(data, context)) throw new Error("contract.incompatible");
     return { ok: true, data, serverVersion: data.profile.stateVersion };
   } catch {
     return {
@@ -233,7 +240,18 @@ function mapParseRun(data: components["schemas"]["ImportParseRunSummary"] | comp
 }
 
 function mapStagedRow(data: components["schemas"]["ImportParseRunRow"]): SafeStagedRow {
-  return { stagedRowId: data.staged_row_id, rowNumber: data.source_row_number, issueCodes: data.parser_errors.map((error) => error.code) };
+  const normalizedValues: Record<string, string> = {};
+  for (const [sourceRef, value] of Object.entries(data.normalized_values)) {
+    if (/^column:[1-9][0-9]*$/.test(sourceRef) && typeof value === "string") normalizedValues[sourceRef] = value;
+  }
+  return {
+    stagedRowId: data.staged_row_id,
+    sourceSheetName: data.source_sheet_name,
+    rowNumber: data.source_row_number,
+    rowHash: data.row_hash,
+    normalizedValues,
+    issueCodes: data.parser_errors.map((error) => error.code)
+  };
 }
 
 function mapMappingProfileMutation(data: components["schemas"]["MappingProfileMutationResponse"]): MappingProfileMutationResult {
@@ -276,6 +294,20 @@ function mapMappingProfile(data: components["schemas"]["MappingProfileResponse"]
     createdAt: data.created_at,
     updatedAt: data.updated_at
   };
+}
+
+function validMappingProfileOperation(data: MappingProfileMutationResult, context: MappingProfileOperationContext): boolean {
+  const profile = data.profile;
+  if (context.operation === "create") {
+    return profile.createdFromRunId === context.mappingRunId && profile.state === "approved" && profile.stateVersion === 1;
+  }
+  if (context.operation === "read") return profile.mappingProfileId === context.mappingProfileId;
+  if (profile.mappingProfileId !== context.mappingProfileId || !Number.isSafeInteger(context.expectedStateVersion) || context.expectedStateVersion < 1 || context.expectedStateVersion >= Number.MAX_SAFE_INTEGER) return false;
+  if (profile.stateVersion !== context.expectedStateVersion + 1) return false;
+  if (context.operation === "activate") {
+    return profile.state === "active" && (data.restoredProfile === undefined || data.restoredProfile.importKind === profile.importKind && data.restoredProfile.state === "superseded");
+  }
+  return profile.state === "revoked" && (data.restoredProfile === undefined || data.restoredProfile.importKind === profile.importKind && data.restoredProfile.state === "active");
 }
 
 const mappingProfileStates = new Set<MappingProfileSummary["state"]>([
@@ -368,6 +400,9 @@ function mapPreview(
       decisionIds.add(coordinate.decision_id);
       return {
         decisionId: coordinate.decision_id,
+        stagedRowId: coordinate.staged_row_id,
+        runVersion: coordinate.run_version,
+        decisionVersion: coordinate.decision_version,
         rowNumber: row.coordinate.source_row_number,
         decision: row.decision,
         issueCodes: row.issues,

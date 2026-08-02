@@ -115,7 +115,11 @@ export type ParseRunSummary = {
 };
 export type SafeStagedRow = {
   readonly stagedRowId: string;
+  readonly sourceSheetName: string;
   readonly rowNumber: number;
+  readonly rowHash: string;
+  /** Safe server projection keyed only by canonical column:N references. */
+  readonly normalizedValues: Readonly<Record<string, string>>;
   readonly issueCodes: readonly string[];
 };
 export type MappingRunSummary = {
@@ -219,6 +223,11 @@ export type NormalizedImportRow = {
 };
 export type ImportPreviewRow = {
   readonly decisionId: string;
+  /** Internal server-issued mutation coordinate; never render or persist. */
+  readonly stagedRowId: string;
+  /** Exact versions returned by the row action-coordinate read. */
+  readonly runVersion: number;
+  readonly decisionVersion: number;
   readonly rowNumber: number;
   readonly decision: ImportRowDecision;
   readonly normalizedRow?: NormalizedImportRow;
@@ -532,11 +541,11 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
     this.invocationLog.push(safeInvocation(method, record));
     const queue = this.queues.get(method);
     if (!queue || queue.length === 0) throw new Error(`No scripted response for ${method}.`);
-    return validateScriptedResponse(method, queue.shift()) as PortResultByMethod[Method];
+    return validateScriptedResponse(method, queue.shift(), record) as PortResultByMethod[Method];
   }
 }
 
-function validateScriptedResponse(method: ImportControlRoomPortMethod, value: unknown): unknown {
+function validateScriptedResponse(method: ImportControlRoomPortMethod, value: unknown, input: Readonly<Record<string, unknown>>): unknown {
   if (!isObject(value) || typeof value.ok !== "boolean") return incompatibleResult();
   if (!value.ok) return value;
   const serverVersion = value.serverVersion;
@@ -551,12 +560,26 @@ function validateScriptedResponse(method: ImportControlRoomPortMethod, value: un
     return validateImportRunResult(value) ? value : incompatibleResult(serverVersion);
   }
   if (mappingProfileMethods.has(method)) {
-    return validateMappingProfileResult(value) ? value : incompatibleResult(serverVersion);
+    return validateMappingProfileResult(value) && validateMappingProfileOperation(method, input, value) ? value : incompatibleResult(serverVersion);
   }
   if (parseRunMethods.has(method)) {
     return validateParseRunResult(value) ? value : incompatibleResult(serverVersion);
   }
   return value;
+}
+
+function validateMappingProfileOperation(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>, value: Readonly<Record<string, unknown>>): boolean {
+  const result = value.data;
+  if (!isObject(result) || !isObject(result.profile)) return false;
+  const profile = result.profile;
+  if (method === "createMappingProfile") return profile.createdFromRunId === input.mappingRunId && profile.state === "approved" && profile.stateVersion === 1;
+  if (method === "readMappingProfile") return profile.mappingProfileId === input.mappingProfileId;
+  if (typeof input.expectedVersion !== "number" || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || input.expectedVersion >= Number.MAX_SAFE_INTEGER) return false;
+  if (profile.mappingProfileId !== input.mappingProfileId || profile.stateVersion !== input.expectedVersion + 1) return false;
+  const restored = result.restoredProfile;
+  if (restored !== undefined && (!isObject(restored) || restored.importKind !== profile.importKind)) return false;
+  if (method === "activateMappingProfile") return profile.state === "active" && (restored === undefined || restored.state === "superseded");
+  return method === "revokeMappingProfile" && profile.state === "revoked" && (restored === undefined || restored.state === "active");
 }
 
 const parseRunMethods = new Set<ImportControlRoomPortMethod>(["createParseRun", "readParseRunSummary"]);
