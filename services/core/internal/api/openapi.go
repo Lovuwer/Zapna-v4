@@ -27,6 +27,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	registerV2024CatalogDocumentationRoutes(app)
 	registerV2029UploadDocumentationRoutes(app)
 	registerV2033ImportParserDocumentationRoutes(app)
+	registerV2050OperatorImportDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
@@ -1282,6 +1283,766 @@ type adminMutationOutput struct {
 	Body                     SuccessEnvelope `nameHint:"APIVersioningAdminMutationEnvelope"`
 }
 
+// V2-050 operator-import transport contracts. These types deliberately live
+// in the API package instead of importing product packages: product handlers
+// depend on api for envelopes/problem mapping, so importing them here would
+// introduce a package cycle. The fields mirror the reviewed product-owned
+// wire projections and contain no persistence, actor, or secret material.
+
+type operatorImportScopeInput struct {
+	CatalogScopeHeaders
+}
+
+type operatorImportMutationHeaders struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+}
+
+type operatorImportStepUpMutationHeaders struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+}
+
+type mappingCreateRunBody struct {
+	ParseRunID string `json:"parse_run_id" required:"true" format:"uuid"`
+	Mode       string `json:"mode" required:"true" enum:"deterministic_only,provider_if_available"`
+}
+
+type CreateMappingRunRequest struct {
+	ParseRunID string `json:"parse_run_id" required:"true" format:"uuid"`
+	Mode       string `json:"mode" required:"true" enum:"deterministic_only,provider_if_available"`
+}
+
+type createMappingRunInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	Body           CreateMappingRunRequest
+}
+
+type GetMappingRunRequest struct {
+	MappingRunID string `path:"mapping_run_id" required:"true" format:"uuid"`
+}
+
+type getMappingRunInput struct {
+	CatalogScopeHeaders
+	GetMappingRunRequest
+}
+
+type ListMappingSuggestionsRequest struct {
+	MappingRunID string `path:"mapping_run_id" required:"true" format:"uuid"`
+	Limit        int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size. Defaults to 25."`
+	Cursor       string `query:"cursor" required:"false" maxLength:"2048" doc:"Opaque cursor from the previous page."`
+}
+
+type listMappingSuggestionsInput struct {
+	CatalogScopeHeaders
+	ListMappingSuggestionsRequest
+}
+
+type ReviewMappingSuggestionRequest struct {
+	Decision        string `json:"decision" required:"true" enum:"accept,edit,reject"`
+	EditedValue     string `json:"edited_value,omitempty" maxLength:"512"`
+	ExpectedVersion int64  `json:"expected_version" required:"true" minimum:"1"`
+}
+
+type reviewMappingSuggestionInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	SuggestionID   string `path:"suggestion_id" required:"true" format:"uuid"`
+	Body           ReviewMappingSuggestionRequest
+}
+
+type CreateMappingProfileRequest struct {
+	MappingRunID string `json:"mapping_run_id,omitempty" format:"uuid"`
+}
+
+type createMappingProfileInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	MappingRunID   string `path:"mapping_run_id" required:"true" format:"uuid"`
+	Body           CreateMappingProfileRequest
+}
+
+type ActivateMappingProfileRequest struct {
+	ExpectedVersion int64 `json:"expected_version" required:"true" minimum:"1"`
+}
+
+type activateMappingProfileInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey   string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken      string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	MappingProfileID string `path:"mapping_profile_id" required:"true" format:"uuid"`
+	Body             ActivateMappingProfileRequest
+}
+
+type RevokeMappingProfileRequest struct {
+	ExpectedVersion int64 `json:"expected_version" required:"true" minimum:"1"`
+}
+
+type revokeMappingProfileInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey   string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken      string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	MappingProfileID string `path:"mapping_profile_id" required:"true" format:"uuid"`
+	Body             RevokeMappingProfileRequest
+}
+
+type InternalGetMappingRunRequest struct {
+	MappingRunID string `path:"mapping_run_id" required:"true" format:"uuid"`
+}
+
+type internalGetMappingRunInput struct {
+	InternalTenantScopeHeaders
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal mapping contract version."`
+	InternalGetMappingRunRequest
+}
+
+type InternalGetMappingProfileRequest struct {
+	MappingProfileID string `path:"mapping_profile_id" required:"true" format:"uuid"`
+}
+
+type internalGetMappingProfileInput struct {
+	InternalTenantScopeHeaders
+	InternalAPIVersion string `header:"X-Internal-API-Version" required:"true" enum:"1" doc:"Closed internal mapping contract version."`
+	InternalGetMappingProfileRequest
+}
+
+type MappingRunResponse struct {
+	MappingRunID    string `json:"mapping_run_id" format:"uuid"`
+	ParseRunID      string `json:"parse_run_id" format:"uuid"`
+	ImportKind      string `json:"import_kind" enum:"stock_sheet,fresh_produce_sheet"`
+	ProviderKey     string `json:"provider_key" enum:"none,fake,gemini"`
+	ProviderOutcome string `json:"provider_outcome" enum:"not_requested,suggested,unavailable,rejected,timed_out"`
+	State           string `json:"state" enum:"created,deterministic_suggested,provider_pending,provider_suggested,review_ready,failed_schema,failed_provider,rejected_suspicious,cancelled,expired"`
+	StateVersion    int64  `json:"state_version" minimum:"1"`
+	CreatedAt       string `json:"created_at" format:"date-time"`
+	UpdatedAt       string `json:"updated_at" format:"date-time"`
+}
+
+type MappingSuggestionResponse struct {
+	SuggestionID       string `json:"suggestion_id" format:"uuid"`
+	MappingRunID       string `json:"mapping_run_id" format:"uuid"`
+	SuggestionType     string `json:"suggestion_type" enum:"column_mapping,row_warning,display_name,category,pack_uom"`
+	SourceRef          string `json:"source_ref"`
+	TargetField        string `json:"target_field,omitempty" enum:"item_code,barcode,display_name,brand,category,pack_size,unit,mrp_paise,selling_price_paise,stock_quantity,tax_hints,active_marker,image_reference"`
+	SuggestedValue     string `json:"suggested_value,omitempty"`
+	Confidence         int    `json:"confidence" minimum:"0" maximum:"100"`
+	ReasonCode         string `json:"reason_code" enum:"header_dictionary_exact_v1,header_dictionary_ambiguous_v1,fresh_produce_mrp_optional_v1,normalized_candidate_v1,parser_warning_v1,provider_header_match_v1,provider_header_ambiguous_v1,provider_row_suspicious_v1,provider_normalized_value_v1"`
+	ProviderKey        string `json:"provider_key" enum:"none,fake,gemini"`
+	ProviderResultHash string `json:"provider_result_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+	ReviewState        string `json:"review_state" enum:"suggested,accepted,edited,rejected,expired"`
+	Version            int64  `json:"version" minimum:"1"`
+}
+
+type MappingProfileResponse struct {
+	MappingProfileID string            `json:"mapping_profile_id" format:"uuid"`
+	ParseRunID       string            `json:"parse_run_id" format:"uuid"`
+	ImportKind       string            `json:"import_kind" enum:"stock_sheet,fresh_produce_sheet"`
+	ProfileVersion   int64             `json:"profile_version" minimum:"1"`
+	FieldMap         map[string]string `json:"field_map"`
+	CreatedFromRunID string            `json:"created_from_run_id" format:"uuid"`
+	State            string            `json:"state" enum:"candidate,approved,active,superseded,revoked,expired"`
+	StateVersion     int64             `json:"state_version" minimum:"1"`
+	CreatedAt        string            `json:"created_at" format:"date-time"`
+	UpdatedAt        string            `json:"updated_at" format:"date-time"`
+}
+
+type MappingProfileMutationResponse struct {
+	Profile         MappingProfileResponse  `json:"profile"`
+	RestoredProfile *MappingProfileResponse `json:"restored_profile,omitempty"`
+}
+
+type MappingSuggestionPageResponse struct {
+	RunVersion  int64                       `json:"run_version" minimum:"1"`
+	Suggestions []MappingSuggestionResponse `json:"suggestions" nullable:"false"`
+	Page        PageMetadata                `json:"page"`
+}
+
+type MappingRunEnvelope struct {
+	Data MappingRunResponse `json:"data"`
+	Meta ResponseMeta       `json:"meta"`
+}
+
+type InternalMappingRunEnvelope struct {
+	Data MappingRunResponse `json:"data"`
+	Meta ResponseMeta       `json:"meta"`
+}
+
+type MappingSuggestionEnvelope struct {
+	Data MappingSuggestionResponse `json:"data"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
+type MappingSuggestionPageEnvelope struct {
+	Data MappingSuggestionPageResponse `json:"data"`
+	Meta ResponseMeta                  `json:"meta"`
+}
+
+type MappingProfileEnvelope struct {
+	Data MappingProfileMutationResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type InternalMappingProfileEnvelope struct {
+	Data MappingProfileResponse `json:"data"`
+	Meta ResponseMeta           `json:"meta"`
+}
+
+type mappingRunOutput struct {
+	Status int                `status:"201"`
+	Body   MappingRunEnvelope `nameHint:"MappingRunEnvelope"`
+}
+
+type mappingRunReadOutput struct {
+	Body MappingRunEnvelope `nameHint:"MappingRunEnvelope"`
+}
+
+type internalMappingRunOutput struct {
+	Body InternalMappingRunEnvelope `nameHint:"InternalMappingRunEnvelope"`
+}
+
+type mappingSuggestionOutput struct {
+	Body MappingSuggestionEnvelope `nameHint:"MappingSuggestionEnvelope"`
+}
+
+type mappingSuggestionPageOutput struct {
+	Body MappingSuggestionPageEnvelope `nameHint:"MappingSuggestionPageEnvelope"`
+}
+
+type mappingProfileOutput struct {
+	Status int                    `status:"201"`
+	Body   MappingProfileEnvelope `nameHint:"MappingProfileEnvelope"`
+}
+
+type mappingProfileMutationOutput struct {
+	Body MappingProfileEnvelope `nameHint:"MappingProfileEnvelope"`
+}
+
+type internalMappingProfileOutput struct {
+	Body InternalMappingProfileEnvelope `nameHint:"InternalMappingProfileEnvelope"`
+}
+
+type CatalogImportMappingProfileBinding struct {
+	ProfileID string `json:"profile_id" required:"true" format:"uuid"`
+	Version   uint64 `json:"version" required:"true" minimum:"1"`
+}
+
+type CatalogImportRunResponse struct {
+	ImportRunID             string                              `json:"import_run_id" format:"uuid"`
+	ParseRunID              string                              `json:"parse_run_id,omitempty" format:"uuid"`
+	ParseRunVersion         uint64                              `json:"parse_run_version,omitempty" minimum:"1"`
+	MappingProfile          *CatalogImportMappingProfileBinding `json:"mapping_profile,omitempty"`
+	StockMutationMode       string                              `json:"stock_mutation_mode,omitempty" enum:"apply_stock,catalog_only"`
+	State                   string                              `json:"state" enum:"created,validating,preview_ready,review_in_progress,approved,applying,applied,validation_failed,approval_revoked,apply_failed,repair_required,cancelled,superseded"`
+	Version                 uint64                              `json:"version" minimum:"1"`
+	PreviewHash             string                              `json:"preview_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovedDecisionSetHash string                              `json:"approved_decision_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+	IdentityBindingSetHash  string                              `json:"identity_binding_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+	Summary                 *CatalogImportPreviewSummary        `json:"summary,omitempty"`
+}
+
+type CatalogImportPreviewSummary struct {
+	Accepted            uint64 `json:"accepted" minimum:"0"`
+	NeedsReview         uint64 `json:"needs_review" minimum:"0"`
+	Rejected            uint64 `json:"rejected" minimum:"0"`
+	DuplicateCandidates uint64 `json:"duplicate_candidates" minimum:"0"`
+	MissingPrice        uint64 `json:"missing_price" minimum:"0"`
+	MissingStock        uint64 `json:"missing_stock" minimum:"0"`
+	SuspiciousUnit      uint64 `json:"suspicious_unit" minimum:"0"`
+	PriceAboveMRP       uint64 `json:"price_above_mrp" minimum:"0"`
+	UnsafeImage         uint64 `json:"unsafe_image" minimum:"0"`
+	InactiveRows        uint64 `json:"inactive_rows" minimum:"0"`
+}
+
+type CatalogImportRowCoordinate struct {
+	SourceSheetName string `json:"source_sheet_name" minLength:"1" maxLength:"200"`
+	SourceRowNumber uint64 `json:"source_row_number" minimum:"1"`
+	StagedRowID     string `json:"staged_row_id" format:"uuid"`
+	RowSHA256       string `json:"row_sha256" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportNormalizedCandidate struct {
+	Fields map[string]string `json:"fields"`
+}
+
+type CatalogImportObservation struct {
+	Kind              string `json:"kind" enum:"source_field,source_export_metadata,operator_attested"`
+	SourceReference   string `json:"source_reference"`
+	OriginalValue     string `json:"original_value"`
+	Timezone          string `json:"timezone"`
+	Precision         string `json:"precision" enum:"date,minute,second,instant"`
+	EvidenceHash      string `json:"evidence_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	NormalizedAt      string `json:"normalized_at" format:"date-time"`
+	ServerReceivedAt  string `json:"server_received_at" format:"date-time"`
+	AttestedByActorID string `json:"attested_by_actor_id,omitempty"`
+}
+
+type CatalogImportObservationRequest struct {
+	Kind            string `json:"kind" required:"true" enum:"source_field,source_export_metadata,operator_attested"`
+	SourceReference string `json:"source_reference" required:"true"`
+	OriginalValue   string `json:"original_value" required:"true"`
+	Timezone        string `json:"timezone" required:"true"`
+	Precision       string `json:"precision" required:"true" enum:"date,minute,second,instant"`
+	EvidenceHash    string `json:"evidence_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportIssueCode string
+
+func (CatalogImportIssueCode) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{
+		Type: huma.TypeString,
+		Enum: []any{
+			"catalog_import.missing_required_field",
+			"catalog_import.duplicate_identity",
+			"catalog_import.missing_price",
+			"catalog_import.missing_stock",
+			"catalog_import.suspicious_unit",
+			"catalog_import.price_above_mrp",
+			"catalog_import.unsafe_image",
+			"catalog_import.inactive_row",
+			"catalog_import.stock_observation_failure",
+		},
+		Extensions: map[string]any{"x-zapna-enum-mode": "closed"},
+	}
+}
+
+type CatalogImportPreviewRow struct {
+	Coordinate          CatalogImportRowCoordinate       `json:"coordinate"`
+	Candidate           CatalogImportNormalizedCandidate `json:"candidate"`
+	Issues              []CatalogImportIssueCode         `json:"issues" nullable:"false"`
+	DuplicateCandidates []CatalogImportRowCoordinate     `json:"duplicate_candidates,omitempty" nullable:"false"`
+	Decision            string                           `json:"decision" enum:"accept,edit_accept,reject,hold"`
+	DecisionVersion     uint64                           `json:"decision_version" minimum:"1"`
+	Observation         *CatalogImportObservation        `json:"observation,omitempty"`
+	ApprovedRowHash     string                           `json:"approved_row_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportPreviewInputRow struct {
+	Coordinate          CatalogImportRowCoordinate       `json:"coordinate" required:"true"`
+	Candidate           CatalogImportNormalizedCandidate `json:"candidate" required:"true"`
+	Issues              []CatalogImportIssueCode         `json:"issues" required:"true" nullable:"false"`
+	DuplicateCandidates []CatalogImportRowCoordinate     `json:"duplicate_candidates,omitempty" nullable:"false"`
+	Decision            string                           `json:"decision" required:"true" enum:"accept,edit_accept,reject,hold"`
+	DecisionVersion     uint64                           `json:"decision_version" required:"true" minimum:"1"`
+	Observation         *CatalogImportObservationRequest `json:"observation,omitempty"`
+	ApprovedRowHash     string                           `json:"approved_row_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportPreviewResponse struct {
+	ImportRunID             string                      `json:"import_run_id" format:"uuid"`
+	RunVersion              uint64                      `json:"run_version" minimum:"1"`
+	Rows                    []CatalogImportPreviewRow   `json:"rows" nullable:"false"`
+	Summary                 CatalogImportPreviewSummary `json:"summary"`
+	PreviewHash             string                      `json:"preview_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovedDecisionSetHash string                      `json:"approved_decision_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	Page                    PageMetadata                `json:"page"`
+}
+
+type RecordCatalogImportDecisionRequest struct {
+	ImportRunID           string                            `json:"import_run_id" required:"true" format:"uuid"`
+	StagedRowID           string                            `json:"staged_row_id" required:"true" format:"uuid"`
+	ExpectedRunVersion    uint64                            `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedRowVersion    uint64                            `json:"expected_row_version" required:"true" minimum:"1"`
+	Decision              string                            `json:"decision" required:"true" enum:"accept,edit_accept,reject,hold"`
+	ApprovedCandidate     *CatalogImportNormalizedCandidate `json:"approved_candidate,omitempty"`
+	Observation           *CatalogImportObservationRequest  `json:"observation,omitempty"`
+	ReopenRevokedApproval bool                              `json:"reopen_revoked_approval,omitempty"`
+}
+
+type CatalogImportDecisionResponse struct {
+	Decision                string `json:"decision" enum:"accept,edit_accept,reject,hold"`
+	RowVersion              uint64 `json:"row_version" minimum:"1"`
+	RunVersion              uint64 `json:"run_version" minimum:"1"`
+	ApprovedDecisionSetHash string `json:"approved_decision_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportApprovalRequest struct {
+	ExpectedRunVersion  uint64 `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedPreviewHash string `json:"expected_preview_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovalEvidenceRef string `json:"approval_evidence_ref" required:"true" minLength:"1" maxLength:"256"`
+}
+
+type CatalogImportApprovalResponse struct {
+	ImportRunID   string `json:"import_run_id" format:"uuid"`
+	ApplyLedgerID string `json:"apply_ledger_id" format:"uuid"`
+	State         string `json:"state" enum:"created,validating,preview_ready,review_in_progress,approved,applying,applied,validation_failed,approval_revoked,apply_failed,repair_required,cancelled,superseded"`
+	RunVersion    uint64 `json:"run_version" minimum:"1"`
+}
+
+type CatalogImportApplyRequest struct {
+	ApplyLedgerID              string `json:"apply_ledger_id" required:"true" format:"uuid"`
+	ExpectedRunVersion         uint64 `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedApplyVersion       uint64 `json:"expected_apply_version" required:"true" minimum:"1"`
+	ExpectedAttemptFenceDigest string `json:"expected_attempt_fence_digest,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
+	PreviewHash                string `json:"preview_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovedRowsHash           string `json:"approved_rows_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovedDecisionSetHash    string `json:"approved_decision_set_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	CatalogPublishRowsHash     string `json:"catalog_publish_rows_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	ApprovalEvidenceHash       string `json:"approval_evidence_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	ProvenanceHash             string `json:"provenance_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	IdentityBindingSetHash     string `json:"identity_binding_set_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportApplyResponse struct {
+	ImportRunID             string                      `json:"import_run_id" format:"uuid"`
+	ApplyLedgerID           string                      `json:"apply_ledger_id" format:"uuid"`
+	PublishLedgerID         string                      `json:"publish_ledger_id" format:"uuid"`
+	CatalogPublishInputHash string                      `json:"catalog_publish_input_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	IdentityBindingSetHash  string                      `json:"identity_binding_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	Classification          string                      `json:"classification" enum:"applied,failed,repair_required,rolled_forward,rolled_back"`
+	State                   string                      `json:"state" enum:"created,validating,preview_ready,review_in_progress,approved,applying,applied,validation_failed,approval_revoked,apply_failed,repair_required,cancelled,superseded"`
+	RunVersion              uint64                      `json:"run_version" minimum:"1"`
+	ApplyVersion            uint64                      `json:"apply_version" minimum:"1"`
+	Catalog                 CatalogPublishApplyResponse `json:"catalog"`
+}
+
+type CatalogImportRepairAgreement struct {
+	ApplyLedgerID           string `json:"apply_ledger_id" required:"true" format:"uuid"`
+	IdentityBindingSetHash  string `json:"identity_binding_set_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	CatalogPublishInputHash string `json:"catalog_publish_input_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	CatalogPublishLedgerID  string `json:"catalog_publish_ledger_id" required:"true" format:"uuid"`
+	StoredResponseHash      string `json:"stored_response_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportRepairRequest struct {
+	ApplyLedgerID          string                       `json:"apply_ledger_id" required:"true" format:"uuid"`
+	ExpectedRunVersion     uint64                       `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedApplyVersion   uint64                       `json:"expected_apply_version" required:"true" minimum:"1"`
+	RecoveryEvidenceID     string                       `json:"recovery_evidence_id" required:"true" format:"uuid"`
+	RecoveryFactDigest     string                       `json:"recovery_fact_digest" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	Classification         string                       `json:"classification" required:"true" enum:"confirmed_rollback,confirmed_committed,ambiguous_or_mismatch"`
+	Agreement              CatalogImportRepairAgreement `json:"agreement" required:"true"`
+	CatalogPublishRowsHash string                       `json:"catalog_publish_rows_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	BeforeHash             string                       `json:"before_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	AfterHash              string                       `json:"after_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogImportRepairResponse struct {
+	ImportRunID        string `json:"import_run_id" format:"uuid"`
+	ApplyLedgerID      string `json:"apply_ledger_id" format:"uuid"`
+	RecoveryEvidenceID string `json:"recovery_evidence_id" format:"uuid"`
+	State              string `json:"state" enum:"created,validating,preview_ready,review_in_progress,approved,applying,applied,validation_failed,approval_revoked,apply_failed,repair_required,cancelled,superseded"`
+	RunVersion         uint64 `json:"run_version" minimum:"1"`
+	ApplyVersion       uint64 `json:"apply_version" minimum:"1"`
+	Classification     string `json:"classification" enum:"confirmed_rollback,confirmed_committed,ambiguous_or_mismatch"`
+}
+
+type CatalogIdentityEntityRequest struct {
+	Disposition     string `json:"disposition" required:"true" enum:"existing,create_new"`
+	SelectedID      string `json:"selected_id,omitempty" format:"uuid"`
+	ExpectedVersion uint64 `json:"expected_version" required:"true" minimum:"1"`
+	RenameIntent    string `json:"rename_intent" required:"true" enum:"preserve,rename_to_approved_display,not_applicable"`
+	ApprovedName    string `json:"approved_name,omitempty" maxLength:"180"`
+}
+
+type CatalogIdentitySelectionsRequest struct {
+	BindingRowID string                       `json:"binding_row_id" required:"true" format:"uuid"`
+	Category     CatalogIdentityEntityRequest `json:"category" required:"true"`
+	Product      CatalogIdentityEntityRequest `json:"product" required:"true"`
+	Listing      CatalogIdentityEntityRequest `json:"listing" required:"true"`
+	Stock        CatalogIdentityEntityRequest `json:"stock" required:"true"`
+}
+
+type BindCatalogImportRowIdentityRequest struct {
+	ImportRunID        string                           `json:"import_run_id" required:"true" format:"uuid"`
+	ExpectedRunVersion uint64                           `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedRowVersion uint64                           `json:"expected_row_version" required:"true" minimum:"1"`
+	Selections         CatalogIdentitySelectionsRequest `json:"selections" required:"true"`
+}
+
+type CatalogIdentityEntityBindingResponse struct {
+	Disposition       string `json:"disposition" enum:"existing,create_new"`
+	EntityID          string `json:"entity_id" format:"uuid"`
+	ExpectedStateHash string `json:"expected_state_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	ExpectedVersion   uint64 `json:"expected_version" minimum:"1"`
+	RenameIntent      string `json:"rename_intent" enum:"preserve,rename_to_approved_display,not_applicable"`
+	ApprovedName      string `json:"approved_name,omitempty"`
+	ProductID         string `json:"product_id,omitempty" format:"uuid"`
+	CategoryID        string `json:"category_id,omitempty" format:"uuid"`
+	ListingID         string `json:"listing_id,omitempty" format:"uuid"`
+}
+
+type CatalogIdentityBindingResponse struct {
+	BindingID       string                               `json:"binding_id" format:"uuid"`
+	ImportRunID     string                               `json:"import_run_id" format:"uuid"`
+	DecisionID      string                               `json:"decision_id" format:"uuid"`
+	StagedRowID     string                               `json:"staged_row_id" format:"uuid"`
+	DecisionVersion uint64                               `json:"decision_version" minimum:"1"`
+	ApprovedRowHash string                               `json:"approved_row_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	Category        CatalogIdentityEntityBindingResponse `json:"category"`
+	Product         CatalogIdentityEntityBindingResponse `json:"product"`
+	Listing         CatalogIdentityEntityBindingResponse `json:"listing"`
+	Stock           CatalogIdentityEntityBindingResponse `json:"stock"`
+	ResolverVersion string                               `json:"resolver_version"`
+	BindingHash     string                               `json:"binding_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	BindingVersion  uint64                               `json:"binding_version" minimum:"1"`
+}
+
+type CatalogIdentityBindingResultResponse struct {
+	Binding                CatalogIdentityBindingResponse `json:"binding"`
+	IdentityBindingSetHash string                         `json:"identity_binding_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	RunVersion             uint64                         `json:"run_version" minimum:"1"`
+}
+
+type CreateCatalogImportRunRequest struct {
+	ImportRunID       string                              `json:"import_run_id" required:"true" format:"uuid"`
+	ParseRunID        string                              `json:"parse_run_id" required:"true" format:"uuid"`
+	ParseRunVersion   uint64                              `json:"parse_run_version" required:"true" minimum:"1"`
+	MappingProfile    *CatalogImportMappingProfileBinding `json:"mapping_profile,omitempty"`
+	StockMutationMode string                              `json:"stock_mutation_mode" required:"true" enum:"apply_stock,catalog_only"`
+}
+
+type GetCatalogImportRunRequest struct {
+	ImportRunID string `path:"import_run_id" required:"true" format:"uuid"`
+}
+
+type ValidateCatalogImportRunRequest struct {
+	ExpectedRunVersion uint64                              `json:"expected_run_version" required:"true" minimum:"1"`
+	ParseRunID         string                              `json:"parse_run_id" required:"true" format:"uuid"`
+	ParseRunVersion    uint64                              `json:"parse_run_version" required:"true" minimum:"1"`
+	MappingProfile     *CatalogImportMappingProfileBinding `json:"mapping_profile,omitempty"`
+	StockMutationMode  string                              `json:"stock_mutation_mode" required:"true" enum:"apply_stock,catalog_only"`
+	Rows               []CatalogImportPreviewInputRow      `json:"rows" required:"true" nullable:"false"`
+}
+
+type GetCatalogImportPreviewRequest struct {
+	ImportRunID string `path:"import_run_id" required:"true" format:"uuid"`
+	Limit       int    `query:"limit" required:"false" minimum:"1" maximum:"200" doc:"Page size. Defaults to 100."`
+	Cursor      string `query:"cursor" required:"false" maxLength:"2048" doc:"Opaque cursor from the previous page."`
+}
+
+type recordCatalogImportDecisionInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	DecisionID     string `path:"decision_id" required:"true" format:"uuid"`
+	Body           RecordCatalogImportDecisionRequest
+}
+
+type BindCatalogImportIdentityInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	DecisionID     string `path:"decision_id" required:"true" format:"uuid"`
+	Body           BindCatalogImportRowIdentityRequest
+}
+
+type createCatalogImportInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	Body           CreateCatalogImportRunRequest
+}
+
+type getCatalogImportInput struct {
+	CatalogScopeHeaders
+	GetCatalogImportRunRequest
+}
+
+type validateCatalogImportInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           ValidateCatalogImportRunRequest
+}
+
+type getCatalogImportPreviewInput struct {
+	CatalogScopeHeaders
+	GetCatalogImportPreviewRequest
+}
+
+type approveCatalogImportInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           CatalogImportApprovalRequest
+}
+
+type applyCatalogImportInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           CatalogImportApplyRequest
+}
+
+type repairCatalogImportInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           CatalogImportRepairRequest
+}
+
+type catalogImportRunOutput struct {
+	Status int                      `status:"201"`
+	Body   CatalogImportRunEnvelope `nameHint:"CatalogImportRunEnvelope"`
+}
+
+type catalogImportRunReadOutput struct {
+	Body CatalogImportRunEnvelope `nameHint:"CatalogImportRunEnvelope"`
+}
+
+type CatalogImportRunEnvelope struct {
+	Data CatalogImportRunResponse `json:"data"`
+	Meta ResponseMeta             `json:"meta"`
+}
+
+type CatalogImportPreviewEnvelope struct {
+	Data CatalogImportPreviewResponse `json:"data"`
+	Meta ResponseMeta                 `json:"meta"`
+}
+
+type CatalogImportDecisionEnvelope struct {
+	Data CatalogImportDecisionResponse `json:"data"`
+	Meta ResponseMeta                  `json:"meta"`
+}
+
+type CatalogIdentityBindingEnvelope struct {
+	Data CatalogIdentityBindingResultResponse `json:"data"`
+	Meta ResponseMeta                         `json:"meta"`
+}
+
+type CatalogImportApprovalEnvelope struct {
+	Data CatalogImportApprovalResponse `json:"data"`
+	Meta ResponseMeta                  `json:"meta"`
+}
+
+type CatalogImportApplyEnvelope struct {
+	Data CatalogImportApplyResponse `json:"data"`
+	Meta ResponseMeta               `json:"meta"`
+}
+
+type CatalogImportRepairEnvelope struct {
+	Data CatalogImportRepairResponse `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type catalogImportPreviewOutput struct {
+	Body CatalogImportPreviewEnvelope `nameHint:"CatalogImportPreviewEnvelope"`
+}
+
+type catalogImportDecisionOutput struct {
+	Body CatalogImportDecisionEnvelope `nameHint:"CatalogImportDecisionEnvelope"`
+}
+
+type catalogIdentityBindingOutput struct {
+	Body CatalogIdentityBindingEnvelope `nameHint:"CatalogIdentityBindingEnvelope"`
+}
+
+type catalogImportApprovalOutput struct {
+	Body CatalogImportApprovalEnvelope `nameHint:"CatalogImportApprovalEnvelope"`
+}
+
+type catalogImportApplyOutput struct {
+	Body CatalogImportApplyEnvelope `nameHint:"CatalogImportApplyEnvelope"`
+}
+
+type catalogImportRepairOutput struct {
+	Body CatalogImportRepairEnvelope `nameHint:"CatalogImportRepairEnvelope"`
+}
+
+type GetCurrentCommercialConfigurationRequest struct {
+	CatalogScopeHeaders
+}
+
+type CommercialConfigurationCurrentResponse struct {
+	Configured                         bool   `json:"configured"`
+	Version                            int64  `json:"version" minimum:"0"`
+	MinimumOrderSubtotalPaise          *int64 `json:"minimum_order_subtotal_paise,omitempty" minimum:"0"`
+	DeliveryFeePaise                   *int64 `json:"delivery_fee_paise,omitempty" minimum:"0"`
+	FreeDeliverySubtotalThresholdPaise *int64 `json:"free_delivery_subtotal_threshold_paise,omitempty" minimum:"0"`
+}
+
+type CommercialConfigurationCurrentEnvelope struct {
+	Data CommercialConfigurationCurrentResponse `json:"data"`
+	Meta ResponseMeta                           `json:"meta"`
+}
+
+type commercialConfigurationReadInput struct {
+	CatalogScopeHeaders
+}
+
+type commercialConfigurationReadOutput struct {
+	Body CommercialConfigurationCurrentEnvelope `nameHint:"CommercialConfigurationCurrentEnvelope"`
+}
+
+type ActivateCommercialConfigurationRequest struct {
+	ExpectedVersion                    uint64 `json:"expected_version" required:"true" minimum:"0"`
+	MinimumOrderSubtotalPaise          int64  `json:"minimum_order_subtotal_paise" required:"true" minimum:"1"`
+	DeliveryFeePaise                   int64  `json:"delivery_fee_paise" required:"true" minimum:"0"`
+	FreeDeliverySubtotalThresholdPaise int64  `json:"free_delivery_subtotal_threshold_paise" required:"true" minimum:"0"`
+}
+
+type CommercialConfigurationActivationResponse struct {
+	MinimumOrderSubtotalPaise          int64 `json:"minimum_order_subtotal_paise" minimum:"1"`
+	DeliveryFeePaise                   int64 `json:"delivery_fee_paise" minimum:"0"`
+	FreeDeliverySubtotalThresholdPaise int64 `json:"free_delivery_subtotal_threshold_paise" minimum:"0"`
+	Version                            int64 `json:"version" minimum:"1"`
+}
+
+type CommercialConfigurationActivationEnvelope struct {
+	Data CommercialConfigurationActivationResponse `json:"data"`
+	Meta ResponseMeta                              `json:"meta"`
+}
+
+type activateCommercialConfigurationInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	Body           ActivateCommercialConfigurationRequest
+}
+
+type activateCommercialConfigurationOutput struct {
+	Body CommercialConfigurationActivationEnvelope `nameHint:"CommercialConfigurationActivationEnvelope"`
+}
+
+type GetOperatorImportPublishedConfirmationRequest struct {
+	ImportRunID string `path:"import_run_id" required:"true" format:"uuid"`
+}
+
+type CatalogPublishedImportConfirmationCounts struct {
+	ApprovedRows              *int32 `json:"approved_rows,omitempty" minimum:"0"`
+	CreatedProducts           *int32 `json:"created_products,omitempty" minimum:"0"`
+	UpdatedListings           *int32 `json:"updated_listings,omitempty" minimum:"0"`
+	UpdatedStock              *int32 `json:"updated_stock,omitempty" minimum:"0"`
+	ExpectedPublishedListings *int32 `json:"expected_published_listings,omitempty" minimum:"0"`
+	ExpectedPublishedStock    *int32 `json:"expected_published_stock,omitempty" minimum:"0"`
+	ObservedCurrentListings   *int32 `json:"observed_current_listings,omitempty" minimum:"0"`
+	ObservedCurrentStock      *int32 `json:"observed_current_stock,omitempty" minimum:"0"`
+	StockRebaseExceptions     *int32 `json:"stock_rebase_exceptions,omitempty" minimum:"0"`
+}
+
+type CatalogPublishedImportConfirmationProblem struct {
+	Code string `json:"code"`
+}
+
+type CatalogPublishedImportConfirmationResponse struct {
+	ImportRunID            string                                      `json:"import_run_id" format:"uuid"`
+	ImportRunState         string                                      `json:"import_run_state" enum:"created,validating,preview_ready,review_in_progress,approved,applying,applied,validation_failed,approval_revoked,apply_failed,repair_required,cancelled,superseded"`
+	ApplyState             *string                                     `json:"apply_state,omitempty" enum:"pending,approval_revoked,applied,failed,repair_required,rolled_forward"`
+	ConfirmationState      string                                      `json:"confirmation_state" enum:"not_applied,pending,confirmed,failed,repair_required"`
+	ProjectionState        string                                      `json:"projection_state" enum:"not_observed,current,partially_superseded,superseded"`
+	Version                uint64                                      `json:"version" minimum:"1"`
+	ApplyLedgerID          *string                                     `json:"apply_ledger_id,omitempty" format:"uuid"`
+	CatalogPublishLedgerID *string                                     `json:"catalog_publish_ledger_id,omitempty" format:"uuid"`
+	Counts                 *CatalogPublishedImportConfirmationCounts   `json:"counts,omitempty"`
+	Problems               []CatalogPublishedImportConfirmationProblem `json:"problems,omitempty" nullable:"false"`
+}
+
+type CatalogPublishedImportConfirmationEnvelope struct {
+	Data CatalogPublishedImportConfirmationResponse `json:"data"`
+	Meta ResponseMeta                               `json:"meta"`
+}
+
+type publishedConfirmationInput struct {
+	CatalogScopeHeaders
+	GetOperatorImportPublishedConfirmationRequest
+}
+
+type publishedConfirmationOutput struct {
+	Body CatalogPublishedImportConfirmationEnvelope `nameHint:"CatalogPublishedImportConfirmationEnvelope"`
+}
+
 func registerV2050MetaDocumentationRoutes(app huma.API) {
 	huma.Register(app, operationWithProblem(RouteRecord{
 		Method:              "GET",
@@ -1948,6 +2709,49 @@ func registerV2032SourceTruthDocumentationRoutes(app huma.API) {
 	})
 }
 
+func registerV2050OperatorImportDocumentationRoutes(app huma.API) {
+	registerOperatorImportDocumentationRoute[createMappingRunInput, mappingRunOutput](app, mappingRouteRecords()[0], "Create mapping run")
+	registerOperatorImportDocumentationRoute[getMappingRunInput, mappingRunReadOutput](app, mappingRouteRecords()[1], "Get mapping run")
+	registerOperatorImportDocumentationRoute[listMappingSuggestionsInput, mappingSuggestionPageOutput](app, mappingRouteRecords()[2], "List mapping suggestions")
+	registerOperatorImportDocumentationRoute[reviewMappingSuggestionInput, mappingSuggestionOutput](app, mappingRouteRecords()[3], "Review mapping suggestion")
+	registerOperatorImportDocumentationRoute[createMappingProfileInput, mappingProfileOutput](app, mappingRouteRecords()[4], "Create mapping profile")
+	registerOperatorImportDocumentationRoute[activateMappingProfileInput, mappingProfileMutationOutput](app, mappingRouteRecords()[5], "Activate mapping profile")
+	registerOperatorImportDocumentationRoute[revokeMappingProfileInput, mappingProfileMutationOutput](app, mappingRouteRecords()[6], "Revoke mapping profile")
+	registerOperatorImportDocumentationRoute[internalGetMappingRunInput, internalMappingRunOutput](app, mappingInternalRouteRecords()[0], "Read mapping run for an internal worker")
+	registerOperatorImportDocumentationRoute[internalGetMappingProfileInput, internalMappingProfileOutput](app, mappingInternalRouteRecords()[1], "Read mapping profile for an internal worker")
+
+	registerOperatorImportDocumentationRoute[createCatalogImportInput, catalogImportRunOutput](app, catalogImportRouteRecords()[0], "Create catalog import run")
+	registerOperatorImportDocumentationRoute[getCatalogImportInput, catalogImportRunReadOutput](app, catalogImportRouteRecords()[1], "Get catalog import run")
+	registerOperatorImportDocumentationRoute[validateCatalogImportInput, catalogImportRunReadOutput](app, catalogImportRouteRecords()[2], "Validate catalog import run")
+	registerOperatorImportDocumentationRoute[getCatalogImportPreviewInput, catalogImportPreviewOutput](app, catalogImportRouteRecords()[3], "Get catalog import preview")
+	registerOperatorImportDocumentationRoute[recordCatalogImportDecisionInput, catalogImportDecisionOutput](app, catalogImportRouteRecords()[4], "Record catalog import decision")
+	registerOperatorImportDocumentationRoute[BindCatalogImportIdentityInput, catalogIdentityBindingOutput](app, catalogImportRouteRecords()[5], "Bind catalog import row identity")
+	registerOperatorImportDocumentationRoute[approveCatalogImportInput, catalogImportApprovalOutput](app, catalogImportRouteRecords()[6], "Approve catalog import run")
+	registerOperatorImportDocumentationRoute[applyCatalogImportInput, catalogImportApplyOutput](app, catalogImportRouteRecords()[7], "Apply catalog import run")
+	registerOperatorImportDocumentationRoute[repairCatalogImportInput, catalogImportRepairOutput](app, catalogImportRouteRecords()[8], "Repair catalog import run")
+
+	registerOperatorImportDocumentationRoute[commercialConfigurationReadInput, commercialConfigurationReadOutput](app, commercialConfigurationReadRouteRecord(), "Get current commercial configuration")
+	registerOperatorImportDocumentationRoute[activateCommercialConfigurationInput, activateCommercialConfigurationOutput](app, commercialConfigurationActivationRouteRecord(), "Activate commercial configuration")
+	registerOperatorImportDocumentationRoute[publishedConfirmationInput, publishedConfirmationOutput](app, publishedConfirmationRouteRecord(), "Get published import confirmation")
+}
+
+func registerOperatorImportDocumentationRoute[I any, O any](app huma.API, record RouteRecord, summary string) {
+	op := operationWithProblem(record, summary)
+	op.DefaultStatus = operatorImportSuccessStatus(record)
+	huma.Register(app, op, func(context.Context, *I) (*O, error) {
+		return new(O), nil
+	})
+}
+
+func operatorImportSuccessStatus(record RouteRecord) int {
+	switch record.OperationID {
+	case "createMappingRun", "createMappingProfile", "createCatalogImportRun":
+		return http.StatusCreated
+	default:
+		return http.StatusOK
+	}
+}
+
 func registerV2050AdminDocumentationRoutes(app huma.API) {
 	listEnvelope := func() adminListOutput {
 		return adminListOutput{Body: NewListEnvelope(nil, PageMetadata{Limit: 100, Sort: "created_at DESC"}, "", "v1", zeroServedAt(), "")}
@@ -2028,12 +2832,15 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2024CatalogPublishEnumModes(doc)
 	applyV2029UploadEnumModes(doc)
 	applyV2033ImportParserEnumModes(doc)
+	applyV2050OperatorImportEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/publish", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-image", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/imports/parse-runs/{parse_run_id}/sample", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/imports/parse-runs/{parse_run_id}/handoff", "get", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/mapping/runs/{mapping_run_id}", "get", "header", apiversioning.InternalAPIVersionHeader)
+	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/mapping/profiles/{mapping_profile_id}", "get", "header", apiversioning.InternalAPIVersionHeader)
 	applyOpenAPIExamples(doc, info)
 	applyV2024CatalogFixedScaleExamples(doc)
 	doc["x-zapna-problem-contracts"] = openAPIProblemContracts()
@@ -2204,6 +3011,60 @@ func applyV2033ImportParserEnumModes(doc map[string]any) {
 		for _, field := range item.fields {
 			if property, ok := properties[field].(map[string]any); ok {
 				property["x-zapna-enum-mode"] = "closed"
+			}
+		}
+	}
+}
+
+func applyV2050OperatorImportEnumModes(doc map[string]any) {
+	schemas, ok := openAPISchemas(doc)
+	if !ok {
+		return
+	}
+	for _, item := range []struct {
+		schemaName string
+		fields     []string
+	}{
+		{schemaName: "CreateMappingRunRequest", fields: []string{"mode"}},
+		{schemaName: "MappingRunResponse", fields: []string{"import_kind", "provider_key", "provider_outcome", "state"}},
+		{schemaName: "MappingSuggestionResponse", fields: []string{"suggestion_type", "target_field", "reason_code", "provider_key", "review_state"}},
+		{schemaName: "MappingProfileResponse", fields: []string{"import_kind", "state"}},
+		{schemaName: "CreateCatalogImportRunRequest", fields: []string{"stock_mutation_mode"}},
+		{schemaName: "CatalogImportRunResponse", fields: []string{"stock_mutation_mode", "state"}},
+		{schemaName: "ValidateCatalogImportRunRequest", fields: []string{"stock_mutation_mode"}},
+		{schemaName: "CatalogImportPreviewRow", fields: []string{"decision"}},
+		{schemaName: "RecordCatalogImportDecisionRequest", fields: []string{"decision"}},
+		{schemaName: "CatalogImportDecisionResponse", fields: []string{"decision"}},
+		{schemaName: "CatalogImportApprovalResponse", fields: []string{"state"}},
+		{schemaName: "CatalogImportApplyResponse", fields: []string{"classification", "state"}},
+		{schemaName: "CatalogPublishApplyResponse", fields: []string{"classification"}},
+		{schemaName: "CatalogPublishApplyWarning", fields: []string{"code"}},
+		{schemaName: "CatalogImportRepairRequest", fields: []string{"classification"}},
+		{schemaName: "CatalogImportRepairResponse", fields: []string{"state", "classification"}},
+		{schemaName: "CatalogIdentityEntityRequest", fields: []string{"disposition", "rename_intent"}},
+		{schemaName: "CatalogIdentityEntityBindingResponse", fields: []string{"disposition", "rename_intent"}},
+		{schemaName: "CatalogPublishedImportConfirmationResponse", fields: []string{"import_run_state", "apply_state", "confirmation_state", "projection_state"}},
+	} {
+		schema, ok := schemas[item.schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range item.fields {
+			if property, ok := properties[field].(map[string]any); ok {
+				property["x-zapna-enum-mode"] = "closed"
+			}
+		}
+	}
+	for _, schemaName := range []string{"CatalogImportNormalizedCandidate", "MappingProfileResponse"} {
+		if schema, ok := schemas[schemaName].(map[string]any); ok {
+			if properties, ok := schema["properties"].(map[string]any); ok {
+				if field, ok := properties["fields"].(map[string]any); ok {
+					field["x-zapna-map-key-enum"] = "product-owned-candidate-fields"
+				}
 			}
 		}
 	}
