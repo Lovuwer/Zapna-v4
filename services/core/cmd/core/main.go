@@ -536,6 +536,7 @@ func runtimeRoutesForReconcile(info buildinfo.Info) []apiversioning.RuntimeRoute
 			SchemaVersion:        record.SchemaVersion,
 			Status:               apiversioning.RouteLifecycleStatus(record.LifecycleStatus),
 			AuthClass:            record.AuthClass,
+			IdempotencyRequired:  record.IdempotencyScope != "",
 			ForceUpgradeAllowed:  record.ForceUpgradeAllowed,
 			KillSwitchAllowed:    record.KillSwitchAllowed,
 			MobileImpactRequired: record.MobileImpactRequired,
