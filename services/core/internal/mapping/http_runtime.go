@@ -34,6 +34,8 @@ func (handlers *RuntimeHTTPHandlers) Handler(operationID string) http.HandlerFun
 		return handlers.ActivateProfile
 	case "revokeMappingProfile":
 		return handlers.RevokeProfile
+	case "getMappingProfile":
+		return handlers.ReadProfile
 	case "internalGetMappingRun":
 		return handlers.InternalWorkerRun
 	case "internalGetMappingProfile":
