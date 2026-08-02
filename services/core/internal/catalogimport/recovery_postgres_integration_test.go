@@ -236,7 +236,7 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		IdempotencyKey: "repair-committed-1",
 	}
 	sealRepairFact(t, &command)
-	if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+	if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err != nil {
 		t.Fatalf("validate exact committed agreement: %v", err)
 	}
 	for name, mutate := range map[string]func(*RepairApplyCommand){
@@ -262,7 +262,7 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		t.Run("reject_"+name, func(t *testing.T) {
 			mismatch := command
 			mutate(&mismatch)
-			if _, err := validateCommittedApplyRecovery(locked, mismatch); err == nil || !errors.Is(err, ProblemApplyFailed) {
+			if _, err := validateCommittedApplyRecovery(locked, mismatch, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err == nil || !errors.Is(err, ProblemApplyFailed) {
 				t.Fatalf("agreement mismatch error=%v, want apply failure", err)
 			}
 		})
@@ -317,9 +317,9 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 			}
 			_, err := queries.TransitionCatalogImportRun(ctx, tx, coredb.TransitionCatalogImportRunParams{
 				NewState: state, PreviewHash: hashText, ApprovedDecisionSetHash: hashText,
-				ProvenanceHash: hashText,
+				ProvenanceHash:     hashText,
 				PreviewSummaryJson: []byte(`{"accepted":0,"needs_review":0,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`),
-				ApprovedByActorID: approvedBy, ApprovedAt: at,
+				ApprovedByActorID:  approvedBy, ApprovedAt: at,
 				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 				ImportRunID: importRunID, ExpectedVersion: expected,
 			})

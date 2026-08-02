@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zapna/core/internal/catalog"
 )
 
 const (
@@ -105,6 +107,25 @@ func TestDecodeCatalogImportActionCoordinatesRepairClassifications(t *testing.T)
 	if err := coordinates.ValidActionCoordinates(); err != nil {
 		t.Fatalf("rollback validity: %v", err)
 	}
+	for name, mutate := range map[string]func(*actionCoordinateFacts){
+		"created count":         func(value *actionCoordinateFacts) { count := int32(1); value.CreatedProductCount = &count },
+		"updated listing count": func(value *actionCoordinateFacts) { count := int32(1); value.UpdatedListingCount = &count },
+		"updated stock count":   func(value *actionCoordinateFacts) { count := int32(1); value.UpdatedStockCount = &count },
+		"stock exception count": func(value *actionCoordinateFacts) { count := int32(1); value.StockRebaseExceptionCount = &count },
+		"before hash":           func(value *actionCoordinateFacts) { value.ApplyBeforeHash = validHash() },
+		"after hash":            func(value *actionCoordinateFacts) { value.ApplyAfterHash = validHash() },
+		"applied at":            func(value *actionCoordinateFacts) { appliedAt := time.Now().UTC(); value.ApplyAppliedAt = &appliedAt },
+		"publish ledger":        func(value *actionCoordinateFacts) { value.CatalogPublishLedgerID = actionReceipt },
+		"publish input":         func(value *actionCoordinateFacts) { value.CatalogPublishInputHash = validHash() },
+	} {
+		t.Run("rollback_rejects_partial_"+name, func(t *testing.T) {
+			candidate := rollback
+			mutate(&candidate)
+			if _, err := decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunApplyFailed, 3), candidate); !errors.Is(err, ErrImportRunStateCorrupt) {
+				t.Fatalf("error=%v, want state corruption", err)
+			}
+		})
+	}
 
 	noReceiptRepairRequired := actionCoordinateFactsBase(string(ApplyStateRepairRequired), 3, 5)
 	coordinates, err = decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), noReceiptRepairRequired)
@@ -146,6 +167,35 @@ func TestDecodeCatalogImportActionCoordinatesRepairClassifications(t *testing.T)
 	committed.LinkedReceiptCount, committed.StoredRecordCount, committed.StoredCompletedCount, committed.AuditCount = 1, 1, 1, 1
 	committed.ReceiptPublishLedgerID, committed.ReceiptApplyLedgerID, committed.ReceiptSourceImportRunID = actionReceipt, actionLedgerID, actionRunID
 	committed.ReceiptClassification, committed.ReceiptIdentityBindingSetHash, committed.ReceiptCatalogPublishInputHash, committed.ReceiptBeforeHash, committed.ReceiptAfterHash = string(ReceiptApplied), committed.ApprovedIdentityBindingSetHash, input, before, after
+	receiptRows, productCreated, listingUpdated, listingFanout, stockCreated, stockUpdated := int32(2), int32(1), int32(1), int32(0), int32(1), int32(1)
+	committed.ReceiptApprovedRowCount, committed.ReceiptProductCreatedCount = &receiptRows, &productCreated
+	committed.ReceiptListingUpdatedCount, committed.ReceiptListingFanoutUpdatedCount = &listingUpdated, &listingFanout
+	committed.ReceiptStockCreatedCount, committed.ReceiptStockUpdatedCount = &stockCreated, &stockUpdated
+	committed.CreatedProductCount, committed.UpdatedListingCount, committed.UpdatedStockCount = &productCreated, &listingUpdated, func() *int32 { value := stockCreated + stockUpdated; return &value }()
+	stored := ApplyImportResponse{
+		ImportRunID: actionRunID, ApplyLedgerID: actionLedgerID, PublishLedgerID: actionReceipt,
+		CatalogPublishInputHash: input, IdentityBindingSetHash: committed.ApprovedIdentityBindingSetHash,
+		Classification: string(ReceiptApplied), State: ImportRunApplied, RunVersion: 2, ApplyVersion: 5,
+		Catalog: catalog.PublishApplyResponse{
+			PublishLedgerID: actionReceipt, SourceImportRunID: actionRunID, Classification: string(ReceiptApplied),
+			IdentityBindingSetHash: committed.ApprovedIdentityBindingSetHash, BeforeHash: before, AfterHash: after,
+			RowCounts: catalog.PublishApplyRowCounts{Listing: receiptRows},
+			MutationCounts: catalog.PublishMutationCounts{
+				Created: catalog.PublishApplyRowCounts{Product: productCreated, Stock: stockCreated},
+				Updated: catalog.PublishApplyRowCounts{Listing: listingUpdated, Stock: stockUpdated},
+			},
+			Warnings: []catalog.PublishApplyWarning{}, AppliedAt: appliedAt.Format(time.RFC3339Nano),
+		},
+	}
+	committed.StoredResponseBody, err = json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed.StoredProjectionBody = append([]byte(nil), committed.StoredResponseBody...)
+	committed.StoredResponseHash, err = storedApplyResponseHash(committed.StoredResponseBody)
+	if err != nil {
+		t.Fatal(err)
+	}
 	committed.ReceiptAgreementValid, committed.StoredPayloadValid, committed.AuditPayloadValid, committed.ActorAgreementValid = true, true, true, true
 	coordinates, err = decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), committed)
 	if err != nil || coordinates == nil || coordinates.Repair == nil || coordinates.Repair.Classification != actionCoordinateClassificationCommitted {
@@ -180,7 +230,21 @@ func TestDecodeCatalogImportActionCoordinatesRepairClassifications(t *testing.T)
 		"evidence identity contract": func(value *actionCoordinateFacts) { bad := int16(2); value.EvidenceIdentityContractVersion = &bad },
 		"run version":                func(value *actionCoordinateFacts) { value.ApplyImportRunVersion++; value.EvidenceImportRunVersion++ },
 		"run hash":                   func(value *actionCoordinateFacts) { value.RunPreviewHash = "sha256:" + strings.Repeat("b", 64) },
-		"unknown stored response":    func(value *actionCoordinateFacts) { value.StoredPayloadValid = false },
+		"run/apply preview lineage": func(value *actionCoordinateFacts) {
+			changed := "sha256:" + strings.Repeat("b", 64)
+			value.ApprovedPreviewHash, value.EvidencePreviewHash = changed, changed
+		},
+		"run/apply decision lineage": func(value *actionCoordinateFacts) {
+			changed := "sha256:" + strings.Repeat("b", 64)
+			value.ApprovedDecisionSetHash, value.EvidenceDecisionSetHash = changed, changed
+		},
+		"run/apply identity lineage": func(value *actionCoordinateFacts) {
+			changed := "sha256:" + strings.Repeat("b", 64)
+			value.ApprovedIdentityBindingSetHash, value.EvidenceIdentityBindingSetHash = changed, changed
+		},
+		"unknown stored response":     func(value *actionCoordinateFacts) { value.StoredPayloadValid = false },
+		"divergent stored bytes":      func(value *actionCoordinateFacts) { value.StoredResponseBody = []byte(`{}`) },
+		"divergent stored projection": func(value *actionCoordinateFacts) { value.StoredProjectionBody = []byte(`{}`) },
 	} {
 		t.Run("reject_"+name, func(t *testing.T) {
 			candidate := committed

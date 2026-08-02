@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -153,6 +152,7 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 		case recoveryClassificationRollback:
 			if locked.PublishLedgerID.Valid || locked.ReceiptApplyLedgerID.Valid ||
 				locked.StoredResponseState == "completed" || len(locked.StoredResponseBody) != 0 || locked.AuditCount != 0 ||
+				!catalogApplyTerminalFactsAbsent(locked) ||
 				(locked.ApplyState != "failed" && locked.ApplyState != "repair_required") || (locked.ImportRunState != string(ImportRunRepairRequired) && locked.ImportRunState != string(ImportRunApplyFailed)) {
 				return applyFailedProblem()
 			}
@@ -179,7 +179,10 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 				locked.ReceiptBeforeHash != command.BeforeHash || locked.ReceiptAfterHash != command.AfterHash {
 				return applyFailedProblem()
 			}
-			if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+			if locked.ImportRunVersion <= 1 || locked.Version <= 1 {
+				return applyFailedProblem()
+			}
+			if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err != nil {
 				return err
 			}
 			committedBody = append([]byte(nil), locked.StoredResponseBody...)
@@ -229,6 +232,18 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 	return result, err
 }
 
+func catalogApplyTerminalFactsAbsent(locked db.LockCatalogApplyRecoveryContextRow) bool {
+	return !locked.CreatedProductCount.Valid &&
+		!locked.UpdatedListingCount.Valid &&
+		!locked.UpdatedStockCount.Valid &&
+		!locked.StockRebaseExceptionCount.Valid &&
+		!locked.BeforeHash.Valid &&
+		!locked.AfterHash.Valid &&
+		!locked.AppliedAt.Valid &&
+		!locked.CatalogPublishLedgerID.Valid &&
+		!locked.CatalogPublishInputHash.Valid
+}
+
 func verifyRepairReplay(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope, command RepairApplyCommand, replayed json.RawMessage) error {
 	evidenceID, err := postgresUUID(command.RecoveryEvidenceID)
 	if err != nil {
@@ -254,7 +269,10 @@ func verifyRepairReplay(ctx context.Context, tx db.Tx, queries *db.Queries, ids 
 		return applyFailedProblem()
 	}
 	if command.Classification == recoveryClassificationCommitted {
-		if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+		if locked.ImportRunVersion <= 2 || locked.Version <= 2 {
+			return applyFailedProblem()
+		}
+		if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-2), uint64(locked.Version-2)); err != nil {
 			return err
 		}
 		if locked.ApplyState != "rolled_forward" || locked.ImportRunState != string(ImportRunApplied) ||
@@ -331,7 +349,7 @@ type durableApplyAuditFacts struct {
 	StockRebaseExceptionCount int32  `json:"stock_rebase_exception_count"`
 }
 
-func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow, command RepairApplyCommand) (ApplyImportResponse, error) {
+func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow, command RepairApplyCommand, expectedRunVersion, expectedApplyVersion uint64) (ApplyImportResponse, error) {
 	fail := func() (ApplyImportResponse, error) { return ApplyImportResponse{}, applyFailedProblem() }
 	if command.Agreement.ApplyLedgerID != command.ApplyLedgerID ||
 		locked.CatalogPublishRowsHash != command.CatalogPublishRowsHash ||
@@ -365,14 +383,8 @@ func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow
 	if err != nil || storedHash != command.Agreement.StoredResponseHash {
 		return fail()
 	}
-	var stored ApplyImportResponse
-	decoder := json.NewDecoder(bytes.NewReader(locked.StoredResponseBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&stored); err != nil || decoder.More() {
-		return fail()
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+	stored, err := decodeStrictStoredApplyResponse(locked.StoredResponseBody)
+	if err != nil {
 		return fail()
 	}
 	appliedAt, err := time.Parse(time.RFC3339Nano, stored.Catalog.AppliedAt)
@@ -383,7 +395,7 @@ func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow
 		stored.CatalogPublishInputHash != command.Agreement.CatalogPublishInputHash ||
 		stored.IdentityBindingSetHash != command.Agreement.IdentityBindingSetHash ||
 		stored.Classification != "applied" || stored.State != ImportRunApplied ||
-		locked.ImportRunVersion <= 1 || locked.Version <= 1 || stored.RunVersion != uint64(locked.ImportRunVersion-1) || stored.ApplyVersion != uint64(locked.Version-1) ||
+		expectedRunVersion == 0 || expectedApplyVersion == 0 || stored.RunVersion != expectedRunVersion || stored.ApplyVersion != expectedApplyVersion ||
 		stored.Catalog.PublishLedgerID != command.Agreement.CatalogPublishLedgerID ||
 		stored.Catalog.SourceImportRunID != command.ImportRunID ||
 		stored.Catalog.IdentityBindingSetHash != command.Agreement.IdentityBindingSetHash ||

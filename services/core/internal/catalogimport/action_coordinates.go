@@ -2,6 +2,7 @@ package catalogimport
 
 import (
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,8 @@ type actionCoordinateFacts struct {
 	StoredRecordCount    int64
 	StoredCompletedCount int64
 	StoredResponseHash   string
+	StoredResponseBody   []byte
+	StoredProjectionBody []byte
 	StoredPayloadValid   bool
 	AuditCount           int64
 	AuditPayloadValid    bool
@@ -162,7 +165,14 @@ func decodeCatalogImportActionCoordinates(detail ImportRunDetail, facts actionCo
 	if facts.ApprovedRowCount == nil || *facts.ApprovedRowCount < 0 {
 		return nil, ErrImportRunStateCorrupt
 	}
-	if facts.RunPreviewHash != detail.PreviewHash || facts.RunApprovedDecisionSetHash != detail.ApprovedDecisionSetHash || facts.RunProvenanceHash != facts.ApprovedProvenanceHash || facts.RunIdentityBindingSetHash != detail.IdentityBindingSetHash || facts.RunApprovedByActorID == "" || facts.RunApprovedByActorID != facts.EvidenceApprovedByActorID || facts.RunApprovedByActorID != facts.ApplyApprovedByActorID || facts.ApplyAppliedByActorID != catalogApplyServiceActorID || facts.ApplyAppliedByActorID == facts.ApplyApprovedByActorID || facts.EvidenceApprovedAt == nil || facts.RunApprovedAt == nil || !facts.EvidenceApprovedAt.Equal(*facts.RunApprovedAt) {
+	if facts.RunPreviewHash != detail.PreviewHash || facts.RunPreviewHash != facts.ApprovedPreviewHash ||
+		facts.RunApprovedDecisionSetHash != detail.ApprovedDecisionSetHash || facts.RunApprovedDecisionSetHash != facts.ApprovedDecisionSetHash ||
+		facts.RunProvenanceHash != facts.ApprovedProvenanceHash ||
+		facts.RunIdentityBindingSetHash != detail.IdentityBindingSetHash || facts.RunIdentityBindingSetHash != facts.ApprovedIdentityBindingSetHash ||
+		facts.RunApprovedByActorID == "" || facts.RunApprovedByActorID != facts.EvidenceApprovedByActorID ||
+		facts.RunApprovedByActorID != facts.ApplyApprovedByActorID ||
+		facts.ApplyAppliedByActorID != catalogApplyServiceActorID || facts.ApplyAppliedByActorID == facts.ApplyApprovedByActorID ||
+		facts.EvidenceApprovedAt == nil || facts.RunApprovedAt == nil || !facts.EvidenceApprovedAt.Equal(*facts.RunApprovedAt) {
 		return nil, ErrImportRunStateCorrupt
 	}
 
@@ -197,13 +207,13 @@ func decodeCatalogImportActionCoordinates(detail ImportRunDetail, facts actionCo
 		return nil, ErrImportRunStateCorrupt
 	}
 	if facts.StoredRecordCount != 0 || facts.AuditCount != 0 {
-		if facts.ApplyState != string(ApplyStateRepairRequired) || facts.LinkedReceiptCount != 1 || facts.StoredRecordCount != 1 || facts.StoredCompletedCount != 1 || facts.AuditCount != 1 || !facts.ReceiptAgreementValid || !facts.StoredPayloadValid || !facts.AuditPayloadValid || !facts.ActorAgreementValid || facts.ApplyAppliedAt == nil {
+		if facts.ApplyState != string(ApplyStateRepairRequired) || facts.LinkedReceiptCount != 1 || facts.StoredRecordCount != 1 || facts.StoredCompletedCount != 1 || facts.AuditCount != 1 || !facts.ReceiptAgreementValid || !facts.StoredPayloadValid || !facts.AuditPayloadValid || !facts.ActorAgreementValid || facts.ApplyAppliedAt == nil || !validActionCoordinateStoredResponse(facts) {
 			return nil, ErrImportRunStateCorrupt
 		}
 		return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationCommitted)
 	}
 	if facts.LinkedReceiptCount == 0 {
-		if facts.ApplyState == string(ApplyStateFailed) || facts.ApplyState == string(ApplyStateRepairRequired) {
+		if (facts.ApplyState == string(ApplyStateFailed) || facts.ApplyState == string(ApplyStateRepairRequired)) && actionCoordinateTerminalFactsAbsent(facts) {
 			return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationRollback)
 		}
 		return nil, ErrImportRunStateCorrupt
@@ -218,6 +228,72 @@ func decodeCatalogImportActionCoordinates(detail ImportRunDetail, facts actionCo
 		return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationAmbiguous)
 	}
 	return nil, ErrImportRunStateCorrupt
+}
+
+func actionCoordinateTerminalFactsAbsent(facts actionCoordinateFacts) bool {
+	return facts.CreatedProductCount == nil &&
+		facts.UpdatedListingCount == nil &&
+		facts.UpdatedStockCount == nil &&
+		facts.StockRebaseExceptionCount == nil &&
+		facts.ApplyBeforeHash == "" &&
+		facts.ApplyAfterHash == "" &&
+		facts.ApplyAppliedAt == nil &&
+		facts.CatalogPublishLedgerID == "" &&
+		facts.CatalogPublishInputHash == ""
+}
+
+func validActionCoordinateStoredResponse(facts actionCoordinateFacts) bool {
+	if facts.ImportRunVersion <= 1 || facts.ApplyLedgerVersion <= 1 ||
+		facts.ApplyAppliedAt == nil ||
+		facts.ReceiptApprovedRowCount == nil ||
+		facts.ReceiptProductCreatedCount == nil ||
+		facts.ReceiptListingUpdatedCount == nil ||
+		facts.ReceiptListingFanoutUpdatedCount == nil ||
+		facts.ReceiptStockCreatedCount == nil ||
+		facts.ReceiptStockUpdatedCount == nil ||
+		facts.CreatedProductCount == nil ||
+		facts.UpdatedListingCount == nil ||
+		facts.UpdatedStockCount == nil {
+		return false
+	}
+	responseHash, err := storedApplyResponseHash(facts.StoredResponseBody)
+	if err != nil || responseHash != facts.StoredResponseHash {
+		return false
+	}
+	stored, err := decodeStrictStoredApplyResponse(facts.StoredResponseBody)
+	if err != nil {
+		return false
+	}
+	projected, err := decodeStrictStoredApplyResponse(facts.StoredProjectionBody)
+	if err != nil || !reflect.DeepEqual(stored, projected) {
+		return false
+	}
+	appliedAt, err := time.Parse(time.RFC3339Nano, stored.Catalog.AppliedAt)
+	return err == nil &&
+		stored.ImportRunID == facts.ImportRunID &&
+		stored.ApplyLedgerID == facts.ApplyLedgerID &&
+		stored.PublishLedgerID == facts.ReceiptPublishLedgerID &&
+		stored.CatalogPublishInputHash == facts.CatalogPublishInputHash &&
+		stored.IdentityBindingSetHash == facts.ApprovedIdentityBindingSetHash &&
+		stored.Classification == string(ReceiptApplied) &&
+		stored.State == ImportRunApplied &&
+		stored.RunVersion == facts.ImportRunVersion-1 &&
+		stored.ApplyVersion == facts.ApplyLedgerVersion-1 &&
+		stored.Catalog.PublishLedgerID == facts.ReceiptPublishLedgerID &&
+		stored.Catalog.SourceImportRunID == facts.ImportRunID &&
+		stored.Catalog.Classification == string(ReceiptApplied) &&
+		stored.Catalog.IdentityBindingSetHash == facts.ApprovedIdentityBindingSetHash &&
+		stored.Catalog.BeforeHash == facts.ApplyBeforeHash &&
+		stored.Catalog.AfterHash == facts.ApplyAfterHash &&
+		appliedAt.Equal(facts.ApplyAppliedAt.Truncate(time.Second)) &&
+		stored.Catalog.RowCounts.Listing == *facts.ReceiptApprovedRowCount &&
+		stored.Catalog.MutationCounts.Created.Product == *facts.ReceiptProductCreatedCount &&
+		stored.Catalog.MutationCounts.Created.Product == *facts.CreatedProductCount &&
+		stored.Catalog.MutationCounts.Updated.Listing == *facts.ReceiptListingUpdatedCount &&
+		stored.Catalog.MutationCounts.Updated.Listing+*facts.ReceiptListingFanoutUpdatedCount == *facts.UpdatedListingCount &&
+		stored.Catalog.MutationCounts.Created.Stock == *facts.ReceiptStockCreatedCount &&
+		stored.Catalog.MutationCounts.Updated.Stock == *facts.ReceiptStockUpdatedCount &&
+		stored.Catalog.MutationCounts.Created.Stock+stored.Catalog.MutationCounts.Updated.Stock == *facts.UpdatedStockCount
 }
 
 func validIdentityContractVersion(value *int16) bool {

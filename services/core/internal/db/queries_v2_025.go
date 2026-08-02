@@ -2942,6 +2942,8 @@ stored_material AS (
 stored_stats AS (
   SELECT count(*)::bigint AS stored_record_count,
          count(*) FILTER (WHERE material.state='completed')::bigint AS stored_completed_count,
+         (array_agg(material.body))[1]::bytea AS stored_response_body,
+         (array_agg(material.response_body))[1]::jsonb AS stored_projection_body,
          max(CASE WHEN material.body IS NOT NULL THEN
            ('sha256:' || encode(sha256(
              convert_to('zapna.catalog-import.apply-stored-response.v1', 'UTF8')
@@ -3018,11 +3020,11 @@ stored_stats AS (
            AND material.response_body->'catalog'->>'identity_binding_set_hash' = material.receipt_identity_hash
            AND material.response_body->'catalog'->>'before_hash' = material.apply_before_hash
            AND material.response_body->'catalog'->>'after_hash' = material.apply_after_hash
-           AND (material.response_body->'catalog'->'row_counts'->>'listing')::integer = material.receipt_approved_rows
-           AND (material.response_body->'catalog'->'mutation_counts'->'created'->>'product')::integer = material.receipt_products
-           AND (material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing')::integer = material.receipt_listing_updated
-           AND ((material.response_body->'catalog'->'mutation_counts'->'created'->>'stock')::integer +
-                (material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock')::integer) = material.receipt_stock
+            AND (CASE WHEN material.response_body->'catalog'->'row_counts'->>'listing' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'row_counts'->>'listing')::integer ELSE NULL END) = material.receipt_approved_rows
+            AND (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'created'->>'product' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'created'->>'product')::integer ELSE NULL END) = material.receipt_products
+            AND (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing')::integer ELSE NULL END) = material.receipt_listing_updated
+            AND ((CASE WHEN material.response_body->'catalog'->'mutation_counts'->'created'->>'stock' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'created'->>'stock')::integer ELSE NULL END) +
+                 (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock')::integer ELSE NULL END)) = material.receipt_stock
          ) AS stored_payload_valid
   FROM stored_material material
 ),
@@ -3128,6 +3130,8 @@ SELECT
   COALESCE(receipt_proof.receipt_agreement_valid, false) AS receipt_agreement_valid,
   COALESCE(stored_stats.stored_record_count, 0)::bigint AS stored_record_count,
   COALESCE(stored_stats.stored_completed_count, 0)::bigint AS stored_completed_count,
+  stored_stats.stored_response_body,
+  stored_stats.stored_projection_body,
   stored_stats.stored_response_hash,
   COALESCE(stored_stats.stored_payload_valid, false) AS stored_payload_valid,
   COALESCE(audit_stats.audit_count, 0)::bigint AS audit_count,
@@ -3220,6 +3224,8 @@ type ReadCatalogImportActionCoordinatesRow struct {
 	ReceiptAgreementValid            bool
 	StoredRecordCount                int64
 	StoredCompletedCount             int64
+	StoredResponseBody               []byte
+	StoredProjectionBody             []byte
 	StoredResponseHash               pgtype.Text
 	StoredPayloadValid               bool
 	AuditCount                       int64
@@ -3305,6 +3311,8 @@ func (q *Queries) ReadCatalogImportActionCoordinates(ctx context.Context, db DBT
 		&i.ReceiptAgreementValid,
 		&i.StoredRecordCount,
 		&i.StoredCompletedCount,
+		&i.StoredResponseBody,
+		&i.StoredProjectionBody,
 		&i.StoredResponseHash,
 		&i.StoredPayloadValid,
 		&i.AuditCount,

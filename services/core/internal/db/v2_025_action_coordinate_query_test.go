@@ -42,6 +42,8 @@ func TestV2025ActionCoordinateQueryShape(t *testing.T) {
 		"selected_apply_ledger_count",
 		"linked_receipt_count",
 		"stored_record_count",
+		"stored_response_body",
+		"stored_projection_body",
 		"audit_count",
 		"receipt_agreement_valid",
 	} {
