@@ -123,7 +123,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 			}
 			pagination, ok := op.Extensions["x-zapna-pagination"].(*PaginationMetadata)
 			if !ok || pagination == nil || !slices.Equal(pagination.CursorFields, wantCursorFields) ||
-				pagination.DefaultLimit != 100 || pagination.MaxLimit != 200 {
+				pagination.DefaultLimit != 100 || pagination.MaxLimit != 200 || pagination.AllowedFilters == nil {
 				t.Fatalf("route %s OpenAPI pagination = %#v", record.OperationID, op.Extensions["x-zapna-pagination"])
 			}
 		}

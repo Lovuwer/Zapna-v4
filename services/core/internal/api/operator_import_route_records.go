@@ -109,9 +109,10 @@ func catalogImportRouteRecords() []RouteRecord {
 			"staged_row_id",
 			"row_sha256",
 		},
-		DefaultSort:  "source_sheet_name ASC, source_row_number ASC, staged_row_id ASC, row_sha256 ASC",
-		DefaultLimit: 100,
-		MaxLimit:     200,
+		DefaultSort:    "source_sheet_name ASC, source_row_number ASC, staged_row_id ASC, row_sha256 ASC",
+		DefaultLimit:   100,
+		MaxLimit:       200,
+		AllowedFilters: []string{},
 	}
 	return records
 }

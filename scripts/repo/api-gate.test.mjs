@@ -502,6 +502,72 @@ test("V2-033 API gate uses current route roots and bounds parser staging routes"
   }
 });
 
+test("V2-050 API gate allows only the frozen operator-import route roots", () => {
+  for (const path of [
+    "/v1/mapping/runs",
+    "/v1/mapping/runs/{mapping_run_id}",
+    "/v1/mapping/runs/{mapping_run_id}/suggestions",
+    "/v1/mapping/runs/{mapping_run_id}/profiles",
+    "/v1/mapping/suggestions/{suggestion_id}/decision",
+    "/v1/mapping/profiles/{mapping_profile_id}/activate",
+    "/v1/mapping/profiles/{mapping_profile_id}/revoke",
+    "/v1/catalog-import/runs",
+    "/v1/catalog-import/runs/{import_run_id}",
+    "/v1/catalog-import/runs/{import_run_id}/validate",
+    "/v1/catalog-import/runs/{import_run_id}/preview",
+    "/v1/catalog-import/rows/{decision_id}",
+    "/v1/catalog-import/rows/{decision_id}/identity-binding",
+    "/v1/catalog-import/runs/{import_run_id}/approve",
+    "/v1/catalog-import/runs/{import_run_id}/apply",
+    "/v1/catalog-import/runs/{import_run_id}/repair",
+    "/v1/operator/commercial-configuration",
+    "/v1/operator/commercial-configuration/activations",
+    "/v1/operator/imports/{import_run_id}/published-confirmation",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-050"), true, path);
+  }
+  for (const path of [
+    "/v1/mapping/runs",
+    "/v1/mapping/runs/{mapping_run_id}/suggestions",
+    "/v1/catalog-import/runs",
+    "/v1/catalog-import/runs/{import_run_id}/preview",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-026"), false, `V2-026: ${path}`);
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), false, `V2-033: ${path}`);
+  }
+  for (const path of [
+    "/v1/mapping/runs/{id}/publish",
+    "/v1/catalog-import/runs/{import_run_id}/unknown",
+    "/v1/catalog-import/rows/{decision_id}/identity-binding/extra",
+    "/v1/operator/imports/{import_run_id}/published-confirmation/debug",
+  ]) {
+    assert.equal(apiGate.isAllowedAPIPath(path, "V2-050"), false, path);
+  }
+});
+
+test("V2-050 API gate binds operator-import idempotency scopes to exact routes", async () => {
+  const makeOperation = (scope) => ({
+    ...validLintOperation(),
+    operationId: "createMappingRun",
+    "x-zapna-package-export": "createMappingRun",
+    "x-zapna-idempotency-scope": scope,
+  });
+  for (const [scope, expected] of [
+    ["v2-035.mapping.run.create.v1", "pass"],
+    ["v2-035.mapping.suggestion.decision.v1", "fail"],
+    ["catalog_import.create", "fail"],
+  ]) {
+    const root = join(tmpdir(), `zapna-api-lint-v2-050-scope-${process.pid}-${Date.now()}-${scope.replaceAll(/[^a-z0-9]+/gi, "-")}`);
+    await writeLintFixture(root, {
+      method: "post",
+      path: "/v1/mapping/runs",
+      operation: makeOperation(scope),
+    });
+    const checks = await apiGate.lintOpenAPI(root, "V2-050");
+    assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, expected, scope);
+  }
+});
+
 test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", async (t) => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-033-contract-mutations");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");

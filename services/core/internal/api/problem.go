@@ -130,6 +130,7 @@ func ProblemCodeSpecs() []ProblemCodeSpec {
 		catalogProblemCodeSpecs(),
 		uploadProblemCodeSpecs(),
 		importParserProblemCodeSpecs(),
+		operatorImportProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -141,6 +142,7 @@ func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
 		catalogProblemCodeSpecs(),
 		uploadProblemCodeSpecs(),
 		importParserProblemCodeSpecs(),
+		operatorImportProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -156,6 +158,34 @@ func importParserProblemCodeSpecs() []ProblemCodeSpec {
 		{Code: "import_parser.no_data_rows", Title: "No data rows", Status: 422, Detail: "The stock-sheet contains no data rows."},
 		{Code: "import_parser.wrong_store_or_outlet", Title: "Not found", Status: 404, Detail: "The requested upload was not found."},
 		{Code: "import_parser.feature_disabled", Title: "Parser temporarily unavailable", Status: 503, Retryable: true, Detail: "New parse work is temporarily unavailable."},
+	}
+}
+
+func operatorImportProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "mapping.parse_run_not_staged", Title: "Parse run not staged", Status: 409, Detail: "The parse run is not staged for mapping."},
+		{Code: "mapping.provider_disabled", Title: "Mapping provider disabled", Status: 503, Retryable: true, Detail: "The mapping provider is not enabled."},
+		{Code: "mapping.provider_unavailable", Title: "Mapping provider unavailable", Status: 503, Retryable: true, Detail: "The mapping provider is unavailable."},
+		{Code: "mapping.structured_output_invalid", Title: "Invalid mapping output", Status: 422, Detail: "The mapping provider returned an invalid structured result."},
+		{Code: "mapping.prompt_injection_detected", Title: "Unsafe mapping input", Status: 422, Detail: "The mapping input was rejected by the safety boundary."},
+		{Code: "mapping.target_field_not_allowed", Title: "Mapping target not allowed", Status: 422, Detail: "The mapping target field is not allowed."},
+		{Code: "mapping.required_field_missing", Title: "Required mapping field missing", Status: 422, Detail: "A required mapping field is missing."},
+		{Code: "mapping.approval_required", Title: "Mapping approval required", Status: 409, Detail: "The mapping profile requires approval before use."},
+		{Code: "mapping.feature_disabled", Title: "Mapping temporarily unavailable", Status: 503, Retryable: true, Detail: "Mapping suggestions are temporarily unavailable."},
+		{Code: "mapping.stale_version", Title: "Stale mapping version", Status: 409, Retryable: true, Detail: "The mapping version no longer matches."},
+		{Code: "catalog_import.parse_run_not_staged", Title: "Parse run not staged", Status: 409, Detail: "The parse run is not staged for catalog import."},
+		{Code: "catalog_import.mapping_profile_required", Title: "Mapping profile required", Status: 422, Detail: "A mapping profile is required for this catalog import."},
+		{Code: "catalog_import.validation_failed", Title: "Catalog import validation failed", Status: 422, Detail: "The catalog import failed deterministic validation."},
+		{Code: "catalog_import.price_above_mrp", Title: "Price above MRP", Status: 422, Detail: "A catalog price exceeds the allowed MRP."},
+		{Code: "catalog_import.missing_required_field", Title: "Required catalog field missing", Status: 422, Detail: "A required catalog field is missing."},
+		{Code: "catalog_import.duplicate_identity", Title: "Duplicate catalog identity", Status: 409, Detail: "The catalog identity conflicts with another import row."},
+		{Code: "catalog_import.unsafe_image", Title: "Unsafe catalog image", Status: 422, Detail: "The catalog image was rejected by the safety boundary."},
+		{Code: "catalog_import.preview_stale", Title: "Stale catalog preview", Status: 409, Retryable: true, Detail: "The catalog preview is stale and must be regenerated."},
+		{Code: "catalog_import.approval_required", Title: "Catalog import approval required", Status: 409, Detail: "The catalog import requires approval before apply."},
+		{Code: "catalog_import.apply_failed", Title: "Catalog import apply failed", Status: 503, Retryable: true, Detail: "The catalog import apply operation failed safely."},
+		{Code: "catalog_import.stock_observation_time_required", Title: "Stock observation time required", Status: 422, Detail: "Stock mutation requires an observation time."},
+		{Code: "catalog_import.stock_rebase_conflict", Title: "Stock rebase conflict", Status: 409, Retryable: true, Detail: "The stock rebase no longer matches the expected state."},
+		{Code: "catalog_import.feature_disabled", Title: "Catalog import temporarily unavailable", Status: 503, Retryable: true, Detail: "Catalog import is temporarily unavailable."},
 	}
 }
 

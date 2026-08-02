@@ -254,6 +254,42 @@ const REQUIRED_V2_050_META_ROUTES = [
   "/v1/openapi.json",
   "/v1/_meta/support/blocked-client",
 ];
+const V2_050_OPERATOR_IMPORT_ROUTE_PATHS = new Set([
+  "/v1/mapping/runs",
+  "/v1/mapping/runs/{mapping_run_id}",
+  "/v1/mapping/runs/{mapping_run_id}/suggestions",
+  "/v1/mapping/runs/{mapping_run_id}/profiles",
+  "/v1/mapping/suggestions/{suggestion_id}/decision",
+  "/v1/mapping/profiles/{mapping_profile_id}/activate",
+  "/v1/mapping/profiles/{mapping_profile_id}/revoke",
+  "/v1/catalog-import/runs",
+  "/v1/catalog-import/runs/{import_run_id}",
+  "/v1/catalog-import/runs/{import_run_id}/validate",
+  "/v1/catalog-import/runs/{import_run_id}/preview",
+  "/v1/catalog-import/rows/{decision_id}",
+  "/v1/catalog-import/rows/{decision_id}/identity-binding",
+  "/v1/catalog-import/runs/{import_run_id}/approve",
+  "/v1/catalog-import/runs/{import_run_id}/apply",
+  "/v1/catalog-import/runs/{import_run_id}/repair",
+  "/v1/operator/commercial-configuration",
+  "/v1/operator/commercial-configuration/activations",
+  "/v1/operator/imports/{import_run_id}/published-confirmation",
+]);
+const V2_050_OPERATOR_IMPORT_IDEMPOTENCY_SCOPES = new Map([
+  ["post /v1/mapping/runs", "v2-035.mapping.run.create.v1"],
+  ["post /v1/mapping/suggestions/{suggestion_id}/decision", "v2-035.mapping.suggestion.decision.v1"],
+  ["post /v1/mapping/runs/{mapping_run_id}/profiles", "v2-035.mapping.profile.create.v1"],
+  ["post /v1/mapping/profiles/{mapping_profile_id}/activate", "v2-035.mapping.profile.activate.v1"],
+  ["post /v1/mapping/profiles/{mapping_profile_id}/revoke", "v2-035.mapping.profile.revoke.v1"],
+  ["post /v1/catalog-import/runs", "catalog_import.create"],
+  ["post /v1/catalog-import/runs/{import_run_id}/validate", "catalog_import.validate"],
+  ["post /v1/catalog-import/rows/{decision_id}", "catalog_import.decision"],
+  ["post /v1/catalog-import/rows/{decision_id}/identity-binding", "catalog_import.identity_binding"],
+  ["post /v1/catalog-import/runs/{import_run_id}/approve", "catalog_import.approve"],
+  ["post /v1/catalog-import/runs/{import_run_id}/apply", "catalog_import.apply"],
+  ["post /v1/catalog-import/runs/{import_run_id}/repair", "catalog_import.repair"],
+  ["post /v1/operator/commercial-configuration/activations", "commercial.configuration.activate.v1"],
+]);
 const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-033", "V2-050"]);
 const V2_033_IMPORT_PARSER_ROUTES = [
   { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
@@ -775,7 +811,9 @@ export async function lintOpenAPI(root) {
         const v2033StableScope = method.toLowerCase() === "post" &&
           path === "/v1/imports/parse-runs" &&
           operation["x-zapna-idempotency-scope"] === "import_parser.parse_run.create";
-        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
+        const v2050OperatorImportStableScope = spec === "V2-050" &&
+          V2_050_OPERATOR_IMPORT_IDEMPOTENCY_SCOPES.get(`${method.toLowerCase()} ${path}`) === operation["x-zapna-idempotency-scope"];
+        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope || v2050OperatorImportStableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
         const usesProviderEventKey = operation["x-zapna-auth-class"] === "provider_signature";
         if (!usesProviderEventKey) {
           checks.push(check(hasRequiredIdempotencyKeyParameter(operation, openapi), "API-LINT-V2-004-IDEMPOTENCY-KEY", `${opPath} exposes required Idempotency-Key header.`, `${opPath} must expose Idempotency-Key as a required header parameter for mutating HTTP idempotency.`, [OPENAPI_PATH]));
@@ -3910,16 +3948,17 @@ export function isAllowedAPIPath(path, spec) {
   if (spec === "V2-029") return isAllowedV2029Path(path);
   if (spec === "V2-032") return isAllowedV2032Path(path);
   if (!usesCurrentAPIRouteRoots(spec)) return isAllowedV2004Path(path);
-  return isAllowedV2024OwnedPath(path) || isAllowedCurrentAPIPath(path);
+  return isAllowedV2024OwnedPath(path) || isAllowedCurrentAPIPath(path, spec);
 }
 
 function isAllowedV2029Path(path) {
-  return isAllowedV2024OwnedPath(path) || isAllowedCurrentAPIPath(path);
+  return isAllowedV2024OwnedPath(path) || isAllowedCurrentAPIPath(path, "V2-029");
 }
 
-function isAllowedCurrentAPIPath(path) {
+function isAllowedCurrentAPIPath(path, spec = "V2-050") {
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
   if (isStaticAssetPath(path)) return true;
+  if (spec === "V2-050" && V2_050_OPERATOR_IMPORT_ROUTE_PATHS.has(path)) return true;
   if (!isCanonicalVersionedAPIPathTemplate(path)) return false;
   if (path === "/v1/_meta" || path.startsWith("/v1/_meta/")) return true;
   if (

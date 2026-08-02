@@ -155,10 +155,41 @@ func TestOpenAPIV2050OperatorImportSchemasStayWithinReviewedBoundary(t *testing.
 	}
 	for _, tc := range []struct {
 		schema, field string
-	}{{"MappingRunResponse", "state"}, {"CatalogImportRunResponse", "state"}, {"CatalogPublishedImportConfirmationResponse", "confirmation_state"}} {
+	}{
+		{"MappingRunResponse", "state"},
+		{"CatalogImportRunResponse", "state"},
+		{"CatalogPublishedImportConfirmationResponse", "confirmation_state"},
+		{"CatalogImportObservation", "kind"},
+		{"CatalogImportObservation", "precision"},
+		{"CatalogImportObservationRequest", "kind"},
+		{"CatalogImportObservationRequest", "precision"},
+		{"CatalogImportPreviewInputRow", "decision"},
+		{"ReviewMappingSuggestionRequest", "decision"},
+	} {
 		property := openAPISchemaProperty(t, doc, tc.schema, tc.field)
 		if property["x-zapna-enum-mode"] != "closed" {
 			t.Fatalf("%s.%s enum mode = %#v, want closed", tc.schema, tc.field, property["x-zapna-enum-mode"])
+		}
+	}
+	for _, code := range []string{
+		"mapping.parse_run_not_staged", "mapping.provider_disabled", "mapping.provider_unavailable",
+		"mapping.structured_output_invalid", "mapping.prompt_injection_detected", "mapping.target_field_not_allowed",
+		"mapping.required_field_missing", "mapping.approval_required", "mapping.feature_disabled", "mapping.stale_version",
+		"catalog_import.parse_run_not_staged", "catalog_import.mapping_profile_required", "catalog_import.validation_failed",
+		"catalog_import.price_above_mrp", "catalog_import.missing_required_field", "catalog_import.duplicate_identity",
+		"catalog_import.unsafe_image", "catalog_import.preview_stale", "catalog_import.approval_required",
+		"catalog_import.apply_failed", "catalog_import.stock_observation_time_required", "catalog_import.stock_rebase_conflict",
+		"catalog_import.feature_disabled",
+	} {
+		found := false
+		for _, value := range ProblemEnvelopeCodeValues() {
+			if value == code {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("ProblemEnvelope code enum is missing %q", code)
 		}
 	}
 }
