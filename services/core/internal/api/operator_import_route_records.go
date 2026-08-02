@@ -102,6 +102,10 @@ func catalogImportRouteRecords() []RouteRecord {
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/apply", "applyCatalogImportRun", "catalog.import.apply", "ApplyCatalogImportRunRequest", "CatalogImportApplyEnvelope", "catalog_import.applied", "catalog_import.apply"),
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/repair", "repairCatalogImportRun", "catalog.import.repair", "RepairCatalogImportRunRequest", "CatalogImportRepairEnvelope", "catalog_import.repaired", "catalog_import.repair"),
 	}
+	rowActionCoordinate := operatorImportBearerRecord(http.MethodGet, "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate", "getCatalogImportRowActionCoordinate", "catalog.import.decision.write", "GetCatalogImportRowActionCoordinateRequest", "CatalogImportRowActionCoordinateEnvelope", "catalog_import.row_action_coordinate_read")
+	rowActionCoordinate.CatalogGuard = "catalog_import.validate.enabled"
+	rowActionCoordinate.ErrorCodes = append(rowActionCoordinate.ErrorCodes, "catalog_import.feature_disabled")
+	records = append(records, normalizeRouteRecord(rowActionCoordinate))
 	records[3].Pagination = &PaginationMetadata{
 		CursorFields: []string{
 			"source_sheet_name",
@@ -186,7 +190,9 @@ func mappingRouteRecords() []RouteRecord {
 	revoke.ExpectedVersionFields = []string{"body.expected_version"}
 	revoke.StepUpAction = "mapping_profile_revoke"
 
-	return []RouteRecord{normalizeRouteRecord(create), normalizeRouteRecord(read), normalizeRouteRecord(suggestions), normalizeRouteRecord(decide), normalizeRouteRecord(profileCreate), normalizeRouteRecord(activate), normalizeRouteRecord(revoke)}
+	profileRead := mappingBearerRecord("getMappingProfile", http.MethodGet, "/v1/mapping/profiles/{mapping_profile_id}", "mapping.profile.read", "GetMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile_read")
+
+	return []RouteRecord{normalizeRouteRecord(create), normalizeRouteRecord(read), normalizeRouteRecord(suggestions), normalizeRouteRecord(decide), normalizeRouteRecord(profileCreate), normalizeRouteRecord(activate), normalizeRouteRecord(revoke), normalizeRouteRecord(profileRead)}
 }
 
 func mappingInternalRouteRecords() []RouteRecord {

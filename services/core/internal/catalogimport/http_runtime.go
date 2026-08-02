@@ -76,6 +76,15 @@ type importRunWire struct {
 	ApprovedDecisionSetHash string                 `json:"approved_decision_set_hash,omitempty"`
 	IdentityBindingSetHash  string                 `json:"identity_binding_set_hash,omitempty"`
 	Summary                 *PreviewSummary        `json:"summary,omitempty"`
+	ActionCoordinates       *CatalogImportActionCoordinates `json:"action_coordinates,omitempty"`
+}
+
+type rowActionCoordinateWire struct {
+	DecisionID      string `json:"decision_id"`
+	ImportRunID     string `json:"import_run_id"`
+	StagedRowID     string `json:"staged_row_id"`
+	RunVersion      uint64 `json:"run_version"`
+	DecisionVersion uint64 `json:"decision_version"`
 }
 
 type previewPageWire struct {
@@ -260,6 +269,34 @@ func (handlers *HTTPHandlers) ReadRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[importRunWire]{Data: importRunFromDetail(result), Meta: handlers.meta(request.RequestID)})
+}
+
+func (handlers *HTTPHandlers) ReadRowActionCoordinate(w http.ResponseWriter, r *http.Request) {
+	request, ok := handlers.authorized(w, r, string(CapabilityDecisionWrite))
+	if !ok {
+		return
+	}
+	runID := strings.TrimSpace(chi.URLParam(r, "import_run_id"))
+	stagedRowID := strings.TrimSpace(chi.URLParam(r, "staged_row_id"))
+	if !canonicalCatalogUUID(runID) || !canonicalCatalogUUID(stagedRowID) || handlers.config.Service == nil {
+		writeCatalogImportProblem(w, request.RequestID, map[bool]string{true: "system.dependency_unready", false: "request.validation_failed"}[handlers.config.Service == nil])
+		return
+	}
+	result, err := handlers.config.Service.ReadRowActionCoordinate(r.Context(), request.scope(), RowActionCoordinateQuery{
+		ImportRunID: runID, StagedRowID: stagedRowID,
+	})
+	if err != nil {
+		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if !canonicalCatalogUUID(result.DecisionID) || result.ImportRunID != runID || result.StagedRowID != stagedRowID || result.RunVersion == 0 || result.DecisionVersion == 0 {
+		writeCatalogImportProblem(w, request.RequestID, "system.dependency_unready")
+		return
+	}
+	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[rowActionCoordinateWire]{Data: rowActionCoordinateWire{
+		DecisionID: result.DecisionID, ImportRunID: result.ImportRunID, StagedRowID: result.StagedRowID,
+		RunVersion: result.RunVersion, DecisionVersion: result.DecisionVersion,
+	}, Meta: handlers.meta(request.RequestID)})
 }
 
 func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request) {
@@ -629,7 +666,7 @@ func importRunWireFromCreate(value ImportRun) importRunWire {
 }
 
 func importRunFromDetail(value ImportRunDetail) importRunWire {
-	return importRunWire{ImportRunID: value.ImportRunID, ParseRunID: value.ParseRunID, ParseRunVersion: value.ParseRunVersion, MappingProfile: value.MappingProfile, StockMutationMode: value.StockMutationMode, State: value.State, Version: value.Version, PreviewHash: value.PreviewHash, ApprovedDecisionSetHash: value.ApprovedDecisionSetHash, IdentityBindingSetHash: value.IdentityBindingSetHash, Summary: value.Summary}
+	return importRunWire{ImportRunID: value.ImportRunID, ParseRunID: value.ParseRunID, ParseRunVersion: value.ParseRunVersion, MappingProfile: value.MappingProfile, StockMutationMode: value.StockMutationMode, State: value.State, Version: value.Version, PreviewHash: value.PreviewHash, ApprovedDecisionSetHash: value.ApprovedDecisionSetHash, IdentityBindingSetHash: value.IdentityBindingSetHash, Summary: value.Summary, ActionCoordinates: value.ActionCoordinates}
 }
 
 func encodePreviewCursor(value RowCoordinate) string {

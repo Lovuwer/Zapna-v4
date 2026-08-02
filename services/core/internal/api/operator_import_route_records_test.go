@@ -24,6 +24,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"createMappingProfile":                   {http.MethodPost, "/v1/mapping/runs/{mapping_run_id}/profiles", "CreateMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.create", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.create.v1", false, false},
 		"activateMappingProfile":                 {http.MethodPost, "/v1/mapping/profiles/{mapping_profile_id}/activate", "ActivateMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.activate", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.activate.v1", false, false},
 		"revokeMappingProfile":                   {http.MethodPost, "/v1/mapping/profiles/{mapping_profile_id}/revoke", "RevokeMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.revoke", "operator_tenant_membership", "/v1/mapping", "v2-035.mapping.profile.revoke.v1", false, false},
+		"getMappingProfile":                       {http.MethodGet, "/v1/mapping/profiles/{mapping_profile_id}", "GetMappingProfileRequest", "MappingProfileEnvelope", "mapping.profile.read", "operator_tenant_membership", "/v1/mapping", "", false, false},
 		"createCatalogImportRun":                 {http.MethodPost, "/v1/catalog-import/runs", "CreateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.run.create", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.create", false, false},
 		"getCatalogImportRun":                    {http.MethodGet, "/v1/catalog-import/runs/{import_run_id}", "GetCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.run.read", predicateCatalogImportScope, operatorImportNamespace, "", false, false},
 		"validateCatalogImportRun":               {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/validate", "ValidateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog.import.validate", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.validate", false, false},
@@ -33,6 +34,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"approveCatalogImportRun":                {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/approve", "ApproveCatalogImportRunRequest", "CatalogImportApprovalEnvelope", "catalog.import.approve", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.approve", false, false},
 		"applyCatalogImportRun":                  {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/apply", "ApplyCatalogImportRunRequest", "CatalogImportApplyEnvelope", "catalog.import.apply", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.apply", false, false},
 		"repairCatalogImportRun":                 {http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/repair", "RepairCatalogImportRunRequest", "CatalogImportRepairEnvelope", "catalog.import.repair", predicateCatalogImportScope, operatorImportNamespace, "catalog_import.repair", false, false},
+		"getCatalogImportRowActionCoordinate":    {http.MethodGet, "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate", "GetCatalogImportRowActionCoordinateRequest", "CatalogImportRowActionCoordinateEnvelope", "catalog.import.decision.write", predicateCatalogImportScope, operatorImportNamespace, "", false, false},
 		"getCurrentCommercialConfiguration":      {http.MethodGet, "/v1/operator/commercial-configuration", "GetCurrentCommercialConfigurationRequest", "CommercialConfigurationCurrentEnvelope", "commercial.configuration.read", predicateCommercialScope, "/v1/operator", "", false, false},
 		"activateCommercialConfiguration":        {http.MethodPost, "/v1/operator/commercial-configuration/activations", "ActivateCommercialConfigurationRequest", "CommercialConfigurationActivationEnvelope", "commercial.configuration.activate", predicateCommercialScope, "/v1/operator", "commercial.configuration.activate.v1", false, false},
 		"getOperatorImportPublishedConfirmation": {http.MethodGet, "/v1/operator/imports/{import_run_id}/published-confirmation", "GetOperatorImportPublishedConfirmationRequest", "CatalogPublishedImportConfirmationEnvelope", "catalog.import.run.read", predicateCatalogImportScope, "/v1/operator", "", false, false},
@@ -45,6 +47,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"createMappingProfile":                   nil,
 		"activateMappingProfile":                 {"body.expected_version"},
 		"revokeMappingProfile":                   {"body.expected_version"},
+		"getMappingProfile":                       nil,
 		"createCatalogImportRun":                 nil,
 		"getCatalogImportRun":                    nil,
 		"validateCatalogImportRun":               {"body.expected_run_version"},
@@ -54,6 +57,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"approveCatalogImportRun":                {"body.expected_run_version"},
 		"applyCatalogImportRun":                  {"body.expected_run_version", "body.expected_apply_version"},
 		"repairCatalogImportRun":                 {"body.expected_run_version", "body.expected_apply_version"},
+		"getCatalogImportRowActionCoordinate":    nil,
 		"getCurrentCommercialConfiguration":      nil,
 		"activateCommercialConfiguration":        {"body.expected_version"},
 		"getOperatorImportPublishedConfirmation": nil,
@@ -66,6 +70,7 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"request.validation_failed",
 		"system.dependency_unready",
 	}
+	wantRowCoordinateErrors := append(append([]string(nil), wantReadErrors...), "catalog_import.feature_disabled")
 	seen := map[string]bool{}
 	public := 0
 	for _, record := range all {
@@ -91,11 +96,23 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		if record.StepUpAction != "" && (record.Method != http.MethodPost || len(record.ExpectedVersionFields) == 0) {
 			t.Fatalf("route %s inconsistent protected-action metadata: %#v", record.OperationID, record)
 		}
-		if record.OperationID == "getCatalogImportRun" || record.OperationID == "getCatalogImportPreview" {
+		if record.OperationID == "getCatalogImportRun" || record.OperationID == "getCatalogImportPreview" || record.OperationID == "getCatalogImportRowActionCoordinate" {
 			gotErrors := append([]string(nil), record.ErrorCodes...)
 			slices.Sort(gotErrors)
-			if !slices.Equal(gotErrors, wantReadErrors) {
-				t.Fatalf("route %s error codes = %#v, want %#v", record.OperationID, gotErrors, wantReadErrors)
+			wantErrors := wantReadErrors
+			if record.OperationID == "getCatalogImportRowActionCoordinate" {
+				wantErrors = wantRowCoordinateErrors
+			}
+			slices.Sort(wantErrors)
+			if !slices.Equal(gotErrors, wantErrors) {
+				t.Fatalf("route %s error codes = %#v, want %#v", record.OperationID, gotErrors, wantErrors)
+			}
+		}
+		if record.OperationID == "getMappingProfile" {
+			for _, expectedError := range wantReadErrors {
+				if !slices.Contains(record.ErrorCodes, expectedError) {
+					t.Fatalf("route %s missing read error %q: %#v", record.OperationID, expectedError, record.ErrorCodes)
+				}
 			}
 		}
 		if record.OperationID == "listMappingSuggestions" {
