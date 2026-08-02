@@ -52,6 +52,7 @@ func NewPostgresStore(database any) *PostgresStore {
 }
 
 var _ WorkflowStore = (*PostgresStore)(nil)
+var _ RowActionCoordinateReader = (*PostgresStore)(nil)
 
 func (store *PostgresStore) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {
 	var result ImportRunDetail
@@ -70,6 +71,73 @@ func (store *PostgresStore) ReadRun(ctx context.Context, scope Scope, query Read
 		return err
 	})
 	return result, err
+}
+
+// ReadRowActionCoordinate performs the narrow, tenant-scoped read used by
+// mutation callers to turn a safe run/staged-row pair into the canonical
+// decision coordinate. The query intentionally returns every candidate; the
+// decoder rejects duplicates rather than selecting an arbitrary first row.
+func (store *PostgresStore) ReadRowActionCoordinate(
+	ctx context.Context,
+	scope Scope,
+	query RowActionCoordinateQuery,
+) (RowActionCoordinate, error) {
+	var result RowActionCoordinate
+	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
+		importRunID, err := postgresUUID(query.ImportRunID)
+		if err != nil {
+			return err
+		}
+		stagedRowID, err := postgresUUID(query.StagedRowID)
+		if err != nil {
+			return err
+		}
+		rows, err := queries.ListCatalogImportRowActionCoordinates(ctx, tx, db.ListCatalogImportRowActionCoordinatesParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+			ImportRunID: importRunID, StagedRowID: stagedRowID,
+		})
+		if err != nil {
+			return err
+		}
+		result, err = decodeRowActionCoordinates(rows, postgresUUIDString(importRunID), postgresUUIDString(stagedRowID))
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RowActionCoordinate{}, ErrImportRunNotFound
+	}
+	return result, err
+}
+
+func decodeRowActionCoordinates(
+	rows []db.ListCatalogImportRowActionCoordinatesRow,
+	expectedRunID string,
+	expectedStagedRowID string,
+) (RowActionCoordinate, error) {
+	if len(rows) == 0 {
+		return RowActionCoordinate{}, ErrImportRunNotFound
+	}
+	if len(rows) != 1 {
+		return RowActionCoordinate{}, ErrImportRunStateCorrupt
+	}
+	row := rows[0]
+	decisionID, decisionOK := canonicalPersistedUUID(row.DecisionID)
+	importRunID, importRunOK := canonicalPersistedUUID(row.ImportRunID)
+	stagedRowID, stagedRowOK := canonicalPersistedUUID(row.StagedRowID)
+	parseRunID, parseRunOK := canonicalPersistedUUID(row.ParseRunID)
+	runParseRunID, runParseOK := canonicalPersistedUUID(row.RunParseRunID)
+	stagedParseRunID, stagedParseOK := canonicalPersistedUUID(row.StagedParseRunID)
+	if decisionID == "" || importRunID == "" || stagedRowID == "" || parseRunID == "" ||
+		runParseRunID == "" || stagedParseRunID == "" ||
+		!decisionOK || !importRunOK || !stagedRowOK || !parseRunOK || !runParseOK || !stagedParseOK ||
+		importRunID != expectedRunID || stagedRowID != expectedStagedRowID ||
+		parseRunID != runParseRunID || parseRunID != stagedParseRunID ||
+		!row.RunVersion.Valid || row.RunVersion.Int64 <= 0 || row.DecisionVersion <= 0 {
+		return RowActionCoordinate{}, ErrImportRunStateCorrupt
+	}
+	return RowActionCoordinate{
+		DecisionID: decisionID, ImportRunID: importRunID, StagedRowID: stagedRowID,
+		RunVersion: uint64(row.RunVersion.Int64), DecisionVersion: uint64(row.DecisionVersion),
+	}, nil
 }
 
 func deactivateCatalogIdentityBindingForDecision(

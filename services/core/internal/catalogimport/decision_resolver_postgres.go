@@ -71,5 +71,8 @@ func canonicalPersistedUUID(value pgtype.UUID) (string, bool) {
 		return "", false
 	}
 	parsed := uuid.UUID(value.Bytes)
+	if parsed == uuid.Nil {
+		return "", false
+	}
 	return parsed.String(), true
 }

@@ -225,6 +225,10 @@ func (service *catalogImportHTTPServiceStub) ResolveScopedDecisionCoordinate(con
 	return service.coordinate, nil
 }
 
+func (service *catalogImportHTTPServiceStub) ReadRowActionCoordinate(context.Context, Scope, RowActionCoordinateQuery) (RowActionCoordinate, error) {
+	return RowActionCoordinate{}, service.coordinateErr
+}
+
 func (service *catalogImportHTTPServiceStub) Decide(_ context.Context, _ Scope, command DecisionCommand) (DecisionResult, error) {
 	service.decisionCalls++
 	return DecisionResult{Decision: command.Decision, RowVersion: command.ExpectedRowVersion + 1, RunVersion: command.ExpectedRunVersion}, nil

@@ -374,6 +374,34 @@ WHERE decision.tenant_id = @tenant_id::uuid
   AND decision.decision_id = @decision_id::uuid
 ORDER BY decision.import_run_id, decision.staged_row_id;
 
+-- name: ListCatalogImportRowActionCoordinates :many
+SELECT decision.decision_id,
+       decision.import_run_id,
+       decision.staged_row_id,
+       decision.parse_run_id,
+       run.parse_run_id AS run_parse_run_id,
+       staged.parse_run_id AS staged_parse_run_id,
+       run.version AS run_version,
+       decision.row_version AS decision_version
+FROM public.catalog_import_row_decision AS decision
+LEFT JOIN public.catalog_import_run AS run
+  ON run.tenant_id = decision.tenant_id
+ AND run.store_id = decision.store_id
+ AND run.outlet_id = decision.outlet_id
+ AND run.import_run_id = decision.import_run_id
+LEFT JOIN public.stock_import_staged_row AS staged
+  ON staged.tenant_id = decision.tenant_id
+ AND staged.store_id = decision.store_id
+ AND staged.outlet_id = decision.outlet_id
+ AND staged.parse_run_id = decision.parse_run_id
+ AND staged.staged_row_id = decision.staged_row_id
+WHERE decision.tenant_id = @tenant_id::uuid
+  AND decision.store_id = @store_id::uuid
+  AND decision.outlet_id = @outlet_id::uuid
+  AND decision.import_run_id = @import_run_id::uuid
+  AND decision.staged_row_id = @staged_row_id::uuid
+ORDER BY decision.decision_id;
+
 -- name: InsertCatalogIdentityBinding :one
 SELECT binding_id, import_run_id, parse_run_id, decision_id, staged_row_id,
   decision_version, approved_row_hash, category_disposition, product_disposition,
