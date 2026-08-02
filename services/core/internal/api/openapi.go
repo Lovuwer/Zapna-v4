@@ -1329,6 +1329,15 @@ type getMappingRunInput struct {
 	GetMappingRunRequest
 }
 
+type GetMappingProfileRequest struct {
+	MappingProfileID string `path:"mapping_profile_id" required:"true" format:"uuid"`
+}
+
+type getMappingProfileInput struct {
+	CatalogScopeHeaders
+	GetMappingProfileRequest
+}
+
 type ListMappingSuggestionsRequest struct {
 	MappingRunID string `path:"mapping_run_id" required:"true" format:"uuid"`
 	Limit        int    `query:"limit" required:"false" minimum:"1" maximum:"100" doc:"Page size. Defaults to 25."`
@@ -1540,6 +1549,20 @@ type CatalogImportRunResponse struct {
 	ApprovedDecisionSetHash string                              `json:"approved_decision_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	IdentityBindingSetHash  string                              `json:"identity_binding_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	Summary                 *CatalogImportPreviewSummary        `json:"summary,omitempty"`
+	ActionCoordinates       *CatalogImportActionCoordinates      `json:"action_coordinates,omitempty"`
+}
+
+type CatalogImportActionCoordinates struct {
+	Apply  *CatalogImportApplyRequest  `json:"apply,omitempty"`
+	Repair *CatalogImportRepairRequest `json:"repair,omitempty"`
+}
+
+type CatalogImportRowActionCoordinateResponse struct {
+	DecisionID      string `json:"decision_id" format:"uuid"`
+	ImportRunID     string `json:"import_run_id" format:"uuid"`
+	StagedRowID     string `json:"staged_row_id" format:"uuid"`
+	RunVersion      uint64 `json:"run_version" minimum:"1"`
+	DecisionVersion uint64 `json:"decision_version" minimum:"1"`
 }
 
 type CatalogImportPreviewSummary struct {
@@ -1812,6 +1835,11 @@ type GetCatalogImportPreviewRequest struct {
 	Cursor      string `query:"cursor" required:"false" maxLength:"2048" doc:"Opaque cursor from the previous page."`
 }
 
+type GetCatalogImportRowActionCoordinateRequest struct {
+	ImportRunID  string `path:"import_run_id" required:"true" format:"uuid"`
+	StagedRowID  string `path:"staged_row_id" required:"true" format:"uuid"`
+}
+
 type recordCatalogImportDecisionInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
@@ -1847,6 +1875,11 @@ type validateCatalogImportInput struct {
 type getCatalogImportPreviewInput struct {
 	CatalogScopeHeaders
 	GetCatalogImportPreviewRequest
+}
+
+type getCatalogImportRowActionCoordinateInput struct {
+	CatalogScopeHeaders
+	GetCatalogImportRowActionCoordinateRequest
 }
 
 type approveCatalogImportInput struct {
@@ -1917,6 +1950,11 @@ type CatalogImportRepairEnvelope struct {
 	Meta ResponseMeta                `json:"meta"`
 }
 
+type CatalogImportRowActionCoordinateEnvelope struct {
+	Data CatalogImportRowActionCoordinateResponse `json:"data"`
+	Meta ResponseMeta                             `json:"meta"`
+}
+
 type catalogImportPreviewOutput struct {
 	Body CatalogImportPreviewEnvelope `nameHint:"CatalogImportPreviewEnvelope"`
 }
@@ -1939,6 +1977,10 @@ type catalogImportApplyOutput struct {
 
 type catalogImportRepairOutput struct {
 	Body CatalogImportRepairEnvelope `nameHint:"CatalogImportRepairEnvelope"`
+}
+
+type catalogImportRowActionCoordinateOutput struct {
+	Body CatalogImportRowActionCoordinateEnvelope `nameHint:"CatalogImportRowActionCoordinateEnvelope"`
 }
 
 type GetCurrentCommercialConfigurationRequest struct {
@@ -2717,6 +2759,7 @@ func registerV2050OperatorImportDocumentationRoutes(app huma.API) {
 	registerOperatorImportDocumentationRoute[createMappingProfileInput, mappingProfileOutput](app, mappingRouteRecords()[4], "Create mapping profile")
 	registerOperatorImportDocumentationRoute[activateMappingProfileInput, mappingProfileMutationOutput](app, mappingRouteRecords()[5], "Activate mapping profile")
 	registerOperatorImportDocumentationRoute[revokeMappingProfileInput, mappingProfileMutationOutput](app, mappingRouteRecords()[6], "Revoke mapping profile")
+	registerOperatorImportDocumentationRoute[getMappingProfileInput, mappingProfileMutationOutput](app, mappingRouteRecords()[7], "Get mapping profile")
 	registerOperatorImportDocumentationRoute[internalGetMappingRunInput, internalMappingRunOutput](app, mappingInternalRouteRecords()[0], "Read mapping run for an internal worker")
 	registerOperatorImportDocumentationRoute[internalGetMappingProfileInput, internalMappingProfileOutput](app, mappingInternalRouteRecords()[1], "Read mapping profile for an internal worker")
 
@@ -2729,6 +2772,7 @@ func registerV2050OperatorImportDocumentationRoutes(app huma.API) {
 	registerOperatorImportDocumentationRoute[approveCatalogImportInput, catalogImportApprovalOutput](app, catalogImportRouteRecords()[6], "Approve catalog import run")
 	registerOperatorImportDocumentationRoute[applyCatalogImportInput, catalogImportApplyOutput](app, catalogImportRouteRecords()[7], "Apply catalog import run")
 	registerOperatorImportDocumentationRoute[repairCatalogImportInput, catalogImportRepairOutput](app, catalogImportRouteRecords()[8], "Repair catalog import run")
+	registerOperatorImportDocumentationRoute[getCatalogImportRowActionCoordinateInput, catalogImportRowActionCoordinateOutput](app, catalogImportRouteRecords()[9], "Get catalog import row action coordinate")
 
 	registerOperatorImportDocumentationRoute[commercialConfigurationReadInput, commercialConfigurationReadOutput](app, commercialConfigurationReadRouteRecord(), "Get current commercial configuration")
 	registerOperatorImportDocumentationRoute[activateCommercialConfigurationInput, activateCommercialConfigurationOutput](app, commercialConfigurationActivationRouteRecord(), "Activate commercial configuration")

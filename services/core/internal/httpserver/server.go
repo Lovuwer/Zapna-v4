@@ -1104,6 +1104,7 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 		{method: http.MethodPost, path: "/v1/mapping/runs/{mapping_run_id}/profiles"},
 		{method: http.MethodPost, path: "/v1/mapping/profiles/{mapping_profile_id}/activate"},
 		{method: http.MethodPost, path: "/v1/mapping/profiles/{mapping_profile_id}/revoke"},
+		{method: http.MethodGet, path: "/v1/mapping/profiles/{mapping_profile_id}"},
 	}
 	for _, route := range mappingRoutes {
 		record := routeRecords[routeKey(route.method, route.path)]
@@ -1148,6 +1149,7 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/approve"},
 		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/apply"},
 		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/repair"},
+		{method: http.MethodGet, path: "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate"},
 	}
 	for _, route := range catalogImportRoutes {
 		record := routeRecords[routeKey(route.method, route.path)]
@@ -1172,6 +1174,8 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 					return options.CatalogImportHandlers.Apply
 				case "repairCatalogImportRun":
 					return options.CatalogImportHandlers.Repair
+				case "getCatalogImportRowActionCoordinate":
+					return options.CatalogImportHandlers.ReadRowActionCoordinate
 				}
 			}
 			return dependencyUnreadyRouteHandler
