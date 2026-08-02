@@ -50,6 +50,7 @@ const (
 type PaginationMetadata struct {
 	CursorFields   []string
 	DefaultSort    string
+	DefaultLimit   int
 	MaxLimit       int
 	AllowedFilters []string
 }
@@ -717,7 +718,7 @@ func parseRunRowsRouteRecord() RouteRecord {
 	record = parseRunReadRouteRecord(record)
 	record.Pagination = &PaginationMetadata{
 		CursorFields: []string{"source_sheet_name", "source_row_number", "staged_row_id"},
-		DefaultSort:  "source_sheet_name,source_row_number,staged_row_id", MaxLimit: 99,
+		DefaultSort:  "source_sheet_name,source_row_number,staged_row_id", DefaultLimit: 25, MaxLimit: 99,
 		AllowedFilters: []string{"include_raw"},
 	}
 	record.ErrorCodes = append(record.ErrorCodes, "import_parser.feature_disabled")
@@ -977,6 +978,7 @@ func catalogCategoriesRouteRecord() RouteRecord {
 	record.Pagination = &PaginationMetadata{
 		CursorFields:   []string{"sort_order", "display_name", "category_id"},
 		DefaultSort:    "sort_order ASC, display_name ASC, category_id ASC",
+		DefaultLimit:   100,
 		MaxLimit:       200,
 		AllowedFilters: []string{},
 	}
@@ -1009,6 +1011,7 @@ func catalogListingsRouteRecord() RouteRecord {
 	record.Pagination = &PaginationMetadata{
 		CursorFields:   []string{"category_sort_order", "product_display_name", "listing_id"},
 		DefaultSort:    "category_sort_order ASC, product_display_name ASC, listing_id ASC",
+		DefaultLimit:   25,
 		MaxLimit:       100,
 		AllowedFilters: []string{"category_id", "search"},
 	}
@@ -1535,7 +1538,7 @@ func authSessionListRouteRecord() RouteRecord {
 		"auth.identity_adapter_unavailable",
 		"auth.provider_unavailable_fail_closed",
 	}, protectedSessionStepUpErrorCodes()...)
-	record.Pagination = &PaginationMetadata{CursorFields: []string{"last_seen_at", "session_id"}, DefaultSort: "last_seen_at DESC, session_id ASC", MaxLimit: 100, AllowedFilters: []string{"target_actor_id", "case_id"}}
+	record.Pagination = &PaginationMetadata{CursorFields: []string{"last_seen_at", "session_id"}, DefaultSort: "last_seen_at DESC, session_id ASC", DefaultLimit: 25, MaxLimit: 100, AllowedFilters: []string{"target_actor_id", "case_id"}}
 	record.GeneratedClientTag = "auth"
 	record.PackageExportName = "listAuthSessions"
 	record.ForceUpgradeAllowed = true
@@ -1711,6 +1714,7 @@ func adminPaginationMetadata(operationID string) *PaginationMetadata {
 		return &PaginationMetadata{
 			CursorFields:   []string{"path_prefix", "namespace_id"},
 			DefaultSort:    "path_prefix ASC, namespace_id ASC",
+			DefaultLimit:   25,
 			MaxLimit:       100,
 			AllowedFilters: []string{"surface", "status", "api_major"},
 		}
@@ -1718,6 +1722,7 @@ func adminPaginationMetadata(operationID string) *PaginationMetadata {
 		return &PaginationMetadata{
 			CursorFields:   []string{"route_pattern", "method", "api_major", "route_version_id"},
 			DefaultSort:    "route_pattern ASC, method ASC, api_major ASC, route_version_id ASC",
+			DefaultLimit:   25,
 			MaxLimit:       100,
 			AllowedFilters: []string{"namespace_id", "status", "route", "method", "api_major"},
 		}
@@ -1725,6 +1730,7 @@ func adminPaginationMetadata(operationID string) *PaginationMetadata {
 		return &PaginationMetadata{
 			CursorFields:   []string{"app", "platform", "environment", "status", "updated_at", "policy_id"},
 			DefaultSort:    "app ASC, platform ASC, environment ASC, status ASC, updated_at DESC, policy_id ASC",
+			DefaultLimit:   25,
 			MaxLimit:       100,
 			AllowedFilters: []string{"app", "platform", "environment", "status"},
 		}
@@ -1732,6 +1738,7 @@ func adminPaginationMetadata(operationID string) *PaginationMetadata {
 		return &PaginationMetadata{
 			CursorFields:   []string{"source_window_start", "source_window_end", "bucket_start", "app", "platform", "route_pattern", "method", "decision", "cohort_type", "version_bucket", "observation_id"},
 			DefaultSort:    "source_window_start ASC, source_window_end ASC, bucket_start ASC, app ASC, platform ASC, route_pattern ASC, method ASC, decision ASC, cohort_type ASC, version_bucket ASC, observation_id ASC",
+			DefaultLimit:   25,
 			MaxLimit:       100,
 			AllowedFilters: []string{"app", "platform", "route", "method", "decision", "window_start", "window_end"},
 		}

@@ -39,7 +39,7 @@ func validRouteRecord() RouteRecord {
 		RateLimitPolicyKey:  "customer.read.default.v1",
 		AuditEvent:          "orders.list",
 		ErrorCodes:          []string{"permission.denied", "object.not_found"},
-		Pagination:          &PaginationMetadata{CursorFields: []string{"created_at", "id"}, DefaultSort: "-created_at,id", MaxLimit: 100, AllowedFilters: []string{"status"}},
+		Pagination:          &PaginationMetadata{CursorFields: []string{"created_at", "id"}, DefaultSort: "-created_at,id", DefaultLimit: 25, MaxLimit: 100, AllowedFilters: []string{"status"}},
 		GeneratedClientTag:  "customer",
 		PackageExportName:   "listCustomerOrders",
 		APIMajor:            1,
@@ -414,7 +414,7 @@ func TestV2033SummaryRowsRoutesPublishSafeContracts(t *testing.T) {
 		}
 	}
 	rows := records[1]
-	if rows.Pagination == nil || rows.Pagination.MaxLimit != 99 || !reflect.DeepEqual(rows.Pagination.CursorFields, []string{"source_sheet_name", "source_row_number", "staged_row_id"}) {
+	if rows.Pagination == nil || rows.Pagination.DefaultLimit != 25 || rows.Pagination.MaxLimit != 99 || !reflect.DeepEqual(rows.Pagination.CursorFields, []string{"source_sheet_name", "source_row_number", "staged_row_id"}) {
 		t.Fatalf("rows pagination = %#v", rows.Pagination)
 	}
 	if !stringSliceContains(rows.ErrorCodes, "import_parser.feature_disabled") {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -36,6 +37,27 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"activateCommercialConfiguration":        {http.MethodPost, "/v1/operator/commercial-configuration/activations", "ActivateCommercialConfigurationRequest", "CommercialConfigurationActivationEnvelope", "commercial.configuration.activate", predicateCommercialScope, "/v1/operator", "commercial.configuration.activate.v1", false, false},
 		"getOperatorImportPublishedConfirmation": {http.MethodGet, "/v1/operator/imports/{import_run_id}/published-confirmation", "GetOperatorImportPublishedConfirmationRequest", "CatalogPublishedImportConfirmationEnvelope", "catalog.import.run.read", predicateCatalogImportScope, "/v1/operator", "", false, false},
 	}
+	wantExpected := map[string][]string{
+		"createMappingRun":                       nil,
+		"getMappingRun":                          nil,
+		"listMappingSuggestions":                 nil,
+		"reviewMappingSuggestion":                {"body.expected_version"},
+		"createMappingProfile":                   nil,
+		"activateMappingProfile":                 {"body.expected_version"},
+		"revokeMappingProfile":                   {"body.expected_version"},
+		"createCatalogImportRun":                 nil,
+		"getCatalogImportRun":                    nil,
+		"validateCatalogImportRun":               {"body.expected_run_version"},
+		"getCatalogImportPreview":                nil,
+		"recordCatalogImportDecision":            {"body.expected_run_version", "body.expected_row_version"},
+		"bindCatalogImportRowIdentity":           {"body.expected_run_version", "body.expected_row_version"},
+		"approveCatalogImportRun":                {"body.expected_run_version"},
+		"applyCatalogImportRun":                  {"body.expected_run_version", "body.expected_apply_version"},
+		"repairCatalogImportRun":                 {"body.expected_run_version", "body.expected_apply_version"},
+		"getCurrentCommercialConfiguration":      nil,
+		"activateCommercialConfiguration":        {"body.expected_version"},
+		"getOperatorImportPublishedConfirmation": nil,
+	}
 	seen := map[string]bool{}
 	public := 0
 	for _, record := range all {
@@ -48,20 +70,21 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		if record.Method != candidate.method || record.Path != candidate.path || record.RequestSchema != candidate.request || record.ResponseSchema != candidate.response || record.Capability != candidate.capability || record.ObjectPredicate != candidate.predicate || record.NamespacePathPrefix != candidate.namespace || record.IdempotencyScope != candidate.idempotency || record.AuthClass != AuthClassBearer || record.AuthAudience != "tenant_member" || record.AuthAdapter != "ZapnaAuthAdapter" || record.TenantSource != TenantSourceJWTMembership || record.APIMajor != 1 || record.SchemaVersion != operatorImportSchemaVersion || record.LifecycleStatus != "active" || record.Internal != candidate.internal || record.Hidden != candidate.hidden {
 			t.Fatalf("route %s metadata = %#v", record.OperationID, record)
 		}
-		wantExpected := map[string][]string{
-			"validateCatalogImportRun":        {"body.expected_run_version"},
-			"recordCatalogImportDecision":     {"body.expected_run_version", "body.expected_row_version"},
-			"bindCatalogImportRowIdentity":    {"body.expected_run_version", "body.expected_row_version"},
-			"approveCatalogImportRun":         {"body.expected_run_version"},
-			"applyCatalogImportRun":           {"body.expected_run_version", "body.expected_apply_version"},
-			"repairCatalogImportRun":          {"body.expected_run_version", "body.expected_apply_version"},
-			"reviewMappingSuggestion":         {"body.expected_version"},
-			"activateMappingProfile":          {"body.expected_version"},
-			"revokeMappingProfile":            {"body.expected_version"},
-			"activateCommercialConfiguration": {"body.expected_version"},
-		}
-		if got, ok := wantExpected[record.OperationID]; ok && len(got) != len(record.ExpectedVersionFields) {
+		if got := wantExpected[record.OperationID]; !slices.Equal(record.ExpectedVersionFields, got) {
 			t.Fatalf("route %s expected-version fields = %#v, want %#v", record.OperationID, record.ExpectedVersionFields, got)
+		}
+		if record.OperationID == "listMappingSuggestions" {
+			if record.Pagination == nil || record.Pagination.DefaultLimit != 25 || record.Pagination.MaxLimit != 100 {
+				t.Fatalf("route %s pagination = %#v, want default 25 and max 100", record.OperationID, record.Pagination)
+			}
+			op, err := OperationFromRouteRecord(record)
+			if err != nil {
+				t.Fatalf("route %s operation conversion: %v", record.OperationID, err)
+			}
+			pagination, ok := op.Extensions["x-zapna-pagination"].(*PaginationMetadata)
+			if !ok || pagination == nil || pagination.DefaultLimit != 25 || pagination.MaxLimit != 100 {
+				t.Fatalf("route %s OpenAPI pagination = %#v, want default 25 and max 100", record.OperationID, op.Extensions["x-zapna-pagination"])
+			}
 		}
 		if err := ValidateRouteRecord(record); err != nil {
 			t.Fatalf("route %s invalid: %v", record.OperationID, err)

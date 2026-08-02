@@ -2,10 +2,17 @@ package apiversioning
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRouteInventoryRejectsUnregisteredExternalRoutesAndBoundaryDrift(t *testing.T) {
@@ -229,6 +236,187 @@ func TestStartupRouteRegistryReconcileMatchesSeededRegistry(t *testing.T) {
 	if report.FailClosed || report.WarningMode || len(report.Mismatches) != 0 {
 		t.Fatalf("unexpected reconcile report: %#v", report)
 	}
+}
+
+func TestStartupRouteRegistryDuplicateFixtureFailsBeforeRouteLookup(t *testing.T) {
+	fixturePath := filepath.Join("testdata", "v2-050-operator-import-duplicate-route-rows.json")
+	body, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("read duplicate route fixture: %v", err)
+	}
+	var fixture struct {
+		Rows []duplicateRouteFixtureRow `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &fixture); err != nil {
+		t.Fatalf("decode duplicate route fixture: %v", err)
+	}
+	if len(fixture.Rows) != 2 || fixture.Rows[0].RouteVersionID == fixture.Rows[1].RouteVersionID {
+		t.Fatalf("duplicate route fixture rows = %#v", fixture.Rows)
+	}
+
+	db := &duplicateRouteFixtureDB{fixture: fixture.Rows}
+	store := NewRegistryStore(db)
+	routes := []RuntimeRoute{{
+		Method:              http.MethodPost,
+		Path:                "/v1/catalog-import/runs",
+		NamespacePathPrefix: "/v1/catalog-import",
+		APIMajor:            1,
+		SchemaVersion:       "1.0.0",
+		Status:              RouteStatusActive,
+		AuthClass:           "bearer",
+		IdempotencyRequired: true,
+	}}
+	report, err := ReconcileStartupRouteRegistry(context.Background(), store, routes, ReconcileOptions{Environment: "ci"})
+	if err == nil {
+		t.Fatalf("duplicate registry route should fail readiness; report=%#v", report)
+	}
+	if !report.FailClosed || len(report.Mismatches) != 1 || report.Mismatches[0].MismatchType != "route_version_query_failed" {
+		t.Fatalf("duplicate registry route report = %#v, want fail-closed query failure", report)
+	}
+	if !strings.Contains(err.Error(), "duplicate registry route POST /v1/catalog-import/runs v1") {
+		t.Fatalf("duplicate registry route error = %v", err)
+	}
+	if !reflect.DeepEqual(db.queryKinds, []string{"namespaces", "routes"}) {
+		t.Fatalf("registry query sequence = %#v, want namespace then route scan only", db.queryKinds)
+	}
+	if db.routeRowsScanned != len(fixture.Rows) {
+		t.Fatalf("route rows scanned = %d, want %d before readiness failure", db.routeRowsScanned, len(fixture.Rows))
+	}
+}
+
+type duplicateRouteFixtureDB struct {
+	fixture          []duplicateRouteFixtureRow
+	queryKinds       []string
+	routeRowsScanned int
+}
+
+type duplicateRouteFixtureRow struct {
+	RouteVersionID      string          `json:"route_version_id"`
+	NamespaceID         string          `json:"namespace_id"`
+	RoutePattern        string          `json:"route_pattern"`
+	Method              string          `json:"method"`
+	APIMajor            int32           `json:"api_major"`
+	SchemaVersion       string          `json:"schema_version"`
+	Status              string          `json:"status"`
+	AuthClass           string          `json:"auth_class"`
+	IdempotencyRequired bool            `json:"idempotency_required"`
+	ForceUpgradeAllowed bool            `json:"force_upgrade_allowed"`
+	KillSwitchAllowed   bool            `json:"kill_switch_allowed"`
+	MobileImpactMatrix  json.RawMessage `json:"mobile_impact_matrix"`
+}
+
+func (db *duplicateRouteFixtureDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+
+func (db *duplicateRouteFixtureDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
+	switch {
+	case strings.Contains(query, "FROM api_route_version"):
+		db.queryKinds = append(db.queryKinds, "routes")
+		values := make([][]any, 0, len(db.fixture))
+		for _, row := range db.fixture {
+			values = append(values, []any{
+				row.RouteVersionID, row.NamespaceID, row.RoutePattern, row.Method,
+				row.APIMajor, row.SchemaVersion, row.Status, row.AuthClass,
+				row.IdempotencyRequired, row.ForceUpgradeAllowed, row.KillSwitchAllowed,
+				[]byte(row.MobileImpactMatrix), "/v1/catalog-import", int32(1),
+				"V2-025", "Catalog Import", "catalog_import",
+				[]string{"tenant_owner", "tenant_operator", "generated_ui_client", "internal_service"}, []byte(`{}`), "active",
+			})
+		}
+		return &duplicateRouteFixtureRows{values: values, index: -1, onScan: func() { db.routeRowsScanned++ }}, nil
+	case strings.Contains(query, "FROM api_namespace_registry"):
+		db.queryKinds = append(db.queryKinds, "namespaces")
+		return &duplicateRouteFixtureRows{values: [][]any{{
+			"00000000-0000-0000-0000-000000050116", "/v1/catalog-import", int32(1),
+			"V2-025", "Catalog Import", "catalog_import",
+			[]string{"tenant_owner", "tenant_operator", "generated_ui_client", "internal_service"}, []byte(`{}`), "active",
+		}}, index: -1}, nil
+	default:
+		db.queryKinds = append(db.queryKinds, "unexpected")
+		return &duplicateRouteFixtureRows{}, nil
+	}
+}
+
+func (db *duplicateRouteFixtureDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return nil
+}
+
+type duplicateRouteFixtureRows struct {
+	values [][]any
+	index  int
+	closed bool
+	onScan func()
+}
+
+func (rows *duplicateRouteFixtureRows) Close() {
+	rows.closed = true
+}
+
+func (rows *duplicateRouteFixtureRows) Err() error {
+	return nil
+}
+
+func (rows *duplicateRouteFixtureRows) CommandTag() pgconn.CommandTag {
+	return pgconn.CommandTag{}
+}
+
+func (rows *duplicateRouteFixtureRows) FieldDescriptions() []pgconn.FieldDescription {
+	return nil
+}
+
+func (rows *duplicateRouteFixtureRows) Next() bool {
+	if rows.closed || rows.index+1 >= len(rows.values) {
+		rows.closed = true
+		return false
+	}
+	rows.index++
+	return true
+}
+
+func (rows *duplicateRouteFixtureRows) Scan(dest ...any) error {
+	if rows.index < 0 || rows.index >= len(rows.values) {
+		return fmt.Errorf("scan called without current fixture row")
+	}
+	values := rows.values[rows.index]
+	if len(dest) != len(values) {
+		return fmt.Errorf("scan destination count = %d, want %d", len(dest), len(values))
+	}
+	for index, target := range dest {
+		value := reflect.ValueOf(target)
+		if value.Kind() != reflect.Pointer || value.IsNil() {
+			return fmt.Errorf("scan destination %d is not a non-nil pointer", index)
+		}
+		source := reflect.ValueOf(values[index])
+		if source.IsValid() && source.Type().AssignableTo(value.Elem().Type()) {
+			value.Elem().Set(source)
+			continue
+		}
+		if source.IsValid() && source.Type().ConvertibleTo(value.Elem().Type()) {
+			value.Elem().Set(source.Convert(value.Elem().Type()))
+			continue
+		}
+		return fmt.Errorf("fixture value %d (%T) cannot scan into %T", index, values[index], target)
+	}
+	if rows.onScan != nil {
+		rows.onScan()
+	}
+	return nil
+}
+
+func (rows *duplicateRouteFixtureRows) Values() ([]any, error) {
+	if rows.index < 0 || rows.index >= len(rows.values) {
+		return nil, fmt.Errorf("values called without current fixture row")
+	}
+	return append([]any(nil), rows.values[rows.index]...), nil
+}
+
+func (rows *duplicateRouteFixtureRows) RawValues() [][]byte {
+	return nil
+}
+
+func (rows *duplicateRouteFixtureRows) Conn() *pgx.Conn {
+	return nil
 }
 
 func TestStartupRouteRegistryReconcileAllowsEmittedHiddenInternalRoutes(t *testing.T) {

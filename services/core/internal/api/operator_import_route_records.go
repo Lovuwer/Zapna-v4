@@ -143,7 +143,7 @@ func mappingRouteRecords() []RouteRecord {
 	suggestions := mappingBearerRecord("listMappingSuggestions", http.MethodGet, "/v1/mapping/runs/{mapping_run_id}/suggestions", "mapping.run.read", "ListMappingSuggestionsRequest", "MappingSuggestionPageEnvelope", "mapping.suggestions_read")
 	suggestions.Pagination = &PaginationMetadata{
 		CursorFields: []string{"source_kind", "source_column_index", "staged_row_id", "suggestion_id"},
-		DefaultSort:  "source_kind,source_column_index,staged_row_id,suggestion_id", MaxLimit: 100,
+		DefaultSort:  "source_kind,source_column_index,staged_row_id,suggestion_id", DefaultLimit: 25, MaxLimit: 100,
 		AllowedFilters: []string{"store_id", "outlet_id", "mapping_run_id", "run_version"},
 	}
 
