@@ -11,9 +11,10 @@ parse version, row-decision ID, mapping profile, apply hash, or repair fact.
 **Architecture:** Repair facts at their existing owners, then regenerate once.
 V2-033 publishes its persisted parse version and resolves only the source
 columns named by an accepted profile inside the caller transaction. V2-035
-supplies an in-transaction active-profile read seam. V2-025 composes those
-owner seams to build trusted candidates. V2-025 exposes a separate
-tenant-scoped row action-coordinate read and
+supplies an in-transaction active-profile read seam and a tenant-scoped public
+profile read needed for restart-safe operator work. V2-025 composes those owner
+seams to build trusted candidates. V2-025 exposes a separate tenant-scoped row
+action-coordinate read and
 opaque apply/repair coordinates through its existing run-detail response.
 V2-050 owns the additive route/OpenAPI/generated-client/runtime integration;
 V2-013 consumes the generated facts behind its route-local controller.
@@ -36,8 +37,9 @@ generated TypeScript client, Next 15.3.3, React 19.1.0.
   preview/run JSON and does not weaken the body-pair assertion, locked-row
   recheck, idempotency ordering, RLS, or concealment rules.
 - No new table, persistence authority, API namespace, capability, or state
-  machine is authorized. One new read-only V2-025 route and its V2-050
-  registry row are authorized. Its forward-only migration filename is not
+  machine is authorized. Two read-only routes are authorized: the V2-035
+  public profile read and the V2-025 row action-coordinate read. Their V2-050
+  registry rows share one forward-only migration whose filename is not
   guessed here: Task 4 must complete the V2-050 Plan 11 allocator/ref/
   worktree/applied-state scan and use the approved reserved path.
 - No V2-048 dependency, V2-024 Plan 12B cutover, internal HTTP, nested
@@ -90,6 +92,23 @@ or malformed profiles fail closed without returning field-map fragments.
 V2-025 injects that mapping-owned session factory into its existing
 `PostgresStore`. During `Validate`, after the existing tenant transaction and
 run lock, it reads the exact persisted profile.
+
+The existing V2-035 product `ProfileService.Profile` also receives a public
+bearer route:
+
+```text
+GET /v1/mapping/profiles/{mapping_profile_id}
+operationId: getMappingProfile
+capability: mapping.profile.read
+guard: none (safe read remains available while creation/activation is stopped)
+idempotency: none
+step-up: none
+```
+
+It uses the trusted bearer tenant/store/outlet scope, conceals wrong-scope
+absence, returns the existing closed `MappingProfileEnvelope`, and exposes no
+provider body, prompt, raw row, actor, approval proof, or persistence detail.
+The existing internal service-token profile route remains unchanged.
 
 ### V2-033 approved source-value transaction seam
 
@@ -248,7 +267,9 @@ if ($code -eq 0) { throw 'V2-033 parse-version RED unexpectedly passed' }
 - Create focused V2-033 source-value session unit/integration tests
 - Modify `services/core/internal/mapping/profile_service.go`
 - Create `services/core/internal/mapping/profile_read_session.go`
+- Modify `services/core/internal/mapping/handlers.go`
 - Create focused mapping session unit/integration tests
+- Modify focused mapping HTTP tests
 - Modify `services/core/internal/catalogimport/postgres.go`
 - Modify `services/core/internal/catalogimport/trusted_preview_test.go`
 - Modify focused catalog-import PostgreSQL integration tests
@@ -271,7 +292,7 @@ if ($code -eq 0) { throw 'V2-033 parse-version RED unexpectedly passed' }
 
 ```powershell
 Push-Location services/core
-go test ./internal/importparser ./internal/mapping ./internal/catalogimport -run 'Test.*(ProfileSourceValues|ActiveProfileReadSession|ProfileBearingTrustedPreview)' -count=1
+go test ./internal/importparser ./internal/mapping ./internal/catalogimport -run 'Test.*(ProfileSourceValues|ActiveProfileReadSession|PublicMappingProfileRead|ProfileBearingTrustedPreview)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -eq 0) { throw 'mapping-profile RED unexpectedly passed' }
@@ -286,6 +307,10 @@ if ($code -eq 0) { throw 'mapping-profile RED unexpectedly passed' }
   narrow owner factories. Reuse `RequirementsFor`, closed `TargetField`
   values, and existing profile state/version checks. Do not query V2-033 or
   V2-035 tables from V2-025 and do not open a nested transaction.
+- [ ] Add the public read handler over `ProfileService.Profile`. Authenticate
+  and authorize before lookup, require exact tenant/store/outlet/profile
+  scope, conceal absence, preserve the current internal route, and emit only
+  the existing `MappingProfileEnvelope`.
 - [ ] Replace only the unconditional profile rejection in
   `deriveTrustedPreview`; keep the no-profile path unchanged and apply the
   exact active field map to safe staged values.
@@ -293,7 +318,7 @@ if ($code -eq 0) { throw 'mapping-profile RED unexpectedly passed' }
   selectors; require nonzero selected counts, zero skips, exit `0`.
 - [ ] Commit V2-033 files first as
   `feat(v2-033): resolve approved profile source values`, mapping-owner files
-  second as `feat(v2-035): expose active profile read session`, then
+  second as `feat(v2-035): expose active profile reads`, then
   V2-025/runtime files as `fix(v2-025): validate active mapping profiles`.
 
 ## Task 3: Publish row and run action coordinates from V2-025
@@ -361,16 +386,17 @@ if ($code -eq 0) { throw 'V2-025 action-coordinate RED unexpectedly passed' }
 - Update only the generated-client manifest/export files produced by the
   repository generator
 
-- [ ] Add RED route/OpenAPI tests for required parse `version`, the exact row
-  action-coordinate operation, the closed optional run action-coordinate
-  union, canonical formats/enums, and absence of secrets/raw recovery material.
+- [ ] Add RED route/OpenAPI tests for required parse `version`, the exact
+  public mapping-profile read, the exact row action-coordinate operation, the
+  closed optional run action-coordinate union, canonical formats/enums, and
+  absence of secrets/raw recovery material.
 - [ ] Perform the complete V2-050 Plan 11 migration allocator gate before
   writing a migration: scan `main`, every local ref, worktree, migration
   history/table evidence available to this non-production lane, and active
   allocation records; obtain the existing API-platform owner approval for
-  exactly the one route row and reserved filename; record the scan/approval
-  artifact. Stop this serialized task on a collision or unknown applied-state
-  conflict.
+  exactly the two read-only route rows and reserved filename; record the scan/
+  approval artifact. Stop this serialized task on a collision or unknown
+  applied-state conflict.
 - [ ] Add the approved forward-only migration and startup reconciliation
   fixture. Register the route once through the existing lifecycle/security/
   runtime composition.
@@ -381,7 +407,7 @@ if ($code -eq 0) { throw 'V2-025 action-coordinate RED unexpectedly passed' }
 
 ```powershell
 Push-Location services/core
-go test ./internal/api ./internal/importparser ./internal/catalogimport ./internal/httpserver ./cmd/core -run 'Test.*(OpenAPI|ParseRun|CatalogImport|Runtime|Composition)' -count=1
+go test ./internal/api ./internal/importparser ./internal/mapping ./internal/catalogimport ./internal/httpserver ./cmd/core -run 'Test.*(OpenAPI|ParseRun|PublicMappingProfileRead|CatalogImport|Runtime|Composition)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
@@ -411,10 +437,11 @@ corepack pnpm --filter @zapna/api-client-ts typecheck
   coordinates become `contract.incompatible`.
 - [ ] Preserve generated parse version through the port/controller and use it
   for import create/validate.
-- [ ] Add facade methods over the already-generated baseline operations
-  `createMappingProfile`, `getMappingProfile`, `activateMappingProfile`, and
-  `revokeMappingProfile`; do not add or regenerate a mapping-profile route in
-  this task. Every create/activate/revoke call uses a fresh idempotency key.
+- [ ] Add facade methods over the existing generated
+  `createMappingProfile`, `activateMappingProfile`, and
+  `revokeMappingProfile` operations plus the newly generated public
+  `getMappingProfile` read. Every create/activate/revoke call uses a fresh
+  idempotency key.
   Only an owner session with the existing exact V2-026 capability may activate
   or revoke through the existing step-up coordinator; operators receive an
   explicit owner-handoff state. Use `state_version` as the activation/revocation

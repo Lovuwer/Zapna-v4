@@ -28,7 +28,10 @@ idempotency, protected actions, transaction ownership, recovery, or privacy.
   positive, replay-stable, and never inferred.
 - [ ] **Mapping authority:** prove V2-035 owns profile lookup; V2-025 uses one
   caller-owned tenant transaction with no internal HTTP/nested transaction;
-  wrong-scope/kind/version/revoked profiles fail before preview mutation.
+  wrong-scope/kind/version/revoked profiles fail before preview mutation. Prove
+  the new public profile read authenticates/authorizes before lookup, conceals
+  wrong scope, returns the existing closed profile envelope, and leaves the
+  internal service-token route unchanged.
 - [ ] **Source-value privacy:** prove V2-033 alone decodes raw staged JSON and
   returns only the exact `column:N` cells requested by the already-validated
   active profile; blank/duplicate header lookup matches persistence; malformed,
@@ -48,12 +51,14 @@ idempotency, protected actions, transaction ownership, recovery, or privacy.
   mismatched receipt/stored-response/audit facts fail closed; the mutation
   locks and revalidates all echoed facts before writing.
 - [ ] **Authorization/idempotency:** prove reads do not consume idempotency,
-  protected apply/repair/profile activation use exact V2-026 action,
-  capability, target, version, session/device and one-use proof; auth precedes
-  lookup; mutation replay and stale-version behavior are unchanged.
+  protected apply/repair/profile activation/profile revocation use the exact
+  V2-026 action, capability, target, version, session/device and one-use proof;
+  auth precedes lookup; every profile mutation has a fresh key; replay and
+  stale-version behavior are unchanged.
 - [ ] **Generated/client boundary:** prove one additive generation, byte-stable
   second run, no hand-edited output/direct Zapna fetch/DTO alias or unapproved
-  route beyond the allocator-approved row action-coordinate read, and
+  route beyond the allocator-approved public mapping-profile and row
+  action-coordinate reads, and
   compatibility/drift/usage gates pass.
 - [ ] **Migration authority:** prove the V2-050 route migration path came from
   the recorded Plan 11 allocator/ref/worktree/applied-state scan and exact
@@ -71,7 +76,7 @@ ledger otherwise. The minimum review commands are:
 
 ```powershell
 Push-Location services/core
-go test ./internal/importparser ./internal/mapping ./internal/catalogimport ./internal/api ./internal/httpserver ./cmd/core -run 'Test.*(ParseRun.*Version|ProfileSourceValues|ActiveProfile|TrustedPreview|RowActionCoordinate|ActionCoordinates|Recovery|OpenAPI|Runtime|Composition)' -count=1
+go test ./internal/importparser ./internal/mapping ./internal/catalogimport ./internal/api ./internal/httpserver ./cmd/core -run 'Test.*(ParseRun.*Version|ProfileSourceValues|ActiveProfile|PublicMappingProfileRead|TrustedPreview|RowActionCoordinate|ActionCoordinates|Recovery|OpenAPI|Runtime|Composition)' -count=1
 $code=$LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { exit $code }
