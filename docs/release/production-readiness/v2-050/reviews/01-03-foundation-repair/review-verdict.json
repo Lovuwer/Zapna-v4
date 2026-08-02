@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-050",
+  "plans": ["01", "02", "03"],
+  "checkpoint": "foundation-route-registry-repair",
+  "reviewed_source_commit": "41f3f75ba980e933b349157836441a54bff5ce80",
+  "reviewer": {
+    "actor": "/root/v2050_foundation_repair_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings_repaired": 2,
+    "p2_findings_repaired": 1,
+    "remaining_p0_p2": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "Deferred V2-024 publish-header cutover evidence and inherited compatibility evidence remain outside this bounded repair."
+}

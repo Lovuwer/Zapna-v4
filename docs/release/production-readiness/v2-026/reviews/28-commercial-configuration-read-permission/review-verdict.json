@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-026",
+  "plan": "28-commercial-configuration-read-permission",
+  "reviewed_source_commits": [
+    "ae9ea56105cfb21f1915985e44fd1f79f9a9dbb0",
+    "b8df4d14937f186e288a9817a9e9d6a8f0ceb65c"
+  ],
+  "reviewer": {
+    "actor": "/root/v2026_plan28_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "p3_findings": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "Route, runtime, and staging evidence remain downstream V2-039/V2-050 work."
+}

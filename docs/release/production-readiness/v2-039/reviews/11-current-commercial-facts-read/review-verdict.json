@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-039",
+  "plan": "11-current-commercial-facts-public-read-handoff",
+  "reviewed_source_commit": "b0615e49561130d3f687d5a761b97627f8629f18",
+  "integration_commit": "fc7f0dcf7a858c0dedc6119371c1cbd0ef8fae85",
+  "reviewer": {
+    "actor": "/root/v2039_plan11_final_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "p3_downstream_reservations": 1
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "HTTP/OpenAPI/generated-client/runtime integration and authority-cluster evidence remain downstream or external."
+}
