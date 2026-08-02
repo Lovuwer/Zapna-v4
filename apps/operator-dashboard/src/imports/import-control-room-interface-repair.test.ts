@@ -50,14 +50,17 @@ describe("design-interface repair reproductions", () => {
     const importRunId = "11111111-1111-4111-8111-111111111111";
     const stagedRowId = "22222222-2222-4222-8222-222222222222";
     const decisionId = "33333333-3333-4333-8333-333333333333";
-    let coordinateRunVersion = 7;
+    let previewRunVersion = 7;
+    let actionRunVersion = 7;
+    let rowDecisionVersion = 2;
+    let actionDecisionVersion = 2;
     const adapter = createImportControlRoomAdapter({
       readImportPreview: async () => ({
         ok: true,
         status: 200,
         data: {
           import_run_id: importRunId,
-          run_version: coordinateRunVersion,
+          run_version: previewRunVersion,
           preview_hash: hashA,
           approved_decision_set_hash: hashB,
           page: { has_more: false, limit: 1, next_cursor: "", sort: "row" },
@@ -75,7 +78,7 @@ describe("design-interface repair reproductions", () => {
             },
             candidate: { fields: {} },
             decision: "hold",
-            decision_version: 2,
+            decision_version: rowDecisionVersion,
             issues: []
           }]
         }
@@ -87,8 +90,8 @@ describe("design-interface repair reproductions", () => {
           decision_id: decisionId,
           import_run_id: importRunId,
           staged_row_id: stagedRowId,
-          run_version: 7,
-          decision_version: 2
+          run_version: actionRunVersion,
+          decision_version: actionDecisionVersion
         }
       })
     } as never, {
@@ -101,10 +104,18 @@ describe("design-interface repair reproductions", () => {
     if (result.ok) expect(result.data.items[0]?.decisionId).toBe(decisionId);
     expect(decisionId).not.toBe(stagedRowId);
 
-    coordinateRunVersion = 6;
+    previewRunVersion = 6;
     const stale = await adapter.readImportPreview({ importRunId, pageSize: 1 });
     expect(stale.ok).toBe(false);
     if (!stale.ok) expect(stale.problem.code).toBe("contract.incompatible");
+
+    previewRunVersion = 0;
+    actionRunVersion = 0;
+    rowDecisionVersion = 0;
+    actionDecisionVersion = 0;
+    const zero = await adapter.readImportPreview({ importRunId, pageSize: 1 });
+    expect(zero.ok).toBe(false);
+    if (!zero.ok) expect(zero.problem.code).toBe("contract.incompatible");
   });
 
   it("quarantines additive states instead of exposing upload or retry actions", () => {
@@ -135,6 +146,43 @@ describe("design-interface repair reproductions", () => {
     });
 
     const result = await adapter.readCurrentCommercialFacts({});
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
+  });
+
+  it("rejects a malformed commercial activation response", async () => {
+    const adapter = createImportControlRoomAdapter({
+      activateCommercialConfiguration: async () => ({
+        ok: true,
+        status: 200,
+        data: {
+          version: 0,
+          minimum_order_subtotal_paise: 10000,
+          delivery_fee_paise: 2500,
+          free_delivery_subtotal_threshold_paise: 25000
+        }
+      })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const result = await adapter.activateCommercialConfiguration({
+      idempotencyKey: "key-1",
+      expectedVersion: 0,
+      stepUpProof: {
+        opaqueProof: "proof",
+        action: "commercial_configuration_activate",
+        actorReference: "actor-1",
+        scopeReference: "tenant-1/store-1/outlet-1",
+        targetHash: hashA,
+        expectedVersion: 0,
+        expiresAt: "2999-01-01T00:00:00.000Z"
+      },
+      minimumOrderSubtotalPaise: 10000,
+      deliveryFeePaise: 2500,
+      freeDeliverySubtotalThresholdPaise: 25000
+    });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
   });
@@ -197,12 +245,26 @@ describe("design-interface repair reproductions", () => {
   });
 
   it("fails closed for additive upload and mapping run states", async () => {
+    let uploadRead = 0;
     const adapter = createImportControlRoomAdapter({
-      readUploadMetadata: async () => ({
-        ok: true,
-        status: 200,
-        data: { state: "future_upload_state" }
-      }),
+      readUploadMetadata: async () => {
+        uploadRead += 1;
+        return {
+          ok: true,
+          status: 200,
+          data: uploadRead === 1
+            ? {
+                state: "future_upload_state",
+                scan_state: "clean",
+                processing_state: "complete"
+              }
+            : {
+                state: "ready",
+                scan_state: "infected",
+                processing_state: "complete"
+              }
+        };
+      },
       readMappingRun: async () => ({
         ok: true,
         status: 200,
@@ -222,6 +284,9 @@ describe("design-interface repair reproductions", () => {
     const upload = await adapter.readUploadMetadata({ uploadId: "upload-1" });
     expect(upload.ok).toBe(false);
     if (!upload.ok) expect(upload.problem.code).toBe("contract.incompatible");
+    const unsafeReady = await adapter.readUploadMetadata({ uploadId: "upload-1" });
+    expect(unsafeReady.ok).toBe(false);
+    if (!unsafeReady.ok) expect(unsafeReady.problem.code).toBe("contract.incompatible");
     const mapping = await adapter.readMappingRun({ mappingRunId: "mapping-1" });
     expect(mapping.ok).toBe(false);
     if (!mapping.ok) expect(mapping.problem.code).toBe("contract.incompatible");

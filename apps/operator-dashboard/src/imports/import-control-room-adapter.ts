@@ -56,13 +56,23 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
       await options.sourceTransfer(response.data.transfer, input.source, { sizeBytes: input.sizeBytes, contentType: input.contentType, sha256: input.contentSha256, signal: input.signal });
       const finalized = await api.finalizeUpload({ uploadId: response.data.upload_id, idempotencyKey: input.idempotencyKey, signal: input.signal });
       if (!finalized.ok) return result(finalized, () => { throw new Error(finalized.error.code); });
-      return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.state) }, serverVersion: 0 };
+      return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.state, finalized.data.scan_state, finalized.data.processing_state) }, serverVersion: 0 };
     } catch (error) {
+      if (error instanceof Error && error.message === "contract.incompatible") {
+        return {
+          ok: false,
+          problem: {
+            code: "contract.incompatible",
+            title: "The server returned an unsupported upload projection.",
+            retryable: false
+          }
+        };
+      }
       return { ok: false, problem: { code: error instanceof Error ? error.message : "upload.transfer_failed", title: "The file could not be transferred.", retryable: true } };
     }
   };
-  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state) } satisfies UploadSummary));
-  adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state) } satisfies UploadSummary));
+  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
+  adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
   adapter.createParseRun = async (input) => result(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapParseRun);
   adapter.readParseRunSummary = async (input) => result(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }), mapParseRun);
   adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
@@ -81,6 +91,22 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   adapter.readImportPreview = async (input) => {
     const preview = await api.readImportPreview({ importRunId: input.importRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal });
     if (!preview.ok) return result(preview, () => { throw new Error(preview.error.code); });
+    if (!canonicalUUID(preview.data.import_run_id) ||
+      preview.data.import_run_id !== input.importRunId ||
+      !Number.isSafeInteger(preview.data.run_version) ||
+      preview.data.run_version < 1 ||
+      !canonicalHash(preview.data.preview_hash) ||
+      !Array.isArray(preview.data.rows) ||
+      !preview.data.rows.every(validPreviewRowShape)) {
+      return {
+        ok: false,
+        problem: {
+          code: "contract.incompatible",
+          title: "The server returned inconsistent row action coordinates.",
+          retryable: false
+        }
+      };
+    }
     const coordinates = await Promise.all(preview.data.rows.map((row) => api.readImportRowActionCoordinate({
       importRunId: input.importRunId,
       stagedRowId: row.coordinate.staged_row_id,
@@ -127,12 +153,12 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
     return { ok: true, serverVersion: confirmation.data.version, data: { importRunId: input.importRunId, catalogPublishId: confirmation.data.catalogPublishLedgerId, publishedListingCount, stockConfirmationCount } };
   };
   adapter.readCurrentCommercialFacts = async (input) => result(await api.readCurrentCommercialConfiguration({ scope, signal: input.signal }), mapCommercial);
-  adapter.activateCommercialConfiguration = async (input) => result(await api.activateCommercialConfiguration({ body: { minimum_order_subtotal_paise: input.minimumOrderSubtotalPaise, delivery_fee_paise: input.deliveryFeePaise, free_delivery_subtotal_threshold_paise: input.freeDeliverySubtotalThresholdPaise, expected_version: input.expectedVersion }, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), (data) => ({ configured: true, version: data.version, minimumOrderSubtotalPaise: data.minimum_order_subtotal_paise, deliveryFeePaise: data.delivery_fee_paise, freeDeliverySubtotalThresholdPaise: data.free_delivery_subtotal_threshold_paise } satisfies ConfiguredCommercialConfigurationState), input.expectedVersion);
+  adapter.activateCommercialConfiguration = async (input) => result(await api.activateCommercialConfiguration({ body: { minimum_order_subtotal_paise: input.minimumOrderSubtotalPaise, delivery_fee_paise: input.deliveryFeePaise, free_delivery_subtotal_threshold_paise: input.freeDeliverySubtotalThresholdPaise, expected_version: input.expectedVersion }, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }), mapConfiguredCommercial, input.expectedVersion);
   adapter.readPublishedImportConfirmation = async (input) => result(await api.readPublishedImportConfirmation({ importRunId: input.importRunId, scope, signal: input.signal }), mapConfirmation);
   return adapter as ImportControlRoomPort & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
 }
 
-function mapUploadState(state: string): UploadSummary["state"] {
+function mapUploadState(state: string, scanState: string, processingState: string): UploadSummary["state"] {
   const allowed = new Set<UploadSummary["state"]>([
     "requested",
     "uploaded",
@@ -147,7 +173,14 @@ function mapUploadState(state: string): UploadSummary["state"] {
     "quarantined",
     "deleted"
   ]);
-  if (!allowed.has(state as UploadSummary["state"])) throw new Error("contract.incompatible");
+  const scanStates = new Set(["not_required", "queued", "clean", "infected", "failed"]);
+  const processingStates = new Set(["not_started", "queued", "in_progress", "blocked_by_policy", "complete", "failed"]);
+  if (!allowed.has(state as UploadSummary["state"]) ||
+    !scanStates.has(scanState) ||
+    !processingStates.has(processingState) ||
+    (state === "ready" && (scanState !== "clean" || processingState !== "complete"))) {
+    throw new Error("contract.incompatible");
+  }
   return state as UploadSummary["state"];
 }
 
@@ -199,12 +232,18 @@ function mapPreview(
     items: data.rows.map((row, index) => {
       const coordinate = coordinates[index];
       if (!coordinate ||
+        !canonicalUUID(data.import_run_id) ||
+        !canonicalUUID(row.coordinate.staged_row_id) ||
         !canonicalUUID(coordinate.decision_id) ||
+        !canonicalUUID(coordinate.import_run_id) ||
+        !canonicalUUID(coordinate.staged_row_id) ||
         coordinate.import_run_id !== data.import_run_id ||
         coordinate.staged_row_id !== row.coordinate.staged_row_id ||
         !Number.isSafeInteger(coordinate.run_version) ||
+        coordinate.run_version < 1 ||
         coordinate.run_version !== data.run_version ||
         !Number.isSafeInteger(coordinate.decision_version) ||
+        coordinate.decision_version < 1 ||
         coordinate.decision_version !== row.decision_version ||
         decisionIds.has(coordinate.decision_id)) {
         throw new Error("coordinate_mismatch");
@@ -225,6 +264,25 @@ function canonicalUUID(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
+function canonicalHash(value: unknown): value is string {
+  return typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+}
+
+function validPreviewRowShape(input: unknown): boolean {
+  if (!isRecord(input) || !isRecord(input.coordinate)) return false;
+  return canonicalUUIDValue(input.coordinate.staged_row_id) &&
+    Number.isSafeInteger(input.decision_version) &&
+    Number(input.decision_version) > 0;
+}
+
+function canonicalUUIDValue(value: unknown): value is string {
+  return typeof value === "string" && canonicalUUID(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function normalizedRow(fields: Record<string, string>): NormalizedImportRow | undefined {
   const price = Number(fields.selling_price_paise ?? "");
   const stock = Number(fields.stock_quantity ?? "");
@@ -234,11 +292,32 @@ function normalizedRow(fields: Record<string, string>): NormalizedImportRow | un
 
 function mapCommercial(data: components["schemas"]["CommercialConfigurationCurrentResponse"]): CommercialConfigurationState {
   if (!data.configured && data.version === 0) return { configured: false, version: 0 };
+  if (data.configured) return mapConfiguredCommercial(data);
+  throw new Error("contract.incompatible");
+}
+
+function mapConfiguredCommercial(data: {
+  version: number;
+  minimum_order_subtotal_paise?: number;
+  delivery_fee_paise?: number;
+  free_delivery_subtotal_threshold_paise?: number;
+}): ConfiguredCommercialConfigurationState {
   const version = data.version;
   const minimumOrderSubtotalPaise = data.minimum_order_subtotal_paise;
   const deliveryFeePaise = data.delivery_fee_paise;
   const freeDeliverySubtotalThresholdPaise = data.free_delivery_subtotal_threshold_paise;
-  if (data.configured && typeof version === "number" && Number.isSafeInteger(version) && version > 0 && typeof minimumOrderSubtotalPaise === "number" && Number.isSafeInteger(minimumOrderSubtotalPaise) && typeof deliveryFeePaise === "number" && Number.isSafeInteger(deliveryFeePaise) && typeof freeDeliverySubtotalThresholdPaise === "number" && Number.isSafeInteger(freeDeliverySubtotalThresholdPaise)) return { configured: true, version, minimumOrderSubtotalPaise, deliveryFeePaise, freeDeliverySubtotalThresholdPaise };
+  if (Number.isSafeInteger(version) && version > 0 &&
+    typeof minimumOrderSubtotalPaise === "number" && Number.isSafeInteger(minimumOrderSubtotalPaise) && minimumOrderSubtotalPaise > 0 &&
+    typeof deliveryFeePaise === "number" && Number.isSafeInteger(deliveryFeePaise) && deliveryFeePaise >= 0 &&
+    typeof freeDeliverySubtotalThresholdPaise === "number" && Number.isSafeInteger(freeDeliverySubtotalThresholdPaise) && freeDeliverySubtotalThresholdPaise >= 0) {
+    return {
+      configured: true,
+      version,
+      minimumOrderSubtotalPaise,
+      deliveryFeePaise,
+      freeDeliverySubtotalThresholdPaise
+    };
+  }
   throw new Error("contract.incompatible");
 }
 

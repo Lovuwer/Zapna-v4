@@ -517,9 +517,9 @@ function validateCommercialResult(
   }
   return data.configured === true &&
     isPositiveSafeInteger(data.version) &&
-    safeInteger(data.minimumOrderSubtotalPaise) &&
-    safeInteger(data.deliveryFeePaise) &&
-    safeInteger(data.freeDeliverySubtotalThresholdPaise);
+    isPositiveSafeInteger(data.minimumOrderSubtotalPaise) &&
+    nonNegativeSafeInteger(data.deliveryFeePaise) &&
+    nonNegativeSafeInteger(data.freeDeliverySubtotalThresholdPaise);
 }
 
 function validateImportRunResult(result: Readonly<Record<string, unknown>>): boolean {
@@ -598,10 +598,6 @@ function nonNegativeSafeInteger(value: unknown): value is number {
 
 function isPositiveSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-function safeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
 function validateControls(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): void {
