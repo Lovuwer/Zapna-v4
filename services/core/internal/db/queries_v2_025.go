@@ -1513,6 +1513,89 @@ func (q *Queries) ListCatalogImportPreviewRows(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const listCatalogImportRowActionCoordinates = `-- name: ListCatalogImportRowActionCoordinates :many
+SELECT decision.decision_id,
+       decision.import_run_id,
+       decision.staged_row_id,
+       decision.parse_run_id,
+       run.parse_run_id AS run_parse_run_id,
+       staged.parse_run_id AS staged_parse_run_id,
+       run.version AS run_version,
+       decision.row_version AS decision_version
+FROM public.catalog_import_row_decision AS decision
+LEFT JOIN public.catalog_import_run AS run
+  ON run.tenant_id = decision.tenant_id
+ AND run.store_id = decision.store_id
+ AND run.outlet_id = decision.outlet_id
+ AND run.import_run_id = decision.import_run_id
+LEFT JOIN public.stock_import_staged_row AS staged
+  ON staged.tenant_id = decision.tenant_id
+ AND staged.store_id = decision.store_id
+ AND staged.outlet_id = decision.outlet_id
+ AND staged.parse_run_id = decision.parse_run_id
+ AND staged.staged_row_id = decision.staged_row_id
+WHERE decision.tenant_id = $1::uuid
+  AND decision.store_id = $2::uuid
+  AND decision.outlet_id = $3::uuid
+  AND decision.import_run_id = $4::uuid
+  AND decision.staged_row_id = $5::uuid
+ORDER BY decision.decision_id
+`
+
+type ListCatalogImportRowActionCoordinatesParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+	StagedRowID pgtype.UUID
+}
+
+type ListCatalogImportRowActionCoordinatesRow struct {
+	DecisionID       pgtype.UUID
+	ImportRunID      pgtype.UUID
+	StagedRowID      pgtype.UUID
+	ParseRunID       pgtype.UUID
+	RunParseRunID    pgtype.UUID
+	StagedParseRunID pgtype.UUID
+	RunVersion       pgtype.Int8
+	DecisionVersion  int64
+}
+
+func (q *Queries) ListCatalogImportRowActionCoordinates(ctx context.Context, db DBTX, arg ListCatalogImportRowActionCoordinatesParams) ([]ListCatalogImportRowActionCoordinatesRow, error) {
+	rows, err := db.Query(ctx, listCatalogImportRowActionCoordinates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.StagedRowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCatalogImportRowActionCoordinatesRow{}
+	for rows.Next() {
+		var i ListCatalogImportRowActionCoordinatesRow
+		if err := rows.Scan(
+			&i.DecisionID,
+			&i.ImportRunID,
+			&i.StagedRowID,
+			&i.ParseRunID,
+			&i.RunParseRunID,
+			&i.StagedParseRunID,
+			&i.RunVersion,
+			&i.DecisionVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockActiveCatalogImportRunByParseGeneration = `-- name: LockActiveCatalogImportRunByParseGeneration :one
 SELECT import_run_id, parse_run_id, parse_run_version, state, version
 FROM catalog_import_run

@@ -82,6 +82,7 @@ type WorkflowStore interface {
 type Service interface {
 	Create(context.Context, Scope, CreateCommand) (ImportRun, error)
 	ReadRun(context.Context, Scope, ReadRunQuery) (ImportRunDetail, error)
+	ReadRowActionCoordinate(context.Context, Scope, RowActionCoordinateQuery) (RowActionCoordinate, error)
 	ReadApplyOutcome(context.Context, Scope, ApplyOutcomeReadQuery) (ApplyOutcomeRead, error)
 	ResolveScopedDecisionCoordinate(context.Context, Scope, string) (ScopedDecisionCoordinate, error)
 	Validate(context.Context, Scope, ValidateCommand) (ImportRun, error)
