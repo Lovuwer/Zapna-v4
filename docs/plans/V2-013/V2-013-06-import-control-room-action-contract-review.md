@@ -52,7 +52,8 @@ idempotency, protected actions, transaction ownership, recovery, or privacy.
   capability, target, version, session/device and one-use proof; auth precedes
   lookup; mutation replay and stale-version behavior are unchanged.
 - [ ] **Generated/client boundary:** prove one additive generation, byte-stable
-  second run, no hand-edited output/direct Zapna fetch/DTO alias/new route, and
+  second run, no hand-edited output/direct Zapna fetch/DTO alias or unapproved
+  route beyond the allocator-approved row action-coordinate read, and
   compatibility/drift/usage gates pass.
 - [ ] **Migration authority:** prove the V2-050 route migration path came from
   the recorded Plan 11 allocator/ref/worktree/applied-state scan and exact

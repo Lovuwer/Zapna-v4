@@ -54,7 +54,9 @@ generated TypeScript client, Next 15.3.3, React 19.1.0.
 `version: integer >= 1`. `ParseRunCreateResult` returns the persisted initial
 version and `parseRunSummaryFromDB` copies `GetImportParseRunV2Row.Version`
 after rejecting non-positive values. V2-013 uses this value for V2-025 create
-and validate and never substitutes `1`.
+and validate and never substitutes `1`. This publishes the existing persisted
+column and invariant from the accepted
+`202607110033_v2_033_import_parser.sql`; it adds no schema or migration.
 
 ### V2-035 active-profile transaction seam
 
@@ -115,6 +117,13 @@ JSON, wrong parent/scope/state, or partial results fail closed before any
 candidate or preview mutation. The seam is product-internal: it is not added
 to the public parse-run row/handoff API, logs, evidence, mapping provider, or
 browser contract, and it never exposes the full raw row.
+
+`BuildProfileFieldMap` remains the canonicalizer: it accepts only reviewed
+`column_mapping` suggestions, whose current deterministic/provider validators
+require canonical `column:N` refs. Staged-row suggestions may remain valid
+advisory records under V2-035, but they never enter `field_map_json`. A decoded
+profile containing `row:`, a header string, or any other non-canonical source
+ref is persistence corruption and fails closed before the V2-033 read.
 
 V2-025 composes the exact active `FieldMap` with this V2-033 projection and
 then passes only allowlisted target/value pairs to `NormalizeCandidate`. It
@@ -254,9 +263,10 @@ if ($code -eq 0) { throw 'V2-033 parse-version RED unexpectedly passed' }
 - [ ] Add RED tests for valid active ordinary/fresh-produce profiles mapping
   those owner-projected cells into allowlisted candidate fields. Add hostile
   cases for inactive/revoked, wrong kind/version/tenant/store/outlet,
-  duplicate target, missing source field, non-allowlisted target, and
-  cancellation. Assert no full raw row crosses the V2-033 seam and no partial
-  preview, audit, run transition, or idempotency completion occurs.
+  duplicate target, missing source field, non-allowlisted target, persisted
+  header-name/`row:`/non-canonical source refs, and cancellation. Assert no full
+  raw row crosses the V2-033 seam and no partial preview, audit, run
+  transition, or idempotency completion occurs.
 - [ ] Run:
 
 ```powershell
@@ -401,9 +411,12 @@ corepack pnpm --filter @zapna/api-client-ts typecheck
   coordinates become `contract.incompatible`.
 - [ ] Preserve generated parse version through the port/controller and use it
   for import create/validate.
-- [ ] Add generated mapping-profile create/read/activate/revoke methods. Only
-  an owner session with the existing exact V2-026 capability may activate or
-  revoke through the existing step-up coordinator; operators receive an
+- [ ] Add facade methods over the already-generated baseline operations
+  `createMappingProfile`, `getMappingProfile`, `activateMappingProfile`, and
+  `revokeMappingProfile`; do not add or regenerate a mapping-profile route in
+  this task. Every create/activate/revoke call uses a fresh idempotency key.
+  Only an owner session with the existing exact V2-026 capability may activate
+  or revoke through the existing step-up coordinator; operators receive an
   explicit owner-handoff state. Use `state_version` as the activation/revocation
   expected version and the activated profile's `profile_version` as the
   V2-025 `MappingProfileBinding.version`; never interchange them.
