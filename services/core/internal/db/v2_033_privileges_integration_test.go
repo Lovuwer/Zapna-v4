@@ -265,6 +265,20 @@ func TestV2033ProfileSourceValueFunctionACLProjectionAndIsolation(t *testing.T) 
 	ctx := context.Background()
 	pools := openV2033ProfileSourcePools(t, ctx)
 	authorized := newV2033ProfileSourceFixture(t, ctx, pools, "profile-source-authorized")
+	if _, err := pools.fixture.Exec(ctx, `
+		UPDATE public.stock_import_staged_row
+		SET source_columns_json = pg_catalog.to_jsonb(
+		      ARRAY[pg_catalog.chr(9) || 'Rice' || pg_catalog.chr(160)]
+		    ),
+		    raw_values_json = pg_catalog.jsonb_build_object('Rice', 'Rice')
+		WHERE tenant_id = $1::uuid
+		  AND store_id = $2::uuid
+		  AND outlet_id = $3::uuid
+		  AND parse_run_id = $4::uuid
+		  AND staged_row_id = $5::uuid
+	`, authorized.scope.tenantID, authorized.scope.storeID, authorized.scope.outletID, authorized.runID, authorized.rowID); err != nil {
+		t.Fatalf("set profile source whitespace header fixture: %v", err)
+	}
 	insertV2033ProfileSourceCapability(t, ctx, pools.fixture, authorized)
 
 	err := withV2033Plan01CContext(ctx, pools.runtime, authorized.scope.tenantID, authorized.actorID, v2033ProfileSourceRequestID, func(tx pgx.Tx) error {

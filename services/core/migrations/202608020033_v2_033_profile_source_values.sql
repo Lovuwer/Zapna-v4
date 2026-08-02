@@ -48,6 +48,22 @@ DECLARE
   v_index integer;
   v_keys text[];
   v_values jsonb;
+  -- Match Go strings.TrimSpace exactly: ASCII whitespace plus the Unicode
+  -- White_Space code points recognized by unicode.IsSpace.
+  v_trim_chars text := ' '
+    || pg_catalog.chr(9) || pg_catalog.chr(10) || pg_catalog.chr(11)
+    || pg_catalog.chr(12) || pg_catalog.chr(13)
+    || pg_catalog.chr(133) || pg_catalog.chr(160)
+    || pg_catalog.chr(5760)
+    || pg_catalog.chr(8192) || pg_catalog.chr(8193)
+    || pg_catalog.chr(8194) || pg_catalog.chr(8195)
+    || pg_catalog.chr(8196) || pg_catalog.chr(8197)
+    || pg_catalog.chr(8198) || pg_catalog.chr(8199)
+    || pg_catalog.chr(8200) || pg_catalog.chr(8201)
+    || pg_catalog.chr(8202)
+    || pg_catalog.chr(8232) || pg_catalog.chr(8233)
+    || pg_catalog.chr(8239) || pg_catalog.chr(8287)
+    || pg_catalog.chr(12288);
 BEGIN
   IF NOT pg_has_role(session_user, 'zapna_core_runtime', 'MEMBER') THEN
     RAISE EXCEPTION 'import profile source-value runtime role required' USING ERRCODE = '42501';
@@ -122,7 +138,7 @@ BEGIN
         WITH ORDINALITY AS headers(value, ordinality)
       ORDER BY ordinality
     LOOP
-      v_key := pg_catalog.btrim(v_header);
+      v_key := pg_catalog.btrim(v_header, v_trim_chars);
       IF v_key = '' OR v_key = ANY(v_keys) THEN
         v_base := 'column_' || v_ordinal::text;
         v_key := v_base;

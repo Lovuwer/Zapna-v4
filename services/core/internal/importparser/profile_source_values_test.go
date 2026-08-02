@@ -26,6 +26,14 @@ func TestPersistedSourceColumnKeysMatchWorkerPersistence(t *testing.T) {
 	}
 }
 
+func TestPersistedSourceColumnKeysTrimGoUnicodeWhitespace(t *testing.T) {
+	keys := persistedSourceColumnKeys([]string{"\tRice\u00a0", "\u1680Price\u3000"})
+	want := []string{"Rice", "Price"}
+	if !slices.Equal(keys, want) {
+		t.Fatalf("keys = %#v, want %#v", keys, want)
+	}
+}
+
 func TestProfileSourceColumnLayoutRejectsInconsistentRows(t *testing.T) {
 	first, ok := persistedSourceColumnLayout([]byte(`["Item","Price"]`))
 	if !ok {
