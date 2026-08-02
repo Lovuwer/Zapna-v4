@@ -54,6 +54,15 @@ func TestDecodeScopedDecisionCoordinateRejectsMalformedUUID(t *testing.T) {
 	}
 }
 
+func TestDecodeScopedDecisionCoordinateRejectsReservedNilUUID(t *testing.T) {
+	row := scopedDecisionCoordinateTestRow()
+	row.DecisionID = postgresUUIDFromStringUnchecked("00000000-0000-0000-0000-000000000000")
+	_, err := decodeScopedDecisionCoordinates([]db.ListCatalogImportDecisionCoordinatesRow{row})
+	if !errors.Is(err, ErrDecisionCoordinateCorrupt) {
+		t.Fatalf("error = %v, want coordinate corruption", err)
+	}
+}
+
 func TestDecodeScopedDecisionCoordinateReturnsOnlyCanonicalTriple(t *testing.T) {
 	row := scopedDecisionCoordinateTestRow()
 	got, err := decodeScopedDecisionCoordinates([]db.ListCatalogImportDecisionCoordinatesRow{row})

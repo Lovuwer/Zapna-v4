@@ -141,6 +141,11 @@ func TestDecodeRowActionCoordinatesConcealsAbsenceAndRejectsCorruption(t *testin
 		{name: "missing", wantError: ErrRowActionCoordinateNotFound},
 		{name: "duplicate", rows: []db.ListCatalogImportRowActionCoordinatesRow{base, base}, expected: runID, wantError: ErrImportRunStateCorrupt},
 		{name: "null decision", rows: []db.ListCatalogImportRowActionCoordinatesRow{{ImportRunID: base.ImportRunID, StagedRowID: base.StagedRowID, ParseRunID: base.ParseRunID, RunParseRunID: base.RunParseRunID, StagedParseRunID: base.StagedParseRunID, RunVersion: base.RunVersion, DecisionVersion: base.DecisionVersion}}, expected: runID, wantError: ErrImportRunStateCorrupt},
+		{name: "reserved nil decision", rows: []db.ListCatalogImportRowActionCoordinatesRow{func() db.ListCatalogImportRowActionCoordinatesRow {
+			row := base
+			row.DecisionID = v2025RowActionCoordinateUUID("00000000-0000-0000-0000-000000000000")
+			return row
+		}()}, expected: runID, wantError: ErrImportRunStateCorrupt},
 		{name: "missing run version", rows: []db.ListCatalogImportRowActionCoordinatesRow{{DecisionID: base.DecisionID, ImportRunID: base.ImportRunID, StagedRowID: base.StagedRowID, ParseRunID: base.ParseRunID, RunParseRunID: base.RunParseRunID, StagedParseRunID: base.StagedParseRunID, DecisionVersion: base.DecisionVersion}}, expected: runID, wantError: ErrImportRunStateCorrupt},
 		{name: "parse mismatch", rows: []db.ListCatalogImportRowActionCoordinatesRow{func() db.ListCatalogImportRowActionCoordinatesRow {
 			row := base
