@@ -124,6 +124,11 @@ type runtimeConfig struct {
 	OperatorImportMappingInternalTenantID  string
 	OperatorImportMappingInternalStoreID   string
 	OperatorImportMappingInternalOutletID  string
+	OperatorImportCatalogCreateEnabled     bool
+	OperatorImportCatalogValidateEnabled   bool
+	OperatorImportCatalogApproveEnabled    bool
+	OperatorImportCatalogApplyEnabled      bool
+	OperatorImportCatalogEmergencyPaused   bool
 	CatalogSnapshotTokenHash               string
 	CatalogSnapshotActorID                 string
 	CatalogSnapshotTenantID                string
@@ -301,29 +306,35 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	internalHTTPOptions.Listener = api.ListenerInternal
 	publicServer := newConfiguredHTTPServer(publicConfig, httpserver.NewWithOptions(info, publicHTTPOptions))
 	internalServer := newConfiguredHTTPServer(internalConfig, httpserver.NewWithOptions(info, internalHTTPOptions))
-	stopMappingWorker, err := operatorRuntime.StartMappingProviderWorker(ctx)
-	if err != nil {
-		closeUploadRuntime()
-		return err
-	}
+	stopMappingWorker := func() error { return nil }
 	closeAllRuntime := func() {
 		if stopMappingWorker != nil {
-			stopMappingWorker()
+			if err := stopMappingWorker(); err != nil {
+				log.Printf("operator import mapping worker shutdown incomplete: %v", err)
+				return
+			}
 		}
 		closeUploadRuntime()
 	}
 	return serveCoordinated(
 		ctx, publicServer, internalServer, internalTLS, config.ShutdownTimeout, net.Listen,
-		func(workerCtx context.Context) func() {
+		func(workerCtx context.Context) (func(), error) {
+			var err error
+			stopMappingWorker, err = operatorRuntime.StartMappingProviderWorker(workerCtx)
+			if err != nil {
+				return nil, err
+			}
 			stopJobs := startV2050BackgroundJobs(workerCtx, config, info)
 			stopUploadWorker := uploadRuntime.StartWorker(workerCtx)
 			return func() {
 				stopUploadWorker()
 				stopJobs()
 				if stopMappingWorker != nil {
-					stopMappingWorker()
+					if err := stopMappingWorker(); err != nil {
+						log.Printf("operator import mapping worker shutdown incomplete: %v", err)
+					}
 				}
-			}
+			}, nil
 		},
 		closeAllRuntime,
 	)
@@ -456,6 +467,11 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		OperatorImportMappingInternalTenantID:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_TENANT_ID", "")),
 		OperatorImportMappingInternalStoreID:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_STORE_ID", "")),
 		OperatorImportMappingInternalOutletID:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_OUTLET_ID", "")),
+		OperatorImportCatalogCreateEnabled:     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_IMPORT_CREATE_ENABLED", stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED", ""))),
+		OperatorImportCatalogValidateEnabled:   readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_IMPORT_VALIDATE_ENABLED", stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED", ""))),
+		OperatorImportCatalogApproveEnabled:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_IMPORT_APPROVE_ENABLED", stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED", ""))),
+		OperatorImportCatalogApplyEnabled:      readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_IMPORT_APPLY_ENABLED", stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED", ""))),
+		OperatorImportCatalogEmergencyPaused:   readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_IMPORT_EMERGENCY_PAUSE", "")),
 		CatalogSnapshotTokenHash:               strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
 		CatalogSnapshotActorID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
 		CatalogSnapshotTenantID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID", "")),
@@ -666,7 +682,11 @@ func productionHTTPOptionsWithRuntime(
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
-	operatorImportRouteResolver := productionOperatorImportRouteSecurityResolver(sessionService)
+	var operatorImportScopeReader commercialconfig.CurrentSnapshotReader
+	if operatorRuntime != nil {
+		operatorImportScopeReader = operatorRuntime.commercialSnapshot
+	}
+	operatorImportRouteResolver := productionOperatorImportRouteSecurityResolver(sessionService, operatorImportScopeReader)
 	operatorDependencyError := ""
 	if operatorRuntimeErr != nil {
 		operatorDependencyError = operatorRuntimeErr.Error()
@@ -834,7 +854,10 @@ func productionProtectedRouteGuard(sessionService authstepup.SessionAPI) *authst
 	return service.ProtectedRouteGuard
 }
 
-func productionOperatorImportRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+func productionOperatorImportRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+	scopeReader commercialconfig.CurrentSnapshotReader,
+) httpserver.RouteSecurityResolver {
 	authenticator, ok := sessionService.(routeAuthContextService)
 	if !ok || authenticator == nil {
 		return nil
@@ -865,10 +888,33 @@ func productionOperatorImportRouteSecurityResolver(sessionService authstepup.Ses
 			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
 			MembershipTenantIDs: []string{tenantID},
 		}
+		if context.ActorType != authstepup.ActorTypeTenantMember || actorID == "" || authz.RequireCapability(actor, record.Capability) != nil {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		scope := tenantscope.Scope{
+			TenantID: tenantID,
+			StoreID:  strings.TrimSpace(r.Header.Get(catalog.StoreIDHeader)),
+			OutletID: strings.TrimSpace(r.Header.Get(catalog.OutletIDHeader)),
+		}
+		if !scope.CanonicalUUIDs() {
+			return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
+		}
+		if scopeReader == nil {
+			return httpserver.RouteSecurityContext{}, errors.New("system.dependency_unready")
+		}
+		snapshot, err := scopeReader.ReadCurrentSnapshot(r.Context(), commercialconfig.ReadCurrentQuery{
+			Scope: scope, RequestID: requestID, ActorID: actorID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New("system.dependency_unready")
+		}
+		if !snapshot.OutletExists {
+			return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
+		}
 		object := authz.Object{
 			ID: operatorImportRouteObjectID(r), Type: record.ObjectPredicate,
-			TenantID: tenantID, StoreID: strings.TrimSpace(r.Header.Get(catalog.StoreIDHeader)),
-			OutletID: strings.TrimSpace(r.Header.Get(catalog.OutletIDHeader)), Exists: true,
+			TenantID: scope.TenantID, StoreID: scope.StoreID,
+			OutletID: scope.OutletID, Exists: true,
 		}
 		return httpserver.RouteSecurityContext{
 			Actor:       actor,

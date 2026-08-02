@@ -103,6 +103,12 @@ func TestMappingProviderEnqueuerRejectsInvalidTransactionAndConfiguration(t *tes
 	}
 }
 
+func TestMappingProviderProductionEnqueuerRequiresPool(t *testing.T) {
+	if _, err := NewRiverMappingProviderEnqueuerWithPool(nil); !errors.Is(err, mapping.ErrMappingConfiguration) {
+		t.Fatalf("NewRiverMappingProviderEnqueuerWithPool(nil) = %v, want mapping configuration error", err)
+	}
+}
+
 func TestMappingProviderRiverSchemaCheckFailsClosed(t *testing.T) {
 	if err := RequireMappingProviderRiverSchema(context.Background(), nil); !errors.Is(err, ErrMappingProviderRiverSchemaUnavailable) {
 		t.Fatalf("nil schema queryer error = %v", err)

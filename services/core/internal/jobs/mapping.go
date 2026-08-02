@@ -76,6 +76,23 @@ func NewRiverMappingProviderEnqueuer() (*RiverMappingProviderEnqueuer, error) {
 	return &RiverMappingProviderEnqueuer{client: client}, nil
 }
 
+// NewRiverMappingProviderEnqueuerWithPool constructs a production enqueuer
+// with a real driver. InsertTx still uses the caller-owned transaction, while
+// the non-nil pool prevents a production runtime from carrying a nil-backed
+// River client.
+func NewRiverMappingProviderEnqueuerWithPool(
+	pool *pgxpool.Pool,
+) (*RiverMappingProviderEnqueuer, error) {
+	if pool == nil {
+		return nil, mapping.ErrMappingConfiguration
+	}
+	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{})
+	if err != nil {
+		return nil, err
+	}
+	return NewRiverMappingProviderEnqueuerWithClient(client)
+}
+
 func NewRiverMappingProviderEnqueuerWithClient(
 	client *river.Client[pgx.Tx],
 ) (*RiverMappingProviderEnqueuer, error) {
@@ -183,6 +200,13 @@ func (runtime *MappingProviderRuntime) Stop(ctx context.Context) error {
 		return nil
 	}
 	return runtime.client.Stop(ctx)
+}
+
+func (runtime *MappingProviderRuntime) StopAndCancel(ctx context.Context) error {
+	if runtime == nil || runtime.client == nil {
+		return nil
+	}
+	return runtime.client.StopAndCancel(ctx)
 }
 
 var _ mapping.MappingProviderEnqueuer = (*RiverMappingProviderEnqueuer)(nil)

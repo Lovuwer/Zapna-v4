@@ -31,7 +31,7 @@ func TestCoordinatedServersCleanPartialBindWithoutStartingSharedWorkers(t *testi
 	err := serveCoordinated(
 		context.Background(), newHTTPServer("127.0.0.1:0", http.NewServeMux()), newHTTPServer("127.0.0.1:0", http.NewServeMux()),
 		&tls.Config{MinVersion: tls.VersionTLS13}, 100*time.Millisecond, listen,
-		func(context.Context) func() { starts.Add(1); return func() {} },
+		func(context.Context) (func(), error) { starts.Add(1); return func() {}, nil },
 		func() { closes.Add(1) },
 	)
 	if err == nil || first == nil || !first.closed.Load() || starts.Load() != 0 || closes.Load() != 1 {
@@ -62,10 +62,10 @@ func TestCoordinatedServersStartAndStopSharedWorkersOnceOnSignalShutdown(t *test
 		errCh <- serveCoordinated(
 			ctx, newHTTPServer("127.0.0.1:0", http.NewServeMux()), newHTTPServer("127.0.0.1:0", http.NewServeMux()),
 			&tls.Config{MinVersion: tls.VersionTLS13}, time.Second, listen,
-			func(context.Context) func() {
+			func(context.Context) (func(), error) {
 				starts.Add(1)
 				close(started)
-				return func() { stops.Add(1) }
+				return func() { stops.Add(1) }, nil
 			},
 			func() {
 				mu.Lock()

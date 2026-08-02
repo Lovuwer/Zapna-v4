@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,7 +12,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/api"
+	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/catalogimport"
+	"github.com/zapna/core/internal/commercialconfig"
 	"github.com/zapna/core/internal/mapping"
 )
 
@@ -93,6 +97,62 @@ func TestOperatorImportInternalMappingResolverRequiresScopedServiceToken(t *test
 	}
 }
 
+func TestOperatorImportPublicResolverChecksCapabilityBeforeAuthoritativeOutlet(t *testing.T) {
+	const tenantID = "00000000-0000-4000-8000-000000000141"
+	const actorID = "00000000-0000-4000-8000-000000000142"
+	const storeID = "00000000-0000-4000-8000-000000000143"
+	const outletID = "00000000-0000-4000-8000-000000000144"
+	session := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{
+		Context: authstepup.AuthContext{
+			ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+			Capabilities: authstepup.CapabilitySnapshot{},
+		},
+	}}
+	reader := &operatorImportScopeReaderStub{snapshot: commercialconfig.CurrentSnapshot{OutletExists: true}}
+	resolver := productionOperatorImportRouteSecurityResolver(session, reader)
+	record := api.RouteRecord{
+		Method: http.MethodPost, Path: "/v1/mapping/runs", OperationID: "createMappingRun",
+		Capability: authz.CapabilityMappingRunCreate, ObjectPredicate: authz.PredicateCatalogImportRunTenantStoreOutletMembership,
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/mapping/runs", nil)
+	request.Header.Set(api.RequestIDHeader, "00000000-0000-4000-8000-000000000145")
+	request.Header.Set("X-Zapna-Store-ID", storeID)
+	request.Header.Set("X-Zapna-Outlet-ID", outletID)
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("missing capability error = %v, want capability denial", err)
+	}
+	if reader.calls != 0 {
+		t.Fatalf("outlet authority calls before capability = %d, want 0", reader.calls)
+	}
+
+	session.response.Context.Capabilities = authstepup.CapabilitySnapshot{Capabilities: []string{authz.CapabilityMappingRunCreate}}
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("authorized scope resolver returned error: %v", err)
+	}
+	if reader.calls != 1 || security.Object.StoreID != storeID || security.Object.OutletID != outletID {
+		t.Fatalf("security = %#v, authority calls = %d", security, reader.calls)
+	}
+	reader.snapshot = commercialconfig.CurrentSnapshot{}
+	if _, err := resolver(request, record); err == nil || err.Error() != "object.not_found" {
+		t.Fatalf("missing outlet error = %v, want concealed not found", err)
+	}
+}
+
+type operatorImportScopeReaderStub struct {
+	snapshot commercialconfig.CurrentSnapshot
+	err      error
+	calls    int
+}
+
+func (reader *operatorImportScopeReaderStub) ReadCurrentSnapshot(
+	_ context.Context,
+	_ commercialconfig.ReadCurrentQuery,
+) (commercialconfig.CurrentSnapshot, error) {
+	reader.calls++
+	return reader.snapshot, reader.err
+}
+
 func TestBuildOperatorImportMappingRuntimeProviderNoneDoesNotCreateWorker(t *testing.T) {
 	runtime, err := buildOperatorImportMappingRuntime(runtimeConfig{
 		OperatorImportMappingProvider:     string(mapping.ProviderNone),
@@ -115,6 +175,34 @@ func TestOperatorImportProviderWorkerLifecycleIsSafeWhenProviderDisabled(t *test
 	if stop == nil {
 		t.Fatal("StartMappingProviderWorker() returned nil stop")
 	}
-	stop()
-	runtime.StopMappingProviderWorker()
+	if err := stop(); err != nil {
+		t.Fatalf("stop disabled provider worker: %v", err)
+	}
+	if err := runtime.StopMappingProviderWorker(); err != nil {
+		t.Fatalf("repeat stop disabled provider worker: %v", err)
+	}
+}
+
+func TestOperatorImportCatalogEmergencyPauseReachesProductGuard(t *testing.T) {
+	guards := operatorImportCatalogGuards(runtimeConfig{
+		OperatorImportCatalogCreateEnabled:   true,
+		OperatorImportCatalogValidateEnabled: true,
+		OperatorImportCatalogApproveEnabled:  true,
+		OperatorImportCatalogApplyEnabled:    true,
+		OperatorImportCatalogEmergencyPaused: true,
+	})
+	for _, action := range []catalogimport.GuardedAction{
+		catalogimport.GuardedActionCreate,
+		catalogimport.GuardedActionValidate,
+		catalogimport.GuardedActionApprove,
+		catalogimport.GuardedActionApply,
+	} {
+		decision := catalogimport.EvaluateGuard(action, catalogimport.GuardSnapshot(guards))
+		if decision.Allowed || decision.Reason != catalogimport.GuardReasonEmergencyPaused {
+			t.Fatalf("%s guard decision = %#v, want emergency pause denial", action, decision)
+		}
+	}
+	if decision := catalogimport.EvaluateGuard(catalogimport.GuardedActionRepair, catalogimport.GuardSnapshot(guards)); !decision.Allowed {
+		t.Fatalf("repair guard decision = %#v, want emergency-pause exception", decision)
+	}
 }

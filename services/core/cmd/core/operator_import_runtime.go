@@ -83,13 +83,7 @@ func buildOperatorImportRuntime(
 	}
 
 	capabilitySource := productionStepUpCapabilitySource{DB: pool}
-	importGuards := catalogimport.StaticGuards{
-		CreateEnabled:   config.OperatorImportRuntimeEnabled,
-		ValidateEnabled: config.OperatorImportRuntimeEnabled,
-		ApproveEnabled:  config.OperatorImportRuntimeEnabled,
-		ApplyEnabled:    config.OperatorImportRuntimeEnabled,
-	}
-	importService := catalogimport.NewService(catalogimport.NewPostgresStore(pool), importGuards, capabilitySource)
+	importService := catalogimport.NewService(catalogimport.NewPostgresStore(pool), operatorImportCatalogGuards(config), capabilitySource)
 
 	auditWriter := audit.NewPostgresWriter(pool)
 	commercialReader := commercialconfig.NewPostgresReader(pool)
@@ -110,6 +104,16 @@ func buildOperatorImportRuntime(
 		operatorGuard:          guard,
 		mappingProviderRuntime: mappingProviderRuntime,
 	}, nil
+}
+
+func operatorImportCatalogGuards(config runtimeConfig) catalogimport.StaticGuards {
+	return catalogimport.StaticGuards{
+		CreateEnabled:   config.OperatorImportCatalogCreateEnabled,
+		ValidateEnabled: config.OperatorImportCatalogValidateEnabled,
+		ApproveEnabled:  config.OperatorImportCatalogApproveEnabled,
+		ApplyEnabled:    config.OperatorImportCatalogApplyEnabled,
+		EmergencyPaused: config.OperatorImportCatalogEmergencyPaused,
+	}
 }
 
 func buildOperatorImportMappingRuntime(
@@ -152,7 +156,7 @@ func buildOperatorImportMappingRuntimeWithProviderRuntime(
 			runtimeDependencies.Recorder = newOperatorImportMappingEventRecorder()
 		}
 		if runtimeDependencies.Enqueuer == nil {
-			enqueuer, err := jobs.NewRiverMappingProviderEnqueuer()
+			enqueuer, err := jobs.NewRiverMappingProviderEnqueuerWithPool(pool)
 			if err != nil {
 				return nil, nil, errors.New("operator import mapping provider enqueuer unavailable")
 			}
@@ -196,9 +200,9 @@ func withOperatorImportMappingRuntimeDefaults(dependencies mapping.MappingRuntim
 // StartMappingProviderWorker starts the River provider worker at most once.
 // The caller owns the returned stop function and must invoke it before the
 // runtime's database pool is closed.
-func (runtime *operatorImportRuntime) StartMappingProviderWorker(ctx context.Context) (func(), error) {
+func (runtime *operatorImportRuntime) StartMappingProviderWorker(ctx context.Context) (func() error, error) {
 	if runtime == nil || runtime.mappingProviderRuntime == nil {
-		return func() {}, nil
+		return func() error { return nil }, nil
 	}
 	runtime.mappingWorkerMu.Lock()
 	defer runtime.mappingWorkerMu.Unlock()
@@ -206,7 +210,7 @@ func (runtime *operatorImportRuntime) StartMappingProviderWorker(ctx context.Con
 		if runtime.mappingWorkerStopped {
 			return nil, errors.New("mapping provider worker already stopped")
 		}
-		return func() {}, nil
+		return func() error { return nil }, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -215,29 +219,36 @@ func (runtime *operatorImportRuntime) StartMappingProviderWorker(ctx context.Con
 		return nil, err
 	}
 	runtime.mappingWorkerStarted = true
-	return func() { runtime.StopMappingProviderWorker() }, nil
+	return runtime.StopMappingProviderWorker, nil
 }
 
 // StopMappingProviderWorker is idempotent and intentionally does not close
 // the shared pool. River must stop before the pool owner closes it.
-func (runtime *operatorImportRuntime) StopMappingProviderWorker() {
+func (runtime *operatorImportRuntime) StopMappingProviderWorker() error {
 	if runtime == nil || runtime.mappingProviderRuntime == nil {
-		return
+		return nil
 	}
 	runtime.mappingWorkerMu.Lock()
 	if !runtime.mappingWorkerStarted || runtime.mappingWorkerStopped {
 		runtime.mappingWorkerMu.Unlock()
-		return
+		return nil
 	}
-	runtime.mappingWorkerStopped = true
 	runtime.mappingWorkerMu.Unlock()
 	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := runtime.mappingProviderRuntime.Stop(stopCtx); err != nil {
-		// The worker is already marked stopped, so a second shutdown attempt cannot
-		// race with pool closure or invoke River twice.
-		return
+	err := runtime.mappingProviderRuntime.Stop(stopCtx)
+	cancel()
+	if err != nil {
+		cancelCtx, cancelRunning := context.WithTimeout(context.Background(), 30*time.Second)
+		cancelErr := runtime.mappingProviderRuntime.StopAndCancel(cancelCtx)
+		cancelRunning()
+		if cancelErr != nil {
+			return errors.Join(err, cancelErr)
+		}
 	}
+	runtime.mappingWorkerMu.Lock()
+	runtime.mappingWorkerStopped = true
+	runtime.mappingWorkerMu.Unlock()
+	return nil
 }
 
 func (runtime *operatorImportRuntime) mappingHandlers() *mapping.RuntimeHTTPHandlers {

@@ -25,7 +25,7 @@ func serveCoordinated(
 	internalTLS *tls.Config,
 	shutdownTimeout time.Duration,
 	listen func(network, address string) (net.Listener, error),
-	startShared func(context.Context) func(),
+	startShared func(context.Context) (func(), error),
 	closeShared func(),
 ) error {
 	if closeShared == nil {
@@ -48,7 +48,13 @@ func serveCoordinated(
 	}
 
 	workerCtx, cancelWorkers := context.WithCancel(ctx)
-	stopShared := startShared(workerCtx)
+	stopShared, err := startShared(workerCtx)
+	if err != nil {
+		cancelWorkers()
+		_ = internalListener.Close()
+		_ = publicListener.Close()
+		return fmt.Errorf("start shared runtime: %w", err)
+	}
 	if stopShared == nil {
 		stopShared = func() {}
 	}
