@@ -381,7 +381,28 @@ func normalizeRouteRecord(record RouteRecord) RouteRecord {
 	if record.IdempotencyScope != "" && record.IdempotencyStrategy == "" {
 		record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
 	}
+	if record.StepUpAction != "" || len(record.StepUpActions) > 0 {
+		record.ErrorCodes = appendMissingProblemCodes(record.ErrorCodes, protectedSessionStepUpErrorCodes())
+	}
 	return record
+}
+
+func appendMissingProblemCodes(values, required []string) []string {
+	if len(required) == 0 {
+		return values
+	}
+	seen := make(map[string]struct{}, len(values)+len(required))
+	for _, value := range values {
+		seen[value] = struct{}{}
+	}
+	for _, value := range required {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		values = append(values, value)
+		seen[value] = struct{}{}
+	}
+	return values
 }
 
 func validateV2050RouteMetadata(record RouteRecord) error {
