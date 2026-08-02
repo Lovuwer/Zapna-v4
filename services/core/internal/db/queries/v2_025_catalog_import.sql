@@ -432,7 +432,8 @@ FROM public.bind_catalog_identity_v1(
 );
 
 -- name: InsertCatalogIdentityAllocation :one
-SELECT * FROM public.reserve_catalog_identity_allocation_v1(
+SELECT reserve_catalog_identity_allocation_v1
+FROM public.reserve_catalog_identity_allocation_v1(
   @attempt_id::uuid,@tenant_id::uuid,@store_id::uuid,@outlet_id::uuid,@allocation_id::uuid,
   @entity_kind::text, @import_run_id::uuid, @decision_id::uuid, @binding_id::uuid,
   @binding_hash::text, @binding_version::bigint
@@ -800,11 +801,14 @@ evidence_candidates AS (
   SELECT evidence.approved_evidence_ref,
          evidence.approved_evidence_hash,
          evidence.approved_rows_hash,
+         evidence.approved_by_actor_id,
+         evidence.approved_at,
          evidence.v2_025_import_run_version,
          evidence.v2_025_preview_hash,
          evidence.v2_025_approved_decision_set_hash,
          evidence.v2_025_provenance_hash,
          evidence.v2_025_identity_binding_set_hash,
+         evidence.v2_025_identity_contract_version,
          evidence.v2_025_apply_ledger_id,
          evidence.state,
          evidence.created_at,
@@ -838,11 +842,14 @@ selected_evidence_row AS (
   SELECT min(candidate.approved_evidence_ref)::text AS approved_evidence_ref,
          min(candidate.approved_evidence_hash)::text AS approved_evidence_hash,
          min(candidate.approved_rows_hash)::text AS approved_rows_hash,
+         min(candidate.approved_by_actor_id)::text AS evidence_approved_by_actor_id,
+         min(candidate.approved_at)::timestamptz AS evidence_approved_at,
          min(candidate.v2_025_import_run_version)::bigint AS evidence_import_run_version,
          min(candidate.v2_025_preview_hash)::text AS evidence_preview_hash,
          min(candidate.v2_025_approved_decision_set_hash)::text AS evidence_decision_set_hash,
          min(candidate.v2_025_provenance_hash)::text AS evidence_provenance_hash,
          min(candidate.v2_025_identity_binding_set_hash)::text AS evidence_identity_binding_set_hash,
+         min(candidate.v2_025_identity_contract_version)::smallint AS evidence_identity_contract_version,
          min(candidate.v2_025_apply_ledger_id::text)::uuid AS evidence_apply_ledger_id
   FROM selected_evidence candidate
 ),
@@ -851,6 +858,7 @@ selected_apply_all AS (
          apply.import_run_version, apply.apply_state, apply.version,
          apply.attempt_fence_digest, apply.approved_preview_hash,
          apply.approved_decision_set_hash, apply.approved_provenance_hash,
+         apply.identity_contract_version,
          apply.approved_row_count, apply.created_product_count,
          apply.updated_listing_count, apply.updated_stock_count,
          apply.stock_rebase_exception_count,
@@ -880,6 +888,7 @@ selected_apply_row AS (
          min(apply.approved_preview_hash)::text AS approved_preview_hash,
          min(apply.approved_decision_set_hash)::text AS approved_decision_set_hash,
          min(apply.approved_provenance_hash)::text AS approved_provenance_hash,
+         min(apply.identity_contract_version)::smallint AS apply_identity_contract_version,
          min(apply.approved_row_count)::integer AS approved_row_count,
          min(apply.created_product_count)::integer AS created_product_count,
          min(apply.updated_listing_count)::integer AS updated_listing_count,
@@ -954,7 +963,10 @@ stored_material AS (
          COALESCE(candidate.response_body_bytes,
                   convert_to(candidate.response_body::text, 'UTF8')) AS body,
          run.import_run_id::text AS run_id,
+         (run.version - 1)::bigint AS response_run_version,
          apply.apply_ledger_id::text AS apply_id,
+         (apply.apply_ledger_version - 1)::bigint AS response_apply_version,
+         to_char(date_trunc('second', apply.apply_applied_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS response_applied_at,
          apply.catalog_publish_input_hash AS apply_input_hash,
          apply.approved_identity_binding_set_hash AS apply_identity_hash,
          apply.apply_before_hash AS apply_before_hash,
@@ -966,6 +978,7 @@ stored_material AS (
          receipt.receipt_after_hash AS receipt_after_hash,
          receipt.receipt_approved_row_count AS receipt_approved_rows,
          receipt.receipt_product_created_count AS receipt_products,
+         receipt.receipt_listing_updated_count AS receipt_listing_updated,
          receipt.receipt_listing_updated_count + receipt.receipt_listing_fanout_updated_count AS receipt_listings,
          receipt.receipt_stock_created_count + receipt.receipt_stock_updated_count AS receipt_stock
   FROM idempotency_record candidate
@@ -990,6 +1003,17 @@ stored_stats AS (
            AND material.response_status=200
            AND material.body IS NOT NULL
            AND material.response_body IS NOT NULL
+           AND jsonb_typeof(material.response_body)='object'
+           AND material.response_body ?& ARRAY[
+             'import_run_id','apply_ledger_id','publish_ledger_id','catalog_publish_input_hash',
+             'identity_binding_set_hash','classification','state','run_version','apply_version','catalog'
+           ]
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body) key
+             WHERE key NOT IN ('import_run_id','apply_ledger_id','publish_ledger_id','catalog_publish_input_hash','identity_binding_set_hash','classification','state','run_version','apply_version','catalog')
+           )
+           AND (CASE WHEN material.response_body->>'run_version' ~ '^[0-9]+$' THEN (material.response_body->>'run_version')::bigint ELSE NULL END) = material.response_run_version
+           AND (CASE WHEN material.response_body->>'apply_version' ~ '^[0-9]+$' THEN (material.response_body->>'apply_version')::bigint ELSE NULL END) = material.response_apply_version
            AND material.response_body->>'import_run_id' = material.run_id
            AND material.response_body->>'apply_ledger_id' = material.apply_id
            AND material.response_body->>'publish_ledger_id' = material.publish_id
@@ -997,6 +1021,49 @@ stored_stats AS (
            AND material.response_body->>'identity_binding_set_hash' = material.apply_identity_hash
            AND material.response_body->>'classification' = 'applied'
            AND material.response_body->>'state' = 'applied'
+           AND material.response_body->>'catalog' IS NOT NULL
+           AND jsonb_typeof(material.response_body->'catalog')='object'
+           AND material.response_body->'catalog' ?& ARRAY[
+             'publish_ledger_id','source_import_run_id','classification','identity_binding_set_hash',
+             'before_hash','after_hash','row_counts','mutation_counts','warnings','applied_at'
+           ]
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog') key
+             WHERE key NOT IN ('publish_ledger_id','source_import_run_id','classification','identity_binding_set_hash','before_hash','after_hash','row_counts','mutation_counts','warnings','applied_at')
+           )
+           AND material.response_body->'catalog'->>'applied_at' = material.response_applied_at
+           AND jsonb_typeof(material.response_body->'catalog'->'row_counts')='object'
+           AND material.response_body->'catalog'->'row_counts' ?& ARRAY['category','product','listing','stock']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'row_counts') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts')='object'
+           AND material.response_body->'catalog'->'mutation_counts' ?& ARRAY['created','updated']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts') key
+             WHERE key NOT IN ('created','updated')
+           )
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts'->'created')='object'
+           AND material.response_body->'catalog'->'mutation_counts'->'created' ?& ARRAY['category','product','listing','stock']
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts'->'updated')='object'
+           AND material.response_body->'catalog'->'mutation_counts'->'updated' ?& ARRAY['category','product','listing','stock']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts'->'created') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts'->'updated') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND (jsonb_typeof(material.response_body->'catalog'->'warnings') IN ('array','null'))
+           AND NOT EXISTS (
+             SELECT 1
+             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(material.response_body->'catalog'->'warnings')='array' THEN material.response_body->'catalog'->'warnings' ELSE '[]'::jsonb END) warning
+             WHERE jsonb_typeof(warning) <> 'object'
+                OR NOT (warning ?& ARRAY['code','count','detail'])
+                OR EXISTS (SELECT 1 FROM jsonb_object_keys(warning) key WHERE key NOT IN ('code','count','detail'))
+           )
            AND material.response_body->'catalog'->>'publish_ledger_id' = material.publish_id
            AND material.response_body->'catalog'->>'source_import_run_id' = material.receipt_run_id
            AND material.response_body->'catalog'->>'identity_binding_set_hash' = material.receipt_identity_hash
@@ -1004,8 +1071,7 @@ stored_stats AS (
            AND material.response_body->'catalog'->>'after_hash' = material.apply_after_hash
            AND (material.response_body->'catalog'->'row_counts'->>'listing')::integer = material.receipt_approved_rows
            AND (material.response_body->'catalog'->'mutation_counts'->'created'->>'product')::integer = material.receipt_products
-           AND ((material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing')::integer +
-                (material.response_body->'catalog'->'mutation_counts'->>'listing_fanout_updated')::integer) = material.receipt_listings
+           AND (material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing')::integer = material.receipt_listing_updated
            AND ((material.response_body->'catalog'->'mutation_counts'->'created'->>'stock')::integer +
                 (material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock')::integer) = material.receipt_stock
          ) AS stored_payload_valid
@@ -1050,12 +1116,21 @@ SELECT
   run.import_run_id,
   run.state AS import_run_state,
   run.version AS import_run_version,
+  run.preview_hash AS run_preview_hash,
+  run.approved_decision_set_hash AS run_approved_decision_set_hash,
+  run.provenance_hash AS run_provenance_hash,
+  run.identity_binding_set_hash AS run_identity_binding_set_hash,
+  run.approved_by_actor_id AS run_approved_by_actor_id,
+  run.approved_at AS run_approved_at,
   evidence_stats.selected_evidence_count,
   apply_stats.selected_apply_ledger_count,
   receipt_stats.linked_receipt_count,
   evidence.approved_evidence_ref,
   evidence.approved_evidence_hash,
   evidence.approved_rows_hash AS catalog_publish_rows_hash,
+  evidence.evidence_approved_by_actor_id,
+  evidence.evidence_approved_at,
+  evidence.evidence_identity_contract_version,
   evidence.evidence_import_run_version,
   evidence.evidence_preview_hash,
   evidence.evidence_decision_set_hash,
@@ -1071,6 +1146,7 @@ SELECT
   apply.approved_preview_hash,
   apply.approved_decision_set_hash,
   apply.approved_provenance_hash,
+  apply.apply_identity_contract_version,
   apply.approved_row_count,
   apply.created_product_count,
   apply.updated_listing_count,
@@ -1081,6 +1157,9 @@ SELECT
   apply.apply_before_hash,
   apply.apply_after_hash,
   apply.catalog_publish_ledger_id,
+  apply.apply_approved_by_actor_id,
+  apply.applied_by_actor_id AS apply_applied_by_actor_id,
+  apply.apply_applied_at,
   receipt.receipt_publish_ledger_id,
   receipt.receipt_apply_ledger_id,
   receipt.receipt_source_import_run_id,
@@ -1269,6 +1348,19 @@ WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
   AND apply_state IN ('failed','repair_required')
   AND version = @expected_version::bigint
   AND attempt_fence_digest = @prior_attempt_fence_digest::text
+RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest, updated_at;
+
+-- name: PromoteFailedCatalogApplyToRepairRequired :one
+UPDATE catalog_apply_ledger
+SET apply_state='repair_required', version=version+1,
+    protected_action_audit_ref = @protected_action_audit_ref::text,
+    transition_recovery_evidence_id = @recovery_evidence_id::uuid
+WHERE tenant_id = @tenant_id::uuid AND store_id = @store_id::uuid
+  AND outlet_id = @outlet_id::uuid AND apply_ledger_id = @apply_ledger_id::uuid
+  AND import_run_id = @import_run_id::uuid
+  AND apply_state='failed'
+  AND version = @expected_version::bigint
+  AND attempt_fence_digest = @attempt_fence_digest::text
 RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest, updated_at;
 
 -- name: RollForwardCatalogApply :one

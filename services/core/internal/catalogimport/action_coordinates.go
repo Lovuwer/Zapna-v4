@@ -2,6 +2,7 @@ package catalogimport
 
 import (
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -53,22 +54,31 @@ type CatalogImportRepairRequest struct {
 // the pure decoder below then owns the state/presence matrix and never has to
 // reason about pgx scan details.
 type actionCoordinateFacts struct {
-	ImportRunID      string
-	ImportRunVersion uint64
+	ImportRunID                string
+	ImportRunVersion           uint64
+	RunPreviewHash             string
+	RunApprovedDecisionSetHash string
+	RunProvenanceHash          string
+	RunIdentityBindingSetHash  string
+	RunApprovedByActorID       string
+	RunApprovedAt              *time.Time
 
 	SelectedEvidenceCount    int64
 	SelectedApplyLedgerCount int64
 	LinkedReceiptCount       int64
 
-	ApprovedEvidenceRef            string
-	ApprovalEvidenceHash           string
-	CatalogPublishRowsHash         string
-	EvidenceImportRunVersion       uint64
-	EvidencePreviewHash            string
-	EvidenceDecisionSetHash        string
-	EvidenceProvenanceHash         string
-	EvidenceIdentityBindingSetHash string
-	EvidenceApplyLedgerID          string
+	ApprovedEvidenceRef             string
+	ApprovalEvidenceHash            string
+	CatalogPublishRowsHash          string
+	EvidenceImportRunVersion        uint64
+	EvidencePreviewHash             string
+	EvidenceDecisionSetHash         string
+	EvidenceProvenanceHash          string
+	EvidenceIdentityBindingSetHash  string
+	EvidenceApprovedByActorID       string
+	EvidenceApprovedAt              *time.Time
+	EvidenceIdentityContractVersion *int16
+	EvidenceApplyLedgerID           string
 
 	ApplyLedgerID                  string
 	ApplyImportRunID               string
@@ -85,6 +95,10 @@ type actionCoordinateFacts struct {
 	UpdatedStockCount              *int32
 	StockRebaseExceptionCount      *int32
 	ApprovedIdentityBindingSetHash string
+	ApplyIdentityContractVersion   *int16
+	ApplyApprovedByActorID         string
+	ApplyAppliedByActorID          string
+	ApplyAppliedAt                 *time.Time
 	CatalogPublishInputHash        string
 	ApplyBeforeHash                string
 	ApplyAfterHash                 string
@@ -136,22 +150,25 @@ func decodeCatalogImportActionCoordinates(detail ImportRunDetail, facts actionCo
 	if facts.SelectedEvidenceCount != 1 || facts.SelectedApplyLedgerCount != 1 || facts.EvidenceApplyLedgerID == "" || facts.EvidenceApplyLedgerID != facts.ApplyLedgerID || facts.ApplyImportRunID != detail.ImportRunID || facts.ApplyImportRunVersion == 0 || facts.ApplyLedgerVersion == 0 || !validSHA256Digest(facts.CatalogPublishRowsHash) || !validSHA256Digest(facts.ApprovalEvidenceHash) {
 		return nil, ErrImportRunStateCorrupt
 	}
-	if facts.EvidenceImportRunVersion == 0 || facts.EvidenceImportRunVersion != facts.ApplyImportRunVersion || facts.EvidencePreviewHash == "" || facts.EvidenceDecisionSetHash == "" || facts.EvidenceProvenanceHash == "" || facts.EvidenceIdentityBindingSetHash == "" {
+	if facts.EvidenceImportRunVersion == 0 || facts.EvidenceImportRunVersion != facts.ApplyImportRunVersion || facts.ApplyImportRunVersion > facts.ImportRunVersion || facts.EvidencePreviewHash == "" || facts.EvidenceDecisionSetHash == "" || facts.EvidenceProvenanceHash == "" || facts.EvidenceIdentityBindingSetHash == "" {
 		return nil, ErrImportRunStateCorrupt
 	}
 	if facts.EvidencePreviewHash != facts.ApprovedPreviewHash || facts.EvidenceDecisionSetHash != facts.ApprovedDecisionSetHash || facts.EvidenceProvenanceHash != facts.ApprovedProvenanceHash || facts.EvidenceIdentityBindingSetHash != facts.ApprovedIdentityBindingSetHash {
 		return nil, ErrImportRunStateCorrupt
 	}
-	if !canonicalCatalogUUID(facts.ApplyLedgerID) || !canonicalCatalogUUID(facts.EvidenceApplyLedgerID) || !validSHA256Digest(facts.ApprovedPreviewHash) || !validSHA256Digest(facts.ApprovedDecisionSetHash) || !validSHA256Digest(facts.ApprovedProvenanceHash) || !validSHA256Digest(facts.ApprovedIdentityBindingSetHash) {
+	if !canonicalCatalogUUID(facts.ApplyLedgerID) || !canonicalCatalogUUID(facts.EvidenceApplyLedgerID) || !validSHA256Digest(facts.ApprovedPreviewHash) || !validSHA256Digest(facts.ApprovedDecisionSetHash) || !validSHA256Digest(facts.ApprovedProvenanceHash) || !validSHA256Digest(facts.ApprovedIdentityBindingSetHash) || !validSHA256Digest(facts.AttemptFenceDigest) || !validIdentityContractVersion(facts.EvidenceIdentityContractVersion) || !validIdentityContractVersion(facts.ApplyIdentityContractVersion) {
 		return nil, ErrImportRunStateCorrupt
 	}
 	if facts.ApprovedRowCount == nil || *facts.ApprovedRowCount < 0 {
 		return nil, ErrImportRunStateCorrupt
 	}
+	if facts.RunPreviewHash != detail.PreviewHash || facts.RunApprovedDecisionSetHash != detail.ApprovedDecisionSetHash || facts.RunProvenanceHash != facts.ApprovedProvenanceHash || facts.RunIdentityBindingSetHash != detail.IdentityBindingSetHash || facts.RunApprovedByActorID == "" || facts.RunApprovedByActorID != facts.EvidenceApprovedByActorID || facts.RunApprovedByActorID != facts.ApplyApprovedByActorID || facts.ApplyAppliedByActorID != catalogApplyServiceActorID || facts.ApplyAppliedByActorID == facts.ApplyApprovedByActorID || facts.EvidenceApprovedAt == nil || facts.RunApprovedAt == nil || !facts.EvidenceApprovedAt.Equal(*facts.RunApprovedAt) {
+		return nil, ErrImportRunStateCorrupt
+	}
 
 	switch detail.State {
 	case ImportRunApproved:
-		if facts.ApplyState != string(ApplyStatePending) || facts.ApplyImportRunVersion != detail.Version || facts.LinkedReceiptCount != 0 || facts.StoredRecordCount != 0 || facts.AuditCount != 0 || facts.AttemptFenceDigest != "" {
+		if facts.ApplyState != string(ApplyStatePending) || facts.ApplyImportRunVersion != detail.Version || facts.LinkedReceiptCount != 0 || facts.StoredRecordCount != 0 || facts.AuditCount != 0 {
 			return nil, ErrImportRunStateCorrupt
 		}
 		return &CatalogImportActionCoordinates{Apply: &CatalogImportApplyRequest{
@@ -176,19 +193,35 @@ func decodeCatalogImportActionCoordinates(detail ImportRunDetail, facts actionCo
 		}}, nil
 	}
 
-	if facts.StoredRecordCount == 0 && facts.AuditCount == 0 && facts.LinkedReceiptCount == 0 {
-		classification := actionCoordinateClassificationRollback
-		if facts.ApplyState == string(ApplyStatePending) {
-			classification = actionCoordinateClassificationAmbiguous
-		} else if facts.ApplyState != string(ApplyStateFailed) && facts.ApplyState != string(ApplyStateRepairRequired) {
-			return nil, ErrImportRunStateCorrupt
-		}
-		return buildRepairActionCoordinate(detail, facts, classification)
-	}
-	if facts.ApplyState != string(ApplyStateRepairRequired) || facts.LinkedReceiptCount != 1 || facts.StoredRecordCount != 1 || facts.StoredCompletedCount != 1 || facts.AuditCount != 1 || !facts.ReceiptAgreementValid || !facts.StoredPayloadValid || !facts.AuditPayloadValid || !facts.ActorAgreementValid {
+	if facts.ApplyState != string(ApplyStateFailed) && facts.ApplyState != string(ApplyStateRepairRequired) {
 		return nil, ErrImportRunStateCorrupt
 	}
-	return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationCommitted)
+	if facts.StoredRecordCount != 0 || facts.AuditCount != 0 {
+		if facts.ApplyState != string(ApplyStateRepairRequired) || facts.LinkedReceiptCount != 1 || facts.StoredRecordCount != 1 || facts.StoredCompletedCount != 1 || facts.AuditCount != 1 || !facts.ReceiptAgreementValid || !facts.StoredPayloadValid || !facts.AuditPayloadValid || !facts.ActorAgreementValid || facts.ApplyAppliedAt == nil {
+			return nil, ErrImportRunStateCorrupt
+		}
+		return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationCommitted)
+	}
+	if facts.LinkedReceiptCount == 0 {
+		if facts.ApplyState == string(ApplyStateFailed) || facts.ApplyState == string(ApplyStateRepairRequired) {
+			return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationRollback)
+		}
+		return nil, ErrImportRunStateCorrupt
+	}
+	if facts.LinkedReceiptCount != 1 || facts.ReceiptApplyLedgerID != facts.ApplyLedgerID || facts.ReceiptSourceImportRunID != detail.ImportRunID || facts.ReceiptPublishLedgerID == "" || !canonicalCatalogUUID(facts.ReceiptPublishLedgerID) {
+		return nil, ErrImportRunStateCorrupt
+	}
+	if facts.ApplyState == string(ApplyStateFailed) && (facts.ReceiptClassification == string(ReceiptFailed) || facts.ReceiptClassification == string(ReceiptRolledBack)) {
+		return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationAmbiguous)
+	}
+	if facts.ApplyState == string(ApplyStateRepairRequired) && (facts.ReceiptClassification == string(ReceiptRepairRequired) || facts.ReceiptClassification == string(ReceiptFailed) || facts.ReceiptClassification == string(ReceiptRolledBack)) {
+		return buildRepairActionCoordinate(detail, facts, actionCoordinateClassificationAmbiguous)
+	}
+	return nil, ErrImportRunStateCorrupt
+}
+
+func validIdentityContractVersion(value *int16) bool {
+	return value != nil && *value == 1
 }
 
 func buildRepairActionCoordinate(detail ImportRunDetail, facts actionCoordinateFacts, classification string) (*CatalogImportActionCoordinates, error) {

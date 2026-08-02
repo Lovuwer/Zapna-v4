@@ -204,7 +204,7 @@ func normalizeApplyOutcomeRead(raw applyOutcomeRawRow) (ApplyOutcomeRead, error)
 			return ApplyOutcomeRead{}, ErrImportRunStateCorrupt
 		}
 		if raw.linkedReceiptCount == 1 {
-			if err := raw.populateFailureReceipt(&out, ReceiptRepairRequired); err != nil {
+			if err := raw.populateFailureReceipt(&out, ReceiptRepairRequired, ReceiptFailed, ReceiptRolledBack); err != nil {
 				return ApplyOutcomeRead{}, err
 			}
 		} else if raw.anyReceiptFact() {

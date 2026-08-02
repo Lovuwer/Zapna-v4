@@ -16,7 +16,7 @@ func TestV2025ApplyOutcomeReadQueryShape(t *testing.T) {
 	if start < 0 {
 		t.Fatal("apply-outcome read query boundary missing")
 	}
-	end := strings.Index(sql[start:], "-- name: LockCatalogApplyRecoveryContext :one")
+	end := strings.Index(sql[start:], "-- name: ReadCatalogImportActionCoordinates :one")
 	if end < 0 {
 		t.Fatal("apply-outcome read query end missing")
 	}

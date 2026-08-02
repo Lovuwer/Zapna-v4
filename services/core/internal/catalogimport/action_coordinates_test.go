@@ -3,7 +3,9 @@ package catalogimport
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -13,19 +15,22 @@ const (
 )
 
 func actionCoordinateDetail(state ImportRunState, version uint64) ImportRunDetail {
-	return ImportRunDetail{ImportRunID: actionRunID, State: state, Version: version}
+	return ImportRunDetail{ImportRunID: actionRunID, State: state, Version: version, PreviewHash: validHash(), ApprovedDecisionSetHash: validHash(), IdentityBindingSetHash: validHash()}
 }
 
 func actionCoordinateFactsBase(state string, runVersion, ledgerVersion uint64) actionCoordinateFacts {
 	previewHash, decisionHash, catalogRowsHash := validHash(), validHash(), validHash()
 	evidenceHash, provenanceHash, identityHash := validHash(), validHash(), validHash()
 	count := int32(2)
+	approvedAt := time.Date(2026, time.July, 1, 10, 0, 0, 0, time.UTC)
+	identityVersion := int16(1)
 	return actionCoordinateFacts{
 		ImportRunID: actionRunID, ImportRunVersion: runVersion,
+		RunPreviewHash: previewHash, RunApprovedDecisionSetHash: decisionHash, RunProvenanceHash: provenanceHash, RunIdentityBindingSetHash: identityHash, RunApprovedByActorID: "approver", RunApprovedAt: &approvedAt,
 		SelectedEvidenceCount: 1, SelectedApplyLedgerCount: 1,
 		ApprovedEvidenceRef: "approval:operator-1", ApprovalEvidenceHash: evidenceHash, CatalogPublishRowsHash: catalogRowsHash,
-		EvidenceImportRunVersion: runVersion, EvidencePreviewHash: previewHash, EvidenceDecisionSetHash: decisionHash, EvidenceProvenanceHash: provenanceHash, EvidenceIdentityBindingSetHash: identityHash, EvidenceApplyLedgerID: actionLedgerID,
-		ApplyLedgerID: actionLedgerID, ApplyImportRunID: actionRunID, ApplyImportRunVersion: runVersion, ApplyState: state, ApplyLedgerVersion: ledgerVersion, ApprovedPreviewHash: previewHash, ApprovedDecisionSetHash: decisionHash, ApprovedProvenanceHash: provenanceHash, ApprovedRowCount: &count, ApprovedIdentityBindingSetHash: identityHash,
+		EvidenceImportRunVersion: runVersion, EvidencePreviewHash: previewHash, EvidenceDecisionSetHash: decisionHash, EvidenceProvenanceHash: provenanceHash, EvidenceIdentityBindingSetHash: identityHash, EvidenceApprovedByActorID: "approver", EvidenceApprovedAt: &approvedAt, EvidenceIdentityContractVersion: &identityVersion, EvidenceApplyLedgerID: actionLedgerID,
+		ApplyLedgerID: actionLedgerID, ApplyImportRunID: actionRunID, ApplyImportRunVersion: runVersion, ApplyState: state, ApplyLedgerVersion: ledgerVersion, AttemptFenceDigest: validHash(), ApprovedPreviewHash: previewHash, ApprovedDecisionSetHash: decisionHash, ApprovedProvenanceHash: provenanceHash, ApprovedRowCount: &count, ApprovedIdentityBindingSetHash: identityHash, ApplyIdentityContractVersion: &identityVersion, ApplyApprovedByActorID: "approver", ApplyAppliedByActorID: catalogApplyServiceActorID,
 	}
 }
 
@@ -52,6 +57,7 @@ func TestDecodeCatalogImportActionCoordinatesApplyMatrix(t *testing.T) {
 		{name: "applying requires current fence", state: ImportRunApplying, facts: func() actionCoordinateFacts {
 			facts := actionCoordinateFactsBase(string(ApplyStatePending), 3, 2)
 			facts.ImportRunVersion = 4
+			facts.AttemptFenceDigest = ""
 			return facts
 		}(), wantErr: true},
 	}
@@ -100,15 +106,43 @@ func TestDecodeCatalogImportActionCoordinatesRepairClassifications(t *testing.T)
 		t.Fatalf("rollback validity: %v", err)
 	}
 
-	ambiguous := actionCoordinateFactsBase(string(ApplyStatePending), 3, 5)
-	coordinates, err = decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), ambiguous)
-	if err != nil || coordinates == nil || coordinates.Repair == nil || coordinates.Repair.Classification != actionCoordinateClassificationAmbiguous {
-		t.Fatalf("ambiguous coordinates = %#v, err = %v", coordinates, err)
+	noReceiptRepairRequired := actionCoordinateFactsBase(string(ApplyStateRepairRequired), 3, 5)
+	coordinates, err = decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), noReceiptRepairRequired)
+	if err != nil || coordinates == nil || coordinates.Repair == nil || coordinates.Repair.Classification != actionCoordinateClassificationRollback {
+		t.Fatalf("repair-required rollback coordinates = %#v, err = %v", coordinates, err)
+	}
+	if err := coordinates.ValidActionCoordinates(); err != nil {
+		t.Fatalf("repair-required rollback validity: %v", err)
+	}
+	for _, test := range []struct {
+		name       string
+		runState   ImportRunState
+		applyState string
+		receipt    string
+	}{
+		{name: "failed receipt", runState: ImportRunApplyFailed, applyState: string(ApplyStateFailed), receipt: string(ReceiptFailed)},
+		{name: "rolled back receipt", runState: ImportRunApplyFailed, applyState: string(ApplyStateFailed), receipt: string(ReceiptRolledBack)},
+		{name: "repair required receipt", runState: ImportRunRepairRequired, applyState: string(ApplyStateRepairRequired), receipt: string(ReceiptRepairRequired)},
+		{name: "failed receipt after escalation", runState: ImportRunRepairRequired, applyState: string(ApplyStateRepairRequired), receipt: string(ReceiptFailed)},
+		{name: "rolled back receipt after escalation", runState: ImportRunRepairRequired, applyState: string(ApplyStateRepairRequired), receipt: string(ReceiptRolledBack)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			facts := actionCoordinateFactsBase(test.applyState, 3, 5)
+			facts.LinkedReceiptCount = 1
+			facts.ReceiptPublishLedgerID, facts.ReceiptApplyLedgerID, facts.ReceiptSourceImportRunID = actionReceipt, actionLedgerID, actionRunID
+			facts.ReceiptClassification = test.receipt
+			coordinates, err := decodeCatalogImportActionCoordinates(actionCoordinateDetail(test.runState, 3), facts)
+			if err != nil || coordinates == nil || coordinates.Repair == nil || coordinates.Repair.Classification != actionCoordinateClassificationAmbiguous {
+				t.Fatalf("coordinates = %#v, err = %v", coordinates, err)
+			}
+		})
 	}
 
 	committed := actionCoordinateFactsBase(string(ApplyStateRepairRequired), 3, 6)
 	input, before, after, response := validHash(), validHash(), validHash(), validHash()
 	committed.CatalogPublishLedgerID, committed.CatalogPublishInputHash, committed.ApplyBeforeHash, committed.ApplyAfterHash, committed.StoredResponseHash = actionReceipt, input, before, after, response
+	appliedAt := time.Date(2026, time.July, 1, 10, 0, 1, 0, time.UTC)
+	committed.ApplyAppliedAt = &appliedAt
 	committed.LinkedReceiptCount, committed.StoredRecordCount, committed.StoredCompletedCount, committed.AuditCount = 1, 1, 1, 1
 	committed.ReceiptPublishLedgerID, committed.ReceiptApplyLedgerID, committed.ReceiptSourceImportRunID = actionReceipt, actionLedgerID, actionRunID
 	committed.ReceiptClassification, committed.ReceiptIdentityBindingSetHash, committed.ReceiptCatalogPublishInputHash, committed.ReceiptBeforeHash, committed.ReceiptAfterHash = string(ReceiptApplied), committed.ApprovedIdentityBindingSetHash, input, before, after
@@ -130,6 +164,31 @@ func TestDecodeCatalogImportActionCoordinatesRepairClassifications(t *testing.T)
 	partial.StoredPayloadValid = false
 	if _, err := decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), partial); !errors.Is(err, ErrImportRunStateCorrupt) {
 		t.Fatalf("partial committed facts err = %v, want state corruption", err)
+	}
+	for name, mutate := range map[string]func(*actionCoordinateFacts){
+		"evidence actor": func(value *actionCoordinateFacts) { value.EvidenceApprovedByActorID = "different" },
+		"service actor approved": func(value *actionCoordinateFacts) {
+			value.RunApprovedByActorID = catalogApplyServiceActorID
+			value.EvidenceApprovedByActorID = catalogApplyServiceActorID
+			value.ApplyApprovedByActorID = catalogApplyServiceActorID
+		},
+		"approval time": func(value *actionCoordinateFacts) {
+			changed := value.EvidenceApprovedAt.Add(time.Second)
+			value.EvidenceApprovedAt = &changed
+		},
+		"identity contract":          func(value *actionCoordinateFacts) { bad := int16(2); value.ApplyIdentityContractVersion = &bad },
+		"evidence identity contract": func(value *actionCoordinateFacts) { bad := int16(2); value.EvidenceIdentityContractVersion = &bad },
+		"run version":                func(value *actionCoordinateFacts) { value.ApplyImportRunVersion++; value.EvidenceImportRunVersion++ },
+		"run hash":                   func(value *actionCoordinateFacts) { value.RunPreviewHash = "sha256:" + strings.Repeat("b", 64) },
+		"unknown stored response":    func(value *actionCoordinateFacts) { value.StoredPayloadValid = false },
+	} {
+		t.Run("reject_"+name, func(t *testing.T) {
+			candidate := committed
+			mutate(&candidate)
+			if _, err := decodeCatalogImportActionCoordinates(actionCoordinateDetail(ImportRunRepairRequired, 3), candidate); !errors.Is(err, ErrImportRunStateCorrupt) {
+				t.Fatalf("error=%v, want state corruption", err)
+			}
+		})
 	}
 }
 

@@ -26,6 +26,18 @@ func TestV2025ActionCoordinateQueryShape(t *testing.T) {
 		"run.outlet_id=sqlc.arg(outlet_id)::uuid",
 		"run.import_run_id=sqlc.arg(import_run_id)::uuid",
 		"evidence.v2_025_apply_ledger_id",
+		"evidence_approved_by_actor_id",
+		"evidence_identity_contract_version",
+		"apply_identity_contract_version",
+		"run_preview_hash",
+		"run_approved_by_actor_id",
+		"run_approved_at",
+		"response_run_version",
+		"response_apply_version",
+		"response_applied_at",
+		"jsonb_object_keys(material.response_body)",
+		"?& ARRAY[",
+		"receipt_listing_updated",
 		"selected_evidence_count",
 		"selected_apply_ledger_count",
 		"linked_receipt_count",
@@ -37,7 +49,7 @@ func TestV2025ActionCoordinateQueryShape(t *testing.T) {
 			t.Errorf("query missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"FOR UPDATE", "INSERT INTO", "UPDATE catalog_", "DELETE FROM", "SELECT *"} {
+	for _, forbidden := range []string{"FOR UPDATE", "INSERT INTO", "UPDATE CATALOG_", "DELETE FROM", "SELECT *", "JSONB_OBJECT_LENGTH"} {
 		if strings.Contains(strings.ToUpper(query), forbidden) {
 			t.Errorf("query contains forbidden %q", forbidden)
 		}

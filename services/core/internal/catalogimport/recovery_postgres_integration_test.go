@@ -317,7 +317,8 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 			}
 			_, err := queries.TransitionCatalogImportRun(ctx, tx, coredb.TransitionCatalogImportRunParams{
 				NewState: state, PreviewHash: hashText, ApprovedDecisionSetHash: hashText,
-				ProvenanceHash: hashText, PreviewSummaryJson: []byte(`{}`),
+				ProvenanceHash: hashText,
+				PreviewSummaryJson: []byte(`{"accepted":0,"needs_review":0,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`),
 				ApprovedByActorID: approvedBy, ApprovedAt: at,
 				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 				ImportRunID: importRunID, ExpectedVersion: expected,
@@ -341,10 +342,10 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 		}
 		if _, err := queries.CreateCatalogApplyLedger(ctx, tx, coredb.CreateCatalogApplyLedgerParams{
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID, ApplyLedgerID: applyLedgerID,
-			ImportRunID: importRunID, ImportRunVersion: 7,
+			ImportRunID: importRunID, ImportRunVersion: 6,
 			ApprovedPreviewHash: hash, ApprovedDecisionSetHash: hash, ApprovedProvenanceHash: hash,
 			ApprovedRowCount: 0, SourceObservedAt: pgtype.Timestamptz{}, SourceObservedAtProvenance: []byte(`{}`),
-			SourceObservationDigest: hash, AppliedByActorID: integrationCreator, ApprovedByActorID: integrationApprover,
+			SourceObservationDigest: hash, AppliedByActorID: catalogApplyServiceActorID, ApprovedByActorID: integrationApprover,
 			AttemptFenceDigest: hash, IdentityContractVersion: 1, IdentityBindingSetHash: hash,
 		}); err != nil {
 			return err
@@ -353,7 +354,7 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID, ImportRunID: importRunID,
 			ApprovedEvidenceRef: "approval:repair-test", ApprovedEvidenceHash: hash, ApprovedRowsHash: hash,
 			ApprovedByActorID: integrationApprover, ApprovedAt: approvedAt, ApprovedRowCount: 0,
-			ImportRunVersion: 7, PreviewHash: hash, ApprovedDecisionSetHash: hash, ProvenanceHash: hash,
+			ImportRunVersion: 6, PreviewHash: hash, ApprovedDecisionSetHash: hash, ProvenanceHash: hash,
 			ApplyLedgerID: applyLedgerID, IdentityContractVersion: 1, IdentityBindingSetHash: hash,
 		}); err != nil {
 			return err
