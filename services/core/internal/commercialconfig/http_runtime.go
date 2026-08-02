@@ -107,15 +107,6 @@ func (handlers *HTTPHandlers) Activate(w http.ResponseWriter, r *http.Request) {
 		writeCommercialProblem(w, request.RequestID, "request.validation_failed")
 		return
 	}
-	key := strings.TrimSpace(r.Header.Get(idempotency.Header))
-	if err := idempotency.ValidateKey(key); err != nil {
-		code := "idempotency.key_missing"
-		if errors.Is(err, idempotency.ErrKeyInvalid) {
-			code = "idempotency.key_invalid"
-		}
-		writeCommercialProblem(w, request.RequestID, code)
-		return
-	}
 	targetID, err := authstepup.CommercialConfigurationTargetID(request.Scope.StoreID, request.Scope.OutletID)
 	if err != nil {
 		writeCommercialProblem(w, request.RequestID, "request.validation_failed")
@@ -123,6 +114,15 @@ func (handlers *HTTPHandlers) Activate(w http.ResponseWriter, r *http.Request) {
 	}
 	authorization, ok := handlers.authorizeProtected(w, r, request, authstepup.StepUpActionCommercialConfigurationActivate, authz.CapabilityCommercialConfigurationActivate, targetID, body.ExpectedVersion)
 	if !ok {
+		return
+	}
+	key := strings.TrimSpace(r.Header.Get(idempotency.Header))
+	if err := idempotency.ValidateKey(key); err != nil {
+		code := "idempotency.key_missing"
+		if errors.Is(err, idempotency.ErrKeyInvalid) {
+			code = "idempotency.key_invalid"
+		}
+		writeCommercialProblem(w, request.RequestID, code)
 		return
 	}
 	result, err := handlers.config.Activation.Activate(r.Context(), authorization, ActivationCommand{

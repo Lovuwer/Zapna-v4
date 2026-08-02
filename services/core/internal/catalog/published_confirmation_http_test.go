@@ -17,13 +17,28 @@ import (
 const publishedConfirmationHTTPRunID = "11111111-1111-4111-8111-111111111111"
 
 func TestPublishedConfirmationHTTPGuardScopeAndEnvelope(t *testing.T) {
+	applyLedgerID := "22222222-2222-4222-8222-222222222222"
+	publishLedgerID := "33333333-3333-4333-8333-333333333333"
 	reader := &publishedConfirmationHTTPReaderStub{result: CatalogPublishedImportConfirmationEnvelope{
-		ImportRunID:       publishedConfirmationHTTPRunID,
-		ImportRunState:    ConfirmationImportRunApplied,
-		ApplyState:        publishedApplyStatePointer(ConfirmationApplyApplied),
-		ConfirmationState: ConfirmationStateConfirmed,
-		ProjectionState:   ProjectionStateCurrent,
-		Version:           3,
+		ImportRunID:            publishedConfirmationHTTPRunID,
+		ImportRunState:         ConfirmationImportRunApplied,
+		ApplyState:             publishedApplyStatePointer(ConfirmationApplyApplied),
+		ConfirmationState:      ConfirmationStateConfirmed,
+		ProjectionState:        ProjectionStateCurrent,
+		Version:                3,
+		ApplyLedgerID:          &applyLedgerID,
+		CatalogPublishLedgerID: &publishLedgerID,
+		Counts: &CatalogPublishedImportConfirmationCounts{
+			ApprovedRows:              publishedCountPointer(1),
+			CreatedProducts:           publishedCountPointer(1),
+			UpdatedListings:           publishedCountPointer(0),
+			UpdatedStock:              publishedCountPointer(1),
+			ExpectedPublishedListings: publishedCountPointer(1),
+			ExpectedPublishedStock:    publishedCountPointer(1),
+			ObservedCurrentListings:   publishedCountPointer(1),
+			ObservedCurrentStock:      publishedCountPointer(1),
+			StockRebaseExceptions:     publishedCountPointer(0),
+		},
 	}}
 	config := PublishedConfirmationHTTPConfig{
 		Reader:        reader,
@@ -38,6 +53,11 @@ func TestPublishedConfirmationHTTPGuardScopeAndEnvelope(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK || reader.calls != 1 {
 		t.Fatalf("success response=%d calls=%d body=%s", response.Code, reader.calls, response.Body.String())
+	}
+	if reader.scope.TenantID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		reader.scope.StoreID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" ||
+		reader.scope.OutletID != "cccccccc-cccc-4ccc-8ccc-cccccccccccc" {
+		t.Fatalf("reader received wrong trusted scope: %#v", reader.scope)
 	}
 	for header, want := range map[string]string{
 		apiversioning.RequestIDHeader:     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -99,6 +119,7 @@ func TestPublishedConfirmationHTTPErrorsConcealScopeAndDurableMismatch(t *testin
 		{name: "validation error", readerErr: errors.New("request.validation_failed"), wantStatus: http.StatusBadRequest, wantCode: "request.validation_failed"},
 		{name: "run mismatch", result: &CatalogPublishedImportConfirmationEnvelope{ImportRunID: "22222222-2222-4222-8222-222222222222", Version: 1}, wantStatus: http.StatusServiceUnavailable, wantCode: "system.dependency_unready"},
 		{name: "zero version", result: &CatalogPublishedImportConfirmationEnvelope{ImportRunID: publishedConfirmationHTTPRunID}, wantStatus: http.StatusServiceUnavailable, wantCode: "system.dependency_unready"},
+		{name: "malformed confirmed presence", result: &CatalogPublishedImportConfirmationEnvelope{ImportRunID: publishedConfirmationHTTPRunID, ImportRunState: ConfirmationImportRunApplied, ConfirmationState: ConfirmationStateConfirmed, ProjectionState: ProjectionStateCurrent, Version: 1}, wantStatus: http.StatusServiceUnavailable, wantCode: "system.dependency_unready"},
 		{name: "scope concealment", scope: PublishedReadScope{TenantID: "not-a-uuid", StoreID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", OutletID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", RequestID: "request-1", ActorID: "operator-1"}, wantStatus: http.StatusBadRequest, wantCode: "request.validation_failed"},
 	}
 	for _, testCase := range cases {
@@ -134,10 +155,12 @@ type publishedConfirmationHTTPReaderStub struct {
 	result CatalogPublishedImportConfirmationEnvelope
 	err    error
 	calls  int
+	scope  PublishedReadScope
 }
 
-func (reader *publishedConfirmationHTTPReaderStub) Read(_ context.Context, _ ApplyOutcomeReadQuery) (CatalogPublishedImportConfirmationEnvelope, error) {
+func (reader *publishedConfirmationHTTPReaderStub) Read(_ context.Context, scope PublishedReadScope, _ ApplyOutcomeReadQuery) (CatalogPublishedImportConfirmationEnvelope, error) {
 	reader.calls++
+	reader.scope = scope
 	if reader.err != nil {
 		return CatalogPublishedImportConfirmationEnvelope{}, reader.err
 	}
@@ -155,6 +178,10 @@ func publishedConfirmationHTTPScope(*http.Request) (PublishedReadScope, error) {
 }
 
 func publishedApplyStatePointer(value PublishedConfirmationApplyState) *PublishedConfirmationApplyState {
+	return &value
+}
+
+func publishedCountPointer(value int32) *int32 {
 	return &value
 }
 

@@ -518,7 +518,7 @@ func (handlers *HTTPHandlers) Apply(w http.ResponseWriter, r *http.Request) {
 		writeCatalogImportError(w, request.RequestID, err)
 		return
 	}
-	writeSealedCatalogImportResult(w, result)
+	writeSealedCatalogImportResult(w, request.RequestID, result)
 }
 
 func (handlers *HTTPHandlers) Repair(w http.ResponseWriter, r *http.Request) {
@@ -552,7 +552,7 @@ func (handlers *HTTPHandlers) Repair(w http.ResponseWriter, r *http.Request) {
 		writeCatalogImportError(w, request.RequestID, err)
 		return
 	}
-	writeSealedCatalogImportResult(w, result)
+	writeSealedCatalogImportResult(w, request.RequestID, result)
 }
 
 func (handlers *HTTPHandlers) resolveDecisionCoordinate(r *http.Request, request HTTPRequest, decisionID string) (ScopedDecisionCoordinate, error) {
@@ -692,7 +692,11 @@ func decodeCatalogImportBody(w http.ResponseWriter, requestID string, r *http.Re
 	return true
 }
 
-func writeSealedCatalogImportResult(w http.ResponseWriter, result SealedApplyResult) {
+func writeSealedCatalogImportResult(w http.ResponseWriter, requestID string, result SealedApplyResult) {
+	if err := result.validate(); err != nil {
+		writeCatalogImportProblem(w, requestID, "system.dependency_unready")
+		return
+	}
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{APIVersion: "v1", SchemaVersion: "1.0.0"})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(result.StatusCode())

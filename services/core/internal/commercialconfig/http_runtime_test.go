@@ -56,7 +56,7 @@ func TestCommercialHTTPMalformedIdempotencyAndStepUpDenialBeforeActivation(t *te
 	response = httptest.NewRecorder()
 	request = httptest.NewRequest(http.MethodPost, "/v1/operator/commercial-configuration/activations", bytes.NewBufferString(body))
 	fixture.handlers.Activate(response, request)
-	assertCommercialHTTPProblem(t, response, http.StatusBadRequest, "idempotency.key_missing")
+	assertCommercialHTTPProblem(t, response, http.StatusServiceUnavailable, authstepup.CodeStepUpUnavailable)
 
 	response = httptest.NewRecorder()
 	request = httptest.NewRequest(http.MethodPost, "/v1/operator/commercial-configuration/activations", bytes.NewBufferString(body))

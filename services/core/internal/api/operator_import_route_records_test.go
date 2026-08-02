@@ -58,6 +58,14 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		"activateCommercialConfiguration":        {"body.expected_version"},
 		"getOperatorImportPublishedConfirmation": nil,
 	}
+	wantReadErrors := []string{
+		"audit.write_unavailable",
+		"auth.capability_denied",
+		"object.not_found",
+		"rate.limit_exceeded",
+		"request.validation_failed",
+		"system.dependency_unready",
+	}
 	seen := map[string]bool{}
 	public := 0
 	for _, record := range all {
@@ -73,6 +81,23 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 		if got := wantExpected[record.OperationID]; !slices.Equal(record.ExpectedVersionFields, got) {
 			t.Fatalf("route %s expected-version fields = %#v, want %#v", record.OperationID, record.ExpectedVersionFields, got)
 		}
+		if record.RateLimitPolicyKey == "" || record.AuditEvent == "" {
+			t.Fatalf("route %s missing rate/audit metadata: %#v", record.OperationID, record)
+		}
+		if (record.IdempotencyScope == "") != (record.IdempotencyStrategy == "") ||
+			(record.IdempotencyScope != "" && record.IdempotencyStrategy != IdempotencyStrategyStoredResponse) {
+			t.Fatalf("route %s inconsistent idempotency metadata: scope=%q strategy=%q", record.OperationID, record.IdempotencyScope, record.IdempotencyStrategy)
+		}
+		if record.StepUpAction != "" && (record.Method != http.MethodPost || len(record.ExpectedVersionFields) == 0) {
+			t.Fatalf("route %s inconsistent protected-action metadata: %#v", record.OperationID, record)
+		}
+		if record.OperationID == "getCatalogImportRun" || record.OperationID == "getCatalogImportPreview" {
+			gotErrors := append([]string(nil), record.ErrorCodes...)
+			slices.Sort(gotErrors)
+			if !slices.Equal(gotErrors, wantReadErrors) {
+				t.Fatalf("route %s error codes = %#v, want %#v", record.OperationID, gotErrors, wantReadErrors)
+			}
+		}
 		if record.OperationID == "listMappingSuggestions" {
 			if record.Pagination == nil || record.Pagination.DefaultLimit != 25 || record.Pagination.MaxLimit != 100 {
 				t.Fatalf("route %s pagination = %#v, want default 25 and max 100", record.OperationID, record.Pagination)
@@ -84,6 +109,22 @@ func TestV2050OperatorImportRouteRecordsMatrix(t *testing.T) {
 			pagination, ok := op.Extensions["x-zapna-pagination"].(*PaginationMetadata)
 			if !ok || pagination == nil || pagination.DefaultLimit != 25 || pagination.MaxLimit != 100 {
 				t.Fatalf("route %s OpenAPI pagination = %#v, want default 25 and max 100", record.OperationID, op.Extensions["x-zapna-pagination"])
+			}
+		}
+		if record.OperationID == "getCatalogImportPreview" {
+			wantCursorFields := []string{"source_sheet_name", "source_row_number", "staged_row_id", "row_sha256"}
+			if record.Pagination == nil || !slices.Equal(record.Pagination.CursorFields, wantCursorFields) ||
+				record.Pagination.DefaultLimit != 100 || record.Pagination.MaxLimit != 200 {
+				t.Fatalf("route %s pagination = %#v", record.OperationID, record.Pagination)
+			}
+			op, err := OperationFromRouteRecord(record)
+			if err != nil {
+				t.Fatalf("route %s operation conversion: %v", record.OperationID, err)
+			}
+			pagination, ok := op.Extensions["x-zapna-pagination"].(*PaginationMetadata)
+			if !ok || pagination == nil || !slices.Equal(pagination.CursorFields, wantCursorFields) ||
+				pagination.DefaultLimit != 100 || pagination.MaxLimit != 200 {
+				t.Fatalf("route %s OpenAPI pagination = %#v", record.OperationID, op.Extensions["x-zapna-pagination"])
 			}
 		}
 		if err := ValidateRouteRecord(record); err != nil {

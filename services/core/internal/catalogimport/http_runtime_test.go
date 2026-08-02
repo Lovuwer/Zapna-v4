@@ -140,6 +140,12 @@ func TestCatalogImportHTTPProtectedRouteDenialPrecedesIdempotency(t *testing.T) 
 	}
 }
 
+func TestCatalogImportHTTPMalformedSealedResultFailsClosed(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeSealedCatalogImportResult(response, "catalog-http-sealed-1", SealedApplyResult{})
+	assertCatalogImportHTTPProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
+}
+
 type catalogImportHTTPFixture struct {
 	handlers *HTTPHandlers
 	request  HTTPRequest

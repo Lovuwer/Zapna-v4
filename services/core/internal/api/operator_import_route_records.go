@@ -49,12 +49,13 @@ func operatorImportBearerRecord(method, path, operationID, capability, requestSc
 	record.SchemaVersion = operatorImportSchemaVersion
 	record.NamespacePathPrefix = operatorImportNamespace
 	record.Example = map[string]any{"status": "ok"}
-	record.ErrorCodes = append([]string(nil), catalogImportProblems...)
+	record.ErrorCodes = append([]string(nil), operatorImportCommonProblems...)
 	return normalizeRouteRecord(record)
 }
 
 func catalogImportRouteRecord(method, path, operationID, capability, requestSchema, responseSchema, auditEvent, idempotencyScope string) RouteRecord {
 	record := operatorImportBearerRecord(method, path, operationID, capability, requestSchema, responseSchema, auditEvent)
+	record.ErrorCodes = append([]string(nil), catalogImportProblems...)
 	record.IdempotencyScope = idempotencyScope
 	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
 	if method == http.MethodPost {
@@ -90,7 +91,7 @@ func catalogImportRouteRecord(method, path, operationID, capability, requestSche
 }
 
 func catalogImportRouteRecords() []RouteRecord {
-	return []RouteRecord{
+	records := []RouteRecord{
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs", "createCatalogImportRun", "catalog.import.run.create", "CreateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog_import.run_created", "catalog_import.create"),
 		operatorImportBearerRecord(http.MethodGet, "/v1/catalog-import/runs/{import_run_id}", "getCatalogImportRun", "catalog.import.run.read", "GetCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog_import.run_read"),
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/validate", "validateCatalogImportRun", "catalog.import.validate", "ValidateCatalogImportRunRequest", "CatalogImportRunEnvelope", "catalog_import.run_validated", "catalog_import.validate"),
@@ -101,6 +102,18 @@ func catalogImportRouteRecords() []RouteRecord {
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/apply", "applyCatalogImportRun", "catalog.import.apply", "ApplyCatalogImportRunRequest", "CatalogImportApplyEnvelope", "catalog_import.applied", "catalog_import.apply"),
 		catalogImportRouteRecord(http.MethodPost, "/v1/catalog-import/runs/{import_run_id}/repair", "repairCatalogImportRun", "catalog.import.repair", "RepairCatalogImportRunRequest", "CatalogImportRepairEnvelope", "catalog_import.repaired", "catalog_import.repair"),
 	}
+	records[3].Pagination = &PaginationMetadata{
+		CursorFields: []string{
+			"source_sheet_name",
+			"source_row_number",
+			"staged_row_id",
+			"row_sha256",
+		},
+		DefaultSort:  "source_sheet_name ASC, source_row_number ASC, staged_row_id ASC, row_sha256 ASC",
+		DefaultLimit: 100,
+		MaxLimit:     200,
+	}
+	return records
 }
 
 func mappingBearerRecord(operationID, method, path, capability, requestSchema, responseSchema, auditEvent string) RouteRecord {

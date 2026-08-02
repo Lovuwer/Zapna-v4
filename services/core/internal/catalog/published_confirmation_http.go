@@ -18,7 +18,7 @@ import (
 )
 
 type PublishedConfirmationReader interface {
-	Read(context.Context, ApplyOutcomeReadQuery) (CatalogPublishedImportConfirmationEnvelope, error)
+	Read(context.Context, PublishedReadScope, ApplyOutcomeReadQuery) (CatalogPublishedImportConfirmationEnvelope, error)
 }
 
 type PublishedConfirmationHTTPConfig struct {
@@ -33,9 +33,6 @@ type publishedConfirmationHTTPHandler struct {
 }
 
 func NewPublishedConfirmationHTTPHandler(config PublishedConfirmationHTTPConfig) http.Handler {
-	if config.ScopeResolver == nil {
-		config.ScopeResolver = DefaultPublishedReadScopeResolver
-	}
 	if config.Now == nil {
 		config.Now = func() time.Time { return time.Now().UTC() }
 	}
@@ -75,12 +72,12 @@ func (handler publishedConfirmationHTTPHandler) ServeHTTP(w http.ResponseWriter,
 		return
 	}
 	runID = strings.ToLower(runID)
-	result, err := handler.config.Reader.Read(r.Context(), ApplyOutcomeReadQuery{ImportRunID: runID})
+	result, err := handler.config.Reader.Read(r.Context(), scope, ApplyOutcomeReadQuery{ImportRunID: runID})
 	if err != nil {
 		writePublishedConfirmationProblem(w, requestID, publishedConfirmationProblem(err))
 		return
 	}
-	if result.ImportRunID != runID || result.Version == 0 {
+	if result.ImportRunID != runID || !validPublishedConfirmationHTTPEnvelope(result) {
 		writePublishedConfirmationProblem(w, requestID, ErrPublishedConfirmationDependency.Error())
 		return
 	}
@@ -91,7 +88,101 @@ func (handler publishedConfirmationHTTPHandler) ServeHTTP(w http.ResponseWriter,
 		Data CatalogPublishedImportConfirmationEnvelope `json:"data"`
 		Meta api.ResponseMeta                           `json:"meta"`
 	}{Data: result, Meta: api.ResponseMeta{RequestID: requestID, ServedAt: handler.config.Now().UTC().Format(time.RFC3339Nano), APIVersion: "v1", SchemaVersion: "1.0.0"}})
-	_ = scope // the trusted scope is consumed by the pre-bound reader composition.
+}
+
+func validPublishedConfirmationHTTPEnvelope(result CatalogPublishedImportConfirmationEnvelope) bool {
+	if !canonicalConfirmationUUID(result.ImportRunID) || result.Version == 0 ||
+		len(result.Problems) != 0 || !validPublishedConfirmationHTTPCounts(result.Counts) {
+		return false
+	}
+	switch result.ConfirmationState {
+	case ConfirmationStateNotApplied:
+		if result.ProjectionState != ProjectionStateNotObserved || result.CatalogPublishLedgerID != nil {
+			return false
+		}
+		switch result.ImportRunState {
+		case ConfirmationImportRunCreated, ConfirmationImportRunValidating,
+			ConfirmationImportRunPreviewReady, ConfirmationImportRunReviewInProgress,
+			ConfirmationImportRunValidationFailed, ConfirmationImportRunCancelled,
+			ConfirmationImportRunSuperseded:
+			return result.ApplyState == nil && result.ApplyLedgerID == nil && result.Counts == nil
+		case ConfirmationImportRunApprovalRevoked:
+			return result.ApplyState != nil &&
+				*result.ApplyState == ConfirmationApplyApprovalRevoked &&
+				validPublishedConfirmationHTTPID(result.ApplyLedgerID) &&
+				publishedConfirmationHTTPOnlyApprovedRows(result.Counts)
+		default:
+			return false
+		}
+	case ConfirmationStatePending:
+		return (result.ImportRunState == ConfirmationImportRunApproved ||
+			result.ImportRunState == ConfirmationImportRunApplying) &&
+			result.ApplyState != nil && *result.ApplyState == ConfirmationApplyPending &&
+			validPublishedConfirmationHTTPID(result.ApplyLedgerID) &&
+			result.CatalogPublishLedgerID == nil &&
+			result.ProjectionState == ProjectionStateNotObserved &&
+			publishedConfirmationHTTPOnlyApprovedRows(result.Counts)
+	case ConfirmationStateConfirmed:
+		return result.ImportRunState == ConfirmationImportRunApplied &&
+			result.ApplyState != nil &&
+			(*result.ApplyState == ConfirmationApplyApplied ||
+				*result.ApplyState == ConfirmationApplyRolledForward) &&
+			validPublishedConfirmationHTTPID(result.ApplyLedgerID) &&
+			validPublishedConfirmationHTTPID(result.CatalogPublishLedgerID) &&
+			(result.ProjectionState == ProjectionStateCurrent ||
+				result.ProjectionState == ProjectionStatePartiallySuperseded ||
+				result.ProjectionState == ProjectionStateSuperseded) &&
+			publishedConfirmationHTTPCompleteCounts(result.Counts)
+	case ConfirmationStateFailed:
+		return result.ImportRunState == ConfirmationImportRunApplyFailed &&
+			result.ApplyState != nil && *result.ApplyState == ConfirmationApplyFailed &&
+			validPublishedConfirmationHTTPID(result.ApplyLedgerID) &&
+			result.ProjectionState == ProjectionStateNotObserved
+	case ConfirmationStateRepairRequired:
+		return result.ImportRunState == ConfirmationImportRunRepairRequired &&
+			result.ApplyState != nil && *result.ApplyState == ConfirmationApplyRepairRequired &&
+			validPublishedConfirmationHTTPID(result.ApplyLedgerID) &&
+			result.ProjectionState == ProjectionStateNotObserved
+	default:
+		return false
+	}
+}
+
+func validPublishedConfirmationHTTPID(value *string) bool {
+	return value != nil && canonicalConfirmationUUID(*value)
+}
+
+func validPublishedConfirmationHTTPCounts(counts *CatalogPublishedImportConfirmationCounts) bool {
+	if counts == nil {
+		return true
+	}
+	for _, count := range []*int32{
+		counts.ApprovedRows, counts.CreatedProducts, counts.UpdatedListings,
+		counts.UpdatedStock, counts.ExpectedPublishedListings,
+		counts.ExpectedPublishedStock, counts.ObservedCurrentListings,
+		counts.ObservedCurrentStock, counts.StockRebaseExceptions,
+	} {
+		if count != nil && *count < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func publishedConfirmationHTTPOnlyApprovedRows(counts *CatalogPublishedImportConfirmationCounts) bool {
+	return counts != nil && counts.ApprovedRows != nil &&
+		counts.CreatedProducts == nil && counts.UpdatedListings == nil &&
+		counts.UpdatedStock == nil && counts.ExpectedPublishedListings == nil &&
+		counts.ExpectedPublishedStock == nil && counts.ObservedCurrentListings == nil &&
+		counts.ObservedCurrentStock == nil && counts.StockRebaseExceptions == nil
+}
+
+func publishedConfirmationHTTPCompleteCounts(counts *CatalogPublishedImportConfirmationCounts) bool {
+	return counts != nil && counts.ApprovedRows != nil &&
+		counts.CreatedProducts != nil && counts.UpdatedListings != nil &&
+		counts.UpdatedStock != nil && counts.ExpectedPublishedListings != nil &&
+		counts.ExpectedPublishedStock != nil && counts.ObservedCurrentListings != nil &&
+		counts.ObservedCurrentStock != nil && counts.StockRebaseExceptions != nil
 }
 
 func publishedConfirmationProblem(err error) string {
