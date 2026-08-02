@@ -132,9 +132,97 @@ describe("ImportControlRoomController", () => {
     await controller.refresh();
     expect(controller.snapshot().projection.kind).toBe("published");
     expect(controller.snapshot().projection.serverVersion).toBe(10);
-    await controller.refresh();
-    expect(controller.snapshot().projection.kind).toBe("published");
-    expect(controller.snapshot().projection.serverVersion).toBe(10);
+    await controller.dispatch({ type: "refresh" });
+    const snapshot = controller.snapshot();
+    expect(snapshot.busy).toBe(false);
+    expect(snapshot.projection.kind).toBe("published");
+    expect(snapshot.projection.serverVersion).toBe(10);
     expect(readConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears busy after a stale parse refresh without regressing the current projection", async () => {
+    const readParseRunSummary = vi.fn()
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 10, data: { parseRunId: parseId, uploadId: id, importKind: "stock_sheet" as const, version: 10, state: "staged" as const, stagedRowCount: 1 } })
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 9, data: { parseRunId: parseId, uploadId: id, importKind: "stock_sheet" as const, version: 9, state: "staged" as const, stagedRowCount: 1 } });
+    const controller = new ImportControlRoomController({ readParseRunSummary } as never, session, { storeId: "store", outletId: "outlet" }, "device", { parseRunId: parseId });
+
+    await controller.refresh();
+    expect(controller.snapshot().projection.serverVersion).toBe(10);
+    await controller.dispatch({ type: "refresh" });
+    const snapshot = controller.snapshot();
+    expect(snapshot.busy).toBe(false);
+    expect(snapshot.projection.serverVersion).toBe(10);
+    expect(snapshot.projection.kind).toBe("staged");
+  });
+
+  it("fences a delayed refresh response after disposal", async () => {
+    let resolveRead!: (value: any) => void;
+    const readImportRun = vi.fn(() => new Promise<any>((resolve) => {
+      resolveRead = resolve;
+    }));
+    const readImportPreview = vi.fn(async () => ({
+      ok: true as const,
+      serverVersion: 9,
+      data: { importRunId: id, previewHash: hash, items: [] }
+    }));
+    const controller = new ImportControlRoomController({ readImportRun, readImportPreview } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+    const listener = vi.fn();
+    controller.subscribe(listener);
+
+    const refresh = controller.refresh();
+    expect(readImportRun).toHaveBeenCalledTimes(1);
+    const listenerCallsBeforeDispose = listener.mock.calls.length;
+    controller.dispose();
+    const snapshotAfterDispose = controller.snapshot();
+
+    resolveRead({
+      ok: true,
+      serverVersion: 9,
+      data: {
+        importRunId: id,
+        state: "approved",
+        version: 9,
+        previewHash: hash,
+        approvedDecisionSetHash: hash,
+        identityBindingSetHash: hash,
+        actionCoordinates: {
+          apply: {
+            apply_ledger_id: id,
+            approval_evidence_hash: hash,
+            approved_decision_set_hash: hash,
+            approved_rows_hash: hash,
+            catalog_publish_rows_hash: hash,
+            expected_apply_version: 2,
+            expected_run_version: 9,
+            identity_binding_set_hash: hash,
+            preview_hash: hash,
+            provenance_hash: hash
+          }
+        }
+      }
+    });
+    await refresh;
+
+    expect(listener).toHaveBeenCalledTimes(listenerCallsBeforeDispose);
+    expect(controller.snapshot()).toEqual(snapshotAfterDispose);
+    expect(readImportPreview).not.toHaveBeenCalled();
+    const privateState = controller as unknown as { preview?: unknown; actionCoordinates?: unknown };
+    expect(privateState.preview).toBeUndefined();
+    expect(privateState.actionCoordinates).toBeUndefined();
+  });
+
+  it("does not leave refresh dispatch busy after a post-generation port failure", async () => {
+    const controller = new ImportControlRoomController({
+      readImportRun: async () => { throw new Error("transient read failure"); }
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+
+    await controller.dispatch({ type: "refresh" });
+
+    const snapshot = controller.snapshot();
+    expect(snapshot.busy).toBe(false);
+    expect(snapshot.projection.kind).toBe("quarantined");
+    if (snapshot.projection.kind === "quarantined") {
+      expect(snapshot.projection.problem.code).toBe("system.dependency_unready");
+    }
   });
 });

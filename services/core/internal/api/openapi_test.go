@@ -722,6 +722,29 @@ func TestOpenAPIAuthStepUpChallengeProofMethodsAreNonNullable(t *testing.T) {
 	}
 }
 
+func TestOpenAPIAuthStepUpChallengeAcceptsResourceExpectedVersion(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["AuthStepUpChallengeCreateRequest"].(map[string]any)
+	properties := requestSchema["properties"].(map[string]any)
+	expectedVersion, ok := properties["expected_version"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected_version schema = %#v, want optional resource version", properties["expected_version"])
+	}
+	if expectedVersion["type"] != "integer" || expectedVersion["minimum"] != float64(0) {
+		t.Fatalf("expected_version schema = %#v, want integer minimum 0", expectedVersion)
+	}
+	for _, required := range requestSchema["required"].([]any) {
+		if required == "expected_version" {
+			t.Fatal("expected_version must remain optional for unversioned step-up actions")
+		}
+	}
+}
+
 func TestOpenAPIAuthSupportRecoveryRiskUnlockRequestIsConstrained(t *testing.T) {
 	doc, err := BuildOpenAPIDocument(testBuildInfo())
 	if err != nil {

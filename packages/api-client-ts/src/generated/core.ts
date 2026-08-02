@@ -1219,6 +1219,8 @@ export interface components {
             action_key: string;
             case_id: string | null;
             device_binding_proof: string;
+            /** Format: int64 */
+            expected_version?: number;
             target_id: string;
             target_type: string;
         };

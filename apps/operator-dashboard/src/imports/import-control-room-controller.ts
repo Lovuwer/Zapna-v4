@@ -75,7 +75,7 @@ export type ImportControlRoomStepUpCoordinator = (input: Readonly<{
   signal?: AbortSignal;
 }>) => Promise<ServerIssuedStepUpProof | undefined>;
 
-type ApprovalInputSource = (input: Readonly<{
+export type ApprovalInputSource = (input: Readonly<{
   importRunId: string;
   expectedRunVersion: number;
   expectedPreviewHash: string;
@@ -86,6 +86,7 @@ export type ImportControlRoomControllerOptions = Readonly<{
   initial?: ControllerResources;
   stepUpCoordinator?: ImportControlRoomStepUpCoordinator;
   approvalInputSource?: ApprovalInputSource;
+  signal?: AbortSignal;
 }>;
 
 export type SafeImportControlRoomModel = Readonly<{
@@ -143,6 +144,8 @@ export class ImportControlRoomController {
   private readonly extendedPort: ExtendedPort;
   private readonly stepUpCoordinator?: ImportControlRoomStepUpCoordinator;
   private readonly approvalInputSource?: ApprovalInputSource;
+  private readonly signal?: AbortSignal;
+  private disposed = false;
   private uploadReplay?: {
     readonly idempotencyKey: string;
     readonly file: File;
@@ -159,6 +162,7 @@ export class ImportControlRoomController {
   private actionCoordinates?: PrivateCoordinates;
   private latestImportVersion = 0;
   private refreshGeneration = 0;
+  private lifecycleEpoch = 0;
   private model: SafeImportControlRoomModel;
 
   constructor(
@@ -176,6 +180,7 @@ export class ImportControlRoomController {
     const suppliedOptions = isControllerOptions(initialOrOptions) ? initialOrOptions : options;
     this.stepUpCoordinator = suppliedOptions.stepUpCoordinator;
     this.approvalInputSource = suppliedOptions.approvalInputSource;
+    this.signal = suppliedOptions.signal;
     this.resources = { ...initial };
     this.model = this.buildModel(
       initial.importRunId
@@ -192,13 +197,25 @@ export class ImportControlRoomController {
 
   snapshot = () => this.model;
 
+  dispose(): void {
+    this.disposed = true;
+    this.lifecycleEpoch += 1;
+    this.refreshGeneration += 1;
+    this.uploadReplay = undefined;
+    this.clearSensitiveState();
+    this.listeners.clear();
+  }
+
   async dispatch(intent: ImportControlRoomIntent): Promise<void> {
+    if (this.disposed || this.signal?.aborted) return;
     if (!this.model.actions.includes(intent.type as ImportControlRoomAction)) return;
-    this.publish(this.model.projection, true);
+    const lifecycleEpoch = this.lifecycleEpoch;
+    const generation = this.refreshGeneration;
+    this.publish(this.model.projection, true, generation);
     try {
       switch (intent.type) {
         case "upload": return await this.upload(intent.file, intent.importKind);
-        case "refresh": return await this.refresh();
+        case "refresh": return await this.refresh(false);
         case "start_parse": return await this.startParse();
         case "start_mapping": return await this.startMapping(intent.providerMode);
         case "create_mapping_profile": return await this.createMappingProfile();
@@ -213,29 +230,35 @@ export class ImportControlRoomController {
       }
     } catch (error) {
       if (isAbortError(error)) return;
-      this.clearSensitiveState();
+      if (!this.isLifecycleActive(lifecycleEpoch)) return;
+      const activeGeneration = this.refreshGeneration;
+      this.clearSensitiveState(activeGeneration);
       this.publish(quarantine(
         this.model.projection.serverVersion,
         "system.dependency_unready",
         "The import workspace could not complete the requested operation.",
         true,
         this.resources.importRunId
-      ), false);
+      ), false, activeGeneration);
     }
   }
 
-  async refresh(): Promise<void> {
+  async refresh(navigation = true): Promise<void> {
+    if (this.disposed || this.signal?.aborted) return;
+    if (navigation) this.lifecycleEpoch += 1;
     const generation = ++this.refreshGeneration;
-    this.clearSensitiveState();
+    this.clearSensitiveState(generation);
     if (this.resources.importRunId) return this.refreshImport(generation);
     if (this.resources.mappingRunId) return this.refreshMapping(generation);
     if (this.resources.parseRunId) return this.refreshParse(generation);
     if (this.resources.uploadId) return this.refreshUpload(generation);
-    this.publish({ kind: "empty", serverVersion: 0 }, false);
+    this.publish({ kind: "empty", serverVersion: 0 }, false, generation);
   }
 
-  private async upload(file: File, importKind: ImportKind) {
+  private async upload(file: File, importKind: ImportKind, generation = this.refreshGeneration) {
     if (!this.uploadReplay || this.uploadReplay.file !== file || this.uploadReplay.importKind !== importKind) {
+      const contentSha256 = await sha256(file);
+      if (!this.isActive(generation)) return;
       this.uploadReplay = {
         idempotencyKey: newIdempotencyKey(),
         file,
@@ -243,62 +266,71 @@ export class ImportControlRoomController {
         filename: file.name,
         contentType: file.type || "text/csv",
         sizeBytes: file.size,
-        contentSha256: await sha256(file)
+        contentSha256
       };
     }
-    const result = await this.extendedPort.createUpload({ ...this.uploadReplay, source: file });
-    if (!result.ok) return this.publish(problemProjection(result), false);
+    if (!this.isActive(generation) || !this.uploadReplay) return;
+    const result = await this.extendedPort.createUpload({ ...this.uploadReplay, source: file, signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
     this.resources.uploadId = result.data.uploadId;
     this.resources.importKind = importKind;
     this.uploadReplay = undefined;
-    this.publish(uploadProjection(result.data.uploadId, result.data.state), false);
+    this.publish(uploadProjection(result.data.uploadId, result.data.state), false, generation);
+    if (!this.isActive(generation)) return;
     await this.refreshUpload(++this.refreshGeneration);
   }
 
   private async refreshUpload(generation: number) {
     const uploadId = this.resources.uploadId;
     if (!uploadId) return;
-    const result = await this.extendedPort.readUploadMetadata({ uploadId });
-    if (generation !== this.refreshGeneration) return;
-    if (!result.ok) return this.publish(problemProjection(result, uploadId), false);
+    const result = await this.extendedPort.readUploadMetadata({ uploadId, signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result, uploadId), false, generation);
     this.uploadReady = result.data.state === "ready";
-    this.publish(uploadProjection(uploadId, result.data.state), false);
+    this.publish(uploadProjection(uploadId, result.data.state), false, generation);
   }
 
-  private async startParse() {
-    if (!this.resources.uploadId || !this.resources.importKind) return;
+  private async startParse(generation = this.refreshGeneration) {
+    if (!this.isActive(generation) || !this.resources.uploadId || !this.resources.importKind) return;
     const result = await this.extendedPort.createParseRun({
       uploadId: this.resources.uploadId,
       importKind: this.resources.importKind,
-      idempotencyKey: newIdempotencyKey()
+      idempotencyKey: newIdempotencyKey(),
+      signal: this.signal
     });
-    if (!result.ok) return this.publish(problemProjection(result), false);
-    if (!isPositiveInteger(result.data.version)) return this.contractFailure(result.serverVersion, "The parse response did not include its persisted version.");
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
+    if (!isPositiveInteger(result.data.version)) return this.contractFailure(result.serverVersion, "The parse response did not include its persisted version.", undefined, generation);
     this.resources.parseRunId = result.data.parseRunId;
     this.resources.parseRunVersion = result.data.version;
-    this.publish(parseProjection(result.data), false);
+    this.publish(parseProjection(result.data), false, generation);
   }
 
   private async refreshParse(generation: number) {
     const parseRunId = this.resources.parseRunId;
     if (!parseRunId) return;
-    const result = await this.extendedPort.readParseRunSummary({ parseRunId });
-    if (generation !== this.refreshGeneration) return;
-    if (!result.ok) return this.publish(problemProjection(result), false);
-    if (!isPositiveInteger(result.data.version)) return this.contractFailure(result.serverVersion, "The parse response did not include its persisted version.");
-    if (this.resources.parseRunVersion !== undefined && result.data.version < this.resources.parseRunVersion) return;
+    const result = await this.extendedPort.readParseRunSummary({ parseRunId, signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
+    if (!isPositiveInteger(result.data.version)) return this.contractFailure(result.serverVersion, "The parse response did not include its persisted version.", undefined, generation);
+    if (this.resources.parseRunVersion !== undefined && result.data.version < this.resources.parseRunVersion) {
+      return this.completeStaleRefresh(generation);
+    }
     this.resources.parseRunVersion = result.data.version;
-    this.publish(parseProjection(result.data), false);
+    this.publish(parseProjection(result.data), false, generation);
   }
 
-  private async startMapping(providerMode: MappingProviderMode) {
-    if (!this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before mapping.");
+  private async startMapping(providerMode: MappingProviderMode, generation = this.refreshGeneration) {
+    if (!this.isActive(generation) || !this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before mapping.", undefined, generation);
     const result = await this.extendedPort.createMappingRun({
       parseRunId: this.resources.parseRunId,
       providerMode,
-      idempotencyKey: newIdempotencyKey()
+      idempotencyKey: newIdempotencyKey(),
+      signal: this.signal
     });
-    if (!result.ok) return this.publish(problemProjection(result), false);
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
     this.resources.mappingRunId = result.data.mappingRunId;
     await this.refreshMapping(++this.refreshGeneration);
   }
@@ -307,14 +339,14 @@ export class ImportControlRoomController {
     const mappingRunId = this.resources.mappingRunId;
     if (!mappingRunId) return;
     const [run, suggestions] = await Promise.all([
-      this.extendedPort.readMappingRun({ mappingRunId }),
-      this.extendedPort.listMappingSuggestions({ mappingRunId, pageSize: 100 })
+      this.extendedPort.readMappingRun({ mappingRunId, signal: this.signal }),
+      this.extendedPort.listMappingSuggestions({ mappingRunId, pageSize: 100, signal: this.signal })
     ]);
-    if (generation !== this.refreshGeneration) return;
-    if (!run.ok) return this.publish(problemProjection(run), false);
-    if (!suggestions.ok) return this.publish(problemProjection(suggestions), false);
+    if (!this.isActive(generation)) return;
+    if (!run.ok) return this.publish(problemProjection(run), false, generation);
+    if (!suggestions.ok) return this.publish(problemProjection(suggestions), false, generation);
     if (["failed_schema", "failed_provider", "rejected_suspicious", "cancelled", "expired"].includes(run.data.state)) {
-      return this.publish(quarantine(0, `mapping.${run.data.state}`, "The mapping run cannot advance from its current backend state.", false), false);
+      return this.publish(quarantine(0, `mapping.${run.data.state}`, "The mapping run cannot advance from its current backend state.", false), false, generation);
     }
     const reviewedCount = suggestions.data.items.filter((item) => item.status !== "suggested").length;
     this.publish({
@@ -325,66 +357,73 @@ export class ImportControlRoomController {
       mappingState: run.data.state,
       reviewedCount,
       suggestionCount: suggestions.data.items.length
-    }, false);
+    }, false, generation);
   }
 
-  private async createMappingProfile() {
-    if (!this.resources.mappingRunId) return;
-    const result = await this.extendedPort.createMappingProfile({ mappingRunId: this.resources.mappingRunId, idempotencyKey: newIdempotencyKey() });
-    if (!result.ok) return this.publish(problemProjection(result), false);
-    if (!validProfileResult(result.data, this.resources.mappingRunId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The mapping profile projection is not usable.");
+  private async createMappingProfile(generation = this.refreshGeneration) {
+    if (!this.isActive(generation) || !this.resources.mappingRunId) return;
+    const result = await this.extendedPort.createMappingProfile({ mappingRunId: this.resources.mappingRunId, idempotencyKey: newIdempotencyKey(), signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
+    if (!validProfileResult(result.data, this.resources.mappingRunId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The mapping profile projection is not usable.", undefined, generation);
     this.profile = result.data.profile;
-    this.publish(this.model.projection, false);
+    this.publish(this.model.projection, false, generation);
   }
 
-  private async activateMappingProfile() {
+  private async activateMappingProfile(generation = this.refreshGeneration) {
     const profile = this.profile;
-    if (!profile) return this.contractFailure(this.model.projection.serverVersion, "The mapping profile is not available for activation.");
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "mapping.profile.activate")) return this.ownerHandoff("mapping_profile_activate");
-    const proof = await this.obtainProof("mapping_profile_activate", "mapping_profile", profile.mappingProfileId, profile.stateVersion);
-    if (!proof) return this.ownerHandoff("mapping_profile_activate");
+    if (!this.isActive(generation) || !profile) return this.contractFailure(this.model.projection.serverVersion, "The mapping profile is not available for activation.", undefined, generation);
+    if (!isOwner(this.session) || !canUseCapability(this.session.access, "mapping.profile.activate")) return this.ownerHandoff("mapping_profile_activate", generation);
+    const proof = await this.obtainProof("mapping_profile_activate", "mapping_profile", profile.mappingProfileId, profile.stateVersion, generation);
+    if (!this.isActive(generation)) return;
+    if (!proof) return this.ownerHandoff("mapping_profile_activate", generation);
     try {
       const result = await this.extendedPort.activateMappingProfile({
         mappingProfileId: profile.mappingProfileId,
         expectedVersion: profile.stateVersion,
         idempotencyKey: newIdempotencyKey(),
-        stepUpProof: proof
+        stepUpProof: proof,
+        signal: this.signal
       });
-      if (!result.ok) return this.publish(problemProjection(result), false);
-      if (!validProfileResult(result.data, profile.mappingProfileId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The activated mapping profile projection is not usable.");
+      if (!this.isActive(generation)) return;
+      if (!result.ok) return this.publish(problemProjection(result), false, generation);
+      if (!validProfileResult(result.data, profile.mappingProfileId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The activated mapping profile projection is not usable.", undefined, generation);
       this.profile = result.data.profile;
-      this.publish(this.model.projection, false);
+      this.publish(this.model.projection, false, generation);
     } finally {
       this.clearProof(proof);
     }
   }
 
-  private async revokeMappingProfile() {
+  private async revokeMappingProfile(generation = this.refreshGeneration) {
     const profile = this.profile;
-    if (!profile) return this.contractFailure(this.model.projection.serverVersion, "The mapping profile is not available for revocation.");
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "mapping.profile.revoke")) return this.ownerHandoff("mapping_profile_revoke");
-    const proof = await this.obtainProof("mapping_profile_revoke", "mapping_profile", profile.mappingProfileId, profile.stateVersion);
-    if (!proof) return this.ownerHandoff("mapping_profile_revoke");
+    if (!this.isActive(generation) || !profile) return this.contractFailure(this.model.projection.serverVersion, "The mapping profile is not available for revocation.", undefined, generation);
+    if (!isOwner(this.session) || !canUseCapability(this.session.access, "mapping.profile.revoke")) return this.ownerHandoff("mapping_profile_revoke", generation);
+    const proof = await this.obtainProof("mapping_profile_revoke", "mapping_profile", profile.mappingProfileId, profile.stateVersion, generation);
+    if (!this.isActive(generation)) return;
+    if (!proof) return this.ownerHandoff("mapping_profile_revoke", generation);
     try {
       const result = await this.extendedPort.revokeMappingProfile({
         mappingProfileId: profile.mappingProfileId,
         expectedVersion: profile.stateVersion,
         idempotencyKey: newIdempotencyKey(),
-        stepUpProof: proof
+        stepUpProof: proof,
+        signal: this.signal
       });
-      if (!result.ok) return this.publish(problemProjection(result), false);
-      if (!validProfileResult(result.data, profile.mappingProfileId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The revoked mapping profile projection is not usable.");
+      if (!this.isActive(generation)) return;
+      if (!result.ok) return this.publish(problemProjection(result), false, generation);
+      if (!validProfileResult(result.data, profile.mappingProfileId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The revoked mapping profile projection is not usable.", undefined, generation);
       this.profile = result.data.profile;
-      this.clearSensitiveState();
-      this.publish(this.model.projection, false);
+      this.clearSensitiveState(generation);
+      this.publish(this.model.projection, false, generation);
     } finally {
       this.clearProof(proof);
     }
   }
 
-  private async createImportRun(stockMutationMode: "apply_stock" | "catalog_only") {
-    if (!this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before import creation.");
-    if (this.profile && this.profile.state !== "active") return this.ownerHandoff("mapping_profile_activate");
+  private async createImportRun(stockMutationMode: "apply_stock" | "catalog_only", generation = this.refreshGeneration) {
+    if (!this.isActive(generation) || !this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before import creation.", undefined, generation);
+    if (this.profile && this.profile.state !== "active") return this.ownerHandoff("mapping_profile_activate", generation);
     const importRunId = this.resources.importRunId ?? newIdempotencyKey();
     const mappingProfile = this.profile?.state === "active"
       ? { profile_id: this.profile.mappingProfileId, version: this.profile.profileVersion }
@@ -395,25 +434,28 @@ export class ImportControlRoomController {
       parseRunVersion: this.resources.parseRunVersion,
       stockMutationMode,
       ...(mappingProfile ? { mappingProfile } : {}),
-      idempotencyKey: newIdempotencyKey()
+      idempotencyKey: newIdempotencyKey(),
+      signal: this.signal
     });
-    if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
-    if (!isPositiveInteger(result.data.version) || result.data.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import create response did not preserve its server-owned identity.", importRunId);
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
+    if (!isPositiveInteger(result.data.version) || result.data.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import create response did not preserve its server-owned identity.", importRunId, generation);
     this.resources.importRunId = importRunId;
     this.resources.stockMutationMode = stockMutationMode;
     this.latestImportVersion = result.data.version;
     await this.refreshImport(++this.refreshGeneration);
   }
 
-  private async validateImportRun() {
+  private async validateImportRun(generation = this.refreshGeneration) {
     const importRunId = this.resources.importRunId;
     const parseRunId = this.resources.parseRunId;
     const parseRunVersion = this.resources.parseRunVersion;
-    if (!importRunId || !parseRunId || !isPositiveInteger(parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before validation.", importRunId);
+    if (!this.isActive(generation) || !importRunId || !parseRunId || !isPositiveInteger(parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before validation.", importRunId, generation);
     const expectedRunVersion = this.latestImportVersion || this.model.projection.serverVersion;
-    if (!isPositiveInteger(expectedRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The import run version is required before validation.", importRunId);
-    const rows = await this.loadAllStagedRows(parseRunId);
-    if (!rows) return this.contractFailure(expectedRunVersion, "The server staged-row projection is incomplete for validation.", importRunId);
+    if (!isPositiveInteger(expectedRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The import run version is required before validation.", importRunId, generation);
+    const rows = await this.loadAllStagedRows(parseRunId, generation);
+    if (!this.isActive(generation)) return;
+    if (!rows) return this.contractFailure(expectedRunVersion, "The server staged-row projection is incomplete for validation.", importRunId, generation);
     this.stagedRows = rows;
     const profile = this.profile?.state === "active" ? { profile_id: this.profile.mappingProfileId, version: this.profile.profileVersion } : undefined;
     const body = buildValidationBody(rows, {
@@ -425,13 +467,14 @@ export class ImportControlRoomController {
       profile: this.profile?.state === "active" ? this.profile : undefined
     });
     if (!body) {
-      this.stagedRows = undefined;
-      return this.contractFailure(expectedRunVersion, "The server staged-row projection cannot construct validation candidates.", importRunId);
+      this.clearSensitiveState(generation);
+      return this.contractFailure(expectedRunVersion, "The server staged-row projection cannot construct validation candidates.", importRunId, generation);
     }
-    const result = await this.extendedPort.validateImportRun({ importRunId, body, idempotencyKey: newIdempotencyKey() });
+    const result = await this.extendedPort.validateImportRun({ importRunId, body, idempotencyKey: newIdempotencyKey(), signal: this.signal });
+    if (!this.isActive(generation)) return;
     this.stagedRows = undefined;
-    if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
-    if (!isPositiveInteger(result.data.version) || result.data.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The validation response is not usable.", importRunId);
+    if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
+    if (!isPositiveInteger(result.data.version) || result.data.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The validation response is not usable.", importRunId, generation);
     this.latestImportVersion = result.data.version;
     await this.refreshImport(++this.refreshGeneration);
   }
@@ -439,36 +482,37 @@ export class ImportControlRoomController {
   private async refreshImport(generation: number) {
     const importRunId = this.resources.importRunId;
     if (!importRunId) return;
-    const result = await this.extendedPort.readImportRun({ importRunId });
-    if (generation !== this.refreshGeneration) return;
-    if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
+    const result = await this.extendedPort.readImportRun({ importRunId, signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
     const summary = result.data;
-    if (!isPositiveInteger(summary.version) || summary.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import run projection is not usable.", importRunId);
-    if (summary.version < this.latestImportVersion) return;
+    if (!isPositiveInteger(summary.version) || summary.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import run projection is not usable.", importRunId, generation);
+    if (summary.version < this.latestImportVersion) return this.completeStaleRefresh(generation);
     this.latestImportVersion = summary.version;
     const coordinates = validateActionCoordinates(summary.state, summary.actionCoordinates);
-    if (coordinates === "invalid") return this.contractFailure(summary.version, "The server action coordinates are incomplete or inconsistent.", importRunId);
+    if (coordinates === "invalid") return this.contractFailure(summary.version, "The server action coordinates are incomplete or inconsistent.", importRunId, generation);
     this.actionCoordinates = coordinates;
     if (hasPreviewState(summary.state)) {
-      const preview = await this.extendedPort.readImportPreview({ importRunId, pageSize: 100 });
-      if (generation !== this.refreshGeneration) return;
-      if (!preview.ok) return this.publish(problemProjection(preview, importRunId), false);
-      if (!validPreviewForRun(preview.data, summary)) return this.contractFailure(summary.version, "The preview does not match the current import version.", importRunId);
+      const preview = await this.extendedPort.readImportPreview({ importRunId, pageSize: 100, signal: this.signal });
+      if (!this.isActive(generation)) return;
+      if (!preview.ok) return this.publish(problemProjection(preview, importRunId), false, generation);
+      if (!validPreviewForRun(preview.data, summary)) return this.contractFailure(summary.version, "The preview does not match the current import version.", importRunId, generation);
       this.preview = preview.data;
     }
-    const projection = await this.importProjection(summary);
-    if (generation !== this.refreshGeneration) return;
-    if (projection.serverVersion < this.latestImportVersion) return;
+    const projection = await this.importProjection(summary, generation);
+    if (!this.isActive(generation)) return;
+    if (projection.serverVersion < this.latestImportVersion) return this.completeStaleRefresh(generation);
     this.latestImportVersion = projection.serverVersion;
-    this.publish(projection, false);
+    this.publish(projection, false, generation);
   }
 
-  private async loadAllStagedRows(parseRunId: string): Promise<readonly SafeStagedRow[] | undefined> {
+  private async loadAllStagedRows(parseRunId: string, generation: number): Promise<readonly SafeStagedRow[] | undefined> {
     const rows: SafeStagedRow[] = [];
     const seen = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 1000; page += 1) {
-      const result = await this.extendedPort.listParseRows({ parseRunId, pageSize: 100, ...(cursor ? { cursor } : {}) });
+      const result = await this.extendedPort.listParseRows({ parseRunId, pageSize: 100, ...(cursor ? { cursor } : {}), signal: this.signal });
+      if (!this.isActive(generation)) return undefined;
       if (!result.ok) return undefined;
       for (const row of result.data.items) {
         if (!isUUID(row.stagedRowId) || !row.sourceSheetName.trim() || !Number.isSafeInteger(row.rowNumber) || row.rowNumber < 1 || !isHash(row.rowHash) || seen.has(row.stagedRowId) || Object.keys(row.normalizedValues).some((key) => !/^column:[1-9][0-9]*$/.test(key) || typeof row.normalizedValues[key] !== "string")) return undefined;
@@ -489,7 +533,7 @@ export class ImportControlRoomController {
     previewHash?: string;
     approvedDecisionSetHash?: string;
     identityBindingSetHash?: string;
-  }): Promise<ImportControlRoomProjection> {
+  }, generation: number): Promise<ImportControlRoomProjection> {
     const common = {
       serverVersion: summary.version,
       ...(summary.previewHash ? { previewHash: summary.previewHash } : {}),
@@ -514,17 +558,18 @@ export class ImportControlRoomController {
       const ledgerId = this.actionCoordinates?.repair?.apply_ledger_id;
       return ledgerId ? { ...common, kind: "repair_required", importRunId: summary.importRunId, applyLedgerId: ledgerId, reasonCode: summary.state } : quarantine(summary.version, "contract.incompatible", "The failed import is missing its server repair coordinate.", false, summary.importRunId);
     }
-    if (summary.state === "applied") return this.confirmationProjection(summary, common);
+    if (summary.state === "applied") return this.confirmationProjection(summary, common, generation);
     if (summary.state === "created" || summary.state === "validating" || summary.state === "validation_failed") {
       return quarantine(summary.version, `import.${summary.state}`, summary.state === "validation_failed" ? "Validation requires correction before publication." : "The import is waiting for a server-derived validation input.", false, summary.importRunId);
     }
     return quarantine(summary.version, `import.${summary.state}`, "The import run cannot advance from its current backend state.", false, summary.importRunId);
   }
 
-  private async confirmationProjection(summary: { importRunId: string; version: number }, common: Record<string, unknown>): Promise<ImportControlRoomProjection> {
+  private async confirmationProjection(summary: { importRunId: string; version: number }, common: Record<string, unknown>, generation: number): Promise<ImportControlRoomProjection> {
     const readConfirmation = this.extendedPort.readPublishedImportConfirmation;
     if (!readConfirmation) return quarantine(summary.version, "system.dependency_unready", "Published confirmation is not available.", true, summary.importRunId);
-    const confirmation = await readConfirmation({ importRunId: summary.importRunId });
+    const confirmation = await readConfirmation({ importRunId: summary.importRunId, signal: this.signal });
+    if (!this.isActive(generation)) return quarantine(summary.version, "system.dependency_unready", "Published confirmation is no longer available.", true, summary.importRunId);
     if (!confirmation.ok) return quarantine(summary.version, confirmation.problem.code, confirmation.problem.title, confirmation.problem.retryable, summary.importRunId);
     if (confirmation.data.importRunId !== summary.importRunId || confirmation.data.version < summary.version) {
       return quarantine(summary.version, "contract.incompatible", "Published confirmation is stale or belongs to another import run.", false, summary.importRunId);
@@ -536,10 +581,10 @@ export class ImportControlRoomController {
     return { ...common, kind: "repair_required", serverVersion: confirmation.data.version, importRunId: summary.importRunId, applyLedgerId: confirmation.data.applyLedgerId ?? "unavailable", reasonCode: confirmation.data.confirmationState };
   }
 
-  private async recordRowDecision(rowNumber: number, decision: ImportRowDecision) {
+  private async recordRowDecision(rowNumber: number, decision: ImportRowDecision, generation = this.refreshGeneration) {
     const importRunId = this.resources.importRunId;
     const row = this.preview?.items.find((item) => item.rowNumber === rowNumber);
-    if (!importRunId || !row || !isPositiveInteger(this.latestImportVersion) || row.runVersion !== this.latestImportVersion) return this.contractFailure(this.latestImportVersion, "The row action coordinate is missing or stale.", importRunId);
+    if (!this.isActive(generation) || !importRunId || !row || !isPositiveInteger(this.latestImportVersion) || row.runVersion !== this.latestImportVersion) return this.contractFailure(this.latestImportVersion, "The row action coordinate is missing or stale.", importRunId, generation);
     const body: RowDecisionRequest = {
       decision,
       expected_row_version: row.decisionVersion,
@@ -547,72 +592,81 @@ export class ImportControlRoomController {
       import_run_id: importRunId,
       staged_row_id: row.stagedRowId
     };
-    if (decision === "edit_accept" && !row.normalizedRow) return this.contractFailure(row.runVersion, "An edited row requires a server-derived candidate.", importRunId);
+    if (decision === "edit_accept" && !row.normalizedRow) return this.contractFailure(row.runVersion, "An edited row requires a server-derived candidate.", importRunId, generation);
     if (decision === "edit_accept" && row.normalizedRow) body.approved_candidate = { fields: normalizedRowFields(row.normalizedRow) };
-    const result = await this.extendedPort.writeImportRowDecision({ importRunId, decisionId: row.decisionId, decision, ...(row.normalizedRow ? { normalizedRow: row.normalizedRow } : {}), body, idempotencyKey: newIdempotencyKey() });
-    this.clearSensitiveState();
-    if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
+    const result = await this.extendedPort.writeImportRowDecision({ importRunId, decisionId: row.decisionId, decision, ...(row.normalizedRow ? { normalizedRow: row.normalizedRow } : {}), body, idempotencyKey: newIdempotencyKey(), signal: this.signal });
+    if (!this.isActive(generation)) return;
+    this.clearSensitiveState(generation);
+    if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
     await this.refreshImport(++this.refreshGeneration);
   }
 
-  private async approveImportRun() {
+  private async approveImportRun(generation = this.refreshGeneration) {
     const importRunId = this.resources.importRunId;
     const previewHash = this.model.projection.previewHash;
     const expectedRunVersion = this.latestImportVersion;
-    if (!importRunId || !previewHash || !isPositiveInteger(expectedRunVersion) || !this.approvalInputSource) return this.contractFailure(expectedRunVersion, "A server-derived approval input is required before approval.", importRunId);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.approve")) return this.ownerHandoff("catalog_import_approve");
-    const body = await this.approvalInputSource({ importRunId, expectedRunVersion, expectedPreviewHash: previewHash });
-    if (!body || body.expected_run_version !== expectedRunVersion || body.expected_preview_hash !== previewHash || body.approval_evidence_ref.trim() === "") return this.contractFailure(expectedRunVersion, "The approval input is not the exact server-derived contract.", importRunId);
-    const proof = await this.obtainProof("catalog_import_approve", "catalog_import_run", importRunId, expectedRunVersion);
-    if (!proof) return this.ownerHandoff("catalog_import_approve");
+    if (!this.isActive(generation) || !importRunId || !previewHash || !isPositiveInteger(expectedRunVersion) || !this.approvalInputSource) return this.contractFailure(expectedRunVersion, "A server-derived approval input is required before approval.", importRunId, generation);
+    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.approve")) return this.ownerHandoff("catalog_import_approve", generation);
+    const body = await this.approvalInputSource({ importRunId, expectedRunVersion, expectedPreviewHash: previewHash, signal: this.signal });
+    if (!this.isActive(generation)) return;
+    if (!body || body.expected_run_version !== expectedRunVersion || body.expected_preview_hash !== previewHash || !isOpaqueApprovalEvidenceRef(body.approval_evidence_ref)) return this.contractFailure(expectedRunVersion, "The approval input is not the exact server-derived contract.", importRunId, generation);
+    const proof = await this.obtainProof("catalog_import_approve", "catalog_import_run", importRunId, expectedRunVersion, generation);
+    if (!this.isActive(generation)) return;
+    if (!proof) return this.ownerHandoff("catalog_import_approve", generation);
     try {
-      const result = await this.extendedPort.approveImportRun({ importRunId, body, expectedVersion: expectedRunVersion, idempotencyKey: newIdempotencyKey(), stepUpProof: proof });
-      this.clearSensitiveState();
-      if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
+      const result = await this.extendedPort.approveImportRun({ importRunId, body, expectedVersion: expectedRunVersion, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
+      if (!this.isActive(generation)) return;
+      this.clearSensitiveState(generation);
+      if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
       await this.refreshImport(++this.refreshGeneration);
     } finally {
       this.clearProof(proof);
     }
   }
 
-  private async applyImportRun() {
+  private async applyImportRun(generation = this.refreshGeneration) {
     const importRunId = this.resources.importRunId;
     const body = this.actionCoordinates?.apply;
-    if (!importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server apply coordinate is missing or incomplete.", importRunId);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.apply")) return this.ownerHandoff("catalog_import_apply");
-    const proof = await this.obtainProof("catalog_import_apply", "catalog_import_run", importRunId, body.expected_run_version);
-    if (!proof) return this.ownerHandoff("catalog_import_apply");
+    if (!this.isActive(generation) || !importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server apply coordinate is missing or incomplete.", importRunId, generation);
+    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.apply")) return this.ownerHandoff("catalog_import_apply", generation);
+    const proof = await this.obtainProof("catalog_import_apply", "catalog_import_run", importRunId, body.expected_run_version, generation);
+    if (!this.isActive(generation)) return;
+    if (!proof) return this.ownerHandoff("catalog_import_apply", generation);
     try {
-      const result = await this.extendedPort.applyImportRun({ importRunId, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof });
-      this.clearSensitiveState();
-      if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
+      const result = await this.extendedPort.applyImportRun({ importRunId, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
+      if (!this.isActive(generation)) return;
+      this.clearSensitiveState(generation);
+      if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
       await this.refreshImport(++this.refreshGeneration);
     } finally {
       this.clearProof(proof);
     }
   }
 
-  private async repairImportRun(command: ImportRepairCommand) {
+  private async repairImportRun(command: ImportRepairCommand, generation = this.refreshGeneration) {
     const importRunId = this.resources.importRunId;
     const body = this.actionCoordinates?.repair;
-    if (!importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server repair coordinate is missing or incomplete.", importRunId);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.repair")) return this.ownerHandoff("catalog_import_repair");
-    const proof = await this.obtainProof("catalog_import_repair", "catalog_import_run", importRunId, body.expected_run_version);
-    if (!proof) return this.ownerHandoff("catalog_import_repair");
+    if (!this.isActive(generation) || !importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server repair coordinate is missing or incomplete.", importRunId, generation);
+    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.repair")) return this.ownerHandoff("catalog_import_repair", generation);
+    const proof = await this.obtainProof("catalog_import_repair", "catalog_import_run", importRunId, body.expected_run_version, generation);
+    if (!this.isActive(generation)) return;
+    if (!proof) return this.ownerHandoff("catalog_import_repair", generation);
     try {
-      const result = await this.extendedPort.repairImportRun({ importRunId, failedApplyLedgerId: body.apply_ledger_id, command, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof });
-      this.clearSensitiveState();
-      if (!result.ok) return this.publish(problemProjection(result, importRunId), false);
+      const result = await this.extendedPort.repairImportRun({ importRunId, failedApplyLedgerId: body.apply_ledger_id, command, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
+      if (!this.isActive(generation)) return;
+      this.clearSensitiveState(generation);
+      if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
       await this.refreshImport(++this.refreshGeneration);
     } finally {
       this.clearProof(proof);
     }
   }
 
-  private async obtainProof(actionKey: ProtectedImportAction, targetType: string, targetId: string, expectedVersion: number): Promise<ServerIssuedStepUpProof | undefined> {
-    if (!this.stepUpCoordinator) return undefined;
-    const proof = await this.stepUpCoordinator({ actionKey, targetType, targetId, expectedVersion });
-    if (!proof || proof.action !== actionKey || proof.expectedVersion !== expectedVersion || proof.targetHash.trim() === "" || proof.opaqueProof.trim() === "") return undefined;
+  private async obtainProof(actionKey: ProtectedImportAction, targetType: string, targetId: string, expectedVersion: number, generation: number): Promise<ServerIssuedStepUpProof | undefined> {
+    if (!this.stepUpCoordinator || !this.isActive(generation)) return undefined;
+    const proof = await this.stepUpCoordinator({ actionKey, targetType, targetId, expectedVersion, signal: this.signal });
+    if (!this.isActive(generation)) return undefined;
+    if (!proof || proof.action !== actionKey || proof.expectedVersion !== expectedVersion || !isIssuedProof(proof)) return undefined;
     return proof;
   }
 
@@ -622,24 +676,46 @@ export class ImportControlRoomController {
     proof = undefined;
   }
 
-  private clearSensitiveState() {
+  private clearSensitiveState(generation?: number) {
+    if (generation !== undefined && !this.isActive(generation)) return;
     this.preview = undefined;
     this.actionCoordinates = undefined;
     this.stagedRows = undefined;
   }
 
-  private ownerHandoff(action: string) {
-    this.publish(this.model.projection, false, { action, title: "An owner must complete this protected action with a fresh step-up proof." });
+  private ownerHandoff(action: string, generation: number) {
+    this.publish(this.model.projection, false, { action, title: "An owner must complete this protected action with a fresh step-up proof." }, generation);
   }
 
-  private contractFailure(serverVersion: number, title: string, importRunId?: string) {
-    this.clearSensitiveState();
-    this.publish(quarantine(serverVersion, "contract.incompatible", title, false, importRunId), false);
+  private contractFailure(serverVersion: number, title: string, importRunId: string | undefined, generation: number) {
+    this.clearSensitiveState(generation);
+    this.publish(quarantine(serverVersion, "contract.incompatible", title, false, importRunId), false, generation);
   }
 
-  private publish(projection: ImportControlRoomProjection, busy: boolean, ownerHandoff?: Readonly<{ action: string; title: string }>) {
+  private publish(
+    projection: ImportControlRoomProjection,
+    busy: boolean,
+    ownerHandoffOrGeneration: Readonly<{ action: string; title: string }> | number | undefined,
+    generation?: number
+  ) {
+    const ownerHandoff = typeof ownerHandoffOrGeneration === "number" ? undefined : ownerHandoffOrGeneration;
+    const effectiveGeneration = typeof ownerHandoffOrGeneration === "number" ? ownerHandoffOrGeneration : generation;
+    if (effectiveGeneration === undefined || !this.isActive(effectiveGeneration)) return;
     this.model = this.buildModel(projection, busy, ownerHandoff);
     for (const listener of this.listeners) listener();
+  }
+
+  private isActive(generation: number): boolean {
+    return !this.disposed && !this.signal?.aborted && generation === this.refreshGeneration;
+  }
+
+  private completeStaleRefresh(generation: number): void {
+    if (!this.isActive(generation)) return;
+    this.publish(this.model.projection, false, generation);
+  }
+
+  private isLifecycleActive(epoch: number): boolean {
+    return !this.disposed && !this.signal?.aborted && epoch === this.lifecycleEpoch;
   }
 
   private buildModel(projection: ImportControlRoomProjection, busy: boolean, ownerHandoff?: Readonly<{ action: string; title: string }>): SafeImportControlRoomModel {
@@ -670,6 +746,7 @@ export class ImportControlRoomController {
       profile: this.profile,
       isOwnerSession,
       hasCoordinator: Boolean(this.stepUpCoordinator),
+      hasApprovalInput: Boolean(this.approvalInputSource),
       applyReady: Boolean(this.actionCoordinates?.apply)
     });
     return {
@@ -688,17 +765,17 @@ export class ImportControlRoomController {
   }
 }
 
-function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean; applyReady: boolean }>): Readonly<{ action: string; title: string }> | undefined {
+function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean; hasApprovalInput: boolean; applyReady: boolean }>): Readonly<{ action: string; title: string }> | undefined {
   if ((input.profile?.state === "candidate" || input.profile?.state === "approved") && (!input.isOwnerSession || !input.hasCoordinator)) return { action: "mapping_profile_activate", title: "An owner must complete mapping-profile activation with the approved step-up coordinator." };
   if (input.profile?.state === "active" && (!input.isOwnerSession || !input.hasCoordinator) && input.projection.kind === "mapping") return { action: "mapping_profile_revoke", title: "An owner must complete mapping-profile revocation with the approved step-up coordinator." };
-  if ((input.projection.kind === "awaiting_approval" || input.projection.kind === "applying" || input.projection.kind === "repair_required") && (!input.isOwnerSession || !input.hasCoordinator)) {
+  if ((input.projection.kind === "awaiting_approval" || input.projection.kind === "applying" || input.projection.kind === "repair_required") && (!input.isOwnerSession || !input.hasCoordinator || (input.projection.kind === "awaiting_approval" && !input.applyReady && !input.hasApprovalInput))) {
     return { action: input.projection.kind === "awaiting_approval" ? (input.applyReady ? "catalog_import_apply" : "catalog_import_approve") : input.projection.kind === "applying" ? "catalog_import_apply" : "catalog_import_repair", title: "An owner must complete this protected action with the approved step-up coordinator." };
   }
   return undefined;
 }
 
 function isControllerOptions(value: ControllerResources | ImportControlRoomControllerOptions): value is ImportControlRoomControllerOptions {
-  return Object.prototype.hasOwnProperty.call(value, "stepUpCoordinator") || Object.prototype.hasOwnProperty.call(value, "approvalInputSource") || Object.prototype.hasOwnProperty.call(value, "initial");
+  return Object.prototype.hasOwnProperty.call(value, "stepUpCoordinator") || Object.prototype.hasOwnProperty.call(value, "approvalInputSource") || Object.prototype.hasOwnProperty.call(value, "initial") || Object.prototype.hasOwnProperty.call(value, "signal");
 }
 
 function isOwner(session: OperatorSession): boolean {
@@ -893,6 +970,16 @@ function isUUID(value: unknown): value is string {
 
 function isHash(value: unknown): value is string {
   return typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+}
+
+function isIssuedProof(value: ServerIssuedStepUpProof): boolean {
+  if (value.opaqueProof.trim() === "" || value.actorReference.trim() === "" || value.scopeReference.trim() === "" || value.targetHash.trim() === "") return false;
+  const expiresAt = Date.parse(value.expiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > Date.now();
+}
+
+function isOpaqueApprovalEvidenceRef(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 256;
 }
 
 function isRecord(value: unknown): value is Record<string, any> {

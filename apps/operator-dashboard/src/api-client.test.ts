@@ -83,4 +83,56 @@ describe("operator generated client boundary", () => {
     expect(requests[3].headers.get("X-Step-Up-Token")).toBe("opaque-step-up");
     expect(await requests[3].clone().json()).toEqual({ expected_version: 8 });
   });
+
+  it("sends a resource expected version, including zero, and omits it for unversioned challenges", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      fetch: async (input) => {
+        requests.push(input);
+        return new Response(JSON.stringify({ data: {
+          challenge_id: "challenge-1",
+          action_key: "commercial_configuration_activate",
+          required_proof_methods: ["totp"],
+          expires_in_seconds: 120,
+          nonce: "nonce-1"
+        }, meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() } }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.createAuthStepUpChallenge({
+      actionKey: "commercial_configuration_activate",
+      targetType: "commercial_configuration",
+      targetId: "store-1:outlet-1",
+      caseId: null,
+      expectedVersion: 0,
+      deviceBindingProof: "opaque-device-proof",
+      idempotencyKey: "challenge-1"
+    });
+    await client.createAuthStepUpChallenge({
+      actionKey: "payment_method_remove",
+      targetType: "payment_method",
+      targetId: "payment-method-1",
+      caseId: null,
+      deviceBindingProof: "opaque-device-proof",
+      idempotencyKey: "challenge-2"
+    });
+
+    expect(await requests[0].clone().json()).toEqual({
+      action_key: "commercial_configuration_activate",
+      target_type: "commercial_configuration",
+      target_id: "store-1:outlet-1",
+      case_id: null,
+      expected_version: 0,
+      device_binding_proof: "opaque-device-proof"
+    });
+    expect(await requests[1].clone().json()).toEqual({
+      action_key: "payment_method_remove",
+      target_type: "payment_method",
+      target_id: "payment-method-1",
+      case_id: null,
+      device_binding_proof: "opaque-device-proof"
+    });
+  });
 });

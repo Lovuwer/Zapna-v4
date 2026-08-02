@@ -541,6 +541,11 @@
           "device_binding_proof": {
             "type": "string"
           },
+          "expected_version": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "target_id": {
             "type": "string"
           },
