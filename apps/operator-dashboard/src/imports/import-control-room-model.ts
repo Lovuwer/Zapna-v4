@@ -30,7 +30,9 @@ export type SafeImportAuditMetadata = {
 
 type ProjectionBase = {
   readonly serverVersion: number;
-  readonly projectionHash?: string;
+  readonly previewHash?: string;
+  readonly approvedDecisionSetHash?: string;
+  readonly identityBindingSetHash?: string;
   readonly audit?: SafeImportAuditMetadata;
 };
 
@@ -103,6 +105,7 @@ export function toImportControlRoomProjection(input: unknown): ImportControlRoom
   if (!isRecord(input)) return incompatibleProjection(0);
   const serverVersion = nonNegativeInteger(input.version);
   if (serverVersion === undefined) return incompatibleProjection(0);
+  if (!validateRunSummaryHashes(input)) return incompatibleProjection(serverVersion);
 
   const common = commonProjection(input, serverVersion);
   switch (input.state) {
@@ -191,13 +194,101 @@ export function toImportControlRoomProjection(input: unknown): ImportControlRoom
 }
 
 function commonProjection(input: UnknownRecord, serverVersion: number): ProjectionBase {
-  const projectionHash = nonEmptyString(input.projection_hash);
+  const previewHash = presentCanonicalHash(input, "preview_hash");
+  const approvedDecisionSetHash = presentCanonicalHash(input, "approved_decision_set_hash");
+  const identityBindingSetHash = presentCanonicalHash(input, "identity_binding_set_hash");
   const audit = safeAudit(input.audit);
   return {
     serverVersion,
-    ...(projectionHash ? { projectionHash } : {}),
+    ...(previewHash ? { previewHash } : {}),
+    ...(approvedDecisionSetHash ? { approvedDecisionSetHash } : {}),
+    ...(identityBindingSetHash ? { identityBindingSetHash } : {}),
     ...(audit ? { audit } : {})
   };
+}
+
+function validateRunSummaryHashes(input: UnknownRecord): boolean {
+  const state = input.import_run_state;
+  if (state === undefined) {
+    return validOptionalHash(input, "preview_hash") &&
+      validOptionalHash(input, "approved_decision_set_hash") &&
+      validOptionalHash(input, "identity_binding_set_hash");
+  }
+  if (typeof state !== "string" || !importRunStates.has(state as ImportRunState)) return false;
+  if (!positiveInteger(input.version)) return false;
+
+  const preview = hashPresence(input, "preview_hash");
+  const approved = hashPresence(input, "approved_decision_set_hash");
+  const identity = hashPresence(input, "identity_binding_set_hash");
+  switch (state as ImportRunState) {
+    case "created":
+    case "validating":
+    case "validation_failed":
+    case "cancelled":
+    case "superseded":
+      return preview === "absent" && approved === "absent" && identity === "absent";
+    case "preview_ready":
+    case "review_in_progress":
+    case "approval_revoked":
+      return preview === "valid" && approved === "absent" && (identity === "absent" || identity === "valid");
+    case "approved":
+    case "applying":
+    case "applied":
+    case "apply_failed":
+    case "repair_required":
+      return preview === "valid" && approved === "valid" && identity === "valid";
+  }
+  return false;
+}
+
+type ImportRunState =
+  | "created"
+  | "validating"
+  | "preview_ready"
+  | "review_in_progress"
+  | "approved"
+  | "applying"
+  | "applied"
+  | "validation_failed"
+  | "approval_revoked"
+  | "apply_failed"
+  | "repair_required"
+  | "cancelled"
+  | "superseded";
+
+const importRunStates = new Set<ImportRunState>([
+  "created",
+  "validating",
+  "preview_ready",
+  "review_in_progress",
+  "approved",
+  "applying",
+  "applied",
+  "validation_failed",
+  "approval_revoked",
+  "apply_failed",
+  "repair_required",
+  "cancelled",
+  "superseded"
+]);
+
+function validOptionalHash(input: UnknownRecord, key: string): boolean {
+  return !Object.prototype.hasOwnProperty.call(input, key) || hashPresence(input, key) === "valid";
+}
+
+function hashPresence(input: UnknownRecord, key: string): "absent" | "valid" | "invalid" {
+  if (!Object.prototype.hasOwnProperty.call(input, key)) return "absent";
+  return typeof input[key] === "string" && /^sha256:[0-9a-f]{64}$/.test(input[key] as string)
+    ? "valid"
+    : "invalid";
+}
+
+function presentCanonicalHash(input: UnknownRecord, key: string): string | undefined {
+  return hashPresence(input, key) === "valid" ? input[key] as string : undefined;
+}
+
+function positiveInteger(input: unknown): input is number {
+  return typeof input === "number" && Number.isSafeInteger(input) && input > 0;
 }
 
 function incompatibleProjection(serverVersion: number): ImportControlRoomProjection {

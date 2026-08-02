@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   IMPORT_CONTROL_ROOM_PORT_METHODS,
@@ -26,9 +27,18 @@ const expectedMethods = [
   "repairImportRun",
   "readPublishedImportResult",
   "readCurrentCommercialFacts",
-  "activateCommercialFacts",
-  "readPublishedCatalogStockConfirmation"
+  "activateCommercialConfiguration"
 ];
+
+const hashA = `sha256:${"a".repeat(64)}`;
+const hashB = `sha256:${"b".repeat(64)}`;
+const hashC = `sha256:${"c".repeat(64)}`;
+
+const incompatibleProblem = {
+  code: "contract.incompatible",
+  title: "The server returned an unsupported import state.",
+  retryable: false
+};
 
 test("typed port publishes one explicit method for every accepted operation", () => {
   assert.deepEqual(IMPORT_CONTROL_ROOM_PORT_METHODS, expectedMethods);
@@ -37,6 +47,211 @@ test("typed port publishes one explicit method for every accepted operation", ()
   assert.equal("request" in fake, false);
   assert.equal("fetch" in fake, false);
   assert.equal("url" in fake, false);
+  assert.equal("readPublishedCatalogStockConfirmation" in fake, false);
+  assert.equal("activateCommercialFacts" in fake, false);
+});
+
+test("commercial reads preserve the exact configured and unconfigured states", async () => {
+  const unconfigured = {
+    ok: true,
+    data: { configured: false, version: 0 },
+    serverVersion: 0
+  };
+  const configured = {
+    ok: true,
+    data: {
+      configured: true,
+      version: 4,
+      minimumOrderSubtotalPaise: 10000,
+      deliveryFeePaise: 2500,
+      freeDeliverySubtotalThresholdPaise: 25000
+    },
+    serverVersion: 4
+  };
+  const fake = new InMemoryImportControlRoomPort({
+    readCurrentCommercialFacts: [unconfigured, configured]
+  });
+
+  assert.equal(await fake.readCurrentCommercialFacts({}), unconfigured);
+  assert.equal(await fake.readCurrentCommercialFacts({}), configured);
+  assert.deepEqual(fake.callsFor("readCurrentCommercialFacts"), [
+    { method: "readCurrentCommercialFacts" },
+    { method: "readCurrentCommercialFacts" }
+  ]);
+});
+
+test("commercial state validation fails closed without applying monetary policy", async () => {
+  const invalidResponses = [
+    {
+      ok: true,
+      data: { configured: false, version: 0, deliveryFeePaise: undefined },
+      serverVersion: 1
+    },
+    {
+      ok: true,
+      data: {
+        configured: true,
+        version: 0,
+        minimumOrderSubtotalPaise: 100,
+        deliveryFeePaise: 0,
+        freeDeliverySubtotalThresholdPaise: 100
+      },
+      serverVersion: 2
+    },
+    {
+      ok: true,
+      data: {
+        configured: true,
+        version: -1,
+        minimumOrderSubtotalPaise: 100,
+        deliveryFeePaise: 0,
+        freeDeliverySubtotalThresholdPaise: 100
+      },
+      serverVersion: 3
+    },
+    {
+      ok: true,
+      data: {
+        configured: true,
+        version: Number.MAX_SAFE_INTEGER + 1,
+        minimumOrderSubtotalPaise: 100,
+        deliveryFeePaise: 0,
+        freeDeliverySubtotalThresholdPaise: undefined
+      },
+      serverVersion: 4
+    },
+    {
+      ok: true,
+      data: {
+        configured: true,
+        version: 1,
+        minimumOrderSubtotalPaise: 100,
+        deliveryFeePaise: 0
+      },
+      serverVersion: 5
+    }
+  ];
+  const fake = new InMemoryImportControlRoomPort({ readCurrentCommercialFacts: invalidResponses });
+
+  for (const [index] of invalidResponses.entries()) {
+    assert.deepEqual(await fake.readCurrentCommercialFacts({}), {
+      ok: false,
+      problem: incompatibleProblem,
+      serverVersion: index + 1
+    });
+  }
+});
+
+test("activation accepts only a configured positive-version result", async () => {
+  const activationControl = {
+    expectedVersion: 0,
+    idempotencyKey: "activate-commercial-1",
+    minimumOrderSubtotalPaise: 10000,
+    deliveryFeePaise: 2500,
+    freeDeliverySubtotalThresholdPaise: 25000,
+    stepUpProof: {
+      opaqueProof: "opaque-proof",
+      action: "commercial_configuration_activate",
+      actorReference: "actor",
+      scopeReference: "scope",
+      targetHash: "target-hash",
+      expectedVersion: 0,
+      expiresAt: "2026-08-01T10:05:00.000Z"
+    }
+  };
+  const valid = {
+    ok: true,
+    data: {
+      configured: true,
+      version: 1,
+      minimumOrderSubtotalPaise: 10000,
+      deliveryFeePaise: 2500,
+      freeDeliverySubtotalThresholdPaise: 25000
+    },
+    serverVersion: 1
+  };
+  const fake = new InMemoryImportControlRoomPort({
+    activateCommercialConfiguration: [
+      { ok: true, data: { configured: false, version: 0 }, serverVersion: 0 },
+      { ok: true, data: { configured: true, version: 1, minimumOrderSubtotalPaise: 10000 }, serverVersion: 1 },
+      { ok: true, data: { configured: true, version: 0, minimumOrderSubtotalPaise: 10000, deliveryFeePaise: 2500, freeDeliverySubtotalThresholdPaise: 25000 }, serverVersion: 2 },
+      valid
+    ]
+  });
+
+  assert.deepEqual(await fake.activateCommercialConfiguration(activationControl), {
+    ok: false,
+    problem: incompatibleProblem,
+    serverVersion: 0
+  });
+  assert.deepEqual(await fake.activateCommercialConfiguration(activationControl), {
+    ok: false,
+    problem: incompatibleProblem,
+    serverVersion: 1
+  });
+  assert.deepEqual(await fake.activateCommercialConfiguration(activationControl), {
+    ok: false,
+    problem: incompatibleProblem,
+    serverVersion: 2
+  });
+  assert.equal(await fake.activateCommercialConfiguration(activationControl), valid);
+});
+
+test("import-run summaries enforce named hash presence and the frozen identity matrix", async () => {
+  const base = { importRunId: "import-run-1", version: 1 };
+  const validSummaries = [
+    { ...base, state: "created" },
+    { ...base, state: "validating" },
+    { ...base, state: "validation_failed" },
+    { ...base, state: "cancelled" },
+    { ...base, state: "superseded" },
+    { ...base, state: "preview_ready", previewHash: hashA },
+    { ...base, state: "review_in_progress", previewHash: hashA, identityBindingSetHash: hashB },
+    { ...base, state: "approval_revoked", previewHash: hashA },
+    { ...base, state: "approved", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC },
+    { ...base, state: "applying", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC },
+    { ...base, state: "applied", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC },
+    { ...base, state: "apply_failed", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC },
+    { ...base, state: "repair_required", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC }
+  ];
+  const fake = new InMemoryImportControlRoomPort({
+    readImportRun: validSummaries.map((data) => ({ ok: true, data, serverVersion: 1 }))
+  });
+
+  for (const expected of validSummaries) {
+    const result = await fake.readImportRun({ importRunId: "import-run-1" });
+    assert.deepEqual(result, { ok: true, data: expected, serverVersion: 1 });
+  }
+
+  const invalid = [
+    { ...base, state: "created", previewHash: hashA },
+    { ...base, state: "preview_ready" },
+    { ...base, state: "preview_ready", previewHash: "sha256:ABC" },
+    { ...base, state: "approved", previewHash: hashA, approvedDecisionSetHash: hashB },
+    { ...base, state: "approved", previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: "sha256:ABC" },
+    { ...base, state: "approved", version: 0, previewHash: hashA, approvedDecisionSetHash: hashB, identityBindingSetHash: hashC },
+    { ...base, state: "future_state" }
+  ];
+  const invalidFake = new InMemoryImportControlRoomPort({
+    readImportRun: invalid.map((data) => ({ ok: true, data, serverVersion: 9 }))
+  });
+  for (const _ of invalid) {
+    assert.deepEqual(await invalidFake.readImportRun({ importRunId: "import-run-1" }), {
+      ok: false,
+      problem: incompatibleProblem,
+      serverVersion: 9
+    });
+  }
+});
+
+test("owned implementation sources contain no deleted generic hash or confirmation surface", () => {
+  const sources = [
+    readFileSync(new URL("./import-control-room-port.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("./import-control-room-model.ts", import.meta.url), "utf8")
+  ];
+  for (const forbidden of ["projectionHash", "projection_hash", "PublishedCatalogStockConfirmation"]) {
+    assert.equal(sources.some((source) => source.includes(forbidden)), false, forbidden);
+  }
 });
 
 test("deterministic fake pages mapping suggestions only with the backend cursor", async () => {
@@ -210,7 +425,7 @@ test("mapping run creation derives import kind from its trusted parse run", asyn
 test("fake returns only scripted backend facts and never manufactures success or scope", async () => {
   const queued = {
     ok: true,
-    data: { importRunId: "import-run-1", state: "awaiting_approval", projectionHash: "hash-1" },
+    data: { importRunId: "import-run-1", state: "preview_ready", version: 11, previewHash: hashA },
     serverVersion: 11
   };
   const fake = new InMemoryImportControlRoomPort({ readImportRun: [queued] });
@@ -232,7 +447,14 @@ test("mutation calls retain concurrency controls while the fake call log redacts
   const fake = new InMemoryImportControlRoomPort({
     approveImportRun: [{
       ok: true,
-      data: { importRunId: "import-run-1", state: "approved", projectionHash: "hash-1" },
+      data: {
+        importRunId: "import-run-1",
+        state: "approved",
+        version: 12,
+        previewHash: hashA,
+        approvedDecisionSetHash: hashB,
+        identityBindingSetHash: hashC
+      },
       serverVersion: 12
     }]
   });

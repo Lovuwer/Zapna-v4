@@ -19,8 +19,7 @@ export const IMPORT_CONTROL_ROOM_PORT_METHODS = [
   "repairImportRun",
   "readPublishedImportResult",
   "readCurrentCommercialFacts",
-  "activateCommercialFacts",
-  "readPublishedCatalogStockConfirmation"
+  "activateCommercialConfiguration"
 ] as const;
 
 export type ImportControlRoomPortMethod = typeof IMPORT_CONTROL_ROOM_PORT_METHODS[number];
@@ -152,23 +151,27 @@ export type MappingTargetField =
   | "tax_hints"
   | "active_marker"
   | "image_reference";
+export type ImportRunState =
+  | "created"
+  | "validating"
+  | "preview_ready"
+  | "review_in_progress"
+  | "approved"
+  | "applying"
+  | "applied"
+  | "validation_failed"
+  | "approval_revoked"
+  | "apply_failed"
+  | "repair_required"
+  | "cancelled"
+  | "superseded";
 export type ImportRunSummary = {
   readonly importRunId: string;
-  readonly state:
-    | "created"
-    | "validating"
-    | "preview_ready"
-    | "review_in_progress"
-    | "approved"
-    | "applying"
-    | "applied"
-    | "validation_failed"
-    | "approval_revoked"
-    | "apply_failed"
-    | "repair_required"
-    | "cancelled"
-    | "superseded";
-  readonly projectionHash: string;
+  readonly state: ImportRunState;
+  readonly version: number;
+  readonly previewHash?: string;
+  readonly approvedDecisionSetHash?: string;
+  readonly identityBindingSetHash?: string;
 };
 export type NormalizedImportRow = {
   readonly catalogKind: "packaged" | "fresh_produce";
@@ -199,23 +202,32 @@ export type ImportPreviewPage = {
   readonly items: readonly ImportPreviewRow[];
   readonly nextCursor?: string;
 };
-export type CommercialFacts = {
+export type CommercialConfigurationState =
+  | {
+      readonly configured: false;
+      readonly version: 0;
+    }
+  | {
+      readonly configured: true;
+      readonly version: number;
+      readonly minimumOrderSubtotalPaise: number;
+      readonly deliveryFeePaise: number;
+      readonly freeDeliverySubtotalThresholdPaise: number;
+    };
+export type ConfiguredCommercialConfigurationState = Extract<
+  CommercialConfigurationState,
+  { readonly configured: true }
+>;
+export type CommercialConfigurationActivationInput = ProtectedMutationControl & {
   readonly minimumOrderSubtotalPaise: number;
   readonly deliveryFeePaise: number;
   readonly freeDeliverySubtotalThresholdPaise: number;
-  readonly version: number;
 };
 export type PublishedImportResult = {
   readonly importRunId: string;
   readonly catalogPublishId: string;
   readonly publishedListingCount: number;
   readonly stockConfirmationCount: number;
-};
-export type PublishedCatalogStockConfirmation = {
-  readonly catalogPublishId: string;
-  readonly listingCount: number;
-  readonly stockConfirmationCount: number;
-  readonly projectionHash: string;
 };
 export type Page<T> = {
   readonly items: readonly T[];
@@ -267,15 +279,8 @@ export interface ImportControlRoomPort {
     readonly command: ImportRepairCommand;
   }): Promise<PortResult<ImportRunSummary>>;
   readPublishedImportResult(input: RequestControl & { readonly importRunId: string }): Promise<PortResult<PublishedImportResult>>;
-  readCurrentCommercialFacts(input: RequestControl): Promise<PortResult<CommercialFacts>>;
-  activateCommercialFacts(input: ProtectedMutationControl & {
-    readonly minimumOrderSubtotalPaise: number;
-    readonly deliveryFeePaise: number;
-    readonly freeDeliverySubtotalThresholdPaise: number;
-  }): Promise<PortResult<CommercialFacts>>;
-  readPublishedCatalogStockConfirmation(input: RequestControl & {
-    readonly catalogPublishId: string;
-  }): Promise<PortResult<PublishedCatalogStockConfirmation>>;
+  readCurrentCommercialFacts(input: RequestControl): Promise<PortResult<CommercialConfigurationState>>;
+  activateCommercialConfiguration(input: CommercialConfigurationActivationInput): Promise<PortResult<ConfiguredCommercialConfigurationState>>;
 }
 
 type PortResultByMethod = {
@@ -298,9 +303,8 @@ type PortResultByMethod = {
   applyImportRun: PortResult<ImportRunSummary>;
   repairImportRun: PortResult<ImportRunSummary>;
   readPublishedImportResult: PortResult<PublishedImportResult>;
-  readCurrentCommercialFacts: PortResult<CommercialFacts>;
-  activateCommercialFacts: PortResult<CommercialFacts>;
-  readPublishedCatalogStockConfirmation: PortResult<PublishedCatalogStockConfirmation>;
+  readCurrentCommercialFacts: PortResult<CommercialConfigurationState>;
+  activateCommercialConfiguration: PortResult<ConfiguredCommercialConfigurationState>;
 };
 
 export type InMemoryImportControlRoomScript = {
@@ -329,14 +333,32 @@ const mutationMethods = new Set<ImportControlRoomPortMethod>([
   "approveImportRun",
   "applyImportRun",
   "repairImportRun",
-  "activateCommercialFacts"
+  "activateCommercialConfiguration"
 ]);
 
 const protectedMutationMethods = new Set<ImportControlRoomPortMethod>([
   "approveImportRun",
   "applyImportRun",
   "repairImportRun",
-  "activateCommercialFacts"
+  "activateCommercialConfiguration"
+]);
+
+const importRunSummaryMethods = new Set<ImportControlRoomPortMethod>([
+  "createImportRun",
+  "readImportRun",
+  "validateImportRun",
+  "writeImportRowDecision",
+  "approveImportRun",
+  "applyImportRun",
+  "repairImportRun"
+]);
+
+const commercialReadMethods = new Set<ImportControlRoomPortMethod>([
+  "readCurrentCommercialFacts"
+]);
+
+const commercialActivationMethods = new Set<ImportControlRoomPortMethod>([
+  "activateCommercialConfiguration"
 ]);
 
 const pagedMethods = new Set<ImportControlRoomPortMethod>([
@@ -427,11 +449,8 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
   readCurrentCommercialFacts(input: Parameters<ImportControlRoomPort["readCurrentCommercialFacts"]>[0]) {
     return this.invoke("readCurrentCommercialFacts", input);
   }
-  activateCommercialFacts(input: Parameters<ImportControlRoomPort["activateCommercialFacts"]>[0]) {
-    return this.invoke("activateCommercialFacts", input);
-  }
-  readPublishedCatalogStockConfirmation(input: Parameters<ImportControlRoomPort["readPublishedCatalogStockConfirmation"]>[0]) {
-    return this.invoke("readPublishedCatalogStockConfirmation", input);
+  activateCommercialConfiguration(input: Parameters<ImportControlRoomPort["activateCommercialConfiguration"]>[0]) {
+    return this.invoke("activateCommercialConfiguration", input);
   }
 
   private async invoke<Method extends ImportControlRoomPortMethod>(
@@ -444,8 +463,126 @@ export class InMemoryImportControlRoomPort implements ImportControlRoomPort {
     this.invocationLog.push(safeInvocation(method, record));
     const queue = this.queues.get(method);
     if (!queue || queue.length === 0) throw new Error(`No scripted response for ${method}.`);
-    return queue.shift() as PortResultByMethod[Method];
+    return validateScriptedResponse(method, queue.shift()) as PortResultByMethod[Method];
   }
+}
+
+function validateScriptedResponse(method: ImportControlRoomPortMethod, value: unknown): unknown {
+  if (!isObject(value) || typeof value.ok !== "boolean") return incompatibleResult();
+  if (!value.ok) return value;
+  const serverVersion = value.serverVersion;
+  if (!nonNegativeSafeInteger(serverVersion)) return incompatibleResult();
+  if (commercialReadMethods.has(method)) {
+    return validateCommercialResult(value, false) ? value : incompatibleResult(serverVersion);
+  }
+  if (commercialActivationMethods.has(method)) {
+    return validateCommercialResult(value, true) ? value : incompatibleResult(serverVersion);
+  }
+  if (importRunSummaryMethods.has(method)) {
+    return validateImportRunResult(value) ? value : incompatibleResult(serverVersion);
+  }
+  return value;
+}
+
+function validateCommercialResult(
+  result: Readonly<Record<string, unknown>>,
+  configuredOnly: boolean
+): boolean {
+  if (!isObject(result.data)) return false;
+  const data = result.data;
+  if (data.configured === false) {
+    return !configuredOnly && data.version === 0 &&
+      !hasOwn(data, "minimumOrderSubtotalPaise") &&
+      !hasOwn(data, "deliveryFeePaise") &&
+      !hasOwn(data, "freeDeliverySubtotalThresholdPaise");
+  }
+  return data.configured === true &&
+    isPositiveSafeInteger(data.version) &&
+    safeInteger(data.minimumOrderSubtotalPaise) &&
+    safeInteger(data.deliveryFeePaise) &&
+    safeInteger(data.freeDeliverySubtotalThresholdPaise);
+}
+
+function validateImportRunResult(result: Readonly<Record<string, unknown>>): boolean {
+  if (!isObject(result.data)) return false;
+  const summary = result.data;
+  if (typeof summary.importRunId !== "string" || summary.importRunId.trim() === "" ||
+    !isPositiveSafeInteger(summary.version) || typeof summary.state !== "string" ||
+    !importRunStates.has(summary.state as ImportRunState)) return false;
+
+  const preview = hashPresence(summary, "previewHash");
+  const approved = hashPresence(summary, "approvedDecisionSetHash");
+  const identity = hashPresence(summary, "identityBindingSetHash");
+  switch (summary.state as ImportRunState) {
+    case "created":
+    case "validating":
+    case "validation_failed":
+    case "cancelled":
+    case "superseded":
+      return preview === "absent" && approved === "absent" && identity === "absent";
+    case "preview_ready":
+    case "review_in_progress":
+    case "approval_revoked":
+      return preview === "valid" && approved === "absent" && (identity === "absent" || identity === "valid");
+    case "approved":
+    case "applying":
+    case "applied":
+    case "apply_failed":
+    case "repair_required":
+      return preview === "valid" && approved === "valid" && identity === "valid";
+  }
+  return false;
+}
+
+const importRunStates = new Set<ImportRunState>([
+  "created",
+  "validating",
+  "preview_ready",
+  "review_in_progress",
+  "approved",
+  "applying",
+  "applied",
+  "validation_failed",
+  "approval_revoked",
+  "apply_failed",
+  "repair_required",
+  "cancelled",
+  "superseded"
+]);
+
+function hashPresence(input: Readonly<Record<string, unknown>>, key: string): "absent" | "valid" | "invalid" {
+  if (!hasOwn(input, key)) return "absent";
+  return typeof input[key] === "string" && /^sha256:[0-9a-f]{64}$/.test(input[key] as string)
+    ? "valid"
+    : "invalid";
+}
+
+function incompatibleResult(serverVersion?: number): PortResult<never> {
+  return {
+    ok: false,
+    problem: {
+      code: "contract.incompatible",
+      title: "The server returned an unsupported import state.",
+      retryable: false
+    },
+    ...(serverVersion === undefined ? {} : { serverVersion })
+  };
+}
+
+function hasOwn(input: Readonly<Record<string, unknown>>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(input, key);
+}
+
+function nonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function safeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
 }
 
 function validateControls(method: ImportControlRoomPortMethod, input: Readonly<Record<string, unknown>>): void {
