@@ -34,6 +34,10 @@ export type OperatorDashboardApiClient = Readonly<{
   readMappingRun(input: { mappingRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingRunResponse"]>>;
   listMappingSuggestions(input: { mappingRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingSuggestionPageResponse"]>>;
   reviewMappingSuggestion(input: { suggestionId: string; decision: "accept" | "edit" | "reject"; editedValue?: string; expectedVersion: number; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingSuggestionResponse"]>>;
+  createMappingProfile(input: { mappingRunId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>>;
+  readMappingProfile(input: { mappingProfileId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>>;
+  activateMappingProfile(input: { mappingProfileId: string; expectedVersion: number; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>>;
+  revokeMappingProfile(input: { mappingProfileId: string; expectedVersion: number; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>>;
   createImportRun(input: { importRunId: string; parseRunId: string; parseRunVersion: number; mappingProfile?: { profile_id: string; version: number }; stockMutationMode: "apply_stock" | "catalog_only"; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRunResponse"]>>;
   readImportRun(input: { importRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRunResponse"]>>;
   validateImportRun(input: { importRunId: string; body: components["schemas"]["ValidateCatalogImportRunRequest"]; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogImportRunResponse"]>>;
@@ -146,6 +150,21 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readMappingRun = (input) => read(generated.GET("/v1/mapping/runs/{mapping_run_id}", { params: { path: { mapping_run_id: input.mappingRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.listMappingSuggestions = (input) => read(generated.GET("/v1/mapping/runs/{mapping_run_id}/suggestions", { params: { path: { mapping_run_id: input.mappingRunId }, query: { limit: input.pageSize, ...(input.cursor ? { cursor: input.cursor } : {}) }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.reviewMappingSuggestion = (input) => read(generated.POST("/v1/mapping/suggestions/{suggestion_id}/decision", { params: { path: { suggestion_id: input.suggestionId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: { decision: input.decision, expected_version: input.expectedVersion, ...(input.editedValue ? { edited_value: input.editedValue } : {}) }, signal: input.signal }));
+  client.createMappingProfile = (input) => read(generated.POST("/v1/mapping/runs/{mapping_run_id}/profiles", {
+    params: { path: { mapping_run_id: input.mappingRunId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
+    body: { mapping_run_id: input.mappingRunId }, signal: input.signal
+  }));
+  client.readMappingProfile = (input) => read(generated.GET("/v1/mapping/profiles/{mapping_profile_id}", {
+    params: { path: { mapping_profile_id: input.mappingProfileId }, header: scopeHeaders(input.scope) }, signal: input.signal
+  }));
+  client.activateMappingProfile = (input) => read(generated.POST("/v1/mapping/profiles/{mapping_profile_id}/activate", {
+    params: { path: { mapping_profile_id: input.mappingProfileId }, header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) },
+    body: { expected_version: input.expectedVersion }, signal: input.signal
+  }));
+  client.revokeMappingProfile = (input) => read(generated.POST("/v1/mapping/profiles/{mapping_profile_id}/revoke", {
+    params: { path: { mapping_profile_id: input.mappingProfileId }, header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) },
+    body: { expected_version: input.expectedVersion }, signal: input.signal
+  }));
   client.createImportRun = (input) => read(generated.POST("/v1/catalog-import/runs", { params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: { import_run_id: input.importRunId, parse_run_id: input.parseRunId, parse_run_version: input.parseRunVersion, stock_mutation_mode: input.stockMutationMode, ...(input.mappingProfile ? { mapping_profile: input.mappingProfile } : {}) }, signal: input.signal }));
   client.readImportRun = (input) => read(generated.GET("/v1/catalog-import/runs/{import_run_id}", { params: { path: { import_run_id: input.importRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.validateImportRun = (input) => read(generated.POST("/v1/catalog-import/runs/{import_run_id}/validate", { params: { path: { import_run_id: input.importRunId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: input.body, signal: input.signal }));

@@ -6,6 +6,8 @@ import type {
   ParseRunSummary,
   SafeStagedRow,
   MappingRunSummary,
+  MappingProfileMutationResult,
+  MappingProfileSummary,
   MappingSuggestion,
   ImportRunSummary,
   ImportPreviewPage,
@@ -73,8 +75,8 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   };
   adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
   adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state, data.scan_state, data.processing_state) } satisfies UploadSummary));
-  adapter.createParseRun = async (input) => result(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapParseRun);
-  adapter.readParseRunSummary = async (input) => result(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }), mapParseRun);
+  adapter.createParseRun = async (input) => parseRunResult(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }));
+  adapter.readParseRunSummary = async (input) => parseRunResult(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }));
   adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
   adapter.createMappingRun = async (input) => result(await api.createMappingRun({ parseRunId: input.parseRunId, mode: input.providerMode, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapMappingRun);
   adapter.readMappingRun = async (input) => result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun);
@@ -85,6 +87,10 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
     if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
     return result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun, input.expectedVersion);
   };
+  adapter.createMappingProfile = async (input) => mappingProfileResult(await api.createMappingProfile({ mappingRunId: input.mappingRunId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }));
+  adapter.readMappingProfile = async (input) => mappingProfileResult(await api.readMappingProfile({ mappingProfileId: input.mappingProfileId, scope, signal: input.signal }));
+  adapter.activateMappingProfile = async (input) => mappingProfileResult(await api.activateMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }));
+  adapter.revokeMappingProfile = async (input) => mappingProfileResult(await api.revokeMappingProfile({ mappingProfileId: input.mappingProfileId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, proof: input.stepUpProof, signal: input.signal }));
   adapter.createImportRun = async (input) => result(await api.createImportRun({ importRunId: input.importRunId, parseRunId: input.parseRunId, parseRunVersion: input.parseRunVersion, stockMutationMode: input.stockMutationMode, mappingProfile: input.mappingProfile, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
   adapter.readImportRun = async (input) => result(await api.readImportRun({ importRunId: input.importRunId, scope, signal: input.signal }), mapImportRun);
   adapter.validateImportRun = async (input) => result(await api.validateImportRun({ importRunId: input.importRunId, body: input.body, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapImportRun);
@@ -158,6 +164,42 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   return adapter as ImportControlRoomPort & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
 }
 
+function mappingProfileResult(response: OperatorApiResult<components["schemas"]["MappingProfileMutationResponse"]>): PortResult<MappingProfileMutationResult> {
+  if (!response.ok) return { ok: false, problem: { code: response.error.code, title: response.error.title, retryable: response.error.retryable }, serverVersion: 0 };
+  try {
+    const data = mapMappingProfileMutation(response.data);
+    return { ok: true, data, serverVersion: data.profile.stateVersion };
+  } catch {
+    return {
+      ok: false,
+      problem: {
+        code: "contract.incompatible",
+        title: "The server returned an unsupported mapping profile projection.",
+        retryable: false
+      },
+      serverVersion: 0
+    };
+  }
+}
+
+function parseRunResult(response: OperatorApiResult<components["schemas"]["ImportParseRunSummary"] | components["schemas"]["ImportParseRunCreated"]>): PortResult<ParseRunSummary> {
+  if (!response.ok) return { ok: false, problem: { code: response.error.code, title: response.error.title, retryable: response.error.retryable }, serverVersion: 0 };
+  try {
+    const data = mapParseRun(response.data);
+    return { ok: true, data, serverVersion: data.version };
+  } catch {
+    return {
+      ok: false,
+      problem: {
+        code: "contract.incompatible",
+        title: "The server returned an unsupported parse-run projection.",
+        retryable: false
+      },
+      serverVersion: 0
+    };
+  }
+}
+
 function mapUploadState(state: string, scanState: string, processingState: string): UploadSummary["state"] {
   const allowed = new Set<UploadSummary["state"]>([
     "requested",
@@ -185,11 +227,86 @@ function mapUploadState(state: string, scanState: string, processingState: strin
 }
 
 function mapParseRun(data: components["schemas"]["ImportParseRunSummary"] | components["schemas"]["ImportParseRunCreated"]): ParseRunSummary {
-  return { parseRunId: data.parse_run_id, uploadId: data.upload_id, importKind: data.import_kind, state: data.state, ...(typeof (data as any).row_count_staged === "number" ? { stagedRowCount: (data as any).row_count_staged } : {}) };
+  const version = data.version;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) throw new Error("contract.incompatible");
+  return { parseRunId: data.parse_run_id, uploadId: data.upload_id, importKind: data.import_kind, version, state: data.state, ...(typeof (data as any).row_count_staged === "number" ? { stagedRowCount: (data as any).row_count_staged } : {}) };
 }
 
 function mapStagedRow(data: components["schemas"]["ImportParseRunRow"]): SafeStagedRow {
   return { stagedRowId: data.staged_row_id, rowNumber: data.source_row_number, issueCodes: data.parser_errors.map((error) => error.code) };
+}
+
+function mapMappingProfileMutation(data: components["schemas"]["MappingProfileMutationResponse"]): MappingProfileMutationResult {
+  if (!isRecord(data) || !isRecord(data.profile)) throw new Error("contract.incompatible");
+  const profile = mapMappingProfile(data.profile);
+  const restoredProfile = data.restored_profile === undefined ? undefined : mapMappingProfile(data.restored_profile);
+  return { profile, ...(restoredProfile ? { restoredProfile } : {}) };
+}
+
+function mapMappingProfile(data: components["schemas"]["MappingProfileResponse"]): MappingProfileSummary {
+  if (!canonicalUUID(data.mapping_profile_id) ||
+    !canonicalUUID(data.parse_run_id) ||
+    !canonicalUUID(data.created_from_run_id) ||
+    !mappingImportKinds.has(data.import_kind) ||
+    !mappingProfileStates.has(data.state) ||
+    !Number.isSafeInteger(data.profile_version) || data.profile_version < 1 ||
+    !Number.isSafeInteger(data.state_version) || data.state_version < 1 ||
+    !isDateTime(data.created_at) || !isDateTime(data.updated_at)) {
+    throw new Error("contract.incompatible");
+  }
+  if (!isRecord(data.field_map)) throw new Error("contract.incompatible");
+  const fieldMap: Record<string, string> = {};
+  for (const [target, source] of Object.entries(data.field_map)) {
+    if (!mappingTargetFields.has(target) || typeof source !== "string" || !/^column:[1-9][0-9]*$/.test(source)) throw new Error("contract.incompatible");
+    fieldMap[target] = source;
+  }
+  const requiredFields = data.import_kind === "fresh_produce_sheet"
+    ? ["display_name", "pack_size", "unit", "selling_price_paise", "stock_quantity"]
+    : ["display_name", "selling_price_paise", "stock_quantity"];
+  if (Object.keys(fieldMap).length === 0 || requiredFields.some((field) => !Object.prototype.hasOwnProperty.call(fieldMap, field))) throw new Error("contract.incompatible");
+  return {
+    mappingProfileId: data.mapping_profile_id,
+    parseRunId: data.parse_run_id,
+    importKind: data.import_kind,
+    profileVersion: data.profile_version,
+    fieldMap,
+    createdFromRunId: data.created_from_run_id,
+    state: data.state,
+    stateVersion: data.state_version,
+    createdAt: data.created_at,
+    updatedAt: data.updated_at
+  };
+}
+
+const mappingProfileStates = new Set<MappingProfileSummary["state"]>([
+  "candidate",
+  "approved",
+  "active",
+  "superseded",
+  "revoked",
+  "expired"
+]);
+
+const mappingImportKinds = new Set<MappingProfileSummary["importKind"]>(["stock_sheet", "fresh_produce_sheet"]);
+
+const mappingTargetFields = new Set<string>([
+  "display_name",
+  "item_code",
+  "barcode",
+  "brand",
+  "category",
+  "pack_size",
+  "unit",
+  "mrp_paise",
+  "selling_price_paise",
+  "stock_quantity",
+  "tax_hints",
+  "active_marker",
+  "image_reference"
+]);
+
+function isDateTime(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
 function mapMappingRun(data: components["schemas"]["MappingRunResponse"]): MappingRunSummary {
@@ -291,8 +408,14 @@ function normalizedRow(fields: Record<string, string>): NormalizedImportRow | un
 }
 
 function mapCommercial(data: components["schemas"]["CommercialConfigurationCurrentResponse"]): CommercialConfigurationState {
-  if (!data.configured && data.version === 0) return { configured: false, version: 0 };
-  if (data.configured) return mapConfiguredCommercial(data);
+  if (typeof data.configured !== "boolean") throw new Error("contract.incompatible");
+  if (data.configured === false && data.version === 0 &&
+    !Object.prototype.hasOwnProperty.call(data, "minimum_order_subtotal_paise") &&
+    !Object.prototype.hasOwnProperty.call(data, "delivery_fee_paise") &&
+    !Object.prototype.hasOwnProperty.call(data, "free_delivery_subtotal_threshold_paise")) {
+    return { configured: false, version: 0 };
+  }
+  if (data.configured === true) return mapConfiguredCommercial(data);
   throw new Error("contract.incompatible");
 }
 

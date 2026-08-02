@@ -11,6 +11,23 @@ const hashA = `sha256:${"a".repeat(64)}`;
 const hashB = `sha256:${"b".repeat(64)}`;
 const hashC = `sha256:${"c".repeat(64)}`;
 
+const profileProjection = {
+  mapping_profile_id: "11111111-1111-4111-8111-111111111111",
+  parse_run_id: "22222222-2222-4222-8222-222222222222",
+  import_kind: "stock_sheet" as const,
+  profile_version: 3,
+  field_map: {
+    display_name: "column:1",
+    selling_price_paise: "column:2",
+    stock_quantity: "column:3"
+  },
+  created_from_run_id: "33333333-3333-4333-8333-333333333333",
+  state: "active" as const,
+  state_version: 8,
+  created_at: "2026-08-01T10:00:00.000Z",
+  updated_at: "2026-08-01T10:01:00.000Z"
+};
+
 describe("design-interface repair reproductions", () => {
   it("keeps the React view behind a safe deep-module interface", () => {
     const view = readFileSync(resolve(process.cwd(), "src/imports/import-control-room-view.tsx"), "utf8");
@@ -148,6 +165,94 @@ describe("design-interface repair reproductions", () => {
     const result = await adapter.readCurrentCommercialFacts({});
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
+  });
+
+  it("rejects monetary fields and malformed configured flags in the unconfigured commercial projection", async () => {
+    for (const data of [
+      { configured: false, version: 0, minimum_order_subtotal_paise: 1 },
+      { configured: false, version: 0, minimum_order_subtotal_paise: undefined },
+      { configured: undefined, version: 0 }
+    ]) {
+      const adapter = createImportControlRoomAdapter({
+        readCurrentCommercialConfiguration: async () => ({ ok: true, status: 200, data })
+      } as never, {
+        scope: { storeId: "store", outletId: "outlet" },
+        uploadStorageOrigins: new Set()
+      });
+      const result = await adapter.readCurrentCommercialFacts({});
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
+    }
+  });
+
+  it("preserves mapping-profile versions and fails closed on malformed profile projections", async () => {
+    let response = { profile: profileProjection };
+    const adapter = createImportControlRoomAdapter({
+      readMappingProfile: async () => ({ ok: true, status: 200, data: response }),
+      activateMappingProfile: async () => ({ ok: true, status: 200, data: response }),
+      revokeMappingProfile: async () => ({ ok: true, status: 200, data: response }),
+      createMappingProfile: async () => ({ ok: true, status: 201, data: response })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const read = await adapter.readMappingProfile({ mappingProfileId: profileProjection.mapping_profile_id });
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.serverVersion).toBe(8);
+      expect(read.data.profile.profileVersion).toBe(3);
+      expect(read.data.profile.stateVersion).toBe(8);
+      expect(read.data.profile.importKind).toBe("stock_sheet");
+    }
+
+    for (const malformed of [
+      { ...profileProjection, mapping_profile_id: "not-a-uuid" },
+      { ...profileProjection, state: "future_state" },
+      { ...profileProjection, profile_version: 0 },
+      { ...profileProjection, state_version: Number.MAX_SAFE_INTEGER + 1 },
+      { ...profileProjection, field_map: { publish: "column:1" } },
+      { ...profileProjection, field_map: { display_name: "raw:value" } }
+    ]) {
+      response = { profile: malformed } as never;
+      const invalid = await adapter.readMappingProfile({ mappingProfileId: profileProjection.mapping_profile_id });
+      expect(invalid.ok).toBe(false);
+      if (!invalid.ok) expect(invalid.problem.code).toBe("contract.incompatible");
+    }
+  });
+
+  it("requires a positive parse-run version and returns it as the server version", async () => {
+    let response = {
+      parse_run_id: "11111111-1111-4111-8111-111111111111",
+      upload_id: "22222222-2222-4222-8222-222222222222",
+      import_kind: "stock_sheet" as const,
+      state: "staged" as const,
+      version: 4
+    };
+    const adapter = createImportControlRoomAdapter({
+      readParseRun: async () => ({ ok: true, status: 200, data: response }),
+      createParseRun: async () => ({ ok: true, status: 201, data: response })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+    for (const valid of [
+      await adapter.readParseRunSummary({ parseRunId: response.parse_run_id }),
+      await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", idempotencyKey: "parse-create-1" })
+    ]) {
+      expect(valid.ok).toBe(true);
+      if (valid.ok) expect(valid.data.version).toBe(4);
+    }
+    for (const version of [undefined, 0, -1, Number.MAX_SAFE_INTEGER + 1]) {
+      response = { ...response, version } as never;
+      for (const invalid of [
+        await adapter.readParseRunSummary({ parseRunId: response.parse_run_id }),
+        await adapter.createParseRun({ uploadId: response.upload_id, importKind: "stock_sheet", idempotencyKey: "parse-create-1" })
+      ]) {
+        expect(invalid.ok).toBe(false);
+        if (!invalid.ok) expect(invalid.problem.code).toBe("contract.incompatible");
+      }
+    }
   });
 
   it("rejects a malformed commercial activation response", async () => {

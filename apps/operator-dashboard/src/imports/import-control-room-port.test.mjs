@@ -17,6 +17,10 @@ const expectedMethods = [
   "readMappingRun",
   "listMappingSuggestions",
   "writeMappingDecision",
+  "createMappingProfile",
+  "readMappingProfile",
+  "activateMappingProfile",
+  "revokeMappingProfile",
   "createImportRun",
   "readImportRun",
   "validateImportRun",
@@ -420,6 +424,59 @@ test("mapping run creation derives import kind from its trusted parse run", asyn
     expectedVersion: 0,
     idempotencySupplied: true
   }]);
+});
+
+test("mapping profile mutations retain state/profile versions and protected controls", async () => {
+  const profile = {
+    mappingProfileId: "11111111-1111-4111-8111-111111111111",
+    parseRunId: "22222222-2222-4222-8222-222222222222",
+    importKind: "stock_sheet",
+    profileVersion: 3,
+    fieldMap: {
+      display_name: "column:1",
+      selling_price_paise: "column:2",
+      stock_quantity: "column:3"
+    },
+    createdFromRunId: "33333333-3333-4333-8333-333333333333",
+    state: "active",
+    stateVersion: 8,
+    createdAt: "2026-08-01T10:00:00.000Z",
+    updatedAt: "2026-08-01T10:01:00.000Z"
+  };
+  const response = { ok: true, data: { profile }, serverVersion: 8 };
+  const fake = new InMemoryImportControlRoomPort({
+    createMappingProfile: [response],
+    readMappingProfile: [response],
+    activateMappingProfile: [response],
+    revokeMappingProfile: [response]
+  });
+  const control = {
+    mappingProfileId: profile.mappingProfileId,
+    expectedVersion: 8,
+    idempotencyKey: "secret-profile-key",
+    stepUpProof: {
+      opaqueProof: "secret-profile-proof",
+      action: "mapping_profile_activate",
+      actorReference: "actor-reference",
+      scopeReference: "scope-reference",
+      targetHash: "hash-1",
+      expectedVersion: 8,
+      expiresAt: "2026-08-01T10:02:00.000Z"
+    }
+  };
+  assert.equal((await fake.createMappingProfile({ mappingRunId: profile.createdFromRunId, idempotencyKey: "profile-create-1" })).ok, true);
+  assert.equal((await fake.readMappingProfile({ mappingProfileId: profile.mappingProfileId })).ok, true);
+  assert.equal((await fake.activateMappingProfile(control)).ok, true);
+  assert.equal((await fake.revokeMappingProfile({ ...control, idempotencyKey: "profile-revoke-1" })).ok, true);
+  assert.deepEqual(fake.callsFor("activateMappingProfile"), [{
+    method: "activateMappingProfile",
+    resourceId: profile.mappingProfileId,
+    expectedVersion: 8,
+    idempotencySupplied: true,
+    stepUpProofSupplied: true
+  }]);
+  assert.equal(JSON.stringify(fake.calls()).includes("secret-profile-key"), false);
+  assert.equal(JSON.stringify(fake.calls()).includes("secret-profile-proof"), false);
 });
 
 test("fake returns only scripted backend facts and never manufactures success or scope", async () => {

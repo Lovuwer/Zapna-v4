@@ -25,4 +25,62 @@ describe("operator generated client boundary", () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.upload_id).toBe("upload-1");
   });
+
+  it("transports mapping-profile operations through generated paths and controls", async () => {
+    const requests: Request[] = [];
+    const profile = {
+      mapping_profile_id: "11111111-1111-4111-8111-111111111111",
+      parse_run_id: "22222222-2222-4222-8222-222222222222",
+      import_kind: "stock_sheet",
+      profile_version: 3,
+      field_map: {
+        display_name: "column:1",
+        selling_price_paise: "column:2",
+        stock_quantity: "column:3"
+      },
+      created_from_run_id: "33333333-3333-4333-8333-333333333333",
+      state: "active",
+      state_version: 8,
+      created_at: "2026-08-01T10:00:00.000Z",
+      updated_at: "2026-08-01T10:01:00.000Z"
+    } as const;
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      fetch: async (request) => {
+        requests.push(request);
+        const status = requests.length === 1 ? 201 : 200;
+        return new Response(JSON.stringify({ data: { profile }, meta: { api_version: "v1", request_id: "request-1", served_at: profile.updated_at } }), { status, headers: { "content-type": "application/json" } });
+      }
+    });
+    const proof = {
+      opaqueProof: "opaque-step-up",
+      action: "mapping_profile_activate",
+      actorReference: "actor-1",
+      scopeReference: "scope-1",
+      targetHash: "target-1",
+      expectedVersion: 8,
+      expiresAt: "2026-08-01T10:02:00.000Z"
+    };
+
+    await client.createMappingProfile({ mappingRunId: profile.created_from_run_id, scope: { storeId: "store-1", outletId: "outlet-1" }, idempotencyKey: "profile-create-1" });
+    await client.readMappingProfile({ mappingProfileId: profile.mapping_profile_id, scope: { storeId: "store-1", outletId: "outlet-1" } });
+    await client.activateMappingProfile({ mappingProfileId: profile.mapping_profile_id, expectedVersion: 8, scope: { storeId: "store-1", outletId: "outlet-1" }, idempotencyKey: "profile-activate-1", proof });
+    await client.revokeMappingProfile({ mappingProfileId: profile.mapping_profile_id, expectedVersion: 8, scope: { storeId: "store-1", outletId: "outlet-1" }, idempotencyKey: "profile-revoke-1", proof });
+
+    expect(new URL(requests[0].url).pathname).toBe("/v1/mapping/runs/33333333-3333-4333-8333-333333333333/profiles");
+    expect(requests[0].headers.get("Idempotency-Key")).toBe("profile-create-1");
+    expect(requests[0].headers.get("X-Zapna-Store-ID")).toBe("store-1");
+    expect(await requests[0].clone().json()).toEqual({ mapping_run_id: profile.created_from_run_id });
+    expect(new URL(requests[1].url).pathname).toBe("/v1/mapping/profiles/11111111-1111-4111-8111-111111111111");
+    expect(requests[1].headers.get("Idempotency-Key")).toBeNull();
+    expect(new URL(requests[2].url).pathname).toBe("/v1/mapping/profiles/11111111-1111-4111-8111-111111111111/activate");
+    expect(requests[2].headers.get("Idempotency-Key")).toBe("profile-activate-1");
+    expect(requests[2].headers.get("X-Step-Up-Token")).toBe("opaque-step-up");
+    expect(await requests[2].clone().json()).toEqual({ expected_version: 8 });
+    expect(new URL(requests[3].url).pathname).toBe("/v1/mapping/profiles/11111111-1111-4111-8111-111111111111/revoke");
+    expect(requests[3].headers.get("Idempotency-Key")).toBe("profile-revoke-1");
+    expect(requests[3].headers.get("X-Step-Up-Token")).toBe("opaque-step-up");
+    expect(await requests[3].clone().json()).toEqual({ expected_version: 8 });
+  });
 });
