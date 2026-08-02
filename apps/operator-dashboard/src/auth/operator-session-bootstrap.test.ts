@@ -27,4 +27,19 @@ describe("operator session bootstrap", () => {
     const result = await bootstrapOperatorSession(api, async () => "");
     expect(result).toEqual({ ok: false, failure: { code: "device_binding_failed", retryable: true } });
   });
+
+  it.each([
+    ["malformed expiry", { ...response, expires_at: "not-a-date" }],
+    ["non-string tenant", { ...response, tenant_id: 123 }],
+    ["blank actor", { ...response, actor_id: " " }],
+    ["malformed capabilities", { ...response, capabilities: ["upload.request", 7] }]
+  ])("fails closed for a %s safe response", async (_label, malformed) => {
+    const api = {
+      getAuthSessionContext: async () => ({ ok: true as const, data: malformed, status: 200 })
+    } as any;
+    await expect(bootstrapOperatorSession(api, async () => "opaque-device-proof")).resolves.toEqual({
+      ok: false,
+      failure: { code: "session_invalid", retryable: false }
+    });
+  });
 });

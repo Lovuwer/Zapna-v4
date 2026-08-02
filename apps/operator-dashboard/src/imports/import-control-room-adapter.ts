@@ -56,13 +56,13 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
       await options.sourceTransfer(response.data.transfer, input.source, { sizeBytes: input.sizeBytes, contentType: input.contentType, sha256: input.contentSha256, signal: input.signal });
       const finalized = await api.finalizeUpload({ uploadId: response.data.upload_id, idempotencyKey: input.idempotencyKey, signal: input.signal });
       if (!finalized.ok) return result(finalized, () => { throw new Error(finalized.error.code); });
-      return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.processing_state, finalized.data.scan_state) }, serverVersion: 0 };
+      return { ok: true, data: { uploadId: response.data.upload_id, state: mapUploadState(finalized.data.state) }, serverVersion: 0 };
     } catch (error) {
       return { ok: false, problem: { code: error instanceof Error ? error.message : "upload.transfer_failed", title: "The file could not be transferred.", retryable: true } };
     }
   };
-  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.processing_state, data.scan_state) } satisfies UploadSummary));
-  adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.processing_state, data.scan_state) } satisfies UploadSummary));
+  adapter.finalizeUpload = async (input) => result(await api.finalizeUpload({ uploadId: input.uploadId, idempotencyKey: input.idempotencyKey, signal: input.signal }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state) } satisfies UploadSummary));
+  adapter.readUploadMetadata = async (input) => result(await api.readUploadMetadata({ uploadId: input.uploadId, signal: input.signal, scope }), (data) => ({ uploadId: input.uploadId, state: mapUploadState(data.state) } satisfies UploadSummary));
   adapter.createParseRun = async (input) => result(await api.createParseRun({ uploadId: input.uploadId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapParseRun);
   adapter.readParseRunSummary = async (input) => result(await api.readParseRun({ parseRunId: input.parseRunId, scope, signal: input.signal }), mapParseRun);
   adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
@@ -132,14 +132,23 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   return adapter as ImportControlRoomPort & { readPublishedImportConfirmation: (input: { importRunId: string; signal?: AbortSignal }) => Promise<PortResult<PublishedConfirmation>> };
 }
 
-function mapUploadState(processing: string, scan: string): UploadSummary["state"] {
-  if (scan === "quarantined") return "quarantined";
-  if (scan === "failed") return "failed_validation";
-  if (scan === "pending") return "scanning";
-  if (processing === "ready") return "ready";
-  if (processing === "failed") return "failed_processing";
-  if (processing === "deleted") return "deleted";
-  return processing === "processing" ? "processing" : "scan_queued";
+function mapUploadState(state: string): UploadSummary["state"] {
+  const allowed = new Set<UploadSummary["state"]>([
+    "requested",
+    "uploaded",
+    "finalize_pending",
+    "scan_queued",
+    "scanning",
+    "processing",
+    "ready",
+    "cancelled",
+    "failed_validation",
+    "failed_processing",
+    "quarantined",
+    "deleted"
+  ]);
+  if (!allowed.has(state as UploadSummary["state"])) throw new Error("contract.incompatible");
+  return state as UploadSummary["state"];
 }
 
 function mapParseRun(data: components["schemas"]["ImportParseRunSummary"] | components["schemas"]["ImportParseRunCreated"]): ParseRunSummary {
@@ -151,6 +160,21 @@ function mapStagedRow(data: components["schemas"]["ImportParseRunRow"]): SafeSta
 }
 
 function mapMappingRun(data: components["schemas"]["MappingRunResponse"]): MappingRunSummary {
+  const allowedStates = new Set<MappingRunSummary["state"]>([
+    "created",
+    "deterministic_suggested",
+    "provider_pending",
+    "provider_suggested",
+    "review_ready",
+    "failed_schema",
+    "failed_provider",
+    "rejected_suspicious",
+    "cancelled",
+    "expired"
+  ]);
+  if (!allowedStates.has(data.state) || !Number.isSafeInteger(data.state_version) || data.state_version < 1) {
+    throw new Error("contract.incompatible");
+  }
   return { mappingRunId: data.mapping_run_id, parseRunId: data.parse_run_id, importKind: data.import_kind, state: data.state };
 }
 
@@ -167,6 +191,7 @@ function mapPreview(
   coordinates: readonly components["schemas"]["CatalogImportRowActionCoordinateResponse"][]
 ): ImportPreviewPage {
   if (coordinates.length !== data.rows.length) throw new Error("coordinate_count_mismatch");
+  const decisionIds = new Set<string>();
   return {
     importRunId: data.import_run_id,
     previewHash: data.preview_hash,
@@ -174,12 +199,17 @@ function mapPreview(
     items: data.rows.map((row, index) => {
       const coordinate = coordinates[index];
       if (!coordinate ||
+        !canonicalUUID(coordinate.decision_id) ||
         coordinate.import_run_id !== data.import_run_id ||
         coordinate.staged_row_id !== row.coordinate.staged_row_id ||
-        coordinate.run_version < 1 ||
-        coordinate.decision_version < 1) {
+        !Number.isSafeInteger(coordinate.run_version) ||
+        coordinate.run_version !== data.run_version ||
+        !Number.isSafeInteger(coordinate.decision_version) ||
+        coordinate.decision_version !== row.decision_version ||
+        decisionIds.has(coordinate.decision_id)) {
         throw new Error("coordinate_mismatch");
       }
+      decisionIds.add(coordinate.decision_id);
       return {
         decisionId: coordinate.decision_id,
         rowNumber: row.coordinate.source_row_number,
@@ -189,6 +219,10 @@ function mapPreview(
       };
     })
   };
+}
+
+function canonicalUUID(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }
 
 function normalizedRow(fields: Record<string, string>): NormalizedImportRow | undefined {
@@ -204,7 +238,7 @@ function mapCommercial(data: components["schemas"]["CommercialConfigurationCurre
   const minimumOrderSubtotalPaise = data.minimum_order_subtotal_paise;
   const deliveryFeePaise = data.delivery_fee_paise;
   const freeDeliverySubtotalThresholdPaise = data.free_delivery_subtotal_threshold_paise;
-  if (data.configured && typeof version === "number" && Number.isSafeInteger(version) && typeof minimumOrderSubtotalPaise === "number" && Number.isSafeInteger(minimumOrderSubtotalPaise) && typeof deliveryFeePaise === "number" && Number.isSafeInteger(deliveryFeePaise) && typeof freeDeliverySubtotalThresholdPaise === "number" && Number.isSafeInteger(freeDeliverySubtotalThresholdPaise)) return { configured: true, version, minimumOrderSubtotalPaise, deliveryFeePaise, freeDeliverySubtotalThresholdPaise };
+  if (data.configured && typeof version === "number" && Number.isSafeInteger(version) && version > 0 && typeof minimumOrderSubtotalPaise === "number" && Number.isSafeInteger(minimumOrderSubtotalPaise) && typeof deliveryFeePaise === "number" && Number.isSafeInteger(deliveryFeePaise) && typeof freeDeliverySubtotalThresholdPaise === "number" && Number.isSafeInteger(freeDeliverySubtotalThresholdPaise)) return { configured: true, version, minimumOrderSubtotalPaise, deliveryFeePaise, freeDeliverySubtotalThresholdPaise };
   throw new Error("contract.incompatible");
 }
 

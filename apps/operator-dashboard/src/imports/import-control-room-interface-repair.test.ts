@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { importControlRoomQueryKey, loadImportControlRoomProjection } from "./import-control-room-query";
 import { toImportControlRoomProjection } from "./import-control-room-model";
 import { createImportControlRoomAdapter } from "./import-control-room-adapter";
+import { ImportControlRoomController } from "./import-control-room-controller";
+import { IMPORT_CONTROL_ROOM_CAPABILITIES } from "../auth/operator-access";
 
 const hashA = `sha256:${"a".repeat(64)}`;
 const hashB = `sha256:${"b".repeat(64)}`;
@@ -48,13 +50,14 @@ describe("design-interface repair reproductions", () => {
     const importRunId = "11111111-1111-4111-8111-111111111111";
     const stagedRowId = "22222222-2222-4222-8222-222222222222";
     const decisionId = "33333333-3333-4333-8333-333333333333";
+    let coordinateRunVersion = 7;
     const adapter = createImportControlRoomAdapter({
       readImportPreview: async () => ({
         ok: true,
         status: 200,
         data: {
           import_run_id: importRunId,
-          run_version: 7,
+          run_version: coordinateRunVersion,
           preview_hash: hashA,
           approved_decision_set_hash: hashB,
           page: { has_more: false, limit: 1, next_cursor: "", sort: "row" },
@@ -97,6 +100,11 @@ describe("design-interface repair reproductions", () => {
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.data.items[0]?.decisionId).toBe(decisionId);
     expect(decisionId).not.toBe(stagedRowId);
+
+    coordinateRunVersion = 6;
+    const stale = await adapter.readImportPreview({ importRunId, pageSize: 1 });
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) expect(stale.problem.code).toBe("contract.incompatible");
   });
 
   it("quarantines additive states instead of exposing upload or retry actions", () => {
@@ -106,6 +114,183 @@ describe("design-interface repair reproductions", () => {
     });
 
     expect(projection.kind).toBe("quarantined");
+  });
+
+  it("rejects a configured commercial projection at reserved version zero", async () => {
+    const adapter = createImportControlRoomAdapter({
+      readCurrentCommercialConfiguration: async () => ({
+        ok: true,
+        status: 200,
+        data: {
+          configured: true,
+          version: 0,
+          minimum_order_subtotal_paise: 10000,
+          delivery_fee_paise: 2500,
+          free_delivery_subtotal_threshold_paise: 25000
+        }
+      })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const result = await adapter.readCurrentCommercialFacts({});
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
+  });
+
+  it("rejects duplicate public decision IDs across preview rows", async () => {
+    const importRunId = "11111111-1111-4111-8111-111111111111";
+    const duplicateDecisionId = "33333333-3333-4333-8333-333333333333";
+    const rows = [
+      ["22222222-2222-4222-8222-222222222222", 4],
+      ["44444444-4444-4444-8444-444444444444", 5]
+    ] as const;
+    const adapter = createImportControlRoomAdapter({
+      readImportPreview: async () => ({
+        ok: true,
+        status: 200,
+        data: {
+          import_run_id: importRunId,
+          run_version: 7,
+          preview_hash: hashA,
+          approved_decision_set_hash: hashB,
+          page: { has_more: false, limit: 2, next_cursor: "", sort: "row" },
+          summary: {
+            accepted: 0, duplicate_candidates: 0, inactive_rows: 0,
+            missing_price: 0, missing_stock: 0, needs_review: 2,
+            price_above_mrp: 0, rejected: 0, suspicious_unit: 0, unsafe_image: 0
+          },
+          rows: rows.map(([stagedRowId, rowNumber]) => ({
+            coordinate: {
+              staged_row_id: stagedRowId,
+              source_row_number: rowNumber,
+              source_sheet_name: "Sheet1",
+              row_sha256: hashC
+            },
+            candidate: { fields: {} },
+            decision: "hold" as const,
+            decision_version: 2,
+            issues: []
+          }))
+        }
+      }),
+      readImportRowActionCoordinate: async (input: { stagedRowId: string }) => ({
+        ok: true,
+        status: 200,
+        data: {
+          decision_id: duplicateDecisionId,
+          import_run_id: importRunId,
+          staged_row_id: input.stagedRowId,
+          run_version: 7,
+          decision_version: 2
+        }
+      })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const result = await adapter.readImportPreview({ importRunId, pageSize: 2 });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problem.code).toBe("contract.incompatible");
+  });
+
+  it("fails closed for additive upload and mapping run states", async () => {
+    const adapter = createImportControlRoomAdapter({
+      readUploadMetadata: async () => ({
+        ok: true,
+        status: 200,
+        data: { state: "future_upload_state" }
+      }),
+      readMappingRun: async () => ({
+        ok: true,
+        status: 200,
+        data: {
+          mapping_run_id: "11111111-1111-4111-8111-111111111111",
+          parse_run_id: "22222222-2222-4222-8222-222222222222",
+          import_kind: "stock_sheet",
+          state: "future_mapping_state",
+          state_version: 1
+        }
+      })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const upload = await adapter.readUploadMetadata({ uploadId: "upload-1" });
+    expect(upload.ok).toBe(false);
+    if (!upload.ok) expect(upload.problem.code).toBe("contract.incompatible");
+    const mapping = await adapter.readMappingRun({ mappingRunId: "mapping-1" });
+    expect(mapping.ok).toBe(false);
+    if (!mapping.ok) expect(mapping.problem.code).toBe("contract.incompatible");
+  });
+
+  it("allows restore reads but never exposes parse from quarantine", async () => {
+    const session = {
+      facts: {
+        actorId: "actor-1",
+        actorType: "operator",
+        tenantId: "tenant-1",
+        deviceBindingId: "device-1",
+        assuranceLevel: "strong",
+        expiresAt: "2999-01-01T00:00:00.000Z",
+        capabilities: [...IMPORT_CONTROL_ROOM_CAPABILITIES]
+      },
+      access: {
+        allowed: true,
+        role: "operator",
+        capabilities: new Set(IMPORT_CONTROL_ROOM_CAPABILITIES)
+      }
+    } as never;
+    let restoreReads = 0;
+    const restore = new ImportControlRoomController({
+      readImportRun: async () => {
+        restoreReads += 1;
+        return {
+          ok: true,
+          serverVersion: 4,
+          data: {
+            importRunId: "import-1",
+            state: "created",
+            version: 4
+          }
+        };
+      }
+    } as never, session, { storeId: "store-1", outletId: "outlet-1" }, "device-epoch-1", {
+      importRunId: "import-1"
+    });
+    expect(restore.snapshot().actions).toContain("refresh");
+    await restore.dispatch({ type: "refresh" });
+    expect(restoreReads).toBe(1);
+
+    let readCount = 0;
+    const upload = new ImportControlRoomController({
+      readUploadMetadata: async () => {
+        readCount += 1;
+        return readCount === 1
+          ? { ok: true, serverVersion: 0, data: { uploadId: "upload-1", state: "ready" } }
+          : {
+              ok: false,
+              serverVersion: 0,
+              problem: {
+                code: "contract.incompatible",
+                title: "Unsupported upload state.",
+                retryable: false
+              }
+            };
+      }
+    } as never, session, { storeId: "store-1", outletId: "outlet-1" }, "device-epoch-1", {
+      uploadId: "upload-1",
+      importKind: "stock_sheet"
+    });
+    await upload.dispatch({ type: "refresh" });
+    expect(upload.snapshot().projection.kind).toBe("uploaded");
+    expect(upload.snapshot().actions).toContain("start_parse");
+    await upload.dispatch({ type: "refresh" });
+    expect(upload.snapshot().projection.kind).toBe("quarantined");
+    expect(upload.snapshot().actions).not.toContain("start_parse");
   });
 
   it("does not replace durable failed apply state when confirmation is unavailable", async () => {

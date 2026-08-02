@@ -68,10 +68,8 @@ export async function bootstrapOperatorSession(
       }
     };
   }
-  const safe = result.data;
-  if (!safe.tenant_id || !safe.actor_id || !safe.device_binding_id || !safe.expires_at ||
-    !safe.actor_type || !safe.assurance_level || !Array.isArray(safe.capabilities) ||
-    safe.capabilities.some((value) => typeof value !== "string")) {
+  const safe = result.data as unknown;
+  if (!isSafeSessionContext(safe)) {
     return { ok: false, failure: { code: "session_invalid", retryable: false } };
   }
   const facts: OperatorSessionFacts = {
@@ -129,4 +127,38 @@ export function newIdempotencyKey(): string {
 
 function abortError(): DOMException {
   return new DOMException("The request was aborted.", "AbortError");
+}
+
+function isSafeSessionContext(input: unknown): input is {
+  actor_id: string;
+  actor_type: string;
+  assurance_level: string;
+  capabilities: string[];
+  device_binding_id: string;
+  expires_at: string;
+  tenant_id: string;
+} {
+  if (!isRecord(input)) return false;
+  const stringFields = [
+    "actor_id",
+    "actor_type",
+    "assurance_level",
+    "device_binding_id",
+    "expires_at",
+    "tenant_id"
+  ] as const;
+  if (stringFields.some((field) => typeof input[field] !== "string" || input[field].trim() === "")) {
+    return false;
+  }
+  const expiresAtValue = input.expires_at;
+  if (typeof expiresAtValue !== "string") return false;
+  const expiresAt = Date.parse(expiresAtValue);
+  return Number.isFinite(expiresAt) &&
+    expiresAt > Date.now() &&
+    Array.isArray(input.capabilities) &&
+    input.capabilities.every((capability) => typeof capability === "string" && capability.trim() !== "");
+}
+
+function isRecord(input: unknown): input is Record<string, unknown> {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
 }

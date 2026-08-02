@@ -50,7 +50,8 @@ export function decideOperatorAccess(
   const role = ROLE_BY_ACTOR_TYPE[facts.actorType];
   if (!role) return { allowed: false, code: "unsupported_actor" };
   if (!facts.tenantId.trim()) return { allowed: false, code: "tenant_context_missing" };
-  if (!facts.deviceBindingId.trim() || Date.parse(facts.expiresAt) <= Date.now()) {
+  const expiresAt = Date.parse(facts.expiresAt);
+  if (!facts.deviceBindingId.trim() || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     return { allowed: false, code: "expired_session" };
   }
   const capabilities = new Set(facts.capabilities);

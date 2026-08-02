@@ -182,6 +182,14 @@ export class ImportControlRoomController {
     ]);
     if (!run.ok) return this.publish(problemProjection(run), false);
     if (!suggestions.ok) return this.publish(problemProjection(suggestions), false);
+    if (["failed_schema", "failed_provider", "rejected_suspicious", "cancelled", "expired"].includes(run.data.state)) {
+      return this.publish(quarantine(
+        0,
+        `mapping.${run.data.state}`,
+        "The mapping run cannot advance from its current backend state.",
+        false
+      ), false);
+    }
     const reviewedCount = suggestions.data.items.filter((item) => item.status !== "suggested").length;
     this.publish({
       kind: "mapping",
@@ -218,9 +226,10 @@ export class ImportControlRoomController {
     if (!busy && projection.kind === "empty" && canUseCapability(capabilities, "upload.request")) actions.push("upload");
     if (!busy && this.resources.uploadId && canUseCapability(capabilities, "upload.metadata_read")) actions.push("refresh");
     if (!busy && projection.kind === "scanning") actions.push("refresh");
-    if (!busy && this.uploadReady && !this.resources.parseRunId && canUseCapability(capabilities, "import.parser.parse.start")) actions.push("start_parse");
+    if (!busy && projection.kind === "uploaded" && this.uploadReady && !this.resources.parseRunId && canUseCapability(capabilities, "import.parser.parse.start")) actions.push("start_parse");
     if (!busy && projection.kind === "staged" && this.resources.parseRunId && canUseCapability(capabilities, "mapping.run.create")) actions.push("start_mapping");
     if (!busy && projection.kind === "mapping" && canUseCapability(capabilities, "mapping.run.read")) actions.push("refresh");
+    if (!busy && projection.kind === "quarantined" && projection.problem.code === "state.restore_required") actions.push("refresh");
     if (!busy && projection.kind === "retryable_failure" && projection.problem.retryable) actions.push("refresh");
     return {
       projection,
@@ -237,7 +246,7 @@ export class ImportControlRoomController {
 
 function uploadProjection(uploadId: string, state: string): ImportControlRoomProjection {
   if (state === "ready") {
-    return quarantine(0, "contract.parse_not_started", "The upload is ready. Start parsing to continue.", false);
+    return { kind: "uploaded", serverVersion: 0, uploadId };
   }
   if (["quarantined", "failed_validation", "failed_processing", "cancelled", "deleted"].includes(state)) {
     return quarantine(0, `upload.${state}`, "The upload cannot advance without operator review.", false);

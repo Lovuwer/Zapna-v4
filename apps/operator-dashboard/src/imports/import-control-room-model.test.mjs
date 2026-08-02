@@ -22,6 +22,7 @@ const knownProjectionFixtures = [
     version: 3,
     problem: { code: "contract.incompatible", title: "Unsupported backend facts", retryable: false }
   },
+  { state: "uploaded", version: 3, upload_id: "upload-1" },
   { state: "scanning", version: 4, upload_id: "upload-1", progress_label: "Security scan queued" },
   { state: "staged", version: 5, upload_id: "upload-1", parse_run_id: "parse-1", row_count: 12 },
   { state: "mapping", version: 6, parse_run_id: "parse-1", mapping_run_id: "mapping-1", reviewed_count: 2, suggestion_count: 5 },

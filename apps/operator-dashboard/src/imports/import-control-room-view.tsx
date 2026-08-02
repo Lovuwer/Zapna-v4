@@ -67,6 +67,7 @@ function EmptyImportWorkspace(props: { canUpload: boolean; importKind: "stock_sh
 }
 
 function ProjectionDetails({ projection }: { projection: ImportControlRoomProjection }) {
+  if (projection.kind === "uploaded") return <section aria-labelledby="upload-ready-title"><p className="section-label">Upload ready</p><h3 id="upload-ready-title">Security scan completed</h3><p className="muted-copy">V2-029 marked this upload ready. Start parsing to create the server-owned staging run.</p></section>;
   if (projection.kind === "scanning") return <section aria-labelledby="scan-title"><p className="section-label">Scan & parse</p><h3 id="scan-title">Security scan in progress</h3><p className="muted-copy">The browser never decides scan success. This view will update when V2-029 publishes the next upload projection.</p></section>;
   if (projection.kind === "staged") return <section aria-labelledby="staged-title"><p className="section-label">Parse result</p><h3 id="staged-title">{projection.rowCount} rows staged for review</h3><p className="muted-copy">Import kind and row safety came from V2-033. Start mapping only after the staging read is current.</p></section>;
   if (projection.kind === "mapping") return <section aria-labelledby="mapping-title"><p className="section-label">Mapping suggestions</p><h3 id="mapping-title">{projection.reviewedCount} reviewed / {projection.suggestionCount} suggestions</h3><p className="muted-copy">Deterministic suggestions lead. Optional provider metadata is advisory and has no publish authority.</p></section>;
@@ -76,6 +77,7 @@ function ProjectionDetails({ projection }: { projection: ImportControlRoomProjec
 }
 
 function stageForProjection(kind: ImportControlRoomProjection["kind"]): string {
+  if (kind === "uploaded") return "staged";
   if (kind === "scanning") return "staged";
   if (kind === "staged") return "staged";
   if (kind === "mapping") return "mapping";
@@ -86,12 +88,13 @@ function stageForProjection(kind: ImportControlRoomProjection["kind"]): string {
 }
 
 function projectionTitle(projection: ImportControlRoomProjection): string {
-  const titles: Record<ImportControlRoomProjection["kind"], string> = { loading: "Confirming protected state", empty: "No active import", retryable_failure: "Import state needs attention", quarantined: "Import state is quarantined", scanning: "Checking the uploaded file", staged: "Rows are staged", mapping: "Review mapping suggestions", validation_blocked: "Validation needs correction", partial_acceptance: "Review accepted and held rows", awaiting_approval: "Awaiting protected approval", applying: "Applying import", repair_required: "Repair required", published: "Catalog and stock published" };
+  const titles: Record<ImportControlRoomProjection["kind"], string> = { loading: "Confirming protected state", empty: "No active import", retryable_failure: "Import state needs attention", quarantined: "Import state is quarantined", uploaded: "Ready to parse", scanning: "Checking the uploaded file", staged: "Rows are staged", mapping: "Review mapping suggestions", validation_blocked: "Validation needs correction", partial_acceptance: "Review accepted and held rows", awaiting_approval: "Awaiting protected approval", applying: "Applying import", repair_required: "Repair required", published: "Catalog and stock published" };
   return titles[projection.kind];
 }
 
 function projectionMessage(projection: ImportControlRoomProjection): string {
   if (projection.kind === "loading") return "Reading the current backend projection.";
+  if (projection.kind === "uploaded") return "The backend marked the upload safe and ready for parsing.";
   if (projection.kind === "staged") return `${projection.rowCount} rows are staged.`;
   if (projection.kind === "mapping") return "Suggestions are advisory until an operator decision is recorded.";
   return "No local state has been inferred.";

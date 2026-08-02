@@ -3,6 +3,7 @@ export const IMPORT_CONTROL_ROOM_PROJECTION_KINDS = [
   "empty",
   "retryable_failure",
   "quarantined",
+  "uploaded",
   "scanning",
   "staged",
   "mapping",
@@ -48,6 +49,10 @@ export type ImportControlRoomProjection =
       readonly kind: "quarantined";
       readonly problem: ImportControlRoomProblem;
       readonly importRunId?: string;
+    })
+  | (ProjectionBase & {
+      readonly kind: "uploaded";
+      readonly uploadId: string;
     })
   | (ProjectionBase & {
       readonly kind: "scanning";
@@ -122,6 +127,10 @@ export function toImportControlRoomProjection(input: unknown): ImportControlRoom
     case "retryable_failure": {
       const problem = safeProblem(input.problem);
       return problem ? { ...common, kind: "retryable_failure", problem } : incompatibleProjection(serverVersion);
+    }
+    case "uploaded": {
+      const uploadId = nonEmptyString(input.upload_id);
+      return uploadId ? { ...common, kind: "uploaded", uploadId } : incompatibleProjection(serverVersion);
     }
     case "scanning": {
       const uploadId = nonEmptyString(input.upload_id);
