@@ -6,11 +6,12 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strings"
 )
 
 type structuredOutput struct {
-	SchemaVersion string                 `json:"schema_version"`
-	Suggestions   []structuredSuggestion `json:"suggestions"`
+	SchemaVersion string                  `json:"schema_version"`
+	Suggestions   *[]structuredSuggestion `json:"suggestions"`
 }
 
 type structuredSuggestion struct {
@@ -26,6 +27,9 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 	if len(raw) == 0 || len(raw) > 1<<20 {
 		return nil, ErrStructuredOutputInvalid
 	}
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		return nil, ErrStructuredOutputInvalid
+	}
 	var output structuredOutput
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -35,16 +39,19 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 	if err := requireJSONEOF(decoder); err != nil {
 		return nil, ErrStructuredOutputInvalid
 	}
-	if output.SchemaVersion != ResponseSchemaVersionV1 || len(output.Suggestions) > 1024 {
+	if output.SchemaVersion != ResponseSchemaVersionV1 ||
+		output.Suggestions == nil ||
+		len(*output.Suggestions) > 1024 {
 		return nil, ErrStructuredOutputInvalid
 	}
+	suggestions := *output.Suggestions
 	allowedRefs := make(map[string]struct{}, len(input.columns))
 	for _, column := range input.columns {
 		allowedRefs[column.SourceRef] = struct{}{}
 	}
-	seen := make(map[string]struct{}, len(output.Suggestions))
-	result := make([]Suggestion, 0, len(output.Suggestions))
-	for _, proposed := range output.Suggestions {
+	seen := make(map[string]struct{}, len(suggestions))
+	result := make([]Suggestion, 0, len(suggestions))
+	for _, proposed := range suggestions {
 		if !providerSuggestionAllowed(proposed, input, allowedRefs) {
 			return nil, ErrStructuredOutputInvalid
 		}
@@ -65,6 +72,68 @@ func DecodeStructuredOutput(raw []byte, input ProviderInput) ([]Suggestion, erro
 		result = append(result, suggestion)
 	}
 	return result, nil
+}
+
+func rejectDuplicateJSONKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := consumeUniqueJSONValue(decoder); err != nil {
+		return err
+	}
+	return requireJSONEOF(decoder)
+}
+
+func consumeUniqueJSONValue(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, isDelimiter := token.(json.Delim)
+	if !isDelimiter {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, keyErr := decoder.Token()
+			if keyErr != nil {
+				return keyErr
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return errors.New("invalid object key")
+			}
+			canonicalKey := strings.ToLower(key)
+			if key != canonicalKey {
+				return errors.New("non-canonical object key")
+			}
+			if _, duplicate := seen[canonicalKey]; duplicate {
+				return errors.New("duplicate object key")
+			}
+			seen[canonicalKey] = struct{}{}
+			if valueErr := consumeUniqueJSONValue(decoder); valueErr != nil {
+				return valueErr
+			}
+		}
+		closing, closingErr := decoder.Token()
+		if closingErr != nil || closing != json.Delim('}') {
+			return errors.New("invalid object")
+		}
+	case '[':
+		for decoder.More() {
+			if valueErr := consumeUniqueJSONValue(decoder); valueErr != nil {
+				return valueErr
+			}
+		}
+		closing, closingErr := decoder.Token()
+		if closingErr != nil || closing != json.Delim(']') {
+			return errors.New("invalid array")
+		}
+	default:
+		return errors.New("unexpected delimiter")
+	}
+	return nil
 }
 
 func providerSuggestionAllowed(
