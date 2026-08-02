@@ -617,9 +617,14 @@ function validateControls(method: ImportControlRoomPortMethod, input: Readonly<R
       throw new TypeError(`${method} requires an idempotency key.`);
     }
   }
+  const minimumExpectedVersion = method === "activateCommercialConfiguration" ? 0 : 1;
   if (versionedMutationMethods.has(method) &&
-    (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < 1)) {
-    throw new TypeError(`${method} requires a positive server-issued expected version.`);
+    (!Number.isSafeInteger(input.expectedVersion) || Number(input.expectedVersion) < minimumExpectedVersion)) {
+    throw new TypeError(
+      method === "activateCommercialConfiguration"
+        ? `${method} requires a non-negative server-issued expected version.`
+        : `${method} requires a positive server-issued expected version.`
+    );
   }
   if (protectedMutationMethods.has(method) && !isObject(input.stepUpProof)) {
     throw new TypeError(`${method} requires a server-issued step-up proof.`);
