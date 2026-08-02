@@ -571,16 +571,22 @@ test("V2-050 API gate binds operator-import idempotency scopes to exact routes",
 test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", async (t) => {
   const root = await createV2029ContractFixtureRoot("zapna-v2-033-contract-mutations");
   const servicePath = join(root, "packages/api-contracts/openapi/core-service.v1.openapi.json");
-  const storefrontSource = JSON.parse(await readFile(join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
-  const serviceSource = JSON.parse(await readFile(servicePath, "utf8"));
-  const candidate = apiGate.createV2033ImportKindCandidate({
+  const storefrontPath = join(root, "packages/api-contracts/openapi/storefront-api.v1.openapi.json");
+  const authority = await apiGate.loadV2033RequiredResponseAuthority(process.cwd());
+  const currentContract = apiGate.createV2033ImportKindCandidate(authority.projection);
+  const serviceSource = currentContract.service;
+  const storefrontSource = currentContract.storefront;
+  await writeFile(servicePath, JSON.stringify(serviceSource));
+  await writeFile(storefrontPath, JSON.stringify(storefrontSource));
+  const candidate = {
     service: serviceSource,
     storefront: storefrontSource,
-  });
+  };
   const baseline = candidate.service;
   const storefront = candidate.storefront;
-  await writeFile(servicePath, JSON.stringify(baseline));
   const generatedPath = join(root, "packages/api-client-ts/src/generated/core.ts");
+  const generated = await apiGate.buildGeneratedClient(root);
+  await writeFile(generatedPath, generated.clientSource);
   const generatedBaseline = await readFile(generatedPath, "utf8");
   const publicRoutes = [
     ["post", "/v1/imports/parse-runs"],
@@ -592,7 +598,19 @@ test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", a
     ["get", "/v1/internal/imports/parse-runs/{parse_run_id}/handoff"],
   ];
   const baselineChecks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
-  assert.equal(baselineChecks[0].status, "pass");
+  assert.equal(baselineChecks[0].status, "pass", baselineChecks[0].message);
+  await t.test("unrelated mapping response import_kind is outside the parser closure", async () => {
+    const service = structuredClone(baseline);
+    service.components.schemas.MappingRunResponse = {
+      type: "object",
+      properties: {
+        import_kind: { type: "string", enum: ["stock_sheet", "fresh_produce_sheet"] },
+      },
+    };
+    await writeFile(servicePath, JSON.stringify(service));
+    const checks = await apiGate.collectV2033ImportParserContractChecks(root, storefront);
+    assert.equal(checks[0].status, "pass", checks[0].message);
+  });
   const cases = [
     {
       name: "202 success",
@@ -775,6 +793,9 @@ test("V2-033 API gate rejects status, scope, scalar, enum, and example drift", a
       await writeFile(generatedPath, testCase.mutateClient?.(generatedBaseline) ?? generatedBaseline);
       const checks = await apiGate.collectV2033ImportParserContractChecks(root, publicDocument);
       assert.equal(checks[0].status, "fail");
+      if (testCase.name === "request import kind" || testCase.name === "row import kind") {
+        assert.match(checks[0].message, /import_kind/);
+      }
     });
   }
 });
@@ -2806,15 +2827,25 @@ test("V2-024 catalog kind primary image request migration rejects every mutation
   }
 });
 
-test("V2-024 catalog publish header migration blocks live publication without external evidence", async () => {
+test("V2-024 deferred catalog publish header stays outside live compatibility", async () => {
+  const service = JSON.parse(await readFile(
+    join(process.cwd(), "packages/api-contracts/openapi/core-service.v1.openapi.json"),
+    "utf8",
+  ));
+  assert.equal(
+    service.paths["/v1/internal/catalog/publish"].post.parameters.some(
+      (parameter) => parameter.in === "header" && parameter.name === "X-Internal-API-Version",
+    ),
+    false,
+  );
   const checks = await apiGate.checkCompatibility(process.cwd(), "V2-024");
   const compat = checks.find((check) => check.code === "DRIFT-API-COMPAT");
 
-  assert.equal(compat.status, "fail", compat.message);
+  assert.equal(compat.status, "pass", compat.message);
   assert.equal(compat.v2_024_required_response_exception_state, "not_applicable");
   assert.deepEqual(compat.v2_024_required_response_exception_ids, []);
   assert.deepEqual(compat.v2_024_required_response_exception_changes, []);
-  assert.equal(compat.v2_024_publish_header_migration_state, "blocked");
+  assert.equal(compat.v2_024_publish_header_migration_state, "not_applicable");
   assert.deepEqual(compat.v2_024_publish_header_migration_ids, []);
   assert.deepEqual(compat.v2_024_publish_header_migration_changes, []);
   assert.equal(compat.v2_024_publish_request_migration_state, "not_applicable");
@@ -4332,6 +4363,7 @@ async function createV2029ContractFixtureRoot(prefix) {
     "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
     "packages/api-contracts/openapi/storefront-api.v1.compat-baseline.json",
     "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-client-ts/package.json",
     "packages/api-client-ts/src/generated/core.ts",
     "packages/api-client-ts/openapi-client-manifest.json",
   ];
@@ -4366,7 +4398,8 @@ async function v2024CutoverFixtureRoot() {
   );
 
   const servicePath = "packages/api-contracts/openapi/core-service.v1.openapi.json";
-  const service = JSON.parse(await readFile(join(root, servicePath), "utf8"));
+  const authority = await apiGate.loadV2024CompatibilityAuthority(process.cwd());
+  const service = structuredClone(authority.requestProjection.service);
   service.paths["/v1/internal/catalog/publish"].post.parameters.push(v2024HeaderParameter());
   await writeFile(join(root, servicePath), `${JSON.stringify(service, null, 2)}\n`);
 

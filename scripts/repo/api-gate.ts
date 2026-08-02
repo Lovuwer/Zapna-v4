@@ -4515,12 +4515,15 @@ export async function collectV2033ImportParserContractChecks(root, storefront) {
         });
       }
     }
-    const importKindUnion = /^\s*import_kind: "stock_sheet" \| "fresh_produce_sheet";\r?$/gm;
-    if ([...client.matchAll(importKindUnion)].length !== 3) {
-      findings.push({
-        location: GENERATED_PATH,
-        message: "generated storefront client must publish the exact three response import_kind unions",
-      });
+    const importKindUnion = /^[ \t]*import_kind: "stock_sheet" \| "fresh_produce_sheet";\r?$/gm;
+    for (const schemaName of V2_033_STOREFRONT_IMPORT_KIND_SCHEMAS) {
+      const block = generatedSchemaBlock(client, schemaName);
+      if ((block.match(importKindUnion) ?? []).length !== 1) {
+        findings.push({
+          location: `${GENERATED_PATH}:${schemaName}`,
+          message: "generated storefront client must publish the exact closed response import_kind union",
+        });
+      }
     }
     if (/CreateImportParseRunRequest: \{[^}]*import_kind:/s.test(client)) {
       findings.push({
@@ -4615,9 +4618,18 @@ function collectV2033ScalarAndEnumFindings(service, storefront, findings) {
         });
       }
     }
-    for (const [schemaName, schema] of Object.entries(document.components?.schemas ?? {})) {
+    let parserClosure;
+    try {
+      parserClosure = projectV2033RequiredResponseOpenAPI(document, surface);
+    } catch (error) {
+      findings.push({
+        location: `${surface} V2-033 operation reference closure`,
+        message: `cannot validate import_kind placement: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+    for (const [schemaName, schema] of Object.entries(parserClosure?.components?.schemas ?? {})) {
       if (!allowedSchemas.includes(schemaName) &&
-          resolveV2033Schema(schema, document)?.properties?.import_kind) {
+          resolveV2033Schema(schema, parserClosure)?.properties?.import_kind) {
         findings.push({
           location: `${surface}.${schemaName}.import_kind`,
           message: "import_kind is response lineage only and must not appear on requests, rows, cursors, jobs, or other schemas",
@@ -4736,6 +4748,14 @@ function sameStrings(actual, expected) {
   return Array.isArray(actual) &&
     actual.length === expected.length &&
     expected.every((value) => actual.includes(value));
+}
+
+function generatedSchemaBlock(client, schemaName) {
+  const marker = new RegExp(`^([ \\t]*)${escapeRegExp(schemaName)}:\\s*\\{`, "m").exec(client);
+  if (!marker) return "";
+  const body = client.slice(marker.index + marker[0].length);
+  const closing = new RegExp(`^${escapeRegExp(marker[1])}};\\s*$`, "m").exec(body);
+  return closing ? body.slice(0, closing.index) : body;
 }
 
 export async function collectV2029UploadContractChecks(root, storefront) {
