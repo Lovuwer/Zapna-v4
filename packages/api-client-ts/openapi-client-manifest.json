@@ -1,7 +1,7 @@
 {
   "schema_version": "openapi-client-manifest.v1",
   "source": "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
-  "source_sha256": "sha256:f6230c7463af34ad4da1700301d14d4628de8be491f5660c33848c979a5f7ce1",
+  "source_sha256": "sha256:a02183d2d1c1992a633e642f3835493558a824cb473aaab7f89e05a5b3fea8ec",
   "generator": {
     "name": "openapi-typescript",
     "version": "7.8.0"
@@ -14,7 +14,7 @@
   "output_files": [
     {
       "path": "packages/api-client-ts/src/generated/core.ts",
-      "sha256": "sha256:2bd83b9619026420cdf6d7a116985b088bc21616d098d39c47f496e4824b531d"
+      "sha256": "sha256:1cbdf3a99d06e8b740c83aa3d89acbbf5133b6fb25dec9291385616531d5b565"
     }
   ],
   "operation_count": 64,

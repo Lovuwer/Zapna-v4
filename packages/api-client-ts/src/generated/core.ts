@@ -2129,6 +2129,8 @@ export interface components {
             state: "created" | "upload_verified" | "parsing" | "staged" | "failed_upload_not_ready" | "failed_unsafe_file" | "failed_parser_error" | "cancelled" | "superseded";
             /** Format: uuid */
             upload_id: string;
+            /** Format: int64 */
+            version?: number;
         };
         ImportParseRunRow: {
             /** Format: date-time */
@@ -2196,6 +2198,8 @@ export interface components {
             /** Format: uuid */
             upload_id: string;
             upload_sha256: string;
+            /** Format: int64 */
+            version?: number;
         };
         ImportParseRunSummaryEnvelope: {
             /**
