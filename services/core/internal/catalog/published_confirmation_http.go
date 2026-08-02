@@ -49,11 +49,11 @@ func (handler publishedConfirmationHTTPHandler) ServeHTTP(w http.ResponseWriter,
 		return
 	}
 	if !EvaluateGuard(GuardedActionPublishedRead, handler.config.GuardSnapshot).Allowed {
-		writePublishedConfirmationProblem(w, requestID, string(ErrPublishedConfirmationFeatureDisabled))
+		writePublishedConfirmationProblem(w, requestID, ErrPublishedConfirmationFeatureDisabled.Error())
 		return
 	}
 	if handler.config.Reader == nil || handler.config.ScopeResolver == nil {
-		writePublishedConfirmationProblem(w, requestID, string(ErrPublishedConfirmationDependency))
+		writePublishedConfirmationProblem(w, requestID, ErrPublishedConfirmationDependency.Error())
 		return
 	}
 	scope, err := handler.config.ScopeResolver(r)
@@ -81,7 +81,7 @@ func (handler publishedConfirmationHTTPHandler) ServeHTTP(w http.ResponseWriter,
 		return
 	}
 	if result.ImportRunID != runID || result.Version == 0 {
-		writePublishedConfirmationProblem(w, requestID, string(ErrPublishedConfirmationDependency))
+		writePublishedConfirmationProblem(w, requestID, ErrPublishedConfirmationDependency.Error())
 		return
 	}
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{RequestID: requestID, APIVersion: "v1", SchemaVersion: "1.0.0"})

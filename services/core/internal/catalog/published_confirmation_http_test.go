@@ -60,7 +60,7 @@ func TestPublishedConfirmationHTTPGuardScopeAndEnvelope(t *testing.T) {
 	})
 	response = httptest.NewRecorder()
 	disabled.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/operator/imports/"+publishedConfirmationHTTPRunID+"/published-confirmation", nil))
-	assertPublishedConfirmationHTTPProblem(t, response, http.StatusNotFound, string(ErrPublishedConfirmationFeatureDisabled))
+	assertPublishedConfirmationHTTPProblem(t, response, http.StatusNotFound, ErrPublishedConfirmationFeatureDisabled.Error())
 	if reader.calls != 1 {
 		t.Fatalf("guard denial reached reader: calls=%d", reader.calls)
 	}
