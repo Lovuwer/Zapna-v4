@@ -371,6 +371,19 @@ func (handlers *HTTPHandlers) ReadActiveProfile(w http.ResponseWriter, r *http.R
 }
 
 func (handlers *HTTPHandlers) InternalProfile(w http.ResponseWriter, r *http.Request) {
+	handlers.readProfile(w, r)
+}
+
+// ReadProfile is the public bearer read seam. It intentionally shares the
+// existing tenant-scoped active-profile service with the internal reader while
+// keeping authentication and capability checks ahead of any profile lookup.
+// No profile guard is consulted: this safe read remains available during an
+// emergency stop.
+func (handlers *HTTPHandlers) ReadProfile(w http.ResponseWriter, r *http.Request) {
+	handlers.readProfile(w, r)
+}
+
+func (handlers *HTTPHandlers) readProfile(w http.ResponseWriter, r *http.Request) {
 	request, ok := handlers.authorized(w, r, authz.CapabilityMappingProfileRead)
 	if !ok {
 		return

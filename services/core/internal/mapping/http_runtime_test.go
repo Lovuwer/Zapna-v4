@@ -16,6 +16,7 @@ func TestRuntimeHTTPHandlersOperationProjectionAndUnknownFailClosed(t *testing.T
 	for _, operationID := range []string{
 		"createMappingRun", "getMappingRun", "listMappingSuggestions", "reviewMappingSuggestion",
 		"createMappingProfile", "activateMappingProfile", "revokeMappingProfile",
+		"getMappingProfile",
 		"internalGetMappingRun", "internalGetMappingProfile",
 	} {
 		if runtime.Handler(operationID) == nil {

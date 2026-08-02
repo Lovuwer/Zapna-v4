@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/importparser"
 )
 
 func TestMappingHandlerAuthorizationAndMalformedInputPrecedeServiceWork(t *testing.T) {
@@ -193,6 +194,57 @@ func TestMappingConfigInternalProfileReadsExactPathIDNotQueryKind(t *testing.T) 
 	}
 }
 
+func TestPublicMappingProfileReadAuthenticatesBeforeLookupAndUsesNoGuard(t *testing.T) {
+	fixture := newMappingHandlerFixture()
+	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileRead}
+	profileID := uuid.NewString()
+	fixture.profile.profileResult = MappingProfile{
+		Scope: fixture.request.Context.Scope, MappingProfileID: profileID,
+		ParseRunID: uuid.NewString(), CreatedFromRunID: uuid.NewString(),
+		ImportKind: importparser.ImportKindStockSheet, ProfileVersion: 1,
+		FieldMap: map[TargetField]string{
+			TargetDisplayName: "column:1", TargetSellingPricePaise: "column:2",
+			TargetStockQuantity: "column:3",
+		}, State: ProfileStateActive, StateVersion: 1,
+	}
+	request := httptest.NewRequest(http.MethodGet, "/v1/mapping/profiles/"+profileID, nil)
+	request = withMappingURLParam(request, "mapping_profile_id", profileID)
+	response := httptest.NewRecorder()
+	fixture.handlers.ReadProfile(response, request)
+	if response.Code != http.StatusOK || fixture.profile.profileReadCalls != 1 ||
+		fixture.profile.profileQuery.ProfileID != profileID {
+		t.Fatalf("public profile read response=%d calls=%d query=%#v body=%s",
+			response.Code, fixture.profile.profileReadCalls,
+			fixture.profile.profileQuery, response.Body.String())
+	}
+	if fixture.handlers.config.ProfileGuard != nil {
+		t.Fatal("public read unexpectedly requires a protected profile guard")
+	}
+
+	fixture.request.Actor.Capabilities = nil
+	response = httptest.NewRecorder()
+	fixture.handlers.ReadProfile(response, request)
+	if response.Code != http.StatusForbidden || fixture.profile.profileReadCalls != 1 {
+		t.Fatalf("unauthorized read response=%d calls=%d body=%s",
+			response.Code, fixture.profile.profileReadCalls, response.Body.String())
+	}
+}
+
+func TestPublicMappingProfileReadConcealsWrongScopeAndInactiveAbsence(t *testing.T) {
+	fixture := newMappingHandlerFixture()
+	fixture.request.Actor.Capabilities = []string{authz.CapabilityMappingProfileRead}
+	profileID := uuid.NewString()
+	request := httptest.NewRequest(http.MethodGet, "/v1/mapping/profiles/"+profileID, nil)
+	request = withMappingURLParam(request, "mapping_profile_id", profileID)
+	fixture.profile.profileReadErr = ErrMappingNotFound
+	response := httptest.NewRecorder()
+	fixture.handlers.ReadProfile(response, request)
+	if response.Code != http.StatusNotFound || fixture.profile.profileReadCalls != 1 {
+		t.Fatalf("concealed read response=%d calls=%d body=%s",
+			response.Code, fixture.profile.profileReadCalls, response.Body.String())
+	}
+}
+
 type mappingHandlerFixture struct {
 	handlers *HTTPHandlers
 	request  MappingHandlerRequest
@@ -272,6 +324,8 @@ type profileHandlerStub struct {
 	result        ProfileMutationResult
 	profileQuery  ProfileQuery
 	profileResult MappingProfile
+	profileReadErr error
+	profileReadCalls int
 	activeCalls   int
 }
 
@@ -292,8 +346,9 @@ func (stub *profileHandlerStub) Revoke(context.Context, RevokeProfileCommand) (P
 }
 
 func (stub *profileHandlerStub) Read(_ context.Context, query ProfileQuery) (MappingProfile, error) {
+	stub.profileReadCalls++
 	stub.profileQuery = query
-	return stub.profileResult, nil
+	return stub.profileResult, stub.profileReadErr
 }
 
 func (stub *profileHandlerStub) Active(context.Context, ActiveProfileQuery) (MappingProfile, error) {

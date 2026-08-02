@@ -430,6 +430,7 @@ func MappingProductHandoff() MappingHandoffContract {
 		mappingOperation("createMappingProfile", http.MethodPost, "/v1/mapping/runs/{mapping_run_id}/profiles", authz.CapabilityMappingProfileCreate, true),
 		mappingProtectedOperation("activateMappingProfile", "/v1/mapping/profiles/{mapping_profile_id}/activate", authz.CapabilityMappingProfileActivate, authstepup.StepUpActionMappingProfileActivate, GuardProfileActivation, GuardEmergencyStop),
 		mappingProtectedOperation("revokeMappingProfile", "/v1/mapping/profiles/{mapping_profile_id}/revoke", authz.CapabilityMappingProfileRevoke, authstepup.StepUpActionMappingProfileRevoke),
+		mappingOperation("getMappingProfile", http.MethodGet, "/v1/mapping/profiles/{mapping_profile_id}", authz.CapabilityMappingProfileRead, false),
 		{
 			OperationID: "internalGetMappingRun", HandlerMethod: "InternalWorkerRun",
 			Method: http.MethodGet, Path: "/v1/internal/mapping/runs/{mapping_run_id}",
@@ -517,6 +518,8 @@ func mappingHandlerMethod(operationID string) string {
 		return "ActivateProfile"
 	case "revokeMappingProfile":
 		return "RevokeProfile"
+	case "getMappingProfile":
+		return "ReadProfile"
 	default:
 		return ""
 	}
