@@ -107,4 +107,34 @@ describe("ImportControlRoomController", () => {
       expect(projection.problem.code).toBe("contract.incompatible");
     }
   });
+
+  it("keeps a newer published confirmation monotonic across stale run refreshes", async () => {
+    const readConfirmation = vi.fn(async () => ({
+      ok: true as const,
+      serverVersion: 10,
+      data: {
+        importRunId: id,
+        importRunState: "applied" as const,
+        applyState: "applied" as const,
+        confirmationState: "confirmed" as const,
+        projectionState: "current" as const,
+        version: 10,
+        applyLedgerId: id,
+        catalogPublishLedgerId: parseId,
+        counts: { observed_current_listings: 2, observed_current_stock: 2 }
+      }
+    }));
+    const controller = new ImportControlRoomController({
+      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "applied" as const, version: 9 } }),
+      readPublishedImportConfirmation: readConfirmation
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+
+    await controller.refresh();
+    expect(controller.snapshot().projection.kind).toBe("published");
+    expect(controller.snapshot().projection.serverVersion).toBe(10);
+    await controller.refresh();
+    expect(controller.snapshot().projection.kind).toBe("published");
+    expect(controller.snapshot().projection.serverVersion).toBe(10);
+    expect(readConfirmation).toHaveBeenCalledTimes(1);
+  });
 });

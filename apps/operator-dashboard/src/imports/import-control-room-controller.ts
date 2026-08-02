@@ -458,6 +458,8 @@ export class ImportControlRoomController {
     }
     const projection = await this.importProjection(summary);
     if (generation !== this.refreshGeneration) return;
+    if (projection.serverVersion < this.latestImportVersion) return;
+    this.latestImportVersion = projection.serverVersion;
     this.publish(projection, false);
   }
 
