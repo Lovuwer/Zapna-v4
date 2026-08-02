@@ -34,7 +34,7 @@ func TestActiveProfileReadSessionReturnsExactActiveCoordinate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if coordinate.ProfileID != profileID || coordinate.ProfileVersion != 7 ||
+	if coordinate.ProfileID != profileID || coordinate.ParseRunID != db.row.parseRunID || coordinate.ProfileVersion != 7 ||
 		coordinate.ImportKind != importparser.ImportKindStockSheet ||
 		len(coordinate.FieldMap) != 3 ||
 		coordinate.FieldMap[TargetDisplayName] != "column:1" {
@@ -98,9 +98,9 @@ func TestActiveProfileReadSessionRejectsNonCanonicalProfileFieldSources(t *testi
 	request := validMappingRequestContext()
 	profileID := uuid.NewString()
 	for source := range map[string]struct{}{
-		"header": { },
-		"row":    { },
-		"zero":   { },
+		"header": {},
+		"row":    {},
+		"zero":   {},
 	} {
 		fieldMap := `{"display_name":"column:1","selling_price_paise":"column:2","stock_quantity":"column:3"}`
 		switch source {
@@ -184,10 +184,10 @@ func (db *activeProfileReadDB) QueryRow(_ context.Context, query string, args ..
 
 type activeProfileDBRow struct {
 	tenantID, storeID, outletID, profileID, parseRunID, kind string
-	profileVersion int64
-	fieldMap, createdFromRunID, state, approvedBy string
-	stateVersion int64
-	createdAt, updatedAt time.Time
+	profileVersion                                           int64
+	fieldMap, createdFromRunID, state, approvedBy            string
+	stateVersion                                             int64
+	createdAt, updatedAt                                     time.Time
 }
 
 type activeProfileReadRow struct {

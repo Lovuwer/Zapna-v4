@@ -16,6 +16,7 @@ import (
 // persistence handle or raw profile representation.
 type ActiveProfileCoordinate struct {
 	ProfileID      string
+	ParseRunID     string
 	ProfileVersion int64
 	ImportKind     importparser.ImportKind
 	FieldMap       map[TargetField]string
@@ -139,6 +140,7 @@ WHERE tenant_id = $1::uuid
 	}
 	return ActiveProfileCoordinate{
 		ProfileID:      profile.MappingProfileID,
+		ParseRunID:     profile.ParseRunID,
 		ProfileVersion: profile.ProfileVersion,
 		ImportKind:     profile.ImportKind,
 		FieldMap:       fieldMap,
