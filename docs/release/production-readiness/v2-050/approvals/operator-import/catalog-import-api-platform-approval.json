@@ -1,0 +1,34 @@
+{
+  "schema_version": "v2-050.api-platform-approval.v1",
+  "decision": "approved",
+  "approver": {
+    "identity": "Joel",
+    "authority": "repository_owner_api_platform_delegation",
+    "delegated_executor": "root_coordinator"
+  },
+  "decision_time": "2026-08-02T01:08:04.7459334Z",
+  "candidate_source_sha": "5c3260df62fc1f468144f83dac86e010febb03ed",
+  "projection_path": "docs/release/production-readiness/v2-050/approvals/operator-import/catalog-import-projection.json",
+  "projection_sha256": "sha256:bc53a26928a09b078854abd15b643a144a1261d2465a0b34f841cbe9bd1d90da",
+  "approved_scope": {
+    "namespace_path_prefix": "/v1/catalog-import",
+    "namespace_count": 1,
+    "public_route_count": 9,
+    "api_major": 1,
+    "lifecycle_status": "active",
+    "owner_spec_id": "V2-025",
+    "owner_team": "Catalog Import"
+  },
+  "excluded_scope": {
+    "v2_035_mapping_public_routes": 7,
+    "v2_039_commercial_configuration_public_routes": 2,
+    "v2_024_published_confirmation_public_routes": 1
+  },
+  "authority_basis": "The repository owner explicitly authorized the root coordinator to complete and serialize the shared V2-050 route, OpenAPI, generated-client, and runtime integration for the bounded Operator Import Control Room milestone.",
+  "conditions": [
+    "The projection hash must be recomputed and match before migration reservation.",
+    "Only the namespace row and nine V2-025 public routes in the projection are approved.",
+    "The ten excluded public routes retain authority from their independently reviewed owning handoffs.",
+    "No V2-024 Plan 12B cutover, V2-048 dependency, production deployment, or push is approved."
+  ]
+}
