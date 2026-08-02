@@ -196,6 +196,23 @@ FROM public.list_import_parser_raw_values_v1(
   normalized_values_json, parser_errors_json, row_hash, row_state, created_at
 );
 
+-- name: ListImportProfileSourceValues :many
+SELECT source.tenant_id::uuid AS tenant_id,
+  source.store_id::uuid AS store_id,
+  source.outlet_id::uuid AS outlet_id,
+  source.parse_run_id::uuid AS parse_run_id,
+  source.staged_row_id::uuid AS staged_row_id,
+  source.source_values_json::jsonb AS source_values_json,
+  source.source_layout_digest::text AS source_layout_digest,
+  source.row_state::text AS row_state
+FROM public.list_import_profile_source_values_v1(
+  @tenant_id::uuid, @store_id::uuid, @outlet_id::uuid, @parse_run_id::uuid,
+  @source_refs::text[]
+) AS source(
+  tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
+  source_values_json, source_layout_digest, row_state
+);
+
 -- name: ListImportParserScrubbedSampleInput :many
 SELECT staged.staged_row_id, staged.source_sheet_name, staged.source_row_number,
   staged.source_columns_json, staged.normalized_values_json,
@@ -279,7 +296,7 @@ VALUES (
   @parser_version, 'created', @source_format, @import_kind, @started_by_actor_id,
   0, 0, 0, 1, now(), now()
 )
-RETURNING created.parse_run_id, created.import_kind;
+RETURNING created.parse_run_id, created.import_kind, created.version;
 
 -- name: GetImportParseRunV2 :one
 SELECT parse_record.tenant_id, parse_record.store_id, parse_record.outlet_id,

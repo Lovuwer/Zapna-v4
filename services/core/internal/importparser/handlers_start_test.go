@@ -51,16 +51,18 @@ func (stub *parseStartReadinessStub) ReadyForParse(_ context.Context, _ uploads.
 }
 
 type parseStartStoreStub struct {
-	guards      GuardSnapshot
-	created     []ParseRunRecord
-	jobs        []ParseRunJob
-	audits      []audit.Entry
-	completion  []idempotency.StoredResponseCompletion
-	createdKind ImportKind
-	createErr   error
-	enqueueErr  error
-	auditErr    error
-	idem        idempotency.Store
+	guards            GuardSnapshot
+	created           []ParseRunRecord
+	jobs              []ParseRunJob
+	audits            []audit.Entry
+	completion        []idempotency.StoredResponseCompletion
+	createdKind       ImportKind
+	createdVersion    int64
+	createdVersionSet bool
+	createErr         error
+	enqueueErr        error
+	auditErr          error
+	idem              idempotency.Store
 }
 
 type parseStartTxStub struct {
@@ -87,15 +89,23 @@ func (tx *parseStartTxStub) GuardSnapshot(context.Context, uploads.Scope) (Guard
 	return tx.store.guards, nil
 }
 
-func (tx *parseStartTxStub) CreateParseRun(_ context.Context, record ParseRunRecord) (ImportKind, error) {
+func (tx *parseStartTxStub) CreateParseRun(_ context.Context, record ParseRunRecord) (ParseRunCreated, error) {
 	if tx.store.createErr != nil {
-		return "", tx.store.createErr
+		return ParseRunCreated{}, tx.store.createErr
 	}
 	tx.created = append(tx.created, record)
 	if tx.store.createdKind != "" {
-		return tx.store.createdKind, nil
+		version := tx.store.createdVersion
+		if !tx.store.createdVersionSet {
+			version = 1
+		}
+		return ParseRunCreated{ImportKind: tx.store.createdKind, Version: version}, nil
 	}
-	return record.ImportKind, nil
+	version := tx.store.createdVersion
+	if !tx.store.createdVersionSet {
+		version = 1
+	}
+	return ParseRunCreated{ImportKind: record.ImportKind, Version: version}, nil
 }
 
 func (tx *parseStartTxStub) EnqueueParseRun(_ context.Context, job ParseRunJob) error {
@@ -144,6 +154,9 @@ func TestParseRunStartCreatesOneOpaqueJobFromReadyUpload(t *testing.T) {
 		result.SourceFormat != SourceFormatCSV || result.ImportKind != ImportKindStockSheet {
 		t.Fatalf("result = %#v", result)
 	}
+	if result.Version != 1 || !bytes.Contains(result.responseBody, []byte(`"version":1`)) {
+		t.Fatalf("persisted version = %d/body=%s", result.Version, result.responseBody)
+	}
 	if readiness.calls != 1 || len(store.created) != 1 || len(store.jobs) != 1 || len(store.audits) != 1 || len(store.completion) != 1 {
 		t.Fatalf("side effects readiness/create/job/audit/completion = %d/%d/%d/%d/%d", readiness.calls, len(store.created), len(store.jobs), len(store.audits), len(store.completion))
 	}
@@ -160,6 +173,38 @@ func TestParseRunStartCreatesOneOpaqueJobFromReadyUpload(t *testing.T) {
 	}
 	if _, ok := idempotency.CommittedStoredResponseFromContext(ctx); !ok {
 		t.Fatal("stored response was not committed with the transaction")
+	}
+}
+
+func TestParseRunStartPublishesPersistedVersionAndRejectsInvalidVersion(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		version int64
+		wantErr bool
+	}{
+		{name: "positive version", version: 7},
+		{name: "zero version", version: 0, wantErr: true},
+		{name: "negative version", version: -1, wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &parseStartStoreStub{guards: enabledParseGuards(), createdKind: ImportKindStockSheet, createdVersion: test.version, createdVersionSet: true}
+			result, err := testParseRunStarter(&parseStartReadinessStub{readiness: readyCSVUpload()}, store).Start(
+				idempotency.ContextWithStoredResponseExecution(context.Background(), parseTestTenantID, ParseRunCreateIdempotencyScope, "version-key"),
+				ParseRunStartCommand{Request: parseStartRequestContext(), Input: ParseRunCreateInput{UploadID: parseTestUploadID, StoreID: parseTestStoreID, OutletID: parseTestOutletID}},
+			)
+			if test.wantErr {
+				if !errors.Is(err, ErrParseRunDependency) {
+					t.Fatalf("error = %v, want dependency failure", err)
+				}
+				if len(store.jobs)+len(store.audits)+len(store.completion) != 0 {
+					t.Fatalf("invalid persisted version committed side effects: %#v", store)
+				}
+				return
+			}
+			if err != nil || result.Version != uint64(test.version) || !bytes.Contains(result.responseBody, []byte(`"version":7`)) {
+				t.Fatalf("result=%#v body=%s err=%v", result, result.responseBody, err)
+			}
+		})
 	}
 }
 

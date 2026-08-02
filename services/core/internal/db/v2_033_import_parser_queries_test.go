@@ -202,6 +202,72 @@ func TestV2033DownstreamRowQueriesRequireStagedSameScopeParent(t *testing.T) {
 	}
 }
 
+func TestV2033ProfileSourceValuesQueryUsesFixedRuntimeFunction(t *testing.T) {
+	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
+	if err != nil {
+		t.Fatalf("read v2_033_import_parser.sql: %v", err)
+	}
+	statement := queryStatement(t, string(content), "ListImportProfileSourceValues")
+	for _, required := range []string{
+		"public.list_import_profile_source_values_v1(",
+		"@tenant_id::uuid", "@store_id::uuid", "@outlet_id::uuid",
+		"@parse_run_id::uuid", "@source_refs::text[]",
+		"source_values_json", "source_layout_digest",
+	} {
+		if !strings.Contains(statement, required) {
+			t.Errorf("profile source-value query missing fixed-function fragment %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"FROM stock_import_staged_row", "FROM public.stock_import_staged_row",
+		"JOIN stock_import_parse_run", "JOIN public.stock_import_parse_run",
+		"source_columns_json", "raw_values_json",
+	} {
+		if strings.Contains(statement, forbidden) {
+			t.Errorf("profile source-value query bypasses fixed function with %q", forbidden)
+		}
+	}
+}
+
+func TestV2033ProfileSourceValuesMigrationDeclaresRuntimeOnlyAuthority(t *testing.T) {
+	content, err := os.ReadFile("../../migrations/202608020033_v2_033_profile_source_values.sql")
+	if err != nil {
+		t.Fatalf("read V2-033 profile source-values migration: %v", err)
+	}
+	sql := string(content)
+	for _, required := range []string{
+		"CREATE OR REPLACE FUNCTION public.list_import_profile_source_values_v1(",
+		"SET search_path = pg_catalog, pg_temp",
+		"LANGUAGE plpgsql VOLATILE SECURITY DEFINER",
+		"current_setting('app.tenant_id', true)",
+		"current_setting('app.actor_id', true)",
+		"current_setting('app.request_id', true)",
+		"catalog.import.validate",
+		"parent.state = 'staged'",
+		"staged.row_state IN ('staged', 'parser_error')",
+		"source_values_json jsonb",
+		"source_layout_digest text",
+		"^column:[1-9][0-9]*$",
+		"REVOKE ALL ON FUNCTION public.list_import_profile_source_values_v1(uuid, uuid, uuid, uuid, text[])",
+		"GRANT EXECUTE ON FUNCTION public.list_import_profile_source_values_v1(uuid, uuid, uuid, uuid, text[])",
+		"TO zapna_core_runtime",
+		"v2_033_profile_source_values_expand_only",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Errorf("profile source-values migration missing authority fragment %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"GRANT EXECUTE ON FUNCTION public.list_import_profile_source_values_v1(uuid, uuid, uuid, uuid, text[]) TO PUBLIC",
+		"GRANT EXECUTE ON FUNCTION public.list_import_profile_source_values_v1(uuid, uuid, uuid, uuid, text[]) TO zapna_import_parser_raw_executor",
+		"GRANT EXECUTE ON FUNCTION public.list_import_profile_source_values_v1(uuid, uuid, uuid, uuid, text[]) TO zapna_import_parser_maintenance",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Errorf("profile source-values migration widens function authority with %q", forbidden)
+		}
+	}
+}
+
 func TestV2033ImportParserQuerySurfaceSeparatesRawEvidence(t *testing.T) {
 	content, err := os.ReadFile("queries/v2_033_import_parser.sql")
 	if err != nil {

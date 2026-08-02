@@ -52,7 +52,16 @@ type ParseRunCreateResult struct {
 	State         RunState     `json:"state"`
 	SourceFormat  SourceFormat `json:"source_format"`
 	ParserVersion string       `json:"parser_version"`
+	Version       uint64       `json:"version"`
 	responseBody  []byte
+}
+
+// ParseRunCreated is the persistence-owned identity returned by parse-run
+// creation. Version is read from the database rather than inferred from the
+// parser build or lifecycle state.
+type ParseRunCreated struct {
+	ImportKind ImportKind
+	Version    int64
 }
 
 type ParseRunRecord struct {
@@ -81,7 +90,7 @@ type ParseRunStartStore interface {
 
 type ParseRunStartTransaction interface {
 	GuardSnapshot(context.Context, uploads.Scope) (GuardSnapshot, error)
-	CreateParseRun(context.Context, ParseRunRecord) (ImportKind, error)
+	CreateParseRun(context.Context, ParseRunRecord) (ParseRunCreated, error)
 	EnqueueParseRun(context.Context, ParseRunJob) error
 	WriteAudit(context.Context, audit.Entry) error
 	CompleteStoredResponse(context.Context, idempotency.StoredResponseCompletion) error
@@ -247,10 +256,6 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 		ParseRunID: parseRunID, UploadID: readiness.UploadID, State: RunStateCreated,
 		ImportKind: importKind, SourceFormat: sourceFormat, ParserVersion: starter.parserVersion,
 	}
-	result.responseBody, err = encodeParseRunResponse(result, command.Request.RequestID, starter.now().UTC())
-	if err != nil {
-		return ParseRunCreateResult{}, ErrParseRunConfiguration
-	}
 	var transactionErr error
 	err = starter.store.WithParseRunTenant(ctx, command.Request, func(ctx context.Context, tx ParseRunStartTransaction) error {
 		guards, err := tx.GuardSnapshot(ctx, command.Request.Scope)
@@ -261,22 +266,29 @@ func (starter *ParseRunStarter) Start(ctx context.Context, command ParseRunStart
 		if !guards.AllowsParseStart() {
 			return ProblemFeatureDisabled
 		}
-		completion, ok := idempotency.StoredResponseCompletionFromContext(ctx, http.StatusCreated, result.responseBody)
-		if !ok {
-			return ErrParseRunConfiguration
-		}
 		record := ParseRunRecord{
 			Scope: command.Request.Scope, ParseRunID: result.ParseRunID, UploadID: readiness.UploadID,
 			UploadSHA256: readiness.ContentSHA256, ImportKind: importKind, ParserVersion: starter.parserVersion,
 			State: RunStateCreated, SourceFormat: sourceFormat, StartedByActorID: command.Request.ActorID,
 		}
-		persistedKind, err := tx.CreateParseRun(ctx, record)
+		created, err := tx.CreateParseRun(ctx, record)
 		if err != nil {
 			transactionErr = err
 			return fmt.Errorf("%w: create", ErrParseRunDependency)
 		}
-		if !validImportKind(persistedKind) || persistedKind != importKind {
-			return fmt.Errorf("%w: persisted import kind mismatch", ErrParseRunDependency)
+		if !validImportKind(created.ImportKind) || created.ImportKind != importKind || created.Version < 1 {
+			return fmt.Errorf("%w: persisted parse-run identity mismatch", ErrParseRunDependency)
+		}
+		result.ImportKind = created.ImportKind
+		result.Version = uint64(created.Version)
+		result.responseBody, err = encodeParseRunResponse(result, command.Request.RequestID, starter.now().UTC())
+		if err != nil {
+			transactionErr = err
+			return ErrParseRunConfiguration
+		}
+		completion, ok := idempotency.StoredResponseCompletionFromContext(ctx, http.StatusCreated, result.responseBody)
+		if !ok {
+			return ErrParseRunConfiguration
 		}
 		job := ParseRunJob{
 			ParseRunID:     result.ParseRunID,
