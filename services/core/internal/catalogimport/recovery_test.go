@@ -6,8 +6,52 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/zapna/core/internal/authstepup"
+	coredb "github.com/zapna/core/internal/db"
 )
+
+func TestCatalogApplyTerminalFactsAbsentRejectsEveryPartialFact(t *testing.T) {
+	if !catalogApplyTerminalFactsAbsent(coredb.LockCatalogApplyRecoveryContextRow{}) {
+		t.Fatal("empty terminal facts must be eligible for rollback")
+	}
+	tests := map[string]func(*coredb.LockCatalogApplyRecoveryContextRow){
+		"created product count": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.CreatedProductCount = pgtype.Int4{Int32: 1, Valid: true}
+		},
+		"updated listing count": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.UpdatedListingCount = pgtype.Int4{Int32: 1, Valid: true}
+		},
+		"updated stock count": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.UpdatedStockCount = pgtype.Int4{Int32: 1, Valid: true}
+		},
+		"stock exception count": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.StockRebaseExceptionCount = pgtype.Int4{Int32: 1, Valid: true}
+		},
+		"before hash": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.BeforeHash = pgtype.Text{String: validHash(), Valid: true}
+		},
+		"after hash": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.AfterHash = pgtype.Text{String: validHash(), Valid: true}
+		},
+		"applied time": func(row *coredb.LockCatalogApplyRecoveryContextRow) { row.AppliedAt = pgtype.Timestamptz{Valid: true} },
+		"publish ledger": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.CatalogPublishLedgerID = pgtype.UUID{Bytes: [16]byte{1}, Valid: true}
+		},
+		"publish input hash": func(row *coredb.LockCatalogApplyRecoveryContextRow) {
+			row.CatalogPublishInputHash = pgtype.Text{String: validHash(), Valid: true}
+		},
+	}
+	for name, mutate := range tests {
+		t.Run(name, func(t *testing.T) {
+			var row coredb.LockCatalogApplyRecoveryContextRow
+			mutate(&row)
+			if catalogApplyTerminalFactsAbsent(row) {
+				t.Fatal("partial terminal facts must fail closed")
+			}
+		})
+	}
+}
 
 func TestRepairApplyRejectsMissingProtectedAuthorization(t *testing.T) {
 	service := NewService(rejectingWorkflowStore{}, StaticGuards{ApplyEnabled: true}, allowingRouteAuthorizer{})

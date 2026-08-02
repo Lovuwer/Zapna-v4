@@ -68,6 +68,16 @@ func (store *PostgresStore) ReadRun(ctx context.Context, scope Scope, query Read
 			return readRunNotFound(err)
 		}
 		result, err = readCatalogImportRunDetail(row)
+		if err != nil {
+			return err
+		}
+		coordinates, err := queries.ReadCatalogImportActionCoordinates(ctx, tx, db.ReadCatalogImportActionCoordinatesParams{
+			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
+		})
+		if err != nil {
+			return err
+		}
+		result.ActionCoordinates, err = decodeCatalogImportActionCoordinates(result, actionCoordinateFactsFromDB(coordinates))
 		return err
 	})
 	return result, err

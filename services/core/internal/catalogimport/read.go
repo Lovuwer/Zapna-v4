@@ -38,6 +38,7 @@ type ImportRunDetail struct {
 	ApprovedDecisionSetHash string
 	IdentityBindingSetHash  string
 	Summary                 *PreviewSummary
+	ActionCoordinates       *CatalogImportActionCoordinates `json:"action_coordinates,omitempty"`
 }
 
 func (service *workflowService) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {

@@ -105,32 +105,55 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 		responseStatus := 200
 		switch command.Classification {
 		case recoveryClassificationAmbiguous:
-			if locked.ApplyState != "pending" || locked.ImportRunState != string(ImportRunApplying) ||
-				locked.PublishLedgerID.Valid || locked.ReceiptApplyLedgerID.Valid ||
-				locked.StoredResponseState == "completed" || len(locked.StoredResponseBody) != 0 || locked.AuditCount != 0 {
+			noEffect := !locked.PublishLedgerID.Valid && !locked.ReceiptApplyLedgerID.Valid && locked.StoredResponseState != "completed" && len(locked.StoredResponseBody) == 0 && locked.AuditCount == 0
+			switch {
+			case locked.ApplyState == "pending" && locked.ImportRunState == string(ImportRunApplying) && noEffect:
+				if _, err := queries.InsertCatalogApplyRecoveryEvidence(ctx, tx, recoveryEvidenceParams(ids, evidenceID(command.RecoveryEvidenceID), applyLedgerID, importRunID, locked.Version, locked.ApplyImportRunVersion, locked.ApplyState, recoveryClassificationAmbiguous, protectedRef, auditDigest, scope.ActorID, locked.AttemptFenceDigest, pgtype.UUID{}, pgtype.Text{}, "repair_required")); err != nil {
+					return err
+				}
+				classified, err := queries.ClassifyCatalogApplyFailure(ctx, tx, db.ClassifyCatalogApplyFailureParams{
+					TargetApplyState: "repair_required", ProtectedActionAuditRef: protectedRef, RecoveryEvidenceID: evidenceID(command.RecoveryEvidenceID),
+					TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ApplyLedgerID: applyLedgerID, ImportRunID: importRunID,
+					ExpectedVersion: locked.Version, AttemptFenceDigest: locked.AttemptFenceDigest,
+				})
+				if err != nil {
+					return err
+				}
+				transitioned, err := transitionRecoveryRun(ctx, queries, tx, ids, importRunID, run, ImportRunRepairRequired, pgtype.Timestamptz{})
+				if err != nil {
+					return err
+				}
+				response = RepairApplyResponse{ImportRunID: command.ImportRunID, ApplyLedgerID: command.ApplyLedgerID, RecoveryEvidenceID: command.RecoveryEvidenceID, State: ImportRunRepairRequired, RunVersion: uint64(transitioned.Version), ApplyVersion: uint64(classified.Version), Classification: recoveryClassificationAmbiguous}
+			case locked.ApplyState == "failed" && locked.ImportRunState == string(ImportRunApplyFailed) && !noEffect && locked.ReceiptApplyLedgerID.Valid && locked.ReceiptSourceImportRunID.Valid && postgresUUIDString(locked.ReceiptApplyLedgerID) == command.ApplyLedgerID && postgresUUIDString(locked.ReceiptSourceImportRunID) == command.ImportRunID && (locked.ReceiptClassification == string(ReceiptFailed) || locked.ReceiptClassification == string(ReceiptRolledBack)) && locked.StoredResponseState != "completed" && len(locked.StoredResponseBody) == 0 && locked.AuditCount == 0:
+				if _, err := queries.InsertCatalogApplyRecoveryEvidence(ctx, tx, recoveryEvidenceParams(ids, evidenceID(command.RecoveryEvidenceID), applyLedgerID, importRunID, locked.Version, locked.ApplyImportRunVersion, locked.ApplyState, recoveryClassificationAmbiguous, protectedRef, auditDigest, scope.ActorID, locked.AttemptFenceDigest, pgtype.UUID{}, pgtype.Text{}, "repair_required")); err != nil {
+					return err
+				}
+				classified, err := queries.PromoteFailedCatalogApplyToRepairRequired(ctx, tx, db.PromoteFailedCatalogApplyToRepairRequiredParams{
+					ProtectedActionAuditRef: protectedRef, RecoveryEvidenceID: evidenceID(command.RecoveryEvidenceID), TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					ApplyLedgerID: applyLedgerID, ImportRunID: importRunID, ExpectedVersion: locked.Version, AttemptFenceDigest: locked.AttemptFenceDigest,
+				})
+				if err != nil {
+					return err
+				}
+				transitioned, err := transitionRecoveryRun(ctx, queries, tx, ids, importRunID, run, ImportRunRepairRequired, pgtype.Timestamptz{})
+				if err != nil {
+					return err
+				}
+				response = RepairApplyResponse{ImportRunID: command.ImportRunID, ApplyLedgerID: command.ApplyLedgerID, RecoveryEvidenceID: command.RecoveryEvidenceID, State: ImportRunRepairRequired, RunVersion: uint64(transitioned.Version), ApplyVersion: uint64(classified.Version), Classification: recoveryClassificationAmbiguous}
+			case locked.ApplyState == "repair_required" && locked.ImportRunState == string(ImportRunRepairRequired) && locked.ReceiptApplyLedgerID.Valid && locked.ReceiptSourceImportRunID.Valid && postgresUUIDString(locked.ReceiptApplyLedgerID) == command.ApplyLedgerID && postgresUUIDString(locked.ReceiptSourceImportRunID) == command.ImportRunID && locked.ReceiptClassification == string(ReceiptRepairRequired) && locked.StoredResponseState != "completed" && len(locked.StoredResponseBody) == 0 && locked.AuditCount == 0:
+				if _, err := queries.InsertCatalogApplyRecoveryEvidence(ctx, tx, recoveryEvidenceParams(ids, evidenceID(command.RecoveryEvidenceID), applyLedgerID, importRunID, locked.Version, locked.ApplyImportRunVersion, locked.ApplyState, recoveryClassificationAmbiguous, protectedRef, auditDigest, scope.ActorID, locked.AttemptFenceDigest, pgtype.UUID{}, pgtype.Text{}, "repair_required")); err != nil {
+					return err
+				}
+				response = RepairApplyResponse{ImportRunID: command.ImportRunID, ApplyLedgerID: command.ApplyLedgerID, RecoveryEvidenceID: command.RecoveryEvidenceID, State: ImportRunRepairRequired, RunVersion: uint64(run.Version), ApplyVersion: uint64(locked.Version), Classification: recoveryClassificationAmbiguous}
+			default:
 				return applyFailedProblem()
 			}
-			if _, err := queries.InsertCatalogApplyRecoveryEvidence(ctx, tx, recoveryEvidenceParams(ids, evidenceID(command.RecoveryEvidenceID), applyLedgerID, importRunID, locked.Version, locked.ApplyImportRunVersion, locked.ApplyState, recoveryClassificationAmbiguous, protectedRef, auditDigest, scope.ActorID, locked.AttemptFenceDigest, pgtype.UUID{}, pgtype.Text{}, "repair_required")); err != nil {
-				return err
-			}
-			classified, err := queries.ClassifyCatalogApplyFailure(ctx, tx, db.ClassifyCatalogApplyFailureParams{
-				TargetApplyState: "repair_required", ProtectedActionAuditRef: protectedRef, RecoveryEvidenceID: evidenceID(command.RecoveryEvidenceID),
-				TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ApplyLedgerID: applyLedgerID, ImportRunID: importRunID,
-				ExpectedVersion: locked.Version, AttemptFenceDigest: locked.AttemptFenceDigest,
-			})
-			if err != nil {
-				return err
-			}
-			transitioned, err := transitionRecoveryRun(ctx, queries, tx, ids, importRunID, run, ImportRunRepairRequired, pgtype.Timestamptz{})
-			if err != nil {
-				return err
-			}
-			response = RepairApplyResponse{ImportRunID: command.ImportRunID, ApplyLedgerID: command.ApplyLedgerID, RecoveryEvidenceID: command.RecoveryEvidenceID, State: ImportRunRepairRequired, RunVersion: uint64(transitioned.Version), ApplyVersion: uint64(classified.Version), Classification: recoveryClassificationAmbiguous}
 
 		case recoveryClassificationRollback:
 			if locked.PublishLedgerID.Valid || locked.ReceiptApplyLedgerID.Valid ||
 				locked.StoredResponseState == "completed" || len(locked.StoredResponseBody) != 0 || locked.AuditCount != 0 ||
-				(locked.ApplyState != "failed" && locked.ApplyState != "repair_required") || locked.ImportRunState != string(ImportRunRepairRequired) {
+				!catalogApplyTerminalFactsAbsent(locked) ||
+				(locked.ApplyState != "failed" && locked.ApplyState != "repair_required") || (locked.ImportRunState != string(ImportRunRepairRequired) && locked.ImportRunState != string(ImportRunApplyFailed)) {
 				return applyFailedProblem()
 			}
 			if _, err := queries.InsertCatalogApplyRecoveryEvidence(ctx, tx, recoveryEvidenceParams(ids, evidenceID(command.RecoveryEvidenceID), applyLedgerID, importRunID, locked.Version, locked.ApplyImportRunVersion, locked.ApplyState, recoveryClassificationRollback, protectedRef, auditDigest, scope.ActorID, newFence, pgtype.UUID{}, pgtype.Text{}, "pending")); err != nil {
@@ -156,7 +179,10 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 				locked.ReceiptBeforeHash != command.BeforeHash || locked.ReceiptAfterHash != command.AfterHash {
 				return applyFailedProblem()
 			}
-			if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+			if locked.ImportRunVersion <= 1 || locked.Version <= 1 {
+				return applyFailedProblem()
+			}
+			if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err != nil {
 				return err
 			}
 			committedBody = append([]byte(nil), locked.StoredResponseBody...)
@@ -206,6 +232,18 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 	return result, err
 }
 
+func catalogApplyTerminalFactsAbsent(locked db.LockCatalogApplyRecoveryContextRow) bool {
+	return !locked.CreatedProductCount.Valid &&
+		!locked.UpdatedListingCount.Valid &&
+		!locked.UpdatedStockCount.Valid &&
+		!locked.StockRebaseExceptionCount.Valid &&
+		!locked.BeforeHash.Valid &&
+		!locked.AfterHash.Valid &&
+		!locked.AppliedAt.Valid &&
+		!locked.CatalogPublishLedgerID.Valid &&
+		!locked.CatalogPublishInputHash.Valid
+}
+
 func verifyRepairReplay(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope, command RepairApplyCommand, replayed json.RawMessage) error {
 	evidenceID, err := postgresUUID(command.RecoveryEvidenceID)
 	if err != nil {
@@ -231,7 +269,10 @@ func verifyRepairReplay(ctx context.Context, tx db.Tx, queries *db.Queries, ids 
 		return applyFailedProblem()
 	}
 	if command.Classification == recoveryClassificationCommitted {
-		if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+		if locked.ImportRunVersion <= 2 || locked.Version <= 2 {
+			return applyFailedProblem()
+		}
+		if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-2), uint64(locked.Version-2)); err != nil {
 			return err
 		}
 		if locked.ApplyState != "rolled_forward" || locked.ImportRunState != string(ImportRunApplied) ||
@@ -240,6 +281,12 @@ func verifyRepairReplay(ctx context.Context, tx db.Tx, queries *db.Queries, ids 
 			!bytes.Equal(replayed, locked.StoredResponseBody) {
 			return applyFailedProblem()
 		}
+	} else if command.Classification == recoveryClassificationAmbiguous && locked.ApplyState == "repair_required" && locked.ImportRunState == string(ImportRunRepairRequired) && locked.ReceiptApplyLedgerID.Valid && locked.ReceiptSourceImportRunID.Valid && postgresUUIDString(locked.ReceiptApplyLedgerID) == command.ApplyLedgerID && postgresUUIDString(locked.ReceiptSourceImportRunID) == command.ImportRunID && (locked.ReceiptClassification == string(ReceiptRepairRequired) || locked.ReceiptClassification == string(ReceiptFailed) || locked.ReceiptClassification == string(ReceiptRolledBack)) && locked.StoredResponseState != "completed" && len(locked.StoredResponseBody) == 0 && locked.AuditCount == 0 {
+		// A durable repair-required receipt is already fail-closed. Replay the
+		// no-op escalation response without fabricating another transition.
+	} else if command.Classification == recoveryClassificationAmbiguous && locked.ApplyState == "repair_required" && locked.ImportRunState == string(ImportRunRepairRequired) &&
+		(locked.ReceiptApplyLedgerID.Valid || locked.ReceiptSourceImportRunID.Valid || locked.ReceiptClassification != "") {
+		return applyFailedProblem()
 	} else if locked.PublishLedgerID.Valid || locked.ReceiptApplyLedgerID.Valid ||
 		locked.StoredResponseState == "completed" || len(locked.StoredResponseBody) != 0 || locked.AuditCount != 0 ||
 		!locked.IdentityBindingSetHash.Valid || locked.IdentityBindingSetHash.String != command.Agreement.IdentityBindingSetHash {
@@ -302,7 +349,7 @@ type durableApplyAuditFacts struct {
 	StockRebaseExceptionCount int32  `json:"stock_rebase_exception_count"`
 }
 
-func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow, command RepairApplyCommand) (ApplyImportResponse, error) {
+func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow, command RepairApplyCommand, expectedRunVersion, expectedApplyVersion uint64) (ApplyImportResponse, error) {
 	fail := func() (ApplyImportResponse, error) { return ApplyImportResponse{}, applyFailedProblem() }
 	if command.Agreement.ApplyLedgerID != command.ApplyLedgerID ||
 		locked.CatalogPublishRowsHash != command.CatalogPublishRowsHash ||
@@ -336,10 +383,8 @@ func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow
 	if err != nil || storedHash != command.Agreement.StoredResponseHash {
 		return fail()
 	}
-	var stored ApplyImportResponse
-	decoder := json.NewDecoder(bytes.NewReader(locked.StoredResponseBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&stored); err != nil || decoder.More() {
+	stored, err := decodeStrictStoredApplyResponse(locked.StoredResponseBody)
+	if err != nil {
 		return fail()
 	}
 	appliedAt, err := time.Parse(time.RFC3339Nano, stored.Catalog.AppliedAt)
@@ -350,6 +395,7 @@ func validateCommittedApplyRecovery(locked db.LockCatalogApplyRecoveryContextRow
 		stored.CatalogPublishInputHash != command.Agreement.CatalogPublishInputHash ||
 		stored.IdentityBindingSetHash != command.Agreement.IdentityBindingSetHash ||
 		stored.Classification != "applied" || stored.State != ImportRunApplied ||
+		expectedRunVersion == 0 || expectedApplyVersion == 0 || stored.RunVersion != expectedRunVersion || stored.ApplyVersion != expectedApplyVersion ||
 		stored.Catalog.PublishLedgerID != command.Agreement.CatalogPublishLedgerID ||
 		stored.Catalog.SourceImportRunID != command.ImportRunID ||
 		stored.Catalog.IdentityBindingSetHash != command.Agreement.IdentityBindingSetHash ||

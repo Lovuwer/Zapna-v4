@@ -164,6 +164,8 @@ func TestApplyOutcomeFailureAndRepairNeverInferSuccess(t *testing.T) {
 		{ImportRunApplyFailed, ApplyStateFailed, ReceiptFailed},
 		{ImportRunApplyFailed, ApplyStateFailed, ReceiptRolledBack},
 		{ImportRunRepairRequired, ApplyStateRepairRequired, ReceiptRepairRequired},
+		{ImportRunRepairRequired, ApplyStateRepairRequired, ReceiptFailed},
+		{ImportRunRepairRequired, ApplyStateRepairRequired, ReceiptRolledBack},
 	} {
 		row := applyOutcomePendingRaw(test.runState)
 		*row.applyState = string(test.apply)
