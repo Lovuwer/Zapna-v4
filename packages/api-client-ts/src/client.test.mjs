@@ -26,9 +26,11 @@ const metadata = {
 
 test("V2-033 generated client publishes the exact closed import kind union", async () => {
   const generated = await readFile(new URL("./generated/core.ts", import.meta.url), "utf8");
-  assert.equal(
-    generated.match(/import_kind: "stock_sheet" \| "fresh_produce_sheet";/g)?.length,
-    3
+  const importKindDeclarations = generated.match(/^\s+import_kind: [^;]+;/gm) ?? [];
+  assert.ok(importKindDeclarations.length >= 3);
+  assert.deepEqual(
+    new Set(importKindDeclarations.map((declaration) => declaration.trim())),
+    new Set(['import_kind: "stock_sheet" | "fresh_produce_sheet";'])
   );
   assert.doesNotMatch(generated, /CreateImportParseRunRequest: \{[^}]*import_kind:/);
 });

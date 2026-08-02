@@ -136,7 +136,7 @@ func (service *ParseRunReadService) Summary(ctx context.Context, request ParseRu
 		recordParserSecurityError(err)
 		return ParseRunSummary{}, err
 	}
-	if !validImportKind(summary.ImportKind) {
+	if !validImportKind(summary.ImportKind) || summary.Version < 1 {
 		return ParseRunSummary{}, ErrParseRunReadDependency
 	}
 	if err := service.writeAudit(ctx, request, parseRunID, parseRunSummaryOperationID, authz.CapabilityImportParserParseRead, "import.parse_run.summary.read", map[string]any{"state": string(summary.State), "import_kind": string(summary.ImportKind)}); err != nil {
@@ -161,7 +161,7 @@ func (service *ParseRunReadService) Rows(ctx context.Context, request ParseRunRe
 	if summary.State != RunStateStaged {
 		return ParseRunRowsResult{}, ErrParseRunReadNotFound
 	}
-	if !validImportKind(summary.ImportKind) {
+	if !validImportKind(summary.ImportKind) || summary.Version < 1 {
 		return ParseRunRowsResult{}, ErrParseRunReadDependency
 	}
 	if options.IncludeRaw {

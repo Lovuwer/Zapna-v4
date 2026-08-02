@@ -667,6 +667,7 @@ type ImportParseRunCreated struct {
 	SourceFormat  ImportParserSourceFormat `json:"source_format"`
 	ImportKind    ImportParserImportKind   `json:"import_kind"`
 	ParserVersion string                   `json:"parser_version"`
+	Version       uint64                   `json:"version,omitempty" minimum:"1"`
 }
 
 type CreateImportParseRunEnvelope struct {
@@ -679,6 +680,7 @@ type ImportParseRunSummary struct {
 	UploadID       ImportParserUUID         `json:"upload_id"`
 	UploadSHA256   ImportParserDigest       `json:"upload_sha256"`
 	ParserVersion  string                   `json:"parser_version"`
+	Version        uint64                   `json:"version,omitempty" minimum:"1"`
 	State          ImportParserRunState     `json:"state"`
 	SourceFormat   ImportParserSourceFormat `json:"source_format"`
 	ImportKind     ImportParserImportKind   `json:"import_kind"`
@@ -2456,6 +2458,7 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 				SourceFormat:  "csv",
 				ImportKind:    "stock_sheet",
 				ParserVersion: "v2-033.1",
+				Version:       1,
 			},
 			Meta: sampleResponseMeta(),
 		}}, nil
@@ -2469,7 +2472,7 @@ func registerV2033ImportParserDocumentationRoutes(app huma.API) {
 				Data: ImportParseRunSummary{
 					ParseRunID: "11111111-1111-4111-8111-111111111111", UploadID: "22222222-2222-4222-8222-222222222222",
 					UploadSHA256:  sampleImportParserDigest,
-					ParserVersion: "v2-033.1", State: "staged", SourceFormat: "csv",
+					ParserVersion: "v2-033.1", Version: 1, State: "staged", SourceFormat: "csv",
 					ImportKind:    "stock_sheet",
 					RowCountTotal: 1, RowCountStaged: 1, CreatedAt: now, UpdatedAt: now,
 				},

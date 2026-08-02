@@ -110,6 +110,38 @@ func TestOpenAPIV2033ImportKindIsRequiredClosedRuntimeLineageOnly(t *testing.T) 
 	}
 }
 
+func TestOpenAPIV2033PublishesDurableParseRunVersionOnCreateAndSummary(t *testing.T) {
+	doc, err := api.BuildOpenAPIDocument(buildinfo.Info{
+		Service: "core", Version: "v1", Owner: "Backend/SRE",
+		BuildSHA: "abc1234", SchemaVersion: "core.v1",
+	})
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, schemaName := range []string{"ImportParseRunCreated", "ImportParseRunSummary"} {
+		t.Run(schemaName, func(t *testing.T) {
+			schema := schemas[schemaName].(map[string]any)
+			properties := schema["properties"].(map[string]any)
+			version, ok := properties["version"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s.version is missing", schemaName)
+			}
+			if version["type"] != "integer" || version["minimum"] != float64(1) {
+				t.Fatalf("%s.version = %#v, want integer minimum 1", schemaName, version)
+			}
+			if required, ok := schema["required"].([]any); !ok || slices.Contains(stringifyAny(required), "version") {
+				t.Fatalf("%s.version must remain optional for additive compatibility: %#v", schemaName, schema["required"])
+			}
+		})
+	}
+
+	request := schemas["CreateImportParseRunRequest"].(map[string]any)
+	if _, ok := request["properties"].(map[string]any)["version"]; ok {
+		t.Fatal("CreateImportParseRunRequest must not accept a parse-run version")
+	}
+}
+
 func stringify[T ~string](values []T) []string {
 	result := make([]string, len(values))
 	for index, value := range values {

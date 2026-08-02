@@ -319,6 +319,11 @@ func TestOpenAPIV2033ExamplesPublishRequiredSafeImportKind(t *testing.T) {
 			if routeExample["import_kind"] != "stock_sheet" || responseExample["import_kind"] != "stock_sheet" {
 				t.Fatalf("examples must publish matching safe import_kind: route=%#v response=%#v", routeExample, responseExample)
 			}
+			if test.path == "/v1/imports/parse-runs" || test.path == "/v1/imports/parse-runs/{parse_run_id}" {
+				if routeExample["version"] != 1 {
+					t.Fatalf("parse-run route examples must publish durable version 1: route=%#v", routeExample)
+				}
+			}
 		})
 	}
 }
