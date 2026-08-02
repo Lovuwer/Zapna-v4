@@ -275,7 +275,8 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 	if !decodeCatalogImportBody(w, request.RequestID, r, &body) {
 		return
 	}
-	if body.ExpectedRunVersion == 0 || !canonicalCatalogUUID(body.ParseRunID) || body.ParseRunVersion == 0 ||
+	runID := strings.TrimSpace(chi.URLParam(r, "import_run_id"))
+	if !canonicalCatalogUUID(runID) || body.ExpectedRunVersion == 0 || !canonicalCatalogUUID(body.ParseRunID) || body.ParseRunVersion == 0 ||
 		!body.StockMutationMode.Valid() || !validMappingProfileBinding(body.MappingProfile) {
 		writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
 		return
@@ -301,7 +302,7 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 		return
 	}
 	result, err := handlers.config.Service.Validate(r.Context(), request.scope(), ValidateCommand{
-		ImportRunID: strings.TrimSpace(chi.URLParam(r, "import_run_id")), ExpectedRunVersion: body.ExpectedRunVersion,
+		ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion,
 		IdempotencyKey: key, Input: PreviewInput{
 			TenantID: request.Scope.TenantID, StoreID: request.Scope.StoreID, OutletID: request.Scope.OutletID,
 			ParseRunID: body.ParseRunID, ParseRunVersion: body.ParseRunVersion, MappingProfile: body.MappingProfile,
@@ -728,6 +729,10 @@ func catalogImportProblemCode(err error) string {
 	switch {
 	case errors.Is(err, ErrCapabilityRequired):
 		return "auth.capability_denied"
+	case errors.Is(err, idempotency.ErrWrongRequestHash):
+		return "idempotency.key_reuse"
+	case errors.Is(err, idempotency.ErrRestartNotAllowed):
+		return "idempotency.in_progress"
 	case errors.Is(err, ErrImportRunNotFound), errors.Is(err, ErrDecisionCoordinateNotFound):
 		return "object.not_found"
 	case errors.Is(err, ErrInvalidDomainValue), errors.Is(err, ErrCatalogIdentityBindingInvalid), errors.Is(err, ErrObservationInvalid), errors.Is(err, ErrObservationHashMismatch), errors.Is(err, ErrInvalidSealedResult):
