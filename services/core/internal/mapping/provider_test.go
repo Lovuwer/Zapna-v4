@@ -1,7 +1,9 @@
 package mapping
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -82,6 +84,13 @@ func TestStructuredOutputStrictSchema(t *testing.T) {
 	}
 	bad := []string{
 		validStructuredOutput() + ` trailing`,
+		`{"schema_version":"v2-035-mapping-output-v1"}`,
+		`{"schema_version":"v2-035-mapping-output-v1","suggestions":null}`,
+		`{"schema_version":"v2-035-mapping-output-v1","schema_version":"v2-035-mapping-output-v1","suggestions":[]}`,
+		`{"SCHEMA_VERSION":"v2-035-mapping-output-v1","suggestions":[]}`,
+		`{"schema_version":"v-next","SCHEMA_VERSION":"v2-035-mapping-output-v1","suggestions":[]}`,
+		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","type":"column_mapping","source_ref":"column:1","target":"display_name","suggested_value":"","confidence":95,"reason_code":"provider_header_match_v1"}]}`,
+		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"TYPE":"column_mapping","source_ref":"column:1","target":"display_name","suggested_value":"","confidence":95,"reason_code":"provider_header_match_v1"}]}`,
 		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[],"unknown":true}`,
 		`{"schema_version":"v-next","suggestions":[]}`,
 		`{"schema_version":"v2-035-mapping-output-v1","suggestions":[{"type":"column_mapping","source_ref":"foreign","target":"display_name","suggested_value":"","confidence":90,"reason_code":"x"}]}`,
@@ -110,6 +119,10 @@ func TestGeminiProviderRejectsUnsafePromptBeforeTransport(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	configuredTransport, ok := provider.client.Transport.(*http.Transport)
+	if !ok || configuredTransport.ResponseHeaderTimeout != time.Second {
+		t.Fatalf("response header timeout = %#v, want provider deadline", configuredTransport)
 	}
 	provider.client.Transport = transport
 	for _, encoded := range []string{
@@ -173,12 +186,45 @@ func TestGeminiEndpointRejectsHostileVariants(t *testing.T) {
 
 func TestGeminiProviderSendsKeyOnlyInHeaderAndValidatesOutput(t *testing.T) {
 	const key = "test-secret-key"
+	seenKinds := make(map[importparser.ImportKind]bool)
 	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if strings.Contains(request.URL.String(), key) {
 			t.Fatal("key leaked into URL")
 		}
 		if request.Header.Get("x-goog-api-key") != key {
 			t.Fatal("key header missing")
+		}
+		rawRequest, err := io.ReadAll(request.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(rawRequest), key) {
+			t.Fatal("key leaked into request body")
+		}
+		var requestBody struct {
+			GenerationConfig struct {
+				ResponseMimeType string         `json:"responseMimeType"`
+				ResponseSchema   map[string]any `json:"responseSchema"`
+			} `json:"generationConfig"`
+		}
+		if err := json.Unmarshal(rawRequest, &requestBody); err != nil {
+			t.Fatal(err)
+		}
+		if requestBody.GenerationConfig.ResponseMimeType != "application/json" ||
+			requestBody.GenerationConfig.ResponseSchema["type"] != "OBJECT" {
+			t.Fatalf("structured response contract missing: %#v", requestBody.GenerationConfig)
+		}
+		if bytes.Contains(rawRequest, []byte(`"rows"`)) ||
+			bytes.Contains(rawRequest, []byte("Tomato")) {
+			t.Fatalf("column-only Gemini request included unnecessary row data: %s", rawRequest)
+		}
+		for _, kind := range []importparser.ImportKind{
+			importparser.ImportKindStockSheet,
+			importparser.ImportKindFreshProduceSheet,
+		} {
+			if bytes.Contains(rawRequest, []byte(kind)) {
+				seenKinds[kind] = true
+			}
 		}
 		body := `{"candidates":[{"content":{"parts":[{"text":` +
 			quoteJSON(validStructuredOutput()) + `}]}}]}`
@@ -196,9 +242,26 @@ func TestGeminiProviderSendsKeyOnlyInHeaderAndValidatesOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider.client.Transport = transport
-	suggestions, err := provider.Suggest(context.Background(), providerTestInput())
-	if err != nil || len(suggestions) != 1 {
-		t.Fatalf("suggestions=%#v err=%v", suggestions, err)
+	for _, kind := range []importparser.ImportKind{
+		importparser.ImportKindStockSheet,
+		importparser.ImportKindFreshProduceSheet,
+	} {
+		input, inputErr := newProviderInput(trustedSample(kind), []TargetField{TargetDisplayName})
+		if inputErr != nil {
+			t.Fatal(inputErr)
+		}
+		suggestions, suggestErr := provider.Suggest(context.Background(), input)
+		if suggestErr != nil || len(suggestions) != 1 {
+			t.Fatalf("kind=%s suggestions=%#v err=%v", kind, suggestions, suggestErr)
+		}
+	}
+	for _, kind := range []importparser.ImportKind{
+		importparser.ImportKindStockSheet,
+		importparser.ImportKindFreshProduceSheet,
+	} {
+		if !seenKinds[kind] {
+			t.Errorf("Gemini request did not carry import kind %s", kind)
+		}
 	}
 }
 
