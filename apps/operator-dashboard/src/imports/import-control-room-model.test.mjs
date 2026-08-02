@@ -5,6 +5,10 @@ import {
   toImportControlRoomProjection
 } from "./import-control-room-model.ts";
 
+const hashA = `sha256:${"a".repeat(64)}`;
+const hashB = `sha256:${"b".repeat(64)}`;
+const hashC = `sha256:${"c".repeat(64)}`;
+
 const knownProjectionFixtures = [
   { state: "loading", version: 1 },
   { state: "empty", version: 2 },
@@ -20,14 +24,14 @@ const knownProjectionFixtures = [
     state: "validation_blocked",
     version: 7,
     import_run_id: "import-1",
-    preview_hash: "preview-hash-1",
+    preview_hash: hashA,
     blocking_issue_count: 2
   },
   {
     state: "partial_acceptance",
     version: 8,
     import_run_id: "import-1",
-    preview_hash: "preview-hash-2",
+    preview_hash: hashB,
     accepted_count: 7,
     rejected_count: 2,
     held_count: 1
@@ -36,7 +40,7 @@ const knownProjectionFixtures = [
     state: "awaiting_approval",
     version: 9,
     import_run_id: "import-1",
-    preview_hash: "preview-hash-3",
+    preview_hash: hashC,
     approved_row_count: 7
   },
   { state: "applying", version: 10, import_run_id: "import-1", apply_ledger_id: "ledger-1" },
@@ -85,7 +89,9 @@ test("projection mapper retains safe opaque evidence and drops sensitive source 
     upload_id: "upload-1",
     parse_run_id: "parse-1",
     row_count: 12,
-    projection_hash: "safe-projection-hash",
+    preview_hash: hashA,
+    identity_binding_set_hash: hashB,
+    approved_decision_set_hash: hashC,
     audit: {
       action: "parse.completed",
       occurred_at: "2026-07-30T10:00:00.000Z",
@@ -101,7 +107,9 @@ test("projection mapper retains safe opaque evidence and drops sensitive source 
   });
 
   assert.equal(projection.kind, "staged");
-  assert.equal(projection.projectionHash, "safe-projection-hash");
+  assert.equal(projection.previewHash, hashA);
+  assert.equal(projection.approvedDecisionSetHash, hashC);
+  assert.equal(projection.identityBindingSetHash, hashB);
   assert.deepEqual(projection.audit, {
     action: "parse.completed",
     occurredAt: "2026-07-30T10:00:00.000Z",
@@ -111,6 +119,49 @@ test("projection mapper retains safe opaque evidence and drops sensitive source 
   const serialized = JSON.stringify(projection);
   for (const forbidden of ["raw_upload", "prompt", "response", "signed_url", "secret", "customer_phone", "+919999999999"]) {
     assert.equal(serialized.includes(forbidden), false, forbidden);
+  }
+});
+
+test("run-summary boundary preserves named hashes and enforces the Plan 08 matrix", () => {
+  const preApproval = toImportControlRoomProjection({
+    state: "mapping",
+    import_run_state: "review_in_progress",
+    version: 6,
+    parse_run_id: "parse-1",
+    mapping_run_id: "mapping-1",
+    reviewed_count: 2,
+    suggestion_count: 5,
+    preview_hash: hashA,
+    identity_binding_set_hash: hashB
+  });
+  assert.equal(preApproval.kind, "mapping");
+  assert.equal(preApproval.previewHash, hashA);
+  assert.equal(preApproval.identityBindingSetHash, hashB);
+
+  const approved = toImportControlRoomProjection({
+    state: "awaiting_approval",
+    import_run_state: "approved",
+    version: 7,
+    import_run_id: "import-1",
+    preview_hash: hashA,
+    approved_decision_set_hash: hashB,
+    identity_binding_set_hash: hashC,
+    approved_row_count: 7
+  });
+  assert.equal(approved.kind, "awaiting_approval");
+  assert.equal(approved.previewHash, hashA);
+  assert.equal(approved.approvedDecisionSetHash, hashB);
+  assert.equal(approved.identityBindingSetHash, hashC);
+
+  const invalid = [
+    { state: "mapping", import_run_state: "created", version: 6, parse_run_id: "parse-1", mapping_run_id: "mapping-1", reviewed_count: 2, suggestion_count: 5, preview_hash: hashA },
+    { state: "mapping", import_run_state: "preview_ready", version: 6, parse_run_id: "parse-1", mapping_run_id: "mapping-1", reviewed_count: 2, suggestion_count: 5 },
+    { state: "awaiting_approval", import_run_state: "approved", version: 7, import_run_id: "import-1", preview_hash: hashA, approved_decision_set_hash: hashB, approved_row_count: 7 },
+    { state: "awaiting_approval", import_run_state: "approved", version: 7, import_run_id: "import-1", preview_hash: hashA, approved_decision_set_hash: hashB, identity_binding_set_hash: "sha256:ABC", approved_row_count: 7 },
+    { state: "awaiting_approval", import_run_state: "approved", version: 0, import_run_id: "import-1", preview_hash: hashA, approved_decision_set_hash: hashB, identity_binding_set_hash: hashC, approved_row_count: 7 }
+  ];
+  for (const fixture of invalid) {
+    assert.equal(toImportControlRoomProjection(fixture).problem?.code, "contract.incompatible");
   }
 });
 
