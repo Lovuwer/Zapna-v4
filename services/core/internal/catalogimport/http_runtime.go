@@ -241,7 +241,7 @@ func (handlers *HTTPHandlers) CreateRun(w http.ResponseWriter, r *http.Request) 
 		writeCatalogImportProblem(w, request.RequestID, "system.dependency_unready")
 		return
 	}
-	writeCatalogImportJSON(w, http.StatusCreated, catalogImportEnvelope[importRunWire]{Data: importRunFromCreate(result), Meta: handlers.meta(request.RequestID)})
+	writeCatalogImportJSON(w, http.StatusCreated, catalogImportEnvelope[importRunWire]{Data: importRunWireFromCreate(result), Meta: handlers.meta(request.RequestID)})
 }
 
 func (handlers *HTTPHandlers) ReadRun(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +312,7 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 		writeCatalogImportError(w, request.RequestID, err)
 		return
 	}
-	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[importRunWire]{Data: importRunFromCreate(result), Meta: handlers.meta(request.RequestID)})
+	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[importRunWire]{Data: importRunWireFromCreate(result), Meta: handlers.meta(request.RequestID)})
 }
 
 func (handlers *HTTPHandlers) PreviewRun(w http.ResponseWriter, r *http.Request) {
@@ -465,14 +465,12 @@ func (handlers *HTTPHandlers) Approve(w http.ResponseWriter, r *http.Request) {
 	if !decodeCatalogImportBody(w, request.RequestID, r, &body) {
 		return
 	}
-	if !canonicalCatalogUUID(body.ImportRunID) {
-		body.ImportRunID = strings.TrimSpace(chi.URLParam(r, "import_run_id"))
-	}
-	if !canonicalCatalogUUID(body.ImportRunID) || body.ExpectedRunVersion == 0 {
+	runID := strings.TrimSpace(chi.URLParam(r, "import_run_id"))
+	if !canonicalCatalogUUID(runID) || body.ExpectedRunVersion == 0 {
 		writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
 		return
 	}
-	authorization, ok := handlers.authorizeProtected(w, r, request, authstepup.StepUpActionCatalogImportApprove, string(CapabilityApprove), "/v1/catalog-import/runs/{import_run_id}/approve", body.ImportRunID, body.ExpectedRunVersion)
+	authorization, ok := handlers.authorizeProtected(w, r, request, authstepup.StepUpActionCatalogImportApprove, string(CapabilityApprove), "/v1/catalog-import/runs/{import_run_id}/approve", runID, body.ExpectedRunVersion)
 	if !ok {
 		return
 	}
@@ -480,7 +478,7 @@ func (handlers *HTTPHandlers) Approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.Approve(r.Context(), request.scope(), ApprovalCommand{ImportRunID: body.ImportRunID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedPreviewHash: body.ExpectedPreviewHash, ApprovalEvidenceRef: body.ApprovalEvidenceRef, IdempotencyKey: key, Authorization: authorization})
+	result, err := handlers.config.Service.Approve(r.Context(), request.scope(), ApprovalCommand{ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedPreviewHash: body.ExpectedPreviewHash, ApprovalEvidenceRef: body.ApprovalEvidenceRef, IdempotencyKey: key, Authorization: authorization})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
 		return
@@ -595,7 +593,7 @@ func (handlers *HTTPHandlers) authorized(w http.ResponseWriter, r *http.Request,
 	if request.RequestID == "" {
 		request.RequestID = requestID
 	}
-	if err != nil || !request.Scope.valid() || request.Actor.ID == "" || request.Actor.ID != request.AuthContext.ActorID || !request.Actor.HasTenantMembership(request.Scope.TenantID) {
+	if err != nil || !validCatalogImportScope(request.Scope) || request.Actor.ID == "" || request.Actor.ID != request.AuthContext.ActorID || !request.Actor.HasTenantMembership(request.Scope.TenantID) {
 		writeCatalogImportProblem(w, requestID, "object.not_found")
 		return HTTPRequest{}, false
 	}
@@ -625,7 +623,7 @@ func (body catalogEntityRequestBody) product() catalog.CatalogEntityIdentityRequ
 	return catalog.CatalogEntityIdentityRequest{Disposition: body.Disposition, SelectedID: body.SelectedID, ExpectedVersion: body.ExpectedVersion, RenameIntent: body.RenameIntent, ApprovedName: body.ApprovedName}
 }
 
-func importRunFromCreate(value ImportRun) importRunWire {
+func importRunWireFromCreate(value ImportRun) importRunWire {
 	return importRunWire{ImportRunID: value.ImportRunID, State: value.State, Version: value.Version, PreviewHash: value.PreviewHash, ApprovedDecisionSetHash: value.ApprovedDecisionSetHash, IdentityBindingSetHash: value.IdentityBindingSetHash}
 }
 
@@ -655,6 +653,10 @@ func decodePreviewCursor(value string) (RowCoordinate, error) {
 func canonicalCatalogUUID(value string) bool {
 	parsed, err := uuid.Parse(strings.TrimSpace(value))
 	return err == nil && parsed.String() == strings.TrimSpace(value)
+}
+
+func validCatalogImportScope(scope Scope) bool {
+	return canonicalCatalogUUID(scope.TenantID) && canonicalCatalogUUID(scope.StoreID) && canonicalCatalogUUID(scope.OutletID) && scope.RequestID != "" && scope.ActorID != ""
 }
 
 func catalogImportIdempotencyKey(w http.ResponseWriter, requestID string, r *http.Request) (string, bool) {
