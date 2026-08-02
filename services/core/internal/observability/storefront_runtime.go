@@ -91,6 +91,8 @@ var storefrontMetricNames = setOf(
 	"import_parser_emergency_cancellations_total",
 	"import_parser_sample_scrubs_total",
 	"import_parser_handoff_denials_total",
+	"mapping_provider_jobs_total",
+	"mapping_provider_duration_seconds",
 )
 
 var catalogMetricReasonCodes = setOf(
@@ -115,6 +117,11 @@ var importParserMetricResults = setOf(
 	"physical", "staged", "error", "scrubbed", "denied", "retry",
 )
 var importParserRowResults = setOf("physical", "staged", "error")
+var mappingMetricProviders = setOf("fake", "gemini")
+var mappingMetricOutcomes = setOf("completed", "retry", "cancelled", "rejected")
+var mappingMetricRetries = setOf("none", "transient", "permanent", "cancelled")
+var mappingMetricSchemas = setOf("v2-035-mapping-output-v1")
+var mappingMetricRules = setOf("v2-035-deterministic-v1")
 var uploadMetricEnvironments = setOf("test", "local", "ci", "staging", "production", "development")
 var uploadMetricKinds = setOf("stock_sheet", "fresh_produce_sheet", "product_image")
 var uploadMetricResults = setOf("accepted", "rejected", "success", "failure", "retry", "ready", "not_ready", "clean", "infected", "limit_exceeded", "reclaimed", "blocked")
@@ -466,9 +473,43 @@ func storefrontMetricLabelValueAllowed(name string, key string, value string) bo
 		default:
 			return false
 		}
+	case strings.HasPrefix(name, "mapping_provider_"):
+		switch key {
+		case "provider":
+			_, ok := mappingMetricProviders[value]
+			return ok
+		case "model":
+			return mappingMetricModelAllowed(value)
+		case "schema":
+			_, ok := mappingMetricSchemas[value]
+			return ok
+		case "rules":
+			_, ok := mappingMetricRules[value]
+			return ok
+		case "outcome":
+			_, ok := mappingMetricOutcomes[value]
+			return ok
+		case "retry":
+			_, ok := mappingMetricRetries[value]
+			return ok
+		default:
+			return false
+		}
 	default:
 		return true
 	}
+}
+
+func mappingMetricModelAllowed(value string) bool {
+	if len(value) < 1 || len(value) > 128 || value != strings.TrimSpace(value) {
+		return false
+	}
+	for _, character := range []byte(value) {
+		if character < 0x21 || character > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func storefrontMetricCounterFor(name string, typ string, labels []string, values []string, bounds []string) *storefrontMetricCounter {

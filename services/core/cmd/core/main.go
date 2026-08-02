@@ -35,11 +35,14 @@ import (
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
 	"github.com/zapna/core/internal/catalog"
+	"github.com/zapna/core/internal/catalogimport"
+	"github.com/zapna/core/internal/commercialconfig"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
@@ -50,128 +53,140 @@ import (
 type envLookup func(string) (string, bool)
 
 type runtimeConfig struct {
-	EmitOpenAPI                       string
-	Addr                              string
-	PublicAddr                        string
-	InternalAddr                      string
-	InternalTLSCertFile               string
-	InternalTLSKeyFile                string
-	InternalTLSClientCAFile           string
-	InternalTLSRequiredServerDNS      string
-	InternalTLSRequiredClientSAN      string
-	Environment                       string
-	Listener                          string
-	Readiness                         api.ReadinessChecker
-	MobileKillSwitch                  mobileKillSwitchConfig
-	ReadHeaderTimeout                 time.Duration
-	ReadTimeout                       time.Duration
-	WriteTimeout                      time.Duration
-	IdleTimeout                       time.Duration
-	ShutdownTimeout                   time.Duration
-	RegistryDatabaseURL               string
-	ParserRawDatabaseURL              string
-	ParseSampleTokenHash              string
-	ParseSampleActorID                string
-	ParseSampleTenantID               string
-	ParseSampleStoreID                string
-	ParseSampleOutletID               string
-	ParseHandoffTokenHash             string
-	ParseHandoffActorID               string
-	ParseHandoffTenantID              string
-	ParseHandoffStoreID               string
-	ParseHandoffOutletID              string
-	AdminBearerTokenSHA256            string
-	AdminCapabilities                 []string
-	AdminContextHMACSecret            string
-	SourceTruthGuardrailTokenHash     string
-	SourceTruthGuardrailStoreID       string
-	SourceTruthGuardrailOutletID      string
-	SourceTruthDiagnosticsTokenHash   string
-	SourceTruthDiagnosticsActorID     string
-	SourceTruthDiagnosticsStoreID     string
-	SourceTruthDiagnosticsOutletID    string
-	SourceTruthDiagnosticsCaseID      string
-	SourceTruthGuardrailChecksEnabled bool
-	SourceTruthImportEmergencyPause   bool
-	SourceTruthDiagnosticsEnabled     bool
-	CatalogPublishedReadsEnabled      bool
-	CatalogReadTokenHash              string
-	CatalogReadActorID                string
-	CatalogReadTenantID               string
-	CatalogReadActorType              string
-	CatalogReadCursorSecret           string
-	CatalogPublishApplyEnabled        bool
-	CatalogPublishTokenHash           string
-	CatalogPublishActorID             string
-	CatalogPublishTenantID            string
-	CatalogPublishStoreID             string
-	CatalogPublishOutletID            string
-	CatalogOperatorVisibilityEnabled  bool
-	CatalogOrderingEnabled            bool
-	CatalogEmergencyPauseNewOrders    bool
-	CatalogSnapshotTokenHash          string
-	CatalogSnapshotActorID            string
-	CatalogSnapshotTenantID           string
-	CatalogSnapshotStoreID            string
-	CatalogSnapshotOutletID           string
-	IdempotencyStore                  idempotency.Store
-	AuditWriter                       audit.Writer
-	CompatibilityTelemetryBackend     string
-	CompatibilityTelemetry            apiversioning.CompatibilityTelemetrySink
-	EASRolloutMetrics                 jobs.EASRolloutMetricsReader
-	StepUpJWKSProvider                authstepup.StepUpJWKSProvider
-	StepUpTokenIssuer                 string
-	StepUpSigningKey                  authstepup.StepUpSigningKey
-	StepUpSigningKeyConfigured        bool
-	AuthReferenceHMACSecret           string
-	KratosPublicURL                   string
-	KratosAdminURL                    string
-	KratosAdminBearerToken            string
-	UploadS3Region                    string
-	UploadS3Bucket                    string
-	UploadS3KMSKeyID                  string
-	UploadS3RawPrefix                 string
-	UploadS3VariantPrefix             string
-	UploadS3Endpoint                  string
-	UploadS3AddressingStyle           uploads.S3AddressingStyle
-	UploadS3TLSCAFile                 string
-	UploadS3ProviderConfigRequested   bool
-	UploadPublicBaseURL               string
-	UploadStorageRefKeyringFile       string
-	UploadSyntheticRuntime            bool
-	UploadStorageRefPrimaryID         string
-	UploadStorageRefPrimaryKeyBase64  string
-	UploadStorageRefDecryptKeysJSON   string
-	UploadFinalizerActorID            string
-	UploadClamdNetwork                string
-	UploadClamdAddress                string
-	UploadClamdDialTimeout            time.Duration
-	UploadClamdScanTimeout            time.Duration
-	UploadClamdMaximumStreamBytes     int64
-	UploadClamdMaxScanSizeBytes       int64
-	UploadClamdMaxFileSizeBytes       int64
-	UploadClamdMaxRecursion           int
-	UploadClamdMaxFiles               int
-	UploadClamdAlertExceedsMax        bool
-	UploadWorkerPollInterval          time.Duration
-	UploadWorkerBatchSize             int
-	UploadWorkerConcurrency           int
-	UploadReadyForParseTokenHash      string
-	UploadReadyForParseActorID        string
-	UploadReadyForParseTenantID       string
-	UploadReadyForParseStoreID        string
-	UploadReadyForParseOutletID       string
-	UploadReadyImageTokenHash         string
-	UploadReadyImageActorID           string
-	UploadReadyImageTenantID          string
-	UploadReadyImageStoreID           string
-	UploadReadyImageOutletID          string
-	UploadVariantOriginTokenHash      string
-	UploadVariantOriginActorID        string
-	UploadVariantOriginTenantID       string
-	UploadVariantOriginStoreID        string
-	UploadVariantOriginOutletID       string
-	UploadVariantOriginSpoolDirectory string
+	EmitOpenAPI                            string
+	Addr                                   string
+	PublicAddr                             string
+	InternalAddr                           string
+	InternalTLSCertFile                    string
+	InternalTLSKeyFile                     string
+	InternalTLSClientCAFile                string
+	InternalTLSRequiredServerDNS           string
+	InternalTLSRequiredClientSAN           string
+	Environment                            string
+	Listener                               string
+	Readiness                              api.ReadinessChecker
+	MobileKillSwitch                       mobileKillSwitchConfig
+	ReadHeaderTimeout                      time.Duration
+	ReadTimeout                            time.Duration
+	WriteTimeout                           time.Duration
+	IdleTimeout                            time.Duration
+	ShutdownTimeout                        time.Duration
+	RegistryDatabaseURL                    string
+	ParserRawDatabaseURL                   string
+	ParseSampleTokenHash                   string
+	ParseSampleActorID                     string
+	ParseSampleTenantID                    string
+	ParseSampleStoreID                     string
+	ParseSampleOutletID                    string
+	ParseHandoffTokenHash                  string
+	ParseHandoffActorID                    string
+	ParseHandoffTenantID                   string
+	ParseHandoffStoreID                    string
+	ParseHandoffOutletID                   string
+	AdminBearerTokenSHA256                 string
+	AdminCapabilities                      []string
+	AdminContextHMACSecret                 string
+	SourceTruthGuardrailTokenHash          string
+	SourceTruthGuardrailStoreID            string
+	SourceTruthGuardrailOutletID           string
+	SourceTruthDiagnosticsTokenHash        string
+	SourceTruthDiagnosticsActorID          string
+	SourceTruthDiagnosticsStoreID          string
+	SourceTruthDiagnosticsOutletID         string
+	SourceTruthDiagnosticsCaseID           string
+	SourceTruthGuardrailChecksEnabled      bool
+	SourceTruthImportEmergencyPause        bool
+	SourceTruthDiagnosticsEnabled          bool
+	CatalogPublishedReadsEnabled           bool
+	CatalogReadTokenHash                   string
+	CatalogReadActorID                     string
+	CatalogReadTenantID                    string
+	CatalogReadActorType                   string
+	CatalogReadCursorSecret                string
+	CatalogPublishApplyEnabled             bool
+	CatalogPublishTokenHash                string
+	CatalogPublishActorID                  string
+	CatalogPublishTenantID                 string
+	CatalogPublishStoreID                  string
+	CatalogPublishOutletID                 string
+	CatalogOperatorVisibilityEnabled       bool
+	CatalogOrderingEnabled                 bool
+	CatalogEmergencyPauseNewOrders         bool
+	OperatorImportRuntimeEnabled           bool
+	OperatorImportMappingCursorSecret      string
+	OperatorImportMappingProvider          string
+	OperatorImportMappingModel             string
+	OperatorImportMappingAllowedModels     []string
+	OperatorImportMappingAPIKey            string
+	OperatorImportMappingTimeout           time.Duration
+	OperatorImportMappingInternalTokenHash string
+	OperatorImportMappingInternalActorID   string
+	OperatorImportMappingInternalTenantID  string
+	OperatorImportMappingInternalStoreID   string
+	OperatorImportMappingInternalOutletID  string
+	CatalogSnapshotTokenHash               string
+	CatalogSnapshotActorID                 string
+	CatalogSnapshotTenantID                string
+	CatalogSnapshotStoreID                 string
+	CatalogSnapshotOutletID                string
+	IdempotencyStore                       idempotency.Store
+	AuditWriter                            audit.Writer
+	CompatibilityTelemetryBackend          string
+	CompatibilityTelemetry                 apiversioning.CompatibilityTelemetrySink
+	EASRolloutMetrics                      jobs.EASRolloutMetricsReader
+	StepUpJWKSProvider                     authstepup.StepUpJWKSProvider
+	StepUpTokenIssuer                      string
+	StepUpSigningKey                       authstepup.StepUpSigningKey
+	StepUpSigningKeyConfigured             bool
+	AuthReferenceHMACSecret                string
+	KratosPublicURL                        string
+	KratosAdminURL                         string
+	KratosAdminBearerToken                 string
+	UploadS3Region                         string
+	UploadS3Bucket                         string
+	UploadS3KMSKeyID                       string
+	UploadS3RawPrefix                      string
+	UploadS3VariantPrefix                  string
+	UploadS3Endpoint                       string
+	UploadS3AddressingStyle                uploads.S3AddressingStyle
+	UploadS3TLSCAFile                      string
+	UploadS3ProviderConfigRequested        bool
+	UploadPublicBaseURL                    string
+	UploadStorageRefKeyringFile            string
+	UploadSyntheticRuntime                 bool
+	UploadStorageRefPrimaryID              string
+	UploadStorageRefPrimaryKeyBase64       string
+	UploadStorageRefDecryptKeysJSON        string
+	UploadFinalizerActorID                 string
+	UploadClamdNetwork                     string
+	UploadClamdAddress                     string
+	UploadClamdDialTimeout                 time.Duration
+	UploadClamdScanTimeout                 time.Duration
+	UploadClamdMaximumStreamBytes          int64
+	UploadClamdMaxScanSizeBytes            int64
+	UploadClamdMaxFileSizeBytes            int64
+	UploadClamdMaxRecursion                int
+	UploadClamdMaxFiles                    int
+	UploadClamdAlertExceedsMax             bool
+	UploadWorkerPollInterval               time.Duration
+	UploadWorkerBatchSize                  int
+	UploadWorkerConcurrency                int
+	UploadReadyForParseTokenHash           string
+	UploadReadyForParseActorID             string
+	UploadReadyForParseTenantID            string
+	UploadReadyForParseStoreID             string
+	UploadReadyForParseOutletID            string
+	UploadReadyImageTokenHash              string
+	UploadReadyImageActorID                string
+	UploadReadyImageTenantID               string
+	UploadReadyImageStoreID                string
+	UploadReadyImageOutletID               string
+	UploadVariantOriginTokenHash           string
+	UploadVariantOriginActorID             string
+	UploadVariantOriginTenantID            string
+	UploadVariantOriginStoreID             string
+	UploadVariantOriginOutletID            string
+	UploadVariantOriginSpoolDirectory      string
 }
 
 type mobileKillSwitchConfig struct {
@@ -252,9 +267,18 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	if err != nil {
 		return errors.New("private listener TLS configuration unavailable")
 	}
-	uploadRuntime, err := buildProductionUploadRuntime(config, newProductionSessionService(config))
+	sessionService := newProductionSessionService(config)
+	uploadRuntime, err := buildProductionUploadRuntime(config, sessionService)
 	if err != nil {
 		return err
+	}
+	operatorRuntime, err := buildOperatorImportRuntime(config, uploadRuntime.pool, sessionService)
+	if err != nil {
+		uploadRuntime.Close()
+		return err
+	}
+	if operatorRuntime != nil && operatorRuntime.pool != uploadRuntime.pool {
+		uploadRuntime.operatorPool = operatorRuntime.pool
 	}
 	if uploadRuntime.pool != nil {
 		if err := uploadRuntime.ConfigureParseRun(ctx, info.Version); err != nil {
@@ -270,13 +294,24 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	closeUploadRuntime := closeParseRunBeforeSharedDependencies(stopParseRunWorker, uploadRuntime.Close)
 	publicConfig := listenerRuntimeConfig(config, api.ListenerPublic, config.PublicAddr)
 	internalConfig := listenerRuntimeConfig(config, api.ListenerInternal, config.InternalAddr)
-	sharedHTTPOptions := productionHTTPOptionsWithUploadRuntime(config, info, &uploadRuntime)
+	sharedHTTPOptions := productionHTTPOptionsWithRuntime(config, info, uploadRuntime, sessionService, operatorRuntime, nil)
 	publicHTTPOptions := sharedHTTPOptions
 	publicHTTPOptions.Listener = api.ListenerPublic
 	internalHTTPOptions := sharedHTTPOptions
 	internalHTTPOptions.Listener = api.ListenerInternal
 	publicServer := newConfiguredHTTPServer(publicConfig, httpserver.NewWithOptions(info, publicHTTPOptions))
 	internalServer := newConfiguredHTTPServer(internalConfig, httpserver.NewWithOptions(info, internalHTTPOptions))
+	stopMappingWorker, err := operatorRuntime.StartMappingProviderWorker(ctx)
+	if err != nil {
+		closeUploadRuntime()
+		return err
+	}
+	closeAllRuntime := func() {
+		if stopMappingWorker != nil {
+			stopMappingWorker()
+		}
+		closeUploadRuntime()
+	}
 	return serveCoordinated(
 		ctx, publicServer, internalServer, internalTLS, config.ShutdownTimeout, net.Listen,
 		func(workerCtx context.Context) func() {
@@ -285,9 +320,12 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 			return func() {
 				stopUploadWorker()
 				stopJobs()
+				if stopMappingWorker != nil {
+					stopMappingWorker()
+				}
 			}
 		},
-		closeUploadRuntime,
+		closeAllRuntime,
 	)
 }
 
@@ -306,117 +344,129 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		return runtimeConfig{}, err
 	}
 	config := runtimeConfig{
-		Addr:                              stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
-		PublicAddr:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_PUBLIC_LISTEN_ADDR", ":8080")),
-		InternalAddr:                      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_LISTEN_ADDR", ":8443")),
-		InternalTLSCertFile:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CERT_FILE", "")),
-		InternalTLSKeyFile:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_KEY_FILE", "")),
-		InternalTLSClientCAFile:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE", "")),
-		InternalTLSRequiredServerDNS:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME", "")),
-		InternalTLSRequiredClientSAN:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
-		Environment:                       stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
-		Listener:                          stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
-		ReadHeaderTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
-		ReadTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
-		WriteTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
-		IdleTimeout:                       durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
-		ShutdownTimeout:                   durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
-		RegistryDatabaseURL:               stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
-		ParserRawDatabaseURL:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL", "")),                            // #nosec G101 -- environment variable name, not secret material.
-		ParseSampleTokenHash:              strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		ParseSampleActorID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_ACTOR_ID", "")),
-		ParseSampleTenantID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_TENANT_ID", "")),
-		ParseSampleStoreID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_STORE_ID", "")),
-		ParseSampleOutletID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_OUTLET_ID", "")),
-		ParseHandoffTokenHash:             strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		ParseHandoffActorID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_ACTOR_ID", "")),
-		ParseHandoffTenantID:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_TENANT_ID", "")),
-		ParseHandoffStoreID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_STORE_ID", "")),
-		ParseHandoffOutletID:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_OUTLET_ID", "")),
-		AdminBearerTokenSHA256:            strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
-		AdminCapabilities:                 setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
-		AdminContextHMACSecret:            stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
-		SourceTruthGuardrailTokenHash:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_SERVICE_TOKEN_SHA256", ""))),
-		SourceTruthGuardrailStoreID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_STORE_ID", "")),
-		SourceTruthGuardrailOutletID:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_OUTLET_ID", "")),
-		SourceTruthDiagnosticsTokenHash:   strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_TOKEN_SHA256", ""))),
-		SourceTruthDiagnosticsActorID:     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_ACTOR_ID", "")),
-		SourceTruthDiagnosticsStoreID:     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_STORE_ID", "")),
-		SourceTruthDiagnosticsOutletID:    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_OUTLET_ID", "")),
-		SourceTruthDiagnosticsCaseID:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_CASE_ID", "")),
-		SourceTruthGuardrailChecksEnabled: readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_CHECKS_ENABLED", "true")),
-		SourceTruthImportEmergencyPause:   readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_IMPORT_EMERGENCY_PAUSE", "")),
-		SourceTruthDiagnosticsEnabled:     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED", "")),
-		CatalogPublishedReadsEnabled:      readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED", "")),
-		CatalogReadTokenHash:              strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		CatalogReadActorID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_ID", "")),
-		CatalogReadTenantID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_TENANT_ID", "")),
-		CatalogReadActorType:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_TYPE", "service")),
-		CatalogReadCursorSecret:           stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET", ""), // #nosec G101 -- environment variable name, not secret material.
-		CatalogPublishApplyEnabled:        readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_APPLY_ENABLED", "")),
-		CatalogPublishTokenHash:           strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		CatalogPublishActorID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_ACTOR_ID", "")),
-		CatalogPublishTenantID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID", "")),
-		CatalogPublishStoreID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID", "")),
-		CatalogPublishOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
-		CatalogOperatorVisibilityEnabled:  readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED", "")),
-		CatalogOrderingEnabled:            readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
-		UploadS3Region:                    uploadS3StringFromEnv(lookup, uploadS3RegionEnvironment, ""),
-		UploadS3Bucket:                    uploadS3StringFromEnv(lookup, uploadS3BucketEnvironment, ""),
-		UploadS3KMSKeyID:                  uploadS3StringFromEnv(lookup, uploadS3KMSKeyIDEnvironment, ""),
-		UploadS3RawPrefix:                 uploadS3StringFromEnv(lookup, uploadS3RawPrefixEnvironment, uploadS3RawPrefixDefault),
-		UploadS3VariantPrefix:             uploadS3StringFromEnv(lookup, uploadS3VariantPrefixEnvironment, uploadS3VariantPrefixDefault),
-		UploadS3Endpoint:                  uploadS3StringFromEnv(lookup, uploadS3EndpointEnvironment, ""),
-		UploadS3AddressingStyle:           uploads.S3AddressingStyle(uploadS3StringFromEnv(lookup, uploadS3AddressingStyleEnvironment, "")),
-		UploadS3TLSCAFile:                 uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
-		UploadPublicBaseURL:               uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
-		UploadStorageRefKeyringFile:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE", "")),
-		UploadSyntheticRuntime:            uploadSyntheticRuntime,
-		UploadStorageRefPrimaryID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
-		UploadStorageRefPrimaryKeyBase64:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
-		UploadStorageRefDecryptKeysJSON:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
-		UploadFinalizerActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID", "")),
-		UploadClamdNetwork:                strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_NETWORK", "tcp"))),
-		UploadClamdAddress:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS", "")),
-		UploadClamdDialTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_DIAL_TIMEOUT", 3*time.Second),
-		UploadClamdScanTimeout:            durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_SCAN_TIMEOUT", 60*time.Second),
-		UploadClamdMaximumStreamBytes:     int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAXIMUM_STREAM_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
-		UploadClamdMaxScanSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_SCAN_SIZE_BYTES", uploads.RequiredClamdMaxScanSizeBytes),
-		UploadClamdMaxFileSizeBytes:       int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILE_SIZE_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
-		UploadClamdMaxRecursion:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_RECURSION", uploads.RequiredClamdMaxRecursion),
-		UploadClamdMaxFiles:               intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILES", uploads.RequiredClamdMaxFiles),
-		UploadClamdAlertExceedsMax:        readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ALERT_EXCEEDS_MAX", "true")),
-		UploadWorkerPollInterval:          durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_POLL_INTERVAL", 2*time.Second),
-		UploadWorkerBatchSize:             intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_BATCH_SIZE", 16),
-		UploadWorkerConcurrency:           intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_CONCURRENCY", 2),
-		UploadReadyForParseTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		UploadReadyForParseActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_ACTOR_ID", "")),
-		UploadReadyForParseTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_TENANT_ID", "")),
-		UploadReadyForParseStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_STORE_ID", "")),
-		UploadReadyForParseOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_OUTLET_ID", "")),
-		UploadReadyImageTokenHash:         strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		UploadReadyImageActorID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_ACTOR_ID", "")),
-		UploadReadyImageTenantID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_TENANT_ID", "")),
-		UploadReadyImageStoreID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_STORE_ID", "")),
-		UploadReadyImageOutletID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_OUTLET_ID", "")),
-		UploadVariantOriginTokenHash:      strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		UploadVariantOriginActorID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_ACTOR_ID", "")),
-		UploadVariantOriginTenantID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_TENANT_ID", "")),
-		UploadVariantOriginStoreID:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID", "")),
-		UploadVariantOriginOutletID:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID", "")),
-		UploadVariantOriginSpoolDirectory: strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY", "")),
-		CatalogEmergencyPauseNewOrders:    readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
-		CatalogSnapshotTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
-		CatalogSnapshotActorID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
-		CatalogSnapshotTenantID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID", "")),
-		CatalogSnapshotStoreID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_STORE_ID", "")),
-		CatalogSnapshotOutletID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID", "")),
-		CompatibilityTelemetryBackend:     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
-		StepUpTokenIssuer:                 stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
-		AuthReferenceHMACSecret:           stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
-		KratosPublicURL:                   stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
-		KratosAdminURL:                    stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
-		KratosAdminBearerToken:            stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+		Addr:                                   stringFromEnv(lookup, "ZAPNA_CORE_ADDR", ":8080"),
+		PublicAddr:                             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_PUBLIC_LISTEN_ADDR", ":8080")),
+		InternalAddr:                           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_LISTEN_ADDR", ":8443")),
+		InternalTLSCertFile:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CERT_FILE", "")),
+		InternalTLSKeyFile:                     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_KEY_FILE", "")),
+		InternalTLSClientCAFile:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE", "")),
+		InternalTLSRequiredServerDNS:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME", "")),
+		InternalTLSRequiredClientSAN:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
+		Environment:                            stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
+		Listener:                               stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
+		ReadHeaderTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
+		ReadTimeout:                            durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
+		WriteTimeout:                           durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
+		IdleTimeout:                            durationFromEnv(lookup, "ZAPNA_CORE_IDLE_TIMEOUT", 60*time.Second),
+		ShutdownTimeout:                        durationFromEnv(lookup, "ZAPNA_CORE_SHUTDOWN_TIMEOUT", 10*time.Second),
+		RegistryDatabaseURL:                    stringFromEnv(lookup, "ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL", stringFromEnv(lookup, "ZAPNA_DATABASE_URL", "")),
+		ParserRawDatabaseURL:                   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_RAW_EXECUTOR_DATABASE_URL", "")),                            // #nosec G101 -- environment variable name, not secret material.
+		ParseSampleTokenHash:                   strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		ParseSampleActorID:                     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_ACTOR_ID", "")),
+		ParseSampleTenantID:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_TENANT_ID", "")),
+		ParseSampleStoreID:                     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_STORE_ID", "")),
+		ParseSampleOutletID:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_OUTLET_ID", "")),
+		ParseHandoffTokenHash:                  strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		ParseHandoffActorID:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_ACTOR_ID", "")),
+		ParseHandoffTenantID:                   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_TENANT_ID", "")),
+		ParseHandoffStoreID:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_STORE_ID", "")),
+		ParseHandoffOutletID:                   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_OUTLET_ID", "")),
+		AdminBearerTokenSHA256:                 strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256", ""))),
+		AdminCapabilities:                      setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CAPABILITIES", "")),
+		AdminContextHMACSecret:                 stringFromEnv(lookup, "ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET", ""),
+		SourceTruthGuardrailTokenHash:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_SERVICE_TOKEN_SHA256", ""))),
+		SourceTruthGuardrailStoreID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_STORE_ID", "")),
+		SourceTruthGuardrailOutletID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_OUTLET_ID", "")),
+		SourceTruthDiagnosticsTokenHash:        strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_TOKEN_SHA256", ""))),
+		SourceTruthDiagnosticsActorID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_ACTOR_ID", "")),
+		SourceTruthDiagnosticsStoreID:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_STORE_ID", "")),
+		SourceTruthDiagnosticsOutletID:         strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_OUTLET_ID", "")),
+		SourceTruthDiagnosticsCaseID:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_SUPPORT_CASE_ID", "")),
+		SourceTruthGuardrailChecksEnabled:      readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_GUARDRAIL_CHECKS_ENABLED", "true")),
+		SourceTruthImportEmergencyPause:        readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_IMPORT_EMERGENCY_PAUSE", "")),
+		SourceTruthDiagnosticsEnabled:          readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_SOURCE_TRUTH_DIAGNOSTICS_ENABLED", "")),
+		CatalogPublishedReadsEnabled:           readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED", "")),
+		CatalogReadTokenHash:                   strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		CatalogReadActorID:                     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_ID", "")),
+		CatalogReadTenantID:                    strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_TENANT_ID", "")),
+		CatalogReadActorType:                   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_ACTOR_TYPE", "service")),
+		CatalogReadCursorSecret:                stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET", ""), // #nosec G101 -- environment variable name, not secret material.
+		CatalogPublishApplyEnabled:             readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_APPLY_ENABLED", "")),
+		CatalogPublishTokenHash:                strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		CatalogPublishActorID:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_ACTOR_ID", "")),
+		CatalogPublishTenantID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID", "")),
+		CatalogPublishStoreID:                  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID", "")),
+		CatalogPublishOutletID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "")),
+		CatalogOperatorVisibilityEnabled:       readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED", "")),
+		CatalogOrderingEnabled:                 readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_ORDERING_ENABLED", "")),
+		UploadS3Region:                         uploadS3StringFromEnv(lookup, uploadS3RegionEnvironment, ""),
+		UploadS3Bucket:                         uploadS3StringFromEnv(lookup, uploadS3BucketEnvironment, ""),
+		UploadS3KMSKeyID:                       uploadS3StringFromEnv(lookup, uploadS3KMSKeyIDEnvironment, ""),
+		UploadS3RawPrefix:                      uploadS3StringFromEnv(lookup, uploadS3RawPrefixEnvironment, uploadS3RawPrefixDefault),
+		UploadS3VariantPrefix:                  uploadS3StringFromEnv(lookup, uploadS3VariantPrefixEnvironment, uploadS3VariantPrefixDefault),
+		UploadS3Endpoint:                       uploadS3StringFromEnv(lookup, uploadS3EndpointEnvironment, ""),
+		UploadS3AddressingStyle:                uploads.S3AddressingStyle(uploadS3StringFromEnv(lookup, uploadS3AddressingStyleEnvironment, "")),
+		UploadS3TLSCAFile:                      uploadS3StringFromEnv(lookup, uploadS3TLSCAFileEnvironment, ""),
+		UploadPublicBaseURL:                    uploadS3StringFromEnv(lookup, uploadPublicBaseURLEnvironment, ""),
+		UploadStorageRefKeyringFile:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REFERENCE_KEYRING_FILE", "")),
+		UploadSyntheticRuntime:                 uploadSyntheticRuntime,
+		UploadStorageRefPrimaryID:              strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_ID", "")),
+		UploadStorageRefPrimaryKeyBase64:       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_PRIMARY_KEY_BASE64", "")), // #nosec G101 -- secret value comes from runtime environment.
+		UploadStorageRefDecryptKeysJSON:        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_STORAGE_REF_DECRYPT_KEYS_JSON", "")),  // #nosec G101 -- secret value comes from runtime environment.
+		UploadFinalizerActorID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_FINALIZER_ACTOR_ID", "")),
+		UploadClamdNetwork:                     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_NETWORK", "tcp"))),
+		UploadClamdAddress:                     strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ADDRESS", "")),
+		UploadClamdDialTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_DIAL_TIMEOUT", 3*time.Second),
+		UploadClamdScanTimeout:                 durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_SCAN_TIMEOUT", 60*time.Second),
+		UploadClamdMaximumStreamBytes:          int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAXIMUM_STREAM_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxScanSizeBytes:            int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_SCAN_SIZE_BYTES", uploads.RequiredClamdMaxScanSizeBytes),
+		UploadClamdMaxFileSizeBytes:            int64FromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILE_SIZE_BYTES", uploads.RequiredClamdMaxFileSizeBytes),
+		UploadClamdMaxRecursion:                intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_RECURSION", uploads.RequiredClamdMaxRecursion),
+		UploadClamdMaxFiles:                    intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_MAX_FILES", uploads.RequiredClamdMaxFiles),
+		UploadClamdAlertExceedsMax:             readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_CLAMD_ALERT_EXCEEDS_MAX", "true")),
+		UploadWorkerPollInterval:               durationFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_POLL_INTERVAL", 2*time.Second),
+		UploadWorkerBatchSize:                  intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_BATCH_SIZE", 16),
+		UploadWorkerConcurrency:                intFromEnv(lookup, "ZAPNA_CORE_UPLOAD_WORKER_CONCURRENCY", 2),
+		UploadReadyForParseTokenHash:           strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyForParseActorID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_ACTOR_ID", "")),
+		UploadReadyForParseTenantID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_TENANT_ID", "")),
+		UploadReadyForParseStoreID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_STORE_ID", "")),
+		UploadReadyForParseOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_OUTLET_ID", "")),
+		UploadReadyImageTokenHash:              strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadReadyImageActorID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_ACTOR_ID", "")),
+		UploadReadyImageTenantID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_TENANT_ID", "")),
+		UploadReadyImageStoreID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_STORE_ID", "")),
+		UploadReadyImageOutletID:               strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_READY_IMAGE_OUTLET_ID", "")),
+		UploadVariantOriginTokenHash:           strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		UploadVariantOriginActorID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_ACTOR_ID", "")),
+		UploadVariantOriginTenantID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_TENANT_ID", "")),
+		UploadVariantOriginStoreID:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_STORE_ID", "")),
+		UploadVariantOriginOutletID:            strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID", "")),
+		UploadVariantOriginSpoolDirectory:      strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY", "")),
+		CatalogEmergencyPauseNewOrders:         readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_EMERGENCY_PAUSE_NEW_ORDERS", "")),
+		OperatorImportRuntimeEnabled:           readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED", "")),
+		OperatorImportMappingCursorSecret:      stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET", ""), // #nosec G101 -- environment variable name, not secret material.
+		OperatorImportMappingProvider:          strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_PROVIDER", "none")),
+		OperatorImportMappingModel:             strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_MODEL", "")),
+		OperatorImportMappingAllowedModels:     setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_ALLOWED_MODELS", "")),
+		OperatorImportMappingAPIKey:            stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_API_KEY", ""), // #nosec G101 -- environment variable name, not secret material.
+		OperatorImportMappingTimeout:           durationFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_TIMEOUT", 0),
+		OperatorImportMappingInternalTokenHash: strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		OperatorImportMappingInternalActorID:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_ACTOR_ID", "")),
+		OperatorImportMappingInternalTenantID:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_TENANT_ID", "")),
+		OperatorImportMappingInternalStoreID:   strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_STORE_ID", "")),
+		OperatorImportMappingInternalOutletID:  strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_OUTLET_ID", "")),
+		CatalogSnapshotTokenHash:               strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_SERVICE_TOKEN_SHA256", ""))), // #nosec G101 -- environment variable name, not token material.
+		CatalogSnapshotActorID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_ACTOR_ID", "")),
+		CatalogSnapshotTenantID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_TENANT_ID", "")),
+		CatalogSnapshotStoreID:                 strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_STORE_ID", "")),
+		CatalogSnapshotOutletID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID", "")),
+		CompatibilityTelemetryBackend:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
+		StepUpTokenIssuer:                      stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
+		AuthReferenceHMACSecret:                stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
+		KratosPublicURL:                        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
+		KratosAdminURL:                         stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
+		KratosAdminBearerToken:                 stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
 	}
 	config.UploadS3ProviderConfigRequested = uploadS3ProviderEnvironmentRequested(lookup)
 	if uploadS3ForbiddenEnvironmentRequested(lookup) {
@@ -446,6 +496,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	config.Listener = strings.ToLower(strings.TrimSpace(config.Listener))
 	config.CompatibilityTelemetryBackend = strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend))
 	if err := validateRuntimeConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeOperatorImportConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	stepUpJWKSProvider, err := stepUpJWKSProviderFromEnv(lookup)
@@ -583,16 +636,50 @@ func productionHTTPOptions(config runtimeConfig, info buildinfo.Info) httpserver
 }
 
 func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo.Info, providedUploadRuntime *productionUploadRuntime) httpserver.Options {
-	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	sessionService := newProductionSessionService(config)
-	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
-	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
-	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
 	uploadRuntime := productionUploadRuntime{}
 	if providedUploadRuntime == nil {
 		uploadRuntime = newProductionUploadRuntime(config, sessionService)
 	} else {
 		uploadRuntime = *providedUploadRuntime
+	}
+	operatorRuntime, operatorRuntimeErr := buildOperatorImportRuntime(config, uploadRuntime.pool, sessionService)
+	if operatorRuntime != nil && providedUploadRuntime != nil && operatorRuntime.pool != uploadRuntime.pool {
+		// The runtime owns a pool only when uploads did not already provide the
+		// shared core pool. Attach it to the lifecycle owner so shutdown closes
+		// every dependency exactly once.
+		providedUploadRuntime.operatorPool = operatorRuntime.pool
+		uploadRuntime.operatorPool = operatorRuntime.pool
+	}
+	return productionHTTPOptionsWithRuntime(config, info, uploadRuntime, sessionService, operatorRuntime, operatorRuntimeErr)
+}
+
+func productionHTTPOptionsWithRuntime(
+	config runtimeConfig,
+	info buildinfo.Info,
+	uploadRuntime productionUploadRuntime,
+	sessionService authstepup.SessionAPI,
+	operatorRuntime *operatorImportRuntime,
+	operatorRuntimeErr error,
+) httpserver.Options {
+	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
+	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
+	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
+	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
+	operatorImportRouteResolver := productionOperatorImportRouteSecurityResolver(sessionService)
+	operatorDependencyError := ""
+	if operatorRuntimeErr != nil {
+		operatorDependencyError = operatorRuntimeErr.Error()
+	}
+	var mappingHandlers *mapping.RuntimeHTTPHandlers
+	var catalogImportHandlers *catalogimport.HTTPHandlers
+	var commercialConfigurationHandlers *commercialconfig.HTTPHandlers
+	var publishedConfirmationHandler http.Handler
+	if operatorRuntime != nil {
+		mappingHandlers = operatorRuntime.mappingHandlers()
+		catalogImportHandlers = operatorRuntime.catalogImportHandlers()
+		commercialConfigurationHandlers = operatorRuntime.commercialConfigurationHandlers()
+		publishedConfirmationHandler = operatorRuntime.publishedConfirmationHandler()
 	}
 	return httpserver.Options{
 		Environment:                config.Environment,
@@ -603,44 +690,55 @@ func productionHTTPOptionsWithUploadRuntime(config runtimeConfig, info buildinfo
 		CompatibilityTelemetry:     config.CompatibilityTelemetry,
 		AdminService:               newProductionAdminService(config),
 		AdminContextResolver:       productionAdminContextResolver(config),
-		SourceTruthGuardrailRouteSecurityResolver:   productionSourceTruthGuardrailRouteSecurityResolver(config),
-		SourceTruthDiagnosticsRouteSecurityResolver: productionSourceTruthDiagnosticsRouteSecurityResolver(config),
-		SourceTruthGuardrailEventStore:              sourceTruthGuardrailEventStore,
-		SourceTruthFlags:                            sourceTruthFlagsFromConfig(config),
-		CatalogReadDataSource:                       newProductionCatalogReadDataSource(config),
-		CatalogReadRouteSecurityResolver:            productionCatalogReadRouteSecurityResolver(config, sessionService),
-		CatalogPublishDataSource:                    catalogPublishDataSource,
-		CatalogPublishRouteSecurityResolver:         productionCatalogPublishRouteSecurityResolver(config),
-		CatalogPublishApprovalVerifier:              productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
-		CatalogSnapshotDataSource:                   catalogSnapshotDataSource,
-		CatalogSnapshotRouteSecurityResolver:        productionCatalogSnapshotRouteSecurityResolver(config),
-		CatalogVisibilityDataSource:                 catalogVisibilityDataSource,
-		CatalogVisibilityRouteSecurityResolver:      productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
-		CatalogGuardSnapshot:                        catalogGuardSnapshotFromConfig(config),
-		UploadCreator:                               uploadRuntime.creator,
-		UploadFinalizer:                             uploadRuntime.finalizer,
-		UploadAccess:                                uploadRuntime.access,
-		UploadObservability:                         uploadRuntime.observability,
-		UploadRouteSecurityResolver:                 uploadRuntime.securityResolver,
-		UploadReadiness:                             uploadRuntime.readiness,
-		UploadReadyForParseRouteSecurityResolver:    uploadRuntime.readyForParseSecurityResolver,
-		UploadReadyImageRouteSecurityResolver:       uploadRuntime.readyImageSecurityResolver,
-		UploadVariantOrigin:                         uploadRuntime.variantOrigin,
-		UploadVariantOriginRouteSecurityResolver:    uploadRuntime.variantOriginSecurityResolver,
-		ParseRunRouteSecurityResolver:               productionParseRunRouteSecurityResolver(sessionService),
-		ParseRunSampleRouteSecurityResolver:         productionParseRunSampleRouteSecurityResolver(config),
-		ParseRunHandoffRouteSecurityResolver:        productionParseRunHandoffRouteSecurityResolver(config),
-		ParseRunStarter:                             uploadRuntime.parseRunStarter,
-		ParseRunReader:                              uploadRuntime.parseRunReader,
-		InternalContractBearerTokenSHA256:           config.AdminBearerTokenSHA256,
-		PaginationCursorSecret:                      config.AdminContextHMACSecret,
-		CatalogReadPaginationCursorSecret:           config.CatalogReadCursorSecret,
-		StepUpJWKSProvider:                          config.StepUpJWKSProvider,
-		SessionService:                              sessionService,
-		StepUpChallengeService:                      newProductionStepUpChallengeService(config),
-		SupportRecoveryService:                      newProductionSupportRecoveryService(config),
-		IdempotencyStore:                            newProductionIdempotencyStore(config),
-		IdempotencyAuditWriter:                      newProductionAuditWriter(config),
+		SourceTruthGuardrailRouteSecurityResolver:    productionSourceTruthGuardrailRouteSecurityResolver(config),
+		SourceTruthDiagnosticsRouteSecurityResolver:  productionSourceTruthDiagnosticsRouteSecurityResolver(config),
+		SourceTruthGuardrailEventStore:               sourceTruthGuardrailEventStore,
+		SourceTruthFlags:                             sourceTruthFlagsFromConfig(config),
+		CatalogReadDataSource:                        newProductionCatalogReadDataSource(config),
+		CatalogReadRouteSecurityResolver:             productionCatalogReadRouteSecurityResolver(config, sessionService),
+		CatalogPublishDataSource:                     catalogPublishDataSource,
+		CatalogPublishRouteSecurityResolver:          productionCatalogPublishRouteSecurityResolver(config),
+		CatalogPublishApprovalVerifier:               productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
+		CatalogSnapshotDataSource:                    catalogSnapshotDataSource,
+		CatalogSnapshotRouteSecurityResolver:         productionCatalogSnapshotRouteSecurityResolver(config),
+		CatalogVisibilityDataSource:                  catalogVisibilityDataSource,
+		CatalogVisibilityRouteSecurityResolver:       productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
+		CatalogGuardSnapshot:                         catalogGuardSnapshotFromConfig(config),
+		UploadCreator:                                uploadRuntime.creator,
+		UploadFinalizer:                              uploadRuntime.finalizer,
+		UploadAccess:                                 uploadRuntime.access,
+		UploadObservability:                          uploadRuntime.observability,
+		UploadRouteSecurityResolver:                  uploadRuntime.securityResolver,
+		UploadReadiness:                              uploadRuntime.readiness,
+		UploadReadyForParseRouteSecurityResolver:     uploadRuntime.readyForParseSecurityResolver,
+		UploadReadyImageRouteSecurityResolver:        uploadRuntime.readyImageSecurityResolver,
+		UploadVariantOrigin:                          uploadRuntime.variantOrigin,
+		UploadVariantOriginRouteSecurityResolver:     uploadRuntime.variantOriginSecurityResolver,
+		ParseRunRouteSecurityResolver:                productionParseRunRouteSecurityResolver(sessionService),
+		ParseRunSampleRouteSecurityResolver:          productionParseRunSampleRouteSecurityResolver(config),
+		ParseRunHandoffRouteSecurityResolver:         productionParseRunHandoffRouteSecurityResolver(config),
+		MappingHandlers:                              mappingHandlers,
+		MappingRouteSecurityResolver:                 operatorImportRouteResolver,
+		MappingInternalRouteSecurityResolver:         productionOperatorImportMappingInternalRouteSecurityResolver(config),
+		CatalogImportHandlers:                        catalogImportHandlers,
+		CatalogImportRouteSecurityResolver:           operatorImportRouteResolver,
+		CommercialConfigurationHandlers:              commercialConfigurationHandlers,
+		CommercialConfigurationRouteSecurityResolver: operatorImportRouteResolver,
+		PublishedConfirmationHandler:                 publishedConfirmationHandler,
+		PublishedConfirmationRouteSecurityResolver:   operatorImportRouteResolver,
+		OperatorImportRuntimeEnabled:                 config.OperatorImportRuntimeEnabled,
+		OperatorImportRuntimeDependencyError:         operatorDependencyError,
+		ParseRunStarter:                              uploadRuntime.parseRunStarter,
+		ParseRunReader:                               uploadRuntime.parseRunReader,
+		InternalContractBearerTokenSHA256:            config.AdminBearerTokenSHA256,
+		PaginationCursorSecret:                       config.AdminContextHMACSecret,
+		CatalogReadPaginationCursorSecret:            config.CatalogReadCursorSecret,
+		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
+		SessionService:                               sessionService,
+		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
+		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
+		IdempotencyStore:                             newProductionIdempotencyStore(config),
+		IdempotencyAuditWriter:                       newProductionAuditWriter(config),
 	}
 }
 
@@ -726,6 +824,107 @@ func productionCatalogPublishApprovalVerifier(store catalog.PublishApplyDataSour
 
 type routeAuthContextService interface {
 	RouteAuthContext(context.Context, authstepup.RouteAuthContextRequest) (authstepup.RouteAuthContextResponse, error)
+}
+
+func productionProtectedRouteGuard(sessionService authstepup.SessionAPI) *authstepup.ProtectedRouteGuard {
+	service, ok := sessionService.(*authstepup.SessionService)
+	if !ok || service == nil {
+		return nil
+	}
+	return service.ProtectedRouteGuard
+}
+
+func productionOperatorImportRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          requestID,
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r),
+			Operation:          record.OperationID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actorType := string(context.ActorType)
+		actorID := strings.TrimSpace(context.ActorID)
+		actor := authz.Actor{
+			ID: actorID, Type: actorType, TenantID: tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		object := authz.Object{
+			ID: operatorImportRouteObjectID(r), Type: record.ObjectPredicate,
+			TenantID: tenantID, StoreID: strings.TrimSpace(r.Header.Get(catalog.StoreIDHeader)),
+			OutletID: strings.TrimSpace(r.Header.Get(catalog.OutletIDHeader)), Exists: true,
+		}
+		return httpserver.RouteSecurityContext{
+			Actor:       actor,
+			TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+			Object:      object, AuthContext: context, ActorTenantIDs: []string{tenantID},
+		}, nil
+	}
+}
+
+func productionOperatorImportMappingInternalRouteSecurityResolver(config runtimeConfig) httpserver.RouteSecurityResolver {
+	scope := tenantscope.Scope{
+		TenantID: strings.TrimSpace(config.OperatorImportMappingInternalTenantID),
+		StoreID:  strings.TrimSpace(config.OperatorImportMappingInternalStoreID),
+		OutletID: strings.TrimSpace(config.OperatorImportMappingInternalOutletID),
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		switch record.Capability {
+		case authz.CapabilityMappingRunRead, authz.CapabilityMappingProfileRead:
+		default:
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		resolver := scopedServiceTokenRouteSecurityResolver(scopedServiceTokenRouteConfig{
+			TokenSHA256:              config.OperatorImportMappingInternalTokenHash,
+			ActorID:                  config.OperatorImportMappingInternalActorID,
+			Scope:                    scope,
+			Capability:               record.Capability,
+			ObjectType:               record.ObjectPredicate,
+			ObjectIDPathParameter:    operatorImportInternalObjectIDParameter(record),
+			ExposeScopeOnObject:      true,
+			RequireExactScopeHeaders: true,
+		})
+		if resolver == nil {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		return resolver(r, record)
+	}
+}
+
+func operatorImportInternalObjectIDParameter(record api.RouteRecord) string {
+	switch record.OperationID {
+	case "internalGetMappingRun":
+		return "mapping_run_id"
+	case "internalGetMappingProfile":
+		return "mapping_profile_id"
+	default:
+		return ""
+	}
+}
+
+func operatorImportRouteObjectID(r *http.Request) string {
+	for _, name := range []string{"mapping_run_id", "mapping_profile_id", "suggestion_id", "import_run_id", "decision_id"} {
+		if value := strings.TrimSpace(chi.URLParam(r, name)); value != "" {
+			return value
+		}
+	}
+	return "operator-import-route"
 }
 
 func productionCatalogReadRouteSecurityResolver(config runtimeConfig, sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
@@ -1242,10 +1441,25 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 	localSessions := authstepup.NewPostgresLocalSessionStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
 	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	commercialTargetFacts := commercialconfig.NewPostgresStepUpTargetFactsSource(pool)
+	commercialResource, err := authstepup.NewCommercialConfigurationResourceTargetSource(commercialTargetFacts)
+	if err != nil {
+		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
+	resourceTargets, err := authstepup.NewResourceTargetSourceMux(productionTargets, map[string]authstepup.ResourceTargetSource{
+		authstepup.CommercialConfigurationTargetType: commercialResource,
+	})
+	if err != nil {
+		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
 	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
 		Actors:       productionTargets,
 		Tenants:      productionTargets,
-		Resources:    productionTargets,
+		Resources:    resourceTargets,
 		Cases:        productionTargets,
 		Capabilities: productionCapabilities,
 	})
@@ -3476,6 +3690,52 @@ func validateRuntimeConfig(config runtimeConfig) error {
 		}
 	}
 	return nil
+}
+
+func validateRuntimeOperatorImportConfig(config runtimeConfig) error {
+	if !config.OperatorImportRuntimeEnabled {
+		return nil
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return errors.New("ZAPNA_DATABASE_URL is required when operator import runtime is enabled")
+	}
+	if len(strings.TrimSpace(config.OperatorImportMappingCursorSecret)) < 32 {
+		return errors.New("ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET must contain at least 32 bytes when operator import runtime is enabled")
+	}
+	if !operatorImportMappingInternalServiceConfigured(config) {
+		return errors.New("operator import internal mapping service identity is required when operator import runtime is enabled")
+	}
+	providerKey := mapping.ProviderKey(strings.ToLower(strings.TrimSpace(config.OperatorImportMappingProvider)))
+	if providerKey == "" {
+		providerKey = mapping.ProviderNone
+	}
+	if providerKey == mapping.ProviderFake {
+		return errors.New("fake mapping provider is not allowed in a production runtime")
+	}
+	providerConfig := mapping.MappingProviderConfig{
+		Key:           providerKey,
+		ModelID:       strings.TrimSpace(config.OperatorImportMappingModel),
+		AllowedModels: append([]string(nil), config.OperatorImportMappingAllowedModels...),
+		APIKey:        strings.TrimSpace(config.OperatorImportMappingAPIKey),
+		Timeout:       config.OperatorImportMappingTimeout,
+	}
+	if err := mapping.ValidateMappingRuntimeConfig(mapping.MappingRuntimeConfig{
+		CursorSecret: []byte(strings.TrimSpace(config.OperatorImportMappingCursorSecret)),
+		Provider:     providerConfig,
+	}); err != nil {
+		// Keep provider configuration errors closed. In particular, never include
+		// the backend API key or any other secret material in an error string.
+		return errors.New("operator import mapping provider configuration unavailable")
+	}
+	return nil
+}
+
+func operatorImportMappingInternalServiceConfigured(config runtimeConfig) bool {
+	return validServiceTokenSHA256(config.OperatorImportMappingInternalTokenHash) &&
+		api.IsUUID(strings.TrimSpace(config.OperatorImportMappingInternalActorID)) &&
+		api.IsUUID(strings.TrimSpace(config.OperatorImportMappingInternalTenantID)) &&
+		api.IsUUID(strings.TrimSpace(config.OperatorImportMappingInternalStoreID)) &&
+		api.IsUUID(strings.TrimSpace(config.OperatorImportMappingInternalOutletID))
 }
 
 func validateRuntimeCatalogReadConfig(config runtimeConfig) error {

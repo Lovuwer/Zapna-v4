@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -26,13 +27,17 @@ import (
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/buildinfo"
 	"github.com/zapna/core/internal/catalog"
+	"github.com/zapna/core/internal/catalogimport"
+	"github.com/zapna/core/internal/commercialconfig"
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/observability"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
+	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/uploads"
 )
 
@@ -42,58 +47,69 @@ type Options struct {
 	Readiness   api.ReadinessChecker
 	Now         func() time.Time
 
-	RouteLifecycleOverrides                     map[string]apiversioning.RouteLifecycleDecision
-	CompatibilityPolicy                         *apiversioning.CompatibilityPolicy
-	CompatibilityStateResolver                  apiversioning.CompatibilityStateResolver
-	CompatibilityTelemetry                      apiversioning.RawCompatibilityTelemetrySink
-	MobileKillSwitch                            MobileKillSwitchEvaluator
-	MobileSurfaceRegistered                     MobileSurfaceRegistrationEvaluator
-	WebBuilds                                   map[string]apiversioning.WebBuildPolicy
-	StepUpJWKSProvider                          authstepup.StepUpJWKSProvider
-	OTPService                                  authstepup.OTPAPI
-	SessionService                              authstepup.SessionAPI
-	StepUpChallengeService                      authstepup.StepUpChallengeAPI
-	SupportRecoveryService                      authstepup.SupportRecoveryAPI
-	IdempotencyStore                            idempotency.Store
-	IdempotencyAuditWriter                      audit.Writer
-	RouteSecurityResolver                       RouteSecurityResolver
-	SourceTruthGuardrailRouteSecurityResolver   RouteSecurityResolver
-	SourceTruthGuardrailEventStore              sourcetruth.GuardrailEventStore
-	SourceTruthDiagnosticsRouteSecurityResolver RouteSecurityResolver
-	SourceTruthDiagnosticsEventReader           sourcetruth.GuardrailSupportEventReader
-	SourceTruthFlags                            sourcetruth.SourceTruthFlags
-	CatalogReadDataSource                       catalog.PublishedReadDataSource
-	CatalogReadRouteSecurityResolver            RouteSecurityResolver
-	CatalogPublishDataSource                    catalog.PublishApplyDataSource
-	CatalogPublishRouteSecurityResolver         RouteSecurityResolver
-	CatalogPublishApprovalVerifier              catalog.PublishApprovalVerifier
-	CatalogSnapshotDataSource                   catalog.SnapshotDataSource
-	CatalogSnapshotRouteSecurityResolver        RouteSecurityResolver
-	CatalogVisibilityDataSource                 catalog.VisibilityDataSource
-	CatalogVisibilityRouteSecurityResolver      RouteSecurityResolver
-	CatalogGuardSnapshot                        catalog.CatalogGuardSnapshot
-	UploadCreator                               *uploads.UploadService
-	UploadFinalizer                             *uploads.UploadFinalizer
-	UploadAccess                                *uploads.UploadAccessService
-	UploadObservability                         uploads.UploadHTTPEventRecorder
-	UploadRouteSecurityResolver                 RouteSecurityResolver
-	UploadReadiness                             *uploads.UploadReadinessService
-	UploadReadyForParseRouteSecurityResolver    RouteSecurityResolver
-	UploadReadyImageRouteSecurityResolver       RouteSecurityResolver
-	UploadVariantOrigin                         uploads.VariantOriginAuthority
-	UploadVariantOriginRouteSecurityResolver    RouteSecurityResolver
-	ParseRunStarter                             *importparser.ParseRunStarter
-	ParseRunReader                              *importparser.ParseRunReadService
-	ParseRunRouteSecurityResolver               RouteSecurityResolver
-	ParseRunSampleRouteSecurityResolver         RouteSecurityResolver
-	ParseRunHandoffRouteSecurityResolver        RouteSecurityResolver
-	AdminService                                *apiversioning.AdminService
-	AdminContextResolver                        AdminContextResolver
-	InternalContractBearerTokenSHA256           string
-	PaginationCursorSecret                      string
-	CatalogReadPaginationCursorSecret           string
-	MetaRateLimit                               int
-	MetaRateLimitWindow                         time.Duration
+	RouteLifecycleOverrides                      map[string]apiversioning.RouteLifecycleDecision
+	CompatibilityPolicy                          *apiversioning.CompatibilityPolicy
+	CompatibilityStateResolver                   apiversioning.CompatibilityStateResolver
+	CompatibilityTelemetry                       apiversioning.RawCompatibilityTelemetrySink
+	MobileKillSwitch                             MobileKillSwitchEvaluator
+	MobileSurfaceRegistered                      MobileSurfaceRegistrationEvaluator
+	WebBuilds                                    map[string]apiversioning.WebBuildPolicy
+	StepUpJWKSProvider                           authstepup.StepUpJWKSProvider
+	OTPService                                   authstepup.OTPAPI
+	SessionService                               authstepup.SessionAPI
+	StepUpChallengeService                       authstepup.StepUpChallengeAPI
+	SupportRecoveryService                       authstepup.SupportRecoveryAPI
+	IdempotencyStore                             idempotency.Store
+	IdempotencyAuditWriter                       audit.Writer
+	RouteSecurityResolver                        RouteSecurityResolver
+	SourceTruthGuardrailRouteSecurityResolver    RouteSecurityResolver
+	SourceTruthGuardrailEventStore               sourcetruth.GuardrailEventStore
+	SourceTruthDiagnosticsRouteSecurityResolver  RouteSecurityResolver
+	SourceTruthDiagnosticsEventReader            sourcetruth.GuardrailSupportEventReader
+	SourceTruthFlags                             sourcetruth.SourceTruthFlags
+	CatalogReadDataSource                        catalog.PublishedReadDataSource
+	CatalogReadRouteSecurityResolver             RouteSecurityResolver
+	CatalogPublishDataSource                     catalog.PublishApplyDataSource
+	CatalogPublishRouteSecurityResolver          RouteSecurityResolver
+	CatalogPublishApprovalVerifier               catalog.PublishApprovalVerifier
+	CatalogSnapshotDataSource                    catalog.SnapshotDataSource
+	CatalogSnapshotRouteSecurityResolver         RouteSecurityResolver
+	CatalogVisibilityDataSource                  catalog.VisibilityDataSource
+	CatalogVisibilityRouteSecurityResolver       RouteSecurityResolver
+	CatalogGuardSnapshot                         catalog.CatalogGuardSnapshot
+	UploadCreator                                *uploads.UploadService
+	UploadFinalizer                              *uploads.UploadFinalizer
+	UploadAccess                                 *uploads.UploadAccessService
+	UploadObservability                          uploads.UploadHTTPEventRecorder
+	UploadRouteSecurityResolver                  RouteSecurityResolver
+	UploadReadiness                              *uploads.UploadReadinessService
+	UploadReadyForParseRouteSecurityResolver     RouteSecurityResolver
+	UploadReadyImageRouteSecurityResolver        RouteSecurityResolver
+	UploadVariantOrigin                          uploads.VariantOriginAuthority
+	UploadVariantOriginRouteSecurityResolver     RouteSecurityResolver
+	ParseRunStarter                              *importparser.ParseRunStarter
+	ParseRunReader                               *importparser.ParseRunReadService
+	ParseRunRouteSecurityResolver                RouteSecurityResolver
+	ParseRunSampleRouteSecurityResolver          RouteSecurityResolver
+	ParseRunHandoffRouteSecurityResolver         RouteSecurityResolver
+	MappingHandlers                              *mapping.RuntimeHTTPHandlers
+	MappingRouteSecurityResolver                 RouteSecurityResolver
+	MappingInternalRouteSecurityResolver         RouteSecurityResolver
+	CatalogImportHandlers                        *catalogimport.HTTPHandlers
+	CatalogImportRouteSecurityResolver           RouteSecurityResolver
+	CommercialConfigurationHandlers              *commercialconfig.HTTPHandlers
+	CommercialConfigurationRouteSecurityResolver RouteSecurityResolver
+	PublishedConfirmationHandler                 http.Handler
+	PublishedConfirmationRouteSecurityResolver   RouteSecurityResolver
+	OperatorImportRuntimeEnabled                 bool
+	OperatorImportRuntimeDependencyError         string
+	AdminService                                 *apiversioning.AdminService
+	AdminContextResolver                         AdminContextResolver
+	InternalContractBearerTokenSHA256            string
+	PaginationCursorSecret                       string
+	CatalogReadPaginationCursorSecret            string
+	MetaRateLimit                                int
+	MetaRateLimitWindow                          time.Duration
 }
 
 type MobileKillSwitchEvaluator func(*http.Request, apiversioning.MobileHeaders, apiversioning.RouteContext) bool
@@ -105,6 +121,11 @@ type RouteSecurityContext struct {
 	Actor       authz.Actor
 	TenantInput authz.TenantResolutionInput
 	Object      authz.Object
+	// AuthContext and ActorTenantIDs carry the sealed V2-026 identity context
+	// into product-owned protected adapters. They are populated by the trusted
+	// route-security resolver and are never decoded from request payloads.
+	AuthContext    authstepup.AuthContext
+	ActorTenantIDs []string
 }
 
 type adminActorContextKey struct{}
@@ -131,6 +152,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	if options.SourceTruthFlags.IsZero() {
 		options.SourceTruthFlags = sourcetruth.DefaultSourceTruthFlags()
 	}
+	validateOperatorImportRuntimeComposition(options)
 	routeRecordList := api.RuntimeRouteRecords(info)
 	controlPlan := newRuntimeRouteControlPlan(routeRecordList)
 	routeRecords := routeRecordsByKey(routeRecordList)
@@ -593,6 +615,8 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		}))
 	}
 
+	registerOperatorImportRoutes(router, routeRecords, options, routeLimiter, controlPlan, inventoryListener == listenerCombinedCompatibility)
+
 	readinessHandlers := uploads.NewReadinessHTTPHandlers(uploads.ReadinessHTTPHandlerConfig{
 		Readiness: options.UploadReadiness, ResolveRequest: uploadRequestContextFromRouteSecurity, Observability: options.UploadObservability,
 	})
@@ -979,6 +1003,279 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	return router
 }
 
+// validateOperatorImportRuntimeComposition keeps the enablement boundary
+// explicit. Product packages own their object graphs; the HTTP layer only
+// accepts already-constructed handlers. A production process may keep the
+// route records present while the feature is disabled, but enabling the
+// surface without every typed seam is a startup failure rather than a live
+// route that silently degrades to a 503.
+func validateOperatorImportRuntimeComposition(options Options) {
+	if !options.OperatorImportRuntimeEnabled {
+		return
+	}
+	missing := make([]string, 0, 5)
+	if options.MappingHandlers == nil {
+		missing = append(missing, "mapping")
+	}
+	if options.MappingRouteSecurityResolver == nil {
+		missing = append(missing, "mapping_public_security")
+	}
+	if options.MappingInternalRouteSecurityResolver == nil {
+		missing = append(missing, "mapping_internal_security")
+	}
+	if options.CatalogImportRouteSecurityResolver == nil {
+		missing = append(missing, "catalog_import_security")
+	}
+	if options.CommercialConfigurationRouteSecurityResolver == nil {
+		missing = append(missing, "commercial_configuration_security")
+	}
+	if options.PublishedConfirmationRouteSecurityResolver == nil {
+		missing = append(missing, "published_confirmation_security")
+	}
+	if options.CatalogImportHandlers == nil {
+		missing = append(missing, "catalog_import")
+	}
+	if options.CommercialConfigurationHandlers == nil {
+		missing = append(missing, "commercial_configuration")
+	}
+	if options.PublishedConfirmationHandler == nil {
+		missing = append(missing, "published_confirmation")
+	}
+	if dependencyError := strings.TrimSpace(options.OperatorImportRuntimeDependencyError); dependencyError != "" {
+		missing = append(missing, dependencyError)
+	}
+	if len(missing) > 0 {
+		panic(fmt.Sprintf("operator import runtime enabled with missing typed dependencies: %s", strings.Join(missing, ", ")))
+	}
+}
+
+func operatorImportRouteControlEvidence(record api.RouteRecord) []runtimeRouteControlEvidence {
+	evidence := []runtimeRouteControlEvidence{
+		runtimeControlEvidence(runtimeControlTenant, record.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, record.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+	}
+	if runtimeRouteRequiresObjectAuthorization(record) {
+		evidence = append(evidence, runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate))
+	}
+	if runtimeRouteRequiresIdempotency(record) {
+		evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, "handler_required_key_and_durable_store"))
+	}
+	return evidence
+}
+
+func operatorImportRouteOptions(options Options, resolver RouteSecurityResolver, internal bool) Options {
+	routeOptions := options
+	if resolver != nil {
+		routeOptions.RouteSecurityResolver = resolver
+	} else if options.Environment == api.EnvironmentProduction {
+		routeOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	} else {
+		routeOptions.RouteSecurityResolver = operatorImportLocalRouteSecurityResolver
+	}
+	return routeOptions
+}
+
+func operatorImportLocalRouteSecurityResolver(r *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+	security := defaultLocalRouteSecurityContext(r, record)
+	security.Object.StoreID = valueOrUnknown(strings.TrimSpace(r.Header.Get(catalog.StoreIDHeader)), "00000000-0000-4000-8000-000000000039")
+	security.Object.OutletID = valueOrUnknown(strings.TrimSpace(r.Header.Get(catalog.OutletIDHeader)), "00000000-0000-4000-8000-000000000049")
+	if record.Internal {
+		security.Actor.Type = string(authstepup.ActorTypeService)
+	}
+	security.AuthContext = routeAuthContextForProduct(security)
+	security.ActorTenantIDs = []string{security.Actor.TenantID}
+	return security, nil
+}
+
+func dependencyUnreadyRouteHandler(w http.ResponseWriter, r *http.Request) {
+	writeProblem(w, r, api.NewProblem("system.dependency_unready", requestIDFromResponse(w), nil, nil), nil)
+}
+
+func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api.RouteRecord, options Options, limiter *ratelimit.Limiter, controlPlan runtimeRouteControlPlan, combinedListener bool) {
+	mappingRoutes := []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodPost, path: "/v1/mapping/runs"},
+		{method: http.MethodGet, path: "/v1/mapping/runs/{mapping_run_id}"},
+		{method: http.MethodGet, path: "/v1/mapping/runs/{mapping_run_id}/suggestions"},
+		{method: http.MethodPost, path: "/v1/mapping/suggestions/{suggestion_id}/decision"},
+		{method: http.MethodPost, path: "/v1/mapping/runs/{mapping_run_id}/profiles"},
+		{method: http.MethodPost, path: "/v1/mapping/profiles/{mapping_profile_id}/activate"},
+		{method: http.MethodPost, path: "/v1/mapping/profiles/{mapping_profile_id}/revoke"},
+	}
+	for _, route := range mappingRoutes {
+		record := routeRecords[routeKey(route.method, route.path)]
+		registerOperatorImportRoute(router, record, options, options.MappingRouteSecurityResolver, limiter, controlPlan, false, combinedListener, func() http.HandlerFunc {
+			if options.MappingHandlers != nil {
+				if handler := options.MappingHandlers.Handler(record.OperationID); handler != nil {
+					return handler
+				}
+			}
+			return dependencyUnreadyRouteHandler
+		}())
+	}
+
+	for _, route := range []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/v1/internal/mapping/runs/{mapping_run_id}"},
+		{method: http.MethodGet, path: "/v1/internal/mapping/profiles/{mapping_profile_id}"},
+	} {
+		record := routeRecords[routeKey(route.method, route.path)]
+		registerOperatorImportRoute(router, record, options, options.MappingInternalRouteSecurityResolver, limiter, controlPlan, true, combinedListener, func() http.HandlerFunc {
+			if options.MappingHandlers != nil {
+				if handler := options.MappingHandlers.Handler(record.OperationID); handler != nil {
+					return handler
+				}
+			}
+			return dependencyUnreadyRouteHandler
+		}())
+	}
+
+	catalogImportRoutes := []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodPost, path: "/v1/catalog-import/runs"},
+		{method: http.MethodGet, path: "/v1/catalog-import/runs/{import_run_id}"},
+		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/validate"},
+		{method: http.MethodGet, path: "/v1/catalog-import/runs/{import_run_id}/preview"},
+		{method: http.MethodPost, path: "/v1/catalog-import/rows/{decision_id}"},
+		{method: http.MethodPost, path: "/v1/catalog-import/rows/{decision_id}/identity-binding"},
+		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/approve"},
+		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/apply"},
+		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/repair"},
+	}
+	for _, route := range catalogImportRoutes {
+		record := routeRecords[routeKey(route.method, route.path)]
+		registerOperatorImportRoute(router, record, options, options.CatalogImportRouteSecurityResolver, limiter, controlPlan, false, combinedListener, func() http.HandlerFunc {
+			if options.CatalogImportHandlers != nil {
+				switch record.OperationID {
+				case "createCatalogImportRun":
+					return options.CatalogImportHandlers.CreateRun
+				case "getCatalogImportRun":
+					return options.CatalogImportHandlers.ReadRun
+				case "validateCatalogImportRun":
+					return options.CatalogImportHandlers.ValidateRun
+				case "getCatalogImportPreview":
+					return options.CatalogImportHandlers.PreviewRun
+				case "recordCatalogImportDecision":
+					return options.CatalogImportHandlers.Decide
+				case "bindCatalogImportRowIdentity":
+					return options.CatalogImportHandlers.BindIdentity
+				case "approveCatalogImportRun":
+					return options.CatalogImportHandlers.Approve
+				case "applyCatalogImportRun":
+					return options.CatalogImportHandlers.Apply
+				case "repairCatalogImportRun":
+					return options.CatalogImportHandlers.Repair
+				}
+			}
+			return dependencyUnreadyRouteHandler
+		}())
+	}
+
+	commercialRoutes := []struct {
+		method string
+		path   string
+	}{
+		{method: http.MethodGet, path: "/v1/operator/commercial-configuration"},
+		{method: http.MethodPost, path: "/v1/operator/commercial-configuration/activations"},
+	}
+	for _, route := range commercialRoutes {
+		record := routeRecords[routeKey(route.method, route.path)]
+		registerOperatorImportRoute(router, record, options, options.CommercialConfigurationRouteSecurityResolver, limiter, controlPlan, false, combinedListener, func() http.HandlerFunc {
+			if options.CommercialConfigurationHandlers != nil {
+				switch record.OperationID {
+				case "getCurrentCommercialConfiguration":
+					return options.CommercialConfigurationHandlers.ReadCurrent
+				case "activateCommercialConfiguration":
+					return options.CommercialConfigurationHandlers.Activate
+				}
+			}
+			return dependencyUnreadyRouteHandler
+		}())
+	}
+
+	confirmationRecord := routeRecords[routeKey(http.MethodGet, "/v1/operator/imports/{import_run_id}/published-confirmation")]
+	confirmationHandler := dependencyUnreadyRouteHandler
+	if options.PublishedConfirmationHandler != nil {
+		confirmationHandler = func(w http.ResponseWriter, r *http.Request) {
+			options.PublishedConfirmationHandler.ServeHTTP(w, r)
+		}
+	}
+	registerOperatorImportRoute(router, confirmationRecord, options, options.PublishedConfirmationRouteSecurityResolver, limiter, controlPlan, false, combinedListener, confirmationHandler)
+}
+
+func registerOperatorImportRoute(router chi.Router, record api.RouteRecord, options Options, resolver RouteSecurityResolver, limiter *ratelimit.Limiter, controlPlan runtimeRouteControlPlan, internal bool, combinedListener bool, handler http.HandlerFunc) {
+	if strings.TrimSpace(record.Path) == "" {
+		panic("operator import runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, record, operatorImportRouteControlEvidence(record)...)
+	if handler == nil {
+		handler = dependencyUnreadyRouteHandler
+	}
+	routeOptions := operatorImportRouteOptions(options, resolver, internal)
+	secured := withOperatorImportRouteSecurityControls(record, routeOptions, limiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		handler(w, r)
+	})
+	registered := withRouteLifecycle(record, options, func(w http.ResponseWriter, r *http.Request) {
+		if internal {
+			if !combinedListener && options.Listener != api.ListenerInternal {
+				writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+				return
+			}
+			if !internalAPIVersionAllowed(r, options) {
+				writeProblem(w, r, api.NewProblem("api.internal_version_unsupported", requestIDFromResponse(w), nil, map[string]any{"required_internal_api_version": apiversioning.InternalAPIVersion}), nil)
+				return
+			}
+		} else if !combinedListener && options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		secured(w, r)
+	})
+	switch record.Method {
+	case http.MethodGet:
+		router.Get(record.Path, registered)
+	case http.MethodPost:
+		router.Post(record.Path, registered)
+	case http.MethodDelete:
+		router.Delete(record.Path, registered)
+	default:
+		panic(fmt.Sprintf("operator import runtime route %s has unsupported method", routeKey(record.Method, record.Path)))
+	}
+}
+
+// withOperatorImportRouteSecurityControls intentionally omits the generic
+// durable-idempotency middleware. V2-035, V2-025, and V2-039 validate the key
+// and persist the replay response inside their own product transaction; adding
+// the generic wrapper here would create a second authority and could commit a
+// transport replay record independently of the product mutation.
+func withOperatorImportRouteSecurityControls(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
+	handler := next
+	if runtimeRouteRequiresObjectAuthorization(record) {
+		handler = withRouteObjectAuthorization(record, options, handler)
+	}
+	if runtimeRouteRequiresRateLimit(record) {
+		handler = withRouteRateLimit(record, options, limiter, func(r *http.Request) string {
+			policy, ok := routeRateLimitPolicy(record, options)
+			if !ok {
+				return clientIP(r.RemoteAddr) + ":" + record.Method + ":" + record.Path
+			}
+			return routeRateLimitBucketKey(policy, record, r)
+		}, handler)
+	}
+	if runtimeRouteRequiresAuthorization(record) {
+		handler = withRouteTenantAuthorization(record, options, handler)
+	}
+	return handler
+}
+
 func internalAPIVersionAllowed(r *http.Request, options Options) bool {
 	return apiversioning.ValidateInternalAPIVersion(r) == nil
 }
@@ -1151,6 +1448,132 @@ func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadSc
 			security.Actor.TenantID,
 			security.Object.TenantID,
 		},
+	}, nil
+}
+
+// operatorImportTrustedScope projects only the route-security context. Store
+// and outlet identifiers must already have been bound by the resolver; this
+// helper deliberately does not inspect JSON, query parameters, or path values.
+func operatorImportTrustedScope(r *http.Request) (RouteSecurityContext, string, string, string, string, error) {
+	if r == nil {
+		return RouteSecurityContext{}, "", "", "", "", errors.New("tenant.required")
+	}
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return RouteSecurityContext{}, "", "", "", "", errors.New("tenant.required")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.TenantInput.WorkerSourceTenantID,
+		security.TenantInput.ObjectTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	objectTenantID := strings.TrimSpace(security.Object.TenantID)
+	if tenantID == "" || (objectTenantID != "" && objectTenantID != tenantID) {
+		return RouteSecurityContext{}, "", "", "", "", errors.New("tenant.context_ambiguous")
+	}
+	storeID := strings.TrimSpace(security.Object.StoreID)
+	outletID := strings.TrimSpace(security.Object.OutletID)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	if storeID == "" || outletID == "" || actorID == "" {
+		return RouteSecurityContext{}, "", "", "", "", errors.New("tenant.required")
+	}
+	requestID := strings.TrimSpace(r.Header.Get(api.RequestIDHeader))
+	if requestID == "" {
+		requestID, _ = api.ResolveRequestID(requestID)
+	}
+	return security, tenantID, storeID, outletID, requestID, nil
+}
+
+func routeAuthContextForProduct(security RouteSecurityContext) authstepup.AuthContext {
+	if strings.TrimSpace(security.AuthContext.ActorID) != "" {
+		return security.AuthContext
+	}
+	actorType := authstepup.ActorType(strings.TrimSpace(security.Actor.Type))
+	capabilities := append([]string(nil), security.Actor.Capabilities...)
+	return authstepup.AuthContext{
+		ActorID:      strings.TrimSpace(security.Actor.ID),
+		ActorType:    actorType,
+		TenantID:     firstRouteAuditValue(security.TenantInput.AuthenticatedTenantID, security.TenantInput.WorkerSourceTenantID, security.TenantInput.ObjectTenantID, security.Actor.TenantID, security.Object.TenantID),
+		Capabilities: authstepup.CapabilitySnapshot{ActorID: strings.TrimSpace(security.Actor.ID), ActorType: actorType, TenantID: strings.TrimSpace(security.Actor.TenantID), Capabilities: capabilities},
+	}
+}
+
+func routeActorTenantIDsForProduct(security RouteSecurityContext, tenantID string) []string {
+	if len(security.ActorTenantIDs) != 0 {
+		return append([]string(nil), security.ActorTenantIDs...)
+	}
+	ids := append([]string(nil), security.Actor.MembershipTenantIDs...)
+	if tenantID != "" {
+		found := false
+		for _, candidate := range ids {
+			if candidate == tenantID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			ids = append(ids, tenantID)
+		}
+	}
+	return ids
+}
+
+// MappingRequestContextFromRouteSecurity is the production resolver supplied
+// to the V2-035 adapter. It consumes only the trusted route-security state.
+func MappingRequestContextFromRouteSecurity(r *http.Request) (mapping.MappingHandlerRequest, error) {
+	security, tenantID, storeID, outletID, requestID, err := operatorImportTrustedScope(r)
+	if err != nil {
+		return mapping.MappingHandlerRequest{}, err
+	}
+	return mapping.MappingHandlerRequest{
+		Context: mapping.RequestContext{
+			Scope:   mapping.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID},
+			ActorID: strings.TrimSpace(security.Actor.ID), RequestID: requestID,
+		},
+		Actor:          security.Actor,
+		AuthContext:    routeAuthContextForProduct(security),
+		ActorTenantIDs: routeActorTenantIDsForProduct(security, tenantID),
+	}, nil
+}
+
+// CatalogImportRequestContextFromRouteSecurity is the production resolver
+// supplied to the V2-025 adapter. Path IDs remain untrusted adapter inputs.
+func CatalogImportRequestContextFromRouteSecurity(r *http.Request) (catalogimport.HTTPRequest, error) {
+	security, tenantID, storeID, outletID, requestID, err := operatorImportTrustedScope(r)
+	if err != nil {
+		return catalogimport.HTTPRequest{}, err
+	}
+	return catalogimport.HTTPRequest{
+		Scope: catalogimport.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID, RequestID: requestID, ActorID: strings.TrimSpace(security.Actor.ID)},
+		Actor: security.Actor, AuthContext: routeAuthContextForProduct(security), ActorTenantIDs: routeActorTenantIDsForProduct(security, tenantID), RequestID: requestID,
+	}, nil
+}
+
+// CommercialConfigurationRequestContextFromRouteSecurity is the production
+// resolver supplied to the V2-039 adapter.
+func CommercialConfigurationRequestContextFromRouteSecurity(r *http.Request) (commercialconfig.HTTPRequest, error) {
+	security, tenantID, storeID, outletID, requestID, err := operatorImportTrustedScope(r)
+	if err != nil {
+		return commercialconfig.HTTPRequest{}, err
+	}
+	return commercialconfig.HTTPRequest{
+		Scope: tenantscope.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID},
+		Actor: security.Actor, AuthContext: routeAuthContextForProduct(security), ActorTenantIDs: routeActorTenantIDsForProduct(security, tenantID), RequestID: requestID,
+	}, nil
+}
+
+// PublishedConfirmationScopeFromRouteSecurity is the production resolver
+// supplied to the Plan 18 confirmation adapter.
+func PublishedConfirmationScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadScope, error) {
+	security, tenantID, storeID, outletID, requestID, err := operatorImportTrustedScope(r)
+	if err != nil {
+		return catalog.PublishedReadScope{}, err
+	}
+	return catalog.PublishedReadScope{
+		TenantID: tenantID, StoreID: storeID, OutletID: outletID, RequestID: requestID,
+		ActorID: strings.TrimSpace(security.Actor.ID), CandidateTenantIDs: routeActorTenantIDsForProduct(security, tenantID),
 	}, nil
 }
 

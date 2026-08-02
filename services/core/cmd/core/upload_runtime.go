@@ -47,6 +47,7 @@ type productionUploadRuntime struct {
 	parseRunRuntime               *jobs.ImportParseRuntime
 	rawReadPool                   *pgxpool.Pool
 	parseRunCursorSecret          []byte
+	operatorPool                  *pgxpool.Pool
 }
 
 type uploadDecryptKeyJSON struct {
@@ -342,6 +343,9 @@ func (runtime productionUploadRuntime) Close() {
 		func() {
 			if runtime.pool != nil {
 				runtime.pool.Close()
+			}
+			if runtime.operatorPool != nil && runtime.operatorPool != runtime.pool {
+				runtime.operatorPool.Close()
 			}
 		},
 	)

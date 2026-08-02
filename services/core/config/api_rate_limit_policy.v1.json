@@ -54,6 +54,19 @@
       "production": true
     },
     {
+      "policy_key": "internal.service.read.v1",
+      "policy_version": 1,
+      "route_pattern": "/v1/internal/*",
+      "method": "GET",
+      "bucket_key_template": "actor:route",
+      "limit": 12000,
+      "window_seconds": 60,
+      "burst": 2000,
+      "scope": "internal_service_read",
+      "owner": "SRE",
+      "production": true
+    },
+    {
       "policy_key": "upload.variant_origin.image.v1",
       "policy_version": 1,
       "route_pattern": "/v1/internal/uploads/variant-*/{variant_ref}",
