@@ -265,20 +265,6 @@ func TestV2033ProfileSourceValueFunctionACLProjectionAndIsolation(t *testing.T) 
 	ctx := context.Background()
 	pools := openV2033ProfileSourcePools(t, ctx)
 	authorized := newV2033ProfileSourceFixture(t, ctx, pools, "profile-source-authorized")
-	if _, err := pools.fixture.Exec(ctx, `
-		UPDATE public.stock_import_staged_row
-		SET source_columns_json = pg_catalog.to_jsonb(
-		      ARRAY[pg_catalog.chr(9) || 'Rice' || pg_catalog.chr(160)]
-		    ),
-		    raw_values_json = pg_catalog.jsonb_build_object('Rice', 'Rice')
-		WHERE tenant_id = $1::uuid
-		  AND store_id = $2::uuid
-		  AND outlet_id = $3::uuid
-		  AND parse_run_id = $4::uuid
-		  AND staged_row_id = $5::uuid
-	`, authorized.scope.tenantID, authorized.scope.storeID, authorized.scope.outletID, authorized.runID, authorized.rowID); err != nil {
-		t.Fatalf("set profile source whitespace header fixture: %v", err)
-	}
 	insertV2033ProfileSourceCapability(t, ctx, pools.fixture, authorized)
 
 	err := withV2033Plan01CContext(ctx, pools.runtime, authorized.scope.tenantID, authorized.actorID, v2033ProfileSourceRequestID, func(tx pgx.Tx) error {
@@ -395,7 +381,7 @@ func newV2033ProfileSourceFixture(
 				return err
 			}
 		}
-		if err := fixture.scope.insertRow(ctx, tx, fixture.runID, fixture.rowID, 2, "staged"); err != nil {
+		if err := insertV2033ProfileSourceWhitespaceRow(ctx, tx, fixture); err != nil {
 			return err
 		}
 		_, err := queries.FinalizeImportParseRunCountsV2(ctx, tx, FinalizeImportParseRunCountsV2Params{
@@ -409,6 +395,23 @@ func newV2033ProfileSourceFixture(
 		t.Fatalf("create profile source fixture: %v", err)
 	}
 	return fixture
+}
+
+func insertV2033ProfileSourceWhitespaceRow(ctx context.Context, tx Tx, fixture v2033Plan01CFixture) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO public.stock_import_staged_row (
+			tenant_id,store_id,outlet_id,parse_run_id,staged_row_id,source_sheet_name,
+			source_row_number,source_columns_json,raw_values_json,normalized_values_json,
+			parser_errors_json,row_hash,row_state
+		) VALUES (
+			$1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,'csv',2,
+			pg_catalog.jsonb_build_array(pg_catalog.chr(9) || 'Rice' || pg_catalog.chr(160)),
+			pg_catalog.jsonb_build_object('Rice','Rice'),'{}'::jsonb,'[]'::jsonb,
+			$6,'staged'
+		)
+	`, fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID,
+		fixture.runID, fixture.rowID, "sha256:"+fmt.Sprintf("%064x", 2))
+	return err
 }
 
 func insertV2033ProfileSourceCapability(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture v2033Plan01CFixture) {
