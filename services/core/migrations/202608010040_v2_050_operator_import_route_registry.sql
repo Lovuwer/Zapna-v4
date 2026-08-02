@@ -9,7 +9,7 @@ ALTER TABLE api_namespace_registry
 
 ALTER TABLE api_namespace_registry
   ADD CONSTRAINT api_namespace_registry_surface_check CHECK (
-    surface IN ('customer', 'operator', 'owner', 'admin', 'auth', 'mobile', 'web', 'webhook', 'meta', 'support', 'uploads', 'internal', 'catalog_import')
+    surface IN ('customer', 'operator', 'owner', 'admin', 'auth', 'mobile', 'web', 'webhook', 'meta', 'support', 'uploads', 'imports', 'internal', 'catalog_import')
   );
 
 INSERT INTO api_namespace_registry (
