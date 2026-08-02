@@ -22,6 +22,8 @@ type v2033Plan01CFixture struct {
 	actorID string
 }
 
+const v2033ProfileSourceRequestID = "55555555-5555-4555-8555-555555555555"
+
 func newV2033Plan01CFixture(t *testing.T, ctx context.Context, pools v2033Plan01CPools, label string, staged, grantCapability, enableGuard bool) v2033Plan01CFixture {
 	t.Helper()
 	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
@@ -163,9 +165,9 @@ func TestV2033ImportParserPrivileges(t *testing.T) {
 	assertV2033Plan01CDenied(t, ctx, pools.maintenance, fixture, `DELETE FROM public.stock_import_staged_row WHERE staged_row_id=$1::uuid`, fixture.rowID)
 }
 
-func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
+func TestV2033ProfileSourceValueFunctionACLInventory(t *testing.T) {
 	ctx := context.Background()
-	pools := openV2033Plan01CPools(t, ctx)
+	pools := openV2033ProfileSourcePools(t, ctx)
 	expected := map[string][3]bool{
 		"import_parser_jsonb_string_array(jsonb)":                                                   {true, false, false},
 		"import_parser_jsonb_string_object(jsonb)":                                                  {true, false, false},
@@ -178,6 +180,7 @@ func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
 		"claim_import_parse_run_for_parsing_v1(uuid,uuid,uuid)":                                     {true, false, false},
 		"finalize_import_parse_run_v1(uuid,uuid,uuid,uuid,bigint,integer)":                          {true, false, false},
 		"list_import_parser_raw_values_v1(uuid,uuid,uuid,uuid,uuid,text,text,integer,uuid,integer)": {false, true, false},
+		"list_import_profile_source_values_v1(uuid,uuid,uuid,uuid,text[])":                          {true, false, false},
 		"reject_stock_import_staged_row_mutation()":                                                 {},
 		"cleanup_import_parser_staged_rows_v1(uuid,uuid,uuid,uuid,text)":                            {false, false, true},
 	}
@@ -196,7 +199,7 @@ func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
 		"seed_import_parser_guards_for_outlet", "enforce_stock_import_parse_run_initial_state",
 		"protect_stock_import_parse_run_immutable_fields", "lock_stock_import_staged_row_parent",
 		"transition_import_parse_run_v1", "claim_import_parse_run_for_parsing_v1", "finalize_import_parse_run_v1",
-		"list_import_parser_raw_values_v1", "reject_stock_import_staged_row_mutation", "cleanup_import_parser_staged_rows_v1",
+		"list_import_parser_raw_values_v1", "list_import_profile_source_values_v1", "reject_stock_import_staged_row_mutation", "cleanup_import_parser_staged_rows_v1",
 	})
 	if err != nil {
 		t.Fatalf("query function ACL inventory: %v", err)
@@ -216,8 +219,8 @@ func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
 		if publicExecute || runtimeExecute != want[0] || rawExecute != want[1] || maintenanceExecute != want[2] {
 			t.Errorf("function %s ACL public/runtime/raw/maintenance=%t/%t/%t/%t want false/%t/%t/%t", signature, publicExecute, runtimeExecute, rawExecute, maintenanceExecute, want[0], want[1], want[2])
 		}
-		if signature == "lock_stock_import_staged_row_parent()" && !securityDefiner {
-			t.Error("lock_stock_import_staged_row_parent must remain SECURITY DEFINER")
+		if (signature == "lock_stock_import_staged_row_parent()" || signature == "list_import_profile_source_values_v1(uuid,uuid,uuid,uuid,text[])") && !securityDefiner {
+			t.Errorf("%s must remain SECURITY DEFINER", signature)
 		}
 		seen[signature] = true
 	}
@@ -226,6 +229,203 @@ func TestV2033ImportParserPrivilegesFunctionACLInventory(t *testing.T) {
 	}
 	if len(seen) != len(expected) {
 		t.Fatalf("function ACL inventory count=%d, want %d", len(seen), len(expected))
+	}
+}
+
+func TestV2033ProfileSourceValueFunctionACLOwnerAndSearchPath(t *testing.T) {
+	ctx := context.Background()
+	pools := openV2033ProfileSourcePools(t, ctx)
+	var owner string
+	var securityDefiner bool
+	var config []string
+	err := pools.fixture.QueryRow(ctx, `
+		SELECT p.proowner::regrole::text, p.prosecdef, p.proconfig
+		FROM pg_catalog.pg_proc AS p
+		WHERE p.oid = 'public.list_import_profile_source_values_v1(uuid,uuid,uuid,uuid,text[])'::regprocedure
+	`).Scan(&owner, &securityDefiner, &config)
+	if err != nil {
+		t.Fatalf("inspect profile source-values authority: %v", err)
+	}
+	if owner != "zapna_core_owner" || !securityDefiner {
+		t.Fatalf("profile source-values owner/security-definer = %s/%t, want zapna_core_owner/true", owner, securityDefiner)
+	}
+	foundSearchPath := false
+	for _, value := range config {
+		if value == "search_path=pg_catalog, pg_temp" {
+			foundSearchPath = true
+			break
+		}
+	}
+	if !foundSearchPath {
+		t.Fatalf("profile source-values proconfig = %#v, want fixed pg_catalog, pg_temp search_path", config)
+	}
+}
+
+func TestV2033ProfileSourceValueFunctionACLProjectionAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	pools := openV2033ProfileSourcePools(t, ctx)
+	authorized := newV2033ProfileSourceFixture(t, ctx, pools, "profile-source-authorized")
+	insertV2033ProfileSourceCapability(t, ctx, pools.fixture, authorized)
+
+	err := withV2033Plan01CContext(ctx, pools.runtime, authorized.scope.tenantID, authorized.actorID, v2033ProfileSourceRequestID, func(tx pgx.Tx) error {
+		rows, err := New(tx).ListImportProfileSourceValues(ctx, tx, ListImportProfileSourceValuesParams{
+			TenantID: mustV2033UUID(t, authorized.scope.tenantID), StoreID: mustV2033UUID(t, authorized.scope.storeID),
+			OutletID: mustV2033UUID(t, authorized.scope.outletID), ParseRunID: mustV2033UUID(t, authorized.runID),
+			SourceRefs: []string{"column:1"},
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return fmt.Errorf("profile source projection rows=%d", len(rows))
+		}
+		if rows[0].StagedRowID != mustV2033UUID(t, authorized.rowID) {
+			return fmt.Errorf("profile source projection staged_row=%v", rows[0].StagedRowID)
+		}
+		if string(rows[0].SourceValuesJson) != `{"column:1": "Rice"}` ||
+			len(rows[0].SourceLayoutDigest) != 64 || rows[0].RowState != "staged" {
+			return fmt.Errorf("profile source projection payload=%s digest=%q state=%q",
+				rows[0].SourceValuesJson, rows[0].SourceLayoutDigest, rows[0].RowState)
+		}
+		crossStore := mustV2033UUID(t, testTenantB)
+		rows, err = New(tx).ListImportProfileSourceValues(ctx, tx, ListImportProfileSourceValuesParams{
+			TenantID: mustV2033UUID(t, authorized.scope.tenantID), StoreID: crossStore,
+			OutletID: mustV2033UUID(t, authorized.scope.outletID), ParseRunID: mustV2033UUID(t, authorized.runID),
+			SourceRefs: []string{"column:1"},
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 0 {
+			return fmt.Errorf("cross-store profile source projection returned %d rows", len(rows))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("authorized profile source projection: %v", err)
+	}
+
+	noCapability := newV2033ProfileSourceFixture(t, ctx, pools, "profile-source-no-capability")
+	assertV2033ProfileSourceDenied(t, ctx, pools.runtime, noCapability)
+	assertV2033ProfileSourceDenied(t, ctx, pools.raw, authorized)
+}
+
+func assertV2033ProfileSourceDenied(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	fixture v2033Plan01CFixture,
+) {
+	t.Helper()
+	err := withV2033Plan01CContext(ctx, pool, fixture.scope.tenantID, fixture.actorID, v2033ProfileSourceRequestID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`SELECT * FROM public.list_import_profile_source_values_v1($1::uuid,$2::uuid,$3::uuid,$4::uuid,ARRAY['column:1']::text[])`,
+			fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID, fixture.runID)
+		return err
+	})
+	assertV2033SQLState(t, err, "42501", "profile source value authority")
+}
+
+func newV2033ProfileSourceFixture(
+	t *testing.T,
+	ctx context.Context,
+	pools v2033Plan01CPools,
+	label string,
+) v2033Plan01CFixture {
+	t.Helper()
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano()&0xffffffffffff)
+	fixture := v2033Plan01CFixture{
+		scope:   v2033Plan01AScope{tenantID: testTenantA, storeID: testTenantA, outletID: fmt.Sprintf("%08x-02d0-402d-802d-%s", len(label)+1, suffix)},
+		runID:   fmt.Sprintf("%08x-12d0-412d-812d-%s", len(label)+2, suffix),
+		rowID:   fmt.Sprintf("%08x-22d0-422d-822d-%s", len(label)+3, suffix),
+		actorID: fmt.Sprintf("%08x-32d0-432d-832d-%s", len(label)+4, suffix),
+	}
+	uploadID := fmt.Sprintf("%08x-42d0-442d-842d-%s", len(label)+5, suffix)
+	insertV2033ScopeFixture(t, ctx, pools.fixture, fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID)
+	if _, err := pools.fixture.Exec(ctx, `
+		INSERT INTO public.auth_actor_identity (
+			actor_id, kratos_identity_id_hash, actor_type, status, created_at, updated_at
+		) VALUES ($1::uuid, decode(md5($1::text) || md5('v2-033-profile-source:' || $1::text), 'hex'),
+			'tenant_member', 'active', now(), now())
+		ON CONFLICT (actor_id) DO NOTHING
+	`, fixture.actorID); err != nil {
+		t.Fatalf("insert profile source actor fixture: %v", err)
+	}
+	uploadScope := v2029UploadTestScope{
+		tenantID: fixture.scope.tenantID, storeID: fixture.scope.storeID, outletID: fixture.scope.outletID,
+		actorID: fixture.actorID, requestID: testRequest,
+	}
+	v2033QueueUploadAtOutlet(t, ctx, pools.runtime, uploadScope, fixture.scope.outletID, uploadID, "stock_sheet", time.Now().UTC())
+	err := WithTenant(ctx, pools.runtime, TenantContext{
+		TenantID: fixture.scope.tenantID, ActorID: fixture.actorID, RequestID: testRequest,
+	}, func(ctx context.Context, tx Tx) error {
+		queries := New(tx)
+		if _, err := queries.CreateImportParseRunV2(ctx, tx, v2033ImportKindV2Params(
+			t, uploadScope, fixture.runID, uploadID, v2033ImportKindChecksum(uploadID), "stock_sheet",
+		)); err != nil {
+			return err
+		}
+		for _, transition := range []TransitionImportParseRunV2Params{
+			{
+				TenantID: mustV2033UUID(t, fixture.scope.tenantID), StoreID: mustV2033UUID(t, fixture.scope.storeID),
+				OutletID: mustV2033UUID(t, fixture.scope.outletID), ParseRunID: mustV2033UUID(t, fixture.runID),
+				FromState: "created", ToState: "upload_verified", ExpectedVersion: 1,
+			},
+			{
+				TenantID: mustV2033UUID(t, fixture.scope.tenantID), StoreID: mustV2033UUID(t, fixture.scope.storeID),
+				OutletID: mustV2033UUID(t, fixture.scope.outletID), ParseRunID: mustV2033UUID(t, fixture.runID),
+				FromState: "upload_verified", ToState: "parsing", ExpectedVersion: 2,
+			},
+		} {
+			if _, err := queries.TransitionImportParseRunV2(ctx, tx, transition); err != nil {
+				return err
+			}
+		}
+		if err := insertV2033ProfileSourceWhitespaceRow(ctx, tx, fixture); err != nil {
+			return err
+		}
+		_, err := queries.FinalizeImportParseRunCountsV2(ctx, tx, FinalizeImportParseRunCountsV2Params{
+			TenantID: mustV2033UUID(t, fixture.scope.tenantID), StoreID: mustV2033UUID(t, fixture.scope.storeID),
+			OutletID: mustV2033UUID(t, fixture.scope.outletID), ParseRunID: mustV2033UUID(t, fixture.runID),
+			ExpectedVersion: 3, RowCountTotal: 1,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("create profile source fixture: %v", err)
+	}
+	return fixture
+}
+
+func insertV2033ProfileSourceWhitespaceRow(ctx context.Context, tx Tx, fixture v2033Plan01CFixture) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO public.stock_import_staged_row (
+			tenant_id,store_id,outlet_id,parse_run_id,staged_row_id,source_sheet_name,
+			source_row_number,source_columns_json,raw_values_json,normalized_values_json,
+			parser_errors_json,row_hash,row_state
+		) VALUES (
+			$1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,'csv',2,
+			pg_catalog.jsonb_build_array(pg_catalog.chr(9) || 'Rice' || pg_catalog.chr(160)),
+			pg_catalog.jsonb_build_object('Rice','Rice'),'{}'::jsonb,'[]'::jsonb,
+			$6,'staged'
+		)
+	`, fixture.scope.tenantID, fixture.scope.storeID, fixture.scope.outletID,
+		fixture.runID, fixture.rowID, "sha256:"+fmt.Sprintf("%064x", 2))
+	return err
+}
+
+func insertV2033ProfileSourceCapability(t *testing.T, ctx context.Context, pool *pgxpool.Pool, fixture v2033Plan01CFixture) {
+	t.Helper()
+	err := withV2033Plan01CContext(ctx, pool, fixture.scope.tenantID, fixture.actorID, testRequest, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO public.auth_actor_capability (
+				actor_id, tenant_id, capability, source, status, granted_at, expires_at, case_id
+			) VALUES ($1::uuid, $2::uuid, 'catalog.import.validate', 'tenant_membership', 'active', now(), NULL, NULL)
+		`, fixture.actorID, fixture.scope.tenantID)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insert profile source capability: %v", err)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -278,21 +277,9 @@ func persistedParsedRow(row ParsedRow) ([]byte, []byte, []byte, []byte, error) {
 	if _, err := parseRunSourceRowNumber(row.SourceRow); err != nil || len(row.RawValues) > len(row.SourceColumns) {
 		return nil, nil, nil, nil, ErrParseRunWorkerAuthority
 	}
-	raw := make(map[string]string, len(row.SourceColumns))
-	for index, header := range row.SourceColumns {
-		key := strings.TrimSpace(header)
-		if key == "" {
-			key = fmt.Sprintf("column_%d", index+1)
-		}
-		if _, exists := raw[key]; exists {
-			key = fmt.Sprintf("column_%d", index+1)
-			for suffix := 2; ; suffix++ {
-				if _, exists := raw[key]; !exists {
-					break
-				}
-				key = fmt.Sprintf("column_%d_%d", index+1, suffix)
-			}
-		}
+	keys := persistedSourceColumnKeys(row.SourceColumns)
+	raw := make(map[string]string, len(keys))
+	for index, key := range keys {
 		value := ""
 		if index < len(row.RawValues) {
 			value = row.RawValues[index]

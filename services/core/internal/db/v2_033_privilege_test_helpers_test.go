@@ -21,6 +21,23 @@ type v2033Plan01CPools struct {
 func openV2033Plan01CPools(t *testing.T, ctx context.Context) v2033Plan01CPools {
 	t.Helper()
 	allocated, cleanup, err := integrationdb.OpenV2033PrivilegeFixture(ctx, filepath.Join("..", "..", "migrations"))
+	return openV2033PoolsFromFixture(t, ctx, allocated, cleanup, err)
+}
+
+func openV2033ProfileSourcePools(t *testing.T, ctx context.Context) v2033Plan01CPools {
+	t.Helper()
+	allocated, cleanup, err := integrationdb.OpenV2033PrivilegeFixtureHead(ctx, filepath.Join("..", "..", "migrations"))
+	return openV2033PoolsFromFixture(t, ctx, allocated, cleanup, err)
+}
+
+func openV2033PoolsFromFixture(
+	t *testing.T,
+	ctx context.Context,
+	allocated integrationdb.V2033PrivilegeFixture,
+	cleanup func(context.Context) error,
+	err error,
+) v2033Plan01CPools {
+	t.Helper()
 	if err != nil {
 		t.Fatalf("allocate V2-033 privilege fixture: %v", err)
 	}

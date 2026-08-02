@@ -306,6 +306,18 @@ func TestMappingConfigHandoffCarriesClosedIntegrationMetadata(t *testing.T) {
 		!slices.Equal(internalProfile.PathParameters, []string{"mapping_profile_id"}) {
 		t.Fatalf("internal profile adapter = %#v", internalProfile)
 	}
+	publicProfile := assertMappingOperation(
+		"/v1/mapping/profiles/{mapping_profile_id}",
+		authz.CapabilityMappingProfileRead,
+		authz.PredicateOperatorTenantMembership,
+		MappingListenerPublic,
+	)
+	if publicProfile.OperationID != "getMappingProfile" ||
+		publicProfile.HandlerMethod != "ReadProfile" ||
+		!slices.Equal(publicProfile.PathParameters, []string{"mapping_profile_id"}) ||
+		publicProfile.IdempotencyRequired || len(publicProfile.Guards) != 0 {
+		t.Fatalf("public profile read adapter = %#v", publicProfile)
+	}
 	expectedHandlers := map[string]string{
 		"createMappingRun":          "CreateRun",
 		"getMappingRun":             "ReadRun",
@@ -314,6 +326,7 @@ func TestMappingConfigHandoffCarriesClosedIntegrationMetadata(t *testing.T) {
 		"createMappingProfile":      "CreateProfile",
 		"activateMappingProfile":    "ActivateProfile",
 		"revokeMappingProfile":      "RevokeProfile",
+		"getMappingProfile":         "ReadProfile",
 		"internalGetMappingRun":     "InternalWorkerRun",
 		"internalGetMappingProfile": "InternalProfile",
 	}

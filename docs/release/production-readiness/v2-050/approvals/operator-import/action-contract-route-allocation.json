@@ -1,0 +1,32 @@
+{
+  "schema_version": "v2-050.operator-import-action-contract-allocation.v1",
+  "recorded_at": "2026-08-02T16:23:24.7794091Z",
+  "candidate_source_sha": "4be977c31e8c23046ae2c392dfef034f8303555f",
+  "reserved_migration_filename": "202608020041_v2_050_operator_import_action_contract_routes.sql",
+  "reserved_route_version_ids": [
+    "00000000-0000-0000-0000-000000050320",
+    "00000000-0000-0000-0000-000000050321"
+  ],
+  "scan": {
+    "local_ref_count": 127,
+    "git_history_matches": [
+      "4be977c31e8c23046ae2c392dfef034f8303555f"
+    ],
+    "worktree_matches": [
+      "C:/tmp/zapna-v2-050-action-contract-integration/services/core/migrations/202608020041_v2_050_operator_import_action_contract_routes.sql"
+    ],
+    "other_ref_or_worktree_collision": false,
+    "active_allocation_record_collision": false,
+    "test_database": {
+      "worker": "zapna-v2-029-test",
+      "container": "v2025-authority-hba",
+      "classification": "disposable test-only PostgreSQL container",
+      "database": "authority",
+      "goose_history_table_present": false,
+      "reserved_version_observed_applied": false
+    },
+    "production_applied_state": "not inspected; no production access or mutation was authorized"
+  },
+  "decision": "reserved",
+  "collision_policy": "Any later local-ref, worktree, allocation-record, or applied-state collision invalidates this reservation and blocks landing."
+}

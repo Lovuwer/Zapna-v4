@@ -761,7 +761,8 @@ func (q *Queries) InsertCatalogApplyRecoveryEvidence(ctx context.Context, db DBT
 }
 
 const insertCatalogIdentityAllocation = `-- name: InsertCatalogIdentityAllocation :one
-SELECT reserve_catalog_identity_allocation_v1 FROM public.reserve_catalog_identity_allocation_v1(
+SELECT reserve_catalog_identity_allocation_v1
+FROM public.reserve_catalog_identity_allocation_v1(
   $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
   $6::text, $7::uuid, $8::uuid, $9::uuid,
   $10::text, $11::bigint
@@ -1502,6 +1503,89 @@ func (q *Queries) ListCatalogImportPreviewRows(ctx context.Context, db DBTX, arg
 			&i.ObservationProvenanceHash,
 			&i.ReviewedByActorID,
 			&i.RowVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCatalogImportRowActionCoordinates = `-- name: ListCatalogImportRowActionCoordinates :many
+SELECT decision.decision_id,
+       decision.import_run_id,
+       decision.staged_row_id,
+       decision.parse_run_id,
+       run.parse_run_id AS run_parse_run_id,
+       staged.parse_run_id AS staged_parse_run_id,
+       run.version AS run_version,
+       decision.row_version AS decision_version
+FROM public.catalog_import_row_decision AS decision
+LEFT JOIN public.catalog_import_run AS run
+  ON run.tenant_id = decision.tenant_id
+ AND run.store_id = decision.store_id
+ AND run.outlet_id = decision.outlet_id
+ AND run.import_run_id = decision.import_run_id
+LEFT JOIN public.stock_import_staged_row AS staged
+  ON staged.tenant_id = decision.tenant_id
+ AND staged.store_id = decision.store_id
+ AND staged.outlet_id = decision.outlet_id
+ AND staged.parse_run_id = decision.parse_run_id
+ AND staged.staged_row_id = decision.staged_row_id
+WHERE decision.tenant_id = $1::uuid
+  AND decision.store_id = $2::uuid
+  AND decision.outlet_id = $3::uuid
+  AND decision.import_run_id = $4::uuid
+  AND decision.staged_row_id = $5::uuid
+ORDER BY decision.decision_id
+`
+
+type ListCatalogImportRowActionCoordinatesParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+	StagedRowID pgtype.UUID
+}
+
+type ListCatalogImportRowActionCoordinatesRow struct {
+	DecisionID       pgtype.UUID
+	ImportRunID      pgtype.UUID
+	StagedRowID      pgtype.UUID
+	ParseRunID       pgtype.UUID
+	RunParseRunID    pgtype.UUID
+	StagedParseRunID pgtype.UUID
+	RunVersion       pgtype.Int8
+	DecisionVersion  int64
+}
+
+func (q *Queries) ListCatalogImportRowActionCoordinates(ctx context.Context, db DBTX, arg ListCatalogImportRowActionCoordinatesParams) ([]ListCatalogImportRowActionCoordinatesRow, error) {
+	rows, err := db.Query(ctx, listCatalogImportRowActionCoordinates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+		arg.StagedRowID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCatalogImportRowActionCoordinatesRow{}
+	for rows.Next() {
+		var i ListCatalogImportRowActionCoordinatesRow
+		if err := rows.Scan(
+			&i.DecisionID,
+			&i.ImportRunID,
+			&i.StagedRowID,
+			&i.ParseRunID,
+			&i.RunParseRunID,
+			&i.StagedParseRunID,
+			&i.RunVersion,
+			&i.DecisionVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -2550,6 +2634,63 @@ func (q *Queries) LockCatalogImportRun(ctx context.Context, db DBTX, arg LockCat
 	return i, err
 }
 
+const promoteFailedCatalogApplyToRepairRequired = `-- name: PromoteFailedCatalogApplyToRepairRequired :one
+UPDATE catalog_apply_ledger
+SET apply_state='repair_required', version=version+1,
+    protected_action_audit_ref = $1::text,
+    transition_recovery_evidence_id = $2::uuid
+WHERE tenant_id = $3::uuid AND store_id = $4::uuid
+  AND outlet_id = $5::uuid AND apply_ledger_id = $6::uuid
+  AND import_run_id = $7::uuid
+  AND apply_state='failed'
+  AND version = $8::bigint
+  AND attempt_fence_digest = $9::text
+RETURNING apply_ledger_id, apply_state, version, attempt_fence_digest, updated_at
+`
+
+type PromoteFailedCatalogApplyToRepairRequiredParams struct {
+	ProtectedActionAuditRef string
+	RecoveryEvidenceID      pgtype.UUID
+	TenantID                pgtype.UUID
+	StoreID                 pgtype.UUID
+	OutletID                pgtype.UUID
+	ApplyLedgerID           pgtype.UUID
+	ImportRunID             pgtype.UUID
+	ExpectedVersion         int64
+	AttemptFenceDigest      string
+}
+
+type PromoteFailedCatalogApplyToRepairRequiredRow struct {
+	ApplyLedgerID      pgtype.UUID
+	ApplyState         string
+	Version            int64
+	AttemptFenceDigest string
+	UpdatedAt          pgtype.Timestamptz
+}
+
+func (q *Queries) PromoteFailedCatalogApplyToRepairRequired(ctx context.Context, db DBTX, arg PromoteFailedCatalogApplyToRepairRequiredParams) (PromoteFailedCatalogApplyToRepairRequiredRow, error) {
+	row := db.QueryRow(ctx, promoteFailedCatalogApplyToRepairRequired,
+		arg.ProtectedActionAuditRef,
+		arg.RecoveryEvidenceID,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ApplyLedgerID,
+		arg.ImportRunID,
+		arg.ExpectedVersion,
+		arg.AttemptFenceDigest,
+	)
+	var i PromoteFailedCatalogApplyToRepairRequiredRow
+	err := row.Scan(
+		&i.ApplyLedgerID,
+		&i.ApplyState,
+		&i.Version,
+		&i.AttemptFenceDigest,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const reactivateCatalogIdentityAllocation = `-- name: ReactivateCatalogIdentityAllocation :one
 SELECT public.reactivate_catalog_identity_allocation_v1(
   $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,
@@ -2591,6 +2732,594 @@ func (q *Queries) ReactivateCatalogIdentityAllocation(ctx context.Context, db DB
 	var reactivate_catalog_identity_allocation_v1 int64
 	err := row.Scan(&reactivate_catalog_identity_allocation_v1)
 	return reactivate_catalog_identity_allocation_v1, err
+}
+
+const readCatalogImportActionCoordinates = `-- name: ReadCatalogImportActionCoordinates :one
+WITH scoped_run AS (
+  SELECT run.import_run_id, run.state, run.version, run.preview_hash,
+         run.approved_decision_set_hash, run.provenance_hash,
+         run.identity_binding_set_hash, run.approved_by_actor_id,
+         run.approved_at, run.applied_at
+  FROM catalog_import_run run
+  WHERE run.tenant_id=$1::uuid
+    AND run.store_id=$2::uuid
+    AND run.outlet_id=$3::uuid
+    AND run.import_run_id=$4::uuid
+),
+evidence_candidates AS (
+  SELECT evidence.approved_evidence_ref,
+         evidence.approved_evidence_hash,
+         evidence.approved_rows_hash,
+         evidence.approved_by_actor_id,
+         evidence.approved_at,
+         evidence.v2_025_import_run_version,
+         evidence.v2_025_preview_hash,
+         evidence.v2_025_approved_decision_set_hash,
+         evidence.v2_025_provenance_hash,
+         evidence.v2_025_identity_binding_set_hash,
+         evidence.v2_025_identity_contract_version,
+         evidence.v2_025_apply_ledger_id,
+         evidence.state,
+         evidence.created_at,
+         row_number() OVER (
+           ORDER BY evidence.created_at DESC, evidence.approved_evidence_ref DESC
+         ) AS revoked_rank
+  FROM catalog_publish_approval_evidence evidence
+  JOIN scoped_run run ON true
+  WHERE evidence.tenant_id=$1::uuid
+    AND evidence.store_id=$2::uuid
+    AND evidence.outlet_id=$3::uuid
+    AND evidence.source_import_run_id=$4::uuid
+    AND evidence.v2_025_apply_ledger_id IS NOT NULL
+    AND (
+      (run.state IN ('approved','applying','apply_failed','repair_required')
+        AND evidence.state='approved')
+      OR (run.state='approval_revoked' AND evidence.state='revoked')
+    )
+),
+selected_evidence AS (
+  SELECT candidate.approved_evidence_ref, candidate.approved_evidence_hash, candidate.approved_rows_hash, candidate.approved_by_actor_id, candidate.approved_at, candidate.v2_025_import_run_version, candidate.v2_025_preview_hash, candidate.v2_025_approved_decision_set_hash, candidate.v2_025_provenance_hash, candidate.v2_025_identity_binding_set_hash, candidate.v2_025_identity_contract_version, candidate.v2_025_apply_ledger_id, candidate.state, candidate.created_at, candidate.revoked_rank
+  FROM evidence_candidates candidate
+  JOIN scoped_run run ON true
+  WHERE run.state <> 'approval_revoked' OR candidate.revoked_rank=1
+),
+evidence_stats AS (
+  SELECT count(*)::bigint AS selected_evidence_count
+  FROM selected_evidence
+),
+selected_evidence_row AS (
+  SELECT min(candidate.approved_evidence_ref)::text AS approved_evidence_ref,
+         min(candidate.approved_evidence_hash)::text AS approved_evidence_hash,
+         min(candidate.approved_rows_hash)::text AS approved_rows_hash,
+         min(candidate.approved_by_actor_id)::text AS evidence_approved_by_actor_id,
+         min(candidate.approved_at)::timestamptz AS evidence_approved_at,
+         min(candidate.v2_025_import_run_version)::bigint AS evidence_import_run_version,
+         min(candidate.v2_025_preview_hash)::text AS evidence_preview_hash,
+         min(candidate.v2_025_approved_decision_set_hash)::text AS evidence_decision_set_hash,
+         min(candidate.v2_025_provenance_hash)::text AS evidence_provenance_hash,
+         min(candidate.v2_025_identity_binding_set_hash)::text AS evidence_identity_binding_set_hash,
+         min(candidate.v2_025_identity_contract_version)::smallint AS evidence_identity_contract_version,
+         min(candidate.v2_025_apply_ledger_id::text)::uuid AS evidence_apply_ledger_id
+  FROM selected_evidence candidate
+),
+selected_apply_all AS (
+  SELECT apply.apply_ledger_id, apply.import_run_id,
+         apply.import_run_version, apply.apply_state, apply.version,
+         apply.attempt_fence_digest, apply.approved_preview_hash,
+         apply.approved_decision_set_hash, apply.approved_provenance_hash,
+         apply.identity_contract_version,
+         apply.approved_row_count, apply.created_product_count,
+         apply.updated_listing_count, apply.updated_stock_count,
+         apply.stock_rebase_exception_count,
+         apply.approved_identity_binding_set_hash,
+         apply.catalog_publish_input_hash, apply.before_hash, apply.after_hash,
+         apply.catalog_publish_ledger_id, apply.applied_by_actor_id,
+         apply.approved_by_actor_id, apply.applied_at
+  FROM selected_evidence evidence
+  JOIN catalog_apply_ledger apply
+    ON apply.tenant_id=$1::uuid
+   AND apply.store_id=$2::uuid
+   AND apply.outlet_id=$3::uuid
+   AND apply.import_run_id=$4::uuid
+   AND apply.apply_ledger_id=evidence.v2_025_apply_ledger_id
+),
+apply_stats AS (
+  SELECT count(*)::bigint AS selected_apply_ledger_count
+  FROM selected_apply_all
+),
+selected_apply_row AS (
+  SELECT min(apply.apply_ledger_id::text)::uuid AS apply_ledger_id,
+         min(apply.import_run_id::text)::uuid AS apply_import_run_id,
+         min(apply.import_run_version)::bigint AS apply_import_run_version,
+         min(apply.apply_state)::text AS apply_state,
+         min(apply.version)::bigint AS apply_ledger_version,
+         min(apply.attempt_fence_digest)::text AS attempt_fence_digest,
+         min(apply.approved_preview_hash)::text AS approved_preview_hash,
+         min(apply.approved_decision_set_hash)::text AS approved_decision_set_hash,
+         min(apply.approved_provenance_hash)::text AS approved_provenance_hash,
+         min(apply.identity_contract_version)::smallint AS apply_identity_contract_version,
+         min(apply.approved_row_count)::integer AS approved_row_count,
+         min(apply.created_product_count)::integer AS created_product_count,
+         min(apply.updated_listing_count)::integer AS updated_listing_count,
+         min(apply.updated_stock_count)::integer AS updated_stock_count,
+         min(apply.stock_rebase_exception_count)::integer AS stock_rebase_exception_count,
+         min(apply.approved_identity_binding_set_hash)::text AS approved_identity_binding_set_hash,
+         min(apply.catalog_publish_input_hash)::text AS catalog_publish_input_hash,
+         min(apply.before_hash)::text AS apply_before_hash,
+         min(apply.after_hash)::text AS apply_after_hash,
+         min(apply.catalog_publish_ledger_id::text)::uuid AS catalog_publish_ledger_id,
+         min(apply.applied_by_actor_id)::text AS applied_by_actor_id,
+         min(apply.approved_by_actor_id)::text AS apply_approved_by_actor_id,
+         min(apply.applied_at)::timestamptz AS apply_applied_at
+  FROM selected_apply_all apply
+),
+linked_receipt_all AS (
+  SELECT receipt.publish_ledger_id, receipt.apply_ledger_id,
+         receipt.source_import_run_id, receipt.classification,
+         receipt.identity_binding_set_hash, receipt.catalog_publish_input_hash,
+         receipt.before_hash, receipt.after_hash, receipt.approved_row_count,
+         receipt.product_created_count, receipt.listing_updated_count,
+         receipt.listing_fanout_updated_count, receipt.stock_created_count,
+         receipt.stock_updated_count, receipt.listing_row_count,
+         receipt.stock_row_count, receipt.actor_id, receipt.approved_by_actor_id,
+         receipt.approved_at, receipt.created_at
+  FROM selected_apply_all apply
+  JOIN catalog_publish_ledger receipt
+    ON receipt.tenant_id=$1::uuid
+   AND receipt.store_id=$2::uuid
+   AND receipt.outlet_id=$3::uuid
+   AND receipt.source_import_run_id=$4::uuid
+   AND receipt.apply_ledger_id=apply.apply_ledger_id
+),
+receipt_stats AS (
+  SELECT count(*)::bigint AS linked_receipt_count
+  FROM linked_receipt_all
+),
+selected_receipt_row AS (
+  SELECT min(receipt.publish_ledger_id::text)::uuid AS receipt_publish_ledger_id,
+         min(receipt.apply_ledger_id::text)::uuid AS receipt_apply_ledger_id,
+         min(receipt.source_import_run_id::text)::uuid AS receipt_source_import_run_id,
+         min(receipt.classification)::text AS receipt_classification,
+         min(receipt.identity_binding_set_hash)::text AS receipt_identity_binding_set_hash,
+         min(receipt.catalog_publish_input_hash)::text AS receipt_catalog_publish_input_hash,
+         min(receipt.before_hash)::text AS receipt_before_hash,
+         min(receipt.after_hash)::text AS receipt_after_hash,
+         min(receipt.approved_row_count)::integer AS receipt_approved_row_count,
+         min(receipt.product_created_count)::integer AS receipt_product_created_count,
+         min(receipt.listing_updated_count)::integer AS receipt_listing_updated_count,
+         min(receipt.listing_fanout_updated_count)::integer AS receipt_listing_fanout_updated_count,
+         min(receipt.stock_created_count)::integer AS receipt_stock_created_count,
+         min(receipt.stock_updated_count)::integer AS receipt_stock_updated_count,
+         min(receipt.listing_row_count)::integer AS receipt_listing_row_count,
+         min(receipt.stock_row_count)::integer AS receipt_stock_row_count
+  FROM linked_receipt_all receipt
+),
+receipt_proof AS (
+  SELECT bool_and(
+           receipt.actor_id = apply.applied_by_actor_id
+           AND receipt.approved_by_actor_id = apply.approved_by_actor_id
+           AND receipt.approved_at = run.approved_at
+           AND receipt.created_at IS NOT NULL
+           AND apply.applied_at IS NOT NULL
+         ) AS receipt_agreement_valid
+  FROM linked_receipt_all receipt
+  JOIN selected_apply_all apply ON apply.apply_ledger_id=receipt.apply_ledger_id
+  JOIN scoped_run run ON true
+),
+stored_material AS (
+  SELECT candidate.state, candidate.response_status, candidate.actor_id,
+         candidate.response_body,
+         COALESCE(candidate.response_body_bytes,
+                  convert_to(candidate.response_body::text, 'UTF8')) AS body,
+         run.import_run_id::text AS run_id,
+         (run.version - 1)::bigint AS response_run_version,
+         apply.apply_ledger_id::text AS apply_id,
+         (apply.apply_ledger_version - 1)::bigint AS response_apply_version,
+         to_char(date_trunc('second', apply.apply_applied_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS response_applied_at,
+         apply.catalog_publish_input_hash AS apply_input_hash,
+         apply.approved_identity_binding_set_hash AS apply_identity_hash,
+         apply.apply_before_hash AS apply_before_hash,
+         apply.apply_after_hash AS apply_after_hash,
+         receipt.receipt_publish_ledger_id::text AS publish_id,
+         receipt.receipt_source_import_run_id::text AS receipt_run_id,
+         receipt.receipt_identity_binding_set_hash AS receipt_identity_hash,
+         receipt.receipt_before_hash AS receipt_before_hash,
+         receipt.receipt_after_hash AS receipt_after_hash,
+         receipt.receipt_approved_row_count AS receipt_approved_rows,
+         receipt.receipt_product_created_count AS receipt_products,
+         receipt.receipt_listing_updated_count AS receipt_listing_updated,
+         receipt.receipt_listing_updated_count + receipt.receipt_listing_fanout_updated_count AS receipt_listings,
+         receipt.receipt_stock_created_count + receipt.receipt_stock_updated_count AS receipt_stock
+  FROM idempotency_record candidate
+  CROSS JOIN scoped_run run
+  LEFT JOIN selected_apply_row apply ON true
+  LEFT JOIN selected_receipt_row receipt ON true
+  WHERE candidate.tenant_id=$1::uuid
+    AND candidate.scope='catalog_import.apply'
+    AND candidate.resource_type='catalog_import_run'
+    AND candidate.resource_id=run.import_run_id::text
+),
+stored_stats AS (
+  SELECT count(*)::bigint AS stored_record_count,
+         count(*) FILTER (WHERE material.state='completed')::bigint AS stored_completed_count,
+         (array_agg(material.body))[1]::bytea AS stored_response_body,
+         (array_agg(material.response_body))[1]::jsonb AS stored_projection_body,
+         max(CASE WHEN material.body IS NOT NULL THEN
+           ('sha256:' || encode(sha256(
+             convert_to('zapna.catalog-import.apply-stored-response.v1', 'UTF8')
+             || decode(lpad(to_hex(octet_length(material.body)), 8, '0'), 'hex')
+             || material.body), 'hex'))::text END)::text AS stored_response_hash,
+         bool_and(
+           material.state='completed'
+           AND material.response_status=200
+           AND material.body IS NOT NULL
+           AND material.response_body IS NOT NULL
+           AND jsonb_typeof(material.response_body)='object'
+           AND material.response_body ?& ARRAY[
+             'import_run_id','apply_ledger_id','publish_ledger_id','catalog_publish_input_hash',
+             'identity_binding_set_hash','classification','state','run_version','apply_version','catalog'
+           ]
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body) key
+             WHERE key NOT IN ('import_run_id','apply_ledger_id','publish_ledger_id','catalog_publish_input_hash','identity_binding_set_hash','classification','state','run_version','apply_version','catalog')
+           )
+           AND (CASE WHEN material.response_body->>'run_version' ~ '^[0-9]+$' THEN (material.response_body->>'run_version')::bigint ELSE NULL END) = material.response_run_version
+           AND (CASE WHEN material.response_body->>'apply_version' ~ '^[0-9]+$' THEN (material.response_body->>'apply_version')::bigint ELSE NULL END) = material.response_apply_version
+           AND material.response_body->>'import_run_id' = material.run_id
+           AND material.response_body->>'apply_ledger_id' = material.apply_id
+           AND material.response_body->>'publish_ledger_id' = material.publish_id
+           AND material.response_body->>'catalog_publish_input_hash' = material.apply_input_hash
+           AND material.response_body->>'identity_binding_set_hash' = material.apply_identity_hash
+           AND material.response_body->>'classification' = 'applied'
+           AND material.response_body->>'state' = 'applied'
+           AND material.response_body->>'catalog' IS NOT NULL
+           AND jsonb_typeof(material.response_body->'catalog')='object'
+           AND material.response_body->'catalog' ?& ARRAY[
+             'publish_ledger_id','source_import_run_id','classification','identity_binding_set_hash',
+             'before_hash','after_hash','row_counts','mutation_counts','warnings','applied_at'
+           ]
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog') key
+             WHERE key NOT IN ('publish_ledger_id','source_import_run_id','classification','identity_binding_set_hash','before_hash','after_hash','row_counts','mutation_counts','warnings','applied_at')
+           )
+           AND material.response_body->'catalog'->>'applied_at' = material.response_applied_at
+           AND jsonb_typeof(material.response_body->'catalog'->'row_counts')='object'
+           AND material.response_body->'catalog'->'row_counts' ?& ARRAY['category','product','listing','stock']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'row_counts') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts')='object'
+           AND material.response_body->'catalog'->'mutation_counts' ?& ARRAY['created','updated']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts') key
+             WHERE key NOT IN ('created','updated')
+           )
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts'->'created')='object'
+           AND material.response_body->'catalog'->'mutation_counts'->'created' ?& ARRAY['category','product','listing','stock']
+           AND jsonb_typeof(material.response_body->'catalog'->'mutation_counts'->'updated')='object'
+           AND material.response_body->'catalog'->'mutation_counts'->'updated' ?& ARRAY['category','product','listing','stock']
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts'->'created') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_object_keys(material.response_body->'catalog'->'mutation_counts'->'updated') key
+             WHERE key NOT IN ('category','product','listing','stock')
+           )
+           AND (jsonb_typeof(material.response_body->'catalog'->'warnings') IN ('array','null'))
+           AND NOT EXISTS (
+             SELECT 1
+             FROM jsonb_array_elements(CASE WHEN jsonb_typeof(material.response_body->'catalog'->'warnings')='array' THEN material.response_body->'catalog'->'warnings' ELSE '[]'::jsonb END) warning
+             WHERE jsonb_typeof(warning) <> 'object'
+                OR NOT (warning ?& ARRAY['code','count','detail'])
+                OR EXISTS (SELECT 1 FROM jsonb_object_keys(warning) key WHERE key NOT IN ('code','count','detail'))
+           )
+           AND material.response_body->'catalog'->>'publish_ledger_id' = material.publish_id
+           AND material.response_body->'catalog'->>'source_import_run_id' = material.receipt_run_id
+           AND material.response_body->'catalog'->>'identity_binding_set_hash' = material.receipt_identity_hash
+           AND material.response_body->'catalog'->>'before_hash' = material.apply_before_hash
+           AND material.response_body->'catalog'->>'after_hash' = material.apply_after_hash
+            AND (CASE WHEN material.response_body->'catalog'->'row_counts'->>'listing' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'row_counts'->>'listing')::integer ELSE NULL END) = material.receipt_approved_rows
+            AND (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'created'->>'product' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'created'->>'product')::integer ELSE NULL END) = material.receipt_products
+            AND (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'updated'->>'listing')::integer ELSE NULL END) = material.receipt_listing_updated
+            AND ((CASE WHEN material.response_body->'catalog'->'mutation_counts'->'created'->>'stock' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'created'->>'stock')::integer ELSE NULL END) +
+                 (CASE WHEN material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock' ~ '^[0-9]+$' THEN (material.response_body->'catalog'->'mutation_counts'->'updated'->>'stock')::integer ELSE NULL END)) = material.receipt_stock
+         ) AS stored_payload_valid
+  FROM stored_material material
+),
+audit_candidates AS (
+  SELECT audit.actor_id, audit.safe_new,
+         apply.apply_ledger_id::text AS apply_id,
+         apply.catalog_publish_ledger_id::text AS publish_id,
+         apply.catalog_publish_input_hash AS input_hash,
+         apply.approved_identity_binding_set_hash AS identity_hash,
+         apply.apply_before_hash, apply.apply_after_hash,
+         apply.approved_row_count, apply.stock_rebase_exception_count
+  FROM api_audit_log audit
+  CROSS JOIN scoped_run run
+  LEFT JOIN selected_apply_row apply ON true
+  WHERE audit.tenant_id=$1::uuid
+    AND audit.target_type='catalog_import_run'
+    AND audit.target_id=run.import_run_id::text
+    AND audit.action='catalog_import.applied'
+),
+audit_stats AS (
+  SELECT count(*)::bigint AS audit_count,
+         bool_and(
+           candidate.safe_new->>'apply_ledger_id' = candidate.apply_id
+           AND candidate.safe_new->>'publish_ledger_id' = candidate.publish_id
+           AND candidate.safe_new->>'catalog_publish_input_hash' = candidate.input_hash
+           AND candidate.safe_new->>'identity_binding_set_hash' = candidate.identity_hash
+           AND candidate.safe_new->>'before_hash' = candidate.apply_before_hash
+           AND candidate.safe_new->>'after_hash' = candidate.apply_after_hash
+           AND (candidate.safe_new->>'approved_row_count')::integer = candidate.approved_row_count
+           AND (candidate.safe_new->>'stock_rebase_exception_count')::integer = candidate.stock_rebase_exception_count
+         ) AS audit_payload_valid
+  FROM audit_candidates candidate
+),
+actor_stats AS (
+  SELECT bool_and(stored.actor_id = audit.actor_id) AS actor_agreement_valid
+  FROM stored_material stored
+  FULL JOIN audit_candidates audit ON true
+)
+SELECT
+  run.import_run_id,
+  run.state AS import_run_state,
+  run.version AS import_run_version,
+  run.preview_hash AS run_preview_hash,
+  run.approved_decision_set_hash AS run_approved_decision_set_hash,
+  run.provenance_hash AS run_provenance_hash,
+  run.identity_binding_set_hash AS run_identity_binding_set_hash,
+  run.approved_by_actor_id AS run_approved_by_actor_id,
+  run.approved_at AS run_approved_at,
+  evidence_stats.selected_evidence_count,
+  apply_stats.selected_apply_ledger_count,
+  receipt_stats.linked_receipt_count,
+  evidence.approved_evidence_ref,
+  evidence.approved_evidence_hash,
+  evidence.approved_rows_hash AS catalog_publish_rows_hash,
+  evidence.evidence_approved_by_actor_id,
+  evidence.evidence_approved_at,
+  evidence.evidence_identity_contract_version,
+  evidence.evidence_import_run_version,
+  evidence.evidence_preview_hash,
+  evidence.evidence_decision_set_hash,
+  evidence.evidence_provenance_hash,
+  evidence.evidence_identity_binding_set_hash,
+  evidence.evidence_apply_ledger_id,
+  apply.apply_ledger_id,
+  apply.apply_import_run_id,
+  apply.apply_import_run_version,
+  apply.apply_state,
+  apply.apply_ledger_version,
+  apply.attempt_fence_digest,
+  apply.approved_preview_hash,
+  apply.approved_decision_set_hash,
+  apply.approved_provenance_hash,
+  apply.apply_identity_contract_version,
+  apply.approved_row_count,
+  apply.created_product_count,
+  apply.updated_listing_count,
+  apply.updated_stock_count,
+  apply.stock_rebase_exception_count,
+  apply.approved_identity_binding_set_hash,
+  apply.catalog_publish_input_hash,
+  apply.apply_before_hash,
+  apply.apply_after_hash,
+  apply.catalog_publish_ledger_id,
+  apply.apply_approved_by_actor_id,
+  apply.applied_by_actor_id AS apply_applied_by_actor_id,
+  apply.apply_applied_at,
+  receipt.receipt_publish_ledger_id,
+  receipt.receipt_apply_ledger_id,
+  receipt.receipt_source_import_run_id,
+  receipt.receipt_classification,
+  receipt.receipt_identity_binding_set_hash,
+  receipt.receipt_catalog_publish_input_hash,
+  receipt.receipt_before_hash,
+  receipt.receipt_after_hash,
+  receipt.receipt_approved_row_count,
+  receipt.receipt_product_created_count,
+  receipt.receipt_listing_updated_count,
+  receipt.receipt_listing_fanout_updated_count,
+  receipt.receipt_stock_created_count,
+  receipt.receipt_stock_updated_count,
+  receipt.receipt_listing_row_count,
+  receipt.receipt_stock_row_count,
+  COALESCE(receipt_proof.receipt_agreement_valid, false) AS receipt_agreement_valid,
+  COALESCE(stored_stats.stored_record_count, 0)::bigint AS stored_record_count,
+  COALESCE(stored_stats.stored_completed_count, 0)::bigint AS stored_completed_count,
+  stored_stats.stored_response_body,
+  stored_stats.stored_projection_body,
+  stored_stats.stored_response_hash,
+  COALESCE(stored_stats.stored_payload_valid, false) AS stored_payload_valid,
+  COALESCE(audit_stats.audit_count, 0)::bigint AS audit_count,
+  COALESCE(audit_stats.audit_payload_valid, false) AS audit_payload_valid,
+  COALESCE(actor_stats.actor_agreement_valid, false) AS actor_agreement_valid
+FROM scoped_run run
+CROSS JOIN evidence_stats
+CROSS JOIN apply_stats
+CROSS JOIN receipt_stats
+LEFT JOIN selected_evidence_row evidence ON true
+LEFT JOIN selected_apply_row apply ON true
+LEFT JOIN selected_receipt_row receipt ON true
+LEFT JOIN receipt_proof ON true
+LEFT JOIN stored_stats ON true
+LEFT JOIN audit_stats ON true
+LEFT JOIN actor_stats ON true
+`
+
+type ReadCatalogImportActionCoordinatesParams struct {
+	TenantID    pgtype.UUID
+	StoreID     pgtype.UUID
+	OutletID    pgtype.UUID
+	ImportRunID pgtype.UUID
+}
+
+type ReadCatalogImportActionCoordinatesRow struct {
+	ImportRunID                      pgtype.UUID
+	ImportRunState                   string
+	ImportRunVersion                 int64
+	RunPreviewHash                   pgtype.Text
+	RunApprovedDecisionSetHash       pgtype.Text
+	RunProvenanceHash                pgtype.Text
+	RunIdentityBindingSetHash        pgtype.Text
+	RunApprovedByActorID             pgtype.Text
+	RunApprovedAt                    pgtype.Timestamptz
+	SelectedEvidenceCount            int64
+	SelectedApplyLedgerCount         int64
+	LinkedReceiptCount               int64
+	ApprovedEvidenceRef              pgtype.Text
+	ApprovedEvidenceHash             pgtype.Text
+	CatalogPublishRowsHash           pgtype.Text
+	EvidenceApprovedByActorID        pgtype.Text
+	EvidenceApprovedAt               pgtype.Timestamptz
+	EvidenceIdentityContractVersion  pgtype.Int2
+	EvidenceImportRunVersion         pgtype.Int8
+	EvidencePreviewHash              pgtype.Text
+	EvidenceDecisionSetHash          pgtype.Text
+	EvidenceProvenanceHash           pgtype.Text
+	EvidenceIdentityBindingSetHash   pgtype.Text
+	EvidenceApplyLedgerID            pgtype.UUID
+	ApplyLedgerID                    pgtype.UUID
+	ApplyImportRunID                 pgtype.UUID
+	ApplyImportRunVersion            pgtype.Int8
+	ApplyState                       pgtype.Text
+	ApplyLedgerVersion               pgtype.Int8
+	AttemptFenceDigest               pgtype.Text
+	ApprovedPreviewHash              pgtype.Text
+	ApprovedDecisionSetHash          pgtype.Text
+	ApprovedProvenanceHash           pgtype.Text
+	ApplyIdentityContractVersion     pgtype.Int2
+	ApprovedRowCount                 pgtype.Int4
+	CreatedProductCount              pgtype.Int4
+	UpdatedListingCount              pgtype.Int4
+	UpdatedStockCount                pgtype.Int4
+	StockRebaseExceptionCount        pgtype.Int4
+	ApprovedIdentityBindingSetHash   pgtype.Text
+	CatalogPublishInputHash          pgtype.Text
+	ApplyBeforeHash                  pgtype.Text
+	ApplyAfterHash                   pgtype.Text
+	CatalogPublishLedgerID           pgtype.UUID
+	ApplyApprovedByActorID           pgtype.Text
+	ApplyAppliedByActorID            pgtype.Text
+	ApplyAppliedAt                   pgtype.Timestamptz
+	ReceiptPublishLedgerID           pgtype.UUID
+	ReceiptApplyLedgerID             pgtype.UUID
+	ReceiptSourceImportRunID         pgtype.UUID
+	ReceiptClassification            pgtype.Text
+	ReceiptIdentityBindingSetHash    pgtype.Text
+	ReceiptCatalogPublishInputHash   pgtype.Text
+	ReceiptBeforeHash                pgtype.Text
+	ReceiptAfterHash                 pgtype.Text
+	ReceiptApprovedRowCount          pgtype.Int4
+	ReceiptProductCreatedCount       pgtype.Int4
+	ReceiptListingUpdatedCount       pgtype.Int4
+	ReceiptListingFanoutUpdatedCount pgtype.Int4
+	ReceiptStockCreatedCount         pgtype.Int4
+	ReceiptStockUpdatedCount         pgtype.Int4
+	ReceiptListingRowCount           pgtype.Int4
+	ReceiptStockRowCount             pgtype.Int4
+	ReceiptAgreementValid            bool
+	StoredRecordCount                int64
+	StoredCompletedCount             int64
+	StoredResponseBody               []byte
+	StoredProjectionBody             []byte
+	StoredResponseHash               pgtype.Text
+	StoredPayloadValid               bool
+	AuditCount                       int64
+	AuditPayloadValid                bool
+	ActorAgreementValid              bool
+}
+
+// This is a read-only, explicit projection.  It follows the immutable
+// approval-evidence -> apply-ledger lineage and aggregates every candidate so
+// the product decoder can reject duplicates instead of choosing a first row.
+func (q *Queries) ReadCatalogImportActionCoordinates(ctx context.Context, db DBTX, arg ReadCatalogImportActionCoordinatesParams) (ReadCatalogImportActionCoordinatesRow, error) {
+	row := db.QueryRow(ctx, readCatalogImportActionCoordinates,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ImportRunID,
+	)
+	var i ReadCatalogImportActionCoordinatesRow
+	err := row.Scan(
+		&i.ImportRunID,
+		&i.ImportRunState,
+		&i.ImportRunVersion,
+		&i.RunPreviewHash,
+		&i.RunApprovedDecisionSetHash,
+		&i.RunProvenanceHash,
+		&i.RunIdentityBindingSetHash,
+		&i.RunApprovedByActorID,
+		&i.RunApprovedAt,
+		&i.SelectedEvidenceCount,
+		&i.SelectedApplyLedgerCount,
+		&i.LinkedReceiptCount,
+		&i.ApprovedEvidenceRef,
+		&i.ApprovedEvidenceHash,
+		&i.CatalogPublishRowsHash,
+		&i.EvidenceApprovedByActorID,
+		&i.EvidenceApprovedAt,
+		&i.EvidenceIdentityContractVersion,
+		&i.EvidenceImportRunVersion,
+		&i.EvidencePreviewHash,
+		&i.EvidenceDecisionSetHash,
+		&i.EvidenceProvenanceHash,
+		&i.EvidenceIdentityBindingSetHash,
+		&i.EvidenceApplyLedgerID,
+		&i.ApplyLedgerID,
+		&i.ApplyImportRunID,
+		&i.ApplyImportRunVersion,
+		&i.ApplyState,
+		&i.ApplyLedgerVersion,
+		&i.AttemptFenceDigest,
+		&i.ApprovedPreviewHash,
+		&i.ApprovedDecisionSetHash,
+		&i.ApprovedProvenanceHash,
+		&i.ApplyIdentityContractVersion,
+		&i.ApprovedRowCount,
+		&i.CreatedProductCount,
+		&i.UpdatedListingCount,
+		&i.UpdatedStockCount,
+		&i.StockRebaseExceptionCount,
+		&i.ApprovedIdentityBindingSetHash,
+		&i.CatalogPublishInputHash,
+		&i.ApplyBeforeHash,
+		&i.ApplyAfterHash,
+		&i.CatalogPublishLedgerID,
+		&i.ApplyApprovedByActorID,
+		&i.ApplyAppliedByActorID,
+		&i.ApplyAppliedAt,
+		&i.ReceiptPublishLedgerID,
+		&i.ReceiptApplyLedgerID,
+		&i.ReceiptSourceImportRunID,
+		&i.ReceiptClassification,
+		&i.ReceiptIdentityBindingSetHash,
+		&i.ReceiptCatalogPublishInputHash,
+		&i.ReceiptBeforeHash,
+		&i.ReceiptAfterHash,
+		&i.ReceiptApprovedRowCount,
+		&i.ReceiptProductCreatedCount,
+		&i.ReceiptListingUpdatedCount,
+		&i.ReceiptListingFanoutUpdatedCount,
+		&i.ReceiptStockCreatedCount,
+		&i.ReceiptStockUpdatedCount,
+		&i.ReceiptListingRowCount,
+		&i.ReceiptStockRowCount,
+		&i.ReceiptAgreementValid,
+		&i.StoredRecordCount,
+		&i.StoredCompletedCount,
+		&i.StoredResponseBody,
+		&i.StoredProjectionBody,
+		&i.StoredResponseHash,
+		&i.StoredPayloadValid,
+		&i.AuditCount,
+		&i.AuditPayloadValid,
+		&i.ActorAgreementValid,
+	)
+	return i, err
 }
 
 const readCatalogImportApplyOutcome = `-- name: ReadCatalogImportApplyOutcome :one

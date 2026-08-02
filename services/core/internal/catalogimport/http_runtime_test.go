@@ -146,6 +146,69 @@ func TestCatalogImportHTTPMalformedSealedResultFailsClosed(t *testing.T) {
 	assertCatalogImportHTTPProblem(t, response, http.StatusServiceUnavailable, "system.dependency_unready")
 }
 
+func TestCatalogImportHTTPReadRunPublishesServerIssuedActionCoordinates(t *testing.T) {
+	fixture := newCatalogImportHTTPFixture()
+	fixture.request.Actor.Capabilities = []string{string(CapabilityRunRead)}
+	runID := "44444444-4444-4444-8444-444444444444"
+	fixture.service.runDetail = ImportRunDetail{
+		ImportRunID: runID,
+		State:       ImportRunApproved,
+		Version:     7,
+		ActionCoordinates: &CatalogImportActionCoordinates{
+			Apply: &CatalogImportApplyRequest{
+				ApplyLedgerID:       "77777777-7777-4777-8777-777777777777",
+				ExpectedRunVersion:  7,
+				ExpectedApplyVersion: 3,
+				PreviewHash:         "preview-hash",
+			},
+		},
+	}
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog-import/runs/"+runID, nil)
+	request = withCatalogImportHTTPURLParam(request, "import_run_id", runID)
+	response := httptest.NewRecorder()
+	fixture.handlers.ReadRun(response, request)
+	if response.Code != http.StatusOK || fixture.service.readRunCalls != 1 {
+		t.Fatalf("read response=%d calls=%d body=%s", response.Code, fixture.service.readRunCalls, response.Body.String())
+	}
+	for _, expected := range []string{"\"action_coordinates\"", "\"apply_ledger_id\":\"77777777-7777-4777-8777-777777777777\"", "\"expected_run_version\":7"} {
+		if !bytes.Contains(response.Body.Bytes(), []byte(expected)) {
+			t.Fatalf("read response missing %s: %s", expected, response.Body.String())
+		}
+	}
+}
+
+func TestCatalogImportHTTPReadRowActionCoordinateUsesScopedDecisionCapability(t *testing.T) {
+	fixture := newCatalogImportHTTPFixture()
+	fixture.request.Actor.Capabilities = []string{string(CapabilityDecisionWrite)}
+	runID := "44444444-4444-4444-8444-444444444444"
+	rowID := "66666666-6666-4666-8666-666666666666"
+	fixture.service.rowCoordinate = RowActionCoordinate{
+		DecisionID: "77777777-7777-4777-8777-777777777777", ImportRunID: runID, StagedRowID: rowID,
+		RunVersion: 4, DecisionVersion: 2,
+	}
+	request := httptest.NewRequest(http.MethodGet, "/v1/catalog-import/runs/"+runID+"/rows/"+rowID+"/action-coordinate", nil)
+	request = withCatalogImportHTTPURLParam(request, "import_run_id", runID)
+	request = withCatalogImportHTTPURLParam(request, "staged_row_id", rowID)
+	response := httptest.NewRecorder()
+	fixture.handlers.ReadRowActionCoordinate(response, request)
+	if response.Code != http.StatusOK || fixture.service.rowCoordinateCalls != 1 {
+		t.Fatalf("coordinate response=%d calls=%d body=%s", response.Code, fixture.service.rowCoordinateCalls, response.Body.String())
+	}
+	for _, expected := range []string{"\"decision_id\":\"77777777-7777-4777-8777-777777777777\"", "\"run_version\":4", "\"decision_version\":2"} {
+		if !bytes.Contains(response.Body.Bytes(), []byte(expected)) {
+			t.Fatalf("coordinate response missing %s: %s", expected, response.Body.String())
+		}
+	}
+
+	fixture.request.Actor.Capabilities = nil
+	response = httptest.NewRecorder()
+	fixture.handlers.ReadRowActionCoordinate(response, request)
+	assertCatalogImportHTTPProblem(t, response, http.StatusForbidden, "auth.capability_denied")
+	if fixture.service.rowCoordinateCalls != 1 {
+		t.Fatalf("unauthorized coordinate reached service: calls=%d", fixture.service.rowCoordinateCalls)
+	}
+}
+
 type catalogImportHTTPFixture struct {
 	handlers *HTTPHandlers
 	request  HTTPRequest
@@ -172,7 +235,10 @@ func newCatalogImportHTTPFixture() *catalogImportHTTPFixture {
 }
 
 func withCatalogImportHTTPURLParam(request *http.Request, key, value string) *http.Request {
-	route := chi.NewRouteContext()
+	route, _ := request.Context().Value(chi.RouteCtxKey).(*chi.Context)
+	if route == nil {
+		route = chi.NewRouteContext()
+	}
 	route.URLParams.Add(key, value)
 	return request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, route))
 }
@@ -195,10 +261,27 @@ type catalogImportHTTPServiceStub struct {
 	approveCalls  int
 	coordinate    ScopedDecisionCoordinate
 	coordinateErr error
+	rowCoordinate       RowActionCoordinate
+	rowCoordinateErr    error
+	rowCoordinateCalls  int
+	runDetail           ImportRunDetail
+	readRunErr          error
+	readRunCalls        int
 	applyResult   SealedApplyResult
 	applyErr      error
 	repairResult  SealedApplyResult
 	repairErr     error
+}
+
+func (service *catalogImportHTTPServiceStub) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {
+	service.readRunCalls++
+	if service.readRunErr != nil {
+		return ImportRunDetail{}, service.readRunErr
+	}
+	if service.runDetail.ImportRunID != "" {
+		return service.runDetail, nil
+	}
+	return service.recordingWorkflowStore.ReadRun(ctx, scope, query)
 }
 
 func (service *catalogImportHTTPServiceStub) Create(_ context.Context, _ Scope, command CreateCommand) (ImportRun, error) {
@@ -223,6 +306,14 @@ func (service *catalogImportHTTPServiceStub) ResolveScopedDecisionCoordinate(con
 		return ScopedDecisionCoordinate{}, service.coordinateErr
 	}
 	return service.coordinate, nil
+}
+
+func (service *catalogImportHTTPServiceStub) ReadRowActionCoordinate(context.Context, Scope, RowActionCoordinateQuery) (RowActionCoordinate, error) {
+	service.rowCoordinateCalls++
+	if service.rowCoordinateErr != nil {
+		return RowActionCoordinate{}, service.rowCoordinateErr
+	}
+	return service.rowCoordinate, nil
 }
 
 func (service *catalogImportHTTPServiceStub) Decide(_ context.Context, _ Scope, command DecisionCommand) (DecisionResult, error) {

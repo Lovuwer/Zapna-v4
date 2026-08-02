@@ -174,6 +174,7 @@ var v2033PostCutoverOwnerFunctionSignatures = []string{
 	"transition_import_parse_run_v2(uuid,uuid,uuid,uuid,text,text,bigint)",
 	"claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)",
 	"finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)",
+	"list_import_profile_source_values_v1(uuid,uuid,uuid,uuid,text[])",
 }
 
 var v2033ClosedVersionedFunctionFamilies = []string{
@@ -3063,7 +3064,8 @@ WITH application_roles AS (
 		('public.resolve_import_parse_run_worker_scope_v2(uuid)'),
 		('public.transition_import_parse_run_v2(uuid,uuid,uuid,uuid,text,text,bigint)'),
 		('public.claim_import_parse_run_for_parsing_v2(uuid,uuid,uuid)'),
-		('public.finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)')
+		('public.finalize_import_parse_run_v2(uuid,uuid,uuid,uuid,bigint,integer)'),
+		('public.list_import_profile_source_values_v1(uuid,uuid,uuid,uuid,text[])')
 	) AS expected(signature)
 ), user_functions AS (
 	SELECT namespace.nspname AS namespace,

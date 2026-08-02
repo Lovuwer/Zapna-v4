@@ -234,7 +234,7 @@ VALUES (
   $7, 'created', $8, $9, $10,
   0, 0, 0, 1, now(), now()
 )
-RETURNING created.parse_run_id, created.import_kind
+RETURNING created.parse_run_id, created.import_kind, created.version
 `
 
 type CreateImportParseRunV2Params struct {
@@ -253,6 +253,7 @@ type CreateImportParseRunV2Params struct {
 type CreateImportParseRunV2Row struct {
 	ParseRunID pgtype.UUID
 	ImportKind string
+	Version    int64
 }
 
 func (q *Queries) CreateImportParseRunV2(ctx context.Context, db DBTX, arg CreateImportParseRunV2Params) (CreateImportParseRunV2Row, error) {
@@ -269,7 +270,7 @@ func (q *Queries) CreateImportParseRunV2(ctx context.Context, db DBTX, arg Creat
 		arg.StartedByActorID,
 	)
 	var i CreateImportParseRunV2Row
-	err := row.Scan(&i.ParseRunID, &i.ImportKind)
+	err := row.Scan(&i.ParseRunID, &i.ImportKind, &i.Version)
 	return i, err
 }
 
@@ -652,7 +653,7 @@ func (q *Queries) GetImportParserGuardSnapshot(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	defer rows.Close()
-	var items []GetImportParserGuardSnapshotRow
+	items := []GetImportParserGuardSnapshotRow{}
 	for rows.Next() {
 		var i GetImportParserGuardSnapshotRow
 		if err := rows.Scan(
@@ -925,7 +926,7 @@ func (q *Queries) ListImportParserHandoffRefs(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListImportParserHandoffRefsRow
+	items := []ListImportParserHandoffRefsRow{}
 	for rows.Next() {
 		var i ListImportParserHandoffRefsRow
 		if err := rows.Scan(
@@ -997,7 +998,7 @@ func (q *Queries) ListImportParserScrubbedSampleInput(ctx context.Context, db DB
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListImportParserScrubbedSampleInputRow
+	items := []ListImportParserScrubbedSampleInputRow{}
 	for rows.Next() {
 		var i ListImportParserScrubbedSampleInputRow
 		if err := rows.Scan(
@@ -1008,6 +1009,78 @@ func (q *Queries) ListImportParserScrubbedSampleInput(ctx context.Context, db DB
 			&i.NormalizedValuesJson,
 			&i.ParserErrorsJson,
 			&i.RowHash,
+			&i.RowState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listImportProfileSourceValues = `-- name: ListImportProfileSourceValues :many
+SELECT source.tenant_id::uuid AS tenant_id,
+  source.store_id::uuid AS store_id,
+  source.outlet_id::uuid AS outlet_id,
+  source.parse_run_id::uuid AS parse_run_id,
+  source.staged_row_id::uuid AS staged_row_id,
+  source.source_values_json::jsonb AS source_values_json,
+  source.source_layout_digest::text AS source_layout_digest,
+  source.row_state::text AS row_state
+FROM public.list_import_profile_source_values_v1(
+  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+  $5::text[]
+) AS source(
+  tenant_id, store_id, outlet_id, parse_run_id, staged_row_id,
+  source_values_json, source_layout_digest, row_state
+)
+`
+
+type ListImportProfileSourceValuesParams struct {
+	TenantID   pgtype.UUID
+	StoreID    pgtype.UUID
+	OutletID   pgtype.UUID
+	ParseRunID pgtype.UUID
+	SourceRefs []string
+}
+
+type ListImportProfileSourceValuesRow struct {
+	TenantID           pgtype.UUID
+	StoreID            pgtype.UUID
+	OutletID           pgtype.UUID
+	ParseRunID         pgtype.UUID
+	StagedRowID        pgtype.UUID
+	SourceValuesJson   []byte
+	SourceLayoutDigest string
+	RowState           string
+}
+
+func (q *Queries) ListImportProfileSourceValues(ctx context.Context, db DBTX, arg ListImportProfileSourceValuesParams) ([]ListImportProfileSourceValuesRow, error) {
+	rows, err := db.Query(ctx, listImportProfileSourceValues,
+		arg.TenantID,
+		arg.StoreID,
+		arg.OutletID,
+		arg.ParseRunID,
+		arg.SourceRefs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListImportProfileSourceValuesRow{}
+	for rows.Next() {
+		var i ListImportProfileSourceValuesRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.ParseRunID,
+			&i.StagedRowID,
+			&i.SourceValuesJson,
+			&i.SourceLayoutDigest,
 			&i.RowState,
 		); err != nil {
 			return nil, err
@@ -1094,7 +1167,7 @@ func (q *Queries) ListImportStagedRowsElevatedRaw(ctx context.Context, db DBTX, 
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListImportStagedRowsElevatedRawRow
+	items := []ListImportStagedRowsElevatedRawRow{}
 	for rows.Next() {
 		var i ListImportStagedRowsElevatedRawRow
 		if err := rows.Scan(
@@ -1186,7 +1259,7 @@ func (q *Queries) ListImportStagedRowsSafe(ctx context.Context, db DBTX, arg Lis
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListImportStagedRowsSafeRow
+	items := []ListImportStagedRowsSafeRow{}
 	for rows.Next() {
 		var i ListImportStagedRowsSafeRow
 		if err := rows.Scan(

@@ -1,0 +1,40 @@
+{
+  "schema_version": "v2-050.operator-import-action-contract-approval.v1",
+  "decision": "approved",
+  "approver": {
+    "identity": "Joel",
+    "authority": "repository_owner_api_platform_delegation",
+    "delegated_executor": "root_coordinator"
+  },
+  "decision_time": "2026-08-02T16:23:24.7794091Z",
+  "authorization_origin": "The repository owner directed the coordinator to fix the missing server-issued parse version, distinct public row decision ID, and safe apply/repair coordinate projection, then continue implementation.",
+  "artifact_timing": {
+    "authorization_preceded_implementation": true,
+    "repository_artifact_was_recorded_during_review_repair": true
+  },
+  "candidate_source_sha": "4be977c31e8c23046ae2c392dfef034f8303555f",
+  "projection_path": "docs/release/production-readiness/v2-050/approvals/operator-import/action-contract-route-projection.json",
+  "projection_sha256": "sha256:11f99d334e8dd75ff7f7a3b409c258b93888c309a22082c8b790ef4d424680f2",
+  "allocation_path": "docs/release/production-readiness/v2-050/approvals/operator-import/action-contract-route-allocation.json",
+  "approved_scope": {
+    "migration_filename": "202608020041_v2_050_operator_import_action_contract_routes.sql",
+    "public_route_count": 2,
+    "route_version_ids": [
+      "00000000-0000-0000-0000-000000050320",
+      "00000000-0000-0000-0000-000000050321"
+    ],
+    "methods": [
+      "GET",
+      "GET"
+    ],
+    "api_major": 1,
+    "lifecycle_status": "active"
+  },
+  "conditions": [
+    "The projection hash must match before landing.",
+    "Only the two read-only rows and the named forward-only migration are approved.",
+    "V2-035 retains mapping-profile product authority and V2-025 retains row-coordinate product authority.",
+    "No product persistence, nested transaction, V2-024 Plan 12B cutover, V2-048 dependency, production deployment, push, or production-data access is approved.",
+    "The absence of production applied-state inspection remains a production-readiness blocker, not a bounded development-slice blocker."
+  ]
+}

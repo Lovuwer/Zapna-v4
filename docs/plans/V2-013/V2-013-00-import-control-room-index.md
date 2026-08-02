@@ -178,3 +178,5 @@ aliases or handwritten DTOs.
 - `V2-013-02-import-control-room-ui.md`
 - `V2-013-03-import-control-room-review-and-walkthrough.md`
 - `V2-013-04-import-control-room-contract-compatibility.md`
+- `V2-013-05-import-control-room-action-contract-constructibility.md`
+- `V2-013-06-import-control-room-action-contract-review.md`

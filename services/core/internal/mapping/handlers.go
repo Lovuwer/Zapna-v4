@@ -371,6 +371,19 @@ func (handlers *HTTPHandlers) ReadActiveProfile(w http.ResponseWriter, r *http.R
 }
 
 func (handlers *HTTPHandlers) InternalProfile(w http.ResponseWriter, r *http.Request) {
+	handlers.readProfile(w, r, false)
+}
+
+// ReadProfile is the public bearer read seam. It intentionally shares the
+// existing tenant-scoped active-profile service with the internal reader while
+// keeping authentication and capability checks ahead of any profile lookup.
+// No profile guard is consulted: this safe read remains available during an
+// emergency stop.
+func (handlers *HTTPHandlers) ReadProfile(w http.ResponseWriter, r *http.Request) {
+	handlers.readProfile(w, r, true)
+}
+
+func (handlers *HTTPHandlers) readProfile(w http.ResponseWriter, r *http.Request, public bool) {
 	request, ok := handlers.authorized(w, r, authz.CapabilityMappingProfileRead)
 	if !ok {
 		return
@@ -387,9 +400,14 @@ func (handlers *HTTPHandlers) InternalProfile(w http.ResponseWriter, r *http.Req
 		writeMappingError(w, request.Context.RequestID, err)
 		return
 	}
-	writeMappingJSON(w, http.StatusOK, mappingEnvelope[mappingProfileView]{
-		Data: safeProfileView(result), Meta: handlers.meta(request.Context.RequestID),
-	})
+	profile := safeProfileView(result)
+	if public {
+		writeMappingJSON(w, http.StatusOK, mappingEnvelope[mappingProfileMutationView]{
+			Data: mappingProfileMutationView{Profile: profile}, Meta: handlers.meta(request.Context.RequestID),
+		})
+		return
+	}
+	writeMappingJSON(w, http.StatusOK, mappingEnvelope[mappingProfileView]{Data: profile, Meta: handlers.meta(request.Context.RequestID)})
 }
 
 func (handlers *HTTPHandlers) authorized(

@@ -220,23 +220,32 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		t.Fatalf("commit legacy committed recovery fixture: %v", err)
 	}
 	locked := readApplyRecoveryContext(t, ctx, pool, seed.command.ImportRunID, seed.command.ApplyLedgerID)
+	readService := NewService(store, StaticGuards{}, allowingRouteAuthorizer{})
+	detail, err := readService.ReadRun(ctx, integrationScope(integrationApprover, "repair-committed-coordinate"), ReadRunQuery{ImportRunID: seed.command.ImportRunID})
+	if err != nil {
+		t.Fatalf("read committed repair coordinate: %v", err)
+	}
+	if detail.ActionCoordinates == nil || detail.ActionCoordinates.Repair == nil || detail.ActionCoordinates.Apply != nil {
+		t.Fatalf("committed repair coordinate=%#v", detail.ActionCoordinates)
+	}
+	coordinate := detail.ActionCoordinates.Repair
 	command := RepairApplyCommand{
 		ImportRunID: seed.command.ImportRunID, ApplyLedgerID: seed.command.ApplyLedgerID,
-		ExpectedRunVersion: uint64(locked.ImportRunVersion), ExpectedApplyVersion: uint64(locked.Version),
-		RecoveryEvidenceID: "25100000-0000-4000-8000-000000000031",
-		Classification:     recoveryClassificationCommitted,
-		Agreement: ApplyLedgerIdentityAgreement{
-			ApplyLedgerID: seed.command.ApplyLedgerID, IdentityBindingSetHash: seed.command.IdentityBindingSetHash,
-			CatalogPublishInputHash: appliedResponse.CatalogPublishInputHash,
-			CatalogPublishLedgerID:  appliedResponse.PublishLedgerID,
-			StoredResponseHash:      storedHash,
-		},
-		CatalogPublishRowsHash: seed.command.CatalogPublishRowsHash,
-		BeforeHash:             appliedResponse.Catalog.BeforeHash, AfterHash: appliedResponse.Catalog.AfterHash,
-		IdempotencyKey: "repair-committed-1",
+		ExpectedRunVersion: coordinate.ExpectedRunVersion, ExpectedApplyVersion: coordinate.ExpectedApplyVersion,
+		RecoveryEvidenceID: coordinate.RecoveryEvidenceID, RecoveryFactDigest: coordinate.RecoveryFactDigest,
+		Classification: coordinate.Classification, Agreement: coordinate.Agreement,
+		CatalogPublishRowsHash: coordinate.CatalogPublishRowsHash,
+		BeforeHash:             coordinate.BeforeHash, AfterHash: coordinate.AfterHash,
+		IdempotencyKey: "repair-committed-coordinate",
 	}
-	sealRepairFact(t, &command)
-	if _, err := validateCommittedApplyRecovery(locked, command); err != nil {
+	if command.Agreement.StoredResponseHash != storedHash ||
+		command.Agreement.CatalogPublishInputHash != appliedResponse.CatalogPublishInputHash ||
+		command.Agreement.CatalogPublishLedgerID != appliedResponse.PublishLedgerID ||
+		command.BeforeHash != appliedResponse.Catalog.BeforeHash ||
+		command.AfterHash != appliedResponse.Catalog.AfterHash {
+		t.Fatalf("committed repair coordinate does not match durable apply")
+	}
+	if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err != nil {
 		t.Fatalf("validate exact committed agreement: %v", err)
 	}
 	for name, mutate := range map[string]func(*RepairApplyCommand){
@@ -262,7 +271,7 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		t.Run("reject_"+name, func(t *testing.T) {
 			mismatch := command
 			mutate(&mismatch)
-			if _, err := validateCommittedApplyRecovery(locked, mismatch); err == nil || !errors.Is(err, ProblemApplyFailed) {
+			if _, err := validateCommittedApplyRecovery(locked, mismatch, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err == nil || !errors.Is(err, ProblemApplyFailed) {
 				t.Fatalf("agreement mismatch error=%v, want apply failure", err)
 			}
 		})
@@ -317,8 +326,9 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 			}
 			_, err := queries.TransitionCatalogImportRun(ctx, tx, coredb.TransitionCatalogImportRunParams{
 				NewState: state, PreviewHash: hashText, ApprovedDecisionSetHash: hashText,
-				ProvenanceHash: hashText, PreviewSummaryJson: []byte(`{}`),
-				ApprovedByActorID: approvedBy, ApprovedAt: at,
+				ProvenanceHash:     hashText,
+				PreviewSummaryJson: []byte(`{"accepted":0,"needs_review":0,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`),
+				ApprovedByActorID:  approvedBy, ApprovedAt: at,
 				TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 				ImportRunID: importRunID, ExpectedVersion: expected,
 			})
@@ -341,10 +351,10 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 		}
 		if _, err := queries.CreateCatalogApplyLedger(ctx, tx, coredb.CreateCatalogApplyLedgerParams{
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID, ApplyLedgerID: applyLedgerID,
-			ImportRunID: importRunID, ImportRunVersion: 7,
+			ImportRunID: importRunID, ImportRunVersion: 6,
 			ApprovedPreviewHash: hash, ApprovedDecisionSetHash: hash, ApprovedProvenanceHash: hash,
 			ApprovedRowCount: 0, SourceObservedAt: pgtype.Timestamptz{}, SourceObservedAtProvenance: []byte(`{}`),
-			SourceObservationDigest: hash, AppliedByActorID: integrationCreator, ApprovedByActorID: integrationApprover,
+			SourceObservationDigest: hash, AppliedByActorID: catalogApplyServiceActorID, ApprovedByActorID: integrationApprover,
 			AttemptFenceDigest: hash, IdentityContractVersion: 1, IdentityBindingSetHash: hash,
 		}); err != nil {
 			return err
@@ -353,7 +363,7 @@ func seedRecoveryApplyFixture(t *testing.T, ctx context.Context, pool *pgxpool.P
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID, ImportRunID: importRunID,
 			ApprovedEvidenceRef: "approval:repair-test", ApprovedEvidenceHash: hash, ApprovedRowsHash: hash,
 			ApprovedByActorID: integrationApprover, ApprovedAt: approvedAt, ApprovedRowCount: 0,
-			ImportRunVersion: 7, PreviewHash: hash, ApprovedDecisionSetHash: hash, ProvenanceHash: hash,
+			ImportRunVersion: 6, PreviewHash: hash, ApprovedDecisionSetHash: hash, ProvenanceHash: hash,
 			ApplyLedgerID: applyLedgerID, IdentityContractVersion: 1, IdentityBindingSetHash: hash,
 		}); err != nil {
 			return err

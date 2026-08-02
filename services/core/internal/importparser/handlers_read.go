@@ -54,6 +54,7 @@ type ParseRunSummary struct {
 	UploadID       string       `json:"upload_id"`
 	UploadSHA256   string       `json:"upload_sha256"`
 	ParserVersion  string       `json:"parser_version"`
+	Version        uint64       `json:"version"`
 	ImportKind     ImportKind   `json:"import_kind"`
 	State          RunState     `json:"state"`
 	SourceFormat   SourceFormat `json:"source_format"`

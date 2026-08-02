@@ -24,6 +24,7 @@ func TestOpenAPIV2050OperatorImportRoutesPublishExactOperations(t *testing.T) {
 		{"post", "/v1/mapping/runs/{mapping_run_id}/profiles", "createMappingProfile", "MappingProfileEnvelope", "201", true, false, false},
 		{"post", "/v1/mapping/profiles/{mapping_profile_id}/activate", "activateMappingProfile", "MappingProfileEnvelope", "200", true, true, false},
 		{"post", "/v1/mapping/profiles/{mapping_profile_id}/revoke", "revokeMappingProfile", "MappingProfileEnvelope", "200", true, true, false},
+		{"get", "/v1/mapping/profiles/{mapping_profile_id}", "getMappingProfile", "MappingProfileEnvelope", "200", false, false, false},
 		{"get", "/v1/internal/mapping/runs/{mapping_run_id}", "internalGetMappingRun", "InternalMappingRunEnvelope", "200", false, false, true},
 		{"get", "/v1/internal/mapping/profiles/{mapping_profile_id}", "internalGetMappingProfile", "InternalMappingProfileEnvelope", "200", false, false, true},
 		{"post", "/v1/catalog-import/runs", "createCatalogImportRun", "CatalogImportRunEnvelope", "201", true, false, false},
@@ -35,6 +36,7 @@ func TestOpenAPIV2050OperatorImportRoutesPublishExactOperations(t *testing.T) {
 		{"post", "/v1/catalog-import/runs/{import_run_id}/approve", "approveCatalogImportRun", "CatalogImportApprovalEnvelope", "200", true, true, false},
 		{"post", "/v1/catalog-import/runs/{import_run_id}/apply", "applyCatalogImportRun", "CatalogImportApplyEnvelope", "200", true, true, false},
 		{"post", "/v1/catalog-import/runs/{import_run_id}/repair", "repairCatalogImportRun", "CatalogImportRepairEnvelope", "200", true, true, false},
+		{"get", "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate", "getCatalogImportRowActionCoordinate", "CatalogImportRowActionCoordinateEnvelope", "200", false, false, false},
 		{"get", "/v1/operator/commercial-configuration", "getCurrentCommercialConfiguration", "CommercialConfigurationCurrentEnvelope", "200", false, false, false},
 		{"post", "/v1/operator/commercial-configuration/activations", "activateCommercialConfiguration", "CommercialConfigurationActivationEnvelope", "200", true, true, false},
 		{"get", "/v1/operator/imports/{import_run_id}/published-confirmation", "getOperatorImportPublishedConfirmation", "CatalogPublishedImportConfirmationEnvelope", "200", false, false, false},
@@ -106,6 +108,7 @@ func TestOpenAPIV2050OperatorImportSchemasStayWithinReviewedBoundary(t *testing.
 		"CreateCatalogImportRunRequest", "ValidateCatalogImportRunRequest", "CatalogImportRunEnvelope",
 		"CatalogImportPreviewEnvelope", "CatalogImportDecisionEnvelope", "CatalogIdentityBindingEnvelope",
 		"CatalogImportApprovalEnvelope", "CatalogImportApplyEnvelope", "CatalogImportRepairEnvelope",
+		"CatalogImportActionCoordinates", "CatalogImportRowActionCoordinateEnvelope", "CatalogImportRowActionCoordinateResponse",
 		"CommercialConfigurationCurrentEnvelope", "CommercialConfigurationActivationEnvelope",
 		"CatalogPublishedImportConfirmationEnvelope",
 	} {
@@ -122,6 +125,7 @@ func TestOpenAPIV2050OperatorImportSchemasStayWithinReviewedBoundary(t *testing.
 		"CreateCatalogImportRunRequest", "ValidateCatalogImportRunRequest", "CatalogImportRunEnvelope",
 		"CatalogImportPreviewEnvelope", "CatalogImportDecisionEnvelope", "CatalogIdentityBindingEnvelope",
 		"CatalogImportApprovalEnvelope", "CatalogImportApplyEnvelope", "CatalogImportRepairEnvelope",
+		"CatalogImportActionCoordinates", "CatalogImportRowActionCoordinateEnvelope", "CatalogImportRowActionCoordinateResponse",
 		"CommercialConfigurationCurrentEnvelope", "CommercialConfigurationActivationEnvelope",
 		"CatalogPublishedImportConfirmationEnvelope",
 	}
@@ -169,6 +173,14 @@ func TestOpenAPIV2050OperatorImportSchemasStayWithinReviewedBoundary(t *testing.
 		property := openAPISchemaProperty(t, doc, tc.schema, tc.field)
 		if property["x-zapna-enum-mode"] != "closed" {
 			t.Fatalf("%s.%s enum mode = %#v, want closed", tc.schema, tc.field, property["x-zapna-enum-mode"])
+		}
+	}
+	if property := openAPISchemaProperty(t, doc, "CatalogImportRunResponse", "action_coordinates"); property == nil {
+		t.Fatal("CatalogImportRunResponse.action_coordinates is missing")
+	}
+	for _, field := range []string{"decision_id", "import_run_id", "staged_row_id", "run_version", "decision_version"} {
+		if property := openAPISchemaProperty(t, doc, "CatalogImportRowActionCoordinateResponse", field); property == nil {
+			t.Fatalf("CatalogImportRowActionCoordinateResponse.%s is missing", field)
 		}
 	}
 	for _, code := range []string{

@@ -226,7 +226,7 @@ func readSummary(state RunState) ParseRunSummary {
 	created := time.Date(2026, 7, 16, 11, 0, 0, 0, time.UTC)
 	return ParseRunSummary{
 		ParseRunID: parseTestRunID, UploadID: parseTestUploadID, UploadSHA256: "sha256:" + parseTestSHA256,
-		ParserVersion: "v2-033-test.1", State: state, SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
+		ParserVersion: "v2-033-test.1", Version: 1, State: state, SourceFormat: SourceFormatCSV, ImportKind: ImportKindStockSheet,
 		RowCountTotal: 2, RowCountStaged: 1, RowCountError: 1, CreatedAt: created, UpdatedAt: created,
 	}
 }
