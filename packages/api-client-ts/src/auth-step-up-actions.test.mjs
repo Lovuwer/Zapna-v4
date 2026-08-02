@@ -46,6 +46,23 @@ test("V2-026 generated step-up actions match the contract fixture", async () => 
   assert.equal(ZAPNA_STEP_UP_ACTIONS.every((action) => action.route_patterns.length > 0 && action.registry_version === 1), true);
 });
 
+test("V2-050 protected import actions are exported as exactly the registry rows", async () => {
+  const fixture = await readJsonFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json");
+  const actionKeys = [
+    "catalog_import_apply",
+    "catalog_import_approve",
+    "catalog_import_repair",
+    "commercial_configuration_activate",
+    "mapping_profile_activate",
+    "mapping_profile_revoke",
+  ];
+  const exported = ZAPNA_STEP_UP_ACTIONS.filter((action) => actionKeys.includes(action.action_key));
+
+  assert.deepEqual(exported.map((action) => action.action_key), actionKeys);
+  assert.deepEqual(exported, fixture.actions.filter((action) => actionKeys.includes(action.action_key)));
+  assert.equal(exported.length, actionKeys.length);
+});
+
 test("V2-029 support bind is an exact non-HTTP additive step-up action", async () => {
   const fixture = await readJsonFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json");
   const action = fixture.actions.find((candidate) => candidate.action_key === "v2_029_upload_support_case_bind");

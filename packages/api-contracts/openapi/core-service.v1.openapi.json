@@ -22514,20 +22514,6 @@
               "minLength": 8,
               "type": "string"
             }
-          },
-          {
-            "description": "Closed internal catalog-publish contract version.",
-            "in": "header",
-            "name": "X-Internal-API-Version",
-            "required": true,
-            "schema": {
-              "description": "Closed internal catalog-publish contract version.",
-              "enum": [
-                "1"
-              ],
-              "type": "string",
-              "x-zapna-enum-mode": "closed"
-            }
           }
         ],
         "requestBody": {

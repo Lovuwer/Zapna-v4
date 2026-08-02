@@ -832,6 +832,54 @@ test("V2-029 storefront filter fails contradictory visibility and prunes interna
   assert.deepEqual(Object.keys(storefront.components.securitySchemes), ["BearerAuth"]);
 });
 
+test("V2-050 service projection withholds only the deferred V2-024 publish header", () => {
+  const service = {
+    paths: {
+      "/v1/internal/catalog/publish": {
+        post: {
+          parameters: [
+            { in: "header", name: "Idempotency-Key", required: true },
+            { in: "header", name: "X-Internal-API-Version", required: true, enum: ["1"] },
+            { in: "query", name: "dry_run", required: false },
+          ],
+          requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/PublishRequest" } } } },
+        },
+      },
+      "/v1/internal/other": {
+        post: {
+          parameters: [{ in: "header", name: "X-Internal-API-Version", required: true }],
+        },
+      },
+    },
+    components: { schemas: { PublishRequest: { type: "object", properties: { expected_version: { type: "integer" } } } } },
+  };
+
+  const projected = apiGate.projectDeferredV2024ServiceOpenAPI(service);
+
+  assert.deepEqual(projected.paths["/v1/internal/catalog/publish"].post.parameters, [
+    { in: "header", name: "Idempotency-Key", required: true },
+    { in: "query", name: "dry_run", required: false },
+  ]);
+  assert.deepEqual(projected.paths["/v1/internal/catalog/publish"].post.requestBody, service.paths["/v1/internal/catalog/publish"].post.requestBody);
+  assert.deepEqual(projected.paths["/v1/internal/other"].post.parameters, service.paths["/v1/internal/other"].post.parameters);
+  assert.equal(service.paths["/v1/internal/catalog/publish"].post.parameters.some((parameter) => parameter.name === "X-Internal-API-Version"), true);
+});
+
+test("Go-compatible service JSON preserves HTML-safe string escapes", () => {
+  const value = {
+    safeRef: "#/components/schemas/<id>&related>",
+    separators: `${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}`,
+  };
+  const serialized = apiGate.stringifyGoJSON(value);
+
+  assert.match(serialized, /\\u003c/);
+  assert.match(serialized, /\\u003e/);
+  assert.match(serialized, /\\u0026/);
+  assert.match(serialized, /\\u2028/);
+  assert.match(serialized, /\\u2029/);
+  assert.deepEqual(JSON.parse(serialized), value);
+});
+
 test("V2-029 final upload contract gate reconciles service storefront and generated boundaries", async () => {
   const repoRoot = process.cwd();
   const storefront = JSON.parse(await readFile(join(repoRoot, "packages/api-contracts/openapi/storefront-api.v1.openapi.json"), "utf8"));
@@ -2797,6 +2845,14 @@ test("V2-024 combined live header and body publication cannot bypass either evid
 });
 
 test("V2-033 live import_kind compatibility reports exact named exception and preserved ordinary authority", async () => {
+  const ledger = JSON.parse(await readFile(
+    join(
+      process.cwd(),
+      "docs/release/production-readiness/v2-050/reviews/09-v2-033-required-response-exception/verification-commands.json",
+    ),
+    "utf8",
+  ));
+  const historicalDigest = "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d";
   for (const spec of ["V2-050", "V2-033"]) {
     const checks = await apiGate.checkCompatibility(process.cwd(), spec);
     const compat = checks.find((check) => check.code === "DRIFT-API-COMPAT");
@@ -2806,11 +2862,23 @@ test("V2-033 live import_kind compatibility reports exact named exception and pr
       "v2_033_import_kind_required_response_addition_v1",
     ]);
     assert.equal(compat.required_response_exception_changes.length, 8);
-    assert.equal(
-      compat.ordinary_compatibility_changes_sha256,
-      "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
+    const historical = ledger.compatibility_reports.find((report) => report.spec === spec);
+    assert.ok(historical, `${spec}: sealed Plan 10 report is present`);
+    assert.equal(historical.ordinary_compatibility_changes.length, 58, `${spec}: sealed Plan 10 row count`);
+    assert.equal(historical.ordinary_compatibility_changes_sha256, historicalDigest, `${spec}: sealed Plan 10 digest`);
+    assert.ok(
+      compat.ordinary_compatibility_changes.length >= historical.ordinary_compatibility_changes.length,
+      `${spec}: current ordinary ledger is a superset of sealed Plan 10 rows`,
     );
-    assert.equal(compat.ordinary_compatibility_changes.length, 58);
+    assert.deepEqual(
+      await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+        process.cwd(),
+        spec,
+        compat.ordinary_compatibility_changes,
+      ),
+      { valid: true, digest: historicalDigest },
+      `${spec}: current ordinary ledger preserves sealed Plan 10 rows`,
+    );
     for (const change of compat.required_response_exception_changes) {
       assert.equal(
         change.required_response_exception_id,
@@ -2835,12 +2903,36 @@ test("V2-033 ordinary compatibility authority rejects actual and ledger divergen
       valid: true,
       digest: "sha256:4ad3c2af118da2c07f6b4e73c1d8057480c1b03c95cc513d50588afd97ddbb7d",
     });
+    const additiveSuperset = [
+      ...report.ordinary_compatibility_changes,
+      {
+        surface: "service",
+        change_class: "additive",
+        message: "POST /v1/catalog-import/runs was added",
+        path: "/v1/catalog-import/runs",
+        compatibility_exempt: false,
+      },
+    ];
+    const supersetValid = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+      process.cwd(),
+      report.spec,
+      additiveSuperset,
+    );
+    assert.deepEqual(supersetValid, valid);
     const missing = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
       process.cwd(),
       report.spec,
       report.ordinary_compatibility_changes.slice(1),
     );
     assert.equal(missing.valid, false);
+    const mutated = structuredClone(report.ordinary_compatibility_changes);
+    mutated[0] = { ...mutated[0], message: `${mutated[0].message} (mutated)` };
+    const mutatedRow = await apiGate.validateV2033OrdinaryCompatibilityAuthority(
+      process.cwd(),
+      report.spec,
+      mutated,
+    );
+    assert.equal(mutatedRow.valid, false);
   }
 
   const root = join(tmpdir(), "zapna-v2-033-plan10-ordinary-authority");
@@ -2913,6 +3005,53 @@ test("required-response exception classifies exactly eight V2-033 import_kind ad
       "stock_sheet",
     );
   }
+});
+
+test("V2-033 target projection isolates closure drift and rejects hostile target placement", async () => {
+  const authority = await apiGate.loadV2033RequiredResponseAuthority(process.cwd());
+  const exact = apiGate.createV2033ImportKindCandidate(authority.projection);
+  const expected = apiGate.projectV2033RequiredResponseTargets(exact);
+  assert.equal(expected.length, 8);
+
+  const noisy = structuredClone(exact);
+  const problemEnvelope = noisy.service.components.schemas.ProblemEnvelope;
+  assert.ok(problemEnvelope?.properties?.code?.enum, "V2-033 target projection must include ProblemEnvelope closure");
+  problemEnvelope.properties.code.enum.push("catalog.import.apply");
+  const noisyBefore = structuredClone(noisy);
+  assert.deepEqual(apiGate.projectV2033RequiredResponseTargets(noisy), expected);
+  assert.deepEqual(noisy, noisyBefore, "target projection must not mutate unrelated closure");
+
+  const wrongEnum = structuredClone(exact);
+  wrongEnum.service.components.schemas.ImportParseRunRowsData.properties.import_kind.enum.push("unknown");
+  assert.notDeepEqual(apiGate.projectV2033RequiredResponseTargets(wrongEnum), expected);
+
+  const wrongOrder = structuredClone(exact);
+  const summaryRequired = wrongOrder.service.components.schemas.ImportParseRunSummary.required;
+  summaryRequired.push(summaryRequired.splice(summaryRequired.indexOf("import_kind"), 1)[0]);
+  assert.throws(
+    () => apiGate.projectV2033RequiredResponseTargets(wrongOrder),
+    /wrong required index/,
+  );
+
+  const wrongRouteExample = structuredClone(exact);
+  wrongRouteExample.service.paths["/v1/imports/parse-runs"].post["x-zapna-example"].import_kind =
+    "fresh_produce_sheet";
+  assert.notDeepEqual(apiGate.projectV2033RequiredResponseTargets(wrongRouteExample), expected);
+
+  const wrongResponseExample = structuredClone(exact);
+  wrongResponseExample.storefront.paths["/v1/imports/parse-runs"].post.responses["201"]
+    .content["application/json"].example.data.import_kind = "unknown";
+  assert.notDeepEqual(apiGate.projectV2033RequiredResponseTargets(wrongResponseExample), expected);
+
+  const extraPlacement = structuredClone(exact);
+  extraPlacement.service.components.schemas.CursorPayload = {
+    type: "object",
+    properties: { import_kind: { type: "string" } },
+  };
+  assert.throws(
+    () => apiGate.projectV2033RequiredResponseTargets(extraPlacement),
+    /unexpected import_kind placement/,
+  );
 });
 
 test("required-response exception rejects partial broad hostile and metadata drift", async () => {

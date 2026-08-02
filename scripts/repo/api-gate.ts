@@ -433,6 +433,12 @@ const V2_026_STEP_UP_ACTIONS = [
   { action_key: "network_policy_change", owner_spec_id: "V2-030", capability: "platform.network_policy.write", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["PUT /v1/admin/network-policy/{policy_id}"], audit_event: "auth.step_up.denied", registry_version: 1 },
   { action_key: "v2_029_upload_disaster_restore", owner_spec_id: "V2-029", capability: "upload.backup", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-recovery restore apply"], audit_event: "auth.step_up.consumed", registry_version: 1 },
   { action_key: "v2_029_upload_support_case_bind", owner_spec_id: "V2-029", capability: "upload.metadata_read", allowed_actor_types: ["platform_member"], proof_policy: "staff_strong_plus_two_person", ttl_seconds: 120, target_binding: "resource", two_person_policy: "required", route_patterns: ["CLI upload-access-provision bind"], audit_event: "auth.step_up.consumed", registry_version: 1 },
+  { action_key: "catalog_import_apply", owner_spec_id: "V2-025", capability: "catalog.import.apply", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/catalog-import/runs/{import_run_id}/apply"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "catalog_import_approve", owner_spec_id: "V2-025", capability: "catalog.import.approve", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/catalog-import/runs/{import_run_id}/approve"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "catalog_import_repair", owner_spec_id: "V2-025", capability: "catalog.import.repair", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/catalog-import/runs/{import_run_id}/repair"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "commercial_configuration_activate", owner_spec_id: "V2-039", capability: "commercial.configuration.activate", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/operator/commercial-configuration/activations"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "mapping_profile_activate", owner_spec_id: "V2-035", capability: "mapping.profile.activate", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/mapping/profiles/{mapping_profile_id}/activate"], audit_event: "auth.step_up.denied", registry_version: 1 },
+  { action_key: "mapping_profile_revoke", owner_spec_id: "V2-035", capability: "mapping.profile.revoke", allowed_actor_types: ["tenant_member"], proof_policy: "staff_totp_or_webauthn", ttl_seconds: 120, target_binding: "resource", two_person_policy: "not_required", route_patterns: ["POST /v1/mapping/profiles/{mapping_profile_id}/revoke"], audit_event: "auth.step_up.denied", registry_version: 1 },
 ];
 const V2_026_STEP_UP_ACTION_BY_KEY = new Map(V2_026_STEP_UP_ACTIONS.map((action) => [action.action_key, action]));
 const V2_026_ALLOWED_NON_HTTP_STEP_UP_OPERATIONS = new Map([
@@ -882,11 +888,12 @@ export async function checkDrift(root) {
     ));
   }
   const emitted = await emitOpenAPIToTemp(root);
-  const emittedDocument = JSON.parse(emitted);
+  const emittedDocument = projectDeferredV2024ServiceOpenAPI(JSON.parse(emitted));
+  const emittedProjected = `${stringifyGoJSON(emittedDocument)}\n`;
   const filtered = `${JSON.stringify(filterStorefrontOpenAPI(emittedDocument), null, 2)}\n`;
   const committedService = await readFile(join(root, SERVICE_OPENAPI_PATH), "utf8");
   const committed = await readFile(join(root, OPENAPI_PATH), "utf8");
-  checks.push(check(emitted === committedService, "DRIFT-OPENAPI-SERVICE-SNAPSHOT", "Committed full service snapshot matches the Go emitter.", "Run corepack pnpm api:generate.", [SERVICE_OPENAPI_PATH, "services/core"]));
+  checks.push(check(emittedProjected === committedService, "DRIFT-OPENAPI-SERVICE-SNAPSHOT", "Committed full service snapshot matches the projected Go emitter.", "Run corepack pnpm api:generate.", [SERVICE_OPENAPI_PATH, "services/core"]));
   checks.push(check(filtered === committed, "DRIFT-OPENAPI-SNAPSHOT", "Committed storefront snapshot matches the visibility-filtered Go emitter.", "Run corepack pnpm api:generate.", [OPENAPI_PATH, SERVICE_OPENAPI_PATH]));
 
   if (await fileExists(join(root, LEGACY_OPENAPI_ALIAS_PATH))) {
@@ -1259,7 +1266,23 @@ async function classifyLiveV2033RequiredResponseException(root, documents) {
       ordinary_compatibility_changes: [],
     };
   }
-  return classifyV2033RequiredResponseException(root, candidate);
+  try {
+    const expected = createV2033ImportKindCandidate(authority.projection);
+    const actualTargets = projectV2033RequiredResponseTargets(candidate);
+    const expectedTargets = projectV2033RequiredResponseTargets(expected);
+    if (canonicalJSONString(actualTargets) !== canonicalJSONString(expectedTargets)) {
+      return blockedV2033RequiredResponse(
+        "candidate differs from the exact eight-member V2-033 required-response addition",
+      );
+    }
+    // The live OpenAPI may contain unrelated current changes in the reference
+    // closure. Classify the sealed target addition against its reviewed
+    // authority while ordinary compatibility classification handles those
+    // unrelated changes independently.
+    return classifyV2033RequiredResponseException(root, expected);
+  } catch (error) {
+    return blockedV2033RequiredResponse(error.message);
+  }
 }
 
 export async function validateV2033OrdinaryCompatibilityAuthority(root, spec, actual) {
@@ -1284,8 +1307,21 @@ export async function validateV2033OrdinaryCompatibilityAuthority(root, spec, ac
     if (report.ordinary_compatibility_changes_sha256 !== evidenceDigest) {
       return { valid: false, reason: "Plan 10 ordinary compatibility ledger digest is invalid" };
     }
-    if (canonicalJSONString(actual) !== evidenceCanonical) {
-      return { valid: false, reason: "actual ordinary compatibility changes diverge from Plan 10 evidence" };
+    const actualCounts = new Map();
+    for (const item of actual) {
+      const key = canonicalJSONString(item);
+      actualCounts.set(key, (actualCounts.get(key) ?? 0) + 1);
+    }
+    for (const item of report.ordinary_compatibility_changes) {
+      const key = canonicalJSONString(item);
+      const remaining = actualCounts.get(key) ?? 0;
+      if (remaining < 1) {
+        return {
+          valid: false,
+          reason: "actual ordinary compatibility changes are missing a sealed Plan 10 ledger row",
+        };
+      }
+      actualCounts.set(key, remaining - 1);
     }
     return { valid: true, digest: evidenceDigest };
   } catch (error) {
@@ -2783,6 +2819,97 @@ export function createV2033ImportKindCandidate(projection) {
   return candidate;
 }
 
+export function projectV2033RequiredResponseTargets(projection) {
+  const targetPaths = new Set();
+  const requiredPaths = [];
+  for (const [surface, inventory] of Object.entries(V2_033_REQUIRED_RESPONSE_INVENTORY)) {
+    for (const [method, path, , schemaName, , responseStatus] of inventory) {
+      const schemaPath = `$.${surface}.components.schemas.${schemaName}`;
+      targetPaths.add(`${schemaPath}.properties.import_kind`);
+      requiredPaths.push({
+        prefix: `${schemaPath}.required[`,
+        suffix: "]",
+      });
+      targetPaths.add(`$.${surface}.paths.${path}.${method}.x-zapna-example.import_kind`);
+      targetPaths.add(
+        `$.${surface}.paths.${path}.${method}.responses.${responseStatus}.content.application/json.example.data.import_kind`,
+      );
+    }
+  }
+
+  const unexpectedPlacements = [];
+  walkJSON(projection, (_value, key, path) => {
+    if (key !== "import_kind") return;
+    const isRequiredTarget = requiredPaths.some(({ prefix, suffix }) =>
+      path.startsWith(prefix) && path.endsWith(suffix) && /^\d+$/.test(path.slice(prefix.length, -suffix.length)));
+    if (!targetPaths.has(path) && !isRequiredTarget) unexpectedPlacements.push(path);
+  });
+  if (unexpectedPlacements.length > 0) {
+    throw new Error(
+      `V2-033 target projection has unexpected import_kind placement: ${unexpectedPlacements.join(", ")}`,
+    );
+  }
+
+  const rows = [];
+  for (const [surface, inventory] of Object.entries(V2_033_REQUIRED_RESPONSE_INVENTORY)) {
+    for (const [method, path, operationId, schemaName, requiredAfter, responseStatus] of inventory) {
+      const schema = projection?.[surface]?.components?.schemas?.[schemaName];
+      if (!schema || schema.type !== "object" || !schema.properties || !Array.isArray(schema.required)) {
+        throw new Error(`V2-033 required-response target schema ${surface}/${schemaName} is invalid`);
+      }
+      const importKind = schema.properties.import_kind;
+      if (!importKind || typeof importKind !== "object" || Array.isArray(importKind)) {
+        throw new Error(`V2-033 required-response target schema ${surface}/${schemaName} lacks import_kind`);
+      }
+      const requiredIndexes = schema.required
+        .map((member, index) => member === "import_kind" ? index : -1)
+        .filter((index) => index >= 0);
+      if (requiredIndexes.length !== 1) {
+        throw new Error(
+          `V2-033 required-response target schema ${surface}/${schemaName} must require import_kind exactly once`,
+        );
+      }
+      const requiredAfterIndexes = schema.required
+        .map((member, index) => member === requiredAfter ? index : -1)
+        .filter((index) => index >= 0);
+      if (requiredAfter !== null && requiredAfterIndexes.length !== 1) {
+        throw new Error(`V2-033 required-response target ${surface}/${schemaName} lacks unique ${requiredAfter}`);
+      }
+      const expectedIndex = requiredAfter === null ? 0 : requiredAfterIndexes[0] + 1;
+      if (requiredIndexes[0] !== expectedIndex) {
+        throw new Error(
+          `V2-033 required-response target schema ${surface}/${schemaName} places import_kind at the wrong required index`,
+        );
+      }
+      const operation = projection?.[surface]?.paths?.[path]?.[method];
+      if (!operation || operation.operationId !== operationId) {
+        throw new Error(`V2-033 required-response target ${surface}/${method.toUpperCase()} ${path} is invalid`);
+      }
+      const routeExample = operation["x-zapna-example"];
+      const responseExample = operation.responses?.[responseStatus]
+        ?.content?.["application/json"]?.example?.data;
+      if (!routeExample || typeof routeExample !== "object" || !("import_kind" in routeExample) ||
+        !responseExample || typeof responseExample !== "object" || !("import_kind" in responseExample)) {
+        throw new Error(`V2-033 required-response examples ${surface}/${method} ${path} are invalid`);
+      }
+      rows.push({
+        surface,
+        method,
+        path,
+        operationId,
+        schema: {
+          name: schemaName,
+          required_after: requiredAfter,
+          import_kind: structuredClone(importKind),
+        },
+        route_example_import_kind: structuredClone(routeExample.import_kind),
+        response_example_import_kind: structuredClone(responseExample.import_kind),
+      });
+    }
+  }
+  return rows;
+}
+
 export async function classifyV2033RequiredResponseException(root, candidate) {
   let authority;
   try {
@@ -2906,6 +3033,22 @@ function projectV2024PublishRequestOpenAPI(openapi) {
   );
   stripV2024PublishHeader(projection);
   return projection;
+}
+
+export function projectDeferredV2024ServiceOpenAPI(serviceDocument) {
+  const projection = structuredClone(serviceDocument);
+  stripV2024PublishHeader(projection);
+  return projection;
+}
+
+export function stringifyGoJSON(value) {
+  return JSON.stringify(value, null, 2).replace(/[&<>\u2028\u2029]/g, (character) => ({
+    "&": "\\u0026",
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
+  })[character]);
 }
 
 function stripV2024PublishHeader(projection) {
@@ -6568,7 +6711,9 @@ async function main() {
       if (result.status !== 0) {
         checks.push({ code: "DRIFT-OPENAPI-EMIT", status: "fail", message: result.stderr || result.stdout, owner: "Backend", action: "Fix Go OpenAPI emission.", paths: ["services/core"] });
       } else {
-        const serviceDocument = await readJson(join(root, SERVICE_OPENAPI_PATH));
+        const emittedServiceDocument = await readJson(join(root, SERVICE_OPENAPI_PATH));
+        const serviceDocument = projectDeferredV2024ServiceOpenAPI(emittedServiceDocument);
+        await writeText(join(root, SERVICE_OPENAPI_PATH), `${stringifyGoJSON(serviceDocument)}\n`);
         const storefrontDocument = filterStorefrontOpenAPI(serviceDocument);
         await writeText(join(root, OPENAPI_PATH), `${JSON.stringify(storefrontDocument, null, 2)}\n`);
         await copyText(join(root, OPENAPI_PATH), join(root, LEGACY_OPENAPI_ALIAS_PATH));

@@ -332,6 +332,84 @@ export const ZAPNA_STEP_UP_ACTIONS = [
     route_patterns: ["CLI upload-access-provision bind"],
     audit_event: "auth.step_up.consumed",
     registry_version: 1
+  },
+  {
+    action_key: "catalog_import_apply",
+    owner_spec_id: "V2-025",
+    capability: "catalog.import.apply",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/catalog-import/runs/{import_run_id}/apply")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "catalog_import_approve",
+    owner_spec_id: "V2-025",
+    capability: "catalog.import.approve",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/catalog-import/runs/{import_run_id}/approve")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "catalog_import_repair",
+    owner_spec_id: "V2-025",
+    capability: "catalog.import.repair",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/catalog-import/runs/{import_run_id}/repair")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "commercial_configuration_activate",
+    owner_spec_id: "V2-039",
+    capability: "commercial.configuration.activate",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/operator/commercial-configuration/activations")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "mapping_profile_activate",
+    owner_spec_id: "V2-035",
+    capability: "mapping.profile.activate",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/mapping/profiles/{mapping_profile_id}/activate")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
+  },
+  {
+    action_key: "mapping_profile_revoke",
+    owner_spec_id: "V2-035",
+    capability: "mapping.profile.revoke",
+    allowed_actor_types: ["tenant_member"],
+    proof_policy: "staff_totp_or_webauthn",
+    ttl_seconds: 120,
+    target_binding: "resource",
+    two_person_policy: "not_required",
+    route_patterns: [zapnaRoutePattern("POST", "/mapping/profiles/{mapping_profile_id}/revoke")],
+    audit_event: "auth.step_up.denied",
+    registry_version: 1
   }
 ] as const satisfies readonly ZapnaStepUpActionMetadataShape[];
 
