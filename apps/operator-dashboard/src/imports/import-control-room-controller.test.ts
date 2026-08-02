@@ -56,6 +56,55 @@ describe("ImportControlRoomController", () => {
     expect(controller.snapshot().projection.kind).toBe("awaiting_approval");
     expect(JSON.stringify(controller.snapshot())).not.toContain("approval_evidence_hash");
     expect(controller.snapshot().actions).not.toContain("apply_import_run");
-    expect(controller.snapshot().ownerHandoff?.action).toBe("catalog_import_approve");
+    expect(controller.snapshot().ownerHandoff?.action).toBe("catalog_import_apply");
+
+    const protectedController = new ImportControlRoomController({
+      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply } } }),
+      readImportPreview: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } })
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { importRunId: id },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => ({
+        opaqueProof: "opaque-one-use-proof",
+        action: actionKey,
+        actorReference: "actor",
+        scopeReference: "tenant",
+        targetHash: hash,
+        expectedVersion,
+        expiresAt: "2999-01-01T00:00:00.000Z"
+      })
+    });
+    await protectedController.refresh();
+    expect(protectedController.snapshot().actions).toContain("apply_import_run");
+    expect(protectedController.snapshot().actions).not.toContain("approve_import_run");
+  });
+
+  it("rejects stale or cross-run published confirmation", async () => {
+    const otherRunId = "33333333-3333-4333-8333-333333333333";
+    const controller = new ImportControlRoomController({
+      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "applied" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash } }),
+      readPublishedImportConfirmation: async () => ({
+        ok: true as const,
+        serverVersion: 8,
+        data: {
+          importRunId: otherRunId,
+          importRunState: "applied",
+          applyState: "applied",
+          confirmationState: "confirmed",
+          projectionState: "current",
+          version: 8,
+          applyLedgerId: id,
+          catalogPublishLedgerId: parseId,
+          counts: { observed_current_listings: 2, observed_current_stock: 2 }
+        }
+      })
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+
+    await controller.refresh();
+    const projection = controller.snapshot().projection;
+    expect(projection.kind).toBe("quarantined");
+    expect(projection.serverVersion).toBe(9);
+    if (projection.kind === "quarantined") {
+      expect(projection.problem.code).toBe("contract.incompatible");
+    }
   });
 });

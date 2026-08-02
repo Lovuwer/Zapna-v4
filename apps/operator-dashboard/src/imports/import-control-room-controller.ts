@@ -524,6 +524,9 @@ export class ImportControlRoomController {
     if (!readConfirmation) return quarantine(summary.version, "system.dependency_unready", "Published confirmation is not available.", true, summary.importRunId);
     const confirmation = await readConfirmation({ importRunId: summary.importRunId });
     if (!confirmation.ok) return quarantine(summary.version, confirmation.problem.code, confirmation.problem.title, confirmation.problem.retryable, summary.importRunId);
+    if (confirmation.data.importRunId !== summary.importRunId || confirmation.data.version < summary.version) {
+      return quarantine(summary.version, "contract.incompatible", "Published confirmation is stale or belongs to another import run.", false, summary.importRunId);
+    }
     if (confirmation.data.confirmationState === "confirmed" && confirmation.data.catalogPublishLedgerId && confirmation.data.counts?.observed_current_listings !== undefined && confirmation.data.counts.observed_current_stock !== undefined) {
       return { ...common, kind: "published", serverVersion: confirmation.data.version, importRunId: summary.importRunId, catalogPublishId: confirmation.data.catalogPublishLedgerId, publishedListingCount: confirmation.data.counts.observed_current_listings, stockConfirmationCount: confirmation.data.counts.observed_current_stock };
     }
@@ -655,12 +658,18 @@ export class ImportControlRoomController {
     if (!busy && (projection.kind === "staged" || projection.kind === "mapping" || projection.kind === "quarantined") && this.resources.parseRunId && isPositiveInteger(this.resources.parseRunVersion) && canUseCapability(capabilities, "catalog.import.run.create") && (!this.profile || this.profile.state === "active")) actions.push("create_import_run");
     if (!busy && projection.kind === "quarantined" && (projection.problem.code === "import.created" || projection.problem.code === "import.validating" || projection.problem.code === "import.validation_failed") && canUseCapability(capabilities, "catalog.import.validate")) actions.push("validate_import_run");
     if (!busy && projection.kind === "partial_acceptance" && this.preview && canUseCapability(capabilities, "catalog.import.decision.write")) actions.push("record_row_decision");
-    if (!busy && projection.kind === "awaiting_approval" && this.approvalInputSource && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.approve")) actions.push("approve_import_run");
-    if (!busy && projection.kind === "applying" && this.actionCoordinates?.apply && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.apply")) actions.push("apply_import_run");
+    if (!busy && projection.kind === "awaiting_approval" && !this.actionCoordinates?.apply && this.approvalInputSource && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.approve")) actions.push("approve_import_run");
+    if (!busy && (projection.kind === "awaiting_approval" || projection.kind === "applying") && this.actionCoordinates?.apply && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.apply")) actions.push("apply_import_run");
     if (!busy && projection.kind === "repair_required" && this.actionCoordinates?.repair && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.repair")) actions.push("repair_import_run");
     if (!busy && projection.kind === "quarantined" && projection.problem.code === "state.restore_required") actions.push("refresh");
     if (!busy && projection.kind === "retryable_failure" && projection.problem.retryable) actions.push("refresh");
-    const derivedHandoff = ownerHandoff ?? unavailableProtectedHandoff({ projection, profile: this.profile, isOwnerSession, hasCoordinator: Boolean(this.stepUpCoordinator) });
+    const derivedHandoff = ownerHandoff ?? unavailableProtectedHandoff({
+      projection,
+      profile: this.profile,
+      isOwnerSession,
+      hasCoordinator: Boolean(this.stepUpCoordinator),
+      applyReady: Boolean(this.actionCoordinates?.apply)
+    });
     return {
       projection,
       tenantLabel: safeLabel(this.session.facts.tenantId),
@@ -677,11 +686,11 @@ export class ImportControlRoomController {
   }
 }
 
-function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean }>): Readonly<{ action: string; title: string }> | undefined {
+function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean; applyReady: boolean }>): Readonly<{ action: string; title: string }> | undefined {
   if ((input.profile?.state === "candidate" || input.profile?.state === "approved") && (!input.isOwnerSession || !input.hasCoordinator)) return { action: "mapping_profile_activate", title: "An owner must complete mapping-profile activation with the approved step-up coordinator." };
   if (input.profile?.state === "active" && (!input.isOwnerSession || !input.hasCoordinator) && input.projection.kind === "mapping") return { action: "mapping_profile_revoke", title: "An owner must complete mapping-profile revocation with the approved step-up coordinator." };
   if ((input.projection.kind === "awaiting_approval" || input.projection.kind === "applying" || input.projection.kind === "repair_required") && (!input.isOwnerSession || !input.hasCoordinator)) {
-    return { action: input.projection.kind === "awaiting_approval" ? "catalog_import_approve" : input.projection.kind === "applying" ? "catalog_import_apply" : "catalog_import_repair", title: "An owner must complete this protected action with the approved step-up coordinator." };
+    return { action: input.projection.kind === "awaiting_approval" ? (input.applyReady ? "catalog_import_apply" : "catalog_import_approve") : input.projection.kind === "applying" ? "catalog_import_apply" : "catalog_import_repair", title: "An owner must complete this protected action with the approved step-up coordinator." };
   }
   return undefined;
 }
