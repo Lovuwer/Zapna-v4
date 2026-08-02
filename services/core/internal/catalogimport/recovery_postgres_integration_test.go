@@ -220,22 +220,31 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		t.Fatalf("commit legacy committed recovery fixture: %v", err)
 	}
 	locked := readApplyRecoveryContext(t, ctx, pool, seed.command.ImportRunID, seed.command.ApplyLedgerID)
+	readService := NewService(store, StaticGuards{}, allowingRouteAuthorizer{})
+	detail, err := readService.ReadRun(ctx, integrationScope(integrationApprover, "repair-committed-coordinate"), ReadRunQuery{ImportRunID: seed.command.ImportRunID})
+	if err != nil {
+		t.Fatalf("read committed repair coordinate: %v", err)
+	}
+	if detail.ActionCoordinates == nil || detail.ActionCoordinates.Repair == nil || detail.ActionCoordinates.Apply != nil {
+		t.Fatalf("committed repair coordinate=%#v", detail.ActionCoordinates)
+	}
+	coordinate := detail.ActionCoordinates.Repair
 	command := RepairApplyCommand{
 		ImportRunID: seed.command.ImportRunID, ApplyLedgerID: seed.command.ApplyLedgerID,
-		ExpectedRunVersion: uint64(locked.ImportRunVersion), ExpectedApplyVersion: uint64(locked.Version),
-		RecoveryEvidenceID: "25100000-0000-4000-8000-000000000031",
-		Classification:     recoveryClassificationCommitted,
-		Agreement: ApplyLedgerIdentityAgreement{
-			ApplyLedgerID: seed.command.ApplyLedgerID, IdentityBindingSetHash: seed.command.IdentityBindingSetHash,
-			CatalogPublishInputHash: appliedResponse.CatalogPublishInputHash,
-			CatalogPublishLedgerID:  appliedResponse.PublishLedgerID,
-			StoredResponseHash:      storedHash,
-		},
-		CatalogPublishRowsHash: seed.command.CatalogPublishRowsHash,
-		BeforeHash:             appliedResponse.Catalog.BeforeHash, AfterHash: appliedResponse.Catalog.AfterHash,
-		IdempotencyKey: "repair-committed-1",
+		ExpectedRunVersion: coordinate.ExpectedRunVersion, ExpectedApplyVersion: coordinate.ExpectedApplyVersion,
+		RecoveryEvidenceID: coordinate.RecoveryEvidenceID, RecoveryFactDigest: coordinate.RecoveryFactDigest,
+		Classification: coordinate.Classification, Agreement: coordinate.Agreement,
+		CatalogPublishRowsHash: coordinate.CatalogPublishRowsHash,
+		BeforeHash:             coordinate.BeforeHash, AfterHash: coordinate.AfterHash,
+		IdempotencyKey: "repair-committed-coordinate",
 	}
-	sealRepairFact(t, &command)
+	if command.Agreement.StoredResponseHash != storedHash ||
+		command.Agreement.CatalogPublishInputHash != appliedResponse.CatalogPublishInputHash ||
+		command.Agreement.CatalogPublishLedgerID != appliedResponse.PublishLedgerID ||
+		command.BeforeHash != appliedResponse.Catalog.BeforeHash ||
+		command.AfterHash != appliedResponse.Catalog.AfterHash {
+		t.Fatalf("committed repair coordinate does not match durable apply")
+	}
 	if _, err := validateCommittedApplyRecovery(locked, command, uint64(locked.ImportRunVersion-1), uint64(locked.Version-1)); err != nil {
 		t.Fatalf("validate exact committed agreement: %v", err)
 	}
