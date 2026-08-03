@@ -307,7 +307,7 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		t.Fatal("committed repair replay did not mark HTTP replay state")
 	}
 	replayHTTP := httptest.NewRecorder()
-	catalogImportReplayHeaders(replayHTTP.Header())
+	catalogImportReplayHeaders(replayHTTP)
 	writeSealedCatalogImportResult(replayHTTP, "repair-committed-replay", replayed, catalogImportReplayRepair, api.ResponseMeta{RequestID: "repair-committed-replay", APIVersion: "v1", SchemaVersion: "1.0.0"})
 	if replayHTTP.Code != firstHTTP.Code || replayHTTP.Header().Get("Idempotency-Replayed") != "true" || replayHTTP.Header().Get("X-Zapna-Idempotency-Replayed") != "true" || !bytes.Equal(replayHTTP.Body.Bytes(), firstHTTP.Body.Bytes()) {
 		t.Fatalf("committed repair replay HTTP status/headers/body=%d/%q/%q/%s; first=%s", replayHTTP.Code, replayHTTP.Header().Get("Idempotency-Replayed"), replayHTTP.Header().Get("X-Zapna-Idempotency-Replayed"), replayHTTP.Body.String(), firstHTTP.Body.String())
