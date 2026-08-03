@@ -414,7 +414,7 @@ func newCatalogImportHTTPProtectedGuard(
 	privateKey := ed25519.NewKeyFromSeed(privateSeed[:])
 	signer, err := authstepup.NewStepUpTokenSigner(authstepup.StepUpTokenSignerConfig{
 		Issuer: "https://catalog-import-http.test.invalid",
-		Key: authstepup.StepUpSigningKey{KeyID: "catalog-import-http-replay", Algorithm: authstepup.StepUpTokenAlgorithm, Use: authstepup.StepUpKeyUseSignature, PrivateKey: privateKey, PublicKey: privateKey.Public().(ed25519.PublicKey), PublishAt: now.Add(-time.Minute)},
+		Key: authstepup.StepUpSigningKey{KeyID: "catalog-import-http-replay", Algorithm: authstepup.StepUpTokenAlgorithm, Audience: authstepup.StepUpTokenAudience, Use: authstepup.StepUpKeyUseSignature, PrivateKey: privateKey, PublicKey: privateKey.Public().(ed25519.PublicKey), PublishAt: now.Add(-time.Minute)},
 		Now: func() time.Time { return now },
 	})
 	if err != nil {
