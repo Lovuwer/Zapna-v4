@@ -68,7 +68,7 @@ th, td { text-align:left; border-bottom:1px solid var(--rule); padding:11px 10px
 th { color:var(--muted); font:10px var(--mono); letter-spacing:.08em; text-transform:uppercase; background:var(--surface-subtle); }
 tr:last-child td { border-bottom:0; }
 .row-tag { display:inline-flex; border:1px solid var(--rule-strong); padding:3px 5px; font:10px var(--mono); }
-.row-tag[data-tone="warning"] { color:var(--warning); border-color:#d7a85e; }
+.row-tag[data-tone="warning"] { color:#8a5200; border-color:#b98432; }
 .row-tag[data-tone="success"] { color:var(--action); border-color:#78ae91; }
 .row-tag[data-tone="failure"] { color:var(--failure); border-color:#d88989; }
 .error-note { color:var(--failure); font-size:12px; margin-top:4px; }
