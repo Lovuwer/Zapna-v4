@@ -140,6 +140,7 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 	request := validCatalogPublishRouteRequest()
 	store.SetApprovedPublish(catalogPublishRouteApprovalRecord(request))
 	writer := &audit.MemoryWriter{}
+	idempotencyStore := newCatalogPublishRouteIdempotencyStore()
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
@@ -148,7 +149,7 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
-		IdempotencyStore:                    idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+		IdempotencyStore:                    idempotencyStore,
 		IdempotencyAuditWriter:              writer,
 		Now:                                 fixedCatalogPublishRouteNow,
 	})
@@ -170,6 +171,20 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 	if !accepted {
 		t.Fatalf("publish route audit entries = %#v, want catalog.publish.accepted", store.AuditEntries())
 	}
+
+	replay := serveCatalogPublishRoute(t, handler, request)
+	if replay.Code != http.StatusAccepted ||
+		replay.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
+		replay.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("publish replay status/headers = %d/%q/%q: %s",
+			replay.Code,
+			replay.Header().Get("X-Zapna-Idempotency-Replayed"),
+			replay.Header().Get("Idempotency-Replayed"),
+			replay.Body.String())
+	}
+	if store.ApplyCount() != 1 {
+		t.Fatalf("publish replay apply count = %d, want 1", store.ApplyCount())
+	}
 }
 
 func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing.T) {
@@ -184,6 +199,7 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 		t.Fatalf("publish batch body = %d bytes, want above default idempotency cap %d", len(body), idempotency.DefaultMaxRequestBodyBytes)
 	}
 	store.SetApprovedPublish(catalogPublishRouteApprovalRecord(request))
+	idempotencyStore := newCatalogPublishRouteIdempotencyStore()
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
@@ -192,7 +208,7 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
-		IdempotencyStore:                    idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+		IdempotencyStore:                    idempotencyStore,
 		IdempotencyAuditWriter:              &audit.MemoryWriter{},
 		Now:                                 fixedCatalogPublishRouteNow,
 	})
@@ -205,6 +221,40 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 	if store.ApplyCount() != 1 {
 		t.Fatalf("publish route apply count = %d, want 1", store.ApplyCount())
 	}
+}
+
+type catalogPublishRouteIdempotencyStore struct {
+	*idempotency.MemoryStore
+}
+
+func newCatalogPublishRouteIdempotencyStore() *catalogPublishRouteIdempotencyStore {
+	return &catalogPublishRouteIdempotencyStore{
+		MemoryStore: idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+	}
+}
+
+func (s *catalogPublishRouteIdempotencyStore) LoadStoredReplay(
+	ctx context.Context,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	if completion, ok := idempotency.CommittedStoredResponseFromContext(ctx); ok {
+		if err := s.CompleteInProgressCAS(
+			ctx,
+			completion.TenantID,
+			completion.Scope,
+			completion.Key,
+			completion.RequestHash,
+			completion.AttemptID,
+			completion.ResponseStatus,
+			completion.ResponseBody,
+		); err != nil {
+			return idempotency.Record{}, err
+		}
+	}
+	return s.MemoryStore.LoadStoredReplay(ctx, tenantID, scope, key, requestHash)
 }
 
 func TestCatalogPublishWrongStoreOutletReturnsDomainProblemAfterRouteAuth(t *testing.T) {
@@ -302,7 +352,7 @@ func catalogPublishRouteSecurityResolverForTest() RouteSecurityResolver {
 	return func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
 		return RouteSecurityContext{
 			Actor: authz.Actor{
-				ID:                  "operator:local-route-actor",
+				ID:                  "service:local-route-actor",
 				Type:                "service",
 				TenantID:            "11111111-1111-4111-8111-111111111111",
 				Capabilities:        []string{record.Capability},
@@ -373,7 +423,7 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 		SourceImportRunID:   "44444444-4444-4444-8444-444444444444",
 		Approved:            true,
 		ApprovedEvidenceRef: "approval:approval-001",
-		ApprovedByActorID:   "operator:local-route-actor",
+		ApprovedByActorID:   "55555555-5555-4555-8555-555555555555",
 		ApprovedAt:          fixedCatalogPublishRouteNow().Add(-time.Minute),
 		Rows: []catalog.PublishApplyRow{{
 			Category: catalog.PublishCategoryInput{
