@@ -74,7 +74,8 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     fetch: async (request) => {
       if (new URL(request.url).origin !== approvedOrigin) throw new Error("unapproved_api_origin");
       let securedRequest = request;
-      if (input.deviceBindingProof && requiresDeviceBindingHeader(request)) {
+      if (requiresDeviceBindingHeader(request)) {
+        if (!input.deviceBindingProof) throw new Error("device_binding_proof_source_missing");
         const proof = await input.deviceBindingProof(request.signal);
         if (typeof proof !== "string" || proof.trim() === "") throw new Error("device_binding_proof_unavailable");
         const headers = new Headers(request.headers);
@@ -219,6 +220,5 @@ function isAbortError(error: unknown): boolean {
 
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
-  return path !== "/v1/auth/session/context" &&
-    !path.startsWith("/v1/auth/step-up/");
+  return !path.startsWith("/v1/auth/");
 }
