@@ -66,7 +66,11 @@ func (store *PostgresStore) RepairApply(ctx context.Context, scope Scope, comman
 			if err := verifyRepairReplay(ctx, tx, queries, ids, command, replayed); err != nil {
 				return err
 			}
-			result, err = NewSealedApplyResult(200, replayed)
+			body := catalogImportReplayBody(ctx)
+			if len(body) == 0 {
+				body = replayed
+			}
+			result, err = NewSealedApplyResult(200, body)
 			return err
 		}
 

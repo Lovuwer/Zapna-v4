@@ -552,19 +552,17 @@ func beginWorkflowMutation[T any](
 		if replay.State != idempotency.StateCompleted || replay.ResponseStatus != expectedStatus {
 			return zero, "", false, idempotency.ErrDurableReplayUnverified
 		}
-		decoder := json.NewDecoder(bytes.NewReader(replay.ResponseBody))
-		decoder.DisallowUnknownFields()
 		var result T
-		if decodeErr := decoder.Decode(&result); decodeErr != nil {
-			return zero, "", false, idempotency.ErrDurableReplayUnverified
-		}
-		var trailing struct{}
-		if decodeErr := decoder.Decode(&trailing); !errors.Is(decodeErr, io.EOF) {
+		if decodeErr := decodeCatalogImportStoredResponse(ctx, replay.ResponseBody, &result); decodeErr != nil {
 			return zero, "", false, idempotency.ErrDurableReplayUnverified
 		}
 		if validate != nil && !validate(result) {
 			return zero, "", false, idempotency.ErrDurableReplayUnverified
 		}
+		if state := catalogImportReplayStateFrom(ctx); state != nil {
+			state.storedBody = bytes.Clone(replay.ResponseBody)
+		}
+		markCatalogImportReplayed(ctx)
 		return result, "", true, nil
 	case idempotency.BeginKeyReuse:
 		return zero, "", false, idempotency.ErrWrongRequestHash
@@ -636,7 +634,7 @@ func completeWorkflowMutation[T any](
 	if dependency == nil {
 		return nil, idempotency.ErrStoreUnavailable
 	}
-	body, err := json.Marshal(result)
+	body, err := encodeCatalogImportStoredResponse(ctx, result)
 	if err != nil {
 		return nil, err
 	}
