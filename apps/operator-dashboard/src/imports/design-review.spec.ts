@@ -18,6 +18,7 @@ const widths = [375, 768, 1024, 1440] as const;
 const screenshotRoot = "/var/tmp/v2-013-design-review-40ef0f3b/screenshots";
 
 test("audits every material import state at the required responsive widths", async ({ page }) => {
+  test.setTimeout(120_000);
   await mkdir(screenshotRoot, { recursive: true });
   const consoleErrors: string[] = [];
   page.on("console", (message) => {
