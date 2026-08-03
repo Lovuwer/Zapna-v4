@@ -29,6 +29,7 @@ func TestCheckedListingFanoutCountRejectsOverflow(t *testing.T) {
 		{name: "bounded", current: 2, added: 3, want: 5},
 		{name: "maximum", current: math.MaxInt32 - 1, added: 1, want: math.MaxInt32},
 		{name: "overflow", current: math.MaxInt32, added: 1, wantErr: true},
+		{name: "machine integer overflow", current: 1, added: int(^uint(0) >> 1), wantErr: true},
 		{name: "negative current", current: -1, added: 1, wantErr: true},
 		{name: "negative addition", added: -1, wantErr: true},
 	} {

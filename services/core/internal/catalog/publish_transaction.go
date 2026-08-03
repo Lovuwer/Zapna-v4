@@ -992,10 +992,10 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 }
 
 func checkedListingFanoutCount(current int32, added int) (int32, error) {
-	total := int64(current) + int64(added)
-	if current < 0 || added < 0 || total > math.MaxInt32 {
+	if current < 0 || added < 0 || int64(added) > int64(math.MaxInt32)-int64(current) {
 		return 0, ErrCatalogPublishProjectionMismatch
 	}
+	total := int64(current) + int64(added)
 	return int32(total), nil // #nosec G115 -- total is explicitly bounded to the signed int32 persistence range.
 }
 
