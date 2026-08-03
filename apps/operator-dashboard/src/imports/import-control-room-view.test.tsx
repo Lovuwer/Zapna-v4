@@ -20,8 +20,8 @@ describe("import control room view", () => {
   });
 
   it("keeps workspace metadata out of nested complementary landmarks", () => {
-    render(<ImportControlRoomView model={model({ kind: "validation_blocked", serverVersion: 9, importRunId: "run-123456789", previewHash: `sha256:${"a".repeat(64)}`, blockingIssueCount: 3 })} onIntent={() => {}} />);
-    expect(screen.getAllByRole("complementary")).toHaveLength(2);
+    const { container } = render(<ImportControlRoomView model={model({ kind: "validation_blocked", serverVersion: 9, importRunId: "run-123456789", previewHash: `sha256:${"a".repeat(64)}`, blockingIssueCount: 3 })} onIntent={() => {}} />);
+    expect(container.querySelector(".workspace aside")).toBeNull();
   });
 });
 
