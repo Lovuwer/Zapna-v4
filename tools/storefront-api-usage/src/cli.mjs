@@ -17,6 +17,12 @@ const scanRoots = [
 ];
 
 const apiClientBoundaryFiles = new Set([
+  "apps/operator-dashboard/src/api-client.test.ts",
+  "apps/operator-dashboard/src/api-client.ts",
+  "packages/api-client-ts/src/client.ts",
+  "packages/api-client-ts/src/index.ts"
+]);
+const generatedClientTypeBoundaryFiles = new Set([
   "packages/api-client-ts/src/client.ts",
   "packages/api-client-ts/src/index.ts"
 ]);
@@ -188,6 +194,7 @@ async function walk(path, root, findings, spec) {
 
 function hasHandwrittenApiUsage(text, rel) {
   const isApiClientBoundaryFile = apiClientBoundaryFiles.has(rel);
+  const isGeneratedClientTypeBoundaryFile = generatedClientTypeBoundaryFiles.has(rel);
   const usageText = isApiClientBoundaryFile ? stripAllowedApiClientBoundaryUsage(text, rel) : text;
   const directHTTPCall = (rel.startsWith("apps/") || rel.startsWith("packages/")) &&
     (
@@ -201,21 +208,40 @@ function hasHandwrittenApiUsage(text, rel) {
     /["'`]\/v1\/[^"'`\s]*/.test(usageText) ||
     /["'`]\/v1\/(?:_meta|auth|customer|operator|owner|admin|mobile\/(?:customer|picker|rider)|web(?:\/|\{)|webhooks)(?:\/|["'`])/.test(usageText) ||
     /(?<![\w.])fetch\s*\([^)]*["'`][^"'`]*\/v1\//s.test(usageText) ||
-    (!isApiClientBoundaryFile && /\b(?:interface|type)\s+\w*(Response|Request)\b[\s\S]{0,400}\b(request_id|schema_version|api_version|retryable|fields|data)\b/.test(usageText)) ||
-    (!isApiClientBoundaryFile && /\b(?:const|let)\s+\w*(RequestBody|ResponseBody|Payload)\s*[:=]\s*\{[\s\S]{0,300}\}/.test(usageText));
+    (!isGeneratedClientTypeBoundaryFile && /\b(?:interface|type)\s+\w*(Response|Request)\b[\s\S]{0,400}\b(request_id|schema_version|api_version|retryable|fields|data)\b/.test(usageText)) ||
+    (!isGeneratedClientTypeBoundaryFile && /\b(?:const|let)\s+\w*(RequestBody|ResponseBody|Payload)\s*[:=]\s*\{[\s\S]{0,300}\}/.test(usageText));
 }
 
 function stripAllowedApiClientBoundaryUsage(text, rel) {
-  if (rel !== "packages/api-client-ts/src/client.ts") return text;
-  return text
-    .replaceAll('path: "/v1/_meta/version-policy"', 'path: "__zapna_allowed_version_policy__"')
-    .replaceAll('this.client.GET("/v1/_meta/version-policy"', 'this.client.GET("__zapna_allowed_version_policy__"')
-    .replaceAll('path.startsWith("/v1/")', 'path.startsWith("__zapna_v1_prefix__")')
-    .replaceAll('path !== "/v1/_meta/version-policy"', 'path !== "__zapna_allowed_version_policy__"')
-    .replaceAll('path !== "/v1/_meta/support/blocked-client"', 'path !== "__zapna_allowed_blocked_client__"')
-    .replaceAll('path !== "/v1/auth/logout"', 'path !== "__zapna_allowed_logout__"')
-    .replaceAll('client.POST("/v1/auth/logout"', 'client.POST("__zapna_allowed_logout__"')
-    .replaceAll("globalThis.fetch(request)", "__zapna_allowed_fetch_delegate__(request)");
+  if (rel === "packages/api-client-ts/src/client.ts") {
+    return text
+      .replaceAll('path: "/v1/_meta/version-policy"', 'path: "__zapna_allowed_version_policy__"')
+      .replaceAll('this.client.GET("/v1/_meta/version-policy"', 'this.client.GET("__zapna_allowed_version_policy__"')
+      .replaceAll('path.startsWith("/v1/")', 'path.startsWith("__zapna_v1_prefix__")')
+      .replaceAll('path !== "/v1/_meta/version-policy"', 'path !== "__zapna_allowed_version_policy__"')
+      .replaceAll('path !== "/v1/_meta/support/blocked-client"', 'path !== "__zapna_allowed_blocked_client__"')
+      .replaceAll('path !== "/v1/auth/logout"', 'path !== "__zapna_allowed_logout__"')
+      .replaceAll('client.POST("/v1/auth/logout"', 'client.POST("__zapna_allowed_logout__"')
+      .replaceAll("globalThis.fetch(request)", "__zapna_allowed_fetch_delegate__(request)");
+  }
+  if (rel === "apps/operator-dashboard/src/api-client.ts") {
+    return text
+      .replace(
+        /(\bgenerated\.(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\(\s*)["'`]\/v1\/[^"'`]+["'`]/g,
+        '$1"__zapna_generated_operation__"'
+      )
+      .replaceAll(
+        "const fetchImpl = input.fetch ?? ((request: Request) => globalThis.fetch(request));",
+        "const fetchImpl = input.fetch ?? ((request: Request) => __zapna_allowed_fetch_delegate__(request));"
+      );
+  }
+  if (rel === "apps/operator-dashboard/src/api-client.test.ts") {
+    return text.replace(
+      /(\.pathname\)\.toBe\(\s*)["'`]\/v1\/[^"'`]+["'`]/g,
+      '$1"__zapna_generated_operation_assertion__"'
+    );
+  }
+  return text;
 }
 
 function findV2026StepUpActionLiterals(text) {
