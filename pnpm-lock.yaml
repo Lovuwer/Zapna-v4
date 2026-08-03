@@ -9,7 +9,8 @@ overrides:
   brace-expansion@5.0.7: 5.0.8
   fast-uri@3.1.2: 3.1.4
   minimatch@9.0.9: 9.0.8
-  postcss: 8.5.18
+  postcss@8.4.31: 8.5.18
+  postcss@8.5.16: 8.5.18
   protobufjs@7.6.4: 7.6.5
   sharp@0.34.5: 0.35.0
   uuid: ^11.1.1

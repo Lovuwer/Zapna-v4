@@ -333,7 +333,7 @@ async function checkPackageManifests(root) {
 function checkWebBaseline(path, manifest) {
   const baseline = manifest.zapna?.baseline ?? {};
   const failures = [];
-  if (baseline.next !== "15.3.3") failures.push("next:15.3.3");
+  if (baseline.next !== "15.5.21") failures.push("next:15.5.21");
   if (baseline.react !== "19.1.0") failures.push("react:19.1.0");
   if (baseline.reactDom !== "19.1.0") failures.push("reactDom:19.1.0");
 

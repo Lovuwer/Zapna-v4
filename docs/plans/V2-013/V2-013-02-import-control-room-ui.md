@@ -8,7 +8,7 @@
 ## Goal
 
 Promote the existing `apps/operator-dashboard` placeholder package to its
-declared Next 15.3.3 / React 19.1.0 baseline and build the bounded
+declared Next 15.5.21 / React 19.1.0 baseline and build the bounded
 `/operator/imports` control room. The route consumes the corrected Plan 01 port
 and serialized V2-050 generated client, plus one narrowly approved presigned
 browser-upload helper. It owns no product state machine or Zapna API transport.
@@ -109,7 +109,7 @@ hides a route or action.
 
 Update `package.json` with exactly the declared runtime baseline:
 
-- `next@15.3.3`, `react@19.1.0`, `react-dom@19.1.0`;
+- `next@15.5.21`, `react@19.1.0`, `react-dom@19.1.0`;
 - direct workspace dependency `@zapna/api-client-ts` and
   `@tanstack/react-query@5.80.7`;
 - the smallest compatible TypeScript/React types, Vitest + jsdom/Testing
@@ -499,7 +499,7 @@ docs gate runs once after Plan 03, not here.
 
 ## Acceptance and stop boundary
 
-Plan 02 is complete only when the existing package is a runnable Next 15.3.3 /
+Plan 02 is complete only when the existing package is a runnable Next 15.5.21 /
 React 19.1.0 app, the exact owned paths and no second scaffold are present,
 session bootstrap/credential mode is generated-client-only and fail-closed,
 Zapna API traffic is generated-client-only, the deployment-owned storage-origin

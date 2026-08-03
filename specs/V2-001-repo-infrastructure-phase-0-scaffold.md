@@ -132,7 +132,7 @@ All versions below are exact baseline pins for the first implementation except t
 | Node runtime for JS/TS tooling | Node.js `22.16.0` | `.node-version`, root `package.json` `engines.node` | Platform/SRE | `repo:layout`, JS/TS pnpm gates |
 | Package manager | pnpm `10.12.1` through Corepack; root `packageManager` must be `pnpm@10.12.1` | root `package.json`, `pnpm-lock.yaml` | Platform/SRE | `repo:layout`, `repo:security` |
 | TypeScript UI/client tooling | `typescript@5.8.3` | root `package.json`, `packages/tsconfig/` | Platform/Web/Mobile | `repo:typecheck` |
-| Web app baseline | Next.js `15.3.3`, React `19.1.0`, React DOM `19.1.0` | app `package.json`, app framework config | Web/app owner | `repo:web`, `repo:build` |
+| Web app baseline | Next.js `15.5.21`, React `19.1.0`, React DOM `19.1.0` | app `package.json`, app framework config | Web/app owner | `repo:web`, `repo:build` |
 | Expo mobile baseline | Expo SDK `56` stable train or later release-owner-approved stable SDK, React Native `0.85`, React `19.2`, Expo Router on the matching SDK train, React Native New Architecture required | app `package.json`, app `app.config.ts`, app `eas.json`, `pnpm-lock.yaml` | Mobile release owner | `repo:expo`, `repo:build` |
 | EAS automation | EAS CLI pinned to the release-owner-approved stable version in root tooling; Expo package installed on the SDK `56` stable train using `npx expo install expo@^56.0.0 --fix` or the workspace-controlled Expo install wrapper | root `package.json`, `pnpm-lock.yaml`, `.github/workflows/mobile-release.yml` | Mobile release owner | `repo:expo` |
 | OpenAPI lint | `@redocly/cli@1.34.5` with OpenAPI 3.1 ruleset | `packages/api-contracts/redocly.yaml`, emitted Huma OpenAPI output | Backend owner | `api:lint` |

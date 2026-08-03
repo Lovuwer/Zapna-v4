@@ -31,7 +31,7 @@ plus 200% zoom/text without clipping, unreachable actions, or page-level
 two-dimensional overflow.
 
 The existing `apps/operator-dashboard` package is only a V2-001 placeholder:
-it records the Next 15.3.3 / React 19.1.0 baseline and typed adapters but has no
+it records the Next 15.5.21 / React 19.1.0 baseline and typed adapters but has no
 runnable web framework. Plan 02 is therefore explicitly authorized to promote
 that package in place into the one minimum Next App Router shell, including its
 runtime dependencies/scripts, app entrypoint/layout/route/navigation/auth/query/

@@ -20,7 +20,7 @@ V2-050 owns the additive route/OpenAPI/generated-client/runtime integration;
 V2-013 consumes the generated facts behind its route-local controller.
 
 **Tech Stack:** Go 1.26.4, PostgreSQL 16.8, SQLC 1.29.0, Huma/OpenAPI 3.1,
-generated TypeScript client, Next 15.3.3, React 19.1.0.
+generated TypeScript client, Next 15.5.21, React 19.1.0.
 
 ---
 
