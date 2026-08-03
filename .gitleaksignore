@@ -9,3 +9,9 @@
 f8e9f55759e0b4883dae699b78bda921ebfb1250:services/core/internal/testsupport/providerfixture/fixture_test.go:generic-api-key:56
 # V2-029 rotated-origin JWT denial fixture history only; exact fingerprint does not suppress current or future findings.
 14dc376e11311e3fb5fff177aa07dca032814a83:services/core/cmd/core/upload_variant_origin_runtime_test.go:generic-api-key:86
+# Historical import-control-room test-only idempotency fixtures; exact fingerprints do not suppress current or future findings.
+49e3654ca485219a6d5f0298b77971cd7d877ace:services/core/internal/catalogimport/decision_observation_test.go:generic-api-key:84
+49e3654ca485219a6d5f0298b77971cd7d877ace:services/core/internal/catalogimport/apply_postgres_integration_test.go:generic-api-key:465
+f907a46bd87a381e2b369e1ac1b3d1335ee4f045:services/core/internal/mapping/plan04_postgres_integration_test.go:generic-api-key:55
+142321a17b54b962d31af209c25a906c681ef851:services/core/internal/commercialconfig/activation_test.go:generic-api-key:29
+f8ec7146d0c34a924f0a401cd9fbf1ba34b22751:services/core/internal/db/v2_068_stock_rebase_concurrency_integration_test.go:generic-api-key:983
