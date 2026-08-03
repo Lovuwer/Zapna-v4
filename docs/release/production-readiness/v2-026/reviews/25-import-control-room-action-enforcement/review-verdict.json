@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-026",
+  "plans": ["24", "25"],
+  "checkpoint": "import-control-room-action-enforcement",
+  "reviewed_source_commit": "1cf184a0eec4c8f7febd2a243b94610ff5f3b3d2",
+  "merged_checkpoint": "47f0826c75e8bb27ad3e8824165251b135877fa3",
+  "reviewer": {
+    "actor": "/root/v2026_action_enforcement_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings": 0,
+    "p2_findings": 0,
+    "remaining_p0_p2": 0
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "Deferred V2-024 external cutover and full milestone evidence remain outside this bounded authorization checkpoint."
+}
