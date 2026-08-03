@@ -502,7 +502,7 @@ test("V2-033 API gate uses current route roots and bounds parser staging routes"
   }
 });
 
-test("V2-050 API gate allows only the frozen operator-import route roots", () => {
+test("current API lint modes allow the frozen V2-050 operator-import route roots", () => {
   for (const path of [
     "/v1/mapping/runs",
     "/v1/mapping/runs/{mapping_run_id}",
@@ -526,15 +526,17 @@ test("V2-050 API gate allows only the frozen operator-import route roots", () =>
   ]) {
     assert.equal(apiGate.isAllowedAPIPath(path, "V2-050"), true, path);
   }
-  for (const path of [
-    "/v1/mapping/runs",
-    "/v1/mapping/runs/{mapping_run_id}/suggestions",
-    "/v1/catalog-import/runs",
-    "/v1/catalog-import/runs/{import_run_id}/preview",
-  ]) {
-    assert.equal(apiGate.isAllowedAPIPath(path, "V2-026"), false, `V2-026: ${path}`);
-    assert.equal(apiGate.isAllowedAPIPath(path, "V2-033"), false, `V2-033: ${path}`);
+  for (const spec of ["V2-024", "V2-026", "V2-029", "V2-033", "V2-050"]) {
+    for (const path of [
+      "/v1/mapping/runs",
+      "/v1/mapping/runs/{mapping_run_id}/suggestions",
+      "/v1/catalog-import/runs",
+      "/v1/catalog-import/runs/{import_run_id}/preview",
+    ]) {
+      assert.equal(apiGate.isAllowedAPIPath(path, spec), true, `${spec}: ${path}`);
+    }
   }
+  assert.equal(apiGate.isAllowedAPIPath("/v1/catalog-import/runs", "V2-004"), false);
   for (const path of [
     "/v1/mapping/runs/{id}/publish",
     "/v1/catalog-import/runs/{import_run_id}/unknown",
@@ -555,9 +557,11 @@ test("V2-050 API gate binds operator-import idempotency scopes to exact routes",
   for (const [scope, expected] of [
     ["v2-035.mapping.run.create.v1", "pass"],
     ["v2-035.mapping.suggestion.decision.v1", "fail"],
+    ["foreign.route.v1", "fail"],
     ["catalog_import.create", "fail"],
+    [undefined, "fail"],
   ]) {
-    const root = join(tmpdir(), `zapna-api-lint-v2-050-scope-${process.pid}-${Date.now()}-${scope.replaceAll(/[^a-z0-9]+/gi, "-")}`);
+    const root = join(tmpdir(), `zapna-api-lint-v2-050-scope-${process.pid}-${Date.now()}-${String(scope).replaceAll(/[^a-z0-9]+/gi, "-")}`);
     await writeLintFixture(root, {
       method: "post",
       path: "/v1/mapping/runs",
@@ -565,6 +569,37 @@ test("V2-050 API gate binds operator-import idempotency scopes to exact routes",
     });
     const checks = await apiGate.lintOpenAPI(root, "V2-050");
     assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, expected, scope);
+  }
+});
+
+test("consumer spec API gates reuse only the exact V2-050 operator-import idempotency scope", async () => {
+  const operation = {
+    ...validLintOperation(),
+    operationId: "createMappingRun",
+    "x-zapna-package-export": "createMappingRun",
+    "x-zapna-idempotency-scope": "v2-035.mapping.run.create.v1",
+  };
+  const root = join(tmpdir(), `zapna-api-lint-operator-import-consumers-${process.pid}-${Date.now()}`);
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/mapping/runs",
+    operation,
+  });
+
+  for (const spec of ["V2-024", "V2-026", "V2-029", "V2-033"]) {
+    const checks = await apiGate.lintOpenAPI(root, spec);
+    assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, "pass", spec);
+  }
+
+  operation["x-zapna-idempotency-scope"] = "v2-035.mapping.run.unknown.v1";
+  await writeLintFixture(root, {
+    method: "post",
+    path: "/v1/mapping/runs",
+    operation,
+  });
+  for (const spec of ["V2-024", "V2-026", "V2-029", "V2-033"]) {
+    const checks = await apiGate.lintOpenAPI(root, spec);
+    assert.equal(checks.find((check) => check.code === "API-LINT-V2-004-IDEMPOTENCY")?.status, "fail", spec);
   }
 });
 
@@ -1974,6 +2009,47 @@ func unregisteredStepUpAuthCode() string {
   assert(authCodeCheck.findings.some((finding) => /auth\.step_up\.missing/.test(finding.message)));
 });
 
+test("V2-026 auth surface checks allow only the audited legacy, telemetry, and negative-test literals", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-auth-code-exemptions");
+  await mkdir(join(root, "services/core/internal/api"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/api/problem.go"), `package api
+
+var legacy = []string{"auth.missing", "auth.invalid_token", "auth.token_expired"}
+`);
+  await writeFile(join(root, "services/core/internal/api/openapi_test.go"), `package api
+
+var legacyAssertions = []string{"auth.missing", "auth.invalid_token", "auth.token_expired"}
+`);
+  await writeFile(join(root, "services/core/internal/authstepup/adapter_context_store.go"), `package authstepup
+
+var telemetry = "auth.identity_adapter.read_only"
+`);
+  await writeFile(join(root, "services/core/internal/authstepup/registry_test.go"), `package authstepup
+
+var negativeRegistryCodes = []string{"auth.test", "auth.registry.unlisted"}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const authCodeCheck = checks.find((check) => check.code === "API-LINT-V2-026-BACKEND-AUTH-PROBLEM-CODES");
+
+  assert.equal(authCodeCheck?.status, "pass");
+});
+
+test("V2-026 auth problem-code exemptions remain exact-path and exact-literal", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-auth-code-exemption-boundary");
+  await mkdir(join(root, "services/core/internal/api"), { recursive: true });
+  await writeFile(join(root, "services/core/internal/api/problem.go"), `package api
+
+var unknown = "auth.unregistered_fixture_code"
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const authCodeCheck = checks.find((check) => check.code === "API-LINT-V2-026-BACKEND-AUTH-PROBLEM-CODES");
+
+  assert.equal(authCodeCheck?.status, "fail");
+  assert(authCodeCheck.findings.some((finding) => /auth\.unregistered_fixture_code/.test(finding.message)));
+});
+
 test("V2-026 auth surface checks allow backend telemetry operation literals", async () => {
   const root = await v2026AuthFixtureRoot("zapna-v2-026-backend-auth-telemetry-literals");
   await writeFile(join(root, "services/core/internal/authstepup/telemetry.go"), `package authstepup
@@ -2137,6 +2213,21 @@ func copiedPerRouteTargetSetup() TargetLoader {
 
   assert.equal(sharedHelperCheck?.status, "fail");
   assert(sharedHelperCheck.findings.some((finding) => /per_route_target_setup_test\.go/.test(finding.message)));
+});
+
+test("V2-026 auth surface checks allow the Plan 26 protected-resource authorization test seam", async () => {
+  const root = await v2026AuthFixtureRoot("zapna-v2-026-plan26-protected-resource-test");
+  await writeFile(join(root, "services/core/internal/authstepup/protected_resource_route_authorization_test.go"), `package authstepup
+
+func plan26TargetSetup() TargetLoader {
+  return NewTargetLoader(TargetSources{})
+}
+`);
+
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const sharedHelperCheck = checks.find((check) => check.code === "API-LINT-V2-026-SHARED-AUTHZ-HELPERS");
+
+  assert.equal(sharedHelperCheck?.status, "pass");
 });
 
 test("V2-026 auth surface checks reject invalid client analytics payloads with raw auth values", async () => {
