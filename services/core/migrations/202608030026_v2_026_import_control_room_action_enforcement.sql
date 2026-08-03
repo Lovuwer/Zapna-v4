@@ -2,6 +2,7 @@
 -- V2-026 enables the reviewed import-control-room actions only after their
 -- exact route, capability, and disabled-shadow registry facts are present.
 -- This is a fail-closed, forward-only authorization checkpoint.
+-- +goose StatementBegin
 DO $v2_026_import_control_room_action_enforcement$
 DECLARE
   expected_action_keys CONSTANT TEXT[] := ARRAY[
@@ -66,9 +67,26 @@ BEGIN
     AND enabled = false
     AND enforcement_mode = 'shadow'
     AND registry_version = 1
-    AND disabled_at IS NULL
-    AND disabled_reason IS NULL
-    AND disabled_by_actor_id IS NULL;
+    AND EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_constraint AS constraint_entry
+      WHERE constraint_entry.conrelid = 'public.auth_step_up_action'::pg_catalog.regclass
+        AND constraint_entry.conname = 'auth_step_up_action_disabled_metadata_check'
+        AND constraint_entry.contype = 'c'
+        AND constraint_entry.convalidated
+        AND pg_catalog.strpos(
+          pg_catalog.upper(pg_catalog.pg_get_constraintdef(constraint_entry.oid)),
+          'DISABLED_AT IS NULL'
+        ) > 0
+        AND pg_catalog.strpos(
+          pg_catalog.upper(pg_catalog.pg_get_constraintdef(constraint_entry.oid)),
+          'DISABLED_REASON IS NULL'
+        ) > 0
+        AND pg_catalog.strpos(
+          pg_catalog.upper(pg_catalog.pg_get_constraintdef(constraint_entry.oid)),
+          'DISABLED_BY_ACTOR_ID IS NULL'
+        ) > 0
+    );
 
   IF matching_row_count <> cardinality(expected_action_keys) THEN
     RAISE EXCEPTION
@@ -97,6 +115,7 @@ BEGIN
   END IF;
 END;
 $v2_026_import_control_room_action_enforcement$;
+-- +goose StatementEnd
 
 -- +goose Down
 -- Authorization enablement is irreversible history. A rollback must not
