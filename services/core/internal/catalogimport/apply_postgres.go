@@ -99,9 +99,13 @@ func (transaction *postgresApplyTransaction) Begin(ctx context.Context) (SealedA
 		if err := transaction.verifyDurableReplay(ctx, replayed); err != nil {
 			return SealedApplyResult{}, false, err
 		}
-		body, marshalErr := json.Marshal(replayed)
-		if marshalErr != nil {
-			return SealedApplyResult{}, false, marshalErr
+		body := catalogImportReplayBody(ctx)
+		if len(body) == 0 {
+			var marshalErr error
+			body, marshalErr = json.Marshal(replayed)
+			if marshalErr != nil {
+				return SealedApplyResult{}, false, marshalErr
+			}
 		}
 		sealed, sealErr := NewSealedApplyResult(200, body)
 		if sealErr != nil {

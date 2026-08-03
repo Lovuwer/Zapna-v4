@@ -6,6 +6,7 @@ package catalogimport
 // transaction ownership remain in Service.
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -234,7 +235,8 @@ func (handlers *HTTPHandlers) CreateRun(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.Create(r.Context(), request.scope(), CreateCommand{
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayCreate, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.Create(serviceCtx, request.scope(), CreateCommand{
 		ImportRunID: body.ImportRunID, ParseRunID: body.ParseRunID, ParseRunVersion: body.ParseRunVersion,
 		MappingProfile: body.MappingProfile, StockMutationMode: body.StockMutationMode, IdempotencyKey: key,
 	})
@@ -248,6 +250,13 @@ func (handlers *HTTPHandlers) CreateRun(w http.ResponseWriter, r *http.Request) 
 	}
 	if result.Version == 0 {
 		writeCatalogImportProblem(w, request.RequestID, "system.dependency_unready")
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if body := catalogImportReplayBody(serviceCtx); len(body) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusCreated, body)
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusCreated, catalogImportEnvelope[importRunWire]{Data: importRunWireFromCreate(result), Meta: handlers.meta(request.RequestID)})
@@ -338,7 +347,8 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.Validate(r.Context(), request.scope(), ValidateCommand{
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayValidate, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.Validate(serviceCtx, request.scope(), ValidateCommand{
 		ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion,
 		IdempotencyKey: key, Input: PreviewInput{
 			TenantID: request.Scope.TenantID, StoreID: request.Scope.StoreID, OutletID: request.Scope.OutletID,
@@ -348,6 +358,13 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 	})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if body := catalogImportReplayBody(serviceCtx); len(body) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusOK, body)
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[importRunWire]{Data: importRunWireFromCreate(result), Meta: handlers.meta(request.RequestID)})
@@ -440,9 +457,17 @@ func (handlers *HTTPHandlers) Decide(w http.ResponseWriter, r *http.Request) {
 			command.Observation.AttestedByActorID = request.Actor.ID
 		}
 	}
-	result, err := handlers.config.Service.Decide(r.Context(), request.scope(), command)
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayDecision, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.Decide(serviceCtx, request.scope(), command)
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if body := catalogImportReplayBody(serviceCtx); len(body) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusOK, body)
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[decisionWire]{Data: decisionWire{Decision: result.Decision, RowVersion: result.RowVersion, RunVersion: result.RunVersion, ApprovedDecisionSetHash: result.ApprovedDecisionSetHash}, Meta: handlers.meta(request.RequestID)})
@@ -479,12 +504,20 @@ func (handlers *HTTPHandlers) BindIdentity(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.BindCatalogIdentity(r.Context(), request.scope(), BindCatalogIdentityCommand{
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayIdentityBinding, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.BindCatalogIdentity(serviceCtx, request.scope(), BindCatalogIdentityCommand{
 		ImportRunID: body.ImportRunID, DecisionID: decisionID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedRowVersion: body.ExpectedRowVersion,
 		IdempotencyKey: key, Selections: body.Selections.product(),
 	})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if body := catalogImportReplayBody(serviceCtx); len(body) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusOK, body)
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[CatalogIdentityBindingResult]{Data: result, Meta: handlers.meta(request.RequestID)})
@@ -516,9 +549,17 @@ func (handlers *HTTPHandlers) Approve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.Approve(r.Context(), request.scope(), ApprovalCommand{ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedPreviewHash: body.ExpectedPreviewHash, ApprovalEvidenceRef: body.ApprovalEvidenceRef, IdempotencyKey: key, Authorization: authorization})
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayApprove, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.Approve(serviceCtx, request.scope(), ApprovalCommand{ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedPreviewHash: body.ExpectedPreviewHash, ApprovalEvidenceRef: body.ApprovalEvidenceRef, IdempotencyKey: key, Authorization: authorization})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if body := catalogImportReplayBody(serviceCtx); len(body) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusOK, body)
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[approvalWire]{Data: approvalWire{ImportRunID: result.ImportRunID, ApplyLedgerID: result.ApplyLedgerID, State: result.State, RunVersion: result.RunVersion}, Meta: handlers.meta(request.RequestID)})
@@ -550,12 +591,16 @@ func (handlers *HTTPHandlers) Apply(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.ApplyApprovedImport(r.Context(), request.scope(), ApprovedImportCommand{ImportRunID: runID, ApplyLedgerID: body.ApplyLedgerID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedApplyVersion: body.ExpectedApplyVersion, ExpectedAttemptFenceDigest: body.ExpectedAttemptFenceDigest, PreviewHash: body.PreviewHash, ApprovedRowsHash: body.ApprovedRowsHash, ApprovedDecisionSetHash: body.ApprovedDecisionSetHash, CatalogPublishRowsHash: body.CatalogPublishRowsHash, ApprovalEvidenceHash: body.ApprovalEvidenceHash, ProvenanceHash: body.ProvenanceHash, IdentityBindingSetHash: body.IdentityBindingSetHash, IdempotencyKey: key, Authorization: authorization})
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayApply, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.ApplyApprovedImport(serviceCtx, request.scope(), ApprovedImportCommand{ImportRunID: runID, ApplyLedgerID: body.ApplyLedgerID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedApplyVersion: body.ExpectedApplyVersion, ExpectedAttemptFenceDigest: body.ExpectedAttemptFenceDigest, PreviewHash: body.PreviewHash, ApprovedRowsHash: body.ApprovedRowsHash, ApprovedDecisionSetHash: body.ApprovedDecisionSetHash, CatalogPublishRowsHash: body.CatalogPublishRowsHash, ApprovalEvidenceHash: body.ApprovalEvidenceHash, ProvenanceHash: body.ProvenanceHash, IdentityBindingSetHash: body.IdentityBindingSetHash, IdempotencyKey: key, Authorization: authorization})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
 		return
 	}
-	writeSealedCatalogImportResult(w, request.RequestID, result)
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	writeSealedCatalogImportResult(w, request.RequestID, result, catalogImportReplayApply, handlers.meta(request.RequestID))
 }
 
 func (handlers *HTTPHandlers) Repair(w http.ResponseWriter, r *http.Request) {
@@ -584,12 +629,16 @@ func (handlers *HTTPHandlers) Repair(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := handlers.config.Service.RepairApply(r.Context(), request.scope(), RepairApplyCommand{ImportRunID: runID, ApplyLedgerID: body.ApplyLedgerID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedApplyVersion: body.ExpectedApplyVersion, RecoveryEvidenceID: body.RecoveryEvidenceID, RecoveryFactDigest: body.RecoveryFactDigest, Classification: body.Classification, Agreement: body.Agreement, CatalogPublishRowsHash: body.CatalogPublishRowsHash, BeforeHash: body.BeforeHash, AfterHash: body.AfterHash, IdempotencyKey: key, Authorization: authorization})
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayRepair, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.RepairApply(serviceCtx, request.scope(), RepairApplyCommand{ImportRunID: runID, ApplyLedgerID: body.ApplyLedgerID, ExpectedRunVersion: body.ExpectedRunVersion, ExpectedApplyVersion: body.ExpectedApplyVersion, RecoveryEvidenceID: body.RecoveryEvidenceID, RecoveryFactDigest: body.RecoveryFactDigest, Classification: body.Classification, Agreement: body.Agreement, CatalogPublishRowsHash: body.CatalogPublishRowsHash, BeforeHash: body.BeforeHash, AfterHash: body.AfterHash, IdempotencyKey: key, Authorization: authorization})
 	if err != nil {
 		writeCatalogImportError(w, request.RequestID, err)
 		return
 	}
-	writeSealedCatalogImportResult(w, request.RequestID, result)
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	writeSealedCatalogImportResult(w, request.RequestID, result, catalogImportReplayRepair, handlers.meta(request.RequestID))
 }
 
 func (handlers *HTTPHandlers) resolveDecisionCoordinate(r *http.Request, request HTTPRequest, decisionID string) (ScopedDecisionCoordinate, error) {
@@ -729,15 +778,53 @@ func decodeCatalogImportBody(w http.ResponseWriter, requestID string, r *http.Re
 	return true
 }
 
-func writeSealedCatalogImportResult(w http.ResponseWriter, requestID string, result SealedApplyResult) {
+func writeSealedCatalogImportResult(w http.ResponseWriter, requestID string, result SealedApplyResult, kind catalogImportReplayKind, meta api.ResponseMeta) {
 	if err := result.validate(); err != nil {
 		writeCatalogImportProblem(w, requestID, "system.dependency_unready")
 		return
 	}
+	body := result.BodyBytes()
+	if !catalogImportEnvelopeBody(body) {
+		wrapped, err := encodeCatalogImportStoredResponse(
+			context.WithValue(context.Background(), catalogImportReplayContextKey{}, &catalogImportReplayState{kind: kind, meta: meta}),
+			json.RawMessage(body),
+		)
+		if err != nil {
+			writeCatalogImportProblem(w, requestID, "system.dependency_unready")
+			return
+		}
+		body = wrapped
+	}
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{APIVersion: "v1", SchemaVersion: "1.0.0"})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(result.StatusCode())
-	_, _ = w.Write(result.BodyBytes())
+	_, _ = w.Write(body)
+}
+
+func catalogImportEnvelopeBody(body []byte) bool {
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+		Meta api.ResponseMeta `json:"meta"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(body)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&envelope); err != nil || len(envelope.Data) == 0 || envelope.Meta.APIVersion == "" {
+		return false
+	}
+	var trailing struct{}
+	return errors.Is(decoder.Decode(&trailing), io.EOF)
+}
+
+func writeCatalogImportStoredJSON(w http.ResponseWriter, status int, body []byte) {
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{APIVersion: "v1", SchemaVersion: "1.0.0"})
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func catalogImportReplayHeaders(w http.ResponseWriter) {
+	w.Header().Set("Idempotency-Replayed", "true")
+	w.Header().Set("X-Zapna-Idempotency-Replayed", "true")
 }
 
 func writeCatalogImportJSON(w http.ResponseWriter, status int, value any) {

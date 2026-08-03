@@ -70,6 +70,7 @@ type Options struct {
 	CatalogReadDataSource                        catalog.PublishedReadDataSource
 	CatalogReadRouteSecurityResolver             RouteSecurityResolver
 	CatalogPublishDataSource                     catalog.PublishApplyDataSource
+	CatalogPublishCommandResolver                catalog.PublishApplyCommandResolver
 	CatalogPublishRouteSecurityResolver          RouteSecurityResolver
 	CatalogPublishApprovalVerifier               catalog.PublishApprovalVerifier
 	CatalogSnapshotDataSource                    catalog.SnapshotDataSource
@@ -338,6 +339,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	)
 	catalogPublishHandler := catalog.NewPublishApplyHTTPHandler(catalog.PublishApplyHTTPConfig{
 		DataSource:       options.CatalogPublishDataSource,
+		CommandResolver:  options.CatalogPublishCommandResolver,
 		GuardSnapshot:    options.CatalogGuardSnapshot,
 		ScopeResolver:    catalogPublishScopeFromRouteSecurity,
 		ApprovalVerifier: options.CatalogPublishApprovalVerifier,

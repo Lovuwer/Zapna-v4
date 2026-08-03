@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -139,14 +140,16 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 	request := validCatalogPublishRouteRequest()
 	store.SetApprovedPublish(catalogPublishRouteApprovalRecord(request))
 	writer := &audit.MemoryWriter{}
+	idempotencyStore := newCatalogPublishRouteIdempotencyStore()
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
 		CatalogPublishDataSource:            store,
+		CatalogPublishCommandResolver:       catalogPublishCommandResolverForTest(),
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
-		IdempotencyStore:                    idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+		IdempotencyStore:                    idempotencyStore,
 		IdempotencyAuditWriter:              writer,
 		Now:                                 fixedCatalogPublishRouteNow,
 	})
@@ -168,6 +171,20 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 	if !accepted {
 		t.Fatalf("publish route audit entries = %#v, want catalog.publish.accepted", store.AuditEntries())
 	}
+
+	replay := serveCatalogPublishRoute(t, handler, request)
+	if replay.Code != http.StatusAccepted ||
+		replay.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
+		replay.Header().Get("Idempotency-Replayed") != "true" {
+		t.Fatalf("publish replay status/headers = %d/%q/%q: %s",
+			replay.Code,
+			replay.Header().Get("X-Zapna-Idempotency-Replayed"),
+			replay.Header().Get("Idempotency-Replayed"),
+			replay.Body.String())
+	}
+	if store.ApplyCount() != 1 {
+		t.Fatalf("publish replay apply count = %d, want 1", store.ApplyCount())
+	}
 }
 
 func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing.T) {
@@ -182,14 +199,16 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 		t.Fatalf("publish batch body = %d bytes, want above default idempotency cap %d", len(body), idempotency.DefaultMaxRequestBodyBytes)
 	}
 	store.SetApprovedPublish(catalogPublishRouteApprovalRecord(request))
+	idempotencyStore := newCatalogPublishRouteIdempotencyStore()
 	handler := NewWithOptions(testBuildInfo(), Options{
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
 		CatalogPublishDataSource:            store,
+		CatalogPublishCommandResolver:       catalogPublishCommandResolverForTest(),
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
-		IdempotencyStore:                    idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+		IdempotencyStore:                    idempotencyStore,
 		IdempotencyAuditWriter:              &audit.MemoryWriter{},
 		Now:                                 fixedCatalogPublishRouteNow,
 	})
@@ -202,6 +221,40 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 	if store.ApplyCount() != 1 {
 		t.Fatalf("publish route apply count = %d, want 1", store.ApplyCount())
 	}
+}
+
+type catalogPublishRouteIdempotencyStore struct {
+	*idempotency.MemoryStore
+}
+
+func newCatalogPublishRouteIdempotencyStore() *catalogPublishRouteIdempotencyStore {
+	return &catalogPublishRouteIdempotencyStore{
+		MemoryStore: idempotency.NewMemoryStoreWithClock(fixedCatalogPublishRouteNow),
+	}
+}
+
+func (s *catalogPublishRouteIdempotencyStore) LoadStoredReplay(
+	ctx context.Context,
+	tenantID string,
+	scope string,
+	key string,
+	requestHash string,
+) (idempotency.Record, error) {
+	if completion, ok := idempotency.CommittedStoredResponseFromContext(ctx); ok {
+		if err := s.CompleteInProgressCAS(
+			ctx,
+			completion.TenantID,
+			completion.Scope,
+			completion.Key,
+			completion.RequestHash,
+			completion.AttemptID,
+			completion.ResponseStatus,
+			completion.ResponseBody,
+		); err != nil {
+			return idempotency.Record{}, err
+		}
+	}
+	return s.MemoryStore.LoadStoredReplay(ctx, tenantID, scope, key, requestHash)
 }
 
 func TestCatalogPublishWrongStoreOutletReturnsDomainProblemAfterRouteAuth(t *testing.T) {
@@ -387,6 +440,7 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 				UnitOfMeasure: "kg",
 				Barcode:       "8901234567890",
 				LocalSKU:      "RICE-001",
+				ImageUploadID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 				Status:        string(catalog.ProductStatusPublished),
 			},
 			Listing: catalog.PublishListingInput{
@@ -411,6 +465,22 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 	}
 	request.ApprovedEvidenceHash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	return request
+}
+
+func catalogPublishCommandResolverForTest() catalog.PublishApplyCommandResolver {
+	return catalog.PublishApplyCommandResolverFunc(func(_ context.Context, request catalog.PublishApplyRequest) (catalog.PublishApplyCommand, error) {
+		facts := make([]catalog.PublishApplyCompatibilityFacts, len(request.Rows))
+		for index := range request.Rows {
+			// Compatibility is deliberately non-wire. This fixture resolver stands
+			// in for the trusted V2-025 command seam and must not read facts from
+			// the decoded HTTP body.
+			facts[index] = catalog.PublishApplyCompatibilityFacts{
+				CatalogKind:       catalog.CatalogKindPackaged,
+				PrimaryImageState: catalog.PrimaryImageStateReady,
+			}
+		}
+		return catalog.PublishApplyCommand{Compatibility: facts}, nil
+	})
 }
 
 func validCatalogSnapshotRouteRequest(row coredb.CheckoutListingSnapshot) catalog.SnapshotRequest {
@@ -461,6 +531,17 @@ func snapshotRouteRowFixture() coredb.CheckoutListingSnapshot {
 }
 
 func catalogPublishRouteApprovalRecord(request catalog.PublishApplyRequest) catalog.PublishApprovedApplyRecord {
+	// Compatibility facts are trusted command output and are intentionally not
+	// accepted from the HTTP body. Seed the approval hash from the resolved
+	// command projection so verification remains bound to the post-resolution
+	// rows while the wire fixture stays compatibility-free.
+	approvedRows := append([]catalog.PublishApplyRow(nil), request.Rows...)
+	for index := range approvedRows {
+		approvedRows[index].Compatibility = catalog.PublishApplyCompatibilityFacts{
+			CatalogKind:       catalog.CatalogKindPackaged,
+			PrimaryImageState: catalog.PrimaryImageStateReady,
+		}
+	}
 	return catalog.PublishApprovedApplyRecord{
 		TenantID:             "11111111-1111-4111-8111-111111111111",
 		StoreID:              request.StoreID,
@@ -468,7 +549,7 @@ func catalogPublishRouteApprovalRecord(request catalog.PublishApplyRequest) cata
 		SourceImportRunID:    request.SourceImportRunID,
 		ApprovedEvidenceRef:  request.ApprovedEvidenceRef,
 		ApprovedEvidenceHash: request.ApprovedEvidenceHash,
-		ApprovedRowsHash:     catalog.ComputePublishApprovedRowsHash(request.Rows),
+		ApprovedRowsHash:     catalog.ComputePublishApprovedRowsHash(approvedRows),
 		ApprovedByActorID:    request.ApprovedByActorID,
 		ApprovedAt:           request.ApprovedAt.UTC(),
 		ApprovedRowCount:     len(request.Rows),
