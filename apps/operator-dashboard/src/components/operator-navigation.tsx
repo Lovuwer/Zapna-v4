@@ -3,10 +3,7 @@
 import Link from "next/link";
 
 const links = [
-  { href: "/operator/imports", label: "Imports", marker: "01" },
-  { href: "/operator/catalog", label: "Catalog", marker: "02" },
-  { href: "/operator/orders", label: "Orders", marker: "03" },
-  { href: "/operator/audit", label: "Audit", marker: "04" }
+  { href: "/operator/imports", label: "Imports", marker: "01" }
 ] as const;
 
 export function OperatorNavigation() {
