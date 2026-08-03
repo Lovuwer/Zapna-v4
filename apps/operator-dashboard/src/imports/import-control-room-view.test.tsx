@@ -18,6 +18,11 @@ describe("import control room view", () => {
     expect(screen.getByRole("heading", { name: "Repair required" })).toBeTruthy();
     expect(screen.queryByText("raw recovery evidence")).toBeNull();
   });
+
+  it("keeps workspace metadata out of nested complementary landmarks", () => {
+    render(<ImportControlRoomView model={model({ kind: "validation_blocked", serverVersion: 9, importRunId: "run-123456789", previewHash: `sha256:${"a".repeat(64)}`, blockingIssueCount: 3 })} onIntent={() => {}} />);
+    expect(screen.getAllByRole("complementary")).toHaveLength(2);
+  });
 });
 
 function model(projection: ImportControlRoomProjection) {
