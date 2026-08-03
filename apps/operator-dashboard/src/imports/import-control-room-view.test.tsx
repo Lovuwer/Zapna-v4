@@ -10,6 +10,7 @@ describe("import control room view", () => {
     expect(screen.getByRole("heading", { name: "Import control room" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Start with a supplier sheet" })).toBeTruthy();
     expect(screen.getByText("No local state has been inferred.")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Import run progress" }).getAttribute("tabindex")).toBe("0");
   });
 
   it("renders repair state without revealing raw evidence", () => {
