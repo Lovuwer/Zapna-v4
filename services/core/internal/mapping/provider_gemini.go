@@ -188,7 +188,7 @@ func geminiEndpoint(model string) *url.URL {
 func validateGeminiEndpoint(endpoint *url.URL, allowedModels []string) error {
 	if endpoint == nil || endpoint.Scheme != "https" || endpoint.Host != geminiHost ||
 		endpoint.Hostname() != geminiHost || endpoint.Port() != "" ||
-		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
+		endpoint.User != nil || endpoint.ForceQuery || endpoint.RawQuery != "" || endpoint.Fragment != "" ||
 		endpoint.RawPath != "" || net.ParseIP(endpoint.Hostname()) != nil {
 		return ErrProviderConfiguration
 	}

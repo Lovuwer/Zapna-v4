@@ -172,6 +172,7 @@ func TestGeminiEndpointRejectsHostileVariants(t *testing.T) {
 		"https://aiplatform.googleapis.com.evil.test/v1/publishers/google/models/gemini-2.5-flash:generateContent",
 		"https://aiplatform.googleapis.com:444/v1/publishers/google/models/gemini-2.5-flash:generateContent",
 		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-other:generateContent",
+		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?",
 		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?q=x",
 		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent#x",
 		"https://aiplatform.googleapis.com/v1/publishers/google/models/%2e%2e:generateContent",
