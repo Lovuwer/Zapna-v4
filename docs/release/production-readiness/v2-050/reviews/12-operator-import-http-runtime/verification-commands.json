@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "worker": "zapna-v2-029-test",
+  "reviewed_source_commit": "12644448c6d385ceca7247a9a8669b8ec48e1f15",
+  "verified_merge_commit": "65de2e87e269403f4835a47efdd12280115591ce",
+  "commands": [
+    {
+      "name": "confirmed_committed_repair",
+      "command": "go test ./internal/catalogimport -tags integration -run \"^TestRepairApplyCommittedIntegration$\" -count=1",
+      "exit_code": 0,
+      "summary": "1 focused integration package passed in 4.072s",
+      "artifact": "/var/tmp/v2-050-plan12-final-12644448/confirmed-repair.log",
+      "sha256": "4c38e28bdbaf7e1d47ecd750079e6b316421e88e99328a35e62e2f3b8efa386d"
+    },
+    {
+      "name": "plan12_focused_go",
+      "command": "go test ./internal/api ./internal/apiversioning ./internal/httpserver ./internal/mapping ./internal/catalogimport ./internal/catalog ./internal/commercialconfig ./cmd/core -run \"Test.*(Route|OpenAPI|Mapping|CatalogImport|Commercial|Confirmation|Runtime|Composition)\" -count=1",
+      "exit_code": 0,
+      "summary": "8 packages passed",
+      "artifact": "/var/tmp/v2-050-plan12-final-12644448/focused-go.log",
+      "sha256": "841c250be95d3258d30b54ebbbd823092aa0ea0e6cf805156289c9f197ca56e5"
+    },
+    {
+      "name": "api_check_drift",
+      "command": "corepack pnpm api:check-drift --report json --spec V2-050",
+      "exit_code": 0,
+      "summary": "9 passed, 0 failed",
+      "artifact": "/var/tmp/v2-050-plan12-final-12644448/api-check-drift.json",
+      "sha256": "a39b3d4fd35f48563ad281b0e9153d2417ba578d6faefe03556134637f8136d8"
+    },
+    {
+      "name": "api_compat",
+      "command": "corepack pnpm api:compat --report json --spec V2-050",
+      "exit_code": 0,
+      "summary": "2 passed, 0 failed",
+      "artifact": "/var/tmp/v2-050-plan12-final-12644448/api-compat.json",
+      "sha256": "130fb068c733221d65f4d20347055a1f1e6e67f6ff4fe8651f526ac04df96e1a"
+    },
+    {
+      "name": "storefront_api_usage",
+      "command": "corepack pnpm storefront-api:usage --report json --spec V2-050",
+      "exit_code": 0,
+      "summary": "1 passed, 0 failed",
+      "artifact": "/var/tmp/v2-050-plan12-final-12644448/storefront-api-usage.json",
+      "sha256": "351fccb277eabd8c48156c143da1a856afa61e9632328cc839a7b3d2fcdf636b"
+    },
+    {
+      "name": "merged_plan12_focused_go",
+      "command": "go test ./internal/api ./internal/apiversioning ./internal/httpserver ./internal/mapping ./internal/catalogimport ./internal/catalog ./internal/commercialconfig ./cmd/core -run \"Test.*(Route|OpenAPI|Mapping|CatalogImport|Commercial|Confirmation|Runtime|Composition)\" -count=1",
+      "exit_code": 0,
+      "summary": "8 packages passed",
+      "artifact": "/var/tmp/v2-050-plan12-merged-65de2e87/focused-go-retry.log",
+      "sha256": "40de4f1b5d82ae4dd060845d31c8a35fbf1aaeb7d61610547f14bebeecc88cb1"
+    }
+  ]
+}
