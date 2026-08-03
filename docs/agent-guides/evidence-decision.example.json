@@ -1,0 +1,40 @@
+{
+  "previous": {
+    "inputs": {
+      "command": "go test ./internal/catalog/... -run '^TestPublish$'",
+      "relevant_source_hash": "sha256:source-a",
+      "relevant_test_hash": "sha256:tests-a",
+      "dependency_lock_hash": "sha256:lock-a",
+      "generated_artifact_hash": "none",
+      "migration_head": "202607200024",
+      "fixture_digest": "sha256:fixture-a",
+      "worker_image": "zapna-fast-worker@sha256:example",
+      "tool_versions": {
+        "go": "1.25.1"
+      }
+    },
+    "exit_code": 0,
+    "logs_recorded": true,
+    "durable_job_id": "job-20260803T113744919Z-d7a3d708",
+    "durable_status": "passed"
+  },
+  "current": {
+    "inputs": {
+      "command": "go test ./internal/catalog/... -run '^TestPublish$'",
+      "relevant_source_hash": "sha256:source-a",
+      "relevant_test_hash": "sha256:tests-a",
+      "dependency_lock_hash": "sha256:lock-a",
+      "generated_artifact_hash": "none",
+      "migration_head": "202607200024",
+      "fixture_digest": "sha256:fixture-a",
+      "worker_image": "zapna-fast-worker@sha256:example",
+      "tool_versions": {
+        "go": "1.25.1"
+      }
+    },
+    "change_scope": "documentation_only",
+    "expected_duration_seconds": 180,
+    "necessity": "Not required when the evidence key is unchanged.",
+    "cheaper_command_reason": "The deterministic input comparison is sufficient."
+  }
+}

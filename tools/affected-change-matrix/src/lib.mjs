@@ -31,6 +31,7 @@ const RULES = [
   { pattern: /^(tools|scripts)\//, gates: ["repo:layout", "repo:test:unit", "repo:security"] },
   { pattern: /^infra\//, gates: ["repo:observability", "repo:release-dry-run", "repo:security"] },
   { pattern: /^security\//, gates: ["repo:security"] },
+  { pattern: /^\.codex\/skills\//, gates: ["repo:docs", "repo:security"] },
   { pattern: /^docs\//, gates: ["repo:docs", "repo:release-dry-run"] },
   { pattern: /^specs\//, gates: ["repo:spec"] },
   { pattern: /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.base\.json|CODEOWNERS|\.node-version|\.go-version)$/, gates: ["repo:layout", "repo:toolchain", "repo:typecheck"] },

@@ -4,31 +4,64 @@ Keyword: `MODEL-ORCHESTRATION`
 
 Read this guide before choosing models, dispatching implementation or review agents, adjudicating findings, or deciding production readiness.
 
-## Prohibited Models
+## Model Policy
 
-Every spawned subagent must use `gpt-5.6-luna` with reasoning effort `max`.
-Do not substitute Terra, Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5. If
-Luna-max is unavailable, record that agent-dependent lane as blocked.
+Use `gpt-5.6-luna` for repository subagents. Do not substitute Terra, Sol,
+`codex-auto-review`, GPT-5.4, or GPT-5.5.
+
+Route effort by risk:
+
+| Work | Effort |
+| --- | --- |
+| Exact-text, generated or mechanical work | Deterministic tooling; no subagent |
+| Ordinary discovery, planning and implementation | `high` |
+| Auth, authorization, RLS, migrations, payments, privacy, destructive operations and atomic transactions | `max` |
+| Independent implementation review, architecture adjudication and production readiness | `max` |
+
+If the required Luna tier is unavailable, record that agent-dependent lane as
+blocked. Model selection is not a substitute for deterministic readiness,
+focused tests or independent review.
 
 ## Model Responsibilities
 
 ### Luna implementation owner
 
-The Luna-max implementation owner reads the authoritative spec and plan,
+The implementation owner reads the authoritative spec and ready capsule,
 searches existing foundations and shared modules, writes tests at meaningful
 behavioral seams, implements the bounded change, verifies it, and records
-evidence. It cannot approve its own slice or production readiness.
+machine-generated receipts. It cannot approve its own capsule or production
+readiness. Use `high` for ordinary capsules and `max` only for the high-risk
+surfaces listed above.
 
 ### Independent Luna reviewer
 
-Use a separate Luna-max agent for architecture, dependency and ownership
+Use one separate Luna-max agent for architecture, dependency and ownership
 boundaries, source-authority alignment, material-finding adjudication,
-production readiness, and forensic implementation review: security, RLS,
+and forensic implementation review: security, RLS,
 ACLs, privacy, fail-closed behavior, concurrency, cancellation, timeouts,
 locks, cleanup, tests, generated artifacts, hashes, mutation coverage, and
 hostile-path reproduction. A reviewer is read-only and cannot approve work it
-implemented. Multiple reviewers are allowed only for genuinely separable
-high-risk surfaces and must receive distinct scopes.
+implemented. A second reviewer is allowed only for two genuinely independent
+high-risk surfaces or a confirmed architecture dispute, and must receive a
+distinct scope.
+
+Production-readiness review is a separate milestone/release assignment. A
+capsule reviewer decides only whether the declared repository scope is
+review-clean and merge-ready.
+
+## Readiness Before Dispatch
+
+Do not dispatch an implementation owner until the execution capsule returns
+`READY` from:
+
+```text
+pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>
+```
+
+`NOT_READY` ends that capsule before implementation begins. Record the
+machine-readable missing prerequisite, queue it under its owning authority, and
+continue another ready capsule. Do not repair a foundation opportunistically
+inside a consumer capsule.
 
 ## Risk-Proportional Routing
 
@@ -38,15 +71,15 @@ For exact-text documentation, comments, and mechanical non-behavioral configurat
 
 ### Ordinary implementation
 
-Use one Luna-max implementation owner and one separate Luna-max reviewer.
+Use one Luna-high implementation owner and one separate Luna-max reviewer.
 
 ### High-risk implementation
 
-Use one Luna-max implementation owner and separate Luna-max reviewers split
-only by distinct material surfaces. Assign architecture, adjudication, and
-production-readiness review to an independent Luna-max agent. High-risk work
-includes auth, authorization, RLS, migrations, payments, privacy, destructive
-operations, production gates, and repeated failure classes.
+Use one Luna-max implementation owner and one Luna-max reviewer. Add a second
+reviewer only for a genuinely independent high-risk surface or confirmed
+architecture dispute. High-risk work includes auth, authorization, RLS,
+migrations, payments, privacy, destructive operations, atomic transactions,
+production gates, and repeated failure classes.
 
 ## Finding Confirmation
 
@@ -66,28 +99,31 @@ Confirmed material findings follow this loop:
    authoritative proof.
 3. Batch all confirmed P0-P2 findings from the review.
 4. Apply the smallest maintainable repairs in one pass.
-5. Rerun focused reproducers and only the required affected-slice verification.
-6. Run one independent rereview limited to the repaired findings and plausible
-   regression surface.
+5. Rerun focused reproducers and only the required affected-capsule
+   verification.
+6. For P0/P1, run one capsule rereview limited to the repaired findings and
+   plausible regression surface. For P2, obtain narrow confirmation of that
+   invariant only.
 
-Only material P0-P2 findings restart the loop. Formatting preferences, speculative refactors, and low-value perfection do not block completion.
+P0/P1 restart the affected capsule loop. P2 receives targeted repair and
+confirmation without reopening cleared surfaces. Formatting preferences,
+speculative refactors, P3 findings and low-value perfection do not block
+completion.
 
 ## Bounded Review Loop Policy
 
-The default review budget is two rounds:
+The default review budget is one review and at most one affected rereview:
 
 1. **Initial review:** after implementation, self-audit, focused red/green
    testing, and affected-slice verification, run one independent review.
    Parallel reviewers are allowed only for genuinely separable high-risk
    surfaces and together count as this single round.
-2. **Final rereview:** reproduce findings, batch every confirmed P0-P2 repair,
-   rerun focused verification, then review only the repairs and their plausible
-   regression surface.
+2. **Affected rereview:** reproduce findings and batch repairs. P0/P1 rerun
+   focused verification and receive one affected rereview. P2 receives narrow
+   reproducer confirmation only.
 
-Do not restart a broad review after every small repair. A second-round P2 is
-reproduced, repaired, and receives narrow reviewer confirmation without
-reopening already-cleared surfaces. Only a newly confirmed P0 or P1 in the
-final rereview may authorize another broad loop.
+Do not restart a broad review after every small repair. Only a newly confirmed
+P0 or P1 in the affected rereview may authorize another broad loop.
 
 Additional rules:
 
@@ -95,9 +131,17 @@ Additional rules:
 - Inherited global failures, external credentials or staging evidence, and
   future full-spec gates are classified separately and do not restart a
   review-clean bounded slice.
-- Reuse recorded immutable evidence. Run an expensive or full gate again only
-  when relevant source inputs changed or the accepted plan requires fresh
-  final evidence.
+- Reuse machine-generated receipts when tree SHA, command digest, worker image
+  and fixture digest match. Run an expensive gate again only when one of those
+  inputs changed or the integration/release boundary explicitly owns freshness.
+- Before any rerun, apply the time-aware evidence decision from
+  `docs/agent-guides/execution-capsules.md`. Matching relevant source, test,
+  dependency, generated, migration, fixture, worker and toolchain inputs
+  preserve evidence even when `HEAD` or evidence prose changed.
+- Inspect a durable job after an SSH disconnect instead of immediately
+  resubmitting it. Commands expected to exceed 60 seconds require a recorded
+  reason they can alter the decision and why a narrower command is
+  insufficient.
 - Reviewer prompts must include the exact diff, known findings, verification
   ledger, and declared scope so the reviewer does not rediscover unrelated
   repository history.
@@ -111,16 +155,24 @@ Additional rules:
 - Assign one implementation owner per file or module surface; never run overlapping editors concurrently.
 - Serialize CPU-heavy or environment-contended verification.
 - Open a draft PR after the first coherent verified slice when the governing plan permits it.
-- Use focused tests during implementation, affected-package gates at slice boundaries, and full gates once at the appropriate final boundary.
+- Use edit gates during implementation, focused capsule gates at capsule
+  boundaries, batch gates once after integration, and milestone gates once at
+  the release boundary.
 - Reuse machine-readable evidence; rerun expensive commands only for a stated freshness or independence reason.
 - Use independent Luna-max adjudication only for disputed, material, or
   repeated findings.
 - Keep review prompts and rereviews bounded to the declared slice and changed
   risk surface; unrelated exploration requires a separately authorized task.
 
-## Readiness
+## Completion And Release Readiness
 
-Implementation agents cannot self-approve. An independent Luna-max reviewer
-decides only `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` after
+An independent capsule reviewer may approve `REPO_COMPLETE` after capsule
+verification and review pass. Missing staging, rollback, telemetry or
+operational evidence yields `RELEASE_BLOCKED`; missing provider credentials or
+external systems yields `EXTERNAL_E2E_BLOCKED`. Both states preserve repository
+completion and allow other ready capsules to proceed.
+
+Only an explicitly assigned independent Luna-max milestone/release reviewer
+decides `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY` after
 security, privacy, rollback, observability, release evidence, ownership, and
-failure behavior are addressed. Conditional approval is blocking.
+failure behavior are addressed. Conditional production approval is blocking.

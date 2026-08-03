@@ -22,3 +22,11 @@ test("maps Expo app changes to Expo and mobile release gates", () => {
   assert.equal(result.gates.includes("repo:expo"), true);
   assert.equal(result.gates.includes("repo:release-dry-run"), true);
 });
+
+test("maps repository-owned agent skills to deterministic docs and security gates", () => {
+  const result = detectAffectedChanges([
+    ".codex/skills/zapna-cloud-worker/SKILL.md",
+  ]);
+  assert.equal(result.affected_detection_result, "selected");
+  assert.deepEqual(result.gates, ["repo:docs", "repo:security"]);
+});
