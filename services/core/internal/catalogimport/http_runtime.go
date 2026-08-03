@@ -6,6 +6,7 @@ package catalogimport
 // transaction ownership remain in Service.
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
