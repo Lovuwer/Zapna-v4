@@ -79,7 +79,7 @@ function ProjectionDetails({ projection, model, onIntent }: { projection: Import
   }
   if (projection.kind === "applying") return <section aria-labelledby="applying-title"><p className="section-label">Apply</p><h3 id="applying-title">Atomic publish is in progress</h3><p className="muted-copy">The server owns the apply ledger and attempt fence. Refreshing is safe.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
   if (projection.kind === "repair_required") return <section aria-labelledby="repair-title"><p className="section-label">Recovery</p><h3 id="repair-title">Repair is controlled by the server ledger</h3><p className="muted-copy">No recovery evidence or raw response is rendered.</p><ActionButtons model={model} onIntent={onIntent} /></section>;
-  return <section className="workspace-grid"><div><p className="section-label">Server projection</p><p className="muted-copy">Every transition remains backend-owned. Refresh or retry reads the latest durable state.</p><ActionButtons model={model} onIntent={onIntent} /></div><aside><p className="section-label">Version</p><p className="mono">{projection.serverVersion}</p></aside></section>;
+  return <section className="workspace-grid"><div><p className="section-label">Server projection</p><p className="muted-copy">Every transition remains backend-owned. Refresh or retry reads the latest durable state.</p><ActionButtons model={model} onIntent={onIntent} /></div><div><p className="section-label">Version</p><p className="mono">{projection.serverVersion}</p></div></section>;
 }
 
 function ActionButtons({ model, onIntent }: { model: SafeImportControlRoomModel; onIntent(intent: ImportControlRoomIntent): void }) {
