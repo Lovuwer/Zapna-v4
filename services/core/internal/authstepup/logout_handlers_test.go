@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
 
@@ -565,6 +566,9 @@ func testSessionService(t *testing.T, now time.Time, capabilities CapabilitySnap
 		}
 	}
 	resolved := validResolvedSessionEvidence(now)
+	if capabilities.ActorType == ActorTypePlatformMember && capabilities.TenantID == "" {
+		capabilities.TenantID = db.PlatformTenantID
+	}
 	resolved.TenantID = capabilities.TenantID
 	store := &fakeAdapterContextStore{
 		actor: ActorBinding{ActorID: capabilities.ActorID, ActorType: capabilities.ActorType},
