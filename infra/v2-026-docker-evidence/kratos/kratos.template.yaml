@@ -11,6 +11,11 @@ serve:
     host: 0.0.0.0
 
 selfservice:
+  methods:
+    totp:
+      config:
+        issuer: Zapna Docker Evidence
+      enabled: true
   default_browser_return_url: http://127.0.0.1:8080/
   allowed_return_urls:
     - http://127.0.0.1:8080/

@@ -71,6 +71,8 @@ services:
     command: ["-host=0.0.0.0", "-config=/etc/toxiproxy/toxiproxy.json"]
     ports:
       - "127.0.0.1::8474"
+      - "127.0.0.1::18443"
+      - "127.0.0.1::18444"
     depends_on:
       kratos:
         condition: service_healthy
@@ -100,7 +102,7 @@ services:
       - ../..:/workspace:ro
       - go-mod-cache:/go/pkg/mod
       - go-build-cache:/root/.cache/go-build
-    command: ["sh", "-c", "go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir migrations postgres \"$$ZAPNA_DATABASE_URL\" up"]
+    command: ["sh", "-c", "go run github.com/pressly/goose/v3/cmd/goose@v3.27.1 -dir migrations postgres \"$$ZAPNA_DATABASE_URL\" $$ZAPNA_V2026_CORE_MIGRATION_COMMAND"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -114,8 +116,14 @@ services:
     environment:
       ZAPNA_DATABASE_URL: postgres://${ZAPNA_V2026_CORE_USER}:${ZAPNA_V2026_CORE_PASSWORD}@postgres:5432/${ZAPNA_V2026_CORE_DB}?sslmode=disable
       ZAPNA_CORE_ROUTE_REGISTRY_DATABASE_URL: postgres://${ZAPNA_V2026_CORE_USER}:${ZAPNA_V2026_CORE_PASSWORD}@postgres:5432/${ZAPNA_V2026_CORE_DB}?sslmode=disable
-      ZAPNA_CORE_ENVIRONMENT: ci
+      ZAPNA_CORE_ENVIRONMENT: ${ZAPNA_V2026_CORE_ENVIRONMENT:-ci}
       ZAPNA_CORE_ADDR: :8080
+      ZAPNA_CORE_INTERNAL_LISTEN_ADDR: :8443
+      ZAPNA_CORE_INTERNAL_TLS_CERT_FILE: /run/v2-026-tls/server.pem
+      ZAPNA_CORE_INTERNAL_TLS_KEY_FILE: /run/v2-026-tls/server.key
+      ZAPNA_CORE_INTERNAL_TLS_CLIENT_CA_FILE: /run/v2-026-tls/ca.pem
+      ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: core.internal
+      ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN: fixture-client.internal
       ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: transient
       ZAPNA_CORE_KRATOS_PUBLIC_URL: http://toxiproxy:18443
       ZAPNA_CORE_KRATOS_ADMIN_URL: http://toxiproxy:18444
@@ -136,6 +144,8 @@ services:
       ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS: ready
       ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY: ready
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+    volumes:
+      - ${ZAPNA_V2026_TLS_DIR:?generated disposable TLS directory required}:/run/v2-026-tls:ro
     ports:
       - "127.0.0.1::8080"
     depends_on:
