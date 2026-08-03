@@ -22,6 +22,10 @@ const apiClientBoundaryFiles = new Set([
   "packages/api-client-ts/src/client.ts",
   "packages/api-client-ts/src/index.ts"
 ]);
+const generatedClientTypeBoundaryFiles = new Set([
+  "packages/api-client-ts/src/client.ts",
+  "packages/api-client-ts/src/index.ts"
+]);
 
 const allowedPathPrefixes = [
   "packages/api-client-ts/src/generated/",
@@ -190,6 +194,7 @@ async function walk(path, root, findings, spec) {
 
 function hasHandwrittenApiUsage(text, rel) {
   const isApiClientBoundaryFile = apiClientBoundaryFiles.has(rel);
+  const isGeneratedClientTypeBoundaryFile = generatedClientTypeBoundaryFiles.has(rel);
   const usageText = isApiClientBoundaryFile ? stripAllowedApiClientBoundaryUsage(text, rel) : text;
   const directHTTPCall = (rel.startsWith("apps/") || rel.startsWith("packages/")) &&
     (
@@ -203,8 +208,8 @@ function hasHandwrittenApiUsage(text, rel) {
     /["'`]\/v1\/[^"'`\s]*/.test(usageText) ||
     /["'`]\/v1\/(?:_meta|auth|customer|operator|owner|admin|mobile\/(?:customer|picker|rider)|web(?:\/|\{)|webhooks)(?:\/|["'`])/.test(usageText) ||
     /(?<![\w.])fetch\s*\([^)]*["'`][^"'`]*\/v1\//s.test(usageText) ||
-    (!isApiClientBoundaryFile && /\b(?:interface|type)\s+\w*(Response|Request)\b[\s\S]{0,400}\b(request_id|schema_version|api_version|retryable|fields|data)\b/.test(usageText)) ||
-    (!isApiClientBoundaryFile && /\b(?:const|let)\s+\w*(RequestBody|ResponseBody|Payload)\s*[:=]\s*\{[\s\S]{0,300}\}/.test(usageText));
+    (!isGeneratedClientTypeBoundaryFile && /\b(?:interface|type)\s+\w*(Response|Request)\b[\s\S]{0,400}\b(request_id|schema_version|api_version|retryable|fields|data)\b/.test(usageText)) ||
+    (!isGeneratedClientTypeBoundaryFile && /\b(?:const|let)\s+\w*(RequestBody|ResponseBody|Payload)\s*[:=]\s*\{[\s\S]{0,300}\}/.test(usageText));
 }
 
 function stripAllowedApiClientBoundaryUsage(text, rel) {
@@ -225,7 +230,10 @@ function stripAllowedApiClientBoundaryUsage(text, rel) {
         /(\bgenerated\.(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\(\s*)["'`]\/v1\/[^"'`]+["'`]/g,
         '$1"__zapna_generated_operation__"'
       )
-      .replaceAll("globalThis.fetch(request)", "__zapna_allowed_fetch_delegate__(request)");
+      .replaceAll(
+        "const fetchImpl = input.fetch ?? ((request: Request) => globalThis.fetch(request));",
+        "const fetchImpl = input.fetch ?? ((request: Request) => __zapna_allowed_fetch_delegate__(request));"
+      );
   }
   if (rel === "apps/operator-dashboard/src/api-client.test.ts") {
     return text.replace(

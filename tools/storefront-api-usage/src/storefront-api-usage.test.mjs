@@ -97,8 +97,8 @@ test("allows the operator facade to invoke generated operations and delegate its
   const root = await fixtureRoot("zapna-storefront-usage-operator-facade-pass");
   await mkdir(join(root, "apps/operator-dashboard/src"), { recursive: true });
   await writeFile(join(root, "apps/operator-dashboard/src/api-client.ts"), `
-export function createOperatorFacade(generated, options) {
-  const fetchImpl = options.fetch ?? ((request) => globalThis.fetch(request));
+export function createOperatorFacade(generated, input) {
+  const fetchImpl = input.fetch ?? ((request: Request) => globalThis.fetch(request));
   return {
     readImport: (id) => generated.GET("/v1/catalog-import/runs/{import_run_id}", {
       params: { path: { import_run_id: id } }
@@ -124,6 +124,42 @@ test("still rejects handwritten operator transport outside the generated facade 
 export function bypassGeneratedClient() {
   return fetch("/v1/catalog-import/runs/run-1");
 }
+`);
+  await writeMobileMetadata(root, "1.0.0");
+
+  const checks = await collectStorefrontApiUsageChecks(root);
+
+  assert.equal(checks[0].status, "fail");
+  assert(checks[0].findings.some((finding) => finding.path.endsWith("apps/operator-dashboard/src/api-client.ts")));
+});
+
+test("rejects a second raw fetch shaped like the operator transport delegate", async () => {
+  const root = await fixtureRoot("zapna-storefront-usage-operator-second-delegate-fail");
+  await mkdir(join(root, "apps/operator-dashboard/src"), { recursive: true });
+  await writeFile(join(root, "apps/operator-dashboard/src/api-client.ts"), `
+export function createOperatorFacade(generated, input) {
+  const fetchImpl = input.fetch ?? ((request: Request) => globalThis.fetch(request));
+  const bypass = (request: Request) => globalThis.fetch(request);
+  return { fetchImpl, bypass };
+}
+`);
+  await writeMobileMetadata(root, "1.0.0");
+
+  const checks = await collectStorefrontApiUsageChecks(root);
+
+  assert.equal(checks[0].status, "fail");
+  assert(checks[0].findings.some((finding) => finding.path.endsWith("apps/operator-dashboard/src/api-client.ts")));
+});
+
+test("rejects handwritten DTOs in the operator generated-client facade", async () => {
+  const root = await fixtureRoot("zapna-storefront-usage-operator-dto-fail");
+  await mkdir(join(root, "apps/operator-dashboard/src"), { recursive: true });
+  await writeFile(join(root, "apps/operator-dashboard/src/api-client.ts"), `
+interface FooRequest {
+  data: { import_run_id: string };
+}
+const FooPayload = { import_run_id: "run-1" };
+export const request: FooRequest = { data: FooPayload };
 `);
   await writeMobileMetadata(root, "1.0.0");
 
