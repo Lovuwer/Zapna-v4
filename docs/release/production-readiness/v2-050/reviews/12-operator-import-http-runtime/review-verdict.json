@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "spec_id": "V2-050",
+  "plans": ["11", "12"],
+  "checkpoint": "operator-import-http-contract-runtime",
+  "reviewed_source_commit": "12644448c6d385ceca7247a9a8669b8ec48e1f15",
+  "verified_merge_commit": "65de2e87e269403f4835a47efdd12280115591ce",
+  "reviewer": {
+    "actor": "/root/v2050_plan12_review",
+    "model": "gpt-5.6-luna",
+    "reasoning_effort": "max",
+    "p0_findings": 0,
+    "p1_findings_repaired": 2,
+    "p2_findings_repaired": 1,
+    "remaining_p0_p2": 0,
+    "merge_resolution_verdict": "APPROVE_MERGE_RESOLUTION"
+  },
+  "slice_scope_verdict": "APPROVE_SLICE_SCOPE",
+  "production_readiness_verdict": "BLOCK_NOT_PRODUCTION_READY",
+  "production_readiness_reason": "Deferred V2-024 external cutover and rollout evidence remains outside the bounded operator-import milestone."
+}

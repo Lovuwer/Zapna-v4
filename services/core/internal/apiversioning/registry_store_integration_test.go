@@ -50,7 +50,11 @@ func TestRegistryStoreMigrationSeedsAndConstraints(t *testing.T) {
 }
 
 func TestRegistryStoreRouteConstraintsAndOptimisticLocking(t *testing.T) {
-	ctx, store, pool := registryStoreForTest(t)
+	// This assertion covers the canonical route-exception projection, which is
+	// corrected by the repository-head V2-050 migration. The accepted baseline
+	// intentionally predates that forward-only correction and still carries the
+	// legacy logout kill-switch flag.
+	ctx, store, pool := registryStoreHeadForTest(t)
 
 	metaAllowed, err := store.SupportRouteAllows(ctx, "GET", "/v1/_meta/version-policy")
 	if err != nil {
@@ -584,6 +588,24 @@ func registryStoreForTest(t *testing.T) (context.Context, *RegistryStore, *pgxpo
 	t.Cleanup(func() {
 		if err := cleanup(context.Background()); err != nil {
 			t.Errorf("clean registry store database: %v", err)
+		}
+	})
+
+	return ctx, NewRegistryStore(pool), pool
+}
+
+func registryStoreHeadForTest(t *testing.T) (context.Context, *RegistryStore, *pgxpool.Pool) {
+	t.Helper()
+
+	ctx := context.Background()
+	migrationDir := filepath.Join("..", "..", "migrations")
+	pool, cleanup, err := integrationdb.OpenMigratedHead(ctx, migrationDir, "api-versioning-head")
+	if err != nil {
+		t.Fatalf("allocate registry store head database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean registry store head database: %v", err)
 		}
 	})
 
