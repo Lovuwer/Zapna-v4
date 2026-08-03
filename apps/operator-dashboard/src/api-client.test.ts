@@ -137,6 +137,45 @@ describe("operator generated client boundary", () => {
     if (result.ok) expect(result.data.upload_id).toBe("upload-1");
   });
 
+  it("sends the selected store and outlet scope for ordinary stock-sheet uploads", async () => {
+    const requests: Request[] = [];
+    const digest = "a".repeat(64);
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {
+            upload_id: "upload-1",
+            transfer: {
+              url: "https://storage.example.test/post",
+              expires_at: new Date(Date.now() + 30_000).toISOString(),
+              fields: { policy: "p", signature: "s" }
+            }
+          },
+          meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() }
+        }), { status: 201, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.createUpload({
+      kind: "stock_sheet",
+      filename: "fixture.xlsx",
+      contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      sizeBytes: 12,
+      sha256: `sha256:${digest}`,
+      idempotencyKey: "idem-1",
+      scope: { storeId: "store-1", outletId: "outlet-1" }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get("X-Zapna-Store-ID")).toBe("store-1");
+    expect(requests[0].headers.get("X-Zapna-Outlet-ID")).toBe("outlet-1");
+    expect(await requests[0].clone().json()).toMatchObject({ sha256: digest });
+  });
+
   it("transports mapping-profile operations through generated paths and controls", async () => {
     const requests: Request[] = [];
     const profile = {

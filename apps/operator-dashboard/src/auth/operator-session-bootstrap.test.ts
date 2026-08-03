@@ -75,4 +75,42 @@ describe("operator session bootstrap", () => {
       failure: { code: "session_invalid", retryable: false }
     });
   });
+
+  it("accepts the V2-026 tenant_member actor type without inventing owner authority", async () => {
+    const api = {
+      getAuthSessionContext: async () => ({
+        ok: true as const,
+        data: { ...response, actor_type: "tenant_member" },
+        status: 200
+      })
+    } as any;
+
+    const result = await bootstrapOperatorSession(api, async () => "opaque-device-proof");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.session.access).toMatchObject({ allowed: true, role: "operator" });
+  });
+
+  it("projects owner UI authority only when both owner mapping capabilities are server-issued", async () => {
+    const api = {
+      getAuthSessionContext: async () => ({
+        ok: true as const,
+        data: {
+          ...response,
+          actor_type: "tenant_member",
+          capabilities: [
+            ...IMPORT_CONTROL_ROOM_CAPABILITIES,
+            "mapping.profile.activate",
+            "mapping.profile.revoke"
+          ]
+        },
+        status: 200
+      })
+    } as any;
+
+    const result = await bootstrapOperatorSession(api, async () => "opaque-device-proof");
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.session.access).toMatchObject({ allowed: true, role: "owner" });
+  });
 });

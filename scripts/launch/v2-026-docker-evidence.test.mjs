@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -104,6 +104,167 @@ test("V2-026 real-operator fixture config enables native TOTP and tenant session
   assert.doesNotMatch(source, /`\$\{command\} \$\{args\.join\(" "\)\} failed with exit code/);
 });
 
+test("V2-026 retained operator fixture provisions and hands off one tenant-scoped store and outlet", async () => {
+  const source = await readFile(harnessScript, "utf8");
+
+  assert.match(source, /const storeID = retainOperator \? process\.env\.ZAPNA_V2026_OPERATOR_STORE_ID : randomUUID\(\)/);
+  assert.match(source, /const outletID = retainOperator \? process\.env\.ZAPNA_V2026_OPERATOR_OUTLET_ID : randomUUID\(\)/);
+  assert.match(source, /INSERT INTO store \(tenant_id, store_id, name, status\)/);
+  assert.match(source, /INSERT INTO outlet \(tenant_id, store_id, outlet_id, name, status\)/);
+  assert.match(source, /store_id: storeID/);
+  assert.match(source, /outlet_id: outletID/);
+});
+
+test("V2-026 hosted retained fixture is parameterized for two distinct actors in one validated product database", async () => {
+  const source = await readFile(harnessScript, "utf8");
+
+  assert.match(source, /ZAPNA_V2026_OPERATOR_SEED_DATABASE_URL/);
+  assert.match(source, /ZAPNA_V2026_EVIDENCE_ENV_FILE/);
+  assert.match(source, /creator/);
+  assert.match(source, /approver/);
+  assert.match(source, /creatorActorID/);
+  assert.match(source, /approverActorID/);
+  assert.match(source, /creatorActorID === approverActorID/);
+  assert.match(source, /tenant_member/);
+  assert.match(source, /operator_web/);
+  assert.match(source, /uploads\.stock_sheet\.enabled/);
+  assert.match(source, /mapping\.suggestions\.enabled/);
+  assert.match(source, /decodeURIComponent\(seedTarget\.username\) !== "zapna_v2029_test"/);
+  assert.equal(
+    [...source.matchAll(/retainOperator \? "zapna_v2029_test" : "zapna_core"/g)].length,
+    2,
+    "both hosted psql paths must use the existing application login role",
+  );
+  assert.doesNotMatch(source, /retainOperator \? "zapna_core_migrator"/);
+  assert.equal(
+    [...source.matchAll(/\.\.\.\(retainOperator \? \["-h", "127\.0\.0\.1"\] : \[\]\)/g)].length,
+    2,
+    "both hosted psql paths must force password-authenticated loopback TCP",
+  );
+  assert.doesNotMatch(source, /GRANT\s+(?:ALL|SELECT\s+ALL|USAGE\s+ON\s+(?:SCHEMA|SEQUENCE)|.*\bTO\s+zapna_core_runtime)/i);
+  assert.doesNotMatch(source, /host_migrate_fixture/);
+});
+
+test("retained hosted fixture uses exact retry clauses and immutable database identity", async () => {
+  const source = await readFile(harnessScript, "utf8");
+
+  assert.match(source, /const \{ chmodSync, mkdirSync, writeFileSync \} = require\("node:fs"\)/);
+  assert.match(source, /const \{ dirname \} = require\("node:path"\)/);
+  assert.match(source, /ZAPNA_V2026_OPERATOR_RETRY/);
+  assert.match(source, /ON CONFLICT \(actor_id\) DO UPDATE/);
+  assert.match(source, /WHERE auth_actor_identity\.actor_type = 'tenant_member'/);
+  assert.match(source, /ON CONFLICT DO NOTHING/);
+  assert.match(source, /ON CONFLICT \(id\) DO UPDATE/);
+  assert.match(source, /WHERE auth_device_binding\.actor_id = EXCLUDED\.actor_id/);
+  assert.match(source, /ON CONFLICT \(tenant_id, store_id\) DO UPDATE/);
+  assert.match(source, /ON CONFLICT \(tenant_id, store_id, outlet_id\) DO UPDATE/);
+  assert.match(source, /capability_authority_violations/);
+  assert.match(source, /source\s*<>\s*'tenant_membership'/);
+  assert.match(source, /case_id IS NOT NULL/);
+  assert.match(source, /expires_at <= statement_timestamp\(\)/);
+  assert.match(source, /productPostgresContainerID/);
+  assert.match(source, /\^\[a-f0-9\]\{64\}\$/);
+  assert.doesNotMatch(source, /docker", \["exec"[\s\S]{0,300}productPostgresContainer\b/);
+});
+
+test("hosted handoffs are mode 0600 and command records redact private material", async () => {
+  const source = await readFile(harnessScript, "utf8");
+
+  assert.match(source, /mode:\s*0o600/);
+  assert.match(source, /chmodSync\([^\n]+0o600\)/);
+  assert.match(source, /sanitizeOutput/);
+  assert.match(source, /session_token.*<redacted>/);
+  assert.match(source, /device_binding_proof.*<redacted>/);
+});
+
+test("V2-026 disposable auth marker binds exact Docker labels, healthy state, and evidence-env digest", async () => {
+  const module = await import("./v2-026-docker-evidence.ts");
+  const root = await mkdtemp(join("/var/tmp", "v2-026-marker-test-"));
+  const evidenceEnvPath = join(root, "docker-evidence.env");
+  const markerPath = join(root, "disposable-auth-marker.json");
+  const composeProject = "v2-026-operator-host";
+  const resourceName = `${composeProject}-kratos-1`;
+  try {
+    await writeFile(evidenceEnvPath, "ZAPNA_V2026_EVIDENCE_ENV_FILE=/var/tmp/evidence\n", { mode: 0o600 });
+    const marker = module.writeV2026DisposableAuthMarker({
+      composeProject,
+      resourceName,
+      service: "kratos",
+      evidenceEnvPath,
+      markerPath,
+      inspect: () => ({
+        labels: {
+          "com.docker.compose.project": composeProject,
+          "com.docker.compose.service": "kratos",
+          "com.docker.compose.container-number": "1"
+        },
+        state: { running: true, health: { status: "healthy" } }
+      })
+    });
+    assert.deepEqual(marker.marker, module.V2026_DISPOSABLE_FIXTURE_MARKER);
+    assert.equal(marker.compose_project, composeProject);
+    assert.equal(marker.resource_name, resourceName);
+    assert.equal(marker.service, "kratos");
+    assert.match(marker.evidence_env_sha256, /^[a-f0-9]{64}$/);
+    assert.equal(marker.evidence_env_path, evidenceEnvPath);
+    assert.equal((await stat(markerPath)).mode & 0o777, 0o600);
+    assert.deepEqual(JSON.parse(await readFile(markerPath, "utf8")), marker);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("V2-026 disposable auth marker refuses unknown resources, projects, and unhealthy containers", async () => {
+  const module = await import("./v2-026-docker-evidence.ts");
+  const root = await mkdtemp(join("/var/tmp", "v2-026-marker-invalid-"));
+  const evidenceEnvPath = join(root, "docker-evidence.env");
+  try {
+    await writeFile(evidenceEnvPath, "fixture=disposable\n", { mode: 0o600 });
+    const base = {
+      composeProject: "v2-026-operator-host",
+      resourceName: "v2-026-operator-host-kratos-1",
+      service: "kratos",
+      evidenceEnvPath,
+      markerPath: join(root, "marker.json")
+    };
+    assert.throws(() => module.writeV2026DisposableAuthMarker({
+      ...base,
+      composeProject: "production-core",
+      inspect: () => ({ labels: { "com.docker.compose.project": "production-core", "com.docker.compose.service": "kratos" }, state: { running: true, health: { status: "healthy" } } })
+    }), /project|disposable|marker/i);
+    assert.throws(() => module.writeV2026DisposableAuthMarker({
+      ...base,
+      inspect: () => ({ labels: { "com.docker.compose.project": base.composeProject, "com.docker.compose.service": "kratos" }, state: { running: false, health: { status: "healthy" } } })
+    }), /running|healthy|marker/i);
+    assert.throws(() => module.writeV2026DisposableAuthMarker({
+      ...base,
+      inspect: () => ({ labels: { "com.docker.compose.project": base.composeProject, "com.docker.compose.service": "kratos" }, state: { running: true, health: { status: "starting" } } })
+    }), /running|healthy|marker/i);
+    assert.throws(() => module.writeV2026DisposableAuthMarker({
+      ...base,
+      markerPath: join(tmpdir(), "v2-026-outside-marker.json")
+    }), /var\/tmp|marker/i);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("V2-026 hosted seed output exposes only exact actor/device/capability/scope/guard facts", async () => {
+  const source = await readFile(harnessScript, "utf8");
+
+  assert.match(source, /verifyHostedAuthority/);
+  assert.match(source, /authority_assertions/);
+  assert.match(source, /creator_capabilities/);
+  assert.match(source, /approver_capabilities/);
+  assert.match(source, /wildcards/);
+  assert.match(source, /upload_guards/);
+  assert.match(source, /mapping_guards/);
+  assert.match(source, /evidence_env_sha256/);
+  assert.match(source, /V2026_DISPOSABLE_FIXTURE_MARKER/);
+  assert.doesNotMatch(source, /console\.log\([^\n]*(session_token|device_binding_proof|totp_seed|reference_hmac_key)/i);
+  assert.doesNotMatch(source, /authority_assertions[\s\S]{0,500}(session_token|device_binding_proof|totp_seed|reference_hmac_key)/i);
+});
+
 test("V2-026 Docker evidence CLI emits a non-production plan without starting Docker", () => {
   const result = spawnSync(process.execPath, ["--experimental-strip-types", harnessScript, "--plan-json", "--run-id", "cli-plan-026"], {
     cwd: repoRoot,
@@ -125,6 +286,7 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
   const envPath = join(tempDir, "docker-evidence.env");
   const secondEnvPath = join(tempDir, "docker-evidence-second.env");
   const realOperatorEnvPath = join(tempDir, "docker-evidence-real-operator.env");
+  const hostOperatorEnvPath = join(tempDir, "docker-evidence-host-operator.env");
 
   try {
     module.createV2026DockerEvidenceEnv({ artifactDir: "unused", envPath });
@@ -134,9 +296,15 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
       envPath: realOperatorEnvPath,
       realOperatorOnly: true,
     });
+    module.createV2026DockerEvidenceEnv({
+      artifactDir: "unused",
+      envPath: hostOperatorEnvPath,
+      hostOperator: true,
+    });
     const values = parseEnv(await readFile(envPath, "utf8"));
     const secondValues = parseEnv(await readFile(secondEnvPath, "utf8"));
     const realOperatorValues = parseEnv(await readFile(realOperatorEnvPath, "utf8"));
+    const hostOperatorValues = parseEnv(await readFile(hostOperatorEnvPath, "utf8"));
     module.createV2026DockerEvidenceTLS(realOperatorValues.ZAPNA_V2026_TLS_DIR);
 
     assert.equal(values.ZAPNA_V2026_KRATOS_CIPHER_SECRET.length, 32);
@@ -152,6 +320,8 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
     assert.equal(values.ZAPNA_V2026_CORE_MIGRATION_COMMAND, "up");
     assert.equal(realOperatorValues.ZAPNA_V2026_CORE_ENVIRONMENT, "local");
     assert.equal(realOperatorValues.ZAPNA_V2026_CORE_MIGRATION_COMMAND, "up-to 202607300026");
+    assert.equal(hostOperatorValues.ZAPNA_V2026_CORE_ENVIRONMENT, "ci");
+    assert.equal(hostOperatorValues.ZAPNA_V2026_CORE_MIGRATION_COMMAND, "up");
     const ca = new X509Certificate(await readFile(join(realOperatorValues.ZAPNA_V2026_TLS_DIR, "ca.pem")));
     const server = new X509Certificate(await readFile(join(realOperatorValues.ZAPNA_V2026_TLS_DIR, "server.pem")));
     assert.equal(ca.ca, true);

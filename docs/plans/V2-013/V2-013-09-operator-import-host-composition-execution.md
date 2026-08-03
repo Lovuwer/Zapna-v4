@@ -9,6 +9,7 @@
 
 - `apps/operator-dashboard/src/api-client.ts`
 - `apps/operator-dashboard/src/api-client.test.ts`
+- `apps/operator-dashboard/src/app/operator/imports/page.tsx`
 - `apps/operator-dashboard/src/auth/operator-access.ts`
 - `apps/operator-dashboard/src/auth/operator-access.test.ts`
 - `apps/operator-dashboard/src/auth/operator-session-bootstrap.test.ts`
@@ -26,6 +27,15 @@ all unrelated dirt and ignored `.codex-local` prototypes.
 Forbidden: migrations, SQLC, domain stores, shared route registry, OpenAPI,
 generated clients, central Core composition, V2-048, V2-024 Plan 12B, broad
 ACL grants, and production/user data.
+
+The page entrypoint is an authorized minimal same-authority expansion found
+during the retained-host walkthrough. It reads only proxy-injected,
+allowlisted, non-secret host coordinates when the explicit disposable host
+mode is enabled; ordinary deployment-owned environment configuration remains
+unchanged. The existing API client is also the single conversion boundary
+between the browser/storage `sha256:<hex>` digest and V2-029's raw lowercase
+hex upload declaration. Neither change creates another upload, auth, route, or
+runtime authority.
 
 ## Task 1: RED the exact host boundary
 
@@ -58,7 +68,7 @@ ACL grants, and production/user data.
 $worker = 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1'
 $candidate = (git rev-parse HEAD).Trim()
 $remoteSource = "/home/jtkongogle25_gmail_com/zapna-snapshots/v2-013-operator-host-$($candidate.Substring(0, 12))"
-& $worker run -RemoteCommand "cd '$remoteSource' && node --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs"
+& $worker run -RemoteCommand "cd '$remoteSource' && corepack pnpm install --frozen-lockfile --prefer-offline && node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs"
 $nodeCode = $LASTEXITCODE
 & $worker run -RemoteCommand "cd '$remoteSource' && corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts"
 $uiCode = $LASTEXITCODE
@@ -184,6 +194,10 @@ do not count as RED.
   - merged operator-import runtime, mapping worker/provider, V2-025 catalog
     import, V2-024 confirmation, V2-068 stock rebase, and V2-039 reads enabled;
   - real Gemini only through the established backend secret path.
+- [ ] Keep V2-024 public catalog reads, operator visibility, and ordering
+  cutover flags disabled in this bounded host. The dashboard uses the accepted
+  operator published-confirmation route; V2-024 Plan 12B staging
+  telemetry/attestations remain a later release lane.
 - [ ] Assert `/health`, V2-026 session context, exact route availability, and
   runtime worker readiness before starting the dashboard/proxy.
 - [ ] Assert exactly one Core is connected as the active upload/parse/mapping
@@ -202,7 +216,7 @@ do not count as RED.
 $worker = 'C:\Users\Joel\.codex\skills\zapna-cloud-worker\scripts\worker.ps1'
 $candidate = (git rev-parse HEAD).Trim()
 $remoteSource = "/home/jtkongogle25_gmail_com/zapna-snapshots/v2-013-operator-host-$($candidate.Substring(0, 12))"
-& $worker run -RemoteCommand "cd '$remoteSource' && node --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs && corepack pnpm --filter @zapna/operator-dashboard test:imports && corepack pnpm --filter @zapna/operator-dashboard typecheck"
+& $worker run -RemoteCommand "cd '$remoteSource' && corepack pnpm install --frozen-lockfile --prefer-offline && node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs && corepack pnpm --filter @zapna/operator-dashboard test:imports && corepack pnpm --filter @zapna/operator-dashboard typecheck"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
