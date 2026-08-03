@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -143,6 +144,7 @@ func TestCatalogPublishInternalRouteAppliesThroughServerControls(t *testing.T) {
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
 		CatalogPublishDataSource:            store,
+		CatalogPublishCommandResolver:       catalogPublishCommandResolverForTest(),
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
@@ -186,6 +188,7 @@ func TestCatalogPublishInternalRouteAcceptsBatchAboveDefaultBodyLimit(t *testing
 		Environment:                         api.EnvironmentLocal,
 		Listener:                            api.ListenerInternal,
 		CatalogPublishDataSource:            store,
+		CatalogPublishCommandResolver:       catalogPublishCommandResolverForTest(),
 		CatalogPublishRouteSecurityResolver: catalogPublishRouteSecurityResolverForTest(),
 		CatalogGuardSnapshot:                catalogPublishGuardSnapshotForTest(),
 		CatalogPublishApprovalVerifier:      catalog.NewStoredPublishApprovalVerifier(store),
@@ -387,6 +390,7 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 				UnitOfMeasure: "kg",
 				Barcode:       "8901234567890",
 				LocalSKU:      "RICE-001",
+				ImageUploadID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 				Status:        string(catalog.ProductStatusPublished),
 			},
 			Listing: catalog.PublishListingInput{
@@ -407,10 +411,30 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 				FreshnessAt:       fixedCatalogPublishRouteNow().Add(-2 * time.Minute),
 				Version:           1,
 			},
+			Compatibility: catalog.PublishApplyCompatibilityFacts{
+				CatalogKind:       catalog.CatalogKindPackaged,
+				PrimaryImageState: catalog.PrimaryImageStateReady,
+			},
 		}},
 	}
 	request.ApprovedEvidenceHash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	return request
+}
+
+func catalogPublishCommandResolverForTest() catalog.PublishApplyCommandResolver {
+	return catalog.PublishApplyCommandResolverFunc(func(_ context.Context, request catalog.PublishApplyRequest) (catalog.PublishApplyCommand, error) {
+		facts := make([]catalog.PublishApplyCompatibilityFacts, len(request.Rows))
+		for index := range request.Rows {
+			// Compatibility is deliberately non-wire. This fixture resolver stands
+			// in for the trusted V2-025 command seam and must not read facts from
+			// the decoded HTTP body.
+			facts[index] = catalog.PublishApplyCompatibilityFacts{
+				CatalogKind:       catalog.CatalogKindPackaged,
+				PrimaryImageState: catalog.PrimaryImageStateReady,
+			}
+		}
+		return catalog.PublishApplyCommand{Compatibility: facts}, nil
+	})
 }
 
 func validCatalogSnapshotRouteRequest(row coredb.CheckoutListingSnapshot) catalog.SnapshotRequest {

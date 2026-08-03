@@ -545,25 +545,13 @@ func TestStartupRouteRegistryReconcileDetectsSeededInternalRouteDrift(t *testing
 
 func cleanupTransientRegistryRowsForReconcileTest(t *testing.T, ctx context.Context, store *RegistryStore) {
 	t.Helper()
-	cleanup := func() {
-		_, err := store.db.Exec(ctx, `
-			DELETE FROM api_route_version
-			WHERE route_pattern LIKE '/v1/test%/status'
-			   OR route_pattern LIKE '/v1/customer/stale-route-%'
-		`)
-		if err != nil {
-			t.Fatalf("cleanup transient route versions: %v", err)
-		}
-		_, err = store.db.Exec(ctx, `
-			DELETE FROM api_namespace_registry
-			WHERE path_prefix LIKE '/v1/test%'
-		`)
-		if err != nil {
-			t.Fatalf("cleanup transient namespaces: %v", err)
-		}
-	}
-	cleanup()
-	t.Cleanup(cleanup)
+	// OpenMigrated allocates a fresh database for every test. The cutover
+	// runtime role intentionally has no DELETE authority on route registry
+	// tables, so cleanup through store.db would violate the production ACL.
+	// Transient rows are therefore isolated to this fixture and removed with
+	// the database during integrationdb teardown.
+	_ = ctx
+	_ = store
 }
 
 func runtimeRoutesFromRegistryForTest(t *testing.T, ctx context.Context, store *RegistryStore) []RuntimeRoute {
