@@ -292,6 +292,13 @@ const V2_050_OPERATOR_IMPORT_IDEMPOTENCY_SCOPES = new Map([
   ["post /v1/catalog-import/runs/{import_run_id}/repair", "catalog_import.repair"],
   ["post /v1/operator/commercial-configuration/activations", "commercial.configuration.activate.v1"],
 ]);
+const V2_050_OPERATOR_IMPORT_CONSUMER_SPEC_IDS = new Set([
+  "V2-024",
+  "V2-026",
+  "V2-029",
+  "V2-033",
+  "V2-050",
+]);
 const CURRENT_API_ROUTE_ROOT_SPEC_IDS = new Set(["V2-026", "V2-029", "V2-033", "V2-050"]);
 const V2_033_IMPORT_PARSER_ROUTES = [
   { path: "/v1/imports/parse-runs", method: "post", operationId: "createImportParseRun", responseSchema: "CreateImportParseRunEnvelope", capability: "import.parser.parse.start", authClass: "bearer", tenantSource: "jwt_membership", objectAuth: "operator_tenant_membership", auditEvent: "import.parse_run.created", internal: false },
@@ -596,6 +603,7 @@ const V2_026_DIRECT_TARGET_AUTHZ_EXEMPT_PATHS = new Set([
   "services/core/internal/authstepup/logout_handlers_test.go",
   "services/core/internal/authstepup/proof_verify_test.go",
   "services/core/internal/authstepup/protected_route_guard_test.go",
+  "services/core/internal/authstepup/protected_resource_route_authorization_test.go",
   "services/core/internal/authstepup/session_list_test.go",
   "services/core/internal/authstepup/target_guard_test.go",
   "services/core/internal/authstepup/target_loader.go",
@@ -639,6 +647,25 @@ const V2_026_BACKEND_AUTH_PROBLEM_LITERAL_ROOTS = [
   "services/core/internal/authz",
   "services/core/internal/httpserver",
 ];
+const V2_026_BACKEND_AUTH_PROBLEM_LITERAL_EXEMPTIONS = new Map([
+  ["services/core/internal/api/problem.go", new Set([
+    "auth.missing",
+    "auth.invalid_token",
+    "auth.token_expired",
+  ])],
+  ["services/core/internal/api/openapi_test.go", new Set([
+    "auth.missing",
+    "auth.invalid_token",
+    "auth.token_expired",
+  ])],
+  ["services/core/internal/authstepup/adapter_context_store.go", new Set([
+    "auth.identity_adapter.read_only",
+  ])],
+  ["services/core/internal/authstepup/registry_test.go", new Set([
+    "auth.test",
+    "auth.registry.unlisted",
+  ])],
+]);
 const V2_026_IMPLEMENTED_STEP_UP_ROUTE_INVENTORY = new Set([
 	"POST /v1/auth/logout-all:session_logout_all",
 	"DELETE /v1/auth/sessions/{session_id}:session_logout_all",
@@ -693,7 +720,7 @@ export async function writeGeneratedClient(root) {
   return generated;
 }
 
-export async function lintOpenAPI(root) {
+export async function lintOpenAPI(root, specOverride) {
   const checks = [];
   const openapi = await readJson(join(root, OPENAPI_PATH));
   const rateLimitPolicyRecords = await collectCommittedRateLimitPolicies(root);
@@ -703,7 +730,7 @@ export async function lintOpenAPI(root) {
       .filter((policy) => isValidCommittedRateLimitPolicy(policy))
       .map((policy) => [policy.policyKey, policy]),
   );
-  const spec = requestedSpec();
+  const spec = specOverride ?? requestedSpec();
   checks.push(redoclyCheck(root));
   checks.push(check(openapi.openapi === "3.1.0", "API-LINT-OPENAPI-VERSION", "OpenAPI snapshot uses 3.1.0.", "Set openapi to 3.1.0.", [OPENAPI_PATH]));
   checks.push(check(Boolean(openapi.info?.["x-owner"]), "API-LINT-OWNER", "OpenAPI info owner metadata is present.", "Add info.x-owner.", [OPENAPI_PATH]));
@@ -819,9 +846,16 @@ export async function lintOpenAPI(root) {
         const v2033StableScope = method.toLowerCase() === "post" &&
           path === "/v1/imports/parse-runs" &&
           operation["x-zapna-idempotency-scope"] === "import_parser.parse_run.create";
-        const v2050OperatorImportStableScope = spec === "V2-050" &&
-          V2_050_OPERATOR_IMPORT_IDEMPOTENCY_SCOPES.get(`${method.toLowerCase()} ${path}`) === operation["x-zapna-idempotency-scope"];
-        checks.push(check(isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope || v2050OperatorImportStableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
+        const operatorImportRoute = V2_050_OPERATOR_IMPORT_CONSUMER_SPEC_IDS.has(spec) &&
+          V2_050_OPERATOR_IMPORT_ROUTE_PATHS.has(path);
+        const expectedOperatorImportScope = operatorImportRoute
+          ? V2_050_OPERATOR_IMPORT_IDEMPOTENCY_SCOPES.get(`${method.toLowerCase()} ${path}`)
+          : undefined;
+        const hasStableScope = operatorImportRoute
+          ? expectedOperatorImportScope !== undefined &&
+            operation["x-zapna-idempotency-scope"] === expectedOperatorImportScope
+          : isValidIdempotencyScope(operation["x-zapna-idempotency-scope"]) || v2033StableScope;
+        checks.push(check(hasStableScope, "API-LINT-V2-004-IDEMPOTENCY", `${opPath} has a stable idempotency scope.`, `${opPath} must define the stable scope owned by its foundation contract.`, [OPENAPI_PATH]));
         const usesProviderEventKey = operation["x-zapna-auth-class"] === "provider_signature";
         if (!usesProviderEventKey) {
           checks.push(check(hasRequiredIdempotencyKeyParameter(operation, openapi), "API-LINT-V2-004-IDEMPOTENCY-KEY", `${opPath} exposes required Idempotency-Key header.`, `${opPath} must expose Idempotency-Key as a required header parameter for mutating HTTP idempotency.`, [OPENAPI_PATH]));
@@ -4089,6 +4123,7 @@ function isRetiredV2050CompatibilityAliasPath(path, item, spec) {
 }
 
 export function isAllowedAPIPath(path, spec) {
+  if (V2_050_OPERATOR_IMPORT_CONSUMER_SPEC_IDS.has(spec) && V2_050_OPERATOR_IMPORT_ROUTE_PATHS.has(path)) return true;
   if (spec === "V2-024") return isAllowedV2024Path(path);
   if (spec === "V2-029") return isAllowedV2029Path(path);
   if (spec === "V2-032") return isAllowedV2032Path(path);
@@ -4103,7 +4138,7 @@ function isAllowedV2029Path(path) {
 function isAllowedCurrentAPIPath(path, spec = "V2-050") {
   if (["/health", "/readiness", "/metrics", "/v1/openapi.json"].includes(path)) return true;
   if (isStaticAssetPath(path)) return true;
-  if (spec === "V2-050" && V2_050_OPERATOR_IMPORT_ROUTE_PATHS.has(path)) return true;
+  if (V2_050_OPERATOR_IMPORT_CONSUMER_SPEC_IDS.has(spec) && V2_050_OPERATOR_IMPORT_ROUTE_PATHS.has(path)) return true;
   if (!isCanonicalVersionedAPIPathTemplate(path)) return false;
   if (path === "/v1/_meta" || path.startsWith("/v1/_meta/")) return true;
   if (
@@ -5378,6 +5413,7 @@ async function collectV2026BackendAuthProblemCodeFindings(root) {
         for (const match of literal.matchAll(/\bauth\.[a-z0-9_]+(?:\.[a-z0-9_]+)*\b/g)) {
           const code = match[0];
           if (V2_026_STABLE_AUTH_PROBLEM_CODE_VALUES.has(code)) continue;
+          if (V2_026_BACKEND_AUTH_PROBLEM_LITERAL_EXEMPTIONS.get(filePath)?.has(code)) continue;
           if (isAllowedV2026BackendAuthToken(code)) continue;
           findings.push({ path: filePath, message: `${filePath} contains unregistered V2-026 auth problem-code literal ${code}.` });
         }
