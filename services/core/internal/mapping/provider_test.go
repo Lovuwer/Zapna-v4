@@ -163,15 +163,20 @@ func TestGeminiEndpointRejectsHostileVariants(t *testing.T) {
 	if err := validateGeminiEndpoint(valid, models); err != nil {
 		t.Fatalf("valid endpoint: %v", err)
 	}
+	if valid.String() != "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent" {
+		t.Fatalf("endpoint = %q", valid)
+	}
 	hostile := []string{
-		"https://user@generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-		"https://127.0.0.1/v1beta/models/gemini-2.5-flash:generateContent",
-		"https://generativelanguage.googleapis.com.evil.test/v1beta/models/gemini-2.5-flash:generateContent",
-		"https://generativelanguage.googleapis.com:444/v1beta/models/gemini-2.5-flash:generateContent",
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-other:generateContent",
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?q=x",
-		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent#x",
-		"https://generativelanguage.googleapis.com/v1beta/models/%2e%2e:generateContent",
+		"https://user@aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+		"https://127.0.0.1/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+		"https://aiplatform.googleapis.com.evil.test/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+		"https://aiplatform.googleapis.com:444/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-other:generateContent",
+		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?q=x",
+		"https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent#x",
+		"https://aiplatform.googleapis.com/v1/publishers/google/models/%2e%2e:generateContent",
+		"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+		"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-2.5-flash:generateContent",
 	}
 	for _, raw := range hostile {
 		endpoint, err := url.Parse(raw)
@@ -188,6 +193,12 @@ func TestGeminiProviderSendsKeyOnlyInHeaderAndValidatesOutput(t *testing.T) {
 	const key = "test-secret-key"
 	seenKinds := make(map[importparser.ImportKind]bool)
 	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost ||
+			request.URL.Host != "aiplatform.googleapis.com" ||
+			request.URL.Path != "/v1/publishers/google/models/gemini-2.5-flash:generateContent" ||
+			request.URL.RawQuery != "" || request.URL.Fragment != "" {
+			t.Fatalf("unexpected Agent Platform request: %s %s", request.Method, request.URL.Redacted())
+		}
 		if strings.Contains(request.URL.String(), key) {
 			t.Fatal("key leaked into URL")
 		}

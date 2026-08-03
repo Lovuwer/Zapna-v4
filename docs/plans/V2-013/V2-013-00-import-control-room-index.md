@@ -64,6 +64,11 @@ review owner.
 5. **Plan 03 - design review, accessibility, Computer Use walkthrough, and
    independent Luna-max reviews.** It returns both the bounded slice-scope and
    bounded production-readiness verdicts without claiming full V2-013.
+6. **Plan 07 - device-binding transport repair and deployment-host
+   constructibility.** The dashboard obtains a fresh opaque proof from the
+   deployment callback for each non-auth generated-client request and forwards
+   it only as `X-Device-Binding-Proof`; the deployment still owns session,
+   binding, factor, and approval evidence.
 
 The root coordinator owns the single final cross-package gate after Plan 03.
 Plan 02 and Plan 03 run only their focused worker gates and local
@@ -180,3 +185,4 @@ aliases or handwritten DTOs.
 - `V2-013-04-import-control-room-contract-compatibility.md`
 - `V2-013-05-import-control-room-action-contract-constructibility.md`
 - `V2-013-06-import-control-room-action-contract-review.md`
+- `V2-013-07-device-binding-host-compatibility.md`

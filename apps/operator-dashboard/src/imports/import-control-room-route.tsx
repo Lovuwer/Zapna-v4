@@ -32,8 +32,9 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   const api = useMemo(() => runtime ? createOperatorDashboardApiClient({
     baseUrl: runtime.apiOrigin,
     authMode: runtime.authMode,
-    authToken: runtime.authMode === "bearer" ? readHostAuthToken : undefined
-  }) : null, [runtime]);
+    authToken: runtime.authMode === "bearer" ? readHostAuthToken : undefined,
+    deviceBindingProof: hostCallbacks.deviceBindingProofSource
+  }) : null, [hostCallbacks.deviceBindingProofSource, runtime]);
   const adapter = useMemo(() => api && scope && runtime ? createImportControlRoomAdapter(api, { scope, uploadStorageOrigins: runtime.uploadStorageOrigins, production: runtime.production, sourceTransfer: async (target, source, input) => { await transferPresignedPost({ target, source, declaredSizeBytes: input.sizeBytes, declaredContentType: input.contentType, declaredSha256: input.sha256, allowedOrigins: runtime.uploadStorageOrigins, production: runtime.production, signal: input.signal }); } }) : undefined, [api, runtime, scope]);
 
   useEffect(() => {

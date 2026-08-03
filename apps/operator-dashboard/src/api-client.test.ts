@@ -15,6 +15,62 @@ describe("operator generated client boundary", () => {
     expect(client.generated).toBeTruthy();
   });
 
+  it("adds a transient device-binding proof to protected import requests only", async () => {
+    const requests: Request[] = [];
+    const proofSignals: Array<AbortSignal | undefined> = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: async (signal) => {
+        proofSignals.push(signal);
+        return " opaque-device-proof ";
+      },
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {},
+          meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.readImportRun({
+      importRunId: "11111111-1111-4111-8111-111111111111",
+      scope: { storeId: "store-1", outletId: "outlet-1" }
+    });
+    await client.getAuthSessionContext({
+      idempotencyKey: "session-1",
+      deviceBindingProof: "opaque-device-proof"
+    });
+
+    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(requests[1].headers.get("X-Device-Binding-Proof")).toBeNull();
+    expect(proofSignals).toHaveLength(1);
+    expect(proofSignals[0]).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails closed before transport when the transient device proof is unavailable", async () => {
+    let fetchCalls = 0;
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: async () => "",
+      fetch: async () => {
+        fetchCalls += 1;
+        return new Response(null, { status: 200 });
+      }
+    });
+
+    const result = await client.readImportRun({
+      importRunId: "11111111-1111-4111-8111-111111111111",
+      scope: { storeId: "store-1", outletId: "outlet-1" }
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("system.dependency_unready");
+    expect(fetchCalls).toBe(0);
+  });
+
   it("unwraps generated response envelopes before exposing backend facts", async () => {
     const client = createOperatorDashboardApiClient({
       baseUrl: "https://api.example.test",

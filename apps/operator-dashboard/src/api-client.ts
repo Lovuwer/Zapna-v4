@@ -58,6 +58,7 @@ type ClientFactoryOptions = Readonly<{
   baseUrl: string;
   authMode?: OperatorAuthMode;
   authToken?: () => Promise<string | null>;
+  deviceBindingProof?: (signal?: AbortSignal) => Promise<string>;
   fetch?: (input: Request) => Promise<Response>;
 }>;
 
@@ -72,10 +73,18 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     authToken: input.authMode === "bearer" ? input.authToken : undefined,
     fetch: async (request) => {
       if (new URL(request.url).origin !== approvedOrigin) throw new Error("unapproved_api_origin");
+      let securedRequest = request;
+      if (input.deviceBindingProof && requiresDeviceBindingHeader(request)) {
+        const proof = await input.deviceBindingProof(request.signal);
+        if (typeof proof !== "string" || proof.trim() === "") throw new Error("device_binding_proof_unavailable");
+        const headers = new Headers(request.headers);
+        headers.set("X-Device-Binding-Proof", proof.trim());
+        securedRequest = new Request(request, { headers });
+      }
       const credentials = input.authMode === "cookie"
         ? (new URL(request.url).origin === approvedOrigin ? "include" : "omit")
         : "omit";
-      return fetchImpl(new Request(request, { credentials }));
+      return fetchImpl(new Request(securedRequest, { credentials }));
     }
   };
   const generated = createZapnaApiClient(configured);
@@ -206,4 +215,10 @@ function isRecord(input: unknown): input is Record<string, unknown> {
 
 function isAbortError(error: unknown): boolean {
   return isRecord(error) && error.name === "AbortError";
+}
+
+function requiresDeviceBindingHeader(request: Request): boolean {
+  const path = new URL(request.url).pathname;
+  return path !== "/v1/auth/session/context" &&
+    !path.startsWith("/v1/auth/step-up/");
 }

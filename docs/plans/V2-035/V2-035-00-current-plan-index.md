@@ -49,6 +49,10 @@ migration later in the serialized V2-050 lane.
    clients, central runtime/job composition, and route registration.
 7. Plan 06 — post-integration runtime verification and real smoke.
 8. Plan 07 — final evidence and independent review.
+9. Plan 08 — Agent Platform Express provider compatibility and restricted
+   real-provider evidence. This additive amendment supersedes only Plan 02's
+   Google AI Studio host/path; every advisory, privacy, schema, transport, and
+   no-publish invariant remains unchanged.
 
 Plan 02 starts only after Plan 01 freezes its allowlists, target types, and
 schema versions. Migrations, shared contracts, generation, runtime wiring, and
@@ -60,3 +64,12 @@ No catalog/stock mutation, V2-025 approval, raw upload access, raw prompt or
 response logging, customer/order/payment/staff data, signed URLs, secrets,
 provider marketplace, V2-048, internal HTTP composition, production data, or
 automatic profile activation.
+
+## Current provider endpoint
+
+Plan 08 changes the optional `gemini` provider transport to Google Cloud
+Agent Platform Express mode at the hardcoded
+`https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent`
+endpoint. The key remains backend-only in `x-goog-api-key`; no project,
+location, endpoint, credential, prompt, or response becomes API- or
+browser-configurable.

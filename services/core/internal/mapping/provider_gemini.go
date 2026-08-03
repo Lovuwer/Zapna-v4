@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	geminiHost             = "generativelanguage.googleapis.com"
+	geminiHost             = "aiplatform.googleapis.com"
 	maxGeminiResponseBytes = 1 << 20
 )
 
@@ -181,7 +181,7 @@ func geminiResponseSchema(input ProviderInput) map[string]any {
 func geminiEndpoint(model string) *url.URL {
 	return &url.URL{
 		Scheme: "https", Host: geminiHost,
-		Path: "/v1beta/models/" + model + ":generateContent",
+		Path: "/v1/publishers/google/models/" + model + ":generateContent",
 	}
 }
 
@@ -192,7 +192,7 @@ func validateGeminiEndpoint(endpoint *url.URL, allowedModels []string) error {
 		endpoint.RawPath != "" || net.ParseIP(endpoint.Hostname()) != nil {
 		return ErrProviderConfiguration
 	}
-	const prefix = "/v1beta/models/"
+	const prefix = "/v1/publishers/google/models/"
 	const suffix = ":generateContent"
 	if !strings.HasPrefix(endpoint.Path, prefix) || !strings.HasSuffix(endpoint.Path, suffix) {
 		return ErrProviderConfiguration
