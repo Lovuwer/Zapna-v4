@@ -12,7 +12,7 @@ session.
 **Architecture:** Upload handlers and workers emit bounded outcomes and safe
 audit/log fields. Upload policy controls creation, finalization,
 processing-to-ready transitions, and public-variant publication. The current
-one-supermarket candidate serves processed variants through the authenticated
+tenant-isolated, one-store-per-tenant candidate serves processed variants through the authenticated
 exact-version origin with shared body caching disabled. Plan 08 consumes focused
 Plans 12–16 evidence, runs the sole clean live session, and records live status;
 it does not own recovery implementation or independent review procedures.

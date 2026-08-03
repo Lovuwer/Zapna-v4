@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/spec-completion-contract.v1.json",
+  "title": "Zapna spec completion contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "spec_id",
+    "canonical_spec_path",
+    "spec_sha256",
+    "source_head",
+    "review_head",
+    "source_fragments",
+    "capsules",
+    "dependency_heads",
+    "authorities",
+    "published_contracts",
+    "gate_summary",
+    "verification_receipts",
+    "evidence_reuse",
+    "blockers",
+    "completion_state",
+    "contract_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "spec-completion-contract.v1"},
+    "spec_id": {"$ref": "#/$defs/spec_id"},
+    "canonical_spec_path": {"type": "string", "pattern": "^docs/specs/.+\\.md$"},
+    "spec_sha256": {"$ref": "#/$defs/sha256"},
+    "source_head": {"$ref": "#/$defs/git_sha"},
+    "review_head": {"$ref": "#/$defs/git_sha"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "source_fragments": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/source"},
+      "uniqueItems": true
+    },
+    "capsules": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/capsule"},
+      "uniqueItems": true
+    },
+    "dependency_heads": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/dependency"},
+      "uniqueItems": true
+    },
+    "authorities": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/authority"},
+      "uniqueItems": true
+    },
+    "published_contracts": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/published"},
+      "uniqueItems": true
+    },
+    "gate_summary": {"$ref": "#/$defs/gate_summary"},
+    "verification_receipts": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/receipt"},
+      "uniqueItems": true
+    },
+    "evidence_reuse": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/evidence"},
+      "uniqueItems": true
+    },
+    "blockers": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/blocker"},
+      "uniqueItems": true
+    },
+    "completion_state": {
+      "enum": ["PLAN_ONLY", "IN_PROGRESS", "REPO_COMPLETE", "RELEASE_BLOCKED", "EXTERNAL_E2E_BLOCKED"]
+    },
+    "contract_sha256": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "spec_id": {"type": "string", "pattern": "^V2-[0-9]{3}$"},
+    "git_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "kind"],
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "kind": {"enum": ["spec", "plan", "fragment", "receipt", "run_state"]}
+      }
+    },
+    "capsule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capsule_id", "authority", "status", "head_sha", "fragment_path", "fragment_sha256", "review_verdict"],
+      "properties": {
+        "capsule_id": {"type": "string", "minLength": 1},
+        "authority": {"type": "string", "minLength": 1},
+        "status": {"$ref": "#/$defs/capsule_state"},
+        "head_sha": {"$ref": "#/$defs/git_sha"},
+        "fragment_path": {"type": "string"},
+        "fragment_sha256": {"$ref": "#/$defs/sha256"},
+        "review_verdict": {"enum": ["NOT_REVIEWED", "APPROVE_SLICE_SCOPE", "BLOCK_SLICE_SCOPE"]}
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spec_id", "contract_path", "contract_sha256", "head_sha", "ancestor"],
+      "properties": {
+        "spec_id": {"$ref": "#/$defs/spec_id"},
+        "contract_path": {"type": "string"},
+        "contract_sha256": {"$ref": "#/$defs/sha256"},
+        "head_sha": {"$ref": "#/$defs/git_sha"},
+        "ancestor": {"type": "boolean"}
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["concern", "owner_spec", "rule"],
+      "properties": {
+        "concern": {"type": "string", "minLength": 1},
+        "owner_spec": {"$ref": "#/$defs/spec_id"},
+        "rule": {"type": "string", "minLength": 1}
+      }
+    },
+    "published": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "owner_spec", "location"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["route", "command", "interface", "fact", "fixture", "problem_code", "migration", "generated", "event"]},
+        "name": {"type": "string", "minLength": 1},
+        "owner_spec": {"$ref": "#/$defs/spec_id"},
+        "location": {"type": "string", "minLength": 1},
+        "symbol": {"type": "string"},
+        "version": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "consumer_notes": {"type": "string"}
+      }
+    },
+    "gate_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["edit", "capsule", "batch", "milestone"],
+      "properties": {
+        "edit": {"$ref": "#/$defs/gate_count"},
+        "capsule": {"$ref": "#/$defs/gate_count"},
+        "batch": {"$ref": "#/$defs/gate_count"},
+        "milestone": {"$ref": "#/$defs/gate_count"}
+      }
+    },
+    "gate_count": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "fail", "pending", "reused"],
+      "properties": {
+        "pass": {"type": "integer", "minimum": 0},
+        "fail": {"type": "integer", "minimum": 0},
+        "pending": {"type": "integer", "minimum": 0},
+        "reused": {"type": "integer", "minimum": 0}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "tier", "status", "tree_sha", "command_digest"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["edit", "capsule", "batch", "milestone"]},
+        "status": {"enum": ["pass", "fail", "pending", "reused"]},
+        "tree_sha": {"$ref": "#/$defs/git_sha"},
+        "command_digest": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt_id", "decision"],
+      "properties": {
+        "receipt_id": {"type": "string", "minLength": 1},
+        "decision": {"enum": ["REUSE_VALID_EVIDENCE", "RUN_FOCUSED_VERIFICATION", "RUN_FULL_GATE", "INSPECT_DURABLE_STATUS"]}
+      }
+    },
+    "blocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "owner", "tier", "reason"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "owner": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["edit", "capsule", "batch", "milestone", "release", "external"]},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
+    "capsule_state": {
+      "enum": ["NOT_READY", "READY", "IN_PROGRESS", "REVIEW", "REPO_COMPLETE", "RELEASE_BLOCKED", "EXTERNAL_E2E_BLOCKED", "MERGED"]
+    }
+  }
+}

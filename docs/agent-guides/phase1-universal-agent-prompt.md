@@ -20,8 +20,14 @@ Before acting, read completely:
 4. the specification, plan index, and assigned plan files;
 5. `docs/plans/phase1-execution-program.md` when present on the assigned base;
 6. `.codex/skills/zapna-cloud-worker/SKILL.md` before using the cloud worker;
-   and
-7. every additional file named by the task invocation.
+7. `docs/agent-guides/spec-completion-contracts.md` and the registered
+   completion contracts of every declared dependency;
+8. `docs/agent-guides/selective-open-source-porting.md` for donor-code work;
+9. `docs/agent-guides/retained-hosted-stack.md` for integration or milestone
+   work;
+10. `docs/agent-guides/ui-device-e2e.md` for operator, picker, rider or device
+    UI work; and
+11. every additional file named by the task invocation.
 
 Do not use an older root-level specification when the authoritative version
 exists under `docs/specs`.
@@ -93,6 +99,9 @@ ceremonial agent review.
 - Prefer the codebase knowledge graph for code discovery. Index the repository
   first if needed. Fall back to `rg` for non-code files, literals, and
   insufficient graph results.
+- Load dependency completion contracts first. Reuse their exact public
+  interfaces, source heads, authority decisions, evidence receipts and known
+  blockers instead of rediscovering them.
 - Reuse accepted Phase 1 foundations and existing deep modules. Do not create
   parallel clients, transaction authorities, persistence models, webhook
   ledgers, stock authorities, runtime scaffolding, or generic platforms.
@@ -105,6 +114,21 @@ ceremonial agent review.
   explicitly assigns them.
 
 ## 6. Planning mode
+
+### Automatic blocker panel
+
+A blocked capsule does not stop the execution wave. Queue another ready
+capsule. For an in-scope plan mismatch, ownership seam, reversible UX decision,
+or minimal path expansion, dispatch one bounded Luna-max panel with product/UX,
+architecture/authority, and security/reliability viewpoints. The coordinator
+records the simplest safe decision and may approve a reversible plan amendment,
+path expansion, capsule split/reorder, donor-port choice, or accessible UX
+variant.
+
+Repair one owning invariant rather than open multiple ceremonial repair lanes.
+Only irreversible data loss, unavailable required external authority, or a
+genuine security contradiction requires user input. Legal/licensing decisions
+are recorded for the user and do not pause repository implementation.
 
 For `PLAN_CREATE`:
 
@@ -130,8 +154,9 @@ For `CAPSULE_EXECUTE` or `PLAN_EXECUTE`:
 
 - run `pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>` before editing;
 - if it returns `NOT_READY`, record the missing prerequisite in run state,
-  return without editing, and allow the coordinator to schedule another ready
-  capsule;
+  return without editing that capsule, and allow the coordinator to schedule
+  another ready capsule; a blocked capsule must not stop other independent
+  ready work;
 - implement only the assigned ready capsule;
 - follow the plan's ordered tasks and red/green checks;
 - do not invent architecture to fill a plan gap; report a material mismatch;
@@ -186,6 +211,12 @@ After capsule verification:
    and
 7. record P3 findings without blocking.
 
+Publish the capsule completion fragment defined by
+`docs/agent-guides/spec-completion-contracts.md`. The owning spec integration
+capsule aggregates registered fragments into the final spec-completion
+contract. Missing milestone or external evidence may yield `RELEASE_BLOCKED` or
+`EXTERNAL_E2E_BLOCKED`, but does not erase repository-complete source work.
+
 Use `REPO_COMPLETE`, `RELEASE_BLOCKED`, or `EXTERNAL_E2E_BLOCKED` for capsule
 completion. Only an explicitly assigned milestone/release reviewer issues
 `APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`.
@@ -203,6 +234,7 @@ The final report must include:
 - final worktree status and, only for the lifecycle owner, worker status; and
 - repository completion state, plus a production-readiness verdict only for an
   explicitly assigned milestone/release review.
+- completion fragment or aggregate contract path and its content hash.
 
 Never claim that a plan-only result is implemented or that a bounded slice is
 overall production ready.

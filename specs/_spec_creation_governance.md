@@ -1,18 +1,17 @@
-# Spec Creation Governance
+# Historical Spec Creation Governance
 
-This file is normative for new active `specs/**` specifications, including
-numbered V2 specs using `specs/V2-<NNN>-<slug>.md`. Spec authors and agents
-must apply this governance before choosing whether a capability is built
-internally, forked from open source, adapted from an open-source package, or
-delegated to a vendor reference implementation.
+> **Canonical-status correction (2026-08-03):** numbered V2 specifications
+> under this root `specs/` directory are historical inputs. Active Zapna
+> specifications live under `docs/specs`, whose ID registry, workflow map,
+> cross-spec guides, and current `AGENTS.md` govern new work. Nothing in this
+> file may override or reactivate a historical root specification.
 
-Existing active numbered specs currently run from V2-001 through V2-066. This
-governance does not make every numbered spec implementation-ready: deferred,
-default-off, legal/commercial-gated, owner-review-gated, release-gated, and
-evidence-gated specs remain gated until their own named requirements are met.
-Legacy `specs_v2/**`, worker directories, `rewritten_spec.md`,
-`readiness.json`, and `docs/specs/**` are provenance-only unless a specific
-archived migration task says otherwise.
+The research and reversible-adoption principles below remain useful reference
+material when they do not conflict with
+`docs/agent-guides/selective-open-source-porting.md`. For the active fulfilment
+milestone, that guide owns pinned provenance, allowlisted reuse, forbidden
+authorities, and the rule that user-owned legal decisions are recorded without
+pausing repository implementation.
 
 ## OSS/Vendor-First Rule
 

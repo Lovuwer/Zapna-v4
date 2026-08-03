@@ -1,669 +1,276 @@
 # Zapna Phase 1 Execution Program
 
-- **Status:** Accepted coordinator routing; refreshed after reviewed V2-004
-  remediation, not a production-readiness claim
-- **Original audited baseline:** local `main` at
-  `a507270071695e55d5a95200d35f02c1e519c106`
-- **Current consolidation checkpoint:** V2-004 review head
-  `dc08ad27b8e0082734c80a9a25bf02dd788af540`, merged unsquashed by
-  `09cd8fb0b5edb095210bbb298fc48009676556cb`
-- **Audit date:** 2026-07-23
-- **Refresh date:** 2026-07-25
-- **Current integration branch:** `codex/phase1-completed-integration`
-- **Current integration worktree:**
-  `C:\Users\Joel\.config\superpowers\worktrees\Zapna-v3-master\phase1-completed-integration`
+- **Status:** Coordinator routing contract; not an implementation plan or
+  production-readiness verdict.
+- **Audited source baseline:** `67a55eaddba5909cb68ee0c625abbf5df71b78cd`
+- **Audit date:** 2026-08-03
+- **Canonical specs:** `docs/specs`
 
-## 1. Purpose
+## Purpose
 
-This document is the coordinator's durable execution map for the active
-one-supermarket Phase 1.
+This is the continuous dependency order for completing the supermarket
+onboarding, import, picker, private logistics, rider, tracking, COD, exception,
+and operator-observation milestone. It distinguishes what exists from what the
+new contracts still require, routes independent work in parallel, and reserves
+shared/generated files for serialized integration.
 
-It answers:
+Use `docs/agent-guides/phase1-universal-agent-prompt.md` for every delegated
+capsule. A changed spec needs a current reviewed plan and `READY` capsule before
+production edits. A blocked capsule does not stop other independent ready work.
 
-- what is already implemented on the audited local baseline;
-- what exists only in another branch or worktree;
-- what has a usable plan, a stale plan, or no plan;
-- what must be repaired before implementation can safely continue;
-- which bounded slices may run in parallel;
-- which shared integration work must remain serialized;
-- what must merge, and in what order; and
-- which specifications are deferred or forbidden for Phase 1.
+## Audited Starting Point
 
-This program replaces the routing conclusions in the untracked
-`docs/plans/phase1-dependency-wave-router.md`. It does not edit or delete that
-user-authored file. This program becomes coordinator authority only after it is
-reviewed, accepted, and merged.
+The baseline already contains substantial reviewed foundations and import work:
 
-No specification is declared fully implemented or production ready by this
-document.
+| Surface | Starting state | Required delta |
+| --- | --- | --- |
+| V2-001/V2-004/V2-026/V2-050 | Merged foundations | Consume; do not duplicate workspace, Core/RLS/idempotency, auth, or contract/client authority. |
+| V2-029/V2-033 | Upload/scan/parse/import-kind substantially merged | Reuse the sheet pipeline; add only V2-029's bounded private `delivery_proof` compatibility before V2-028 POD integration. |
+| V2-035 | Mapping, Gemini boundary, profiles, reads, and real-smoke support merged | Add versioned master-taxonomy input/output constraints and stale-snapshot behavior. |
+| V2-025 | Validation, review/apply, durable outcome, and operator action coordinates substantially merged | Add taxonomy binding/revalidation and substitution/order handoff; preserve its publish authority. |
+| V2-024 | Catalog/stock and compatibility work substantially merged | Add the global two-level master taxonomy and store-listing references. |
+| V2-039 | Facts, persistence, reads, activation, and snapshot handoff merged | Consume as commercial authority; no new standalone V2-039 lane is expected unless readiness proves a real delta. |
+| V2-013 | Operator import control room and supporting contracts merged | Preserve it; add logistics/substitution/COD/exception projections later. |
+| V2-003 | Lifecycle policy exists | Extend only for accepted substitution/picker/delivery decisions. |
+| V2-068 | Partial order-root code exists | Complete multi-supermarket saved carts and atomic COD order admission after upstream contracts. |
+| V2-071 | Capacity policy/store exists | Consume as capacity authority. |
+| V2-074 | Specification only | Plan and implement onboarding, activation, one-outlet, and exclusive radius. |
+| V2-075 | Specification only | Plan and implement private Core/FleetOps integration and local fork. |
+| V2-015/V2-016 apps | Auth/client scaffolding only | Implement actual Zapna-owned rider and picker applications. |
+| V2-028/V2-057/V2-059/V2-072 | Missing or materially partial | Plan and implement active delivery, stock-count, substitution, and tracking contracts. |
 
-## 2. Authority and audited reality
+This inventory is a source audit, not a claim that any full product spec is
+production ready. Completion contracts created by later implementation replace
+these prose observations.
 
-When sources conflict, use this order:
-
-1. current repository `AGENTS.md`;
-2. `docs/specs/00-phase1-workflow-map.md`;
-3. the matching specification under `docs/specs`;
-4. `docs/agent-guides/v2-foundation-spec-usage.md`;
-5. a current, independently reviewed per-spec implementation plan;
-6. current code, migrations, tests, Git history, worktrees, and durable review
-   evidence;
-7. older reset packets, checklists, root-level `specs`, and historical plans.
-
-Important baseline facts:
-
-- Local `main` is `a507270071695e55d5a95200d35f02c1e519c106`.
-- The existing `origin/main` tracking ref is
-  `b528df5002b4acf5c11c7e0cd0e44734b8225541`; local `main` is 106 commits ahead.
-  No fetch was performed during the audit. Therefore local `main` is the
-  audited integration baseline, but not yet a remotely reconciled trunk.
-- `codex/phase1-reconciled-trunk` is 23 commits behind local `main` and is not
-  the current integration tip.
-- The root-level `specs/V2-*.md` files are older or broader duplicates.
-  `docs/specs` is the active specification authority.
-- Plan checkboxes and branch names are not proof of implementation or review.
-  Code, ancestry, immutable evidence, and current review policy control.
-- The active foundations are V2-001, V2-004, V2-026, and V2-050.
-- V2-048 is not an active Phase 1 foundation or dependency.
-- No current durable evidence supports an unconditional production-ready
-  verdict for the whole Phase 1 system.
-
-Older packets that retain V2-048 dependencies, call V2-033 unmerged, prescribe
-manual rider assignment, use PhonePe as the active provider, or broaden Phase 1
-into live ERP/POS integration are historical and must not drive execution.
-
-## 3. Status vocabulary
-
-| Status | Meaning |
-|---|---|
-| `MERGED_SLICE` | Bounded implementation is on the audited local baseline and may be consumed within its approved scope. |
-| `MERGED_PARTIAL` | Material implementation is on the baseline, but the current specification still has missing behavior or a required repair. |
-| `BRANCH_ONLY` | Valuable commits exist outside the baseline. They must be reconciled and freshly reviewed; they must not be restarted or merged wholesale. |
-| `PLAN_ONLY_REVIEWED` | An executable, independently reviewed plan exists, but implementation has not started. |
-| `PLAN_ONLY_BLOCKED` | A plan exists, but it is stale, unreviewed, review-blocked, or conflicts with current authority. |
-| `PLAN_REQUIRED` | No current executable plan exists. Planning must precede implementation. |
-| `EXTERNAL_BLOCK` | Named owner, provider, staging, legal, security, or operational evidence is required and cannot be invented by an agent. |
-| `DEFERRED` | Deliberately outside active Phase 1. Absence is correct. |
-| `REFERENCE_ONLY` | The specification supplies rules or guardrails but does not own a new runtime product lane. |
-| `BLOCK_NOT_PRODUCTION_READY` | Work may be mergeable for a bounded slice but cannot be enabled or described as production ready. |
-
-`MERGED_SLICE`, passing unit tests, or a branch named `completion` never imply
-production readiness.
-
-## 4. Canonical ownership and dependency spine
+## Dependency Spine
 
 ```mermaid
 flowchart TD
-  F["V2-001 / V2-004 / V2-026 / V2-050<br/>release, runtime, auth, contracts"]
-  U["V2-029 upload"]
-  P["V2-033 parser and staging"]
-  M["V2-035 mapping suggestions"]
-  A["V2-025 approval and apply"]
-  C["V2-024 published catalog and read stock"]
-  D["V2-014 serviceability"]
-  X["V2-067 customer and addresses"]
-  G["V2-039 commercial facts"]
-  W["V2-071 windows and capacity"]
-  L["V2-003 lifecycle policy"]
-  K["V2-016 picker facts"]
-  R["V2-038 refund policy"]
-  O["V2-068 order root<br/>atomic order, stock, and capacity admission"]
-  PAY["V2-012 Razorpay execution"]
-  DEL["V2-028 delivery tasks"]
-  INV["V2-040 invoices"]
-  OPS["V2-013 operator adapters"]
+  F["Foundations V2-001/004/026/050"]
+  T["V2-024 master taxonomy"]
+  G["V2-014 exclusive serviceability module"]
+  O["V2-074 onboarding lifecycle + activation"]
+  S["V2-059 substitution + V2-003 decisions"]
+  U["V2-029 delivery-proof upload"]
+  L["V2-075 private logistics contract"]
+  M["V2-035 taxonomy mapping"]
+  A["V2-025 approval/apply revalidation"]
+  C["V2-067 context + V2-068 carts/order admission"]
+  P["V2-016 picker + V2-057 counts"]
+  D["V2-028 delivery task"]
+  R["V2-015 rider + V2-072 tracking"]
+  X["V2-038 exception/refund handoff"]
+  UI["V2-013 logistics operator surfaces"]
+  I["V2-050 contracts/clients/runtime integration"]
+  E["Retained stack + cross-app E2E"]
 
-  F --> U --> P --> M --> A --> C
-  F --> D
-  F --> X
+  F --> T
   F --> G
-  F --> W
-  C --> O
-  D --> O
-  X --> O
+  F --> O
+  F --> L
+  T --> O
   G --> O
-  W --> O
-  L --> O
-  K --> O
-  R --> O
-  O --> PAY
-  O --> DEL
-  O --> INV
-  O --> OPS
+  T --> S
+  F --> U
+  T --> M --> A
+  O --> C
+  T --> C
+  S --> C
+  A --> C
+  C --> P
+  C --> D
+  U --> D
+  L --> D
+  D --> R
+  P --> X
+  R --> X
+  P --> UI
+  R --> UI
+  X --> UI
+  C --> I
+  P --> I
+  R --> I
+  UI --> I --> E
 ```
 
-Ownership rules:
-
-- V2-024 owns published listing, price, and stock-read authority.
-- V2-025 owns approved import application into V2-024's existing authorities.
-- V2-068 alone owns transactional availability and atomic order admission.
-- V2-071 owns window/capacity policy and configuration; V2-068 owns
-  order-bound booking writes inside the order transaction.
-- V2-003 owns lifecycle decisions, not order persistence.
-- V2-016 owns picker task facts and policy, not the order transaction.
-- V2-038 owns refund eligibility and allocation policy; V2-068 owns atomic
-  obligation persistence; V2-012 owns provider refund execution.
-- V2-012 alone owns Razorpay calls, signatures, receipts, webhook claims, and
-  provider-attempt state. Provider I/O never occurs inside a database
-  transaction.
-- V2-039 alone owns the three commercial configuration facts and their
-  persistence. V2-068 snapshots and consumes them.
-- V2-050 owns public route lifecycle, OpenAPI, compatibility, and generated
-  clients.
-
-## 5. Complete specification inventory
-
-### 5.1 Foundations and reference surfaces
-
-| Spec | Audited state | Current decision and exact next action |
-|---|---|---|
-| V2-001 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Repo, app, CI, and release foundations exist. Live CI trust, immutable release, observability, smoke, rollback, and ownership evidence remain blocked. The dirty, divergent `codex/v2-001-repair` worktree is not consumable wholesale. Reuse main's conventions; reopen only for a named defect or final release-evidence tranche. |
-| V2-004 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 10–15 completed the accepted migration-authority remediation, owner-slice integration, immutable candidate evidence, and independent review. Do not reopen or rerun that repair. Create the separate reviewed idempotency retry/restart plan. Trusted-staging, rollback, preserved legacy-owner debt, and the future V2-068 consumer gate remain. |
-| V2-026 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Substantial identity adapter, capability, step-up, protected-action, and audit implementation exists. Consume it; do not create parallel auth. Production enablement needs trusted-staging auth, capacity, outage, and rollback evidence. |
-| V2-048 | `DEFERRED` | Not a Phase 1 foundation. Do not add feature-flag SDKs, experiments, rollout APIs, or a flag-platform dependency. |
-| V2-050 | `MERGED_SLICE`, `BLOCK_NOT_PRODUCTION_READY` | Route, OpenAPI, generated-client, compatibility, and mobile long-tail foundations exist. Historical approval is conditional/stale under current policy. Consume the foundation, but serialize every contract change through a later integration worktree. |
-| V2-051 | `DEFERRED` | No active event/outbox runtime. Existing plans are unchecked and depend on V2-048. Do not create generic ownerless events for Phase 1. |
-| V2-052 | `DEFERRED` | No retention runtime. Existing plans are blocked and assume V2-048. Do not implement destructive retention, legal holds, WORM, or compliance export in Phase 1. |
-
-### 5.2 Import, catalog, and stock-source path
-
-| Spec | Audited state | Current decision and exact next action |
-|---|---|---|
-| V2-024 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Catalog schema, domain, routes, OpenAPI, and client exist. Current spec additionally requires `catalog_kind=packaged\|fresh_produce` and `primary_image_state=pending\|ready\|blocked`; these are absent. Create a focused additive compatibility plan and later implement it without creating another catalog or stock authority. |
-| V2-025 | `PLAN_REQUIRED` | Import approval/apply authority is absent. The spec already owns `source_observed_at` and provenance; do not amend the spec merely to add them. First plan the provenance, whole-pack `N.000` conversion, stable listing lock order, and typed V2-068 rebase contract. Plan the full apply pipeline after V2-035. |
-| V2-029 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Upload, recovery, migrations, contracts, and generated client are merged, and V2-004 Plan 13 completed the preflight ownership decision. Current spec adds `fresh_produce_sheet`, its route, guard, and idempotency scope; code supports only stock sheets and product images. Create a compatibility plan split into product-owned and serialized contract-integration slices. |
-| V2-032 | `REFERENCE_ONLY`, `MERGED_SLICE` | Source-truth guardrail/diagnostic implementation exists. It is not a second mutation authority or a required product workflow service. Remove stale V2-048 assumptions from plans when touched. Its old GPT-5.4/dirty-checkout production verdict is not current evidence. No implementation lane is needed unless readiness is explicitly recertified. |
-| V2-033 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Parser, staging, jobs, migrations, routes, contracts, and client are merged. Current spec requires immutable `import_kind=stock_sheet\|fresh_produce_sheet` and kind-specific validation; these are absent. Create a focused compatibility plan, preserving existing parser/staging authority. |
-| V2-034 | `DEFERRED` | Do not build a local POS/ERP agent. |
-| V2-035 | `PLAN_REQUIRED` | Mapping suggestions are absent. The historical plan depends on V2-048 and is not executable. Create a current plan for deterministic suggestions over scrubbed V2-033 samples, separate profiles by import kind, a fake provider, and operator approval through V2-025. |
-| V2-036 | `DEFERRED` | Do not add automatic reconciliation. |
-| V2-037 | `REFERENCE_ONLY` | This is the onboarding step that consumes V2-029 → V2-033 → V2-035 → V2-025 → V2-024. Do not build a standalone connector or service. Verify this chain later in V2-017. |
-| V2-057 | `DEFERRED` | Physical reconciliation is outside active Phase 1. |
-| V2-065 | `DEFERRED` | Do not add Tally/local-agent writeback. |
-| V2-066 | `PLAN_REQUIRED` | The current narrow image workflow is absent and the old autonomous design is stale. Plan exactly one primary image, conservative allowlisted generation for generic produce, operator source material for specific or uncertain appearance, and reuse of V2-029 upload safety. Start after V2-024 identity/state and V2-025 approved listing identity exist. |
-
-The currently merged import path cannot satisfy the current fresh-produce
-workflow. The required compatibility sequence is:
-
-1. V2-029 accepts and protects `fresh_produce_sheet`.
-2. V2-033 persists and validates immutable `import_kind`.
-3. V2-024 adds catalog kind and primary-image state.
-4. V2-025 publishes provenance and the stock-rebase contract.
-5. V2-035 produces non-authoritative mapping suggestions.
-6. V2-025 applies an approved import to V2-024.
-7. V2-066 supplies the single primary image.
-8. V2-018 indexes the publishable result.
-9. V2-069 presents the typed storefront experience.
-
-### 5.3 Commerce, order, payment, and capacity
-
-| Spec | Audited state | Current decision and exact next action |
-|---|---|---|
-| V2-003 | `MERGED_SLICE`, product partial | The pure lifecycle decision module is implemented and independently slice-approved. Do not add another V2-003 persistence lane. Consume it inside V2-068's order transaction. |
-| V2-012 Razorpay | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–02 delivered forced-RLS payment persistence and Razorpay adapter primitives. V2-004 Plan 12 restored the exact-head PostgreSQL coverage and removed the repair-target skips. Amend and review the event-driven V2-068 bridge before later routes, webhooks, authorization, and refunds. |
-| V2-012 PhonePe | `DEFERRED` tombstone | PhonePe is retired. Preserve absence; Razorpay is the active provider. |
-| V2-038 | `PLAN_ONLY_BLOCKED` | Plan-only branch `9a1be2586c0014903eefe54edd8f442c8d2d6135` is stale and unreviewed. First merge the workflow-map correction that reconciles its stale count with the detailed V2-038/V2-012 specs. Then rebaseline and review it. Plan 01 is a pure policy slice. Plan 02 must follow reconciled V2-016 facts and join V2-068's atomic integration history. The resulting set has four refund reasons, including `late_capture_after_closed_order`. |
-| V2-039 | `PLAN_ONLY_BLOCKED` | Plan branch `23bcde6e3ce76e1c5745bf7043887fd696750e26` was Terra-reviewed but not independently review-clean. Review and merge the repaired plan set. It alone owns the three outlet commercial facts and migration `202607230039_v2_039_commercial_configuration.sql`. Remove the duplicate table/lock ownership from V2-068. |
-| V2-040 | `PLAN_REQUIRED` | Invoice/receipt/credit-note behavior is absent. Plan only after stable V2-068 completion, V2-012/V2-038 payment/refund facts, and V2-039 configuration. |
-| V2-045 | `DEFERRED` | No recurring orders. Explicit reorder only. |
-| V2-059 | `DEFERRED` | No substitution model, routes, or UI. Picker outcomes remain Picked or Unavailable. |
-| V2-068 | `BRANCH_ONLY`, `PLAN_ONLY_BLOCKED`, `BLOCK_NOT_PRODUCTION_READY` | Main has no `orderroot`. Reviewed Plans 01–04 exist only on stale branch history at `5acb6bd7460441831fc7976d849dd430417d4ae3`; sibling tips `e6484422150c83d2240ed4121a4f2aafa3f508c1` and `c4f21a0c076ad27b2cadfc3b3eb1304d5769e99b` diverge. The current spec changed, applied migration state is unknown, and Plan 03 duplicates V2-039 persistence. Create a clean reconciliation/extraction plan, audit applied state, resolve quote TTL and payment bridge contracts, remove duplicate authority, and freshly review Plans 01–04. Do not resume at Plan 05. |
-| V2-071 | `MERGED_PARTIAL`, `BLOCK_NOT_PRODUCTION_READY` | Plans 01–06 delivered window/capacity policy, schema/store, and advisory configuration. V2-004 Plan 14 bounded and independently reviewed the migration fixture. Order-bound booking, contract, runtime, and final evidence wait for V2-068. |
-
-V2-068's final transaction must atomically commit the order root, all stock
-commitments, exactly one capacity booking, the successful idempotency result
-and digest, audit, and required outbox facts—or commit none of them.
-
-Required lock order:
-
-1. V2-004 idempotency record;
-2. quote or existing order root;
-3. fulfilment window slot;
-4. listing-stock accounts in ascending `listing_id`;
-5. order, booking, and commitment child rows.
-
-After those locks are held, V2-068 rechecks server time and every expected
-version before it writes.
-
-### 5.4 Customer, staff, delivery, and operations
-
-| Spec | Audited state | Current decision and exact next action |
-|---|---|---|
-| V2-010 | `PLAN_REQUIRED` | `apps/customer-app` is a null product scaffold with accepted auth/runtime primitives. Plan after stable generated contracts. Do not invent screen-local domain authorities. |
-| V2-011 | `PLAN_REQUIRED` | Existing OTP routes are V2-026 foundation. A production MSG91 transport/provider, runtime configuration, and DLT evidence are absent. Plan the smallest transport adapter; do not create a general notification platform. |
-| V2-013 | `PLAN_REQUIRED` | `apps/operator-dashboard` is scaffolding. Plan a thin adapter over V2-024, V2-039, V2-071, and other owning modules; do not add product persistence. The earliest bounded adapter follows merged V2-039 activation. |
-| V2-014 | `PLAN_ONLY_BLOCKED` | Plan-only branch `4eb7119e62e527696b549546ef0d42e80b89f872` has no implementation and lacks required independent plan review. Reconcile and review it, then execute its persistence-free contract. Persistence waits for V2-004 migration authority. |
-| V2-015 | `PLAN_REQUIRED` | `apps/rider-app` is a null product scaffold. Plan after V2-028 task fixtures and generated client are stable. |
-| V2-016 | `BRANCH_ONLY`, `BLOCK_NOT_PRODUCTION_READY` | Branch `cd6150d2083ee8065f5cb534de4ad80b4139df5f` contains reviewed picker policy/schema Plans 01–04 plus an unreviewed V2-026 picker-membership follow-up. Reconcile only the owned commits onto a clean current base, rerun RLS/migration checks, and review the membership slice. Plan 05 remains blocked on the V2-011/V2-026 native-session condition. The picker app itself remains a null scaffold. |
-| V2-017 | `PLAN_REQUIRED`, final gate | Owns final onboarding/readiness proof, not runtime. Plan and run only after all active scopes have final reviews, rollback/recovery evidence, real actors/devices/providers, and merged integration. |
-| V2-018 | `PLAN_REQUIRED` | PostgreSQL catalog search is absent. Plan alias/ranking ownership first, then a focused query/index slice after V2-025 and V2-066. Do not introduce Meilisearch. |
-| V2-028 | `PLAN_REQUIRED` | Delivery-task authority, schema, atomic self-claim, routes, and clients are absent. Plan a data-only task/state/claim contract first. Use automatic pool release and rider self-claim, not manual assignment. Persistence waits for V2-004 remediation. |
-| V2-030 | `DEFERRED` | Retired into V2-013. Do not revive standalone platform admin. |
-| V2-067 | `PLAN_ONLY_BLOCKED` | Plan-only branch `4e6d7669a655cbb9e086c9b4de9ab580dd1edbfc` has no durable independent review and no implementation. Review/reconcile it, then execute the persistence-free facts/validation slice. Persistence waits for V2-004. |
-| V2-069 | `PLAN_REQUIRED` | Typed storefront presentation is absent. Plan after V2-018 search and V2-066 primary-image facts are stable. Consume V2-024; do not create another catalog. |
-| V2-070 | `PLAN_REQUIRED` | Customer location flow is absent. Plan after V2-014 serviceability and V2-067 confirmed-address interfaces merge. |
-| V2-072 | `DEFERRED` | No live rider tracking. Phase 1 uses bounded status polling. |
-| V2-073 | `DEFERRED` | No membership/support purchase or entitlement flow. V2-012 remains grocery-payment-only. |
-
-## 6. Repairs required before ordinary execution
-
-### 6.1 V2-004 migration-authority remediation
-
-Plans 10–15 are complete and review-clean for their bounded scope. The accepted
-single-project-owner contract is committed at
-`4ba7ab7c65322eaa1195d7ff984de044145df5ef`; it supersedes the original
-three-owner planning assumption. The reviewed chain is:
-
-- source candidate `4849ad2d54fb1094d0088172fddad3ee500e560f`;
-- implementation evidence `017f3a6e46d657f5afd215981352ab11b18abbd0`;
-- final review head `dc08ad27b8e0082734c80a9a25bf02dd788af540`.
-
-The final review found no valid P0–P2 and returned
-`slice_scope_verdict: APPROVE_SLICE_SCOPE`. Production readiness remains
-blocked. Do not rerun, squash, or rewrite this evidence-bound remediation.
-New product migrations may proceed only through this verified authority and
-their own current reviewed plans.
-
-### 6.2 V2-004 idempotency follow-up
-
-The code has a `failed_retryable` state, but the audited baseline lacks the
-planned safe restart and stored-response digest interfaces. First create and
-review a focused plan for:
-
-- retryable abort/restart;
-- prepared-commit failure recovery;
-- stored-response execution digest propagation; and
-- focused concurrency and Postgres evidence.
-
-The plan should remain bounded to the established
-`services/core/internal/idempotency` authority. It must not create a second
-transaction or request-deduplication authority.
-
-### 6.3 Plan-set and branch reconciliation
-
-These may be researched and repaired in parallel because they own different
-documentation paths:
-
-- V2-014: finish independent forensic plan review and correct valid findings.
-- V2-039: finish independent forensic plan review and remove any assumption
-  that V2-068 owns its table or lock.
-- V2-067: perform a durable independent plan review.
-- V2-038: after the workflow-map wording correction in Section 6.4 merges,
-  rebaseline the stale plan set and review it against four refund reasons and
-  current V2-016/V2-068 ownership.
-- V2-016: create a clean extraction/reconciliation plan for the reviewed policy
-  and schema commits plus the separately unreviewed V2-026 membership commit.
-- V2-068: reconcile divergent branches, current spec hash, migration applied
-  state, V2-039 ownership, quote TTL, idempotency, provenance, and payment
-  bridge before deciding which commits may be replayed.
-
-Do not cherry-pick an entire stale or mixed branch.
-
-### 6.4 Current-spec compatibility repairs
-
-Create independently executable, split plans for:
-
-- V2-024 catalog kind and primary-image state;
-- V2-029 fresh-produce upload kind;
-- V2-033 immutable import kind and kind-specific validation;
-- V2-025 provenance, whole-pack conversion, lock order, and rebase interface;
-- V2-012 committed event/payment-fact bridge to V2-068; and
-- `docs/specs/00-phase1-workflow-map.md` wording from three to four refund
-  reasons. Merge and review this correction before approving or merging the
-  V2-038 rebaseline.
-
-Shared route, OpenAPI, generated-client, runtime, and migration integration
-must be later explicit slices, not hidden inside product-domain worktrees.
-
-## 7. Corrected dependency waves
-
-Each wave is a gate. Work may start within a wave only when its listed
-prerequisites are true. The coordinator merges one completed, reviewed wave at
-a time.
-
-### Wave 0 — adopt the program and establish one baseline
-
-**Serial coordinator work**
-
-1. Independently review and accept this program.
-2. Decide whether local `main@a507270` will be published as the integration
-   baseline or reconciled to a freshly fetched remote ref.
-3. Record the exact baseline SHA.
-4. Rescan branches, worktrees, migration identifiers, dirty paths, and shared
-   integration reservations.
-5. Never use `codex/phase1-reconciled-trunk@4d29f1b` as the current tip.
-
-**Exit:** one clean, named, portable baseline from which all new worktrees are
-created.
-
-### Wave 1 — planning, forensic review, and safe existing repairs
-
-The following lanes may run concurrently:
-
-| Lane | Worktree/branch convention | Output |
-|---|---|---|
-| V2-004 Plans 12, 13, 14 | Exact names in Section 6.1 | Reviewed repair commits held for Plan 15 |
-| V2-004 Plan 15 Tasks 1–2 | `V2-004-forward-integration` / `codex/v2-004-forward-integration` | Real accepted `AUTHORITY_CONTRACT_SHA`, or a durable external block |
-| V2-004 idempotency | `V2-004-idempotency-followup` / `codex/v2-004-idempotency-followup-plan` | Reviewed executable plan |
-| V2-014 plan review | `V2-014-plan-review-current` / `codex/v2-014-plan-review-current` | Current reviewed plan set |
-| V2-039 plan review | `V2-039-plan-review-current` / `codex/v2-039-plan-review-current` | Current reviewed plan set |
-| V2-067 plan review | `V2-067-plan-review-current` / `codex/v2-067-plan-review-current` | Current reviewed plan set |
-| V2-038 plan refresh | `V2-038-plan-refresh` / `codex/v2-038-plan-refresh` | Rebased reviewed plan set |
-| V2-016 reconciliation planning | `V2-016-reconciliation-plan` / `codex/v2-016-reconciliation-plan` | Commit-by-commit extraction and review plan |
-| V2-068 reconciliation planning | `V2-068-reconciliation-plan` / `codex/v2-068-reconciliation-plan` | Current plan set and branch disposition |
-| V2-012 bridge amendment | `V2-012-orderroot-bridge-plan` / `codex/v2-012-orderroot-bridge-plan` | Reviewed bridge amendment/plan |
-| Import compatibility planning | One worktree each for V2-024, V2-029, V2-033, V2-025 | Four disjoint reviewed plan sets |
-
-Plan 11 remains waiting until the Plan 15 lane produces
-`AUTHORITY_CONTRACT_SHA`; it then starts from that commit in the exact
-worktree/branch named in Section 6.1.
-
-**Merge order:** review-only/spec corrections first; then plan-only branches.
-Inside the V2-004 lane, Plan 15 Tasks 1–2 precede Plan 11, after which the exact
-integration order is Plan 13 → Plan 14 → Plan 12 → Plan 11 → Plan 15 Tasks
-3–9. No production code from V2-016 or V2-068 merges in this wave.
-
-**Exit:** every Wave 2 implementation target has a current, independently
-reviewed, executable plan with exact ownership and verification commands.
-
-### Wave 2 — persistence-free contracts and foundation behavior
-
-After Wave 1 plans merge, these product-owned slices may execute concurrently
-in separate worktrees:
-
-- V2-004 idempotency retry/restart and stored-response digest;
-- V2-014 pure serviceability facts/decision contract;
-- V2-067 pure customer/address facts and validation;
-- V2-039 pure commercial facts and validation;
-- V2-038 Plan 01 pure refund policy;
-- the reviewed V2-016 policy slice, replayed only if reconciliation confirms
-  its exact bytes remain valid;
-- V2-025 provenance/rebase interfaces without persistence;
-- persistence-free V2-024/V2-029/V2-033 type/fixture compatibility where the
-  accepted plans make it independently testable.
-
-Each branch owns only its deep module, tests, and fixtures. It must not edit
-shared routes, OpenAPI, generated clients, runtime wiring, jobs, SQLC output, or
-release evidence.
-
-**Wait:** all new product migrations, V2-068 schema replay, public routes, and
-app work.
-
-**Merge order:** V2-004 idempotency first; then disjoint fact/contract slices
-in any reviewed order. Rebase and rerun focused cloud verification immediately
-before each merge.
-
-**Exit:** stable, merged domain facts and retry behavior, with no duplicate
-authority.
-
-### Wave 3 — migration authority and disjoint persistence
-
-This wave opens only after V2-004 Plan 15 closes and migration authority is
-genuinely accepted, implemented, verified, and independently reviewed.
-
-Disjoint persistence slices may then run concurrently if their plans reserve
-unique migration identifiers and paths:
-
-- V2-014 serviceability store/RLS;
-- V2-067 customer/address store/RLS;
-- V2-039 commercial configuration store/RLS at `202607230039`;
-- V2-024 catalog compatibility migration;
-- V2-029 fresh-produce upload compatibility migration;
-- V2-033 import-kind compatibility migration;
-- V2-025 provenance/apply foundation;
-- reconciled V2-016 picker schema and separately reviewed V2-026 membership.
-
-Before creating any worktree, run a fresh global migration-ID and applied-state
-scan. A dependency available only in an unmerged worktree is forbidden.
-
-**Merge order:** foundations and owner contracts first; then disjoint
-persistence branches; then fresh combined migration/RLS review. V2-039 must
-merge before V2-068 schema reconciliation.
-
-**Exit:** all facts needed by V2-068 are consumable from the integration
-baseline.
-
-### Wave 4 — reconcile V2-068 Plans 01–04
-
-This is a serial, nondeployable reconciliation lane:
-
-1. audit whether any V2-068 migration was applied outside Git;
-2. adjudicate `5acb6bd`, `e648442`, and `c4f21a0` commit by commit;
-3. replay only owned, current-spec-compatible commits;
-4. remove V2-039 table, migration, and advisory-lock ownership;
-5. bind the accepted V2-004 migration and idempotency contracts;
-6. record the dependency-router owner decision required by the current V2-068
-   specification and obtain explicit V2-068 owner acceptance of the exact
-   migration-authority proposal/hash;
-7. bind V2-025 provenance/rebase interfaces;
-8. record the exact quote TTL decision;
-9. bind the corrected V2-012 event/payment-fact bridge;
-10. rerun all plan-required cloud verification; and
-11. independently review the reconciled contract and schema.
-
-Reserve the V2-068 migration sequence only after the global scan. Do not
-partially deploy this history.
-
-**Exit:** a clean, reviewed orderroot base on the integration baseline.
-
-### Wave 5 — V2-068 quote and stock behavior
-
-Execute the current equivalents of V2-068 Plans 05–08 only after current
-V2-014, V2-067, V2-039, V2-071, V2-024, and V2-025 facts are merged.
-
-Product-owned quote and stock-rebase slices may be split into parallel
-worktrees only when their owned paths and migrations are disjoint. They must
-rejoin through a dedicated V2-068 integration worktree before review.
-
-**Exit:** quote, price snapshot, serviceability, address version, capacity
-advice, provenance, and stock-rebase contracts are current and reviewed.
-
-### Wave 6 — atomic order, capacity, picking, and refund obligations
-
-This is one coordinated integration history:
-
-- V2-068 order admission/transaction;
-- V2-071 order-bound booking and exact-once release;
-- V2-038 refund-obligation persistence;
-- V2-003 lifecycle decisions; and
-- reconciled V2-016 picker facts.
-
-Pure owner modules may prepare disjoint commits, but the transaction seam,
-migrations, lock order, failure behavior, and combined review are serial.
-
-**Exit:** one reviewed transaction proves all-or-nothing order, stock,
-capacity, idempotency, audit, and outbox behavior.
-
-### Wave 7 — serialized public contracts and runtime wiring
-
-Only one integration worktree at a time may edit shared contract/runtime
-surfaces. Recommended serial order:
-
-1. V2-068 order/cart contract;
-2. V2-071 window contract;
-3. V2-068 context/runtime composition;
-4. V2-014/V2-067 customer-facing contract additions;
-5. V2-016 staff contract;
-6. V2-012 payment contract.
-
-Run V2-050 compatibility and generated-client gates after each accepted
-contract tranche. Never allow product worktrees to regenerate shared snapshots.
-
-**Exit:** one coherent OpenAPI/client/runtime state on the integration baseline.
-
-### Wave 8 — Razorpay and refund execution
-
-After the corrected bridge and orderroot facts merge:
-
-- execute V2-012 authorization, webhook, reconciliation, and receipt slices;
-- execute V2-038 provider-refund acceptance and orchestration;
-- keep provider calls outside database transactions;
-- persist unknown outcomes and reconcile them; and
-- preserve V2-012 as the sole provider-attempt owner.
-
-V2-012 final readiness remains blocked until real provider/staging evidence
-exists.
-
-### Wave 9 — fulfilment, delivery, operators, and apps
-
-Plan creation may begin earlier, but implementation consumes only merged
-contracts:
-
-1. finish V2-016 picker workflow and picker app;
-2. implement V2-028 delivery-task policy, persistence, self-claim, contract,
-   and runtime;
-3. implement V2-070 location flow after V2-014/V2-067;
-4. implement V2-013 operator adapters without new domain authorities;
-5. implement V2-011 MSG91 transport;
-6. implement V2-010 customer app against generated fixtures/clients;
-7. implement V2-015 rider app against V2-028; and
-8. plan and implement V2-040 after completion/refund facts stabilize.
-
-App screen work may fan out only after fixtures and generated clients merge.
-
-### Wave 10 — import/catalog customer-visible completion
-
-This track may run in parallel with Waves 4–9 when its own prerequisites are
-merged and it does not touch reserved shared files:
-
-1. V2-029 fresh-produce compatibility;
-2. V2-033 import-kind compatibility;
-3. V2-024 catalog/image-state compatibility;
-4. V2-025 provenance contract;
-5. V2-035 mapping suggestions;
-6. V2-025 full approval/apply;
-7. V2-066 primary image;
-8. V2-018 PostgreSQL search;
-9. V2-069 typed storefront.
-
-Contract and runtime portions rejoin the serialized Wave 7 lane.
-
-### Wave 11 — onboarding and production-readiness gate
-
-V2-017 is last.
-
-It verifies the actual one-store upload → parse → map → approve → publish →
-shop → reserve → pay → pick → handoff → deliver/collect → refund/invoice flow,
-including rollback, recovery, observability, real actors/devices/providers,
-security/privacy, and owner acceptance.
-
-Only an independent GPT-5.6 Terra production-readiness reviewer may emit:
-
-- `APPROVE_PRODUCTION_READY`; or
-- `BLOCK_NOT_PRODUCTION_READY`.
-
-Conditional approval is a block.
-
-## 8. Shared and generated-file reservations
-
-Product-domain worktrees must not independently edit:
-
-- `services/core/internal/api/openapi.go`;
-- `services/core/internal/api/openapi_test.go`;
-- `services/core/internal/api/problem.go`;
-- `services/core/internal/api/route_record.go`;
-- `services/core/internal/api/route_record_test.go`;
-- `services/core/internal/apiversioning/**`;
-- `services/core/internal/authz/capability.go`;
-- `services/core/internal/httpserver/**`;
-- `services/core/cmd/core/**`;
-- `services/core/internal/jobs/**` and shared job registration;
-- `services/core/internal/observability/**`;
-- `services/core/internal/db/queries/**`, SQL query sources, and SQLC
-  configuration/output;
-- global route-registry migrations;
-- `packages/api-contracts/openapi/**`;
-- `packages/api-contracts/fixtures/**`;
-- OpenAPI compatibility baselines and aliases;
-- `packages/api-client-ts/src/generated/core.ts`;
-- the generated-client manifest and other generated clients/manifests;
-- repository-wide release/readiness evidence; or
-- another specification's owned migration, store, table, lock, fixture, or
-  transaction.
-
-Those files belong to an explicit later contract or runtime-integration
-worktree. Integration plans may wire already-complete behavior; they may not
-hide unfinished product logic.
-
-Every migration-owning plan must reserve an identifier and rescan the complete
-integration baseline immediately before implementation and merge.
-
-## 9. Worktree, review, verification, and merge protocol
-
-For every coordinator-issued task:
-
-1. inspect current Git, worktrees, spec, plan, implementation, and durable
-   evidence;
-2. choose a plan-creation prompt when the plan is absent, stale, unreviewed, or
-   mismatched; otherwise issue a plan-execution prompt adapted to the exact
-   slice;
-3. acknowledge and follow
-   `docs/agent-guides/model-orchestration.md`, repository `AGENTS.md`, and the
-   assigned Ponytail/Superpowers and technology skills;
-4. create a clean isolated worktree from the coordinator-recorded baseline
-   using `codex/<canonical-slice>` naming;
-5. preserve all user-authored and unrelated changes;
-6. implement only the assigned owned paths and migration identifiers;
-7. treat contracts available only in unmerged worktrees as forbidden;
-8. use the Zapna cloud worker for builds, tests, lint, generation, migrations,
-   and diagnostics; local work is limited to source/docs/Git inspection and
-   edits;
-9. run only the exact plan-required commands, with command, exit code, summary,
-   and artifact paths recorded;
-10. terminate the shared cloud worker after each serialized verification
-    session, except that V2-004 Plans 11–15 follow Plan 10's stricter shared
-    lifecycle: individual lanes neither start nor stop the worker, the named
-    verification coordinator queues all remote commands, and that coordinator
-    performs the final termination;
-11. obtain independent model review for every implementation, using separable
-    reviewers for security/RLS, transactions/failures, and contracts when
-    warranted;
-12. correct valid P0–P2 findings, rerun focused verification, and repeat review
-    until no material finding remains;
-13. merge reviewed commits, not dirty worktrees or entire mixed branches;
-14. rebase/reconcile and rerun focused verification immediately before merge;
-15. update this program after each accepted merge; and
-16. advance only one dependency wave at a time.
-
-If an independent GPT-5.6 Sol review is accidentally used where Luna was
-requested, accept the valid independent review and do not repeat it solely for
-the label. Do not substitute weaker prohibited review evidence.
-
-## 10. Dirty and stale worktree quarantine
-
-Preserve and do not use these as integration bases:
-
-- local main's untracked `docs/plans/phase1-dependency-wave-router.md`;
-- dirty, highly divergent `codex/v2-001-repair`;
-- `codex/v2-024-pr` with a modified
-  `services/core/internal/db/tenant_context.go`;
-- dirty `codex/spec-worktree-orchestration`;
-- detached V2-004 worktrees containing untracked evidence;
-- detached/alternate V2-024 reviewer histories;
-- disconnected `codex/execute-v2-*` snapshot branches; and
-- stale mixed V2-016/V2-068 branches before commit-level reconciliation.
-
-No cleanup, reset, deletion, or overwrite is authorized by this program.
-
-## 11. Immediate coordinator action
-
-Do not begin a broad specification implementation yet.
-
-The immediate safe wave is:
-
-1. finish the clean local consolidation without overwriting the unrelated
-   dirty files on `main`;
-2. independently review and repair the committed but blocked V2-014, V2-039,
-   and V2-067 plan sets, and rebaseline/review V2-038;
-3. create and review the bounded V2-004 idempotency follow-up plan;
-4. create commit-level reconciliation plans for V2-016 and V2-068;
-5. create the V2-012 bridge and V2-024/V2-029/V2-033/V2-025 compatibility
-   plans; and
-6. merge only those reviewed planning outputs before issuing Wave 2
-   implementation prompts.
-
-After those outputs are independently reviewed and merged, the coordinator
-will issue bounded execution prompts for Wave 2 and identify the exact
-concurrent worktrees and merge order from the then-current baseline.
-
-This document intentionally contains no agent prompts.
+## Execution Waves
+
+### Wave 0 — Land and plan the accepted contracts
+
+1. Merge this reviewed specification package into the chosen integration base.
+2. Generate current implementation plans and ready capsules only for actual
+   deltas. Do not recreate plans for already merged behavior.
+3. Each plan names disjoint files, at most one migration per capsule, focused
+   edit/capsule gates, and its completion fragment.
+4. Pin and inspect the donor revisions through the selective-porting guide.
+   Resolve the OCA provenance pin before copying any OCA source.
+
+Wave 0 is serialized because it establishes ownership, migration reservations,
+public interfaces, and the dependency contract hashes consumed by every lane.
+
+### Wave 1 — Independent domain contracts and persistence
+
+These lanes may run concurrently in separate worktrees after their capsules are
+`READY`:
+
+- **A — V2-024 catalog contracts:** global two-level IDs/version, visible
+  inactive-empty categories, directed same-store substitute relationships,
+  RLS/ACL, and shared readers.
+- **B1 — V2-014:** center/radius configuration, geometry/non-overlap policy,
+  provider adapter, and resolver interface.
+- **B2 — V2-074 bootstrap/lifecycle:** applicant bootstrap, owner binding,
+  exactly one outlet, draft/configure/submit/reject/pause/close. Its activation
+  capsule starts only after A and B1 publish reviewed contracts.
+- **D — V2-075 Core boundary:** versioned command/fact envelopes, Core
+  outbox/inbox, validation/CAS, deterministic fallback, and fake adapter.
+- **E — `zapna-fleetops`:** local fork, pinned donor provenance, VROOM,
+  assignment/grouping/route/tracking adaptation and conformance tests.
+- **F — V2-057 domain only:** bounded session/count/variance rules,
+  persistence, and the data-only `PhysicalCountDecision` contract. It does not
+  apply canonical stock in this wave. Its picker scan UI waits for V2-016's
+  shared handler and does not block V2-016.
+
+Lanes D and E publish a narrow contract to each other but own different
+repositories. No app, dashboard, OpenAPI snapshot, generated client, central
+HTTP wiring, or retained-stack manifest is edited in Wave 1.
+
+### Wave 2 — Consumers of the new authorities
+
+Start a lane only when its named dependency completion contracts are registered:
+
+- V2-035 taxonomy-aware deterministic/Gemini mapping after Wave 1A.
+- V2-025 taxonomy revalidation/approval after V2-035 and Wave 1A.
+- V2-059/V2-003 checkout preference, V2-024-approved substitute candidates,
+  picker lifecycle decisions, and unavailable/refund handoff after Wave 1A.
+- V2-029 private `delivery_proof` upload/scan/read compatibility after the
+  reviewed V2-028 task/POD binding contract. It extends the existing upload
+  authority only and must finish before V2-028's POD completion capsule.
+- V2-067 supermarket resolution and saved-cart context after the reviewed
+  V2-074 activation contract.
+- V2-068 per-supermarket carts and atomic COD order/stock/capacity admission
+  after V2-025, V2-067, V2-039, V2-059, and V2-071 contracts.
+- V2-068 `ApplyPhysicalCountDecision` plus V2-057 approval-route integration
+  after Wave 1F publishes the decision contract and the V2-068 stock-account
+  seam is present. This may precede full cart/order admission but uses the same
+  canonical account lock/transaction authority.
+- V2-016 picker task persistence/API, barcode handler, positive integer
+  `picked_weight_g` fact, shortage/substitution/pack/handoff/offline command
+  queue after V2-068 and V2-059.
+- V2-028 delivery task/outbox, multi-delivery assignment acceptance, fallback,
+  COD/POD/failure/return facts after V2-068 and Wave 1D; its POD capsule also
+  waits for the V2-029 delivery-proof compatibility above.
+- V2-072 privacy-safe tracking storage/read projection after V2-028 and the
+  V2-075 tracking fact contract.
+
+The product-domain lanes may be parallel when paths and migrations are disjoint.
+Mapping must merge before approval revalidation; approval must merge before
+order admission; order admission must merge before picker/delivery consumers.
+
+### Wave 3 — Zapna-owned applications and operator surfaces
+
+Run these in parallel after their APIs are contract-stable:
+
+- V2-016 Android picker application.
+- V2-057 bounded count screens after V2-016 publishes the shared scan handler.
+- V2-015 Android rider application.
+- V2-013 operator picker/rider/assignment/route/tracking/substitution/COD/
+  exception projections.
+- V2-038 unavailable-line, failed-delivery return-to-store, and refund-policy
+  handoff.
+
+Picker and rider use Expo SDK 56, official Expo modules, and the Zapna generated
+client. UI lanes may own local screen/navigation/test files but not generated
+clients or public contract snapshots. V2-013 calls Core only and never FleetOps.
+
+### Wave 4 — Serialized contract and runtime integration
+
+In one integration worktree:
+
+1. Merge reviewed lane heads in dependency order.
+2. Resolve only genuine conflicts without dropping owner changes.
+3. Publish V2-050 routes, OpenAPI, generated TypeScript clients, capabilities,
+   central HTTP wiring, shared job registration, and app/dashboard client
+   adoption.
+4. Connect the private V2-075 adapter, River workers, and official migrations
+   to one Core runtime.
+5. Aggregate capsule fragments into registered Spec Completion Contracts.
+6. Run batch migration/security/contract/generated-client gates once.
+
+No unfinished business logic may be hidden in this integration wave.
+
+### Wave 5 — Retained hosted stack and E2E
+
+Use `docs/agent-guides/retained-hosted-stack.md` and
+`docs/agent-guides/ui-device-e2e.md`.
+
+The integration owner creates one retained stack containing one Core build, one
+Core Postgres database with all migrations and River tables, upload/scan/parser/
+mapping/apply, onboarding/serviceability, COD/order, picker, private FleetOps/
+VROOM, rider/tracking, and the existing operator dashboard.
+
+Run the golden journey:
+
+```text
+register/activate supermarket
+-> upload/scan/parse workbook
+-> map/review/apply
+-> assert taxonomy/catalog/stock
+-> resolve customer address
+-> create COD order
+-> picker scan/substitute/pack/handoff
+-> Core outbox
+-> FleetOps assignment/grouped route
+-> Core accepts facts
+-> rider tracking/POD/COD/delivery
+-> operator projections
+-> FleetOps outage fallback
+-> restart/replay
+-> zero-duplicate reconciliation
+```
+
+Run Android picker/rider journeys with Agent Device and the emulator, and the
+operator walkthrough with browser/computer use. Repair every material UI issue
+with a deterministic regression test, then rerun only affected journeys.
+
+The milestone completes only with the required UI receipts and a retained-stack
+`VERIFIED` receipt bound to exact source, images, schema, fixture, client, and
+manifest hashes.
+
+## Shared-File Reservation
+
+Only Wave 4 or a specifically assigned contract capsule may edit:
+
+- global OpenAPI snapshots and route registries;
+- generated TypeScript clients;
+- central Core HTTP wiring;
+- shared River/job registration;
+- SQLC-generated output;
+- root workspace/app native dependency policy;
+- retained-stack manifests and final golden fixtures;
+- aggregate Spec Completion Contract registries.
+
+Product lanes publish typed local contracts/fakes and focused tests without
+claiming these paths.
+
+## Blocker Routing
+
+- `NOT_READY`: record the exact missing contract and queue its owning capsule;
+  continue other ready lanes.
+- Plan mismatch or minimal owned-path expansion: one Luna-max architecture/
+  security/UX panel may select a reversible in-scope amendment. Repair one
+  owning invariant, not multiple ceremonial repair lanes.
+- Missing external provider credentials: use a contract-faithful fake for
+  repository verification and report `EXTERNAL_E2E_BLOCKED`; continue all other
+  repository work.
+- Missing staging, rollback, telemetry, or operational evidence:
+  `RELEASE_BLOCKED`, not source-incomplete.
+- Irreversible retained-data mutation or a real security contradiction blocks
+  only that lane and requires user authority.
+
+## Final Merge Boundary
+
+The dedicated fulfilment integration branch may be reviewed and committed but
+must not be merged into `main`, pushed, deployed, published, or released unless
+the user separately authorizes that action. Preserve the unsquashed dependency
+and receipt-bound history.

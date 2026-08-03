@@ -8,7 +8,7 @@
 > substitution is permitted. Production readiness remains an
 > independent verdict from the implementation owner.
 
-**Goal:** Implement the one-supermarket Phase 1 validate, preview, decide,
+**Goal:** Implement the multi-supermarket, one-store-per-tenant Phase 1 validate, preview, decide,
 approve, and apply workflow on the accepted V2-004, V2-024, V2-026, and V2-050
 foundations without internal HTTP, nested tenant transactions, or a second
 catalog/stock authority.

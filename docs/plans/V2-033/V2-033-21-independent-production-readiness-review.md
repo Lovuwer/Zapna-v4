@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently decide whether the active V2-033 CSV/XLSX parser and staging boundary is production ready for the one-supermarket pilot.
+**Goal:** Independently decide whether the active V2-033 CSV/XLSX parser and
+staging boundary is production ready for the tenant-isolated,
+one-store-per-tenant Phase 1 scope.
 
 **Architecture:** This review/evidence slice makes no feature changes. Independent Terra and Luna reviewers evaluate the active spec, the full draft PR, all paired slice reviews, fresh verification, pilot fixtures, V2-029 integration, security/privacy evidence, and trusted rollback drills before one allowed verdict is recorded.
 
@@ -45,7 +47,9 @@ Judge only the active `docs/specs/V2-033...` Phase 1 scope. The supplemental com
 
 ## Tasks
 
-- [ ] Verify Plans 01-20 were executed in order on the single draft PR, every implementation slice has a fresh paired review, and no repeated failure class remains without an executable invariant.
+- [ ] Verify Plans 01-20 are present in accepted reviewed history, every
+  implementation capsule has the required independent review, and no repeated
+  failure class remains without an executable invariant.
 - [ ] Run a Terra `xhigh` full-system review for source precedence, architecture, data/authority flow, failure modes, rollback, operations, and declared-scope completeness.
 - [ ] Run independent Luna `xhigh` reviews with bounded focuses: schema/RLS/raw access; parser/XLSX/resource safety; auth/idempotency/worker atomicity; contracts/privacy/forbidden scope; operations/rollback/evidence.
 - [ ] Confirm clean CSV/XLSX become immutable staged rows with ordered source evidence, deterministic hashes, safe candidates, exact counts, and no partial visibility.

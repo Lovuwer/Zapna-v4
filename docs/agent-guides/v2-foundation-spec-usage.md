@@ -10,12 +10,15 @@ the accepted foundations instead of creating parallel foundations.
 
 - `AGENTS.md`
 - `docs/specs/00-phase1-workflow-map.md`
-- `docs/plans/single-supermarket-v3-reset/01-spec-rewrite-map.md`
+- `docs/plans/phase1-execution-program.md`
+- `docs/specs/_spec-id-registry.json`
 - `docs/plans/V2-001-00-plan-index.md`
 - `docs/plans/V2-004/V2-004-00-plan-index.md`
 - `docs/plans/V2-026/V2-026-00-plan-index.md`
 - `docs/plans/V2-050/V2-050-00-plan-index.md`
 - `docs/plans/V2-048-feature-flags-kill-switches/V2-048-00-plan-index.md`
+- `docs/specs/V2-074-self-service-supermarket-onboarding-and-activation.md`
+- `docs/specs/V2-075-private-fleetops-vroom-logistics-subsystem.md`
 
 ## Foundation Ownership Map
 
@@ -26,6 +29,8 @@ the accepted foundations instead of creating parallel foundations.
 | Auth, roles, capabilities, step-up, protected actions, support recovery, audit discipline | `V2-026` | Use existing capability and authorization contracts before inventing roles, auth middleware, or approval flows. |
 | `/v1` route lifecycle, OpenAPI, generated TypeScript clients, mobile compatibility, rollout/version policy | `V2-050` | Use the existing route registry, OpenAPI, generated-client, and compatibility gates for public or app-facing APIs. |
 | Feature flags and kill switches | `V2-048` is partial/non-default for active Phase 1 | Do not use V2-048 as a Phase 1 dependency unless an accepted future spec explicitly reopens that scope. |
+| Supermarket tenant onboarding, one-outlet activation and exclusive serviceability | `V2-074` | Extend the accepted tenant/auth/location foundations. Do not create a chain, multi-outlet, second identity or alternate platform-admin authority. |
+| Private logistics computation and VROOM integration | `V2-075` | Keep assignment/route/tracking computation behind the Core adapter. Core owns delivery state; apps never call FleetOps. |
 
 ## Phase 1 Decision Rules
 
@@ -44,6 +49,14 @@ the accepted foundations instead of creating parallel foundations.
   record that a future accepted spec must reopen V2-048 scope.
 - If touching mobile apps, use the canonical V2-001 paths:
   `apps/customer-app`, `apps/picker-app`, and `apps/rider-app`.
+- If onboarding a supermarket, use V2-074's one-tenant/one-outlet lifecycle and
+  V2-026 capabilities. Platform-owner mutations use V2-050's `/v1/admin`
+  namespace; private CLI commands call the same service boundary.
+- If computing assignments, grouped routes or tracking, use V2-075's private
+  adapter and versioned facts. Do not let FleetOps, VROOM, mobile apps or
+  dashboards mutate canonical delivery state.
+- If a dependency is complete, load its registered completion contract before
+  code discovery. See `spec-completion-contracts.md`.
 - If an older or future spec looks useful, check whether the Phase 1 workflow map
   marks it active, reference-only, deferred, or retired before using it.
 
@@ -63,6 +76,11 @@ Do not introduce these unless an accepted future spec explicitly reopens them:
   products outside accepted Phase 1 scope.
 - Legacy payment-provider naming or new payment-provider abstractions when
   Razorpay/manual payment is the active direction.
+- Multi-outlet chains, shared worker pools across supermarkets, cross-store
+  carts, overlapping active service areas, or a second supermarket-routing
+  authority.
+- Direct mobile/dashboard access to FleetOps or imports of Fleetbase IAM,
+  catalog, customer, order, payment or administration authority.
 
 ## Pre-Implementation Checklist
 
@@ -82,6 +100,7 @@ the work touches foundation-owned behavior:
 - Existing files/routes/gates extended:
 - New foundation introduced: No
 - If any new foundation is proposed, accepted spec that reopens the scope:
+- Dependency completion contracts loaded:
 ```
 
 The expected default for "New foundation introduced" is `No`. If the answer is

@@ -163,6 +163,14 @@ Additional rules:
   repeated findings.
 - Keep review prompts and rereviews bounded to the declared slice and changed
   risk surface; unrelated exploration requires a separately authorized task.
+- A blocked capsule never pauses unrelated ready work. For a reversible
+  in-scope ownership/plan/UX mismatch, use one Luna-max panel spanning
+  product/UX, architecture/authority, and security/reliability, then record the
+  coordinator's smallest safe decision. Do not multiply one shared invariant
+  into ceremonial repair lanes.
+- User-owned legal/licensing decisions are recorded as release considerations,
+  not repository-implementation blockers. Provenance must still identify the
+  exact source before code is copied.
 
 ## Completion And Release Readiness
 

@@ -6,6 +6,14 @@
 **Architecture:** The registry is migration-seeded, reviewed by security, and exported later into generated Go and TypeScript artifacts. Production mutation remains disabled because initial rows are `enabled = false`, `enforcement_mode = shadow`, and `registry_version = 1`.
 **Tech Stack:** Postgres 16.8, SQL migrations, sqlc, Go 1.26.4, existing route metadata and DB gate tooling.
 
+> **Post-baseline contract note (2026-08-03):** this plan records the immutable
+> original seed and must not be edited into a rewrite of its applied migration.
+> New canonical rows in `specs/_step_up_action_registry.md` for V2-024, V2-028,
+> V2-057, V2-071, and V2-074 require one later additive V2-026 registry capsule and
+> migration in the serialized V2-050 contract-integration wave. Until that
+> reviewed migration, route metadata, generated guards, permission denials, and
+> route-diff tests land, those protected routes remain fail-closed.
+
 ---
 
 ## Source Inputs

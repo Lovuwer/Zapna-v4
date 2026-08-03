@@ -232,5 +232,6 @@ guards.
 - [x] No route, capability, OpenAPI, generated client, shared runtime, parser,
   catalog, upload provider, or V2-048 behavior is added.
 - [x] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
-  `BLOCK_NOT_PRODUCTION_READY` pending Plan 16, V2-033 compatibility, Plan 08
-  live evidence, and Plan 09 review.
+  `BLOCK_NOT_PRODUCTION_READY` pending Plan 16, Plan 08 live evidence, and
+  Plan 09 review. V2-033 Plans 22-32 compatibility has landed and is not a
+  remaining blocker.

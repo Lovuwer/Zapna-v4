@@ -2,8 +2,8 @@ spec_id: V2-071
 title: Phase 1 Fulfilment Windows And Capacity
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review before merge/use
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-071: Phase 1 Fulfilment Windows And Capacity
 
@@ -34,9 +34,10 @@ commitments, and its fulfilment-window booking commit together.
 ## Out Of Scope
 
 - Temporary checkout holds, countdown timers, hold reapers, waitlists, priority
-  capacity, surge pricing, express promises, route optimization, batching, 3PL,
-  subscription capacity, multi-outlet pooling, or automated dispatch.
-- Delivery-task state, rider claim, pickup handoff, delivery, and failed-return
+  capacity, surge pricing, express promises, 3PL, subscription capacity, or
+  multi-outlet pooling. V2-075 owns private route optimization/grouping and
+  V2-028 owns automatic dispatch.
+- Delivery-task state, automatic rider assignment, pickup handoff, delivery, and failed-return
   recovery; V2-028 owns those.
 
 ## Module Seam
@@ -132,9 +133,9 @@ No provider call or internal HTTP request occurs while these locks are held.
 | Method | Route | Purpose |
 |---|---|---|
 | `GET` | `/v1/customer/fulfilment-windows?quote_id=&mode=` | List advisory today/tomorrow windows for delivery or enabled pickup. |
-| `GET` | `/v1/operator/fulfilment-window-templates` | Read outlet-scoped delivery/pickup configuration. |
+| `GET` | `/v1/operator/fulfilment-window-templates` | Read outlet-scoped delivery/pickup configuration under `operator.fulfilment_window.read`. |
 | `POST` | `/v1/operator/fulfilment-window-templates` | Create a versioned future configuration. Requires idempotency and expected version. |
-| `GET` | `/v1/operator/fulfilment-windows` | Read generated windows, booked counts, cutoff, and safe blockers. |
+| `GET` | `/v1/operator/fulfilment-windows` | Read generated windows, booked counts, cutoff, and safe blockers under `operator.fulfilment_window.read`. |
 | `POST` | `/v1/operator/fulfilment-windows/{slot_id}/close` | Stop future admissions without changing accepted orders. |
 
 The selected `slot_id` and `slot_version` travel in the V2-068 checkout quote
@@ -171,6 +172,14 @@ fulfilment_window.confirmed_orders_present
 | `fulfilment_windows.delivery.enabled` | off | Enables delivery-window reads and admissions. |
 | `fulfilment_windows.pickup.enabled` | off | Enables store-pickup reads and admissions. |
 | `fulfilment_windows.operator_config.enabled` | off | Enables protected future configuration changes. |
+
+The two operator mutations are V2-026 registered protected actions:
+`fulfilment_window_template_create` requires
+`operator.fulfilment_window_template.write`, and `fulfilment_window_close`
+requires `operator.fulfilment_window.close`. Both require target-bound fresh
+staff proof, exact tenant/store/outlet object predicates, expected version, and
+V2-004 idempotency. They remain fail-closed until the additive registry and
+generated route metadata land.
 
 Disabling admission never hides accepted bookings or blocks safe
 release/recovery.

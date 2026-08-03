@@ -49,9 +49,10 @@ Node.js 22.16.0, pnpm 10.12.1.
 - Release evidence owner: V2-001 and existing V2-029 Plans 08/09. This plan
   adds focused compatibility evidence only and does not run a second
   release-candidate session.
-- Forbidden/deferred specs considered: V2-048, V2-033 import-kind changes,
-  V2-025 approval/apply, generic upload/storage, second client generation,
-  parser behavior, and provider-specific branches remain excluded.
+- Forbidden/deferred specs considered: V2-048, V2-025 approval/apply, generic
+  upload/storage, second client generation, parser changes, and
+  provider-specific branches remain excluded. V2-033 Plans 22-32 import-kind
+  compatibility has landed and is a consumed dependency.
 - New foundation introduced: No.
 
 ## Mandatory Worker Skills
@@ -220,9 +221,9 @@ test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
   stale-fence takeover, audit failure, cancellation, recovery export/restore,
   rollback pause, and guarded resume without affecting ordinary stock/image or
   unrelated commerce.
-- [x] Prove V2-033 parser start remains a genuine downstream blocker until its
-  separately reviewed compatibility plan accepts the returned fresh kind. Do
-  not weaken the current V2-033 kind check in this slice.
+- [x] Prove the landed V2-033 Plans 22-32 parser path accepts the returned
+  `fresh_produce_sheet` kind through its published contract. Do not weaken or
+  duplicate the V2-033 kind check in this slice.
 
 ### Task 3: Extend The Safe Contract And OpenAPI Pipeline
 
@@ -257,7 +258,7 @@ test seam; V2-029 product packages retain no raw post-cutover Goose entrypoint.
   and reject identifiers, filenames, checksums, refs, endpoints, provider
   replies, or content.
 - [x] Extend the recovery command's kind validation to the three exact kinds
-  while retaining configured one-supermarket scope, maintenance fencing,
+  while retaining authenticated tenant/store/outlet scope, maintenance fencing,
   manifest validation, exact-version authority, and no HTTP recovery surface.
 - [x] Extend the rollback drill with a nonzero fresh-sheet sentinel alongside
   existing stock/image evidence. Prove pause blocks new fresh create/finalize
@@ -355,7 +356,7 @@ exit $LASTEXITCODE
   and plan executability.
 - [x] Obtain independent Terra xhigh review for normative spec alignment,
   V2-004/V2-050 ownership, product/integration seam, route-count authority,
-  downstream V2-033 blocker, and absence of parallel upload/storage/runtime
+  the consumed V2-033 contract, and absence of parallel upload/storage/runtime
   foundations.
 - [x] Prove or reproduce each proposed P0-P2 finding, repair confirmed findings
   minimally, rerun affected focused verification, and obtain fresh review until
@@ -378,10 +379,10 @@ exit $LASTEXITCODE
   kind with no storage/provider authority.
 - [x] Recovery, rollback, observability, and security gates recognize the third
   kind and remain fail closed.
-- [x] V2-033 parser acceptance remains explicitly blocked on its separately
-  owned compatibility plan; no parser code is changed here.
+- [x] The landed V2-033 Plans 22-32 parser compatibility accepts the fresh
+  kind through its published contract; no parser code is changed here.
 - [x] No V2-048 dependency, generic file manager, second router/client,
   provider branch, public raw object, or production-readiness claim is added.
 - [x] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
-  `BLOCK_NOT_PRODUCTION_READY` until existing Plans 08/09 and downstream
-  compatibility gates close.
+  `BLOCK_NOT_PRODUCTION_READY` until existing Plans 08/09 and remaining
+  downstream compatibility gates close.

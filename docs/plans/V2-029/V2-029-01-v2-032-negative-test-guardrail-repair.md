@@ -2,7 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Repair the aggregate V2-032 source-truth guardrail and establish the single draft PR that carries every later V2-029 implementation slice.
+**Goal:** Repair the aggregate V2-032 source-truth guardrail and establish the
+reviewed dependency head for later V2-029 execution capsules. The historical
+single-draft-PR instruction is superseded by current `AGENTS.md`: use one
+isolated worktree per ready capsule and do not push or open a PR without user
+authorization.
 
 **Architecture:** The defect is limited to `safeForbiddenContext` in the aggregate TypeScript gate. Its active-claim check remains first; the safe requirement context is extended to recognize the existing negative-test grammar. After the repair is verified, this plan creates the V2-029 draft PR; later plans add their verified commits to that one PR.
 

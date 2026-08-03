@@ -2,8 +2,8 @@ spec_id: V2-010
 title: Phase 1 Customer Android App
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-010: Phase 1 Customer Android App
 
@@ -23,7 +23,9 @@ win over fixtures or local state.
 - Android only, English only, INR, and the supermarket's Indian timezone.
 - Authenticate with +91 MSG91 SMS OTP before showing the storefront.
 - No guest mode, voice/WhatsApp OTP fallback, or open staff flow.
-- One supermarket/outlet; no store selector or QR/deep-link store routing.
+- The resolved supermarket context always names exactly one outlet; no raw
+  tenant/store header, QR/deep-link routing, or customer-designed store
+  selector is authoritative.
 - Google place search, map pin, and reverse geocoding for address UX.
 - Fixed typed Home/category/banner/rail layouts fed by backend-owned ordered
   content.
@@ -50,7 +52,7 @@ AI-generated copy or images cannot invent/change product identity or facts.
 
 Do not render membership, bank/card offers, wallet, rider tips, handling fees,
 ratings/reviews, voice search, live rider map, referrals, reels, shopping
-lists, wishlist/bookmarks, substitutions, coupons, behavioral personalization,
+lists, wishlist/bookmarks, coupons, behavioral personalization,
 support chat/tickets, or unsupported account menu items.
 
 ## Checkout UX
@@ -155,3 +157,28 @@ states, and Android back behavior for all critical journeys.
 - Forbidden/deferred: iOS, V2-048, guest mode, offline writes, push, live map,
   membership, promotions, ratings, personalization, and donor-state authority.
 - New foundation introduced: No.
+
+## V2-074 Multi-Supermarket Consumption Amendment
+
+The former one-supermarket launch bullets are superseded for the onboarding
+contract. The app consumes a generated supermarket context, a global customer
+identity/address, one supermarket-keyed cart, the shared two-level taxonomy,
+and backend serviceability facts. It does not choose a tenant from raw headers.
+It renders every master category in platform order, including inactive/empty
+categories with no products. Distinct sellable packs or flavours are ordinary
+listing choices with their own IDs, prices, and stock; the app does not invent
+a separate variant authority.
+The generated checkout contract exposes a required yes/no
+`substitution_allowed` choice, with omitted legacy input treated as false.
+Customer-app visual design and implementation are outside this fulfilment
+program, but the generated client and future-app acceptance contract must
+preserve the choice and its immutable order snapshot. Changing addresses keeps
+the prior supermarket cart stored but unavailable; returning to that
+supermarket restores it only after server reconciliation.
+
+Implementation remains pending V2-074 activation, V2-050 OpenAPI/client
+publication, and independent review. Acceptance must prove two tenants cannot
+cross-read catalog/cart/order data, a missing context fails closed, and stale
+taxonomy/serviceability versions force refetch. RLS, idempotency, abort,
+PII-scrub, and online-only evidence remain required; app-local state is never
+authoritative.

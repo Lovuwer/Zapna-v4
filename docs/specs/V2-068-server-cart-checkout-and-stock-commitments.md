@@ -2,9 +2,9 @@ spec_id: V2-068
 title: Server Cart, Checkout Quote, And Atomic Order Admission
 contract_status: approved_direction_pending_implementation
 production_enablement_status: BLOCKED_PENDING_IMPLEMENTATION_VERIFICATION_AND_INDEPENDENT_REVIEW
-amendment_status: proposal_pending_explicit_owner_acceptance
+amendment_status: accepted_by_project_owner_2026-08-03
 amendment_base_commit: 6a1b5f77b6225a72f0aca30583aa4c2a610f2a24
-updated_at: 2026-07-22
+updated_at: 2026-08-03
 
 # V2-068: Server Cart, Checkout Quote, And Atomic Order Admission
 
@@ -14,10 +14,10 @@ V2-068 is the deep `orderroot` module between published catalog facts and the
 V2-003 order lifecycle. It owns the server cart, current checkout quote, and
 every transaction that creates or mutates an order root.
 
-The existing product direction remains approved pending implementation. The
-all-tenant migration dependency added below is a proposal requiring explicit
-V2-068 owner acceptance. Committing this text does not accept the amendment,
-authorize Plan 03 implementation, or make the slice production ready.
+The multi-supermarket, substitution-choice, and positive picked-weight
+amendments are accepted product direction pending implementation. Publishing
+this specification does not authorize implementation without a ready capsule
+or make the slice production ready.
 
 Atomic Order Admission either commits the order, every line's stock
 commitment, and one delivery/pickup booking, or commits nothing. There is no
@@ -25,7 +25,8 @@ checkout stock-hold session and no separate capacity-hold subsystem.
 
 ## Phase 1 Scope
 
-- One authenticated customer's active cart for the one outlet.
+- One authenticated customer's active cart for each resolved supermarket and
+  its sole outlet.
 - Online-only cart and checkout mutations with idempotency and expected version.
 - Backend totals from current selling price, optional MRP, configured minimum
   order subtotal, one delivery fee, and one free-delivery subtotal threshold.
@@ -46,8 +47,8 @@ checkout stock-hold session and no separate capacity-hold subsystem.
 ## Out Of Scope
 
 - Temporary stock/capacity holds before order creation, hold confirmation,
-  hold reapers, offline mutations, guest carts, substitutions, variable-weight
-  products, coupons, bank offers, membership, wallet, loyalty, tips, handling
+  hold reapers, offline cart/checkout mutations, guest carts, variable-weight
+  pricing/scale tolerance, coupons, bank offers, membership, wallet, loyalty, tips, handling
   fees, surge pricing, stored payment instruments, PhonePe, POS/ERP lookup or
   writeback, automatic reconciliation, or multi-outlet routing.
 - Razorpay execution/verification (V2-012), invoice issuance (V2-040), catalog
@@ -63,6 +64,10 @@ The `orderroot` module exposes one interface:
 - apply one legal V2-003 order fact, including expiry, cancellation, picker line
   resolution, payment fact, and fulfilment fact; and
 - read the resulting order and available actions.
+- apply one approved V2-057 `PhysicalCountDecision` through the same stock
+  account lock/transaction authority.
+- apply one V2-028 `ReturnedStockDisposition` after an immutable terminal
+  return fact, through that same stock-account transaction authority.
 
 HTTP routes, generated clients, apps, jobs, and other domains cannot reach cart,
 quote, stock-account, commitment, window-counter, or order repositories
@@ -90,7 +95,7 @@ commands. Atomic composition never uses internal HTTP or provider calls.
 | V2-067 | Supplies authenticated customer, selected address, and receiver snapshot. |
 | V2-071 | Supplies advisory windows and deterministic capacity eligibility/release rules; V2-068 privately performs booking/counter writes. |
 
-## Plan 03 All-Tenant Backfill Amendment Proposal
+## Accepted All-Tenant Backfill Contract
 
 Plan 03 must create exactly one `listing_stock_account` for every existing
 scoped V2-024 `stock_snapshot`, including snapshots from at least two tenants.
@@ -98,13 +103,12 @@ scoped V2-024 `stock_snapshot`, including snapshots from at least two tenants.
 not create a tenant registry, infer tenants from another table, or introduce a
 second stock authority.
 
-Implementation is blocked until all of these prerequisites are true:
-
-1. The V2-004 dedicated migration-authority amendment is explicitly accepted.
-2. V2-004 Plans 08 and 09 are implemented, freshly verified, independently
-   reviewed, and merged into the accepted reconciled trunk.
-3. The external dependency router owner records that merged prerequisite.
-4. The V2-068 owner explicitly accepts this exact proposal and its source hash.
+The V2-004 dedicated migration authority prerequisite is accepted and merged on
+the audited baseline. A current V2-068 plan must inspect the actual migration
+bytes and applied-state evidence before choosing a migration: rewrite nothing
+that has been applied or accepted, and use a fresh collision-free forward
+migration when immutability requires it. Historical owner/router ceremony is
+not a remaining implementation blocker.
 
 The migration uses only the merged V2-004 deployment interface. Ordinary Goose
 DDL runs as the non-login, non-bypass object owner. The exact all-tenant fill
@@ -239,6 +243,38 @@ Rules:
 - Picker `Picked` consumes the corresponding commitment once.
 - Picker `Unavailable` releases that line once and sets its online availability
   to zero pending operator review.
+- `ApplyPhysicalCountDecision` locks the listing stock account, requires a
+  unique approved V2-057 decision and exact expected version, and treats the
+  count as a current physical on-hand observation. It preserves active
+  commitments, resets post-observation fulfilled consumption to zero, and sets
+  `available_to_sell = counted_on_hand - active_unfulfilled_commitments`.
+  A count below active commitments fails without mutation. The same transaction
+  appends the decision ledger and updates only V2-024's quantity/state/version
+  projection; source import lineage remains immutable.
+- `ApplyReturnedStockDisposition(ReturnedStockDisposition)` accepts a
+  server-built data-only command containing `decision_id`, immutable V2-028
+  `return_fact_id`, tenant/outlet/order/task IDs, actor/request IDs, and lines
+  `{order_line_id, listing_id, returned_quantity, disposition,
+  expected_stock_version}`. `returned_quantity` uses the same whole fixed-pack
+  `N.000` representation and must equal the immutable picked-and-returned
+  quantity; the operator never supplies or edits it. `disposition` is exactly
+  `restock_sellable` or `discard`.
+- The command verifies that the V2-028 task is terminal `returned`, the return
+  fact and order/listing bindings match, and every returned line is decided
+  once. It locks stock accounts in ascending `listing_id`. `restock_sellable`
+  adds the verified returned quantity to current on-hand and the V2-024
+  projection; `discard` records the decision without increasing stock. It
+  preserves commitments, consumption, import lineage, and all unrelated
+  listings.
+- The V2-004 idempotency result, unique return-disposition ledger, stock
+  account, and V2-024 projection update commit together. Matching replay returns
+  the stored result; conflicting decision/key reuse or any stale version rolls
+  back everything. The response contains `decision_id`, `return_fact_id`, and
+  per-line prior/new stock/projection versions plus resulting
+  `available_to_sell`. Stable failures are
+  `returned_stock.return_not_terminal`, `returned_stock.binding_mismatch`,
+  `returned_stock.quantity_mismatch`, `returned_stock.version_stale`,
+  `returned_stock.already_decided`, and `idempotency.key_reuse`.
 
 ## Global Lock And Transaction Contract
 
@@ -299,6 +335,9 @@ fulfilment_window.full
 fulfilment_window.cutoff_passed
 stock.commitment_conflict
 stock.rebase_overcommitted
+stock.physical_count_below_commitments
+stock.physical_count_decision_stale
+stock.physical_count_decision_replayed
 ```
 
 ## Failure And Recovery
@@ -353,6 +392,9 @@ consumption, payment reconciliation, reads, audit, or recovery.
   existing `stock_snapshot` across at least two tenants, source-write fencing,
   bounded migrator role switching, exact parity, rollback/retry, and unchanged
   forced-RLS source security.
+- Physical-count tests proving exact expected-version locking, below-commitment
+  denial, one applied decision, ambiguous replay, compensating correction,
+  projection parity, and immutable import provenance.
 
 ## Parallel Worktree Contract
 
@@ -378,12 +420,10 @@ consumption, payment reconciliation, reads, audit, or recovery.
 - Order, every stock line, and exactly one delivery/pickup booking commit or
   roll back together.
 - Pricing/minimum/fee decisions use integer paise and current backend facts.
-- No temporary hold/reaper, offline mutation, substitution, promotion, wallet,
+- No temporary hold/reaper, offline cart/checkout mutation, promotion, wallet,
   POS/ERP authority, or parallel commerce module is introduced.
-- Plan 03 remains blocked until the exact V2-004 migration authority is
-  accepted, implemented, independently reviewed, verified, merged, and recorded
-  by the dependency router owner; no plan or local worktree substitutes for
-  that prerequisite.
+- Implementation planning must revalidate current V2-004 migration authority
+  and merged dependency contracts rather than preserve historical blockers.
 
 ## Foundation Usage Evidence
 
@@ -392,5 +432,35 @@ consumption, payment reconciliation, reads, audit, or recovery.
   V2-050 OpenAPI/generated clients, and V2-001 release evidence.
 - Existing V2-003, V2-024/V2-025, and V2-071 seams are extended.
 - Forbidden/deferred: V2-048, PhonePe, live POS/ERP, automatic reconciliation,
-  substitutions, promotions, wallet, multi-outlet, and hold infrastructure.
+  promotions, wallet, multi-outlet, and hold infrastructure.
 - New foundation introduced: No.
+
+## V2-074 Multi-Supermarket Cart Amendment
+
+The active cart key is `(customer_id, store_id)` and references exactly
+one outlet. A customer may have one active cart per supermarket, never one
+global cart containing lines from multiple supermarkets. Cart, quote, order,
+stock, window, and serviceability revalidation all bind the resolved tenant,
+store, and outlet context from V2-067; caller-supplied identifiers cannot
+change that scope.
+
+An address/context switch does not transfer or delete cart lines. It makes the
+previous supermarket cart unavailable in the new context and invalidates its
+quote. Returning to that supermarket restores the saved cart only through the
+existing reconcile command, which reports removed/unavailable/changed lines
+instead of silently accepting stale product, category, price, stock, or
+serviceability facts.
+
+Admission rejects paused/closed supermarkets, stale context, stale taxonomy or
+serviceability versions, and cross-tenant listing IDs. `substitution_allowed`
+is a required checkout boolean, omitted legacy input fails safe as false, and
+the accepted value is immutable on the admitted order. When fulfillment supplies a
+picked-weight fact, `picked_weight_g` must be a strictly positive integer and is recorded
+on the line/order evidence; it never changes the quoted price and has no
+tolerance, target-band, repricing, refund, or payment-adjustment behavior.
+
+Implementation is pending. Exact E2E evidence must prove two-supermarket cart
+independence, address-switch preservation/restoration without line copying,
+strict boundary denial, concurrent last-unit admission, atomic rollback,
+idempotent replay/conflict, forced-RLS denial, both substitution choices,
+PII-safe observability, and V2-050 OpenAPI/generated-client completion receipt.

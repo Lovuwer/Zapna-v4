@@ -109,8 +109,9 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | catalog.index.rebuild.write | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
 | catalog.index.settings.write | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
 | catalog.index.status.read | V2-018 | ready_for_immediate_implementation | Ready for Implementation |
-| catalog.listing.override.write | V2-024 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| catalog.listing.override.write | V2-024 | ready_for_immediate_implementation | Tenant-scoped routine listing visibility write; expected-version, idempotency, object-predicate, and audit guarded |
 | catalog.listing.read | V2-024 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| catalog.substitute_relationship.write | V2-024 | ready_for_immediate_implementation | Tenant-scoped routine merchandising relation write; expected-version, idempotency, object-predicate, and audit guarded |
 | catalog.moderation.apply.replay | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.moderation.apply.service | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
 | catalog.moderation.global.decide | V2-025 | dependency_or_open_question_gated | hardened_contract_dependency_gated |
@@ -165,6 +166,7 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | customer.data_export.download | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | customer.payment_method.delete | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | customer.phone.change | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
+| customer.supermarket.apply | V2-074 | conditionally_ready_but_gated | Accepted onboarding contract; pending ready capsule and V2-026 registry migration |
 | customer.phone_change.cancel | V2-055 | dependency_or_open_question_gated | hardened_draft_dependency_gated |
 | customer.phone_change.start | V2-055 | dependency_or_open_question_gated | hardened_draft_dependency_gated |
 | customer.phone_recycle.review_status | V2-055 | dependency_or_open_question_gated | hardened_draft_dependency_gated |
@@ -275,6 +277,14 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | i18n.tenant_string.read | V2-041 | dependency_or_open_question_gated | Blocked by Open Question |
 | i18n.tenant_string.write | V2-041 | dependency_or_open_question_gated | Blocked by Open Question |
 | immutable_artifact_promotion | V2-001 | ready_for_immediate_implementation | Ready for Implementation |
+| import.parser.handoff.read | V2-033 | ready_for_immediate_implementation | V2-025 service reads only scoped staged references and safe validation values |
+| import.parser.row.raw.read | V2-033 | ready_for_immediate_implementation | Explicit tenant operator access to scoped staged raw values under redaction/audit |
+| import.parser.row.read | V2-033 | ready_for_immediate_implementation | Tenant owner/operator reads scoped safe staged rows |
+| import.parser.run.create | V2-033 | ready_for_immediate_implementation | Tenant owner/operator starts parse from one scan-clean V2-029 upload |
+| import.parser.run.read | V2-033 | ready_for_immediate_implementation | Tenant owner/operator reads scoped safe parse status |
+| import.parser.run.retry | V2-033 | ready_for_immediate_implementation | Tenant operator retries one retryable failed parse run |
+| import.parser.sample.read | V2-033 | ready_for_immediate_implementation | V2-035 service reads only bounded scrubbed samples |
+| import.parser.worker.execute | V2-033 | ready_for_immediate_implementation | Parser service consumes verified V2-029 bytes and writes only V2-033 staging |
 | internal_e2e.evidence_read | V2-007 | dependency_or_open_question_gated | hardened_candidate_dependency_gated |
 | internal_e2e.read | V2-007 | dependency_or_open_question_gated | hardened_candidate_dependency_gated |
 | internal_e2e.rollback_rehearse | V2-007 | dependency_or_open_question_gated | hardened_candidate_dependency_gated |
@@ -284,11 +294,11 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | inventory.adjustment.approve | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
 | inventory.adjustment.approve_high_value | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
 | inventory.balance.read | V2-024 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
-| inventory.count.capture | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
+| inventory.count.capture | V2-057 | ready_for_immediate_implementation | Assigned picker records one count in a bounded active allowlisted session |
 | inventory.count.manual_entry | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
 | inventory.count.read | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
-| inventory.count_session.create | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
-| inventory.count_session.freeze | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
+| inventory.count_session.create | V2-057 | ready_for_immediate_implementation | Tenant operator creates one expiring allowlisted physical-count session |
+| inventory.count_session.freeze | V2-057 | ready_for_immediate_implementation | Tenant operator submits and freezes one current count session |
 | inventory.reconcile.write | V2-062 | deferred_or_future_scope | Deferred |
 | inventory.reconciliation.admin | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
 | inventory.shrinkage.export | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
@@ -299,7 +309,7 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | inventory.transfer.read | V2-062 | deferred_or_future_scope | Deferred |
 | inventory.transfer.receive | V2-062 | deferred_or_future_scope | Deferred |
 | inventory.transfer.write | V2-062 | deferred_or_future_scope | Deferred |
-| inventory.variance.review | V2-057 | dependency_or_open_question_gated | hardened_ready_for_v2_review_dependency_gated |
+| inventory.variance.review | V2-057 | ready_for_immediate_implementation | Tenant operator rejects a submitted variance without stock mutation |
 | invoice.credit_note.issue | V2-040 | dependency_or_open_question_gated | blocked_by_legal_and_external_platform_readiness |
 | invoice.export.monthly | V2-040 | dependency_or_open_question_gated | blocked_by_legal_and_external_platform_readiness |
 | invoice.gst_profile.manage | V2-040 | dependency_or_open_question_gated | blocked_by_legal_and_external_platform_readiness |
@@ -326,16 +336,16 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | legal_hold.release_request | V2-052 | dependency_or_open_question_gated | blocked_by_legal_decision |
 | legal_hold.write | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | location.address.self.write | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
-| location.geocode.self | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| location.geocode.self | V2-014 | ready_for_immediate_implementation | Authenticated customer may search/resolve a candidate pin for their own address flow |
 | location.job.replay | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | location.osrm.promote | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | location.overlap.sealed_read | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | location.provider.read | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
-| location.serviceability.read | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| location.serviceability.read | V2-014 | ready_for_immediate_implementation | Authenticated customer resolves only their own confirmed address version |
 | location.zone.archive | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | location.zone.publish | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
-| location.zone.read | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
-| location.zone.write | V2-014 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| location.zone.read | V2-014 | ready_for_immediate_implementation | Bound owner reads only their sole-outlet serviceability configuration/readiness |
+| location.zone.write | V2-014 | ready_for_immediate_implementation | Owner may submit the sole-outlet serviceability center/radius proposal; activation remains separately protected |
 | loyalty.tier.read | V2-044 | deferred_or_future_scope | Deferred - blocked by legal and business decisions |
 | loyalty.tier.recompute | V2-044 | deferred_or_future_scope | Deferred - blocked by legal and business decisions |
 | magic_list.cart_suggestion.apply_own | V2-022 | deferred_or_future_scope | deferred_production_contract_candidate_dependency_gated |
@@ -381,6 +391,13 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | ondc.tenant.enable | V2-031 | deferred_or_future_scope | deferred_blocked_by_business_legal_commercial_tax_security_support_and_certification_readiness |
 | operator.inventory_hints.acknowledge | V2-047 | ready_but_deferred_scope | ready_for_deferred_implementation |
 | operator.inventory_hints.read | V2-047 | ready_but_deferred_scope | ready_for_deferred_implementation |
+| operator.cod_custody.confirm | V2-028 | conditionally_ready_but_gated | Accepted delivery contract; pending ready capsule and V2-026 registry migration |
+| operator.delivery_task.read | V2-028 | ready_for_immediate_implementation | Tenant operator reads bounded outlet delivery/route/tracking/exception projections |
+| operator.return_disposition.write | V2-028 | conditionally_ready_but_gated | Accepted return-disposition contract; pending ready capsule and V2-026 registry migration |
+| operator.stock_count.approve | V2-057 | conditionally_ready_but_gated | Accepted physical-count contract; pending ready capsule and V2-026 registry migration |
+| operator.fulfilment_window.close | V2-071 | conditionally_ready_but_gated | Accepted capacity contract; pending additive V2-026 registry migration |
+| operator.fulfilment_window.read | V2-071 | ready_for_immediate_implementation | Tenant operator reads bounded outlet window configuration and capacity projections |
+| operator.fulfilment_window_template.write | V2-071 | conditionally_ready_but_gated | Accepted capacity contract; pending additive V2-026 registry migration |
 | operator.post_delivery.approve | V2-038 | dependency_or_open_question_gated | Hardened Draft - Dependency Blocked |
 | operator.post_delivery.approve_high_value | V2-038 | dependency_or_open_question_gated | Hardened Draft - Dependency Blocked |
 | operator.post_delivery.qc | V2-038 | dependency_or_open_question_gated | Hardened Draft - Dependency Blocked |
@@ -409,12 +426,22 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | owner.insights.hints.read | V2-047 | ready_but_deferred_scope | ready_for_deferred_implementation |
 | owner.insights.velocity.read | V2-047 | ready_but_deferred_scope | ready_for_deferred_implementation |
 | per_order_item_preference_snapshot | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
+| picker.fulfilment_task.execute | V2-016 | ready_for_immediate_implementation | Paired assigned picker may claim and submit bounded current-task operational facts |
 | picker_substitution_candidate_api | V2-059 | ready_for_review_not_integrator_approved | ready_for_implementation_review |
 | platform.admin_action.approve | V2-021 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | platform.admin_action.request | V2-021 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
+| platform.catalog_taxonomy.create | V2-024 | conditionally_ready_but_gated | Accepted taxonomy contract; pending ready capsule and V2-026 registry migration |
+| platform.catalog_taxonomy.update | V2-024 | conditionally_ready_but_gated | Accepted taxonomy contract; pending ready capsule and V2-026 registry migration |
 | platform.config.pricing.write | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | platform.membership.manage | V2-021 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | platform.network_policy.write | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
+| platform.supermarket.activate | V2-074 | conditionally_ready_but_gated | Accepted onboarding contract; pending ready capsule and V2-026 registry migration |
+| platform.supermarket.close | V2-074 | conditionally_ready_but_gated | Accepted onboarding contract; pending ready capsule and V2-026 registry migration |
+| platform.supermarket.pause | V2-074 | conditionally_ready_but_gated | Accepted onboarding contract; pending ready capsule and V2-026 registry migration |
+| platform.supermarket.read | V2-074 | ready_for_immediate_implementation | Platform onboarding queue and bounded readiness detail read |
+| platform.supermarket.reject | V2-074 | conditionally_ready_but_gated | Accepted onboarding contract; pending ready capsule and V2-026 registry migration |
+| supermarket.onboarding.read | V2-074 | ready_for_immediate_implementation | Bound owner reads only their own draft/readiness/decision state |
+| supermarket.onboarding.write | V2-074 | ready_for_immediate_implementation | Bound owner edits and submits only their own draft supermarket |
 | platform.team.suspend | V2-026 | ready_for_immediate_implementation | Ready for Implementation |
 | pricing.adjustment.price | V2-039 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
 | pricing.commit | V2-039 | dependency_or_open_question_gated | production_contract_candidate_dependency_gated |
@@ -475,6 +502,7 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | retention.decision.read | V2-052 | dependency_or_open_question_gated | blocked_by_legal_decision |
 | retention.job.replay | V2-052 | dependency_or_open_question_gated | blocked_by_legal_decision |
 | rider.failed_delivery.submit | V2-038 | dependency_or_open_question_gated | Hardened Draft - Dependency Blocked |
+| rider.delivery_task.execute | V2-028 | ready_for_immediate_implementation | Paired assigned rider may submit bounded operational facts for the current task/route only |
 | rider.return_pickup.handoff | V2-038 | dependency_or_open_question_gated | Hardened Draft - Dependency Blocked |
 | rider_tip.assignment_correction.request | V2-058 | deferred_or_future_scope | Deferred - blocked by tax, accounting, rider payout, and labor-policy sign-off |
 | rider_tip.finance.export | V2-058 | deferred_or_future_scope | Deferred - blocked by tax, accounting, rider payout, and labor-policy sign-off |
@@ -590,6 +618,8 @@ Registry caveat: this file is an index, not implementation approval. Duplicate c
 | upload.quarantine_resolve | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.reference.write | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
 | upload.request | V2-029 | ready_for_immediate_implementation | Ready for Implementation |
+| upload.readiness.image.read | V2-029 | ready_for_immediate_implementation | V2-024/V2-025 services read only clean processed-image readiness metadata |
+| upload.readiness.parse.read | V2-029 | ready_for_immediate_implementation | V2-033 service reads only clean sheet readiness metadata |
 | waiver_ledger_with_expiry | V2-001 | ready_for_immediate_implementation | Ready for Implementation |
 | wallet.account.freeze | V2-044 | deferred_or_future_scope | Deferred - blocked by legal and business decisions |
 | wallet.account.read_case | V2-044 | deferred_or_future_scope | Deferred - blocked by legal and business decisions |

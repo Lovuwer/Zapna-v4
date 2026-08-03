@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.local/schemas/spec-completion-fragment.v1.json",
+  "title": "Zapna spec completion fragment",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "spec_id",
+    "capsule_id",
+    "authority",
+    "capsule_sha256",
+    "base_sha",
+    "head_sha",
+    "status",
+    "owned_paths",
+    "published_contracts",
+    "gates",
+    "dependencies",
+    "receipts",
+    "review",
+    "blockers"
+  ],
+  "properties": {
+    "schema_version": {"const": "spec-completion-fragment.v1"},
+    "spec_id": {"type": "string", "pattern": "^V2-[0-9]{3}$"},
+    "capsule_id": {"type": "string", "minLength": 1},
+    "authority": {"type": "string", "minLength": 1},
+    "capsule_sha256": {"$ref": "#/$defs/sha256"},
+    "base_sha": {"$ref": "#/$defs/git_sha"},
+    "head_sha": {"$ref": "#/$defs/git_sha"},
+    "status": {"enum": ["NOT_READY", "READY", "IN_PROGRESS", "REVIEW", "REPO_COMPLETE", "RELEASE_BLOCKED", "EXTERNAL_E2E_BLOCKED", "MERGED"]},
+    "owned_paths": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "published_contracts": {"type": "array", "items": {"$ref": "#/$defs/published"}, "uniqueItems": true},
+    "gates": {"type": "array", "items": {"$ref": "#/$defs/gate"}, "uniqueItems": true},
+    "dependencies": {"type": "array", "items": {"$ref": "#/$defs/dependency"}, "uniqueItems": true},
+    "receipts": {"type": "array", "items": {"$ref": "#/$defs/receipt"}, "uniqueItems": true},
+    "review": {"$ref": "#/$defs/review"},
+    "blockers": {"type": "array", "items": {"$ref": "#/$defs/blocker"}, "uniqueItems": true}
+  },
+  "$defs": {
+    "git_sha": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "published": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "owner_spec", "location"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["route", "command", "interface", "fact", "fixture", "problem_code", "migration", "generated", "event"]},
+        "name": {"type": "string", "minLength": 1},
+        "owner_spec": {"type": "string", "pattern": "^V2-[0-9]{3}$"},
+        "location": {"type": "string", "minLength": 1},
+        "symbol": {"type": "string"},
+        "version": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "consumer_notes": {"type": "string"}
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "tier", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["edit", "capsule", "batch", "milestone"]},
+        "status": {"enum": ["pass", "fail", "pending", "reused"]},
+        "command": {"type": "string"}
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["spec_id", "contract_sha256", "head_sha", "ancestor"],
+      "properties": {
+        "spec_id": {"type": "string", "pattern": "^V2-[0-9]{3}$"},
+        "contract_sha256": {"$ref": "#/$defs/sha256"},
+        "head_sha": {"$ref": "#/$defs/git_sha"},
+        "ancestor": {"type": "boolean"}
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "tree_sha", "command_digest", "worker_image", "fixture_digest"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "tree_sha": {"$ref": "#/$defs/git_sha"},
+        "command_digest": {"$ref": "#/$defs/sha256"},
+        "worker_image": {"type": "string", "minLength": 1},
+        "fixture_digest": {"type": "string", "minLength": 1}
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reviewer", "model", "effort", "reviewed_head", "verdict"],
+      "properties": {
+        "reviewer": {"type": "string", "minLength": 1},
+        "model": {"const": "gpt-5.6-luna"},
+        "effort": {"const": "max"},
+        "reviewed_head": {"$ref": "#/$defs/git_sha"},
+        "verdict": {"enum": ["NOT_REVIEWED", "APPROVE_SLICE_SCOPE", "BLOCK_SLICE_SCOPE"]}
+      }
+    },
+    "blocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "owner", "tier", "reason"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "owner": {"type": "string", "minLength": 1},
+        "tier": {"enum": ["edit", "capsule", "batch", "milestone", "release", "external"]},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

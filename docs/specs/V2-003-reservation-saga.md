@@ -2,8 +2,8 @@ spec_id: V2-003
 title: Phase 1 Order Lifecycle
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review before merge/use
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-003: Phase 1 Order Lifecycle
 
@@ -17,27 +17,28 @@ issuer, payment merchant, settlement party, or owner of customer money.
 
 ## Phase 1 Scope
 
-- One supermarket, one outlet, delivery and optional store pickup.
+- Every order is bound to one supermarket and that supermarket's sole outlet;
+  delivery and optional store pickup never cross that boundary.
 - Razorpay prepaid, delivery COD collected as cash or supermarket-owned QR, and
   pay-at-pickup.
 - Immutable order, line, price, fee, address/receiver, serviceability, payment,
   and fulfilment-window snapshots.
 - Ten-minute initial expiry for `awaiting_payment`.
-- Picker self-claim and line-level `Picked`/`Unavailable`; no substitutions or
-  barcode requirement.
+- Picker self-claim and line-level `Picked`/`Unavailable`, official Expo Camera
+  barcode evidence, positive integer `picked_weight_g` facts, and bounded
+  checkout-authorized substitutions.
 - Customer cancellation until, but not including, the first `Picked` line.
 - Automatic narrow Razorpay refunds for accepted pre-pick cancellation and
   picker-confirmed unavailable lines.
-- Rider-pool delivery and picker-completed store pickup.
+- Automatically assigned first-party delivery and picker-completed store pickup.
 - Customer history, status timeline, cancellation eligibility, and reorder into
   a fresh current cart.
 
 ## Out Of Scope
 
 - Pre-order reservation sessions, separate stock/window holds, marketplace
-  settlement, Zapna money custody, wallet, loyalty, coupons, substitutions,
-  returns platform, delivery optimizer, 3PL, delivery OTP/media, live map,
-  POS/ERP lookup/writeback, or AI order decisions.
+  settlement, Zapna money custody, wallet, loyalty, coupons, broad returns
+  platform, 3PL, POS/ERP lookup/writeback, or AI order decisions.
 
 ## Dependencies
 
@@ -47,24 +48,28 @@ issuer, payment merchant, settlement party, or owner of customer money.
 - V2-014/V2-067/V2-070: customer, address, receiver, pin, and serviceability
   snapshots.
 - V2-016: picker claim, line resolution, packed, and pickup handoff.
-- V2-028: first-party rider claim and delivery facts.
+- V2-028: automatic assignment and delivery facts.
 - V2-038: narrow refund-intent policy for pre-pick cancellation and unavailable
   lines; broader post-delivery returns remain deferred.
 - V2-040: supermarket-issued completion invoice.
 - V2-050: `/v1` OpenAPI and generated clients.
 - V2-068: cart/quote, atomic admission, stock commit/release/consume.
 - V2-071: delivery/pickup capacity and immutable window snapshot.
+- V2-059: checkout authorization, bounded candidates, and immutable
+  substitution decisions.
+- V2-075: private FleetOps/VROOM advisory assignments, routing, tracking, and
+  replay/fallback boundary.
 
 ## Data Model
 
 | Record | Purpose |
 |---|---|
 | `commerce_order` | Customer/outlet, mode, payment, totals, window, state, first-picked timestamp, version, and expiry. |
-| `commerce_order_item` | Frozen listing, name, fixed pack, quantity, selling price, optional MRP, line state, and unavailable/refund facts. |
+| `commerce_order_item` | Frozen listing, name, pack/UOM, quantity, selling price, optional MRP, optional positive integer `picked_weight_g` fact, line state, substitution decision, and unavailable/refund facts. |
 | `commerce_order_source` | Consumed quote/context/catalog/stock/window versions and commitment group. |
 | `commerce_order_payment` | Razorpay/COD/pay-at-pickup, amount due/paid/refunded in paise, provider attempt, and state. |
 | `order_status_event` | Append-only actor/source/reason/previous/next customer-safe timeline. |
-| `order_exception` | Payment ambiguity, unavailable item, failed delivery, or return-disposition recovery. |
+| `order_exception` | Payment ambiguity, unavailable/substitution decision, failed delivery, return-disposition, POD, or replay recovery. |
 
 All money uses integer paise. Tenant/outlet/customer identity is derived from
 authenticated and persisted context, never trusted request fields.
@@ -189,10 +194,15 @@ Delivery failed
   line obligations, including the delivery fee. COD/pay-at-pickup closes unpaid.
 - A partial shortage never adds a delivery fee, reruns minimum-order
   eligibility, or cancels the remaining order.
-- There are no substitutions. Picker actions are simple `Picked` or
-  `Unavailable` taps.
-- Packed delivery orders enter the V2-028 rider pool automatically. No operator
-  approval or assignment is required.
+- When the admitted order permits substitution and V2-059 returns a valid
+  server candidate, the picker may select it. The immutable substitution fact
+  never changes the payable amount, tax, or quantity bounds. There is no live
+  customer proposal/approval round trip.
+- Barcode scans and positive integer `picked_weight_g` values are evidence
+  facts only. The server validates the line and barcode; a scan or weight never
+  mutates stock or money by itself.
+- Packed delivery orders enter V2-028 automatic assignment. No operator manual
+  assignment is required.
 - Pickup completion is owned by the picker: confirm payment received when
   pay-at-pickup, then `Handed to customer`/`Collected`. No OTP or operator
   approval is required.
@@ -221,7 +231,10 @@ current state. Exactly one conflicting transition can win:
 - verified captured payment commits before expiry: the order confirms and the
   expiry attempt replays current state without release.
 
-No barcode scan or offline mutation can race the server authority.
+Barcode scans, POD uploads, and offline mutation replays cannot race the server
+authority. Each queued action carries an idempotency key, expected order
+version, actor, local sequence, and replay receipt; conflicting replay halts
+the queue for explicit refresh and never predicts success.
 
 ## Guards
 
@@ -248,8 +261,12 @@ consumes the admitted immutable mode and does not define duplicate mode guards.
 - Concurrent cancel-versus-first-Picked tests proving exactly one result.
 - Partial/all-unavailable tests for stock, availability zero, fee freeze, COD
   due, full/partial refund intents, and status.
+- Barcode identity, positive integer `picked_weight_g`, checkout substitution permission,
+  candidate validation, POD, and offline replay/conflict tests.
 - Picker/rider/pickup legal-transition, authorization, idempotency, and stale
   version tests.
+- FleetOps advisory assignment, VROOM route, deterministic Core fallback, and
+  duplicate/out-of-order fact replay tests.
 - Customer ownership/history/status/reorder tests.
 - COD collection-before-delivered and operator deposit custody tests.
 - Failed-return sellable-disposition tests.
@@ -273,16 +290,20 @@ consumes the admitted immutable mode and does not define duplicate mode guards.
 - One backend lifecycle serves customer, operator, picker, and rider adapters.
 - Pre-pick cancellation and picker-unavailable outcomes converge immediately and
   refund/adjust the exact accepted amount.
-- Delivery and pickup work without manual approval or parallel state authority.
-- No reservation session, substitution, optimizer, 3PL, OTP/media proof, live
-  map, POS/ERP authority, or Zapna money custody is introduced.
+- Delivery and pickup work without manual approval or parallel state authority;
+  FleetOps remains advisory and Core remains authoritative.
+- Barcode, weight, bounded substitution, POD, tracking, multi-delivery advice,
+  and offline replay are implemented only through their owning contracts, with
+  no reservation session, 3PL, POS/ERP authority, or Zapna money custody.
 
 ## Foundation Usage Evidence
 
 - Owning product/spec slice: V2-003 order lifecycle.
 - Foundation owners: V2-004 runtime/RLS/idempotency, V2-026 capabilities,
   V2-050 OpenAPI/generated clients, and V2-001 release evidence.
-- Existing V2-012/V2-016/V2-028/V2-068/V2-071 seams are extended.
+- Existing V2-012/V2-016/V2-028/V2-068/V2-071 seams plus V2-059/V2-075 are
+  extended.
 - Forbidden/deferred: V2-048, PhonePe, marketplace settlement, live POS/ERP,
-  substitutions, route optimization, 3PL, and broad returns.
+  3PL, and broad returns; FleetOps is never a second order/stock/payment
+  authority.
 - New foundation introduced: No.

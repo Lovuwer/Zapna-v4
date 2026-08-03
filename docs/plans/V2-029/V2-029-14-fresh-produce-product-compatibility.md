@@ -46,9 +46,10 @@ idempotency/audit contracts, and the standard focused Go test runner.
   behavior without adding a role or capability.
 - OpenAPI/generated-client owner: V2-050; Plan 16 owns those changes.
 - Release evidence owner: V2-001 plus existing V2-029 Plans 08/09.
-- Forbidden/deferred specs considered: V2-048, V2-033 parser compatibility,
-  V2-025 approval/apply, generic file management, POS/ERP integration, and a
-  second storage adapter remain outside this slice.
+- Forbidden/deferred specs considered: V2-048, V2-025 approval/apply, generic
+  file management, POS/ERP integration, and a second storage adapter remain
+  outside this slice. V2-033 Plans 22-32 fresh-sheet compatibility has landed;
+  this slice consumes it without editing parser behavior.
 - Existing module deepened: `services/core/internal/uploads`.
 - New foundation introduced: No.
 
@@ -274,5 +275,6 @@ migration are intentionally excluded rather than skipped.
   generated client, release evidence, V2-033 parser behavior, or V2-048
   dependency is added.
 - [x] Slice verdict may be `APPROVE_SLICE_SCOPE`; production readiness remains
-  `BLOCK_NOT_PRODUCTION_READY` pending Plans 15/16, V2-033 compatibility,
-  existing Plan 08 live evidence, and Plan 09 independent readiness review.
+  `BLOCK_NOT_PRODUCTION_READY` pending Plans 15/16, existing Plan 08 live
+  evidence, and Plan 09 independent readiness review. V2-033 Plans 22-32
+  compatibility has landed and is not a remaining blocker.

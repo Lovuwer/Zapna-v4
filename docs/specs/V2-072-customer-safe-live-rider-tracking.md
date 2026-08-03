@@ -1,30 +1,39 @@
 spec_id: V2-072
-title: Live Rider Tracking Deferred
-status: deferred_not_launch_scope
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+title: Customer-Safe Live Rider Tracking
+status: Phase 1 bounded contract
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
-# V2-072: Live Rider Tracking Deferred
+# V2-072: Customer-Safe Live Rider Tracking
 
-Phase 1 exposes backend-owned delivery statuses only. Customer detail refreshes
-or polls while visible; it does not show a rider point, path, ETA, or live map.
+Phase 1 exposes a privacy-safe tracking projection while an assigned delivery
+is active. It shows freshness and a coarse last-known point/route progress only;
+it never becomes a delivery-state or ETA authority.
 
-No rider-location sampling, background permission, ingestion endpoint,
-retention job, websocket/channel, customer tracking projection, or FCM
-dependency should be implemented from this spec.
+The rider app samples only while actively working, with explicit consent,
+battery limits, coarse quantization where possible, encrypted transport, short
+retention, and terminal deletion. No FCM/push dependency is required.
 
-V2-028 remains delivery-task authority and external Google Maps navigation is a
-rider-device handoff only.
+V2-028 remains delivery-task authority. V2-075 may use the projection for
+private logistics advice, but customer and operator APIs read only redacted
+facts. Apps never call FleetOps or provider tracking APIs.
 
-## Reopening Condition
+## Contract
 
-A future accepted spec must demonstrate customer value, rider consent, Android
-battery/privacy behavior, precise retention, abuse controls, operational
-ownership, and independent privacy/security review before any live tracking
-work begins.
+- `POST /v1/rider/delivery-tasks/{task_id}/tracking` accepts bounded samples
+  with task version, consent, accuracy bucket, capture time, and idempotency.
+- Core rejects samples from unassigned riders, terminal tasks, stale device
+  pairing, invalid coordinates, or excessive frequency.
+- Customer reads receive only task-scoped freshness, coarse area, and progress;
+  receiver phone, raw coordinates, route geometry, and rider identity are not
+  disclosed.
+- Duplicate/out-of-order samples are harmless. FleetOps outage leaves the last
+  accepted Core fact and marks tracking stale; deterministic Core fallback keeps
+  assignment/order work available.
 
 ## Definition Of Done
 
-- Launch apps hide live tracking.
-- Current specs and generated clients contain no active tracking route.
-- Status polling is sufficient for the pilot.
+- Active rider tasks expose privacy-safe freshness/progress with bounded
+  sampling and terminal cleanup.
+- RLS, consent, battery, retention, redaction, idempotency, replay, and provider
+  outage tests pass; tracking never mutates delivery state.

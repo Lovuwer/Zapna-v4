@@ -5,7 +5,7 @@
 > use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Implement independent-target backup and clean-room restore for the
-one-supermarket V2-029 candidate, including re-sealing new provider-local
+tenant-isolated, one-store-per-tenant V2-029 candidate, including re-sealing new provider-local
 version authority and producing focused recovery/verifier evidence for Plan 08.
 
 **Architecture:** A maintenance-only Go recovery command exports configured
@@ -113,7 +113,7 @@ release target is SeaweedFS 4.29.
   recovery window, and removed after use.
 - `restore-reader`: read-only/no-lock repository access; no write/delete and no
   production-store authority.
-- `upload.backup` service identity: configured one-supermarket export under the
+- `upload.backup` service identity: configured tenant/store/outlet export under the
   exact maintenance epoch and read-only primary object authority.
 - `v2_029_upload_disaster_restore`: attended V2-026 protected action bound to the
   manifest/dry-run hash and consumed exactly once for apply.
@@ -347,7 +347,7 @@ node --experimental-strip-types scripts/v2-029/upload-backup.ts drill --clean-ro
 - [ ] The design's independent-target, maintenance-fence, Postgres/OpenBao,
   keyring escrow, clean-room restore, credential separation, hostile-test, and
   re-sealing invariants are implemented without deviation.
-- [x] Export is limited to the configured one-supermarket tenant/store/outlet and
+- [x] Export is limited to the authenticated tenant/store/outlet and
   every row/object operation is forced-RLS and exact-version bound.
 - [ ] Restore cannot mutate while runtime surfaces are enabled and cannot resume
   until exact provider authority, SSE-KMS, references, readiness, and private

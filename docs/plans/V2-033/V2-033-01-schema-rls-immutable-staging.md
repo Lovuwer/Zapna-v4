@@ -74,7 +74,9 @@ All repairs amend the original migration, query source, generated query file, ga
 ## Mandatory Skills And PR Continuity
 
 - [ ] Use `using-git-worktrees`, `test-driven-development`, `zapna-with-tenant`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`.
-- [ ] Create `codex/v2-033-parser-staging` from the accepted planning commit. After verification, commit only the files above, push, and open the single draft PR to `main`.
+- [ ] Create the assigned `codex/` capsule branch/worktree from the accepted
+  dependency head. After verification, commit only the files above. Do not push
+  or open a PR unless the user explicitly authorizes it.
 
 ## Tasks
 

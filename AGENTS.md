@@ -66,6 +66,19 @@ implementation task. Record its machine-readable missing prerequisites and
 queue a separate owning capsule. Do not discover and implement unrelated
 foundation work inside the consumer capsule.
 
+Before readiness evaluation, load the dependency context described by
+`docs/agent-guides/spec-completion-contracts.md`. A dependency that claims
+`REPO_COMPLETE` must publish a registered, hash-valid completion contract.
+Use that contract and the codebase knowledge graph instead of rediscovering
+accepted interfaces, authority rules, evidence receipts, and dependency heads.
+Until the context command is implemented, read and validate the registered JSON
+files directly; do not invent command output.
+
+For implementation accepted before this contract workflow, create one
+lightweight bootstrap contract from the accepted commit, current symbols and
+existing verification/review evidence. Do not reopen implementation, recreate
+historical capsule fragments, or rerun tests/reviews solely to backfill memory.
+
 Large specifications may require multiple capsules. Measure and review each
 capsule independently, then run shared and release gates once at their assigned
 integration boundary.
@@ -91,6 +104,11 @@ For every completed capsule, record:
 - the relevant pass/fail summary,
 - artifact paths or report paths when produced,
 - any command that could not run and the exact blocker.
+
+Every completed capsule also publishes a small completion fragment. The owning
+spec integration capsule aggregates those fragments into the registered
+spec-completion contract. A spec cannot be reported as `REPO_COMPLETE` without
+that hash-valid contract.
 
 Verification has four tiers:
 
@@ -233,10 +251,18 @@ not a claim of production readiness.
 
 ## Zapna V2 Direction
 
-- Current Phase 1 direction is one-supermarket BYO stock-source/import
-  foundation. The active path is upload/import/validate/approve/publish into
-  Zapna canonical catalog and stock, built on the accepted V2 foundations
-  already present in the repo.
+- Current Phase 1 direction supports multiple independent supermarkets. Each
+  supermarket is its own tenant and has exactly one store/outlet; chains,
+  multi-outlet ownership, cross-store carts and cross-store workers remain out
+  of scope. V2-074 owns self-service onboarding, platform activation and
+  exclusive serviceability.
+- The active commerce path is upload/import/validate/approve/publish into Zapna
+  canonical catalog and stock, then COD order admission, picking and delivery,
+  built on the accepted V2 foundations already present in the repo.
+- V2-075 explicitly reopens a private FleetOps/VROOM logistics subsystem for
+  assignment, grouping, route optimization and tracking computation. Zapna Core
+  remains the authority for delivery state and accepts only validated,
+  versioned facts. Apps and dashboards never call FleetOps directly.
 - The active Phase 1 foundations are V2-001, V2-004, V2-026, and V2-050.
   Do not create parallel foundations when one of these specs already owns the
   needed release, API, auth, or generated-client concern.
@@ -248,6 +274,10 @@ not a claim of production readiness.
   PhonePe active payments, standalone platform admin, route optimization, 3PL,
   Meilisearch service, or automatic reconciliation in Phase 1 unless an accepted
   future spec explicitly reopens that scope.
+- V2-074 and V2-075 are the accepted exceptions for supermarket onboarding and
+  private route optimization respectively. They do not authorize multi-outlet
+  commerce, a second auth/customer/order/catalog/stock/payment authority, or a
+  public Fleetbase administration product.
 - Do not introduce Frappe, ERPNext, or POSNext runtime scaffold unless an
   accepted future spec explicitly reopens that scope.
 - Razorpay is the active payment provider direction. Do not introduce legacy
@@ -255,6 +285,17 @@ not a claim of production readiness.
 - V2-001 is repo infrastructure and release engineering only. Do not add
   catalog, checkout, inventory, auth, notification, payment, reservation, or
   other product-domain behavior under V2-001.
+
+## Cross-Spec Implementation Guides
+
+Read the relevant guide before planning or implementing the corresponding
+surface:
+
+- `docs/agent-guides/selective-open-source-porting.md` for donor-code reuse;
+- `docs/agent-guides/retained-hosted-stack.md` for milestone integration;
+- `docs/agent-guides/ui-device-e2e.md` for operator, picker and rider UI work;
+- `docs/agent-guides/spec-completion-contracts.md` for dependency handoff and
+  persistent implementation context.
 
 ## Canonical V2-001 Paths
 

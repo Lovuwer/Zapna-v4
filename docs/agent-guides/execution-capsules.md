@@ -15,9 +15,13 @@ from ordinary source changes.
 5. Run edit gates during development and capsule gates at the final capsule
    head.
 6. Obtain one independent review of the final capsule diff.
-7. Record `REPO_COMPLETE`, `RELEASE_BLOCKED` or
+7. Publish the capsule completion fragment described by
+   [`spec-completion-contracts.md`](spec-completion-contracts.md).
+8. Record `REPO_COMPLETE`, `RELEASE_BLOCKED` or
    `EXTERNAL_E2E_BLOCKED`.
-8. Run batch and milestone gates once at their assigned integration boundary.
+9. Aggregate the fragments into the registered spec-completion contract at the
+   owning spec integration boundary.
+10. Run batch and milestone gates once at their assigned integration boundary.
 
 ## Gate normalization
 
@@ -78,6 +82,24 @@ the SHA to be an ancestor of the working head. Final integration preserves the
 declared merge order and proves ancestry.
 
 Unreviewed, ambiguous or unnamed worktree state remains forbidden.
+
+## Dependency context
+
+Before readiness, load the registered completion contracts for all declared
+dependencies. A completion contract is the durable handoff for source heads,
+published interfaces, authority rules, verification receipts and remaining
+external blockers. It is not a substitute for Git ancestry or focused
+inspection of a changed interface.
+
+The planned context command is:
+
+```text
+pnpm repo:spec-context --spec V2-NNN --strict --json
+```
+
+Until that command is implemented and registered by its own ready capsule,
+validate and read the JSON contracts directly. Do not claim that a
+contract-only command ran.
 
 ## Run state
 

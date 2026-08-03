@@ -5,7 +5,7 @@
 > use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Serve only clean processed product-image variants through the deepest
-exact-version Zapna origin. The initial one-supermarket candidate keeps shared
+exact-version Zapna origin. The tenant-isolated, one-store-per-tenant candidate keeps shared
 body caching disabled and preserves the existing downstream readiness DTOs.
 
 **Architecture:** The existing `UploadStorage` module owns version-pinned
@@ -126,7 +126,7 @@ response headers. It does not own shared caching for the current candidate.
 ### Task 3: Implement The Deep Variant-Origin Decision
 
 - [x] Accept only the persisted 64-character lowercase opaque token.
-- [x] Resolve inside the configured one-supermarket tenant/store/outlet scope
+- [x] Resolve inside the authenticated tenant/store/outlet scope
   using the existing scoped service identity and `db.WithTenant`; do not accept
   client tenant headers, use BYPASSRLS/SECURITY DEFINER, or add a global locator.
 - [x] In one deep module, require product-image kind, scan clean, processing

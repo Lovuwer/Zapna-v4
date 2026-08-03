@@ -1,26 +1,31 @@
 spec_id: V2-029
-title: V2-029: Phase 1 Stock Sheet And Product Image Upload
-status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-16
+title: V2-029: Phase 1 Stock Sheet, Product Image, And Delivery-Proof Upload
+status: Implemented three-kind foundation; delivery-proof compatibility pending
+updated_at: 2026-08-03
 
-# V2-029: Phase 1 Stock Sheet And Product Image Upload
+# V2-029: Phase 1 Stock Sheet, Product Image, And Delivery-Proof Upload
 
 ## Status
 
-This is the Phase 1 upload contract for the one-supermarket pilot. It replaces
-the broad upload-service platform scope with three upload kinds only:
+This is the Phase 1 upload contract for independent supermarket tenants, each
+with one outlet. It replaces
+the broad upload-service platform scope with four upload kinds only:
 
 - `stock_sheet`
 - `fresh_produce_sheet`
 - `product_image`
+- `delivery_proof`
 
 Implementation may start behind upload-owned disabled guards after the V2-004 API foundation, V2-026 capability checks, and V2-050 generated-client conventions are available. Production enablement is still a release decision, not granted by this spec.
 
 ## Purpose
 
 Give the operator a safe way to upload the supermarket stock sheet and optional
-product images. V2-029 stores upload metadata, proves file integrity, tracks scan
-and processing state, and hands safe upload references to V2-033 parsing and V2-025 publish review. V2-024 consumes only approved safe image references.
+product images, and give an assigned rider a task-bound private proof-of-
+delivery photo upload. V2-029 stores upload metadata, proves file integrity,
+tracks scan and processing state, and hands safe references to the owning
+consumer. V2-024 consumes only approved safe product-image references; V2-028
+consumes only a clean private delivery-proof receipt.
 
 V2-029 does not parse stock rows, map columns, approve catalog changes, or publish listings. It also does not fetch provider images, generate images, or autonomously attach media.
 
@@ -29,6 +34,9 @@ V2-029 does not parse stock rows, map columns, approve catalog changes, or publi
 - Accept ordinary-stock and separately selected fresh-produce CSV/XLSX uploads
   for one `store_id` and one `outlet_id`.
 - Accept optional product image uploads that can later be linked to staged or published listings by V2-025 row decisions.
+- Accept one bounded private JPEG delivery-proof upload created through an
+  authenticated V2-028 assigned-task command. It is never a catalog image,
+  public variant, customer upload, or generic attachment.
 - Store upload metadata: `upload_id`, `store_id`, `outlet_id`, `kind`, original filename display value, declared content type, detected content type, size, SHA-256 checksum, uploader, timestamps, and state.
 - Require malware scan or equivalent configured scanner result before a stock sheet can be parsed or an image can be attached.
 - Strip image metadata before any product image is shown or linked as public catalog media.
@@ -38,7 +46,9 @@ V2-029 does not parse stock rows, map columns, approve catalog changes, or publi
 
 ## Out Of Scope
 
-- Generic tenant file manager, support attachments, invoices, legal-hold program, export archives, customer uploads, delivery proof, returns proof, or broad document upload.
+- Generic tenant file manager, support attachments, invoices, legal-hold
+  program, export archives, customer uploads, returns proof, delivery-proof
+  video/signature/chat, or broad document upload.
 - Public bucket access or long-lived public URLs for raw uploads.
 - OCR, stock-sheet parsing, catalog extraction, duplicate detection, mapping, moderation, or publish decisions.
 - POS writeback, connector marketplace, live POS checkout authority, Frappe,
@@ -56,7 +66,7 @@ V2-029 does not parse stock rows, map columns, approve catalog changes, or publi
 | V2-004 | Go API, Postgres, tenant/outlet context, idempotency, API envelope, worker pattern. |
 | V2-026 | Capabilities for operator upload, image attach, support read, and quarantine review. |
 | V2-050 | `/v1` routes, OpenAPI, generated clients. |
-| V2-033 | Consumes finalized clean stock sheets only. |
+| V2-033 | Consumes finalized clean `stock_sheet` and `fresh_produce_sheet` bytes through the same bounded source seam; import-kind compatibility is merged. |
 | V2-025 | Consumes clean upload references for validate/preview/approve/apply. |
 | V2-024 | Stores approved product image references only after publish or operator-approved attach. |
 | Domain guards | Upload enablement and emergency pause are owned by V2-029/import flow. |
@@ -120,9 +130,9 @@ External docs checked on 2026-07-04:
 | Field | Notes |
 |---|---|
 | `upload_id` | Stable opaque id. |
-| `store_id` | Required even for one supermarket. |
+| `store_id` | Required for every supermarket-scoped upload. |
 | `outlet_id` | Required for Phase 1 outlet scoping. |
-| `kind` | `stock_sheet`, `fresh_produce_sheet`, or `product_image`. |
+| `kind` | `stock_sheet`, `fresh_produce_sheet`, `product_image`, or `delivery_proof`. |
 | `state` | Upload lifecycle state below. |
 | `original_filename` | Display-only; never used for object key authority. |
 | `declared_content_type` | Client-declared hint. |
@@ -148,7 +158,7 @@ External docs checked on 2026-07-04:
 
 ## Processed-Variant Delivery
 
-The initial one-supermarket candidate serves each processed variant through the
+The tenant-scoped candidate serves each processed variant through the
 authenticated Zapna origin with shared body caching disabled. For every request,
 the deepest delivery module applies forced tenant/store/outlet scope and current
 state/guard checks, opens the exact stored version, fully spools the bounded
@@ -164,14 +174,40 @@ All mutating APIs require `Idempotency-Key`, auth context, `store_id`, and `outl
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/v1/uploads/stock-sheets` | `POST` | Create a signed upload request for CSV/XLSX stock sheet. |
-| `/v1/uploads/fresh-produce-sheets` | `POST` | Create a signed upload request for the separate fresh-produce template. |
-| `/v1/uploads/product-images` | `POST` | Create a signed upload request for product image. |
-| `/v1/uploads/{upload_id}/finalize` | `POST` | Verify object metadata, checksum, size, type, and enqueue scan/processing. |
-| `/v1/uploads/{upload_id}` | `GET` | Return safe metadata and current state. |
-| `/v1/uploads/{upload_id}/cancel` | `POST` | Cancel a non-ready upload. |
-| `/v1/internal/uploads/{upload_id}/ready-for-parse` | `GET` | V2-033 internal check; returns clean stock-sheet metadata only. |
-| `/v1/internal/uploads/{upload_id}/ready-image` | `GET` | V2-025/V2-024 internal check; returns clean processed image variants only. |
+| `/v1/uploads/stock-sheets` | `POST` | Create a signed CSV/XLSX stock-sheet request under `upload.request`. |
+| `/v1/uploads/fresh-produce-sheets` | `POST` | Create a signed fresh-produce request under `upload.request`. |
+| `/v1/uploads/product-images` | `POST` | Create a signed product-image request under `upload.request`. |
+| `/v1/uploads/{upload_id}/finalize` | `POST` | Verify/enqueue under `upload.finalize`. |
+| `/v1/uploads/{upload_id}` | `GET` | Return owned safe metadata under `upload.metadata_read`. |
+| `/v1/uploads/{upload_id}/cancel` | `POST` | Cancel a non-ready upload under `upload.logical_delete`. |
+| `/v1/internal/uploads/{upload_id}/ready-for-parse` | `GET` | V2-033 service check under `upload.readiness.parse.read`; clean sheet metadata only. |
+| `/v1/internal/uploads/{upload_id}/ready-image` | `GET` | V2-024/V2-025 service check under `upload.readiness.image.read`; clean processed variants only. |
+
+Interactive routes require a paired owner/operator session, the exact
+capability above, server-loaded tenant/store/outlet/upload ownership, V2-004
+idempotency for mutations, current expected version, and audit. Internal
+readiness routes require distinct least-privilege service identities, private
+transport, exact consumer purpose, and the same object predicate; they return
+no storage authority or raw bytes. Service identities cannot call interactive
+create/finalize/cancel, and interactive actors cannot call internal readiness
+routes.
+
+The two public rider routes are owned by V2-028:
+
+- `POST /v1/rider/delivery-tasks/{task_id}/proof-upload` creates the signed
+  upload request through V2-029; and
+- `POST /v1/rider/delivery-tasks/{task_id}/proof` commits the resulting clean
+  receipt plus V2-028-owned recipient confirmation.
+
+Their adapters invoke V2-029's in-process create/finalize/readiness commands
+with the authenticated task/rider/store/outlet binding. V2-029 does not query
+or mutate delivery state. The safe upload receipt contains only upload ID,
+exact task binding, content hash/type/size, capture/finalize time, and readiness
+version; recipient confirmation and delivery transition remain V2-028 facts.
+The adapter carries the already-authorized V2-028
+`rider.delivery_task.execute` context and exact current assignment/task
+version. The in-process V2-029 command is not a second HTTP/service capability
+surface and rejects missing or mismatched task/rider/store/outlet bindings.
 
 ### Stable Problem Codes
 
@@ -192,6 +228,7 @@ All mutating APIs require `Idempotency-Key`, auth context, `store_id`, and `outl
 |---|---|
 | Owner | Upload stock sheets and product images; cancel own pending uploads; view upload state. |
 | Operator | Upload stock sheets and product images for assigned outlet; view safe metadata. |
+| Assigned rider | Create/finalize one private delivery proof for the bound active task; cannot browse uploads. |
 | Backend worker | Finalize, scan, process, and mark state transitions. |
 | Owner | Review quarantine metadata and disable uploads under audit; cannot bypass clean-file readiness. |
 
@@ -202,6 +239,7 @@ All mutating APIs require `Idempotency-Key`, auth context, `store_id`, and `outl
 | `uploads.stock_sheet.enabled` | Off | Enables new stock sheet upload requests. |
 | `uploads.fresh_produce_sheet.enabled` | Off | Enables the separate fresh-produce upload path. |
 | `uploads.product_image.enabled` | Off | Enables new product image upload requests. |
+| `uploads.delivery_proof.enabled` | Off | Enables assigned-task private delivery-proof creation. |
 | `uploads.scan.enforce` | On | Blocks downstream use unless scan state is clean. |
 | `uploads.product_image.public_variants.enabled` | Off | Enables processed catalog image variants. |
 | `uploads.emergency_pause` | Off | Stops new creation, finalization, processing-to-ready transitions, and public-variant publication. |
@@ -234,7 +272,7 @@ deleted
 ```
 
 Only `ready` uploads with `scan_state = clean` can be consumed by V2-033,
-V2-025, or V2-024.
+V2-025, V2-024, or V2-028.
 
 ## Thought Experiments
 
@@ -242,6 +280,9 @@ V2-025, or V2-024.
 - Duplicate upload of the same file: checksum and idempotency record the duplicate; a new import run may be created only by V2-025/V2-033 rules.
 - XLSX hidden sheet, formula, macro, or external link: upload can finalize, but sheet safety checks mark it `failed_validation` or require parser quarantine before V2-033 reads rows.
 - Product image contains EXIF location data: image is processed and metadata stripped before any public variant is created.
+- Delivery-proof image contains EXIF location data: metadata is stripped, no
+  public variant is created, and only its task-bound receipt is accepted by
+  V2-028.
 - Scanner unavailable: state remains `scan_queued` or `scanning`; downstream readiness endpoints fail closed.
 - Operator pauses uploads during an incident: creation, finalization,
   processing-to-ready transitions, and public-variant publication stop; existing
@@ -255,10 +296,11 @@ V2-025, or V2-024.
 Implementation must record:
 
 - Command output for unit, API contract, RLS, idempotency, upload finalize, scan, image processing, and rollback tests.
-- Synthetic bounded stock-sheet and product-image outcomes proving size/type,
-  checksum verification, scan/final state, metadata stripping, and no storage
-  authority leakage without recording filenames, upload/object identifiers,
-  variant references, or content hashes.
+- Synthetic bounded stock-sheet, product-image, and delivery-proof outcomes
+  proving size/type, checksum verification, scan/final state, metadata
+  stripping, exact task/rider binding, private access, and no storage authority
+  leakage without recording filenames, object keys, signed URLs, or private
+  media in evidence.
 - Negative evidence for wrong tenant/outlet, bad checksum, oversized file, unsupported type, scan pending, quarantined file, and disabled guard.
 - OpenAPI/generated-client evidence for upload creation, finalize, metadata read, and readiness checks.
 - Closed frozen-evidence schemas follow Plan 00's fixed named-integrity-field
@@ -272,17 +314,20 @@ Implementation must record:
 
 ## Definition Of Done
 
-- Only `stock_sheet`, `fresh_produce_sheet`, and `product_image` upload kinds
-  are implemented for Phase 1.
+- Only `stock_sheet`, `fresh_produce_sheet`, `product_image`, and
+  `delivery_proof` upload kinds are implemented for Phase 1.
 - Clean stock sheets can be handed to V2-033 by `upload_id`, `store_id`,
   `outlet_id`, checksum, unchanged safe metadata, and the bounded verified
   in-process byte handle. V2-033 receives no storage-provider authority.
 - Clean product images can be handed to V2-025/V2-024 by `upload_id`,
   `image_variant_ref`, checksum, dimensions, and safe metadata. Those owning
   slices control publication and attachment.
+- Clean delivery-proof media remains private and can be handed to V2-028 only
+  as a task-bound safe receipt. V2-028 owns recipient confirmation, POD policy,
+  and the delivery transition; FleetOps receives metadata only.
 - Quarantined, failed, deleted, or non-clean uploads cannot be parsed, attached, published, or served.
 - Processed variants use the authenticated exact-version bounded-spool origin
-  with shared body caching disabled for the initial one-supermarket candidate.
+  with shared body caching disabled for the tenant-scoped candidate.
 - Upload guards stop creation, finalization, processing-to-ready transitions,
   and public-variant publication without hiding existing ready stock-sheet
   metadata/readiness, audit, or recovery paths except under maintenance or an
@@ -291,3 +336,28 @@ Implementation must record:
   than an AWS account/provider identity; SeaweedFS is the first tested
   deployment, not an application dependency.
 - No broad upload platform behavior or Phase 2 POS behavior is present.
+
+## V2-028 Delivery-Proof Compatibility Amendment
+
+The original three-kind implementation remains accepted. `delivery_proof` is a
+bounded additive capsule, not a new upload service. It reuses the existing
+private object store, signed transfer, checksum/finalize, malware scan,
+metadata-strip, sealed reference, forced-RLS, idempotency, audit, and cleanup
+machinery.
+
+The capsule must reserve its exact upload-kind migration and owned files before
+implementation. It accepts JPEG only, enforces the plan-published size and
+dimension limits, strips EXIF before readiness, creates no public variant, and
+binds the upload immutably to one active V2-028 task, assigned rider, tenant,
+supermarket, and outlet. Cross-task/cross-rider/cross-tenant access, duplicate
+finalization, stale task version, malformed image, scanner failure, and
+terminal-task upload all fail closed. Retention/deletion follows V2-028's POD
+policy and legally retained order evidence; raw media, addresses, coordinates,
+recipient data, object keys, and signed URLs never enter logs or completion
+receipts.
+
+Focused acceptance must prove create/finalize/replay, clean readiness,
+metadata stripping, task-bound retrieval, disabled guard, quarantine, private
+access, terminal cleanup, and V2-028 delivery/COD sequencing. Shared OpenAPI,
+generated-client, central route wiring, and retained-stack edits remain owned by
+their serialized integration capsules.

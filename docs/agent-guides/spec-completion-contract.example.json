@@ -1,0 +1,53 @@
+{
+  "schema_version": "spec-completion-contract.v1",
+  "spec_id": "V2-074",
+  "canonical_spec_path": "docs/specs/V2-074-self-service-supermarket-onboarding-and-activation.md",
+  "spec_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_head": "1111111111111111111111111111111111111111",
+  "review_head": "1111111111111111111111111111111111111111",
+  "generated_at": "2026-08-03T00:00:00Z",
+  "source_fragments": [
+    {
+      "path": "docs/specs/V2-074-self-service-supermarket-onboarding-and-activation.md",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "spec"
+    }
+  ],
+  "capsules": [],
+  "dependency_heads": [],
+  "authorities": [
+    {
+      "concern": "supermarket_onboarding",
+      "owner_spec": "V2-074",
+      "rule": "Exactly one outlet per independent supermarket tenant"
+    }
+  ],
+  "published_contracts": [
+    {
+      "id": "onboarding.activate",
+      "kind": "command",
+      "name": "ActivateSupermarket",
+      "owner_spec": "V2-074",
+      "location": "CONTRACT_ONLY",
+      "consumer_notes": "Example only; implementation has not published a symbol"
+    }
+  ],
+  "gate_summary": {
+    "edit": {"pass": 0, "fail": 0, "pending": 0, "reused": 0},
+    "capsule": {"pass": 0, "fail": 0, "pending": 1, "reused": 0},
+    "batch": {"pass": 0, "fail": 0, "pending": 0, "reused": 0},
+    "milestone": {"pass": 0, "fail": 0, "pending": 1, "reused": 0}
+  },
+  "verification_receipts": [],
+  "evidence_reuse": [],
+  "blockers": [
+    {
+      "code": "PLAN_NOT_CREATED",
+      "owner": "V2-074 planning capsule",
+      "tier": "capsule",
+      "reason": "Example contract describes specification state only"
+    }
+  ],
+  "completion_state": "PLAN_ONLY",
+  "contract_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

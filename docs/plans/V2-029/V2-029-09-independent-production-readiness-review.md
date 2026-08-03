@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use `subagent-driven-development` (recommended) or `executing-plans` to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Independently determine whether V2-029 is production ready for its declared one-supermarket stock-sheet, fresh-produce-sheet, and product-image upload scope.
+**Goal:** Independently determine whether V2-029 is production ready for its
+declared tenant-isolated, one-store-per-tenant stock-sheet,
+fresh-produce-sheet, and product-image upload scope.
 
 **Architecture:** This is a review/evidence slice, not feature implementation. Independent Luna reviewers provide forensic security/failure/evidence input, while an independent Terra reviewer evaluates source authority, the original slices plus amendment/compatibility Plans 10–16, verified implementation `V0`, reviewed evidence commit `S0`, Plan 00's single pre-review output set, exact-version no-cache variant-origin evidence, rollback/restore, dependency contracts, and prohibited scope before recording exactly one production-readiness verdict. Pre-review runs only after Plans 01–08 and 10–16 are frozen. Plan 09 then owns the SHA-bound final evaluation and exact-commit validation passes.
 

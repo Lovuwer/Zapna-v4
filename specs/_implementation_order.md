@@ -2,6 +2,12 @@
 
 Updated: 2026-06-23.
 
+> **Historical only as of 2026-08-03.** This root-level ordering table is not
+> coordinator authority and must not schedule or block active work. Use
+> `docs/plans/phase1-execution-program.md`,
+> `docs/specs/00-phase1-workflow-map.md`, registered completion contracts, and
+> current ready capsules. The remainder is retained solely as provenance.
+
 ## Current Lean MVP Order
 
 This section supersedes the generated table below for active MVP planning. The

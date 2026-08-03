@@ -55,7 +55,10 @@ absent. V2-033 must not copy River SQL, create a second client, or invent a queu
 
 ## Mandatory Skills And PR Continuity
 
-- [ ] Use `test-driven-development`, `zapna-with-tenant`, `zapna-idempotency-pattern`, `zapna-pii-scrubber-india`, `systematic-debugging`, `verification-before-completion`, and `requesting-code-review`; remain on the single draft PR.
+- [ ] Use `test-driven-development`, `zapna-with-tenant`,
+  `zapna-idempotency-pattern`, `zapna-pii-scrubber-india`,
+  `systematic-debugging`, `verification-before-completion`, and
+  `requesting-code-review`; remain on the assigned isolated capsule worktree.
 
 ## Tasks
 
