@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/api"
 	coredb "github.com/zapna/core/internal/db"
 )
 
@@ -146,12 +148,14 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 	seed := seedApprovedImportForApply(t, ctx, pool)
 	store := NewPostgresStore(pool)
 
-	applied, err := store.ApplyApprovedImport(ctx, seed.scope, seed.command)
+	applyMeta := api.ResponseMeta{RequestID: "apply-committed-http", ServedAt: "2026-08-03T00:00:00.000Z", APIVersion: "v1", SchemaVersion: "1.0.0"}
+	applyCtx, _ := withCatalogImportReplayState(ctx, catalogImportReplayApply, applyMeta)
+	applied, err := store.ApplyApprovedImport(applyCtx, seed.scope, seed.command)
 	if err != nil {
 		t.Fatalf("seed committed apply: %v", err)
 	}
-	var appliedResponse ApplyImportResponse
-	if err := json.Unmarshal(applied.BodyBytes(), &appliedResponse); err != nil {
+	appliedResponse, err := decodeStoredApplyResponse(applied.BodyBytes())
+	if err != nil {
 		t.Fatalf("decode committed apply: %v", err)
 	}
 	storedHash, err := storedApplyResponseHash(applied.BodyBytes())
@@ -268,19 +272,61 @@ func TestRepairApplyCommittedIntegration(t *testing.T) {
 		})
 	}
 
-	repaired, err := store.RepairApply(ctx, integrationScope(integrationApprover, "repair-committed"), command)
+	repairMeta := api.ResponseMeta{RequestID: "repair-committed-http", ServedAt: "2026-08-03T00:00:00.000Z", APIVersion: "v1", SchemaVersion: "1.0.0"}
+	firstCtx, firstReplayState := withCatalogImportReplayState(ctx, catalogImportReplayRepair, repairMeta)
+	repaired, err := store.RepairApply(firstCtx, integrationScope(integrationApprover, "repair-committed"), command)
 	if err != nil {
 		t.Fatalf("repair committed apply: %v", err)
 	}
-	if repaired.StatusCode() != applied.StatusCode() || !bytes.Equal(repaired.BodyBytes(), applied.BodyBytes()) {
-		t.Fatalf("committed repair status/body differ from original apply: repair=%d/%d-bytes apply=%d/%d-bytes", repaired.StatusCode(), len(repaired.BodyBytes()), applied.StatusCode(), len(applied.BodyBytes()))
+	var repairedEnvelope struct {
+		Data RepairApplyResponse `json:"data"`
+		Meta api.ResponseMeta    `json:"meta"`
 	}
-	replayed, err := store.RepairApply(ctx, integrationScope(integrationApprover, "repair-committed-replay"), command)
+	if err := json.Unmarshal(repaired.BodyBytes(), &repairedEnvelope); err != nil {
+		t.Fatalf("decode committed repair envelope: %v", err)
+	}
+	if firstReplayState.replayed || repaired.StatusCode() != 200 || repairedEnvelope.Meta != repairMeta ||
+		repairedEnvelope.Data.ImportRunID != command.ImportRunID ||
+		repairedEnvelope.Data.ApplyLedgerID != command.ApplyLedgerID ||
+		repairedEnvelope.Data.RecoveryEvidenceID != command.RecoveryEvidenceID ||
+		repairedEnvelope.Data.State != ImportRunApplied ||
+		repairedEnvelope.Data.Classification != recoveryClassificationCommitted {
+		t.Fatalf("committed repair envelope=%#v meta=%#v", repairedEnvelope.Data, repairedEnvelope.Meta)
+	}
+	firstHTTP := httptest.NewRecorder()
+	writeSealedCatalogImportResult(firstHTTP, repairMeta.RequestID, repaired, catalogImportReplayRepair, repairMeta)
+	if firstHTTP.Code != 200 || firstHTTP.Header().Get("Idempotency-Replayed") != "" || firstHTTP.Header().Get("X-Zapna-Idempotency-Replayed") != "" {
+		t.Fatalf("first HTTP repair status/headers=%d/%q/%q body=%s", firstHTTP.Code, firstHTTP.Header().Get("Idempotency-Replayed"), firstHTTP.Header().Get("X-Zapna-Idempotency-Replayed"), firstHTTP.Body.String())
+	}
+	replayCtx, replayState := withCatalogImportReplayState(ctx, catalogImportReplayRepair, api.ResponseMeta{RequestID: "repair-committed-replay", APIVersion: "v1", SchemaVersion: "1.0.0"})
+	replayed, err := store.RepairApply(replayCtx, integrationScope(integrationApprover, "repair-committed-replay"), command)
 	if err != nil {
 		t.Fatalf("replay committed repair: %v", err)
 	}
-	if replayed.StatusCode() != applied.StatusCode() || !bytes.Equal(replayed.BodyBytes(), applied.BodyBytes()) {
-		t.Fatalf("committed repair replay status/body differ from original apply: replay=%d/%d-bytes apply=%d/%d-bytes", replayed.StatusCode(), len(replayed.BodyBytes()), applied.StatusCode(), len(applied.BodyBytes()))
+	if !replayState.replayed {
+		t.Fatal("committed repair replay did not mark HTTP replay state")
+	}
+	replayHTTP := httptest.NewRecorder()
+	catalogImportReplayHeaders(replayHTTP.Header())
+	writeSealedCatalogImportResult(replayHTTP, "repair-committed-replay", replayed, catalogImportReplayRepair, api.ResponseMeta{RequestID: "repair-committed-replay", APIVersion: "v1", SchemaVersion: "1.0.0"})
+	if replayHTTP.Code != firstHTTP.Code || replayHTTP.Header().Get("Idempotency-Replayed") != "true" || replayHTTP.Header().Get("X-Zapna-Idempotency-Replayed") != "true" || !bytes.Equal(replayHTTP.Body.Bytes(), firstHTTP.Body.Bytes()) {
+		t.Fatalf("committed repair replay HTTP status/headers/body=%d/%q/%q/%s; first=%s", replayHTTP.Code, replayHTTP.Header().Get("Idempotency-Replayed"), replayHTTP.Header().Get("X-Zapna-Idempotency-Replayed"), replayHTTP.Body.String(), firstHTTP.Body.String())
+	}
+	var storedApplyBody []byte
+	if err := coredb.WithTenant(ctx, pool, coredb.TenantContext{TenantID: integrationTenant, RequestID: "repair-committed-stored-body", ActorID: integrationApprover}, func(ctx context.Context, tx coredb.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT response_body_bytes
+			FROM public.idempotency_record
+			WHERE tenant_id = $1::uuid AND scope = 'catalog_import.apply' AND key = $2
+		`, integrationTenant, seed.command.IdempotencyKey).Scan(&storedApplyBody)
+	}); err != nil {
+		t.Fatalf("read original apply response after repair: %v", err)
+	}
+	if !bytes.Equal(storedApplyBody, applied.BodyBytes()) {
+		t.Fatalf("repair changed original apply body: stored=%s original=%s", storedApplyBody, applied.BodyBytes())
+	}
+	if storedApplyHash, err := storedApplyResponseHash(storedApplyBody); err != nil || storedApplyHash != storedHash {
+		t.Fatalf("original apply hash changed: hash=%s want=%s err=%v", storedApplyHash, storedHash, err)
 	}
 }
 
