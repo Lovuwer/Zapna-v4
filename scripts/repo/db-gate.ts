@@ -580,6 +580,7 @@ const v2026PhoneRiskMigrationPath = `${migrationDir}/202606290054_v2_026_phone_r
 const v2026PhoneDigestMigrationPath = `${migrationDir}/202606290055_v2_026_phone_digest_constraints.sql`;
 const v2026ProductionGuardMigrationPath = `${migrationDir}/202606290056_v2_026_auth_step_up_production_guards.sql`;
 const v2026ImportControlRoomPermissionsMigrationPath = `${migrationDir}/202607300026_v2_026_import_control_room_permissions.sql`;
+const v2026ImportControlRoomActionEnforcementMigrationPath = `${migrationDir}/202608030026_v2_026_import_control_room_action_enforcement.sql`;
 const v2050Phase1ProductNamespacesMigrationPath = `${migrationDir}/202607190050_v2_050_phase1_product_namespaces.sql`;
 const v2068StockAccountMigrationPath = `${migrationDir}/202607300068_v2_068_stock_account_rebase.sql`;
 const v2068StockAccountMigrationSHA256 =
@@ -955,6 +956,11 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     await readTextIfExists(
       root,
       v2026ImportControlRoomPermissionsMigrationPath,
+    );
+  const v2026ImportControlRoomActionEnforcementMigrationSQL =
+    await readTextIfExists(
+      root,
+      v2026ImportControlRoomActionEnforcementMigrationPath,
     );
   const v2029UploadMigrationSQL = await readTextIfExists(
     root,
@@ -2508,6 +2514,28 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
       [
         v2026AuthMigrationPath,
         v2026ImportControlRoomPermissionsMigrationPath,
+      ],
+    ),
+  );
+
+  const actionEnforcementMigrationRequired =
+    hasImportControlRoomPermissionsMigration;
+  const actionEnforcementMigrationIsExact =
+    !actionEnforcementMigrationRequired ||
+    v2026ImportControlRoomActionEnforcementMigrationIsExact(
+      v2026ImportControlRoomActionEnforcementMigrationSQL,
+    );
+  checks.push(
+    check(
+      actionEnforcementMigrationIsExact,
+      "DRIFT-DB-V2-026-IMPORT-ACTION-ENFORCEMENT",
+      "V2-026 import-control-room action enablement is guarded by one exact, forward-only migration that preconditions all six disabled-shadow rows and mutates only those rows to enforce while preserving generated registry version 1.",
+      actionEnforcementMigrationRequired
+        ? "Add the exact V2-026 import-control-room action-enforcement migration: require all six rows with canonical owner/capability/route facts, enabled=false, enforcement_mode=shadow, registry_version=1, and null disabled metadata; then atomically update only those six rows to enabled=true and enforcement_mode=enforce while preserving registry_version=1."
+        : "",
+      [
+        v2026ImportControlRoomPermissionsMigrationPath,
+        v2026ImportControlRoomActionEnforcementMigrationPath,
       ],
     ),
   );
@@ -7901,6 +7929,109 @@ function stepUpActionTupleRegex(action) {
       String.raw`1\s*\)`,
     ].join(String.raw`\s*,\s*`),
     "i",
+  );
+}
+
+function v2026ImportControlRoomActionEnforcementMigrationIsExact(sql) {
+  const activeSQL = stripSQLComments(stripGooseDownSections(sql));
+  const statements = topLevelSQLStatements(activeSQL);
+  if (statements.length !== 1) {
+    return false;
+  }
+  const statement = statements[0] ?? "";
+  if (
+    !/^DO\s+\$v2_026_import_control_room_action_enforcement\$[\s\S]*\$v2_026_import_control_room_action_enforcement\$$/i.test(
+      statement,
+    )
+  ) {
+    return false;
+  }
+  const expectedActions = v2026ImportControlRoomStepUpActions;
+  const expectedKeys = expectedActions.map((action) => action.actionKey);
+  const expectedKeysMatch =
+    /expected_action_keys\s+CONSTANT\s+TEXT\[\]\s*:=\s*ARRAY\s*\[([\s\S]*?)\]\s*::TEXT\[\]/i.exec(
+      statement,
+    );
+  const declaredKeys = expectedKeysMatch
+    ? sqlStringLiterals(expectedKeysMatch[1] ?? "")
+    : [];
+  if (!exactStringSet(declaredKeys, expectedKeys)) {
+    return false;
+  }
+
+  const whenKeys = Array.from(
+    statement.matchAll(/\bWHEN\s+['"]([a-z][a-z0-9_]*)['"]/gi),
+  ).map((match) => match[1] ?? "");
+  if (
+    whenKeys.length !== expectedKeys.length * 3 ||
+    expectedKeys.some(
+      (key) => whenKeys.filter((candidate) => candidate === key).length !== 3,
+    ) ||
+    (statement.match(/\bCASE\s+action_key\b/gi) ?? []).length !== 3
+  ) {
+    return false;
+  }
+
+  for (const action of expectedActions) {
+    const routePattern = action.routePattern;
+    const ownerPattern = new RegExp(
+      `WHEN\\s+${sqlLiteralPattern(action.actionKey)}\\s+THEN\\s+${sqlLiteralPattern(action.ownerSpecID)}`,
+      "i",
+    );
+    const capabilityPattern = new RegExp(
+      `WHEN\\s+${sqlLiteralPattern(action.actionKey)}\\s+THEN\\s+${sqlLiteralPattern(action.capability)}`,
+      "i",
+    );
+    const routePatternExpression = new RegExp(
+      `WHEN\\s+${sqlLiteralPattern(action.actionKey)}\\s+THEN\\s+ARRAY\\s*\\[\\s*${sqlLiteralPattern(routePattern)}\\s*\\]\\s*::TEXT\\[\\]`,
+      "i",
+    );
+    if (
+      !ownerPattern.test(statement) ||
+      !capabilityPattern.test(statement) ||
+      !routePatternExpression.test(statement)
+    ) {
+      return false;
+    }
+  }
+
+  const requiredFragments = [
+    /SELECT\s+COUNT\(\*\)::INTEGER\s+INTO\s+expected_row_count[\s\S]*FROM\s+public\.auth_step_up_action/i,
+    /SELECT\s+COUNT\(\*\)::INTEGER\s+INTO\s+matching_row_count[\s\S]*FROM\s+public\.auth_step_up_action/i,
+    /action_key\s*=\s*ANY\s*\(\s*expected_action_keys\s*\)/i,
+    /allowed_actor_types\s*=\s*ARRAY\s*\[\s*['"]tenant_member['"]\s*\]\s*::TEXT\[\]/i,
+    /proof_policy\s*=\s*['"]staff_totp_or_webauthn['"]/i,
+    /ttl_seconds\s*=\s*120/i,
+    /target_binding\s*=\s*['"]resource['"]/i,
+    /two_person_policy\s*=\s*['"]not_required['"]/i,
+    /audit_event\s*=\s*['"]auth\.step_up\.denied['"]/i,
+    /enabled\s*=\s*false/i,
+    /enforcement_mode\s*=\s*['"]shadow['"]/i,
+    /registry_version\s*=\s*1/i,
+    /disabled_at\s+IS\s+NULL/i,
+    /disabled_reason\s+IS\s+NULL/i,
+    /disabled_by_actor_id\s+IS\s+NULL/i,
+    /UPDATE\s+public\.auth_step_up_action\s+SET\s+enabled\s*=\s*true/i,
+    /UPDATE\s+public\.auth_step_up_action\s+SET\s+enabled\s*=\s*true[\s\S]*enforcement_mode\s*=\s*['"]enforce['"][\s\S]*registry_version\s*=\s*1[\s\S]*disabled_at\s*=\s*NULL[\s\S]*disabled_reason\s*=\s*NULL[\s\S]*disabled_by_actor_id\s*=\s*NULL[\s\S]*WHERE\s+action_key\s*=\s*ANY\s*\(\s*expected_action_keys\s*\)\s*;/i,
+    /enforcement_mode\s*=\s*['"]enforce['"]/i,
+    /registry_version\s*=\s*1/i,
+    /GET\s+DIAGNOSTICS\s+updated_row_count\s*=\s*ROW_COUNT/i,
+    /updated_row_count\s*<>\s*cardinality\s*\(\s*expected_action_keys\s*\)/i,
+  ];
+  if (requiredFragments.some((fragment) => !fragment.test(statement))) {
+    return false;
+  }
+
+  const updateStatements = statement.match(/\bUPDATE\s+public\.auth_step_up_action\b/gi) ?? [];
+  const cardinalityGuards =
+    statement.match(/\b(?:expected_row_count|matching_row_count|updated_row_count)\s*<>\s*cardinality\s*\(\s*expected_action_keys\s*\)\s+THEN/gi) ?? [];
+  return (
+    updateStatements.length === 1 &&
+    cardinalityGuards.length === 3 &&
+    !/\b(?:INSERT|DELETE|TRUNCATE|ALTER|DROP|GRANT|REVOKE)\b/i.test(
+      stripSQLLiterals(statement),
+    ) &&
+    topLevelSQLStatements(stripSQLComments(gooseDownSection(sql))).length === 0
   );
 }
 
