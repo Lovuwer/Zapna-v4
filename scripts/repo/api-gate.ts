@@ -667,12 +667,18 @@ const V2_026_BACKEND_AUTH_PROBLEM_LITERAL_EXEMPTIONS = new Map([
   ])],
 ]);
 const V2_026_IMPLEMENTED_STEP_UP_ROUTE_INVENTORY = new Set([
-	"POST /v1/auth/logout-all:session_logout_all",
-	"DELETE /v1/auth/sessions/{session_id}:session_logout_all",
-	"GET /v1/auth/sessions:session_read_any",
-	"DELETE /v1/auth/sessions/{session_id}:session_revoke_any",
-	"POST /v1/auth/logout-all:session_revoke_any",
-	"POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock:support_recovery_risk_unlock",
+  "POST /v1/auth/logout-all:session_logout_all",
+  "DELETE /v1/auth/sessions/{session_id}:session_logout_all",
+  "GET /v1/auth/sessions:session_read_any",
+  "DELETE /v1/auth/sessions/{session_id}:session_revoke_any",
+  "POST /v1/auth/logout-all:session_revoke_any",
+  "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock:support_recovery_risk_unlock",
+  "POST /v1/catalog-import/runs/{import_run_id}/apply:catalog_import_apply",
+  "POST /v1/catalog-import/runs/{import_run_id}/approve:catalog_import_approve",
+  "POST /v1/catalog-import/runs/{import_run_id}/repair:catalog_import_repair",
+  "POST /v1/operator/commercial-configuration/activations:commercial_configuration_activate",
+  "POST /v1/mapping/profiles/{mapping_profile_id}/activate:mapping_profile_activate",
+  "POST /v1/mapping/profiles/{mapping_profile_id}/revoke:mapping_profile_revoke",
 ]);
 
 export async function buildGeneratedClient(root) {

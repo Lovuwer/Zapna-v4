@@ -1005,6 +1005,13 @@ const v2026ImportControlRoomPermissionsMigrationSource = await readFile(
   ),
   "utf8",
 );
+const v2026ImportControlRoomActionEnforcementMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202608030026_v2_026_import_control_room_action_enforcement.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 const v2029UploadQueriesSource = await readFile(
   new URL("../../services/core/internal/db/queries/v2_029_uploads.sql", import.meta.url),
   "utf8",
@@ -2074,6 +2081,14 @@ test("database gate accepts standard tenant tables and controlled V2-004 tables"
   );
   await writeV2050Migration(root, validV2050MigrationFixture());
   await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026ImportControlRoomPermissionsMigration(
+    root,
+    v2026ImportControlRoomPermissionsMigrationSource,
+  );
+  await writeV2026ImportControlRoomActionEnforcementMigration(
+    root,
+    v2026ImportControlRoomActionEnforcementMigrationSource,
+  );
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
@@ -5577,6 +5592,14 @@ test("database gate accepts tenant policies that explicitly exclude the platform
   );
   await writeV2050Migration(root, validV2050MigrationFixture());
   await writeV2026Migration(root, validV2026MigrationFixture());
+  await writeV2026ImportControlRoomPermissionsMigration(
+    root,
+    v2026ImportControlRoomPermissionsMigrationSource,
+  );
+  await writeV2026ImportControlRoomActionEnforcementMigration(
+    root,
+    v2026ImportControlRoomActionEnforcementMigrationSource,
+  );
   await writeV2026RateLimitConfig(root, validV2026RateLimitConfigFixture());
   await writeV2032Migration(root, validV2032GuardrailEventMigrationFixture());
   await writeV2024Migration(root, validV2024CatalogMigrationFixture());
@@ -6702,6 +6725,10 @@ test("V2-026 step-up action seeds remain version-aware", async () => {
     currentRoot,
     v2026ImportControlRoomPermissionsMigrationSource,
   );
+  await writeV2026ImportControlRoomActionEnforcementMigration(
+    currentRoot,
+    v2026ImportControlRoomActionEnforcementMigrationSource,
+  );
   const currentChecks = await dbGate.collectDatabaseMigrationChecks(currentRoot);
   assert.ok(
     !failedCodes(currentChecks).includes(
@@ -6825,6 +6852,109 @@ $seed_decoy$;
       "DRIFT-DB-V2-026-STEP-UP-ACTION-SEED",
     ),
   );
+});
+
+test("V2-026 import-control-room action enablement requires the exact forward checkpoint", async () => {
+  async function fixtureWithActionEnforcement(name, enforcementSource) {
+    const root = await fixtureRoot(name);
+    await writeMigration(root, v2004MigrationFixture());
+    await writeV2050Migration(root, validV2050MigrationFixture());
+    await writeV2026Migration(root, validV2026MigrationFixture());
+    await writeV2026ImportControlRoomPermissionsMigration(
+      root,
+      v2026ImportControlRoomPermissionsMigrationSource,
+    );
+    await writeV2026ImportControlRoomActionEnforcementMigration(
+      root,
+      enforcementSource,
+    );
+    return root;
+  }
+
+  const exactRoot = await fixtureWithActionEnforcement(
+    "zapna-db-gate-v2026-import-action-enforcement-exact",
+    v2026ImportControlRoomActionEnforcementMigrationSource,
+  );
+  const exactChecks = await dbGate.collectDatabaseMigrationChecks(exactRoot);
+  assert.equal(
+    exactChecks.find(
+      (check) => check.code === "DRIFT-DB-V2-026-IMPORT-ACTION-ENFORCEMENT",
+    )?.status,
+    "pass",
+  );
+
+  const mutations = [
+    {
+      name: "missing key",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "    'mapping_profile_revoke'\n  ]::TEXT[];",
+        "  ]::TEXT[];",
+      ),
+    },
+    {
+      name: "owner drift",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "WHEN 'commercial_configuration_activate' THEN 'V2-039'",
+        "WHEN 'commercial_configuration_activate' THEN 'V2-026'",
+      ),
+    },
+    {
+      name: "precondition drift",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "AND enforcement_mode = 'shadow'",
+        "AND enforcement_mode = 'enforce'",
+      ),
+    },
+    {
+      name: "version drift",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "registry_version = 1,\n      disabled_at",
+        "registry_version = 2,\n      disabled_at",
+      ),
+    },
+    {
+      name: "cardinality guard drift",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "expected_row_count <> cardinality(expected_action_keys)",
+        "expected_row_count <> cardinality(expected_action_keys) - 1",
+      ),
+    },
+    {
+      name: "mutation scope drift",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "WHERE action_key = ANY (expected_action_keys);\n\n  GET DIAGNOSTICS updated_row_count",
+        "WHERE action_key = ANY (expected_action_keys)\n    AND action_key <> 'mapping_profile_revoke';\n\n  GET DIAGNOSTICS updated_row_count",
+      ),
+    },
+    {
+      name: "extra mutation",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "  GET DIAGNOSTICS updated_row_count = ROW_COUNT;",
+        "  UPDATE public.auth_step_up_action SET enabled = true WHERE action_key = 'account_delete';\n\n  GET DIAGNOSTICS updated_row_count = ROW_COUNT;",
+      ),
+    },
+    {
+      name: "destructive down",
+      source: v2026ImportControlRoomActionEnforcementMigrationSource.replace(
+        "-- Authorization enablement is irreversible history.",
+        "DELETE FROM public.auth_step_up_action WHERE action_key = 'catalog_import_apply';\n-- Authorization enablement is irreversible history.",
+      ),
+    },
+  ];
+
+  for (const mutation of mutations) {
+    const root = await fixtureWithActionEnforcement(
+      `zapna-db-gate-v2026-import-action-enforcement-${mutation.name.replaceAll(" ", "-")}`,
+      mutation.source,
+    );
+    const checks = await dbGate.collectDatabaseMigrationChecks(root);
+    assert.ok(
+      failedCodes(checks).includes(
+        "DRIFT-DB-V2-026-IMPORT-ACTION-ENFORCEMENT",
+      ),
+      mutation.name,
+    );
+  }
 });
 
 test("database gate fails proof send decisions without forced tenant RLS", async () => {
@@ -7751,6 +7881,16 @@ async function writeV2026ImportControlRoomPermissionsMigration(root, sql) {
     join(
       root,
       "services/core/migrations/202607300026_v2_026_import_control_room_permissions.sql",
+    ),
+    sql,
+  );
+}
+
+async function writeV2026ImportControlRoomActionEnforcementMigration(root, sql) {
+  await writeFile(
+    join(
+      root,
+      "services/core/migrations/202608030026_v2_026_import_control_room_action_enforcement.sql",
     ),
     sql,
   );

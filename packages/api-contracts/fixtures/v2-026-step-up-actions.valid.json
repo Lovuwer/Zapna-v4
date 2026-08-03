@@ -648,37 +648,37 @@
       "method": "POST",
       "path": "/v1/catalog-import/runs/{import_run_id}/apply",
       "action_key": "catalog_import_apply",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     },
     {
       "method": "POST",
       "path": "/v1/catalog-import/runs/{import_run_id}/approve",
       "action_key": "catalog_import_approve",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     },
     {
       "method": "POST",
       "path": "/v1/catalog-import/runs/{import_run_id}/repair",
       "action_key": "catalog_import_repair",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     },
     {
       "method": "POST",
       "path": "/v1/operator/commercial-configuration/activations",
       "action_key": "commercial_configuration_activate",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     },
     {
       "method": "POST",
       "path": "/v1/mapping/profiles/{mapping_profile_id}/activate",
       "action_key": "mapping_profile_activate",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     },
     {
       "method": "POST",
       "path": "/v1/mapping/profiles/{mapping_profile_id}/revoke",
       "action_key": "mapping_profile_revoke",
-      "status": "disabled_downstream_route_pending"
+      "status": "implemented"
     }
   ],
   "build_start_route_coverage": [

@@ -1848,9 +1848,33 @@ test("V2-004 OpenAPI lint rejects rate-limit policy keys without version evidenc
 
 test("V2-026 auth surface checks accept committed generated registry fixtures", async () => {
   const root = await v2026AuthFixtureRoot("zapna-v2-026-auth-surface-pass");
-  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, minimalV2026AuthOpenAPI());
+  const openapi = JSON.parse(await readFixture("packages/api-contracts/openapi/storefront-api.v1.openapi.json"));
+  const checks = await apiGate.collectV2026AuthSurfaceChecks(root, openapi);
 
   assert.deepEqual(checks.filter((check) => check.status === "fail"), []);
+});
+
+test("V2-026 implemented inventory adds six import-control-room routes without replacing established routes", async () => {
+  const fixture = JSON.parse(await readFixture("packages/api-contracts/fixtures/v2-026-step-up-actions.valid.json"));
+  const implemented = fixture.route_inventory
+    .filter((route) => route.status === "implemented")
+    .map((route) => `${route.method} ${route.path}:${route.action_key}`)
+    .sort();
+
+  assert.deepEqual(implemented, [
+    "DELETE /v1/auth/sessions/{session_id}:session_logout_all",
+    "DELETE /v1/auth/sessions/{session_id}:session_revoke_any",
+    "GET /v1/auth/sessions:session_read_any",
+    "POST /v1/admin/auth-support-recovery/{case_id}/risk-unlock:support_recovery_risk_unlock",
+    "POST /v1/auth/logout-all:session_logout_all",
+    "POST /v1/auth/logout-all:session_revoke_any",
+    "POST /v1/catalog-import/runs/{import_run_id}/apply:catalog_import_apply",
+    "POST /v1/catalog-import/runs/{import_run_id}/approve:catalog_import_approve",
+    "POST /v1/catalog-import/runs/{import_run_id}/repair:catalog_import_repair",
+    "POST /v1/mapping/profiles/{mapping_profile_id}/activate:mapping_profile_activate",
+    "POST /v1/mapping/profiles/{mapping_profile_id}/revoke:mapping_profile_revoke",
+    "POST /v1/operator/commercial-configuration/activations:commercial_configuration_activate",
+  ].sort());
 });
 
 test("V2-029 support bind stays additive and absent from HTTP route inventory", async () => {
