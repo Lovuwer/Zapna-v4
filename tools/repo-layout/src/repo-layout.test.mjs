@@ -142,7 +142,7 @@ test("layout gate passes required paths, manifests, and workspace discovery", as
           ? {
               zapna: {
                 baseline: {
-                  next: "15.3.3",
+                  next: "15.5.21",
                   react: "19.1.0",
                   reactDom: "19.1.0",
                 },

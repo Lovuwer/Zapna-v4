@@ -73,7 +73,7 @@
 - [ ] Add baseline package manifests.
   - Every JS/TS app and package `package.json` must include `name`, `version`, `private`, `type`, `owner`, `scripts.lint`, `scripts.typecheck`, `scripts.test`, and `scripts.build`, unless the package type matrix later exempts it.
   - Use `@zapna/<directory-name>` for package names.
-  - Web app baselines must prepare for Next.js `15.3.3`, React `19.1.0`, and React DOM `19.1.0`.
+  - Web app baselines must prepare for Next.js `15.5.21`, React `19.1.0`, and React DOM `19.1.0`.
   - Mobile app baselines must prepare for Expo SDK 56 stable train or later release-owner-approved stable train.
 
 - [ ] Add CODEOWNERS coverage.
