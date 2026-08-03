@@ -104,7 +104,7 @@ export type SafeImportControlRoomModel = Readonly<{
   stockMutationMode?: "apply_stock" | "catalog_only";
   profile?: SafeMappingProfile;
   rows?: readonly SafeImportRow[];
-  ownerHandoff?: Readonly<{ action: string; title: string }>;
+  protectedHandoff?: Readonly<{ action: string; title: string }>;
   actions: readonly ImportControlRoomAction[];
   busy: boolean;
 }>;
@@ -606,13 +606,13 @@ export class ImportControlRoomController {
     const previewHash = this.model.projection.previewHash;
     const expectedRunVersion = this.latestImportVersion;
     if (!this.isActive(generation) || !importRunId || !previewHash || !isPositiveInteger(expectedRunVersion) || !this.approvalInputSource) return this.contractFailure(expectedRunVersion, "A server-derived approval input is required before approval.", importRunId, generation);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.approve")) return this.ownerHandoff("catalog_import_approve", generation);
+    if (!canUseCapability(this.session.access, "catalog.import.approve")) return this.protectedHandoff("catalog_import_approve", generation);
     const body = await this.approvalInputSource({ importRunId, expectedRunVersion, expectedPreviewHash: previewHash, signal: this.signal });
     if (!this.isActive(generation)) return;
     if (!body || body.expected_run_version !== expectedRunVersion || body.expected_preview_hash !== previewHash || !isOpaqueApprovalEvidenceRef(body.approval_evidence_ref)) return this.contractFailure(expectedRunVersion, "The approval input is not the exact server-derived contract.", importRunId, generation);
     const proof = await this.obtainProof("catalog_import_approve", "catalog_import_run", importRunId, expectedRunVersion, generation);
     if (!this.isActive(generation)) return;
-    if (!proof) return this.ownerHandoff("catalog_import_approve", generation);
+    if (!proof) return this.protectedHandoff("catalog_import_approve", generation);
     try {
       const result = await this.extendedPort.approveImportRun({ importRunId, body, expectedVersion: expectedRunVersion, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
       if (!this.isActive(generation)) return;
@@ -628,10 +628,10 @@ export class ImportControlRoomController {
     const importRunId = this.resources.importRunId;
     const body = this.actionCoordinates?.apply;
     if (!this.isActive(generation) || !importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server apply coordinate is missing or incomplete.", importRunId, generation);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.apply")) return this.ownerHandoff("catalog_import_apply", generation);
+    if (!canUseCapability(this.session.access, "catalog.import.apply")) return this.protectedHandoff("catalog_import_apply", generation);
     const proof = await this.obtainProof("catalog_import_apply", "catalog_import_run", importRunId, body.expected_run_version, generation);
     if (!this.isActive(generation)) return;
-    if (!proof) return this.ownerHandoff("catalog_import_apply", generation);
+    if (!proof) return this.protectedHandoff("catalog_import_apply", generation);
     try {
       const result = await this.extendedPort.applyImportRun({ importRunId, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
       if (!this.isActive(generation)) return;
@@ -647,10 +647,10 @@ export class ImportControlRoomController {
     const importRunId = this.resources.importRunId;
     const body = this.actionCoordinates?.repair;
     if (!this.isActive(generation) || !importRunId || !body || !isPositiveInteger(body.expected_run_version)) return this.contractFailure(this.latestImportVersion, "The server repair coordinate is missing or incomplete.", importRunId, generation);
-    if (!isOwner(this.session) || !canUseCapability(this.session.access, "catalog.import.repair")) return this.ownerHandoff("catalog_import_repair", generation);
+    if (!canUseCapability(this.session.access, "catalog.import.repair")) return this.protectedHandoff("catalog_import_repair", generation);
     const proof = await this.obtainProof("catalog_import_repair", "catalog_import_run", importRunId, body.expected_run_version, generation);
     if (!this.isActive(generation)) return;
-    if (!proof) return this.ownerHandoff("catalog_import_repair", generation);
+    if (!proof) return this.protectedHandoff("catalog_import_repair", generation);
     try {
       const result = await this.extendedPort.repairImportRun({ importRunId, failedApplyLedgerId: body.apply_ledger_id, command, body, expectedVersion: body.expected_run_version, idempotencyKey: newIdempotencyKey(), stepUpProof: proof, signal: this.signal });
       if (!this.isActive(generation)) return;
@@ -687,6 +687,10 @@ export class ImportControlRoomController {
     this.publish(this.model.projection, false, { action, title: "An owner must complete this protected action with a fresh step-up proof." }, generation);
   }
 
+  private protectedHandoff(action: string, generation: number) {
+    this.publish(this.model.projection, false, { action, title: "An authorized operator must complete this protected action with a fresh step-up proof." }, generation);
+  }
+
   private contractFailure(serverVersion: number, title: string, importRunId: string | undefined, generation: number) {
     this.clearSensitiveState(generation);
     this.publish(quarantine(serverVersion, "contract.incompatible", title, false, importRunId), false, generation);
@@ -695,13 +699,13 @@ export class ImportControlRoomController {
   private publish(
     projection: ImportControlRoomProjection,
     busy: boolean,
-    ownerHandoffOrGeneration: Readonly<{ action: string; title: string }> | number | undefined,
+    protectedHandoffOrGeneration: Readonly<{ action: string; title: string }> | number | undefined,
     generation?: number
   ) {
-    const ownerHandoff = typeof ownerHandoffOrGeneration === "number" ? undefined : ownerHandoffOrGeneration;
-    const effectiveGeneration = typeof ownerHandoffOrGeneration === "number" ? ownerHandoffOrGeneration : generation;
+    const protectedHandoff = typeof protectedHandoffOrGeneration === "number" ? undefined : protectedHandoffOrGeneration;
+    const effectiveGeneration = typeof protectedHandoffOrGeneration === "number" ? protectedHandoffOrGeneration : generation;
     if (effectiveGeneration === undefined || !this.isActive(effectiveGeneration)) return;
-    this.model = this.buildModel(projection, busy, ownerHandoff);
+    this.model = this.buildModel(projection, busy, protectedHandoff);
     for (const listener of this.listeners) listener();
   }
 
@@ -718,7 +722,7 @@ export class ImportControlRoomController {
     return !this.disposed && !this.signal?.aborted && epoch === this.lifecycleEpoch;
   }
 
-  private buildModel(projection: ImportControlRoomProjection, busy: boolean, ownerHandoff?: Readonly<{ action: string; title: string }>): SafeImportControlRoomModel {
+  private buildModel(projection: ImportControlRoomProjection, busy: boolean, protectedHandoff?: Readonly<{ action: string; title: string }>): SafeImportControlRoomModel {
     const actions: ImportControlRoomAction[] = [];
     const capabilities = this.session.access;
     const isOwnerSession = isOwner(this.session);
@@ -736,18 +740,21 @@ export class ImportControlRoomController {
     if (!busy && (projection.kind === "staged" || projection.kind === "mapping" || projection.kind === "quarantined") && this.resources.parseRunId && isPositiveInteger(this.resources.parseRunVersion) && canUseCapability(capabilities, "catalog.import.run.create") && (!this.profile || this.profile.state === "active")) actions.push("create_import_run");
     if (!busy && projection.kind === "quarantined" && (projection.problem.code === "import.created" || projection.problem.code === "import.validating" || projection.problem.code === "import.validation_failed") && canUseCapability(capabilities, "catalog.import.validate")) actions.push("validate_import_run");
     if (!busy && projection.kind === "partial_acceptance" && this.preview && canUseCapability(capabilities, "catalog.import.decision.write")) actions.push("record_row_decision");
-    if (!busy && projection.kind === "awaiting_approval" && !this.actionCoordinates?.apply && this.approvalInputSource && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.approve")) actions.push("approve_import_run");
-    if (!busy && (projection.kind === "awaiting_approval" || projection.kind === "applying") && this.actionCoordinates?.apply && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.apply")) actions.push("apply_import_run");
-    if (!busy && projection.kind === "repair_required" && this.actionCoordinates?.repair && isOwnerSession && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.repair")) actions.push("repair_import_run");
+    if (!busy && projection.kind === "partial_acceptance" && this.approvalInputSource && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.approve")) actions.push("approve_import_run");
+    if (!busy && (projection.kind === "awaiting_approval" || projection.kind === "applying") && this.actionCoordinates?.apply && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.apply")) actions.push("apply_import_run");
+    if (!busy && projection.kind === "repair_required" && this.actionCoordinates?.repair && this.stepUpCoordinator && canUseCapability(capabilities, "catalog.import.repair")) actions.push("repair_import_run");
     if (!busy && projection.kind === "quarantined" && projection.problem.code === "state.restore_required") actions.push("refresh");
     if (!busy && projection.kind === "retryable_failure" && projection.problem.retryable) actions.push("refresh");
-    const derivedHandoff = ownerHandoff ?? unavailableProtectedHandoff({
+    const derivedHandoff = protectedHandoff ?? unavailableProtectedHandoff({
       projection,
       profile: this.profile,
       isOwnerSession,
       hasCoordinator: Boolean(this.stepUpCoordinator),
       hasApprovalInput: Boolean(this.approvalInputSource),
-      applyReady: Boolean(this.actionCoordinates?.apply)
+      applyReady: Boolean(this.actionCoordinates?.apply),
+      canApprove: canUseCapability(capabilities, "catalog.import.approve"),
+      canApply: canUseCapability(capabilities, "catalog.import.apply"),
+      canRepair: canUseCapability(capabilities, "catalog.import.repair")
     });
     return {
       projection,
@@ -758,19 +765,19 @@ export class ImportControlRoomController {
       ...this.resources,
       profile: this.profile ? safeProfile(this.profile) : undefined,
       rows: this.preview?.items.map(safeRow) ?? [],
-      ...(derivedHandoff ? { ownerHandoff: derivedHandoff } : {}),
+      ...(derivedHandoff ? { protectedHandoff: derivedHandoff } : {}),
       actions,
       busy
     };
   }
 }
 
-function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean; hasApprovalInput: boolean; applyReady: boolean }>): Readonly<{ action: string; title: string }> | undefined {
+function unavailableProtectedHandoff(input: Readonly<{ projection: ImportControlRoomProjection; profile?: PrivateProfile; isOwnerSession: boolean; hasCoordinator: boolean; hasApprovalInput: boolean; applyReady: boolean; canApprove: boolean; canApply: boolean; canRepair: boolean }>): Readonly<{ action: string; title: string }> | undefined {
   if ((input.profile?.state === "candidate" || input.profile?.state === "approved") && (!input.isOwnerSession || !input.hasCoordinator)) return { action: "mapping_profile_activate", title: "An owner must complete mapping-profile activation with the approved step-up coordinator." };
   if (input.profile?.state === "active" && (!input.isOwnerSession || !input.hasCoordinator) && input.projection.kind === "mapping") return { action: "mapping_profile_revoke", title: "An owner must complete mapping-profile revocation with the approved step-up coordinator." };
-  if ((input.projection.kind === "awaiting_approval" || input.projection.kind === "applying" || input.projection.kind === "repair_required") && (!input.isOwnerSession || !input.hasCoordinator || (input.projection.kind === "awaiting_approval" && !input.applyReady && !input.hasApprovalInput))) {
-    return { action: input.projection.kind === "awaiting_approval" ? (input.applyReady ? "catalog_import_apply" : "catalog_import_approve") : input.projection.kind === "applying" ? "catalog_import_apply" : "catalog_import_repair", title: "An owner must complete this protected action with the approved step-up coordinator." };
-  }
+  if (input.projection.kind === "partial_acceptance" && (!input.canApprove || !input.hasCoordinator || !input.hasApprovalInput)) return { action: "catalog_import_approve", title: "An authorized operator must complete approval with the approved step-up coordinator." };
+  if ((input.projection.kind === "awaiting_approval" || input.projection.kind === "applying") && input.applyReady && (!input.canApply || !input.hasCoordinator)) return { action: "catalog_import_apply", title: "An authorized operator must complete apply with the approved step-up coordinator." };
+  if (input.projection.kind === "repair_required" && (!input.canRepair || !input.hasCoordinator)) return { action: "catalog_import_repair", title: "An authorized operator must complete repair with the approved step-up coordinator." };
   return undefined;
 }
 
