@@ -619,8 +619,11 @@ func (service *catalogImportHTTPServiceStub) ApplyApprovedImport(ctx context.Con
 		return NewSealedApplyResult(result.StatusCode(), service.applyStored)
 	}
 	stored, err := encodeCatalogImportStoredResponse(ctx, json.RawMessage(result.BodyBytes()))
+	if err != nil {
+		return SealedApplyResult{}, err
+	}
 	service.applyStored = stored
-	return result, err
+	return NewSealedApplyResult(result.StatusCode(), stored)
 }
 
 func (service *catalogImportHTTPServiceStub) RepairApply(ctx context.Context, _ Scope, _ RepairApplyCommand) (SealedApplyResult, error) {
@@ -641,8 +644,11 @@ func (service *catalogImportHTTPServiceStub) RepairApply(ctx context.Context, _ 
 		return NewSealedApplyResult(result.StatusCode(), service.repairStored)
 	}
 	stored, err := encodeCatalogImportStoredResponse(ctx, json.RawMessage(result.BodyBytes()))
+	if err != nil {
+		return SealedApplyResult{}, err
+	}
 	service.repairStored = stored
-	return result, err
+	return NewSealedApplyResult(result.StatusCode(), stored)
 }
 
 func (service *catalogImportHTTPServiceStub) markTypedReplay(ctx context.Context, stored []byte) error {
