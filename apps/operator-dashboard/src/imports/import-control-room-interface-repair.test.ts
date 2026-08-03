@@ -38,6 +38,8 @@ describe("design-interface repair reproductions", () => {
     expect(view).not.toContain("expectedVersion: 0");
     expect(view).not.toContain("pilot / current");
     expect(route).not.toContain("async () => null");
+    expect(route).not.toContain(["__ZAPNA_DEVICE_BINDING", "PROOF__"].join("_"));
+    expect(route).toContain("__ZAPNA_OPERATOR_IMPORT_HOST__");
   });
 
   it("partitions safe query state by tenant, store, outlet, device epoch, and resources", () => {

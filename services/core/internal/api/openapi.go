@@ -974,6 +974,12 @@ type AuthStepUpChallengeCreateRequest struct {
 	TargetType         string  `json:"target_type"`
 	TargetID           string  `json:"target_id"`
 	CaseID             *string `json:"case_id"`
+	// ExpectedVersion is required by resource-bound actions whose registry
+	// metadata enables authoritative version binding. It remains optional for
+	// actor/tenant/case-bound actions that do not have a mutable resource
+	// version; zero is valid for an explicitly unconfigured resource and the
+	// server rejects unexpected or stale values.
+	ExpectedVersion    *uint64 `json:"expected_version,omitempty" minimum:"0"`
 	DeviceBindingProof string  `json:"device_binding_proof"`
 }
 

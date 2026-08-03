@@ -43,7 +43,8 @@
 - [ ] Add status checks for `created`, `proof_pending`, `proof_verified`, `token_issued`, `consumed`, `expired`, `denied`, and `cancelled`.
 - [ ] Add unique active challenge constraint per `(session_id, action_key, target_hash)` until expiry.
 - [ ] Register `POST /v1/auth/step-up/challenges`.
-- [ ] Implement request fields `action_key`, `target_type`, `target_id`, and nullable `case_id`.
+- [ ] Implement request fields `action_key`, `target_type`, `target_id`, nullable `case_id`, and optional `expected_version`.
+- [ ] Require `expected_version` for registry actions with authoritative resource-version binding (including `0` for an explicitly unconfigured resource), omit it for unversioned actor/tenant/case actions, and reject unexpected, stale, or mismatched values.
 - [ ] Reject WebSocket-only credentials and base-session-only protected route attempts.
 - [ ] Load registry row and deny `auth.step_up_action_not_registered` or `auth.step_up_action_disabled` as specified.
 - [ ] Check exact capability at challenge creation.

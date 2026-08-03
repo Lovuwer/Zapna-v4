@@ -276,7 +276,7 @@ explicitly and must not restore Plan 01's blanket expected-version rule:
 | Apply catalog-import run | required V2-004 key | exact V2-025 approved run/apply version and frozen hashes | exact apply action proof |
 | Repair catalog-import run | required V2-004 key | exact failed ledger/run version | exact repair action proof |
 | Activate commercial configuration | required V2-004 key | exact version returned by `getCurrentCommercialConfiguration` (`0` only when server returned unconfigured) | exact `commercial_configuration_activate` proof |
-| Create step-up challenge | fresh required V2-004 key | none in request; server loads and binds current target facts | body carries required nullable `case_id` and current opaque `device_binding_proof`; same session/device as bootstrap |
+| Create step-up challenge | fresh required V2-004 key | exact server-returned resource `expected_version` for version-bound actions; omit only for registry actions without a resource version | body carries required nullable `case_id`, resource-bound `expected_version` when required by the generated owner schema, and current opaque `device_binding_proof`; same session/device as bootstrap |
 | Verify step-up challenge | required V2-004 key | none | fresh proof evidence; returns the one-use step-up token |
 
 Where an accepted owner-generated schema is stricter than this consumer table,
@@ -293,12 +293,15 @@ do not add auth middleware or a general credential store:
    latest backend projection select the generated protected action, target
    type/ID, and server version. Call generated `createAuthStepUpChallenge` with
    a fresh idempotency key and exact body `action_key`, `target_type`,
-   `target_id`, required nullable `case_id`, and the current opaque
+   `target_id`, required nullable `case_id`, the exact server-returned
+   `expected_version` for resource-bound actions, and the current opaque
    `device_binding_proof`. For normal tenant import `case_id` is explicitly
    `null`; non-null is allowed only when a separately trusted generated case
    context owns the action and never comes from caller text, URL, local state,
    or route parameters. The server derives capability, tenant/store/outlet,
-   target hash, registry version, session/device, expiry, and risk facts.
+   target hash, registry version, session/device, expiry, and risk facts, and
+   rejects missing, unexpected, stale, or mismatched versions according to the
+   registry action metadata.
 2. Keep `challenge_id`, nonce, required proof methods, and expiry only in the
    active modal/action closure. Collect proof using the existing V2-026/Kratos
    adapter flow; send `proof_method`, opaque `proof_evidence_ref`, and nonce to

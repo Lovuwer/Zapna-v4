@@ -902,6 +902,13 @@ Request:
 }
 ```
 
+The generic challenge request keeps `expected_version` optional because some
+registered actor/tenant/case actions have no mutable resource version. For a
+resource-bound action, the caller must include the exact authoritative
+`expected_version` returned by the owning resource projection; `0` is valid
+only for an explicitly unconfigured resource. The server rejects a missing,
+unexpected, stale, or mismatched version before challenge creation.
+
 Response:
 
 ```json

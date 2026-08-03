@@ -15,6 +15,7 @@ export type OperatorSession = Readonly<{
     actionKey: string;
     targetType: string;
     targetId: string;
+    expectedVersion?: number;
     caseId?: string | null;
     signal?: AbortSignal;
   }): Promise<OperatorApiResult<{
@@ -24,6 +25,13 @@ export type OperatorSession = Readonly<{
     nonce: string;
     requiredProofMethods: readonly string[];
   }>>;
+  verifyStepUpChallenge(input: {
+    challengeId: string;
+    nonce: string;
+    proofMethod: string;
+    proofEvidenceRef: string;
+    signal?: AbortSignal;
+  }): ReturnType<OperatorDashboardApiClient["verifyAuthStepUpChallenge"]>;
 }>;
 
 export type BootstrapFailure = Readonly<{
@@ -95,6 +103,7 @@ export async function bootstrapOperatorSession(
         actionKey: input.actionKey,
         targetType: input.targetType,
         targetId: input.targetId,
+        expectedVersion: input.expectedVersion,
         caseId: input.caseId ?? null,
         deviceBindingProof: freshProof,
         idempotencyKey: newIdempotencyKey(),
@@ -112,6 +121,9 @@ export async function bootstrapOperatorSession(
           requiredProofMethods: result.data.required_proof_methods
         }
       };
+    },
+    verifyStepUpChallenge(input) {
+      return api.verifyAuthStepUpChallenge({ ...input, idempotencyKey: newIdempotencyKey() });
     }
   };
   return { ok: true, session };
