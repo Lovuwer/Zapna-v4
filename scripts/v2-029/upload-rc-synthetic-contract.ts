@@ -24,6 +24,7 @@ export const uploadRCSyntheticSecretFiles = {
   release_id: "release_id",
   migration_evidence_hash_salt: "migration_evidence_hash_salt",
   upload_variant_origin_token: "upload_variant_origin_token",
+  catalog_read_cursor_secret: "catalog_read_cursor_secret",
   nginx_public_tls_cert: "nginx_public_tls_cert.pem",
   nginx_public_tls_key: "nginx_public_tls_key.pem",
   nginx_origin_client_cert: "nginx_origin_client_tls_cert.pem",

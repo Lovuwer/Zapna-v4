@@ -86,10 +86,12 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
   const tokenPath = join(directory, "token");
   const credentialsPath = join(directory, "credentials");
   const postgresPath = join(directory, "postgres");
+  const cursorPath = join(directory, "catalog-read-cursor");
   const fakeCommandPath = join(directory, "fake-command");
   await writeFile(tokenPath, `${"T".repeat(32)}\n`, { mode: 0o600 });
   await writeFile(credentialsPath, `[default]\naws_access_key_id=${"A".repeat(20)}\naws_secret_access_key=${"s".repeat(32)}\n`, { mode: 0o600 });
   await writeFile(postgresPath, `${"P".repeat(32)}\n`, { mode: 0o600 });
+  await writeFile(cursorPath, `${"C".repeat(32)}\n`, { mode: 0o600 });
   await writeFile(fakeCommandPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
   const consumers = [
@@ -127,6 +129,7 @@ test("shared provider-environment parser rejects duplicate, unknown, and missing
         [providerLibraryPath, "/usr/local/lib/zapna-provider-environment.lib"],
         [postgresPath, "/run/secrets/postgres_app_password"],
         [tokenPath, "/run/secrets/upload_variant_origin_token"],
+        [cursorPath, "/run/secrets/catalog_read_cursor_secret"],
         [fakeCommandPath, "/usr/local/bin/core"],
       ],
       command: ["/usr/local/bin/run-core-service.sh"],
@@ -171,15 +174,18 @@ test("core service launcher derives runtime-only values without exposing secret 
   const providerPath = join(directory, "provider.env");
   const tokenPath = join(directory, "origin-token");
   const postgresPath = join(directory, "postgres");
+  const cursorPath = join(directory, "catalog-read-cursor");
   const fakeCorePath = join(directory, "core");
   const token = "SYNTHETIC_variant_origin_token_1234567890";
+  const cursorSecret = "SYNTHETIC_catalog_read_cursor_secret_1234567890";
   const tokenHash = createHash("sha256").update(token).digest("hex");
   await writeFile(providerPath, "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n", { mode: 0o600 });
   await writeFile(tokenPath, `${token}\n`, { mode: 0o600 });
   await writeFile(postgresPath, `${"P".repeat(32)}\n`, { mode: 0o600 });
-  await writeFile(fakeCorePath, `#!/bin/sh\nset -eu\n[ "$ZAPNA_CORE_UPLOAD_S3_BUCKET" = zapna-private-uploads ]\n[ "$ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID" = zapna-v2-029-upload ]\n[ "$ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256" = ${tokenHash} ]\ncase "$ZAPNA_DATABASE_URL" in postgres://zapna_v2029_test:*@postgres:5432/zapna_v2029_test?sslmode=disable) ;; *) exit 1 ;; esac\n`, { mode: 0o755 });
+  await writeFile(cursorPath, `${cursorSecret}\n`, { mode: 0o600 });
+  await writeFile(fakeCorePath, `#!/bin/sh\nset -eu\n[ "$ZAPNA_CORE_UPLOAD_S3_BUCKET" = zapna-private-uploads ] || exit 91\n[ "$ZAPNA_CORE_UPLOAD_S3_KMS_KEY_ID" = zapna-v2-029-upload ] || exit 92\n[ "$ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SERVICE_TOKEN_SHA256" = ${tokenHash} ] || exit 93\n[ "$ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET" = ${cursorSecret} ] || exit 94\ncase "$ZAPNA_DATABASE_URL" in postgres://zapna_v2029_test:*@postgres:5432/zapna_v2029_test?sslmode=disable) ;; *) exit 95 ;; esac\n`, { mode: 0o755 });
 
-  const mounts = [
+  const mountPairs = [
     [coreServiceLauncherPath, "/usr/local/bin/run-core-service.sh"],
     [coreRuntimeEnvironmentLibraryPath, "/usr/local/lib/zapna-core-runtime-environment.lib"],
     [libraryPath, "/usr/local/lib/zapna-file-secret.lib"],
@@ -187,9 +193,11 @@ test("core service launcher derives runtime-only values without exposing secret 
     [providerPath, "/run/secrets/upload_provider_environment"],
     [tokenPath, "/run/secrets/upload_variant_origin_token"],
     [postgresPath, "/run/secrets/postgres_app_password"],
+    [cursorPath, "/run/secrets/catalog_read_cursor_secret"],
     [fakeCorePath, "/usr/local/bin/core"],
-  ].flatMap(([source, target]) => ["--mount", `type=bind,source=${source},target=${target},readonly`]);
-  const invoke = () => spawnSync("docker", ["run", "--rm", "--entrypoint", "/bin/sh", ...mounts, uploadRCImages.seaweed, "/usr/local/bin/run-core-service.sh"], {
+  ];
+  const mountArguments = (pairs) => pairs.flatMap(([source, target]) => ["--mount", `type=bind,source=${source},target=${target},readonly`]);
+  const invoke = (pairs = mountPairs) => spawnSync("docker", ["run", "--rm", "--entrypoint", "/bin/sh", ...mountArguments(pairs), uploadRCImages.seaweed, "/usr/local/bin/run-core-service.sh"], {
     cwd: repoRoot,
     encoding: "utf8",
     shell: false,
@@ -202,7 +210,20 @@ test("core service launcher derives runtime-only values without exposing secret 
 
   await writeFile(tokenPath, `${token}\nsecond-token-authority\n`, { mode: 0o600 });
   const rejected = invoke();
-  assert.notEqual(rejected.status, 0);
+  assert.equal(rejected.status, 78);
   assert.equal(rejected.stdout, "");
   assert.doesNotMatch(rejected.stderr, new RegExp(token));
+
+  await writeFile(tokenPath, `${token}\n`, { mode: 0o600 });
+  const missingCursor = invoke(mountPairs.filter(([, target]) => target !== "/run/secrets/catalog_read_cursor_secret"));
+  assert.equal(missingCursor.status, 78);
+  assert.equal(missingCursor.stdout, "");
+
+  for (const invalid of ["short\n", `${cursorSecret}\nsecond-line\n`, `${"C".repeat(129)}\n`]) {
+    await writeFile(cursorPath, invalid, { mode: 0o600 });
+    const invalidCursor = invoke();
+    assert.equal(invalidCursor.status, 78);
+    assert.equal(invalidCursor.stdout, "");
+    assert.doesNotMatch(invalidCursor.stderr, /short|second-line|C{32}/);
+  }
 });

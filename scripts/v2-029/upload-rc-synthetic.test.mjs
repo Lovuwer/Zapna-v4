@@ -14,6 +14,7 @@ const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compos
 
 const generatedFixtureFiles = [
   "candidate_sha",
+  "catalog_read_cursor_secret",
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",
   "internal_ca_cert.pem",
@@ -719,6 +720,12 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
       .map((name) => readFileSync(join(root, name), "utf8"));
     assert.equal(new Set(migrationSecrets).size, migrationSecrets.length);
     for (const value of migrationSecrets) assert.match(value, /^SYNTHETIC_[A-Za-z0-9._-]+\n$/);
+    const purposeBoundSecrets = [
+      ...migrationSecrets,
+      readFileSync(join(root, "catalog_read_cursor_secret"), "utf8"),
+      readFileSync(join(root, "upload_variant_origin_token"), "utf8"),
+    ];
+    assert.equal(new Set(purposeBoundSecrets).size, purposeBoundSecrets.length);
     assert.match(readFileSync(join(root, "candidate_sha"), "utf8"), /^[a-f0-9]{40}\n$/);
     assert.match(readFileSync(join(root, "release_id"), "utf8"), /^synthetic-[a-f0-9]{32}\n$/);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);

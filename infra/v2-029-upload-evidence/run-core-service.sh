@@ -20,4 +20,13 @@ load_zapna_variant_origin_identity /run/secrets/upload_variant_origin_token || {
   exit 78
 }
 
+zapna_catalog_read_cursor_secret=$(
+  read_bounded_file_secret /run/secrets/catalog_read_cursor_secret 32 128
+) || {
+  printf '%s\n' "Catalog read cursor secret is invalid" >&2
+  exit 78
+}
+export ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET=$zapna_catalog_read_cursor_secret
+unset zapna_catalog_read_cursor_secret
+
 exec /usr/local/bin/core "$@"
