@@ -257,6 +257,8 @@ importers:
 
   tools/affected-change-matrix: {}
 
+  tools/execution-capsules: {}
+
   tools/gate-runner: {}
 
   tools/github-rulesets-verify: {}

@@ -1,5 +1,6 @@
 node_modules/
 .tmp-tests/
+.codex-local/
 .pnpm-store/
 artifacts/
 !docs/release/production-readiness/v2-026/evidence/artifacts/

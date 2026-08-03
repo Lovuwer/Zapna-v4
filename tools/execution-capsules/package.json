@@ -1,0 +1,13 @@
+{
+  "name": "@zapna/execution-capsules",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "owner": "Platform/SRE",
+  "scripts": {
+    "lint": "node src/spec-ready-cli.mjs --self-test",
+    "typecheck": "node ../../tools/repo-layout/src/deferred-gate.mjs @zapna/execution-capsules:typecheck V2-001-03 Platform/SRE",
+    "test": "node --test src/*.test.mjs",
+    "build": "node src/spec-ready-cli.mjs --self-test"
+  }
+}

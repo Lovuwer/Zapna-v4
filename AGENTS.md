@@ -39,6 +39,37 @@ at the same time.
   vague "handle edge cases" instructions in production-facing work.
 - Do not claim completion until verification has actually run.
 
+## Execution Capsules And Readiness
+
+The default unit of implementation is a **ready execution capsule**, not an
+entire specification or release train.
+
+A ready capsule has:
+
+- one owning authority;
+- no more than 12 explicitly listed production or test files;
+- no more than one migration;
+- no more than one shared contract surface;
+- no unresolved cross-spec dependency;
+- one focused unit gate and one focused integration gate; and
+- external staging, approval, provider, rollback, and E2E evidence assigned to
+  batch, milestone, or release gates instead of capsule completion.
+
+Before implementation, run:
+
+```text
+pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>
+```
+
+The result is `READY` or `NOT_READY`. A `NOT_READY` capsule is not an
+implementation task. Record its machine-readable missing prerequisites and
+queue a separate owning capsule. Do not discover and implement unrelated
+foundation work inside the consumer capsule.
+
+Large specifications may require multiple capsules. Measure and review each
+capsule independently, then run shared and release gates once at their assigned
+integration boundary.
+
 ## Long-Term Maintainability
 
 Long term maintainability is a core priority. If you add new functionality,
@@ -53,7 +84,7 @@ Every implementation agent must use the `verification-before-completion`
 discipline before claiming anything is complete, fixed, passing, or production
 ready.
 
-For every completed task, record:
+For every completed capsule, record:
 
 - the exact command run,
 - the exit code,
@@ -61,8 +92,52 @@ For every completed task, record:
 - artifact paths or report paths when produced,
 - any command that could not run and the exact blocker.
 
-If a required verification command cannot run, the task is blocked, not done.
-Agent confidence is not evidence. Previous output is not fresh evidence.
+Verification has four tiers:
+
+- `edit`: format, compile/typecheck, changed-package unit and static checks;
+- `capsule`: one focused unit and one focused integration gate;
+- `batch`: migration, security, contract generation/drift and combined-package
+  gates;
+- `milestone`: full stack, external provider, browser walkthrough and release
+  evidence.
+
+Implementation owners run edit and capsule gates. The root integration owner
+runs batch gates once after their inputs merge. Milestone gates run once at the
+release boundary. A command blocks only the completion level to which it is
+assigned. Agent confidence is not evidence.
+
+Machine-generated worker receipts keyed by tree SHA, command digest, worker
+image and fixture digest are fresh evidence when all four inputs still match.
+Do not rerun an expensive gate after documentation or unrelated source changes
+that do not change those inputs.
+
+### Time-Aware Evidence Reuse
+
+Before every verification command, classify it as:
+
+- `REUSE_VALID_EVIDENCE`;
+- `RUN_FOCUSED_VERIFICATION`; or
+- `RUN_FULL_GATE`.
+
+Use `pnpm repo:evidence-decision --input <decision-input.json>` for expensive
+commands and whenever reuse is not obvious. Evidence remains valid when the
+command, relevant production and test hashes, dependency lock, generated
+artifacts, migration head, fixture digest, worker image and tool versions are
+equivalent. A documentation, evidence, review-record, commit-message, worker
+restart or unrelated-source change does not invalidate matching evidence.
+
+If an SSH client disconnects, inspect durable job status before rerunning.
+When exact head binding is unavailable, compare the relevant input hashes
+before deciding. A verbal claim without logs and an exit code is not reusable
+evidence.
+
+Use focused verification for bounded repairs. Run a full gate only when its
+relevant dependency or authority surface changed, the previous invocation is
+incomplete or superseded, or an accepted plan reserves one final exact-
+candidate gate. Before any command expected to exceed 60 seconds, record why
+it can change the current decision and why a cheaper command is insufficient.
+Never rerun an expensive command solely to attach evidence to a newer commit
+or evidence document.
 
 ## MODEL-ORCHESTRATION: Agent And Model Workflow
 
@@ -70,9 +145,12 @@ Before selecting models, dispatching implementation or review agents,
 adjudicating findings, or deciding production readiness, read
 [`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
 
-- Every spawned subagent for planning, implementation, review, architecture,
-  adjudication, or production-readiness work must use `gpt-5.6-luna` with
-  reasoning effort `max`.
+- Ordinary planning and implementation subagents use `gpt-5.6-luna` with
+  reasoning effort `high`.
+- High-risk implementation, architecture, adjudication, independent review,
+  and production-readiness work use `gpt-5.6-luna` with reasoning effort
+  `max`. High-risk work includes auth, authorization, RLS, migrations,
+  payments, privacy, destructive operations and atomic transactions.
 - Do not spawn Terra, Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5 for any
   repository task.
 - Review independence is still mandatory: a Luna implementation agent cannot
@@ -83,22 +161,26 @@ adjudicating findings, or deciding production readiness, read
 - Reviewers cannot approve their own implementation.
 - Parallelize independent work, but serialize overlapping edits and
   resource-contended verification.
-- Only material P0-P2 findings restart a repair and fresh-review loop.
+- P0/P1 findings restart affected verification and capsule rereview. P2
+  findings receive focused repair, reproduction and narrow confirmation only.
+  P3 findings are recorded and nonblocking.
 
 ## Code Review Model Policy
 
-After a Luna-max implementation agent finishes and verifies work, a separate
-Luna-max reviewer must review the implementation against the relevant plan and
-spec before the work is treated as review-clean.
+After an implementation owner finishes and verifies behavioral work, one
+separate Luna-max reviewer reviews the final capsule diff against the relevant
+plan and spec before it is treated as review-clean.
 
 Use `gpt-5.6-luna` with reasoning effort `max` for every required review. If
 Luna is unavailable, stop that agent-dependent lane and record the blocker;
 do not substitute another model.
 
-When a change has separable review surfaces, spawn multiple independent
-reviewers in parallel and give each reviewer a bounded focus. Fix valid
-findings, rerun the required verification, rerun the independent review, and
-repeat until there are no valid blocking or material bug findings. Do not chase
+Use a second reviewer only when there are two genuinely independent high-risk
+surfaces or a confirmed architecture dispute. Do not review plans, plan
+repairs, evidence prose, deterministic generated output, and each intermediate
+commit as separate release artifacts. Review the final capsule diff. Fix valid
+findings in one batch. P0/P1 findings receive affected capsule rereview; P2
+findings receive narrow confirmation of the repaired invariant. Do not chase
 stylistic nits or low-value perfection.
 
 Independent code review is required review input, not automatic production
@@ -117,13 +199,25 @@ one final plan-required full verification run after all prerequisites exist;
 reviewers reuse recorded evidence and run only focused reproductions for
 confirmed material findings.
 
-## Independent Production Readiness Review
+## Repository Completion And Production Readiness
 
 Implementation agents cannot self-approve production readiness.
 
-After implementation verification, an independent reviewer must evaluate the
-work. The reviewer only decides whether the result is production ready for the
-declared scope.
+Use these completion states:
+
+- `REPO_COMPLETE`: code, capsule verification and independent slice review
+  passed; safe to merge for the declared capsule.
+- `RELEASE_BLOCKED`: repository work is complete, but staging, rollback,
+  telemetry, operational approval or release evidence remains.
+- `EXTERNAL_E2E_BLOCKED`: repository work is complete, but external provider
+  credentials or systems prevent E2E verification.
+
+Missing release or external evidence does not reopen or block repository-
+complete code. Record it in run state and continue other ready capsules.
+
+Independent production-readiness review happens only at an explicitly assigned
+milestone or release boundary. The reviewer decides whether the combined
+release result is production ready.
 
 Allowed reviewer verdicts:
 
@@ -132,10 +226,10 @@ Allowed reviewer verdicts:
 
 Conditional approval counts as `BLOCK_NOT_PRODUCTION_READY`.
 
-Production ready means the work is safe to merge and operate for its stated
+Production ready means the combined release is safe to operate for its stated
 scope, with security, privacy, rollback, observability, release evidence,
-ownership, and failure behavior handled. Partial progress, local-only success,
-or "works except..." is not production ready.
+ownership, and failure behavior handled. `REPO_COMPLETE` is merge readiness,
+not a claim of production readiness.
 
 ## Zapna V2 Direction
 
@@ -185,6 +279,11 @@ Do not rename them to `customer-mobile`, `picker-mobile`, or `rider-mobile`.
 ## Git And Commit Policy
 
 - Check `git status --short` before editing and before committing.
+- Use one worktree per execution capsule for planning, implementation, repair
+  and final review evidence. Do not create separate worktrees for each activity.
+- A reviewed dependency head may be used before it reaches `main` when the
+  coordinator supplies its exact SHA and merge order. Base the dependent branch
+  on that head and prove dependency ancestry before final integration.
 - Stage only intended files.
 - Do not commit unrelated untracked files.
 - Use concise commit messages that describe the actual change.

@@ -1,0 +1,65 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-900",
+  "capsule_id": "V2-900-example",
+  "authority": "Example",
+  "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "plan_path": "docs/plans/V2-900/01-example.md",
+  "production_files": [
+    "services/core/internal/example/example.go",
+    "services/core/internal/example/example_test.go"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-004",
+      "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "required_environment": [],
+  "fixtures": [],
+  "external_evidence": [
+    {
+      "name": "trusted-staging rollback drill",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "example-format",
+        "kind": "static",
+        "command": "gofmt -d services/core/internal/example/example.go"
+      }
+    ],
+    "capsule": [
+      {
+        "id": "example-unit",
+        "kind": "unit",
+        "command": "go test ./internal/example -run '^TestExample$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "example-integration",
+        "kind": "integration",
+        "command": "go test -tags=integration ./internal/example -run '^TestExampleIntegration$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "full-migration-check",
+        "kind": "migration",
+        "command": "pnpm db:migration:check"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "production-readiness",
+        "kind": "release",
+        "command": "pnpm repo:production-ready"
+      }
+    ]
+  }
+}

@@ -6,7 +6,9 @@ invocation block at the end of this document.
 
 The current repository `AGENTS.md`, authoritative specification, accepted plan,
 and coordinator invocation take precedence if they conflict with this file.
-Stop and report the exact conflict instead of silently choosing an authority.
+Resolve harmless wording or stale-document differences through that precedence
+order. Stop only for a material security, ownership, migration, contract, or
+scope conflict.
 
 ## 1. Required reading
 
@@ -17,8 +19,8 @@ Before acting, read completely:
 3. `docs/agent-guides/v2-foundation-spec-usage.md` for V2 work;
 4. the specification, plan index, and assigned plan files;
 5. `docs/plans/phase1-execution-program.md` when present on the assigned base;
-6. `C:\Users\Joel\.codex\skills\zapna-cloud-worker\SKILL.md` before using the
-   cloud worker; and
+6. `.codex/skills/zapna-cloud-worker/SKILL.md` before using the cloud worker;
+   and
 7. every additional file named by the task invocation.
 
 Do not use an older root-level specification when the authoritative version
@@ -29,8 +31,10 @@ exists under `docs/specs`.
 The invocation selects one mode:
 
 - `PLAN_CREATE`: planning only; use `writing-plans`.
-- `PLAN_EXECUTE`: implement only the assigned reviewed plan; use
+- `CAPSULE_EXECUTE`: implement one ready execution capsule; use
   `executing-plans`.
+- `PLAN_EXECUTE`: legacy alias for `CAPSULE_EXECUTE`; the invocation must still
+  identify one bounded capsule.
 - `INTEGRATE`: merge only the named reviewed heads and perform the assigned
   integration tasks.
 - `REVIEW`: independent, read-only review unless the invocation explicitly
@@ -39,11 +43,14 @@ The invocation selects one mode:
 Always use:
 
 - `using-git-worktrees`;
-- `ponytail:ponytail` at `full`;
 - `verification-before-completion`; and
 - the smallest relevant technology, testing, security, tenant, transaction,
   idempotency, payment, or failure-invariant skills required by the assigned
   specification and plan.
+
+Apply the `PONYTAIL-FULL` minimal-implementation rules from `AGENTS.md`.
+Invoke a Ponytail skill only when that callable skill is actually installed;
+absence of an optional skill is not a blocker.
 
 Use `codebase-design` when the task changes or validates module, authority, or
 ownership boundaries. Use `dispatching-parallel-agents` only for genuinely
@@ -52,34 +59,26 @@ merely because they are available.
 
 ## 3. Model orchestration
 
-- GPT-5.6 is the default planning and implementation owner.
-- Luna performs independent forensic code, security, concurrency,
-  failure-path, test, and evidence review.
-- Terra owns architecture and source-authority review, material-finding
-  adjudication, and independent production-readiness decisions.
-- Never use GPT-5.4 or GPT-5.5.
-- Reviewers are read-only and cannot approve their own implementation.
-- Use one Luna reviewer for ordinary work. Split multiple Luna reviewers only
-  across distinct high-risk surfaces.
-- Add Terra only where required by risk or the invocation, or when architecture,
-  ownership, source authority, adjudication, or readiness is at issue.
-- Reproduce or prove a finding before repair. Only valid P0-P2 findings restart
-  the repair, focused-verification, and fresh-review loop.
-- An accidental independent GPT-5.6 Sol review remains valid input; do not
-  repeat work solely to change its label.
-- Deterministic, non-behavioral documentation changes require deterministic
-  checks, not ceremonial agent review.
+Follow `docs/agent-guides/model-orchestration.md`; do not restate or override
+model names, effort tiers, reviewer counts, or readiness authority in an
+invocation. Reviewers are read-only and cannot approve their own
+implementation. Reproduce or prove material findings before repair.
+Deterministic, non-behavioral changes require deterministic checks, not
+ceremonial agent review.
 
 ## 4. Git and worktree safety
 
 - Work only in the exact worktree, branch, and base named by the invocation.
+- Use one worktree for the capsule's planning, implementation, repair and final
+  review. Do not create activity-specific evidence or rereview worktrees.
 - If the worktree or branch already exists, inspect it; never overwrite,
   recreate, reset, clean, or delete it.
 - Verify the base SHA, branch, and clean/expected status before editing.
 - Preserve all user-authored, unrelated, dirty, untracked, and parallel-agent
   changes.
-- Treat a dependency that exists only in an unmerged worktree as forbidden
-  until its reviewed published contract is merged.
+- A dependency in another worktree is forbidden unless the invocation names
+  its exact reviewed SHA and merge order. When named, base the dependent branch
+  on that SHA and prove ancestry during final integration.
 - Edit only the owned paths and migration identifiers named by the plan and
   invocation.
 - Stop on unexpected overlap or merge conflict. Do not discard another owner's
@@ -120,14 +119,20 @@ For `PLAN_CREATE`:
   results, acceptance criteria, required skills, concurrency, and merge order;
 - cover transaction, idempotency, RLS, security, privacy, failure, retry,
   rollback, and observability behavior where relevant;
-- perform the independent plan review required by `AGENTS.md`; and
+- run deterministic capsule readiness checks; use independent plan review only
+  for high-risk architecture, ownership, migration, auth, payment, privacy or
+  atomicity decisions; and
 - implement no production code.
 
 ## 7. Execution and integration modes
 
-For `PLAN_EXECUTE`:
+For `CAPSULE_EXECUTE` or `PLAN_EXECUTE`:
 
-- implement only the assigned bounded slice;
+- run `pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>` before editing;
+- if it returns `NOT_READY`, record the missing prerequisite in run state,
+  return without editing, and allow the coordinator to schedule another ready
+  capsule;
+- implement only the assigned ready capsule;
 - follow the plan's ordered tasks and red/green checks;
 - do not invent architecture to fill a plan gap; report a material mismatch;
 - do not hide unfinished product behavior in integration work; and
@@ -140,57 +145,64 @@ For `INTEGRATE`:
 - merge only in the exact order and strategy named by the invocation;
 - reserve shared/generated files for this integration lane;
 - do not resolve conflicts by dropping an owner's changes; and
-- create a new immutable candidate whenever the governing plan says a source
-  change invalidates prior evidence.
+- reuse content-addressed receipts when their tree SHA, command digest, worker
+  image and fixture digest still match; create fresh evidence only when an
+  input changes or the assigned boundary requires it.
 
 ## 8. Verification and cloud worker
 
 - Run builds, tests, lint, typecheck, formatting, generation, migrations,
-  Docker operations, and diagnostics only through `zapna-cloud-worker`.
+  Docker operations, and diagnostics through the repository-owned
+  `zapna-cloud-worker`.
 - Local operations are limited to source/document/Git inspection and editing,
   plus deterministic `git diff --check`, unless the invocation explicitly
   states otherwise.
-- Run only the exact plan-required and coordinator-listed focused commands.
-  Do not run repository-wide or full suites unless the invocation explicitly
-  assigns the final full gate.
-- Implementation agents run focused red/green tests and affected-package gates.
-  The root coordinator owns the one final plan-required full verification run.
-- Serialize shared database, worker, Docker, and other resource-contended
-  verification.
-- Follow the invocation's worker-lifecycle owner. No other task may start,
-  stop, or interfere with that worker session.
-- Record every exact command, exit code, pass/fail/skip summary, duration when
-  required, and artifact/report path.
-- A required command that cannot run is a blocker, not a pass.
-- Terminate the worker and prove `TERMINATED` when this task owns termination.
+- The invocation classifies commands as `EDIT_GATES`, `CAPSULE_GATES`,
+  `BATCH_GATES`, or `MILESTONE_GATES`.
+- Implementation agents run edit and capsule gates only. The integration owner
+  runs batch gates once. The milestone/release owner runs milestone gates once.
+- Submit long work as durable jobs. Record job IDs and machine-generated
+  receipts; do not stream long commands through foreground IAP SSH.
+- Before rerunning verification, use the time-aware evidence policy in
+  `docs/agent-guides/execution-capsules.md`: reuse equivalent evidence, inspect
+  durable status after disconnects, and require recorded value plus
+  narrower-command justification for commands expected to exceed 60 seconds.
+- Serialize shared database, Docker and other resource-contended integration
+  jobs. Independent fast jobs may overlap.
+- Follow the invocation's execution-wave lifecycle owner. Capsule agents never
+  start or stop the worker. Only the wave owner proves final termination.
+- A command blocks only the completion level to which it is assigned.
 
 ## 9. Review and completion
 
-After implementation verification:
+After capsule verification:
 
-1. dispatch the required independent reviewer surfaces;
+1. dispatch one independent reviewer by default;
 2. list findings before conclusions;
 3. reproduce or prove every proposed material finding;
-4. repair confirmed P0-P2 findings with the smallest maintainable change;
+4. batch confirmed repairs with the smallest maintainable change;
 5. rerun affected focused verification;
-6. obtain fresh independent review of the repaired surface; and
-7. repeat until no valid material finding remains or report the exact blocker.
+6. obtain affected capsule rereview for P0/P1 or narrow confirmation for P2;
+   and
+7. record P3 findings without blocking.
 
-Only Terra may issue an independent production-readiness decision. Conditional
-approval is `BLOCK_NOT_PRODUCTION_READY`.
+Use `REPO_COMPLETE`, `RELEASE_BLOCKED`, or `EXTERNAL_E2E_BLOCKED` for capsule
+completion. Only an explicitly assigned milestone/release reviewer issues
+`APPROVE_PRODUCTION_READY` or `BLOCK_NOT_PRODUCTION_READY`.
 
 The final report must include:
 
 - mode, specification, plan/slice, worktree, branch, and exact base;
 - commits created or merged, in order;
 - changed files grouped by owning task;
-- verification commands and results;
-- reviewer roles, models, efforts, findings, proofs, and resolutions;
+- worker receipt paths/job IDs and concise verification results;
+- reviewer findings, proofs and resolutions;
 - blockers classified as slice-owned, inherited-global, external-evidence, or
   future-full-spec-gate;
 - merge considerations and shared/generated reservations;
-- final worktree and worker status; and
-- the plan-required slice and production-readiness verdicts.
+- final worktree status and, only for the lifecycle owner, worker status; and
+- repository completion state, plus a production-readiness verdict only for an
+  explicitly assigned milestone/release review.
 
 Never claim that a plan-only result is implemented or that a bounded slice is
 overall production ready.
@@ -205,6 +217,7 @@ Use docs/agent-guides/phase1-universal-agent-prompt.md.
 MODE:
 SPEC_ID:
 PLAN_OR_SLICE:
+CAPSULE_FILE:
 BASE_SHA:
 WORKTREE:
 BRANCH:
@@ -223,10 +236,19 @@ FORBIDDEN_PATHS_OR_DEPENDENCIES:
 DEPENDENCY_HEADS_AND_MERGE_ORDER:
 -
 
-EXACT_FOCUSED_VERIFICATION:
+EDIT_GATES:
 -
 
-WORKER_LIFECYCLE_OWNER:
+CAPSULE_GATES:
+-
+
+BATCH_GATES:
+-
+
+MILESTONE_GATES:
+-
+
+EXECUTION_WAVE_LIFECYCLE_OWNER:
 
 REQUIRED_REVIEW_SURFACES:
 -

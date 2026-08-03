@@ -1,0 +1,4 @@
+interface:
+  display_name: "Zapna Cloud Worker"
+  short_description: "Submit durable cached Zapna verification jobs"
+  default_prompt: "Use the repository-owned Zapna cloud worker and durable job receipts."
