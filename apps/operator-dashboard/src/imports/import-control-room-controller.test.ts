@@ -5,6 +5,36 @@ import { IMPORT_CONTROL_ROOM_CAPABILITIES } from "../auth/operator-access";
 const id = "11111111-1111-4111-8111-111111111111";
 const parseId = "22222222-2222-4222-8222-222222222222";
 const hash = `sha256:${"a".repeat(64)}`;
+const applyCoordinate = {
+  apply_ledger_id: id,
+  approval_evidence_hash: hash,
+  approved_decision_set_hash: hash,
+  approved_rows_hash: hash,
+  catalog_publish_rows_hash: hash,
+  expected_apply_version: 2,
+  expected_run_version: 9,
+  identity_binding_set_hash: hash,
+  preview_hash: hash,
+  provenance_hash: hash
+} as const;
+const repairCoordinate = {
+  after_hash: hash,
+  agreement: {
+    apply_ledger_id: id,
+    catalog_publish_input_hash: hash,
+    catalog_publish_ledger_id: parseId,
+    identity_binding_set_hash: hash,
+    stored_response_hash: hash
+  },
+  apply_ledger_id: id,
+  before_hash: hash,
+  catalog_publish_rows_hash: hash,
+  classification: "ambiguous_or_mismatch" as const,
+  expected_apply_version: 3,
+  expected_run_version: 11,
+  recovery_evidence_id: parseId,
+  recovery_fact_digest: hash
+} as const;
 const session = {
   facts: {
     actorId: "actor",
@@ -17,6 +47,30 @@ const session = {
   },
   access: { allowed: true, role: "owner", capabilities: new Set([...IMPORT_CONTROL_ROOM_CAPABILITIES, "mapping.profile.activate", "mapping.profile.revoke"]) }
 } as never;
+const operatorSession = {
+  facts: {
+    actorId: "operator",
+    actorType: "operator",
+    tenantId: "tenant",
+    deviceBindingId: "device",
+    assuranceLevel: "strong",
+    expiresAt: "2999-01-01T00:00:00.000Z",
+    capabilities: [...IMPORT_CONTROL_ROOM_CAPABILITIES]
+  },
+  access: { allowed: true, role: "operator", capabilities: new Set(IMPORT_CONTROL_ROOM_CAPABILITIES) }
+} as never;
+
+function proof(action: string, expectedVersion: number) {
+  return {
+    opaqueProof: "opaque-one-use-proof",
+    action,
+    actorReference: "operator",
+    scopeReference: "tenant",
+    targetHash: hash,
+    expectedVersion,
+    expiresAt: "2999-01-01T00:00:00.000Z"
+  };
+}
 
 describe("ImportControlRoomController", () => {
   it("preserves the server parse version when constructing import create", async () => {
@@ -35,47 +89,141 @@ describe("ImportControlRoomController", () => {
   });
 
   it("keeps opaque apply coordinates out of the safe model and fails closed without a coordinator", async () => {
-    const apply = {
-      apply_ledger_id: id,
-      approval_evidence_hash: hash,
-      approved_decision_set_hash: hash,
-      approved_rows_hash: hash,
-      catalog_publish_rows_hash: hash,
-      expected_apply_version: 2,
-      expected_run_version: 9,
-      identity_binding_set_hash: hash,
-      preview_hash: hash,
-      provenance_hash: hash
-    };
     const controller = new ImportControlRoomController({
-      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply } } }),
+      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: applyCoordinate } } }),
       readImportPreview: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } })
-    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
 
     await controller.refresh();
     expect(controller.snapshot().projection.kind).toBe("awaiting_approval");
     expect(JSON.stringify(controller.snapshot())).not.toContain("approval_evidence_hash");
     expect(controller.snapshot().actions).not.toContain("apply_import_run");
-    expect(controller.snapshot().ownerHandoff?.action).toBe("catalog_import_apply");
+    expect(controller.snapshot().protectedHandoff).toEqual(expect.objectContaining({
+      action: "catalog_import_apply",
+      title: expect.stringContaining("authorized operator")
+    }));
 
     const protectedController = new ImportControlRoomController({
-      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply } } }),
+      readImportRun: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: applyCoordinate } } }),
       readImportPreview: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } })
-    } as never, session, { storeId: "store", outletId: "outlet" }, "device", {
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
       initial: { importRunId: id },
-      stepUpCoordinator: async ({ actionKey, expectedVersion }) => ({
-        opaqueProof: "opaque-one-use-proof",
-        action: actionKey,
-        actorReference: "actor",
-        scopeReference: "tenant",
-        targetHash: hash,
-        expectedVersion,
-        expiresAt: "2999-01-01T00:00:00.000Z"
-      })
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
     });
     await protectedController.refresh();
     expect(protectedController.snapshot().actions).toContain("apply_import_run");
     expect(protectedController.snapshot().actions).not.toContain("approve_import_run");
+  });
+
+  it("lets an explicitly capable operator approve, apply, and repair with fresh protected proofs", async () => {
+    const approveImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 10, data: { importRunId: id, state: "approved" as const, version: 10 } }));
+    const approveReads = vi.fn()
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "preview_ready" as const, version: 9, previewHash: hash } })
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 10, data: { importRunId: id, state: "approved" as const, version: 10, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: { ...applyCoordinate, expected_run_version: 10 } } } });
+    const approvalController = new ImportControlRoomController({
+      readImportRun: approveReads,
+      readImportPreview: async () => ({ ok: true as const, serverVersion: 10, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } }),
+      approveImportRun
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { importRunId: id },
+      approvalInputSource: async ({ expectedRunVersion, expectedPreviewHash }) => ({
+        approval_evidence_ref: "opaque-approval-evidence",
+        expected_preview_hash: expectedPreviewHash,
+        expected_run_version: expectedRunVersion
+      }),
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
+
+    await approvalController.refresh();
+    expect(approvalController.snapshot().actions).toContain("approve_import_run");
+    await approvalController.dispatch({ type: "approve_import_run" });
+    expect(approveImportRun).toHaveBeenCalledWith(expect.objectContaining({
+      importRunId: id,
+      expectedVersion: 9,
+      stepUpProof: expect.objectContaining({ action: "catalog_import_approve", expectedVersion: 9 })
+    }));
+    expect(approvalController.snapshot().actions).toContain("apply_import_run");
+
+    const applyImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 10, data: { importRunId: id, state: "applying" as const, version: 10 } }));
+    const applyReads = vi.fn()
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 9, data: { importRunId: id, state: "approved" as const, version: 9, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: applyCoordinate } } })
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 10, data: { importRunId: id, state: "applying" as const, version: 10, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: { ...applyCoordinate, expected_run_version: 10 } } } });
+    const applyController = new ImportControlRoomController({
+      readImportRun: applyReads,
+      readImportPreview: async () => ({ ok: true as const, serverVersion: 9, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } }),
+      applyImportRun
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { importRunId: id },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
+
+    await applyController.refresh();
+    expect(applyController.snapshot().actions).toContain("apply_import_run");
+    await applyController.dispatch({ type: "apply_import_run" });
+    expect(applyImportRun).toHaveBeenCalledWith(expect.objectContaining({
+      importRunId: id,
+      expectedVersion: 9,
+      stepUpProof: expect.objectContaining({ action: "catalog_import_apply", expectedVersion: 9 })
+    }));
+
+    const repairImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 12, data: { importRunId: id, state: "approved" as const, version: 12 } }));
+    const repairReads = vi.fn()
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 11, data: { importRunId: id, state: "repair_required" as const, version: 11, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { repair: repairCoordinate } } })
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 12, data: { importRunId: id, state: "approved" as const, version: 12, previewHash: hash, approvedDecisionSetHash: hash, identityBindingSetHash: hash, actionCoordinates: { apply: { ...applyCoordinate, expected_run_version: 12 } } } });
+    const repairController = new ImportControlRoomController({
+      readImportRun: repairReads,
+      readImportPreview: async () => ({ ok: true as const, serverVersion: 12, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } }),
+      repairImportRun
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { importRunId: id },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
+
+    await repairController.refresh();
+    expect(repairController.snapshot().actions).toContain("repair_import_run");
+    await repairController.dispatch({ type: "repair_import_run", command: "retry_apply" });
+    expect(repairImportRun).toHaveBeenCalledWith(expect.objectContaining({
+      importRunId: id,
+      expectedVersion: 11,
+      stepUpProof: expect.objectContaining({ action: "catalog_import_repair", expectedVersion: 11 })
+    }));
+  });
+
+  it("keeps mapping-profile activation owner-only for an operator session", async () => {
+    const createMappingProfile = vi.fn(async () => ({
+      ok: true as const,
+      serverVersion: 3,
+      data: {
+        profile: {
+          mappingProfileId: id,
+          parseRunId: parseId,
+          importKind: "stock_sheet" as const,
+          profileVersion: 1,
+          fieldMap: { display_name: "column:1" },
+          createdFromRunId: id,
+          state: "candidate" as const,
+          stateVersion: 1,
+          createdAt: "2026-08-03T00:00:00.000Z",
+          updatedAt: "2026-08-03T00:00:00.000Z"
+        }
+      }
+    }));
+    const controller = new ImportControlRoomController({
+      readMappingRun: async () => ({ ok: true as const, serverVersion: 2, data: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const } }),
+      listMappingSuggestions: async () => ({ ok: true as const, serverVersion: 2, data: { items: [], nextCursor: undefined } }),
+      createMappingProfile
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
+
+    await controller.refresh();
+    await controller.dispatch({ type: "create_mapping_profile" });
+    expect(controller.snapshot().actions).not.toContain("activate_mapping_profile");
+    expect(controller.snapshot().protectedHandoff).toEqual(expect.objectContaining({
+      action: "mapping_profile_activate",
+      title: expect.stringContaining("owner")
+    }));
   });
 
   it("rejects stale or cross-run published confirmation", async () => {
