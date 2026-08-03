@@ -11,7 +11,7 @@ import (
 )
 
 func TestGeminiProviderRealSmoke(t *testing.T) {
-	const model = "gemini-2.5-flash"
+	const model = "gemini-3.5-flash"
 
 	apiKey := strings.TrimSpace(os.Getenv("ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_API_KEY"))
 	if apiKey == "" {
