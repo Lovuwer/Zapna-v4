@@ -1,0 +1,75 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-050",
+  "capsule_id": "V2-050-13-catalog-route-registry-connection",
+  "authority": "V2-050 catalog route registry projection",
+  "base_sha": "908f7fc52db8ecf16b50877ac5a434afcb160da2",
+  "plan_path": "docs/plans/V2-050/V2-050-13-catalog-route-registry-connection.md",
+  "production_files": [
+    "services/core/migrations/202608030050_v2_050_catalog_route_registry.sql",
+    "services/core/internal/api/route_record_test.go",
+    "services/core/cmd/core/v2_050_catalog_route_registry_integration_test.go"
+  ],
+  "migrations": [
+    {
+      "id": "202608030050",
+      "path": "services/core/migrations/202608030050_v2_050_catalog_route_registry.sql"
+    }
+  ],
+  "shared_contracts": [
+    {
+      "name": "api_route_version catalog projection",
+      "owner": "V2-050"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-024",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test disposable Postgres",
+      "tier": "capsule",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [],
+  "gates": {
+    "edit": [
+      {
+        "id": "catalog-route-registry-contract",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 -v ./internal/api -run '^TestV2050CatalogRouteRegistrySeedMatchesRuntimeContract$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "catalog-route-registry-unit",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 -v ./internal/api -run '^TestV2050CatalogRouteRegistrySeedMatchesRuntimeContract$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "catalog-route-registry-runtime-integration",
+        "kind": "integration",
+        "command": "cd services/core && go test -tags=integration -count=1 -v ./cmd/core -run '^TestV2050RuntimeRouteRegistryReconcileUsesCompiledCatalogRoutes$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "v2-050-migration-check",
+        "kind": "migration",
+        "command": "corepack pnpm db:migration:check --report json --spec V2-050"
+      }
+    ],
+    "batch": [],
+    "milestone": []
+  }
+}
