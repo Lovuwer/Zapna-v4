@@ -143,7 +143,7 @@ export function readInternalState(generated) {
 `);
   await writeMobileMetadata(root, "1.0.0");
 
-  const checks = await collectStorefrontApiUsageChecks(root);
+  const checks = await collectStorefrontApiUsageChecks(root, "V2-050");
 
   assert.equal(checks[0].status, "fail");
   assert(checks[0].findings.some((finding) => finding.message.includes("Internal-only route")));
