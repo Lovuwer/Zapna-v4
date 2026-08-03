@@ -1,0 +1,124 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-11-operator-host-retry-safe-connection-completion",
+  "authority": "V2-013 bounded operator import test-host lifecycle and composition",
+  "base_sha": "988234a1945b90f59d599ea1dff786061f09c36e",
+  "plan_path": "docs/plans/V2-013/V2-013-11-operator-host-retry-safe-connection-completion.md",
+  "production_files": [
+    "scripts/launch/v2-026-docker-evidence.ts",
+    "scripts/launch/v2-026-docker-evidence.test.mjs",
+    "scripts/launch/v2-013-operator-host-stack.mjs",
+    "scripts/launch/v2-013-operator-host-stack.test.mjs",
+    "scripts/launch/v2-013-operator-host-supervisor.mjs",
+    "scripts/launch/v2-013-operator-host-supervisor.test.mjs",
+    "package.json"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-013",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-029",
+      "sha": "988234a1945b90f59d599ea1dff786061f09c36e"
+    },
+    {
+      "spec_id": "V2-026",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "59f0ae82031145cbfd9b3df5e75736a5cda71631"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-029 synthetic provider and V2-026 disposable auth stack",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "C:/Users/Joel/Downloads/ITEMS NEW.xlsx",
+      "tier": "milestone"
+    }
+  ],
+  "external_evidence": [
+    {
+      "name": "Computer Use retained-host workbook walkthrough",
+      "tier": "milestone"
+    },
+    {
+      "name": "V2-024 legacy HTTP cutover staging telemetry and attestations",
+      "tier": "release"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "operator-host-retry-tests",
+        "kind": "unit",
+        "command": "node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-supervisor.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "operator-host-node-tests",
+        "kind": "unit",
+        "command": "node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-supervisor.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-import-tests",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-typecheck",
+        "kind": "static",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck"
+      },
+      {
+        "id": "operator-import-core-contracts",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./cmd/core -run '^TestOperatorImportRuntime' && go test -count=1 ./internal/authstepup -run '^Test(CurrentSessionProofEvidenceVerifier|StepUpChallenge.*Verify|KratosHTTPResolver)' && go test -count=1 ./internal/catalogimport -run '^Test(Approve|ApprovedImport|CatalogImportActionCoordinates)'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "operator-host-specs",
+        "kind": "contract",
+        "command": "corepack pnpm repo:spec"
+      },
+      {
+        "id": "operator-host-docs",
+        "kind": "static",
+        "command": "corepack pnpm repo:docs"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "operator-host-start",
+        "kind": "e2e",
+        "command": "corepack pnpm v2-013:operator-host:start"
+      },
+      {
+        "id": "operator-host-workbook-walkthrough",
+        "kind": "e2e",
+        "command": "Computer Use: ITEMS NEW.xlsx through retained creator and approver origins"
+      }
+    ]
+  }
+}

@@ -79,6 +79,15 @@ review owner.
 9. **Plan 10 - host-composition independent review.** Review the plan before
    execution, then review the exact implementation/evidence candidate after
    Plan 09. Confirmed P0-P2 findings are repaired and freshly reviewed.
+10. **Plan 11 - retry-safe host connection completion.** Reuse the partial
+    Plan 09 implementation and the already merged product modules. Make only
+    the disposable operator fixture and host lifecycle retry-safe, retain a
+    non-secret failing-stage code, make the documented package command
+    executable, and complete the live connection.
+11. **Plan 12 - completion review.** Independently review Plan 11 before
+    execution and the final Plan 09/11 candidate afterward. This review owns
+    the bounded host connection only; it does not reopen review-clean product
+    specifications or the deferred V2-024 release cutover.
 
 The root coordinator owns the single final host-composition cross-package gate
 after Plan 10. Historical Plan 03 evidence is reused and is not rerun unless a
@@ -202,3 +211,5 @@ aliases or handwritten DTOs.
 - `V2-013-08-operator-import-host-composition.md`
 - `V2-013-09-operator-import-host-composition-execution.md`
 - `V2-013-10-operator-import-host-composition-review.md`
+- `V2-013-11-operator-host-retry-safe-connection-completion.md`
+- `V2-013-12-operator-host-retry-safe-connection-review.md`
