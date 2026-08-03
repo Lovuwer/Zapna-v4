@@ -302,7 +302,7 @@ func catalogPublishRouteSecurityResolverForTest() RouteSecurityResolver {
 	return func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
 		return RouteSecurityContext{
 			Actor: authz.Actor{
-				ID:                  "service:local-route-actor",
+				ID:                  "operator:local-route-actor",
 				Type:                "service",
 				TenantID:            "11111111-1111-4111-8111-111111111111",
 				Capabilities:        []string{record.Capability},
@@ -373,7 +373,7 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 		SourceImportRunID:   "44444444-4444-4444-8444-444444444444",
 		Approved:            true,
 		ApprovedEvidenceRef: "approval:approval-001",
-		ApprovedByActorID:   "55555555-5555-4555-8555-555555555555",
+		ApprovedByActorID:   "operator:local-route-actor",
 		ApprovedAt:          fixedCatalogPublishRouteNow().Add(-time.Minute),
 		Rows: []catalog.PublishApplyRow{{
 			Category: catalog.PublishCategoryInput{
@@ -410,10 +410,6 @@ func validCatalogPublishRouteRequest() catalog.PublishApplyRequest {
 				StockState:        string(catalog.StockStateInStock),
 				FreshnessAt:       fixedCatalogPublishRouteNow().Add(-2 * time.Minute),
 				Version:           1,
-			},
-			Compatibility: catalog.PublishApplyCompatibilityFacts{
-				CatalogKind:       catalog.CatalogKindPackaged,
-				PrimaryImageState: catalog.PrimaryImageStateReady,
 			},
 		}},
 	}
@@ -485,6 +481,17 @@ func snapshotRouteRowFixture() coredb.CheckoutListingSnapshot {
 }
 
 func catalogPublishRouteApprovalRecord(request catalog.PublishApplyRequest) catalog.PublishApprovedApplyRecord {
+	// Compatibility facts are trusted command output and are intentionally not
+	// accepted from the HTTP body. Seed the approval hash from the resolved
+	// command projection so verification remains bound to the post-resolution
+	// rows while the wire fixture stays compatibility-free.
+	approvedRows := append([]catalog.PublishApplyRow(nil), request.Rows...)
+	for index := range approvedRows {
+		approvedRows[index].Compatibility = catalog.PublishApplyCompatibilityFacts{
+			CatalogKind:       catalog.CatalogKindPackaged,
+			PrimaryImageState: catalog.PrimaryImageStateReady,
+		}
+	}
 	return catalog.PublishApprovedApplyRecord{
 		TenantID:             "11111111-1111-4111-8111-111111111111",
 		StoreID:              request.StoreID,
@@ -492,7 +499,7 @@ func catalogPublishRouteApprovalRecord(request catalog.PublishApplyRequest) cata
 		SourceImportRunID:    request.SourceImportRunID,
 		ApprovedEvidenceRef:  request.ApprovedEvidenceRef,
 		ApprovedEvidenceHash: request.ApprovedEvidenceHash,
-		ApprovedRowsHash:     catalog.ComputePublishApprovedRowsHash(request.Rows),
+		ApprovedRowsHash:     catalog.ComputePublishApprovedRowsHash(approvedRows),
 		ApprovedByActorID:    request.ApprovedByActorID,
 		ApprovedAt:           request.ApprovedAt.UTC(),
 		ApprovedRowCount:     len(request.Rows),

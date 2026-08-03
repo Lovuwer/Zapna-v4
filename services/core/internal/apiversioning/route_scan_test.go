@@ -225,7 +225,7 @@ func TestStartupRouteRegistryReconcileFailsClosedOutsideLocal(t *testing.T) {
 }
 
 func TestStartupRouteRegistryReconcileMatchesSeededRegistry(t *testing.T) {
-	ctx, store, _ := registryStoreForTest(t)
+	ctx, store, _ := registryStoreHeadForTest(t)
 	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
 	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
 
@@ -463,7 +463,7 @@ func TestStartupRouteRegistryReconcileDetectsDuplicateOpenAPIRoutes(t *testing.T
 }
 
 func TestStartupRouteRegistryReconcileDetectsRegistryRowsMissingRuntime(t *testing.T) {
-	ctx, store, _ := registryStoreForTest(t)
+	ctx, store, _ := registryStoreHeadForTest(t)
 	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
 	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
 	unique := uniqueNamespaceForTest()
@@ -499,7 +499,7 @@ func TestStartupRouteRegistryReconcileDetectsRegistryRowsMissingRuntime(t *testi
 }
 
 func TestStartupRouteRegistryReconcileAllowsSeededInternalRuntimeRoutes(t *testing.T) {
-	ctx, store, _ := registryStoreForTest(t)
+	ctx, store, _ := registryStoreHeadForTest(t)
 	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
 	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
 	for index := range routes {
@@ -519,7 +519,7 @@ func TestStartupRouteRegistryReconcileAllowsSeededInternalRuntimeRoutes(t *testi
 }
 
 func TestStartupRouteRegistryReconcileDetectsSeededInternalRouteDrift(t *testing.T) {
-	ctx, store, _ := registryStoreForTest(t)
+	ctx, store, _ := registryStoreHeadForTest(t)
 	cleanupTransientRegistryRowsForReconcileTest(t, ctx, store)
 	routes := runtimeRoutesFromRegistryForTest(t, ctx, store)
 	for index := range routes {
