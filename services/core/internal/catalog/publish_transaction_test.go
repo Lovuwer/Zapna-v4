@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,42 @@ import (
 )
 
 const publishApplyLedgerID = "abababab-abab-4bab-8bab-abababababab"
+
+func TestCheckedListingFanoutCountRejectsOverflow(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name    string
+		current int32
+		added   int
+		want    int32
+		wantErr bool
+	}{
+		{name: "bounded", current: 2, added: 3, want: 5},
+		{name: "maximum", current: math.MaxInt32 - 1, added: 1, want: math.MaxInt32},
+		{name: "overflow", current: math.MaxInt32, added: 1, wantErr: true},
+		{name: "negative current", current: -1, added: 1, wantErr: true},
+		{name: "negative addition", added: -1, wantErr: true},
+	} {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := checkedListingFanoutCount(test.current, test.added)
+			if test.wantErr {
+				if !errors.Is(err, ErrCatalogPublishProjectionMismatch) {
+					t.Fatalf("error = %v, want %v", err, ErrCatalogPublishProjectionMismatch)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("checked count: %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("count = %d, want %d", got, test.want)
+			}
+		})
+	}
+}
 
 func TestCatalogPublishTransactionExposesImmutableSortedRebaseInputsOnlyAfterCatalogApply(t *testing.T) {
 	store := NewMemoryPublishApplyDataSource()

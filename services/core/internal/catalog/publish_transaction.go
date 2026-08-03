@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -944,7 +945,14 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 		if len(updated) != len(siblingIDs) {
 			return errPublishStaleVersion
 		}
-		prepared.lifecycle.mutationCounts.listingFanoutUpdated += int32(len(updated))
+		listingFanoutUpdated, err := checkedListingFanoutCount(
+			prepared.lifecycle.mutationCounts.listingFanoutUpdated,
+			len(updated),
+		)
+		if err != nil {
+			return err
+		}
+		prepared.lifecycle.mutationCounts.listingFanoutUpdated = listingFanoutUpdated
 	}
 	for _, stock := range prepared.params.stocks {
 		exists, err := queries.CatalogPublishEntityExists(ctx, scope, PublishEntityStock, stock.ListingID)
@@ -981,6 +989,14 @@ func (transaction *CatalogPublishTransaction) ApplyCatalog(
 	}
 	completeCatalogPublishStage(prepared, catalogPublishStageApplying, catalogPublishStageCatalogApplied)
 	return nil
+}
+
+func checkedListingFanoutCount(current int32, added int) (int32, error) {
+	total := int64(current) + int64(added)
+	if current < 0 || added < 0 || total > math.MaxInt32 {
+		return 0, ErrCatalogPublishProjectionMismatch
+	}
+	return int32(total), nil // #nosec G115 -- total is explicitly bounded to the signed int32 persistence range.
 }
 
 // StockRebaseInputs returns a defensive copy of the protected stock facts only
