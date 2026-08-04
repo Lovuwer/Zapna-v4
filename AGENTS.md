@@ -145,16 +145,21 @@ Before selecting models, dispatching implementation or review agents,
 adjudicating findings, or deciding production readiness, read
 [`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
 
-- Ordinary planning and implementation subagents use `gpt-5.6-luna` with
-  reasoning effort `high`.
-- High-risk implementation, architecture, adjudication, independent review,
-  and production-readiness work use `gpt-5.6-luna` with reasoning effort
-  `max`. High-risk work includes auth, authorization, RLS, migrations,
-  payments, privacy, destructive operations and atomic transactions.
-- Do not spawn Terra, Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5 for any
-  repository task.
+- Planning and planning-related discovery subagents use `gpt-5.6-terra` with
+  reasoning effort `xhigh`.
+- Implementation subagents use `gpt-5.6-luna` with reasoning effort `max`,
+  including auth, authorization, RLS, migrations, payments, privacy,
+  destructive operations and atomic transactions.
+- Required capsule code review uses a separate `gpt-5.6-luna` agent with
+  reasoning effort `xhigh`. Independent plan review, architecture
+  adjudication, and production-readiness work use a separate `gpt-5.6-luna`
+  agent with reasoning effort `max`.
+- Do not spawn Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5 for repository
+  tasks. Do not use Terra as the implementation owner or Luna as the planning
+  owner.
 - Review independence is still mandatory: a Luna implementation agent cannot
-  review or approve its own work; dispatch a separate Luna-max reviewer.
+  review or approve its own work; dispatch a separate Luna reviewer at the
+  required effort.
 - Use deterministic checks without agent review for trivial non-behavioral
   changes.
 - Reviewer findings must be reproduced or proven before repair.
@@ -168,12 +173,10 @@ adjudicating findings, or deciding production readiness, read
 ## Code Review Model Policy
 
 After an implementation owner finishes and verifies behavioral work, one
-separate Luna-max reviewer reviews the final capsule diff against the relevant
-plan and spec before it is treated as review-clean.
-
-Use `gpt-5.6-luna` with reasoning effort `max` for every required review. If
-Luna is unavailable, stop that agent-dependent lane and record the blocker;
-do not substitute another model.
+separate Luna reviewer reviews the final capsule diff against the relevant plan
+and spec before it is treated as review-clean. Use reasoning effort `xhigh` for
+capsule code review. Use a separate Luna-max reviewer for independent plan
+review, architecture disputes, and production-readiness work.
 
 Use a second reviewer only when there are two genuinely independent high-risk
 surfaces or a confirmed architecture dispute. Do not review plans, plan
@@ -181,7 +184,9 @@ repairs, evidence prose, deterministic generated output, and each intermediate
 commit as separate release artifacts. Review the final capsule diff. Fix valid
 findings in one batch. P0/P1 findings receive affected capsule rereview; P2
 findings receive narrow confirmation of the repaired invariant. Do not chase
-stylistic nits or low-value perfection.
+stylistic nits or low-value perfection. If the required Luna review tier is
+unavailable, stop that review lane and record the blocker; do not substitute
+another model.
 
 Independent code review is required review input, not automatic production
 approval. Implementation agents still cannot self-approve production

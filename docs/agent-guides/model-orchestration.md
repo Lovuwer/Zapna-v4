@@ -6,23 +6,41 @@ Read this guide before choosing models, dispatching implementation or review age
 
 ## Model Policy
 
-Use `gpt-5.6-luna` for repository subagents. Do not substitute Terra, Sol,
-`codex-auto-review`, GPT-5.4, or GPT-5.5.
+Use `gpt-5.6-terra` with reasoning effort `xhigh` for repository planning and
+planning-related discovery. Use `gpt-5.6-luna` with reasoning effort `max` for
+implementation. Use a separate `gpt-5.6-luna` reviewer with reasoning effort
+`xhigh` for capsule code review and `max` for independent plan review,
+architecture adjudication, and production-readiness review. Do not substitute
+Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5, and do not exchange the assigned
+planning, implementation, and review roles.
 
 Route effort by risk:
 
 | Work | Effort |
 | --- | --- |
 | Exact-text, generated or mechanical work | Deterministic tooling; no subagent |
-| Ordinary discovery, planning and implementation | `high` |
-| Auth, authorization, RLS, migrations, payments, privacy, destructive operations and atomic transactions | `max` |
-| Independent implementation review, architecture adjudication and production readiness | `max` |
+| Planning and planning-related discovery (`gpt-5.6-terra`) | `xhigh` |
+| Implementation (`gpt-5.6-luna`) | `max` |
+| Auth, authorization, RLS, migrations, payments, privacy, destructive operations and atomic transactions (`gpt-5.6-luna`) | `max` |
+| Independent capsule implementation review (`gpt-5.6-luna`) | `xhigh` |
+| Independent plan review, architecture adjudication and production readiness (`gpt-5.6-luna`) | `max` |
 
-If the required Luna tier is unavailable, record that agent-dependent lane as
-blocked. Model selection is not a substitute for deterministic readiness,
-focused tests or independent review.
+If Terra-xhigh or the required Luna review/implementation tier is unavailable,
+record that agent-dependent lane as blocked. Do not substitute one for the
+other: an implementation owner cannot become its own reviewer. Model selection
+is not a substitute for deterministic readiness, focused tests or independent
+review.
 
 ## Model Responsibilities
+
+### Terra planning owner
+
+The planning owner reads the authoritative specifications, accepted foundation,
+current implementation, migrations, tests, and existing plans; resolves scope,
+dependency, ownership, and executable-gate questions; and emits a bounded
+machine-ready capsule. It does not implement production code or approve its own
+plan. A separate Luna-max agent reviews the plan when independent plan review is
+required.
 
 ### Luna implementation owner
 
@@ -30,20 +48,20 @@ The implementation owner reads the authoritative spec and ready capsule,
 searches existing foundations and shared modules, writes tests at meaningful
 behavioral seams, implements the bounded change, verifies it, and records
 machine-generated receipts. It cannot approve its own capsule or production
-readiness. Use `high` for ordinary capsules and `max` only for the high-risk
-surfaces listed above.
+readiness. Use reasoning effort `max`.
 
 ### Independent Luna reviewer
 
-Use one separate Luna-max agent for architecture, dependency and ownership
-boundaries, source-authority alignment, material-finding adjudication,
-and forensic implementation review: security, RLS,
-ACLs, privacy, fail-closed behavior, concurrency, cancellation, timeouts,
-locks, cleanup, tests, generated artifacts, hashes, mutation coverage, and
-hostile-path reproduction. A reviewer is read-only and cannot approve work it
-implemented. A second reviewer is allowed only for two genuinely independent
-high-risk surfaces or a confirmed architecture dispute, and must receive a
-distinct scope.
+Use one separate Luna agent at reasoning effort `xhigh` for capsule code
+review and `max` for independent plan, architecture, and production-readiness
+review. Review dependency and ownership boundaries, source-authority
+alignment, material-finding adjudication, security, RLS, ACLs, privacy,
+fail-closed behavior, concurrency, cancellation, timeouts, locks, cleanup,
+tests, generated artifacts, hashes, mutation coverage, and hostile paths as
+applicable. A reviewer is read-only and cannot approve work it implemented. A
+second reviewer is allowed only for two genuinely independent high-risk
+surfaces or a confirmed architecture dispute, and must receive a distinct
+scope.
 
 Production-readiness review is a separate milestone/release assignment. A
 capsule reviewer decides only whether the declared repository scope is
@@ -71,15 +89,15 @@ For exact-text documentation, comments, and mechanical non-behavioral configurat
 
 ### Ordinary implementation
 
-Use one Luna-high implementation owner and one separate Luna-max reviewer.
+Use one Luna-max implementation owner and one separate Luna-xhigh reviewer.
 
 ### High-risk implementation
 
-Use one Luna-max implementation owner and one Luna-max reviewer. Add a second
-reviewer only for a genuinely independent high-risk surface or confirmed
-architecture dispute. High-risk work includes auth, authorization, RLS,
-migrations, payments, privacy, destructive operations, atomic transactions,
-production gates, and repeated failure classes.
+Use one Luna-max implementation owner and one separate Luna-xhigh code
+reviewer. Add a Luna-max adjudicator only for a confirmed architecture dispute.
+High-risk work includes auth, authorization, RLS, migrations, payments,
+privacy, destructive operations, atomic transactions, production gates, and
+repeated failure classes.
 
 ## Finding Confirmation
 
@@ -159,8 +177,8 @@ Additional rules:
   boundaries, batch gates once after integration, and milestone gates once at
   the release boundary.
 - Reuse machine-readable evidence; rerun expensive commands only for a stated freshness or independence reason.
-- Use independent Luna-max adjudication only for disputed, material, or
-  repeated findings.
+- Use independent Luna-max adjudication for disputed, material, or repeated
+  findings.
 - Keep review prompts and rereviews bounded to the declared slice and changed
   risk surface; unrelated exploration requires a separately authorized task.
 
