@@ -7,6 +7,8 @@ import {
   HOST_STACK_MARKERS,
   buildOperatorHostStackPlan,
   createOperatorHostStack,
+  integratedCoreLaunchCommands,
+  storageBridgeConfiguration,
   validateActorFixturePair,
   validateSyntheticTarget
 } from "./v2-013-operator-host-stack.mjs";
@@ -118,6 +120,56 @@ test("stack plan has one product database, one integrated Core, exact guards, an
     () => buildOperatorHostStackPlan({ ...hostOptions, command: ["sh", "-c", "anything"] }),
     /arbitrary operator host configuration/i
   );
+});
+
+test("storage bridge targets the provider internal S3 endpoint", () => {
+  const configuration = storageBridgeConfiguration("https://storage-ingress:8333");
+  assert.match(configuration, /reverse_proxy https:\/\/storage-ingress:8333/);
+  assert.doesNotMatch(configuration, /storage-ingress:443/);
+  assert.throws(
+    () => storageBridgeConfiguration("https://untrusted-storage.example:8333"),
+    /storage ingress endpoint/i
+  );
+});
+
+test("storage bridge publishes through a non-internal network before joining provider storage", () => {
+  const plan = buildOperatorHostStackPlan(hostOptions);
+  const [create, connect, start] = plan.integratedCore.storageBridgeCommands;
+  const networkIndex = create.indexOf("--network");
+  const publishIndex = create.indexOf("--publish");
+  assert.equal(create[networkIndex + 1], "bridge");
+  assert.equal(create[publishIndex + 1], "127.0.0.1:31990:8080");
+  assert.deepEqual(connect, [
+    "docker",
+    "network",
+    "connect",
+    "zapna-v2-029-synthetic-c0f3ad3ee743_storage-client",
+    "v2-013-operator-host-storage-bridge"
+  ]);
+  assert.deepEqual(start, ["docker", "start", "v2-013-operator-host-storage-bridge"]);
+});
+
+test("integrated Core launches the captured provider image rather than a mutable auth tag", () => {
+  const plan = buildOperatorHostStackPlan(hostOptions);
+  const imageID = `sha256:${"a".repeat(64)}`;
+  const providerEntrypoint = ["/bin/sh", "/usr/local/bin/run-core-service.sh"];
+  const [create, ...rest] = integratedCoreLaunchCommands(plan, imageID, providerEntrypoint);
+  assert.deepEqual(
+    create.slice(create.indexOf("--entrypoint")),
+    ["--entrypoint", "/bin/sh", imageID, "/usr/local/bin/run-core-service.sh"]
+  );
+  assert.equal(create.includes("v2-026-operator-host-core"), false);
+  for (const secret of [
+    "postgres_app_password",
+    "upload_provider_environment",
+    "upload_variant_origin_token",
+    "catalog_read_cursor_secret"
+  ]) {
+    assert.ok(create.some((value) => value.includes(`dst=/run/secrets/${secret},readonly`)));
+  }
+  assert.deepEqual(rest, plan.integratedCore.launchCommands.slice(1));
+  assert.throws(() => integratedCoreLaunchCommands(plan, "mutable-tag", providerEntrypoint), /image/i);
+  assert.throws(() => integratedCoreLaunchCommands(plan, imageID, ["/usr/local/bin/core"]), /entrypoint/i);
 });
 
 test("lifecycle launches the integrated Core before seeding and starts both proxies only after exact authority assertions", async () => {
@@ -392,7 +444,9 @@ test("immutable target bindings flow to every preparation and provider mutation 
       providerRunning = true;
       calls.push("restore");
     },
-    launchIntegratedCore: async () => {},
+    launchIntegratedCore: async ({ bindings: observed }) => {
+      assert.deepEqual(observed, bindings);
+    },
     removeIntegratedCore: async () => {},
     seed: async ({ bindings: observed }) => {
       assert.deepEqual(observed, bindings);

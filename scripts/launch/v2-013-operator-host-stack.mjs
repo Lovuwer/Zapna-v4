@@ -117,6 +117,36 @@ export function validateSyntheticTarget(target) {
 
 export const validateSyntheticResource = validateSyntheticTarget;
 
+export function storageBridgeConfiguration(endpoint) {
+  let target;
+  try {
+    target = new URL(endpoint);
+  } catch {
+    throw new Error("storage ingress endpoint is invalid");
+  }
+  if (
+    target.protocol !== "https:" ||
+    target.hostname !== "storage-ingress" ||
+    target.username ||
+    target.password ||
+    target.pathname !== "/" ||
+    target.search ||
+    target.hash
+  ) throw new Error("storage ingress endpoint is invalid");
+  return [
+    ":8080 {",
+    `  reverse_proxy ${target.origin} {`,
+    "    header_up Host storage-ingress",
+    "    transport http {",
+    "      tls_server_name storage-ingress",
+    "      tls_trust_pool file /run/secrets/internal_ca_cert",
+    "    }",
+    "  }",
+    "}",
+    ""
+  ].join("\n");
+}
+
 export function validateActorFixturePair(value) {
   if (!isRecord(value) || !isUUID(value.tenantId) || !isUUID(value.storeId) || !isUUID(value.outletId)) {
     throw new Error("operator actor scope is invalid");
@@ -228,6 +258,10 @@ export function buildOperatorHostStackPlan(options = {}) {
     "--env-file", privatePaths.coreEnvironment,
     "--network", authNetwork,
     "--publish", `127.0.0.1:${corePort}:8080`,
+    "--mount", `type=bind,src=${providerTarget.secretRoot}/postgres_app_password,dst=/run/secrets/postgres_app_password,readonly`,
+    "--mount", `type=bind,src=${providerTarget.secretRoot}/upload_provider_environment,dst=/run/secrets/upload_provider_environment,readonly`,
+    "--mount", `type=bind,src=${providerTarget.secretRoot}/upload_variant_origin_token,dst=/run/secrets/upload_variant_origin_token,readonly`,
+    "--mount", `type=bind,src=${providerTarget.secretRoot}/catalog_read_cursor_secret,dst=/run/secrets/catalog_read_cursor_secret,readonly`,
     "--mount", `type=bind,src=${providerTarget.secretRoot}/upload_s3_credentials,dst=/run/secrets/upload_s3_credentials,readonly`,
     "--mount", `type=bind,src=${providerTarget.secretRoot}/internal_ca_cert.pem,dst=/run/secrets/internal_ca_cert,readonly`,
     "--mount", `type=bind,src=${providerTarget.secretRoot}/upload_storage_ref_keyring.json,dst=/run/secrets/upload_storage_ref_keyring,readonly`,
@@ -247,7 +281,7 @@ export function buildOperatorHostStackPlan(options = {}) {
     "--label", `com.zapna.host-run=${runId}`,
     "--label", "com.docker.compose.project=v2-013-operator-host",
     "--label", "com.docker.compose.service=storage-bridge",
-    "--network", storageNetwork,
+    "--network", "bridge",
     "--publish", `127.0.0.1:${storageBridgePort}:8080`,
     "--mount", `type=bind,src=${privatePaths.storageBridgeConfig},dst=/etc/caddy/Caddyfile,readonly`,
     "--mount", `type=bind,src=${providerTarget.secretRoot}/internal_ca_cert.pem,dst=/run/secrets/internal_ca_cert,readonly`,
@@ -260,7 +294,11 @@ export function buildOperatorHostStackPlan(options = {}) {
     ["docker", "network", "connect", storageNetwork, integratedName],
     ["docker", "start", integratedName]
   ];
-  const storageBridgeCommands = [createStorageBridge, ["docker", "start", storageBridgeName]];
+  const storageBridgeCommands = [
+    createStorageBridge,
+    ["docker", "network", "connect", storageNetwork, storageBridgeName],
+    ["docker", "start", storageBridgeName]
+  ];
   const seedCommand = [
     "node", "--experimental-strip-types", "scripts/launch/v2-026-docker-evidence.ts",
     "--seed-hosted-operator-only", "--run-id", runId, "--core-port", corePort
@@ -448,7 +486,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
         state = { ...state, startupStage: failureStage };
         persist();
         integratedAttempted = true;
-        await launchIntegratedCore({ plan, prepared });
+        await launchIntegratedCore({ plan, prepared, bindings });
         await waitForIntegratedCore(plan, inspect, sleep);
         const stillStopped = await inspect(plan.providerTarget);
         assertObservedTarget(stillStopped, plan.providerTarget.marker, "provider Core", false);
@@ -1023,18 +1061,10 @@ async function defaultPrepareEnvironment({ plan, providerConfiguration, bindings
     delete environment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_API_KEY;
   }
   writeEnvironmentFile(plan.privatePaths.coreEnvironment, environment);
-  writePrivateFile(plan.privatePaths.storageBridgeConfig, [
-    ":8080 {",
-    "  reverse_proxy https://storage-ingress:443 {",
-    "    header_up Host storage-ingress",
-    "    transport http {",
-    "      tls_server_name storage-ingress",
-    "      tls_trust_pool file /run/secrets/internal_ca_cert",
-    "    }",
-    "  }",
-    "}",
-    ""
-  ].join("\n"));
+  writePrivateFile(
+    plan.privatePaths.storageBridgeConfig,
+    storageBridgeConfiguration(environment.ZAPNA_CORE_UPLOAD_S3_ENDPOINT)
+  );
   return {
     seedEnvironment: {
       ZAPNA_V2026_AUTH_COMPOSE_PROJECT: plan.authTarget.composeProject,
@@ -1067,8 +1097,33 @@ async function defaultPrepareEnvironment({ plan, providerConfiguration, bindings
   };
 }
 
-async function defaultLaunchIntegratedCore({ plan }) {
-  for (const command of [...plan.integratedCore.launchCommands, ...plan.integratedCore.storageBridgeCommands]) {
+export function integratedCoreLaunchCommands(plan, imageID, entrypoint) {
+  const normalizedImageID = requireImageID(imageID);
+  if (
+    !Array.isArray(entrypoint) ||
+    entrypoint.length !== 2 ||
+    entrypoint[0] !== "/bin/sh" ||
+    entrypoint[1] !== "/usr/local/bin/run-core-service.sh"
+  ) throw new Error("provider Core entrypoint is invalid");
+  const [create, ...remaining] = plan?.integratedCore?.launchCommands ?? [];
+  if (!Array.isArray(create) || create.at(-1) !== INTEGRATED_IMAGE) {
+    throw new Error("integrated Core launch plan is invalid");
+  }
+  return [
+    [...create.slice(0, -1), "--entrypoint", entrypoint[0], `sha256:${normalizedImageID}`, entrypoint[1]],
+    ...remaining.map((command) => [...command])
+  ];
+}
+
+async function defaultLaunchIntegratedCore({ plan, bindings }) {
+  assertTargetBindings(bindings, plan);
+  const provider = await inspectDockerResource(bindings.providerCore.resourceID);
+  assertDockerLabels(provider, plan.providerTarget.composeProject, "core", "provider Core");
+  assertObservedResourceID(provider, bindings.providerCore.resourceID, "provider Core");
+  for (const command of [
+    ...integratedCoreLaunchCommands(plan, provider.imageID, provider.entrypoint),
+    ...plan.integratedCore.storageBridgeCommands
+  ]) {
     await runCommand(command);
   }
 }
@@ -1625,6 +1680,8 @@ async function inspectDockerResource(resourceName) {
   const health = value?.State?.Health?.Status;
   return {
     resourceID: requireContainerID(value?.Id),
+    imageID: requireImageID(value?.Image),
+    entrypoint: Array.isArray(value?.Config?.Entrypoint) ? [...value.Config.Entrypoint] : [],
     labels: value?.Config?.Labels ?? {},
     running: value?.State?.Running === true,
     healthy: health ? health === "healthy" : value?.State?.Running === true
@@ -2155,6 +2212,12 @@ function requireFingerprint(value) {
 function requireContainerID(value) {
   const normalized = typeof value === "string" ? value.replace(/^sha256:/, "").toLowerCase() : "";
   if (!/^[a-f0-9]{64}$/.test(normalized)) throw new Error("host container ID is invalid");
+  return normalized;
+}
+
+function requireImageID(value) {
+  const normalized = typeof value === "string" ? value.replace(/^sha256:/, "").toLowerCase() : "";
+  if (!/^[a-f0-9]{64}$/.test(normalized)) throw new Error("host image ID is invalid");
   return normalized;
 }
 

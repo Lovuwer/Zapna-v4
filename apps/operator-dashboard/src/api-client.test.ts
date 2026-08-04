@@ -176,6 +176,48 @@ describe("operator generated client boundary", () => {
     expect(await requests[0].clone().json()).toMatchObject({ sha256: digest });
   });
 
+  it("preserves the selected upload scope when finalizing the transferred object", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {
+            upload_id: "11111111-1111-4111-8111-111111111111",
+            kind: "stock_sheet",
+            original_filename: "fixture.xlsx",
+            declared_content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            state: "scan_queued",
+            scan_state: "queued",
+            processing_state: "not_started",
+            scope: {
+              tenant_id: "22222222-2222-4222-8222-222222222222",
+              store_id: "store-1",
+              outlet_id: "outlet-1"
+            },
+            uploaded_by_actor_id: "33333333-3333-4333-8333-333333333333",
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          },
+          meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.finalizeUpload({
+      uploadId: "11111111-1111-4111-8111-111111111111",
+      idempotencyKey: "idem-finalize-1",
+      scope: { storeId: "store-1", outletId: "outlet-1" }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get("X-Zapna-Store-ID")).toBe("store-1");
+    expect(requests[0].headers.get("X-Zapna-Outlet-ID")).toBe("outlet-1");
+  });
+
   it("transports mapping-profile operations through generated paths and controls", async () => {
     const requests: Request[] = [];
     const profile = {
