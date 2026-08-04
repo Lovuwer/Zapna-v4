@@ -12,6 +12,8 @@
     "scripts/launch/v2-013-operator-host-stack.test.mjs",
     "scripts/launch/v2-013-operator-host-supervisor.mjs",
     "scripts/launch/v2-013-operator-host-supervisor.test.mjs",
+    "apps/operator-dashboard/src/imports/import-control-room-route.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room-route.test.tsx",
     "package.json"
   ],
   "migrations": [],
@@ -81,7 +83,7 @@
       {
         "id": "operator-dashboard-import-tests",
         "kind": "unit",
-        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts src/imports/import-control-room-route.test.tsx",
         "allow_zero_tests": false
       },
       {

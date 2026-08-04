@@ -72,6 +72,10 @@ idempotency authorities.
 - Modify: `scripts/launch/v2-013-operator-host-stack.test.mjs`
 - Create: `scripts/launch/v2-013-operator-host-supervisor.mjs`
 - Create: `scripts/launch/v2-013-operator-host-supervisor.test.mjs`
+- Modify:
+  `apps/operator-dashboard/src/imports/import-control-room-route.tsx`
+- Create:
+  `apps/operator-dashboard/src/imports/import-control-room-route.test.tsx`
 - Modify: `package.json`
 - Modify: `docs/plans/V2-013/V2-013-00-import-control-room-index.md`
 - Create:
@@ -439,6 +443,36 @@ corepack pnpm v2-013:operator-host:start
   origins, healthy Core, stopped original provider Core, and the same product
   database. Keep all services and the worker running for the user.
 
+### Strict-Mode connection repair
+
+- [x] Reproduce the retained dashboard's inert file selection under React
+  Strict Mode. The regression test must render the connected control room in
+  `<StrictMode>`, select a file, and require one call to the existing
+  `ImportControlRoomController` upload path.
+- [x] Repair only the controller lifecycle lease. A development effect replay
+  must cancel the pending disposal of the same controller. A real dependency
+  replacement must dispose the old controller, and a real unmount must still
+  dispose and abort after the replay window. Do not add upload, auth, route,
+  storage, or import authority.
+- [x] Return the controller dispatch promise to the existing view so the
+  selected-file intent remains connected to the server-owned operation.
+
+Focused repair evidence:
+
+- The valid red Strict-Mode regression reached zero `createUpload` calls before
+  the lifecycle repair.
+- Cloud-worker job `job-20260804T023330450Z-86808bf5` passed both route
+  lifecycle regressions (`2/2`): Strict-Mode replay and callback-only
+  controller replacement.
+- Cloud-worker job `job-20260804T023416391Z-9a8ce21a` passed the affected
+  dashboard gate (`25/25`), and
+  `job-20260804T023428974Z-f196e905` passed typecheck.
+- Independent Luna-max review reproduced and repaired one P1 shared-signal
+  replacement defect, then returned `APPROVE_CAPSULE` with no remaining
+  P0-P2 findings. Its nonblocking P3 records the absence of a direct unmount
+  assertion; the generation-guarded cleanup still disposes and aborts after
+  the replay window.
+
 ## Task 5: Focused capsule verification
 
 - [ ] From the hash-matched remote snapshot run once:
@@ -452,7 +486,8 @@ node --experimental-strip-types --test \
 corepack pnpm --filter @zapna/operator-dashboard exec vitest run \
   src/api-client.test.ts \
   src/auth/operator-access.test.ts \
-  src/auth/operator-session-bootstrap.test.ts
+  src/auth/operator-session-bootstrap.test.ts \
+  src/imports/import-control-room-route.test.tsx
 corepack pnpm --filter @zapna/operator-dashboard typecheck
 ```
 
