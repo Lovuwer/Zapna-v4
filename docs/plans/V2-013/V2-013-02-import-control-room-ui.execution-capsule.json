@@ -69,7 +69,13 @@
       {
         "id": "operator-dashboard-import-tests",
         "kind": "unit",
-        "command": "corepack pnpm --filter @zapna/operator-dashboard test:imports",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts src/imports/import-control-room-view.test.tsx src/imports/import-control-room-route.test.tsx src/imports/import-control-room-interface-repair.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-browser-boundary",
+        "kind": "integration",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/imports.spec.ts --grep='renders the fail-closed operator import boundary at supported widths'",
         "allow_zero_tests": false
       },
       {
