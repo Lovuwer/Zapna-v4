@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -10,6 +13,7 @@ import {
   integratedCoreLaunchCommands,
   storageBridgeConfiguration,
   validateActorFixturePair,
+  validateOperatorHostTLSPreflight,
   validateSyntheticTarget
 } from "./v2-013-operator-host-stack.mjs";
 
@@ -79,6 +83,64 @@ test("actor fixture validation requires two distinct tenant_member actors with i
   assert.throws(() => validateActorFixturePair({ ...actors, approver: { ...actors.approver, actorId: actors.creator.actorId } }), /distinct|actor/i);
   assert.throws(() => validateActorFixturePair({ ...actors, approver: { ...actors.approver, deviceBindingId: actors.creator.deviceBindingId } }), /distinct|device/i);
   assert.throws(() => validateActorFixturePair({ ...actors, approver: { ...actors.approver, sessionHandoffPath: actors.creator.sessionHandoffPath } }), /independent|handoff/i);
+});
+
+test("TLS preflight failure is redacted and prevents every start mutation", async () => {
+  const calls = [];
+  const stack = createOperatorHostStack(hostOptions, withMemoryState({
+    tlsPreflight: async () => { throw new Error("certificate diagnostics must be redacted"); },
+    inspect: async (target) => ({
+      running: true,
+      healthy: true,
+      marker: target.resourceName === providerTarget.resourceName
+        ? providerTarget.marker
+        : target.resourceName === authTarget.resourceName
+          ? authTarget.marker
+          : HOST_STACK_MARKERS.integrated,
+      authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
+    }),
+    quiesceProvider: async () => { calls.push("quiesce"); },
+    launchIntegratedCore: async () => { calls.push("integrated"); },
+    seed: async () => { calls.push("seed"); return exactSeedSummary(); },
+    launchPresentation: async () => { calls.push("presentation"); return exactPresentation(); }
+  }));
+
+  await assert.rejects(() => stack.start(), /^Error: operator host TLS preflight failed$/);
+  assert.deepEqual(calls, []);
+});
+
+test("TLS preflight accepts only a current CA-signed core.internal server certificate with startup headroom", async () => {
+  const root = await mkdtemp(join(tmpdir(), "zapna-v2-013-tls-"));
+  try {
+    const valid = createTLSFixture(join(root, "valid"), "DNS:core.internal");
+    const now = new Date();
+    assert.equal(validateOperatorHostTLSPreflight({ tlsDirectory: valid.directory, now, startupHorizonMilliseconds: 60_000 }), true);
+
+    const rejectedSubjectAltNames = [
+      ["wildcard", "DNS:*.internal"],
+      ["additional", "DNS:core.internal,DNS:extra.internal"],
+      ["ip-only", "IP:127.0.0.1"],
+      ["reordered", "DNS:extra.internal,DNS:core.internal"],
+      ["missing", undefined]
+    ];
+    for (const [label, subjectAltName] of rejectedSubjectAltNames) {
+      const fixture = createTLSFixture(join(root, `san-${label}`), subjectAltName);
+      assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: fixture.directory, now, startupHorizonMilliseconds: 60_000 }), /operator host TLS preflight failed/);
+    }
+
+    assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: valid.directory, now: new Date(now.getTime() - 86_400_000), startupHorizonMilliseconds: 60_000 }), /operator host TLS preflight failed/);
+    assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: valid.directory, now: new Date(now.getTime() + 8 * 86_400_000), startupHorizonMilliseconds: 60_000 }), /operator host TLS preflight failed/);
+    assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: valid.directory, now, startupHorizonMilliseconds: 8 * 86_400_000 }), /operator host TLS preflight failed/);
+
+    const shortLivedCA = createTLSFixture(join(root, "short-lived-ca"), "DNS:core.internal", { caDays: 1 });
+    assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: shortLivedCA.directory, now: new Date(now.getTime() + 2 * 86_400_000), startupHorizonMilliseconds: 60_000 }), /operator host TLS preflight failed/);
+
+    const anotherCA = createTLSFixture(join(root, "another-ca"), "DNS:core.internal");
+    await writeFile(join(valid.directory, "ca.pem"), await readFile(join(anotherCA.directory, "ca.pem")), { mode: 0o600 });
+    assert.throws(() => validateOperatorHostTLSPreflight({ tlsDirectory: valid.directory, now, startupHorizonMilliseconds: 60_000 }), /operator host TLS preflight failed/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("stack plan has one product database, one integrated Core, exact guards, and no migration helper or broad grant", () => {
@@ -245,6 +307,7 @@ test("start, status, and stop preserve lifecycle state across CLI process bounda
     stopPresentation: async () => {},
     presentationStatus: async () => true,
     authReady: async () => {},
+    tlsPreflight: async () => true,
     prepareEnvironment: async () => ({}),
     geminiReady: async () => false,
     sleep: async () => {},
@@ -336,6 +399,7 @@ test("caught presentation failure records a safe stage and authorizes exact retr
       authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
     }),
     authReady: async () => {},
+    tlsPreflight: async () => true,
     quiesceProvider: async () => { providerRunning = false; },
     restoreProvider: async () => { providerRunning = true; },
     prepareEnvironment: async ({ retryAuthorized }) => ({ retryAuthorized }),
@@ -621,6 +685,7 @@ test("stale presentation recovery discovers supervisor markers before cleanup", 
     restoreProvider: async () => {},
     scrubPrivateState: async () => {},
     authReady: async () => {},
+    tlsPreflight: async () => true,
     geminiReady: async () => ({ enabled: false, model: "" }),
     prepareEnvironment: async () => ({}),
     quiesceProvider: async () => { providerRunning = false; },
@@ -772,6 +837,7 @@ test("the exact legacy failed state requires a read-only fixture proof before re
       }),
       inspectBindings: async () => exactBindings(),
       authReady: async () => {},
+      tlsPreflight: async () => true,
       geminiReady: async () => ({ enabled: false, model: "" }),
       prepareEnvironment: async () => ({ seedEnvironment: { ZAPNA_V2026_OPERATOR_RETRY: "0" } }),
       verifyLegacyRetry: async () => { proofCalls += 1; },
@@ -878,6 +944,41 @@ test("status tears down the owned integrated host if the original provider Core 
   providerRunning = true;
   assert.equal((await stack.status()).status, "failed");
   assert.deepEqual(calls, ["presentation-stop", "integrated-remove"]);
+});
+
+test("status reconciles stored running state when a retained presentation supervisor is dead", async () => {
+  let providerRunning = true;
+  let presentationHealthy = true;
+  const calls = [];
+  const stack = createOperatorHostStack(hostOptions, withMemoryState({
+    inspect: async (target) => ({
+      running: target.resourceName === providerTarget.resourceName ? providerRunning : true,
+      healthy: true,
+      marker: target.resourceName === providerTarget.resourceName
+        ? providerTarget.marker
+        : target.resourceName === authTarget.resourceName
+          ? authTarget.marker
+          : HOST_STACK_MARKERS.integrated,
+      authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
+    }),
+    quiesceProvider: async () => { providerRunning = false; },
+    restoreProvider: async () => { providerRunning = true; calls.push("provider-start"); },
+    launchIntegratedCore: async () => {},
+    removeIntegratedCore: async () => { calls.push("integrated-remove"); },
+    seed: async () => exactSeedSummary(),
+    launchPresentation: async () => exactPresentation(),
+    presentationStatus: async () => presentationHealthy,
+    stopPresentation: async () => { calls.push("presentation-stop"); },
+    geminiReady: async () => false,
+    sleep: async () => {}
+  }));
+
+  assert.equal((await stack.start()).status, "running");
+  presentationHealthy = false;
+  const reconciled = await stack.status();
+  assert.equal(reconciled.status, "failed");
+  assert.equal(reconciled.failureStage, "recovery");
+  assert.deepEqual(calls, ["presentation-stop", "integrated-remove", "provider-start"]);
 });
 
 function exactSeedSummary() {
@@ -1015,6 +1116,7 @@ function withMemoryState(dependencies) {
   let persisted;
   return {
     authReady: async () => {},
+    tlsPreflight: async () => true,
     inspectBindings: async () => exactBindings(),
     acquireStartLease: () => ({ release: () => {} }),
     releaseStartLease: (lease) => lease.release(),
@@ -1025,4 +1127,41 @@ function withMemoryState(dependencies) {
     saveState: (value) => { persisted = structuredClone(value); },
     scrubPrivateState: () => {}
   };
+}
+
+function createTLSFixture(directory, subjectAltName, { caDays = 3650, serverDays = 7 } = {}) {
+  const caKey = join(directory, "ca.key");
+  const caCertificate = join(directory, "ca.pem");
+  const serverKey = join(directory, "server.key");
+  const serverRequest = join(directory, "server.csr");
+  const serverCertificate = join(directory, "server.pem");
+  const extensions = join(directory, "server.ext");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  runOpenSSL([
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", caKey, "-out", caCertificate,
+    "-days", String(caDays),
+    "-subj", "/CN=Zapna disposable CA",
+    "-addext", "basicConstraints=critical,CA:TRUE",
+    "-addext", "keyUsage=critical,keyCertSign,cRLSign"
+  ]);
+  runOpenSSL(["req", "-newkey", "rsa:2048", "-nodes", "-keyout", serverKey, "-out", serverRequest, "-subj", "/CN=core.internal"]);
+  writeFileSync(extensions, [
+    "basicConstraints=critical,CA:FALSE",
+    "keyUsage=critical,digitalSignature,keyEncipherment",
+    "extendedKeyUsage=serverAuth",
+    ...(subjectAltName === undefined ? [] : [`subjectAltName=${subjectAltName}`]),
+    ""
+  ].join("\n"), { mode: 0o600 });
+  runOpenSSL([
+    "x509", "-req", "-in", serverRequest,
+    "-CA", caCertificate, "-CAkey", caKey, "-CAcreateserial",
+    "-out", serverCertificate, "-days", String(serverDays), "-extfile", extensions
+  ]);
+  return { directory };
+}
+
+function runOpenSSL(arguments_) {
+  const result = spawnSync("openssl", arguments_, { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || "openssl failed");
 }

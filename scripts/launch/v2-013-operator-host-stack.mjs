@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
@@ -34,6 +34,9 @@ const STORAGE_BRIDGE_IMAGE = "caddy:2.11.4-alpine@sha256:98eb57d882ccd5213d16887
 const DEFAULT_RUN_ID = "v2-013-operator-host";
 const PROVIDER_REPORT_SCHEMA = "v2-029.operator.v1";
 const MAPPING_SERVICE_ACTOR_ID = "88888888-8888-4888-8888-888888888888";
+const OPERATOR_HOST_TLS_NAME = "core.internal";
+const OPERATOR_HOST_TLS_PREFLIGHT_ERROR = "operator host TLS preflight failed";
+const DEFAULT_TLS_STARTUP_HORIZON_MILLISECONDS = 5 * 60 * 1_000;
 
 const DEFAULT_GUARDS = Object.freeze({
   upload: Object.freeze({
@@ -374,6 +377,10 @@ export function createOperatorHostStack(options, dependencies = {}) {
   const presentationStatus = dependencies.presentationStatus ?? defaultPresentationStatus;
   const geminiReady = dependencies.geminiReady ?? defaultGeminiReady;
   const verifyLegacyRetry = dependencies.verifyLegacyRetry ?? defaultVerifyLegacyRetry;
+  const readTLSFile = dependencies.readTLSFile ?? readFileSync;
+  const currentTime = dependencies.currentTime ?? (() => new Date());
+  const tlsStartupHorizonMilliseconds = dependencies.tlsStartupHorizonMilliseconds ?? DEFAULT_TLS_STARTUP_HORIZON_MILLISECONDS;
+  const tlsPreflight = dependencies.tlsPreflight ?? validateOperatorHostTLSPreflight;
   const sleep = dependencies.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   const loadState = dependencies.loadState ?? (() => readStackState(plan.privatePaths.state, plan));
   const saveState = dependencies.saveState ?? ((value) => writeStackState(plan.privatePaths.state, plan, value));
@@ -409,13 +416,6 @@ export function createOperatorHostStack(options, dependencies = {}) {
         }
 
         const priorState = snapshotState(state);
-        state = {
-          ...initialState(plan),
-          status: "starting",
-          fixtureFingerprint,
-          startupStage: failureStage
-        };
-        persist();
         const provider = await inspect(plan.providerTarget);
         const auth = await inspect(plan.authTarget);
         assertObservedTarget(provider, plan.providerTarget.marker, "provider Core", true);
@@ -423,6 +423,23 @@ export function createOperatorHostStack(options, dependencies = {}) {
         bindings = await inspectBindings(plan, provider, auth);
         assertTargetBindings(bindings, plan);
         await authReady(plan, bindings);
+        try {
+          await tlsPreflight({
+            tlsDirectory: plan.authTarget.tlsDirectory,
+            now: currentTime(),
+            startupHorizonMilliseconds: tlsStartupHorizonMilliseconds,
+            readTLSFile
+          });
+        } catch {
+          throw new Error(OPERATOR_HOST_TLS_PREFLIGHT_ERROR);
+        }
+        state = {
+          ...initialState(plan),
+          status: "starting",
+          fixtureFingerprint,
+          startupStage: failureStage
+        };
+        persist();
         const priorStateAllowsRetry =
           priorState?.status === "stopped" ||
           (
@@ -696,6 +713,51 @@ export function createOperatorHostStack(options, dependencies = {}) {
 }
 
 export const startOperatorHostStack = createOperatorHostStack;
+
+export function validateOperatorHostTLSPreflight({
+  tlsDirectory,
+  now = new Date(),
+  startupHorizonMilliseconds = DEFAULT_TLS_STARTUP_HORIZON_MILLISECONDS,
+  readTLSFile = readFileSync
+} = {}) {
+  try {
+    if (
+      !isAbsolutePath(tlsDirectory) ||
+      !Number.isSafeInteger(startupHorizonMilliseconds) ||
+      startupHorizonMilliseconds < 0 ||
+      startupHorizonMilliseconds > 30 * 24 * 60 * 60 * 1_000
+    ) throw new Error("invalid TLS preflight input");
+    const nowMilliseconds = now instanceof Date ? now.getTime() : NaN;
+    if (!Number.isFinite(nowMilliseconds)) throw new Error("invalid TLS preflight clock");
+    if (typeof readTLSFile !== "function") throw new Error("invalid TLS file reader");
+    const caCertificate = new X509Certificate(readTLSFile(join(tlsDirectory, "ca.pem")));
+    const serverCertificate = new X509Certificate(readTLSFile(join(tlsDirectory, "server.pem")));
+    if (
+      caCertificate.ca !== true ||
+      serverCertificate.ca === true ||
+      !certificateIsValidForStartup(caCertificate, nowMilliseconds, startupHorizonMilliseconds) ||
+      !certificateIsValidForStartup(serverCertificate, nowMilliseconds, startupHorizonMilliseconds) ||
+      serverCertificate.subjectAltName !== `DNS:${OPERATOR_HOST_TLS_NAME}` ||
+      serverCertificate.checkHost(OPERATOR_HOST_TLS_NAME) !== OPERATOR_HOST_TLS_NAME ||
+      serverCertificate.issuer !== caCertificate.subject ||
+      serverCertificate.verify(caCertificate.publicKey) !== true
+    ) throw new Error("invalid TLS certificate relationship");
+    return true;
+  } catch {
+    throw new Error(OPERATOR_HOST_TLS_PREFLIGHT_ERROR);
+  }
+}
+
+function certificateIsValidForStartup(certificate, nowMilliseconds, startupHorizonMilliseconds) {
+  const validFrom = Date.parse(certificate.validFrom);
+  const validTo = Date.parse(certificate.validTo);
+  return (
+    Number.isFinite(validFrom) &&
+    Number.isFinite(validTo) &&
+    validFrom <= nowMilliseconds &&
+    validTo - nowMilliseconds > startupHorizonMilliseconds
+  );
+}
 
 function normalizeProviderTarget(target) {
   const postgresResourceName = target.postgresResourceName;
