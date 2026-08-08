@@ -295,6 +295,7 @@ test("start, status, and stop preserve lifecycle state across CLI process bounda
           : HOST_STACK_MARKERS.integrated,
       authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
     }),
+    inspectIntegrated: async () => integratedIdentity("5"),
     quiesceProvider: async () => { providerRunning = false; calls.push("provider-stop"); },
     restoreProvider: async () => { providerRunning = true; calls.push("provider-start"); },
     launchIntegratedCore: async () => { calls.push("integrated-start"); },
@@ -593,13 +594,7 @@ test("failed stale recovery remains starting and cannot authorize convergence", 
   let persisted = {
     status: "starting",
     originalCore: { running: true, healthy: true, resourceID: "1".repeat(64) },
-    integratedCore: {
-      kind: "v2-013-integrated",
-      composeProject: "v2-013-operator-host",
-      resourceName: "v2-013-operator-host-core-integrated",
-      runId: "v2-013-operator-host",
-      marker: HOST_STACK_MARKERS.integrated
-    },
+    integratedCore: integratedIdentity("5"),
     bindings: exactBindings(),
     presentation: undefined,
     provider: { enabled: false, model: "" },
@@ -647,13 +642,7 @@ test("stale presentation recovery discovers supervisor markers before cleanup", 
   let persisted = {
     status: "starting",
     originalCore: { running: true, healthy: true, resourceID: "1".repeat(64) },
-    integratedCore: {
-      kind: "v2-013-integrated",
-      composeProject: "v2-013-operator-host",
-      resourceName: "v2-013-operator-host-core-integrated",
-      runId: "v2-013-operator-host",
-      marker: HOST_STACK_MARKERS.integrated
-    },
+    integratedCore: integratedIdentity("5"),
     bindings: exactBindings(),
     presentation: undefined,
     provider: { enabled: false, model: "" },
@@ -714,13 +703,7 @@ test("a persisted pre-ID fingerprint upgrades only with the same immutable resou
   let persisted = {
     status: "running",
     originalCore: { running: true, healthy: true, resourceID: "1".repeat(64) },
-    integratedCore: {
-      kind: "v2-013-integrated",
-      composeProject: "v2-013-operator-host",
-      resourceName: "v2-013-operator-host-core-integrated",
-      runId: "v2-013-operator-host",
-      marker: HOST_STACK_MARKERS.integrated
-    },
+    integratedCore: integratedIdentity("5"),
     bindings: exactBindings(),
     presentation: exactPresentation(),
     provider: { enabled: false, model: "" },
@@ -746,6 +729,7 @@ test("a persisted pre-ID fingerprint upgrades only with the same immutable resou
         ? "auth-fingerprint-with-id"
         : "provider-fingerprint-with-id"
     }),
+    inspectIntegrated: async () => integratedIdentity("5"),
     inspectBindings: async () => structuredClone(currentBindings),
     presentationStatus: async () => true
   });
@@ -987,6 +971,57 @@ test("status reconciles stored running state when the retained integrated Core i
   assert.deepEqual(calls, ["presentation-stop", "integrated-remove", "provider-start"]);
 });
 
+test("same-label integrated Core replacement fails closed before retained-state cleanup or fresh startup", async () => {
+  let persisted;
+  let providerRunning = true;
+  let integrated = integratedIdentity("5");
+  const calls = [];
+  const dependencies = {
+    inspect: async (target) => ({
+      running: target.resourceName === providerTarget.resourceName ? providerRunning : true,
+      healthy: true,
+      marker: target.resourceName === providerTarget.resourceName
+        ? providerTarget.marker
+        : target.resourceName === authTarget.resourceName
+          ? authTarget.marker
+          : HOST_STACK_MARKERS.integrated,
+      authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
+    }),
+    inspectIntegrated: async () => integrated,
+    inspectBindings: async () => exactBindings(),
+    acquireStartLease: () => ({ release: () => {} }),
+    releaseStartLease: (lease) => lease.release(),
+    authReady: async () => {},
+    tlsPreflight: async () => { calls.push("tls"); },
+    prepareEnvironment: async () => { calls.push("prepare"); return {}; },
+    quiesceProvider: async () => { providerRunning = false; calls.push("quiesce"); },
+    restoreProvider: async () => { providerRunning = true; calls.push("provider-start"); },
+    launchIntegratedCore: async () => { calls.push("integrated-start"); },
+    removeIntegratedCore: async () => { calls.push("integrated-remove"); },
+    seed: async () => { calls.push("seed"); return exactSeedSummary(); },
+    launchPresentation: async () => { calls.push("presentation-start"); return exactPresentation(); },
+    discoverPresentation: async ({ presentation }) => presentation,
+    stopPresentation: async () => { calls.push("presentation-stop"); },
+    cleanupPresentationMarkers: async () => {},
+    presentationStatus: async () => true,
+    geminiReady: async () => ({ enabled: false, model: "" }),
+    sleep: async () => {},
+    loadState: () => persisted ? structuredClone(persisted) : undefined,
+    saveState: (value) => { persisted = structuredClone(value); },
+    scrubPrivateState: async () => { calls.push("scrub"); }
+  };
+
+  assert.equal((await createOperatorHostStack(hostOptions, dependencies).start()).status, "running");
+  integrated = integratedIdentity("6");
+  calls.length = 0;
+
+  await assert.rejects(
+    () => createOperatorHostStack(hostOptions, dependencies).start(),
+    /integrated Core immutable resource changed/
+  );
+  assert.deepEqual(calls, []);
+});
+
 test("start recovers an absent retained integrated Core before TLS or fresh startup mutation", async () => {
   let persisted;
   let providerRunning = true;
@@ -1147,6 +1182,16 @@ function exactBindings() {
   };
 }
 
+function integratedIdentity(character) {
+  return {
+    resourceID: character.repeat(64),
+    authorityFingerprint: `integrated-fingerprint-${character}`,
+    running: true,
+    healthy: true,
+    marker: HOST_STACK_MARKERS.integrated
+  };
+}
+
 function fixtureFingerprint() {
   return createHash("sha256").update(JSON.stringify({
     tenantId: actors.tenantId,
@@ -1191,6 +1236,7 @@ function withMemoryState(dependencies) {
     authReady: async () => {},
     tlsPreflight: async () => true,
     inspectBindings: async () => exactBindings(),
+    inspectIntegrated: async () => integratedIdentity("5"),
     acquireStartLease: () => ({ release: () => {} }),
     releaseStartLease: (lease) => lease.release(),
     prepareEnvironment: async () => ({}),

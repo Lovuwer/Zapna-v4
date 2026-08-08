@@ -510,10 +510,19 @@ export function createOperatorHostStack(options, dependencies = {}) {
         integratedAttempted = true;
         await launchIntegratedCore({ plan, prepared, bindings });
         await waitForIntegratedCore(plan, inspect, sleep);
+        const launchedIntegrated = await inspectIntegrated();
+        if (launchedIntegrated !== undefined) {
+          assertObservedTarget(launchedIntegrated, plan.integratedTarget.marker, "integrated Core", true);
+        }
         const stillStopped = await inspect(plan.providerTarget);
         assertObservedTarget(stillStopped, plan.providerTarget.marker, "provider Core", false);
         assertObservedResourceID(stillStopped, bindings.providerCore.resourceID, "provider Core");
         if (stillStopped.running !== false) throw new Error("two product Core schedulers became active");
+        state = {
+          ...state,
+          integratedCore: integratedCoreStateRecord(plan, launchedIntegrated)
+        };
+        persist();
         const guards = {
           upload: { ...plan.guards.upload },
           mapping: { ...plan.guards.mapping, "mapping.gemini.enabled": providerConfiguration.enabled === true }
@@ -542,7 +551,6 @@ export function createOperatorHostStack(options, dependencies = {}) {
         state = {
           ...state,
           status: "running",
-          integratedCore: plan.integratedTarget,
           presentation: snapshotState(presentation),
           provider: { enabled: providerConfiguration.enabled === true, model: providerConfiguration.model ?? "" },
           startupStage: undefined,
@@ -559,7 +567,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
             stopOwnedPresentation(presentation ?? state.presentation));
         }
         if (integratedAttempted) {
-          await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan));
+          await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan, state.integratedCore));
         }
         if (providerMutationAttempted && originalCore) {
           await runCleanupStep(cleanupFailures, "provider restore", () => restoreProvider(plan, originalCore));
@@ -611,7 +619,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
     const cleanupFailures = [];
     await runCleanupStep(cleanupFailures, "presentation", () =>
       stopOwnedPresentation(state.presentation));
-    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan));
+    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan, state.integratedCore));
     if (provider.running !== state.originalCore?.running) {
       await runCleanupStep(cleanupFailures, "provider restore", () => restoreProvider(plan, state.originalCore));
     }
@@ -643,12 +651,14 @@ export function createOperatorHostStack(options, dependencies = {}) {
     assertObservedTarget(auth, plan.authTarget.marker, "auth resource", true);
     if (integrated !== undefined) {
       assertObservedTarget(integrated, plan.integratedTarget.marker, "integrated Core", false);
+      assertPersistedIntegratedCore(state.integratedCore, integrated);
     }
     const presentationHealthy = await presentationStatus({ plan, presentation: state.presentation });
     if (
       provider.running === false &&
       integrated?.running === true &&
       integrated.healthy === true &&
+      hasIntegratedCoreIdentity(state.integratedCore) &&
       presentationHealthy === true
     ) {
       return true;
@@ -656,7 +666,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
     const cleanupFailures = [];
     await runCleanupStep(cleanupFailures, "presentation", () =>
       stopOwnedPresentation(state.presentation));
-    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan));
+    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan, state.integratedCore));
     if (provider.running !== true) {
       await runCleanupStep(cleanupFailures, "provider restore", () => restoreProvider(plan, state.originalCore));
     }
@@ -692,7 +702,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
     const cleanupFailures = [];
     await runCleanupStep(cleanupFailures, "presentation", () =>
       stopOwnedPresentation(state.presentation));
-    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan));
+    await runCleanupStep(cleanupFailures, "integrated host", () => removeIntegratedCore(plan, state.integratedCore));
     await runCleanupStep(cleanupFailures, "private state", async () => scrubPrivateState());
     await runCleanupStep(cleanupFailures, "provider restore", () => restoreProvider(plan, state.originalCore));
     state = {
@@ -1215,12 +1225,18 @@ async function defaultLaunchIntegratedCore({ plan, bindings }) {
   }
 }
 
-async function defaultRemoveIntegratedCore(plan) {
-  for (const target of [plan.storageBridgeTarget, {
-    ...plan.integratedTarget,
-    service: "core"
-  }]) {
-    const observed = await inspectDockerResourceOptional(target.resourceName);
+async function defaultRemoveIntegratedCore(plan, expectedIntegratedCore) {
+  const targets = [{ ...plan.integratedTarget, service: "core" }, plan.storageBridgeTarget];
+  const observations = await Promise.all(targets.map(async (target) => ({
+    target,
+    observed: await inspectDockerResourceOptional(target.resourceName)
+  })));
+  const integrated = observations[0].observed;
+  if (integrated) {
+    const observedIntegrated = normalizeIntegratedObservation(integrated, plan.integratedTarget);
+    assertPersistedIntegratedCore(expectedIntegratedCore, observedIntegrated);
+  }
+  for (const { target, observed } of observations) {
     if (!observed) continue;
     const labels = observed.labels;
     if (
@@ -1436,7 +1452,7 @@ function readStackState(path, plan) {
   return {
     status: parsed.status,
     originalCore: parsed.originalCore,
-    integratedCore: plan.integratedTarget,
+    integratedCore: parsed.integratedCore,
     bindings: parsed.bindings,
     presentation: parsed.presentation,
     provider: parsed.provider ?? { enabled: false, model: "" },
@@ -1510,7 +1526,7 @@ function writeStackState(path, plan, state) {
     schemaVersion: HOST_STATE_SCHEMA,
     runId: plan.runId,
     status: state.status,
-    integratedCore: { resourceName: plan.integratedTarget.resourceName },
+    integratedCore: integratedCoreStateRecord(plan, state.integratedCore),
     providerTarget: { composeProject: plan.providerTarget.composeProject, resourceName: plan.providerTarget.resourceName },
     authTarget: { composeProject: plan.authTarget.composeProject, resourceName: plan.authTarget.resourceName },
     provider: state.provider
@@ -1545,8 +1561,7 @@ function assertStackStateRecord(parsed, plan) {
     parsed.schemaVersion !== HOST_STATE_SCHEMA ||
     parsed.runId !== plan.runId ||
     !["stopped", "starting", "running", "failed"].includes(parsed.status) ||
-    !hasExactKeys(parsed.integratedCore, ["resourceName"]) ||
-    parsed.integratedCore?.resourceName !== plan.integratedTarget.resourceName ||
+    !isIntegratedCoreStateRecord(parsed.integratedCore, plan) ||
     !hasExactKeys(parsed.providerTarget, ["composeProject", "resourceName"]) ||
     parsed.providerTarget?.composeProject !== plan.providerTarget.composeProject ||
     parsed.providerTarget?.resourceName !== plan.providerTarget.resourceName ||
@@ -2114,6 +2129,50 @@ function assertObservedResourceID(observed, expectedResourceID, label) {
   if (requireContainerID(observed.resourceID) !== requireContainerID(expectedResourceID)) {
     throw new Error(`${label} immutable resource changed`);
   }
+}
+
+function integratedCoreStateRecord(plan, observed) {
+  if (
+    isRecord(observed) &&
+    observed.resourceID !== undefined &&
+    observed.authorityFingerprint !== undefined
+  ) {
+    return {
+      resourceName: plan.integratedTarget.resourceName,
+      resourceID: requireContainerID(observed.resourceID),
+      authorityFingerprint: requireFingerprint(observed.authorityFingerprint)
+    };
+  }
+  return { resourceName: plan.integratedTarget.resourceName };
+}
+
+function isIntegratedCoreStateRecord(value, plan) {
+  return (
+    isRecord(value) &&
+    value.resourceName === plan.integratedTarget.resourceName &&
+    (
+      hasExactKeys(value, ["resourceName"]) ||
+      (
+        hasExactKeys(value, ["resourceName", "resourceID", "authorityFingerprint"]) &&
+        /^[a-f0-9]{64}$/.test(value.resourceID ?? "") &&
+        /^[A-Za-z0-9_-]{8,128}$/.test(value.authorityFingerprint ?? "")
+      )
+    )
+  );
+}
+
+function hasIntegratedCoreIdentity(value) {
+  return isRecord(value) &&
+    /^[a-f0-9]{64}$/.test(value.resourceID ?? "") &&
+    /^[A-Za-z0-9_-]{8,128}$/.test(value.authorityFingerprint ?? "");
+}
+
+function assertPersistedIntegratedCore(persisted, observed) {
+  if (!isRecord(persisted) || persisted.resourceID === undefined || persisted.authorityFingerprint === undefined) return;
+  if (
+    requireContainerID(persisted.resourceID) !== requireContainerID(observed?.resourceID) ||
+    requireFingerprint(persisted.authorityFingerprint) !== requireFingerprint(observed?.authorityFingerprint)
+  ) throw new Error("integrated Core immutable resource changed");
 }
 
 function assertDockerLabels(observed, composeProject, service, label) {
