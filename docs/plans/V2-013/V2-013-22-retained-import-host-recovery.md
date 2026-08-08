@@ -43,10 +43,6 @@ is owned by this plan.
 
 - Modify: `scripts/launch/v2-013-operator-host-stack.mjs`
 - Modify: `scripts/launch/v2-013-operator-host-stack.test.mjs`
-- Modify only for the reproduced auth-fixture cutoff defect:
-  `scripts/launch/v2-026-docker-evidence.ts`
-- Modify only for the reproduced auth-fixture cutoff defect:
-  `scripts/launch/v2-026-docker-evidence.test.mjs`
 - Modify: `docs/plans/V2-013/V2-013-00-import-control-room-index.md`
 - Create: `docs/plans/V2-013/V2-013-22-retained-import-host-recovery.md`
 - Create:
@@ -149,19 +145,11 @@ failure is not an accepted red test.
   unlink only that exact disposable marker before refresh. The marker writer
   is refuse-to-overwrite, so retaining a digest bound to the expired evidence
   env is invalid.
-- [ ] Preserve V2-026 Plan 29's authentication-only migration boundary in
-  retained `--host-operator` mode. The August 8 refresh reproduced that
-  `goose up` crosses into the later V2-068 product migration and fails before
-  Kratos/session creation. Extend the existing V2-026 fixture owner so both
-  real-operator and retained-host operator modes stop at `202607300026` and
-  use Plan 29's matching local route-registry reconciliation; default/full
-  V2-026 evidence must remain `ci` plus `goose up`. Prove all three mode
-  contracts in the existing focused environment test, then require actual
-  retained Core/Kratos/session startup in the Docker refresh. This is a
-  bounded same-authority prerequisite, not a V2-013 migration override.
 - [ ] Recreate only expired V2-026 disposable TLS/session/device material by
-  securely sourcing the private environment and running the existing owner
-  entry point from the exact remote source snapshot:
+  securely sourcing the private environment and running the accepted Plan 29
+  authentication-only owner entry point from the exact remote source
+  snapshot. This refreshes the disposable TLS/auth stack and proves a real
+  Kratos AAL2/TOTP/device flow without crossing into later product migrations:
 
 ```text
 set -a
@@ -169,13 +157,17 @@ set -a
 set +a
 node --experimental-strip-types \
   scripts/launch/v2-026-docker-evidence.ts \
-  --run-id v2-026-operator-host --skip-down --host-operator
+  --run-id v2-026-operator-host --skip-down --real-operator-only
 ```
 
-- [ ] Require the owner run to create fresh creator/approver AAL2/TOTP
-  sessions, verified device bindings, and all four private handoff/proof files
-  at the exact configured paths. Do not accept randomly selected
-  tenant/actor/device IDs or empty handoff paths.
+- [ ] Require the owner run to prove the refreshed disposable Kratos/Core
+  stack with a real AAL2/TOTP/device flow and to leave it healthy. Do not use
+  pre-start `--host-operator`: its inline verifier targets the V2-026 auth
+  Core before the integrated product Core exists. The existing V2-013
+  `--seed-hosted-operator-only` step runs after the integrated Core launches
+  and remains the sole point that creates the exact retained
+  creator/approver sessions, product-DB device bindings, and four private
+  handoff/proof files.
 - [ ] Immediately regenerate the digest-bound V2-026 marker through its owner
   CLI using the refreshed evidence env, current classified Kratos resource,
   and exact marker path:
@@ -201,6 +193,11 @@ node --experimental-strip-types \
   that snapshot and the refreshed marker outputs. Retain the existing
   mode-0600 Agent Platform credential path; never print or copy its value.
 - [ ] Start through `corepack pnpm v2-013:operator-host:start`.
+- [ ] Require that start's existing V2-026 seed step writes fresh
+  creator/approver AAL2/TOTP sessions, verified product-DB device bindings,
+  and all four private handoff/proof files at the configured exact paths.
+  Reject randomly selected tenant/actor/device IDs, stale file timestamps, or
+  empty handoff/proof paths.
 - [ ] Require healthy integrated Core, dashboard, creator, approver, storage
   bridge, auth Core/Kratos, PostgreSQL, ClamAV, and mapping worker before
   persisting `running`.

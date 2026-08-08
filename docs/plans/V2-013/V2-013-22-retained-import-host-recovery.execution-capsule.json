@@ -7,9 +7,7 @@
   "plan_path": "docs/plans/V2-013/V2-013-22-retained-import-host-recovery.md",
   "production_files": [
     "scripts/launch/v2-013-operator-host-stack.mjs",
-    "scripts/launch/v2-013-operator-host-stack.test.mjs",
-    "scripts/launch/v2-026-docker-evidence.ts",
-    "scripts/launch/v2-026-docker-evidence.test.mjs"
+    "scripts/launch/v2-013-operator-host-stack.test.mjs"
   ],
   "migrations": [],
   "shared_contracts": [],
