@@ -823,6 +823,54 @@ func (q *Queries) InsertV2035MappingSuggestion(ctx context.Context, db DBTX, arg
 	return err
 }
 
+const listV2035MappingProfileTargetsForTenant = `-- name: ListV2035MappingProfileTargetsForTenant :many
+SELECT tenant_id, store_id, outlet_id, mapping_profile_id, state_version
+FROM public.mapping_profile
+WHERE tenant_id = $1::uuid
+  AND mapping_profile_id = $2::uuid
+ORDER BY store_id, outlet_id
+LIMIT 2
+`
+
+type ListV2035MappingProfileTargetsForTenantParams struct {
+	TenantID         string
+	MappingProfileID string
+}
+
+type ListV2035MappingProfileTargetsForTenantRow struct {
+	TenantID         string
+	StoreID          string
+	OutletID         string
+	MappingProfileID string
+	StateVersion     int64
+}
+
+func (q *Queries) ListV2035MappingProfileTargetsForTenant(ctx context.Context, db DBTX, arg ListV2035MappingProfileTargetsForTenantParams) ([]ListV2035MappingProfileTargetsForTenantRow, error) {
+	rows, err := db.Query(ctx, listV2035MappingProfileTargetsForTenant, arg.TenantID, arg.MappingProfileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListV2035MappingProfileTargetsForTenantRow{}
+	for rows.Next() {
+		var i ListV2035MappingProfileTargetsForTenantRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.StoreID,
+			&i.OutletID,
+			&i.MappingProfileID,
+			&i.StateVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listV2035MappingSuggestionsForProfile = `-- name: ListV2035MappingSuggestionsForProfile :many
 SELECT tenant_id, store_id, outlet_id, mapping_run_id, parse_run_id, suggestion_id, suggestion_key, provider_key, provider_result_hash, suggestion_type, source_ref_kind, source_column_index, staged_row_id, target_field, suggested_value, confidence, reason_code, review_state, reviewed_by_actor_id, version, created_at, updated_at
 FROM public.mapping_suggestion

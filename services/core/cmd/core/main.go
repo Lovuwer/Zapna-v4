@@ -1494,11 +1494,16 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		pool.Close()
 		return nil
 	}
-	resourceTargets, err := authstepup.NewResourceTargetSourceMux(productionTargets, map[string]authstepup.ResourceTargetSource{
-		authstepup.CommercialConfigurationTargetType: commercialResource,
-	})
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	resourceTargets, err := newProductionResourceTargetMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+	)
 	if err != nil {
-		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		log.Printf("protected resource target source unavailable: %v", err)
 		pool.Close()
 		return nil
 	}
@@ -1548,6 +1553,20 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 	}
 }
 
+func newProductionResourceTargetMux(
+	fallback authstepup.ResourceTargetSource,
+	commercialResource authstepup.ResourceTargetSource,
+	mappingResource authstepup.ResourceTargetSource,
+) (authstepup.ResourceTargetSource, error) {
+	return authstepup.NewResourceTargetSourceMux(
+		fallback,
+		map[string]authstepup.ResourceTargetSource{
+			authstepup.CommercialConfigurationTargetType: commercialResource,
+			mapping.MappingProfileTargetType:             mappingResource,
+		},
+	)
+}
+
 func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUpChallengeAPI {
 	if strings.TrimSpace(config.RegistryDatabaseURL) == "" ||
 		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
@@ -1567,10 +1586,32 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 	store := authstepup.NewPostgresAdapterContextStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
 	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	commercialTargetFacts := commercialconfig.NewPostgresStepUpTargetFactsSource(pool)
+	commercialResource, err := authstepup.NewCommercialConfigurationResourceTargetSource(
+		commercialTargetFacts,
+	)
+	if err != nil {
+		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	resourceTargets, err := newProductionResourceTargetMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+	)
+	if err != nil {
+		log.Printf("protected resource target source unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
 	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
 		Actors:       productionTargets,
 		Tenants:      productionTargets,
-		Resources:    productionTargets,
+		Resources:    resourceTargets,
 		Cases:        productionTargets,
 		Capabilities: productionCapabilities,
 	})

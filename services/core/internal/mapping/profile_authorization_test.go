@@ -11,6 +11,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/tenantscope"
 )
 
 type mappingProfileAuthorizationHarness struct {
@@ -198,8 +199,11 @@ func mappingProfileSignedToken(
 }
 
 type mappingProfileFactsReaderStub struct {
-	facts MappingProfileTargetFacts
-	err   error
+	facts             MappingProfileTargetFacts
+	err               error
+	tenantLookupCount int
+	tenantID          string
+	profileID         string
 }
 
 func (reader *mappingProfileFactsReaderStub) LoadMappingProfileTargetFacts(
@@ -208,6 +212,64 @@ func (reader *mappingProfileFactsReaderStub) LoadMappingProfileTargetFacts(
 	string,
 ) (MappingProfileTargetFacts, error) {
 	return reader.facts, reader.err
+}
+
+func (reader *mappingProfileFactsReaderStub) LoadMappingProfileTargetFactsForTenant(
+	_ context.Context,
+	tenantID string,
+	profileID string,
+) (MappingProfileTargetFacts, error) {
+	reader.tenantLookupCount++
+	reader.tenantID = tenantID
+	reader.profileID = profileID
+	return reader.facts, reader.err
+}
+
+func TestMappingProfileTargetSourceLoadsChallengeTargetFromTenantLookup(t *testing.T) {
+	scope := Scope{
+		TenantID: uuid.NewString(),
+		StoreID:  uuid.NewString(),
+		OutletID: uuid.NewString(),
+	}
+	profileID := uuid.NewString()
+	reader := &mappingProfileFactsReaderStub{facts: MappingProfileTargetFacts{
+		Scope:        scope,
+		ProfileID:    profileID,
+		StateVersion: 3,
+		Exists:       true,
+	}}
+	source := NewMappingProfileTargetSource(reader)
+	ctx := authstepup.ContextWithTargetLookup(context.Background(), authstepup.TargetLookupContext{
+		RequestID:          uuid.NewString(),
+		ActorID:            uuid.NewString(),
+		ActorType:          authstepup.ActorTypeTenantMember,
+		TenantID:           scope.TenantID,
+		CandidateTenantIDs: []string{scope.TenantID},
+	})
+
+	target, err := source.LoadStepUpResourceTarget(ctx, mappingProfileTargetType, profileID)
+	if err != nil {
+		t.Fatalf("LoadStepUpResourceTarget returned error: %v", err)
+	}
+	if !target.Exists ||
+		target.TargetType != mappingProfileTargetType ||
+		target.TargetID != profileID ||
+		target.TenantID != scope.TenantID ||
+		target.Scope != tenantscope.Scope(scope) ||
+		target.AuthoritativeVersion == nil ||
+		*target.AuthoritativeVersion != 3 {
+		t.Fatalf("target = %#v", target)
+	}
+	if reader.tenantLookupCount != 1 ||
+		reader.tenantID != scope.TenantID ||
+		reader.profileID != profileID {
+		t.Fatalf(
+			"tenant lookup = count %d tenant %q profile %q",
+			reader.tenantLookupCount,
+			reader.tenantID,
+			reader.profileID,
+		)
+	}
 }
 
 type mappingProfileCapabilitySource struct {

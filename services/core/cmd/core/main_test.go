@@ -30,6 +30,7 @@ import (
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -1292,6 +1293,54 @@ func TestProductionStepUpTargetSourceUsesTenantScopedResourceAuthority(t *testin
 	if !ownerTarget.Exists || ownerTarget.OwnerActorID != actorID || ownerTarget.TenantID != "" {
 		t.Fatalf("owner target = %#v", ownerTarget)
 	}
+}
+
+func TestProductionResourceTargetMuxRoutesMappingProfiles(t *testing.T) {
+	fallback := &recordingResourceTargetSource{name: "fallback"}
+	commercial := &recordingResourceTargetSource{name: "commercial"}
+	mappingProfiles := &recordingResourceTargetSource{name: "mapping"}
+	source, err := newProductionResourceTargetMux(fallback, commercial, mappingProfiles)
+	if err != nil {
+		t.Fatalf("newProductionResourceTargetMux: %v", err)
+	}
+
+	target, err := source.LoadStepUpResourceTarget(
+		context.Background(),
+		mapping.MappingProfileTargetType,
+		"11111111-1111-4111-8111-111111111111",
+	)
+	if err != nil {
+		t.Fatalf("LoadStepUpResourceTarget: %v", err)
+	}
+	if target.TargetType != "mapping" ||
+		mappingProfiles.calls != 1 ||
+		fallback.calls != 0 ||
+		commercial.calls != 0 {
+		t.Fatalf(
+			"mapping target = %#v, calls fallback=%d commercial=%d mapping=%d",
+			target,
+			fallback.calls,
+			commercial.calls,
+			mappingProfiles.calls,
+		)
+	}
+}
+
+type recordingResourceTargetSource struct {
+	name  string
+	calls int
+}
+
+func (source *recordingResourceTargetSource) LoadStepUpResourceTarget(
+	context.Context,
+	string,
+	string,
+) (authstepup.ResourceTarget, error) {
+	source.calls++
+	return authstepup.ResourceTarget{
+		TargetType: source.name,
+		Exists:     true,
+	}, nil
 }
 
 type fakeProductionPhoneRiskSource struct {
