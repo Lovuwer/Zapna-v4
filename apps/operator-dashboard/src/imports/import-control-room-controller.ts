@@ -446,7 +446,7 @@ export class ImportControlRoomController {
     const result = await this.extendedPort.createMappingProfile({ mappingRunId: this.resources.mappingRunId, idempotencyKey: newIdempotencyKey(), signal: this.signal });
     if (!this.isActive(generation)) return;
     if (!result.ok) return this.publish(problemProjection(result), false, generation);
-    if (!validProfileResult(result.data, this.resources.mappingRunId, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The mapping profile projection is not usable.", undefined, generation);
+    if (!validProfileResult(result.data, undefined, this.resources.parseRunId, this.resources.importKind)) return this.contractFailure(result.serverVersion, "The mapping profile projection is not usable.", undefined, generation);
     this.profile = result.data.profile;
     this.publish(this.model.projection, false, generation);
   }

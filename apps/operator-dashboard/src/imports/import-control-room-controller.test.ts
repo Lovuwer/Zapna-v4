@@ -270,6 +270,59 @@ describe("ImportControlRoomController", () => {
     }));
   });
 
+  it("accepts a created mapping profile whose ID differs from its mapping run", async () => {
+    const mappingRunId = id;
+    const mappingProfileId = "66666666-6666-4666-8666-666666666666";
+    const controller = new ImportControlRoomController({
+      readMappingRun: async () => ({
+        ok: true as const,
+        serverVersion: 2,
+        data: {
+          mappingRunId,
+          parseRunId: parseId,
+          importKind: "stock_sheet" as const,
+          state: "review_ready" as const
+        }
+      }),
+      listMappingSuggestions: async () => ({
+        ok: true as const,
+        serverVersion: 2,
+        data: { items: [], nextCursor: undefined }
+      }),
+      createMappingProfile: async () => ({
+        ok: true as const,
+        serverVersion: 1,
+        data: {
+          profile: {
+            mappingProfileId,
+            parseRunId: parseId,
+            importKind: "stock_sheet" as const,
+            profileVersion: 1,
+            fieldMap: {
+              display_name: "column:1",
+              selling_price_paise: "column:2",
+              stock_quantity: "column:3"
+            },
+            createdFromRunId: mappingRunId,
+            state: "approved" as const,
+            stateVersion: 1,
+            createdAt: "2026-08-03T00:00:00.123456Z",
+            updatedAt: "2026-08-03T00:00:00.123456Z"
+          }
+        }
+      })
+    } as never, operatorSession, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { mappingRunId, parseRunId: parseId, importKind: "stock_sheet" },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
+
+    await controller.refresh();
+    await controller.dispatch({ type: "create_mapping_profile" });
+
+    expect(controller.snapshot().projection.kind).not.toBe("quarantined");
+    expect(controller.snapshot().protectedHandoff?.action).toBe("mapping_profile_activate");
+  });
+
   it("reviews paged mapping suggestions with private IDs and versions while exposing only safe metadata", async () => {
     const mappingRunId = id;
     const suggestionId = "33333333-3333-4333-8333-333333333333";
