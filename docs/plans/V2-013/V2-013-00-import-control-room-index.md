@@ -213,3 +213,5 @@ aliases or handwritten DTOs.
 - `V2-013-10-operator-import-host-composition-review.md`
 - `V2-013-11-operator-host-retry-safe-connection-completion.md`
 - `V2-013-12-operator-host-retry-safe-connection-review.md`
+- `V2-013-22-retained-import-host-recovery.md`
+- `V2-013-23-retained-import-host-final-evidence.md`

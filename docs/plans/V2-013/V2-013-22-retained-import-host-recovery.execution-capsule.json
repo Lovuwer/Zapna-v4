@@ -1,0 +1,122 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-22-retained-import-host-recovery",
+  "authority": "V2-013 bounded operator import retained-host lifecycle and composition",
+  "base_sha": "28190e1987e9fd07b2cbe8078936757b273d9ea1",
+  "plan_path": "docs/plans/V2-013/V2-013-22-retained-import-host-recovery.md",
+  "production_files": [
+    "scripts/launch/v2-013-operator-host-stack.mjs",
+    "scripts/launch/v2-013-operator-host-stack.test.mjs"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-013",
+      "sha": "366c587a750eb7ae116072adecf9c79d237aa160"
+    },
+    {
+      "spec_id": "V2-026",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-029",
+      "sha": "988234a1945b90f59d599ea1dff786061f09c36e"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "59f0ae82031145cbfd9b3df5e75736a5cda71631"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-029 synthetic provider and V2-026 disposable auth stack",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [
+    {
+      "name": "local non-production ITEMS NEW.xlsx workbook at the user-approved path",
+      "tier": "milestone"
+    },
+    {
+      "name": "restricted Agent Platform Gemini provider smoke",
+      "tier": "milestone"
+    },
+    {
+      "name": "Computer Use retained-host workbook walkthrough",
+      "tier": "milestone"
+    },
+    {
+      "name": "V2-024 legacy HTTP cutover staging telemetry and attestations",
+      "tier": "release"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "retained-host-lifecycle-tests",
+        "kind": "unit",
+        "command": "node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "operator-host-node-tests",
+        "kind": "unit",
+        "command": "node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-supervisor.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-import-tests",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts src/auth/operator-step-up-coordinator.test.ts src/config/operator-runtime-config.test.ts src/imports/import-control-room-controller.test.ts src/imports/import-control-room-interface-repair.test.ts src/imports/import-control-room-route.test.tsx src/imports/import-control-room-view.test.tsx src/imports/presigned-post-transfer.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-typecheck-build",
+        "kind": "static",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck && corepack pnpm --filter @zapna/operator-dashboard build"
+      },
+      {
+        "id": "operator-import-core-contracts",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./cmd/core -run '^TestOperatorImportRuntime' && go test -count=1 ./internal/authstepup -run '^Test(CurrentSessionProofEvidenceVerifier|StepUpChallenge.*Verify|KratosHTTPResolver)' && go test -count=1 ./internal/catalogimport -run '^Test(Approve|ApprovedImport|CatalogImportActionCoordinates)'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 6f01c4f5729e4758612d535edf174daf37e54311"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "operator-host-start",
+        "kind": "e2e",
+        "command": "corepack pnpm v2-013:operator-host:start"
+      },
+      {
+        "id": "real-gemini-smoke",
+        "kind": "e2e",
+        "command": "existing V2-035 Agent Platform structured smoke harness"
+      },
+      {
+        "id": "operator-host-workbook-walkthrough",
+        "kind": "e2e",
+        "command": "Computer Use: ITEMS NEW.xlsx through retained creator and approver origins"
+      }
+    ]
+  }
+}
