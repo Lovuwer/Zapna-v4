@@ -592,7 +592,7 @@ export class ImportControlRoomController {
     const seen = new Set<string>();
     let cursor: string | undefined;
     for (let page = 0; page < 1000; page += 1) {
-      const result = await this.extendedPort.listParseRows({ parseRunId, pageSize: 100, ...(cursor ? { cursor } : {}), signal: this.signal });
+      const result = await this.extendedPort.listParseRows({ parseRunId, pageSize: 99, ...(cursor ? { cursor } : {}), signal: this.signal });
       if (!this.isActive(generation)) return undefined;
       if (!result.ok) return undefined;
       for (const row of result.data.items) {

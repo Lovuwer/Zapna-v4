@@ -73,6 +73,50 @@ function proof(action: string, expectedVersion: number) {
 }
 
 describe("ImportControlRoomController", () => {
+  it("pages staged rows at the Core-owned maximum before validation", async () => {
+    const firstRow = {
+      stagedRowId: id,
+      sourceSheetName: "Sheet1",
+      rowNumber: 1,
+      rowHash: hash,
+      normalizedValues: { "column:1": "Apples" },
+      issueCodes: []
+    } as const;
+    const secondRow = {
+      stagedRowId: parseId,
+      sourceSheetName: "Sheet1",
+      rowNumber: 2,
+      rowHash: `sha256:${"b".repeat(64)}`,
+      normalizedValues: { "column:1": "Bananas" },
+      issueCodes: []
+    } as const;
+    const listParseRows = vi.fn(async ({ cursor }: { cursor?: string }) => ({
+      ok: true as const,
+      serverVersion: 7,
+      data: cursor === "page-2"
+        ? { items: [secondRow], nextCursor: undefined }
+        : { items: [firstRow], nextCursor: "page-2" }
+    }));
+    const controller = new ImportControlRoomController({
+      listParseRows
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device");
+
+    const rows = await (controller as unknown as {
+      loadAllStagedRows(parseRunId: string, generation: number): Promise<readonly unknown[] | undefined>;
+    }).loadAllStagedRows(parseId, 0);
+
+    expect(rows).toEqual([firstRow, secondRow]);
+    expect(listParseRows).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      parseRunId: parseId,
+      pageSize: 99
+    }));
+    expect(listParseRows).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      parseRunId: parseId,
+      pageSize: 99,
+      cursor: "page-2"
+    }));
+  });
+
   it("preserves the server parse version when constructing import create", async () => {
     const createImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 4, data: { importRunId: id, state: "created" as const, version: 4 } }));
     const controller = new ImportControlRoomController({
