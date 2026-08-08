@@ -157,10 +157,12 @@ export type MappingProfileMutationResult = {
   readonly restoredProfile?: MappingProfileSummary;
 };
 export type MappingSuggestion = {
+  readonly mappingRunId: string;
   readonly suggestionId: string;
+  readonly version: number;
   readonly suggestionType: "column_mapping" | "row_warning" | "display_name" | "category" | "pack_uom";
   readonly sourceRef: string;
-  readonly targetField: MappingTargetField;
+  readonly targetField?: MappingTargetField;
   readonly suggestedValue?: string;
   readonly editedValue?: string;
   readonly confidence: number;

@@ -1,6 +1,6 @@
 import React from "react";
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomProjection } from "./import-control-room-model";
 
@@ -22,6 +22,28 @@ describe("import control room view", () => {
   it("keeps workspace metadata out of nested complementary landmarks", () => {
     const { container } = render(<ImportControlRoomView model={model({ kind: "validation_blocked", serverVersion: 9, importRunId: "run-123456789", previewHash: `sha256:${"a".repeat(64)}`, blockingIssueCount: 3 })} onIntent={() => {}} />);
     expect(container.querySelector(".workspace aside")).toBeNull();
+  });
+
+  it("renders accessible safe mapping decisions without raw or opaque suggestion material", () => {
+    const onIntent = vi.fn();
+    render(<ImportControlRoomView model={{
+      ...model({ kind: "mapping", serverVersion: 7, parseRunId: "parse-private", mappingRunId: "mapping-private", reviewedCount: 0, suggestionCount: 2, mappingState: "review_ready" }),
+      actions: ["review_mapping_suggestion"],
+      suggestions: [
+        { ordinal: 1, suggestionType: "category", targetField: "category", confidence: 91, reasonCode: "provider_normalized_value_v1", status: "suggested", provider: "gemini", editable: true },
+        { ordinal: 2, suggestionType: "column_mapping", targetField: "display_name", confidence: 100, reasonCode: "header_dictionary_exact_v1", status: "suggested", provider: "none", editable: false }
+      ]
+    }} onIntent={onIntent} />);
+
+    expect(screen.getByRole("table", { name: "Mapping suggestion review" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Accept suggestion 2" }));
+    expect(onIntent).toHaveBeenCalledWith({ type: "review_mapping_suggestion", suggestionIndex: 1, decision: "accept" });
+    const edit = screen.getByRole("textbox", { name: "Edit suggestion 1" });
+    fireEvent.change(edit, { target: { value: "Produce" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save edit for suggestion 1" }));
+    expect(onIntent).toHaveBeenCalledWith({ type: "review_mapping_suggestion", suggestionIndex: 0, decision: "edit", editedValue: "Produce" });
+    expect(document.body.textContent).not.toContain("mapping-private");
+    expect(document.body.textContent).not.toContain("parse-private");
   });
 });
 

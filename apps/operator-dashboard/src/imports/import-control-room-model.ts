@@ -50,6 +50,21 @@ export type SafeMappingProfile = {
   readonly stateVersion: number;
 };
 
+/**
+ * Mapping suggestion coordinates and values stay private in the controller.
+ * The view receives only metadata required to identify an ordinal action.
+ */
+export type SafeMappingSuggestion = {
+  readonly ordinal: number;
+  readonly suggestionType: "column_mapping" | "row_warning" | "display_name" | "category" | "pack_uom";
+  readonly targetField?: "display_name" | "item_code" | "barcode" | "brand" | "category" | "pack_size" | "unit" | "mrp_paise" | "selling_price_paise" | "stock_quantity" | "tax_hints" | "active_marker" | "image_reference";
+  readonly confidence: number;
+  readonly reasonCode: string;
+  readonly status: "suggested" | "accepted" | "edited" | "rejected" | "expired";
+  readonly provider?: "none" | "fake" | "gemini";
+  readonly editable: boolean;
+};
+
 type ProjectionBase = {
   readonly serverVersion: number;
   readonly previewHash?: string;

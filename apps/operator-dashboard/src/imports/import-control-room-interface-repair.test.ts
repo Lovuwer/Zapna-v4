@@ -223,6 +223,69 @@ describe("design-interface repair reproductions", () => {
     }
   });
 
+  it("preserves private mapping suggestion coordinates and rejects malformed generated projections", async () => {
+    const mappingRunId = "11111111-1111-4111-8111-111111111111";
+    const suggestionId = "22222222-2222-4222-8222-222222222222";
+    const sourceRowId = "33333333-3333-4333-8333-333333333333";
+    let suggestion = {
+      confidence: 91,
+      mapping_run_id: mappingRunId,
+      provider_key: "gemini" as const,
+      provider_result_hash: hashA,
+      reason_code: "provider_normalized_value_v1" as const,
+      review_state: "suggested" as const,
+      source_ref: `row:${sourceRowId}`,
+      suggested_value: "Fresh category",
+      suggestion_id: suggestionId,
+      suggestion_type: "category" as const,
+      target_field: "category" as const,
+      version: 4
+    };
+    const adapter = createImportControlRoomAdapter({
+      listMappingSuggestions: async () => ({
+        ok: true,
+        status: 200,
+        data: {
+          page: { has_more: false, limit: 100, next_cursor: "", sort: "suggestion" },
+          run_version: 7,
+          suggestions: [suggestion]
+        }
+      })
+    } as never, {
+      scope: { storeId: "store", outletId: "outlet" },
+      uploadStorageOrigins: new Set()
+    });
+
+    const valid = await adapter.listMappingSuggestions({ mappingRunId, pageSize: 100 });
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.serverVersion).toBe(7);
+      expect(valid.data.items[0]).toEqual(expect.objectContaining({
+        mappingRunId,
+        suggestionId,
+        version: 4,
+        targetField: "category"
+      }));
+      expect(JSON.stringify(valid.data.items[0])).not.toContain("provider_result_hash");
+    }
+
+    for (const malformed of [
+      { ...suggestion, mapping_run_id: sourceRowId },
+      { ...suggestion, suggestion_id: "not-a-uuid" },
+      { ...suggestion, version: 0 },
+      { ...suggestion, confidence: 101 },
+      { ...suggestion, target_field: "publish" },
+      { ...suggestion, provider_result_hash: undefined },
+      { ...suggestion, source_ref: "raw:secret" },
+      { ...suggestion, reason_code: "future_reason" }
+    ]) {
+      suggestion = malformed as never;
+      const invalid = await adapter.listMappingSuggestions({ mappingRunId, pageSize: 100 });
+      expect(invalid.ok).toBe(false);
+      if (!invalid.ok) expect(invalid.problem.code).toBe("contract.incompatible");
+    }
+  });
+
   it("requires a positive parse-run version and returns it as the server version", async () => {
     let response = {
       parse_run_id: "11111111-1111-4111-8111-111111111111",

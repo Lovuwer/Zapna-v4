@@ -107,6 +107,11 @@ export function ConnectedImportControlRoom(props: {
     }
   ), [lifecycle, props.adapter, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.hostCallbacks.approvalInputSource, stepUpCoordinator]);
   const model = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
+  useEffect(() => {
+    if (!model.importRunId) return;
+    const nextURL = bindImportRunURL(window.location.href, model.importRunId);
+    if (nextURL) window.history.replaceState(window.history.state, "", nextURL);
+  }, [model.importRunId]);
   const activeLease = useRef<{
     controller: ImportControlRoomController;
     lifecycle: AbortController;
@@ -131,6 +136,14 @@ export function ConnectedImportControlRoom(props: {
     };
   }, [controller, lifecycle]);
   return <ImportControlRoomView model={model} onIntent={(intent) => controller.dispatch(intent)} />;
+}
+
+export function bindImportRunURL(currentURL: string, importRunId: string): string | undefined {
+  if (!importRunId) return undefined;
+  const target = new URL(currentURL);
+  if (target.searchParams.get("import_run_id") === importRunId) return undefined;
+  target.searchParams.set("import_run_id", importRunId);
+  return `${target.pathname}${target.search}${target.hash}`;
 }
 
 function readHostCallbacks(): OperatorImportHostCallbacks {

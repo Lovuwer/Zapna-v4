@@ -3,7 +3,10 @@ import { webcrypto } from "node:crypto";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IMPORT_CONTROL_ROOM_CAPABILITIES } from "../auth/operator-access";
-import { ConnectedImportControlRoom } from "./import-control-room-route";
+import {
+  bindImportRunURL,
+  ConnectedImportControlRoom
+} from "./import-control-room-route";
 
 const session = {
   facts: {
@@ -27,6 +30,21 @@ afterEach(() => {
 });
 
 describe("connected import control room", () => {
+  it("binds the server import-run coordinate to the current route without dropping unrelated query state", () => {
+    expect(bindImportRunURL(
+      "http://127.0.0.1:43110/operator/imports?view=compact#workspace",
+      "run/with unsafe delimiters"
+    )).toBe("/operator/imports?view=compact&import_run_id=run%2Fwith+unsafe+delimiters#workspace");
+    expect(bindImportRunURL(
+      "http://127.0.0.1:43110/operator/imports?import_run_id=run-1",
+      "run-1"
+    )).toBeUndefined();
+    expect(bindImportRunURL(
+      "http://127.0.0.1:43110/operator/imports",
+      ""
+    )).toBeUndefined();
+  });
+
   it("keeps the upload controller active after a Strict Mode effect replay", async () => {
     vi.stubGlobal("crypto", webcrypto);
     const createUpload = vi.fn(async () => {

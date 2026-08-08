@@ -80,11 +80,44 @@ export function createImportControlRoomAdapter(api: OperatorDashboardApiClient, 
   adapter.listParseRows = async (input) => result(await api.listParseRows({ parseRunId: input.parseRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.rows.map(mapStagedRow), nextCursor: data.page.next_cursor || undefined }));
   adapter.createMappingRun = async (input) => result(await api.createMappingRun({ parseRunId: input.parseRunId, mode: input.providerMode, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), mapMappingRun);
   adapter.readMappingRun = async (input) => result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun);
-  adapter.listMappingSuggestions = async (input) => result(await api.listMappingSuggestions({ mappingRunId: input.mappingRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal }), (data) => ({ items: data.suggestions.map(mapSuggestion), nextCursor: data.page.next_cursor || undefined }));
+  adapter.listMappingSuggestions = async (input) => {
+    const response = await api.listMappingSuggestions({ mappingRunId: input.mappingRunId, scope, pageSize: input.pageSize, cursor: input.cursor, signal: input.signal });
+    const serverVersion = response.ok && positiveSafeInteger(response.data.run_version) ? response.data.run_version : 0;
+    return result(response, (data) => {
+      if (!positiveSafeInteger(data.run_version) || !Array.isArray(data.suggestions) || !isRecord(data.page)) {
+        throw new Error("contract.incompatible");
+      }
+      const nextCursor = typeof data.page.next_cursor === "string" && data.page.next_cursor !== "" ? data.page.next_cursor : undefined;
+      if (data.page.has_more !== Boolean(nextCursor)) throw new Error("contract.incompatible");
+      return {
+        items: data.suggestions.map((suggestion) => mapSuggestion(suggestion, input.mappingRunId)),
+        nextCursor
+      };
+    }, serverVersion);
+  };
   adapter.writeMappingDecision = async (input) => {
     const decision = input.decision.kind === "edit" ? { decision: "edit" as const, editedValue: input.decision.editedValue } : { decision: input.decision.kind };
     const mutation = await api.reviewMappingSuggestion({ suggestionId: input.suggestionId, expectedVersion: input.expectedVersion, scope, idempotencyKey: input.idempotencyKey, signal: input.signal, ...decision });
     if (!mutation.ok) return result(mutation, () => { throw new Error(mutation.error.code); }, input.expectedVersion);
+    try {
+      const reviewed = mapSuggestion(mutation.data, input.mappingRunId);
+      const expectedState = input.decision.kind === "accept" ? "accepted" : input.decision.kind === "edit" ? "edited" : "rejected";
+      if (reviewed.suggestionId !== input.suggestionId ||
+        reviewed.version !== input.expectedVersion + 1 ||
+        reviewed.status !== expectedState) {
+        throw new Error("contract.incompatible");
+      }
+    } catch {
+      return {
+        ok: false,
+        problem: {
+          code: "contract.incompatible",
+          title: "The server returned an unsupported mapping decision projection.",
+          retryable: false
+        },
+        serverVersion: input.expectedVersion
+      };
+    }
     return result(await api.readMappingRun({ mappingRunId: input.mappingRunId, scope, signal: input.signal }), mapMappingRun, input.expectedVersion);
   };
   adapter.createMappingProfile = async (input) => mappingProfileResult(await api.createMappingProfile({ mappingRunId: input.mappingRunId, scope, idempotencyKey: input.idempotencyKey, signal: input.signal }), { operation: "create", mappingRunId: input.mappingRunId });
@@ -337,6 +370,40 @@ const mappingTargetFields = new Set<string>([
   "image_reference"
 ]);
 
+const mappingSuggestionTypes = new Set<MappingSuggestion["suggestionType"]>([
+  "column_mapping",
+  "row_warning",
+  "display_name",
+  "category",
+  "pack_uom"
+]);
+
+const mappingSuggestionStates = new Set<MappingSuggestion["status"]>([
+  "suggested",
+  "accepted",
+  "edited",
+  "rejected",
+  "expired"
+]);
+
+const mappingSuggestionProviders = new Set<NonNullable<MappingSuggestion["provider"]>>([
+  "none",
+  "fake",
+  "gemini"
+]);
+
+const mappingSuggestionReasons = new Set<string>([
+  "header_dictionary_exact_v1",
+  "header_dictionary_ambiguous_v1",
+  "fresh_produce_mrp_optional_v1",
+  "normalized_candidate_v1",
+  "parser_warning_v1",
+  "provider_header_match_v1",
+  "provider_header_ambiguous_v1",
+  "provider_row_suspicious_v1",
+  "provider_normalized_value_v1"
+]);
+
 function isDateTime(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && !Number.isNaN(Date.parse(value));
 }
@@ -360,8 +427,46 @@ function mapMappingRun(data: components["schemas"]["MappingRunResponse"]): Mappi
   return { mappingRunId: data.mapping_run_id, parseRunId: data.parse_run_id, importKind: data.import_kind, state: data.state };
 }
 
-function mapSuggestion(data: components["schemas"]["MappingSuggestionResponse"]): MappingSuggestion {
-  return { suggestionId: data.suggestion_id, suggestionType: data.suggestion_type, sourceRef: data.source_ref, targetField: data.target_field ?? "display_name", ...(data.suggested_value ? { suggestedValue: data.suggested_value } : {}), confidence: data.confidence, reasonCode: data.reason_code, status: data.review_state, provider: data.provider_key };
+function mapSuggestion(data: components["schemas"]["MappingSuggestionResponse"], expectedMappingRunId: string): MappingSuggestion {
+  if (!canonicalUUID(data.mapping_run_id) ||
+    data.mapping_run_id !== expectedMappingRunId ||
+    !canonicalUUID(data.suggestion_id) ||
+    !positiveSafeInteger(data.version) ||
+    !Number.isSafeInteger(data.confidence) ||
+    data.confidence < 0 ||
+    data.confidence > 100 ||
+    !mappingSuggestionTypes.has(data.suggestion_type) ||
+    !mappingSuggestionStates.has(data.review_state) ||
+    !mappingSuggestionProviders.has(data.provider_key) ||
+    !mappingSuggestionReasons.has(data.reason_code) ||
+    (data.target_field !== undefined && !mappingTargetFields.has(data.target_field)) ||
+    (data.provider_key === "none" ? data.provider_result_hash !== undefined : !canonicalHash(data.provider_result_hash))) {
+    throw new Error("contract.incompatible");
+  }
+  const columnSource = /^column:[1-9][0-9]*$/.test(data.source_ref);
+  const rowSource = /^row:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(data.source_ref);
+  const suggestedValue = data.suggested_value;
+  const normalizedValue = typeof suggestedValue === "string" && suggestedValue.trim() !== "" && suggestedValue.length <= 512;
+  const validTypedShape =
+    (data.suggestion_type === "column_mapping" && columnSource && data.target_field !== undefined && suggestedValue === undefined) ||
+    (data.suggestion_type === "row_warning" && rowSource && data.target_field === undefined && suggestedValue === undefined) ||
+    (data.suggestion_type === "display_name" && rowSource && data.target_field === "display_name" && normalizedValue) ||
+    (data.suggestion_type === "category" && rowSource && data.target_field === "category" && normalizedValue) ||
+    (data.suggestion_type === "pack_uom" && rowSource && (data.target_field === "pack_size" || data.target_field === "unit") && normalizedValue);
+  if (!validTypedShape) throw new Error("contract.incompatible");
+  return {
+    mappingRunId: data.mapping_run_id,
+    suggestionId: data.suggestion_id,
+    version: data.version,
+    suggestionType: data.suggestion_type,
+    sourceRef: data.source_ref,
+    ...(data.target_field ? { targetField: data.target_field } : {}),
+    ...(suggestedValue ? { suggestedValue } : {}),
+    confidence: data.confidence,
+    reasonCode: data.reason_code,
+    status: data.review_state,
+    provider: data.provider_key
+  };
 }
 
 function mapImportRun(data: components["schemas"]["CatalogImportRunResponse"]): ImportRunSummary {
@@ -418,6 +523,10 @@ function canonicalUUID(value: string): boolean {
 
 function canonicalHash(value: unknown): value is string {
   return typeof value === "string" && /^sha256:[0-9a-f]{64}$/.test(value);
+}
+
+function positiveSafeInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value) && Number(value) >= 1;
 }
 
 function validPreviewRowShape(input: unknown): boolean {

@@ -8,8 +8,10 @@ import type {
   ImportPreviewRow,
   ImportRepairCommand,
   ImportRowDecision,
+  MappingDecision,
   MappingProfileMutationResult,
   MappingProviderMode,
+  MappingSuggestion,
   PortResult,
   SafeStagedRow,
   ServerIssuedStepUpProof
@@ -18,7 +20,8 @@ import type {
   ImportControlRoomProblem,
   ImportControlRoomProjection,
   SafeImportRow,
-  SafeMappingProfile
+  SafeMappingProfile,
+  SafeMappingSuggestion
 } from "./import-control-room-model";
 
 type ValidateRequest = components["schemas"]["ValidateCatalogImportRunRequest"];
@@ -31,6 +34,7 @@ export type ImportControlRoomAction =
   | "refresh"
   | "start_parse"
   | "start_mapping"
+  | "review_mapping_suggestion"
   | "create_mapping_profile"
   | "activate_mapping_profile"
   | "revoke_mapping_profile"
@@ -46,6 +50,7 @@ export type ImportControlRoomIntent =
   | Readonly<{ type: "refresh" }>
   | Readonly<{ type: "start_parse" }>
   | Readonly<{ type: "start_mapping"; providerMode: MappingProviderMode }>
+  | Readonly<{ type: "review_mapping_suggestion"; suggestionIndex: number; decision: "accept" | "edit" | "reject"; editedValue?: string }>
   | Readonly<{ type: "create_mapping_profile" }>
   | Readonly<{ type: "activate_mapping_profile" }>
   | Readonly<{ type: "revoke_mapping_profile" }>
@@ -103,6 +108,7 @@ export type SafeImportControlRoomModel = Readonly<{
   importRunId?: string;
   stockMutationMode?: "apply_stock" | "catalog_only";
   profile?: SafeMappingProfile;
+  suggestions?: readonly SafeMappingSuggestion[];
   rows?: readonly SafeImportRow[];
   protectedHandoff?: Readonly<{ action: string; title: string }>;
   actions: readonly ImportControlRoomAction[];
@@ -157,6 +163,7 @@ export class ImportControlRoomController {
   };
   private uploadReady = false;
   private profile?: PrivateProfile;
+  private mappingSuggestions?: readonly MappingSuggestion[];
   private stagedRows?: readonly SafeStagedRow[];
   private preview?: ImportPreviewPage;
   private actionCoordinates?: PrivateCoordinates;
@@ -218,6 +225,7 @@ export class ImportControlRoomController {
         case "refresh": return await this.refresh(false);
         case "start_parse": return await this.startParse();
         case "start_mapping": return await this.startMapping(intent.providerMode);
+        case "review_mapping_suggestion": return await this.reviewMappingSuggestion(intent.suggestionIndex, intent.decision, intent.editedValue);
         case "create_mapping_profile": return await this.createMappingProfile();
         case "activate_mapping_profile": return await this.activateMappingProfile();
         case "revoke_mapping_profile": return await this.revokeMappingProfile();
@@ -338,26 +346,99 @@ export class ImportControlRoomController {
   private async refreshMapping(generation: number) {
     const mappingRunId = this.resources.mappingRunId;
     if (!mappingRunId) return;
-    const [run, suggestions] = await Promise.all([
-      this.extendedPort.readMappingRun({ mappingRunId, signal: this.signal }),
-      this.extendedPort.listMappingSuggestions({ mappingRunId, pageSize: 100, signal: this.signal })
-    ]);
+    const run = await this.extendedPort.readMappingRun({ mappingRunId, signal: this.signal });
     if (!this.isActive(generation)) return;
     if (!run.ok) return this.publish(problemProjection(run), false, generation);
-    if (!suggestions.ok) return this.publish(problemProjection(suggestions), false, generation);
     if (["failed_schema", "failed_provider", "rejected_suspicious", "cancelled", "expired"].includes(run.data.state)) {
       return this.publish(quarantine(0, `mapping.${run.data.state}`, "The mapping run cannot advance from its current backend state.", false), false, generation);
     }
-    const reviewedCount = suggestions.data.items.filter((item) => item.status !== "suggested").length;
+    const loaded = await this.readAllMappingSuggestions(mappingRunId, generation);
+    if (!loaded || !this.isActive(generation)) return;
+    this.mappingSuggestions = loaded.items;
+    const reviewedCount = loaded.items.filter(reviewedMappingSuggestion).length;
     this.publish({
       kind: "mapping",
-      serverVersion: 0,
+      serverVersion: loaded.serverVersion,
       parseRunId: run.data.parseRunId,
       mappingRunId,
       mappingState: run.data.state,
       reviewedCount,
-      suggestionCount: suggestions.data.items.length
+      suggestionCount: loaded.items.length
     }, false, generation);
+  }
+
+  private async readAllMappingSuggestions(mappingRunId: string, generation: number): Promise<Readonly<{ items: readonly MappingSuggestion[]; serverVersion: number }> | undefined> {
+    const suggestions: MappingSuggestion[] = [];
+    const suggestionIds = new Set<string>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    let serverVersion: number | undefined;
+    for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+      const page = await this.extendedPort.listMappingSuggestions({ mappingRunId, pageSize: 100, ...(cursor ? { cursor } : {}), signal: this.signal });
+      if (!this.isActive(generation)) return undefined;
+      if (!page.ok) {
+        this.publish(problemProjection(page), false, generation);
+        return undefined;
+      }
+      if (!isPositiveInteger(page.serverVersion) || (serverVersion !== undefined && page.serverVersion !== serverVersion)) {
+        this.contractFailure(page.serverVersion, "The mapping suggestion page version is not usable.", undefined, generation);
+        return undefined;
+      }
+      serverVersion = page.serverVersion;
+      for (const suggestion of page.data.items) {
+        if (!validPrivateMappingSuggestion(suggestion, mappingRunId) || suggestionIds.has(suggestion.suggestionId)) {
+          this.contractFailure(serverVersion, "The mapping suggestion projection is not usable.", undefined, generation);
+          return undefined;
+        }
+        suggestionIds.add(suggestion.suggestionId);
+        suggestions.push(suggestion);
+      }
+      const nextCursor = page.data.nextCursor;
+      if (!nextCursor) return { items: suggestions, serverVersion };
+      if (cursors.has(nextCursor)) {
+        this.contractFailure(serverVersion, "The mapping suggestion cursor repeated.", undefined, generation);
+        return undefined;
+      }
+      cursors.add(nextCursor);
+      cursor = nextCursor;
+    }
+    this.contractFailure(serverVersion ?? 0, "The mapping suggestion page limit was exceeded.", undefined, generation);
+    return undefined;
+  }
+
+  private async reviewMappingSuggestion(index: number, decision: "accept" | "edit" | "reject", editedValue: string | undefined, generation = this.refreshGeneration) {
+    const mappingRunId = this.resources.mappingRunId;
+    const suggestion = Number.isSafeInteger(index) && index >= 0 ? this.mappingSuggestions?.[index] : undefined;
+    if (!this.isActive(generation) || !mappingRunId || !suggestion || suggestion.status !== "suggested") {
+      return this.contractFailure(this.model.projection.serverVersion, "The mapping suggestion decision is not usable.", undefined, generation);
+    }
+    let mappingDecision: MappingDecision;
+    if (decision === "edit") {
+      const normalized = editedValue?.trim();
+      if (!suggestion.targetField ||
+        !editableMappingSuggestionTypes.has(suggestion.suggestionType) ||
+        !normalized ||
+        normalized.length > 512) {
+        return this.contractFailure(this.model.projection.serverVersion, "The mapping suggestion edit is not usable.", undefined, generation);
+      }
+      mappingDecision = { kind: "edit", targetField: suggestion.targetField, editedValue: normalized };
+    } else {
+      if (editedValue !== undefined) {
+        return this.contractFailure(this.model.projection.serverVersion, "Only mapping edits may carry an edited value.", undefined, generation);
+      }
+      mappingDecision = { kind: decision };
+    }
+    const result = await this.extendedPort.writeMappingDecision({
+      mappingRunId,
+      suggestionId: suggestion.suggestionId,
+      decision: mappingDecision,
+      expectedVersion: suggestion.version,
+      idempotencyKey: newIdempotencyKey(),
+      signal: this.signal
+    });
+    if (!this.isActive(generation)) return;
+    if (!result.ok) return this.publish(problemProjection(result), false, generation);
+    await this.refreshMapping(++this.refreshGeneration);
   }
 
   private async createMappingProfile(generation = this.refreshGeneration) {
@@ -681,6 +762,7 @@ export class ImportControlRoomController {
     this.preview = undefined;
     this.actionCoordinates = undefined;
     this.stagedRows = undefined;
+    this.mappingSuggestions = undefined;
   }
 
   private ownerHandoff(action: string, generation: number) {
@@ -733,7 +815,12 @@ export class ImportControlRoomController {
     if (!busy && projection.kind === "staged" && this.resources.parseRunId && canUseCapability(capabilities, "mapping.run.create")) actions.push("start_mapping");
     if (!busy && projection.kind === "mapping" && this.resources.mappingRunId) {
       actions.push("refresh");
-      if (projection.mappingState === "review_ready" && canUseCapability(capabilities, "mapping.profile.create") && !this.profile) actions.push("create_mapping_profile");
+      if (this.mappingSuggestions?.some((suggestion) => suggestion.status === "suggested") && canUseCapability(capabilities, "mapping.suggestion.review")) actions.push("review_mapping_suggestion");
+      if (projection.mappingState === "review_ready" &&
+        this.mappingSuggestions !== undefined &&
+        this.mappingSuggestions.every(reviewedMappingSuggestion) &&
+        canUseCapability(capabilities, "mapping.profile.create") &&
+        !this.profile) actions.push("create_mapping_profile");
     }
     if (!busy && (this.profile?.state === "candidate" || this.profile?.state === "approved") && canUseCapability(capabilities, "mapping.profile.activate") && isOwnerSession && this.stepUpCoordinator) actions.push("activate_mapping_profile");
     if (!busy && this.profile?.state === "active" && canUseCapability(capabilities, "mapping.profile.revoke") && isOwnerSession && this.stepUpCoordinator) actions.push("revoke_mapping_profile");
@@ -764,6 +851,7 @@ export class ImportControlRoomController {
       deviceEpoch: this.deviceEpoch,
       ...this.resources,
       profile: this.profile ? safeProfile(this.profile) : undefined,
+      suggestions: this.mappingSuggestions?.map(safeMappingSuggestion) ?? [],
       rows: this.preview?.items.map(safeRow) ?? [],
       ...(derivedHandoff ? { protectedHandoff: derivedHandoff } : {}),
       actions,
@@ -791,6 +879,81 @@ function isOwner(session: OperatorSession): boolean {
 
 function safeProfile(profile: PrivateProfile): SafeMappingProfile {
   return { importKind: profile.importKind, state: profile.state, profileVersion: profile.profileVersion, stateVersion: profile.stateVersion };
+}
+
+const editableMappingSuggestionTypes = new Set<MappingSuggestion["suggestionType"]>(["display_name", "category", "pack_uom"]);
+const mappingSuggestionTypes = new Set<MappingSuggestion["suggestionType"]>(["column_mapping", "row_warning", "display_name", "category", "pack_uom"]);
+const mappingSuggestionStatuses = new Set<MappingSuggestion["status"]>(["suggested", "accepted", "edited", "rejected", "expired"]);
+const mappingSuggestionProviders = new Set<NonNullable<MappingSuggestion["provider"]>>(["none", "fake", "gemini"]);
+const mappingSuggestionReasons = new Set<string>([
+  "header_dictionary_exact_v1",
+  "header_dictionary_ambiguous_v1",
+  "fresh_produce_mrp_optional_v1",
+  "normalized_candidate_v1",
+  "parser_warning_v1",
+  "provider_header_match_v1",
+  "provider_header_ambiguous_v1",
+  "provider_row_suspicious_v1",
+  "provider_normalized_value_v1"
+]);
+const mappingTargetFields = new Set<string>([
+  "display_name",
+  "item_code",
+  "barcode",
+  "brand",
+  "category",
+  "pack_size",
+  "unit",
+  "mrp_paise",
+  "selling_price_paise",
+  "stock_quantity",
+  "tax_hints",
+  "active_marker",
+  "image_reference"
+]);
+
+function validPrivateMappingSuggestion(suggestion: MappingSuggestion, expectedMappingRunId: string): boolean {
+  if (!isUUID(suggestion.mappingRunId) ||
+    suggestion.mappingRunId !== expectedMappingRunId ||
+    !isUUID(suggestion.suggestionId) ||
+    !isPositiveInteger(suggestion.version) ||
+    !mappingSuggestionTypes.has(suggestion.suggestionType) ||
+    !mappingSuggestionStatuses.has(suggestion.status) ||
+    (suggestion.provider !== undefined && !mappingSuggestionProviders.has(suggestion.provider)) ||
+    !mappingSuggestionReasons.has(suggestion.reasonCode) ||
+    !Number.isSafeInteger(suggestion.confidence) ||
+    suggestion.confidence < 0 ||
+    suggestion.confidence > 100 ||
+    (suggestion.targetField !== undefined && !mappingTargetFields.has(suggestion.targetField))) {
+    return false;
+  }
+  const columnSource = /^column:[1-9][0-9]*$/.test(suggestion.sourceRef);
+  const rowSource = /^row:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(suggestion.sourceRef);
+  const normalizedValue = typeof suggestion.suggestedValue === "string" &&
+    suggestion.suggestedValue.trim() !== "" &&
+    suggestion.suggestedValue.length <= 512;
+  return (suggestion.suggestionType === "column_mapping" && columnSource && suggestion.targetField !== undefined && suggestion.suggestedValue === undefined) ||
+    (suggestion.suggestionType === "row_warning" && rowSource && suggestion.targetField === undefined && suggestion.suggestedValue === undefined) ||
+    (suggestion.suggestionType === "display_name" && rowSource && suggestion.targetField === "display_name" && normalizedValue) ||
+    (suggestion.suggestionType === "category" && rowSource && suggestion.targetField === "category" && normalizedValue) ||
+    (suggestion.suggestionType === "pack_uom" && rowSource && (suggestion.targetField === "pack_size" || suggestion.targetField === "unit") && normalizedValue);
+}
+
+function reviewedMappingSuggestion(suggestion: MappingSuggestion): boolean {
+  return suggestion.status === "accepted" || suggestion.status === "edited" || suggestion.status === "rejected";
+}
+
+function safeMappingSuggestion(suggestion: MappingSuggestion, index: number): SafeMappingSuggestion {
+  return {
+    ordinal: index + 1,
+    suggestionType: suggestion.suggestionType,
+    ...(suggestion.targetField ? { targetField: suggestion.targetField } : {}),
+    confidence: suggestion.confidence,
+    reasonCode: suggestion.reasonCode,
+    status: suggestion.status,
+    ...(suggestion.provider ? { provider: suggestion.provider } : {}),
+    editable: suggestion.status === "suggested" && editableMappingSuggestionTypes.has(suggestion.suggestionType)
+  };
 }
 
 function safeRow(row: ImportPreviewRow): SafeImportRow {

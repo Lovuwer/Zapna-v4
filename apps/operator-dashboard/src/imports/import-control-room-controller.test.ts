@@ -226,6 +226,125 @@ describe("ImportControlRoomController", () => {
     }));
   });
 
+  it("reviews paged mapping suggestions with private IDs and versions while exposing only safe metadata", async () => {
+    const mappingRunId = id;
+    const suggestionId = "33333333-3333-4333-8333-333333333333";
+    const secondSuggestionId = "44444444-4444-4444-8444-444444444444";
+    const sourceRowId = "55555555-5555-4555-8555-555555555555";
+    let reviewed = false;
+    const listMappingSuggestions = vi.fn(async ({ cursor }: { cursor?: string }) => {
+      if (cursor === "page-2") {
+        return {
+          ok: true as const,
+          serverVersion: 7,
+          data: {
+            items: [{
+              mappingRunId,
+              suggestionId: secondSuggestionId,
+              suggestionType: "column_mapping" as const,
+              sourceRef: "column:1",
+              targetField: "display_name" as const,
+              confidence: 100,
+              reasonCode: "header_dictionary_exact_v1",
+              status: "accepted" as const,
+              provider: "none" as const,
+              version: 2
+            }],
+            nextCursor: undefined
+          }
+        };
+      }
+      return {
+        ok: true as const,
+        serverVersion: 7,
+        data: {
+          items: [{
+            mappingRunId,
+            suggestionId,
+            suggestionType: "category" as const,
+            sourceRef: `row:${sourceRowId}`,
+            targetField: "category" as const,
+            suggestedValue: "private suggested category",
+            confidence: 91,
+            reasonCode: "provider_normalized_value_v1",
+            status: reviewed ? "edited" as const : "suggested" as const,
+            provider: "gemini" as const,
+            version: reviewed ? 5 : 4
+          }],
+          nextCursor: "page-2"
+        }
+      };
+    });
+    const writeMappingDecision = vi.fn(async () => {
+      reviewed = true;
+      return {
+        ok: true as const,
+        serverVersion: 8,
+        data: { mappingRunId, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const }
+      };
+    });
+    const controller = new ImportControlRoomController({
+      readMappingRun: async () => ({ ok: true as const, serverVersion: 7, data: { mappingRunId, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const } }),
+      listMappingSuggestions,
+      writeMappingDecision
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { mappingRunId, parseRunId: parseId, importKind: "stock_sheet" }
+    });
+
+    await controller.refresh();
+    expect(listMappingSuggestions).toHaveBeenCalledWith(expect.objectContaining({ cursor: "page-2" }));
+    expect(controller.snapshot().actions).toContain("review_mapping_suggestion");
+    expect(controller.snapshot().actions).not.toContain("create_mapping_profile");
+    expect(controller.snapshot().suggestions).toEqual([
+      expect.objectContaining({ ordinal: 1, suggestionType: "category", targetField: "category", editable: true, status: "suggested" }),
+      expect.objectContaining({ ordinal: 2, suggestionType: "column_mapping", targetField: "display_name", editable: false, status: "accepted" })
+    ]);
+    const safeJSON = JSON.stringify(controller.snapshot());
+    for (const privateMaterial of [suggestionId, secondSuggestionId, sourceRowId, "private suggested category", "suggestionId", "sourceRef", "suggestedValue"]) {
+      expect(safeJSON).not.toContain(privateMaterial);
+    }
+
+    await controller.dispatch({ type: "review_mapping_suggestion", suggestionIndex: 0, decision: "edit", editedValue: "  Produce  " });
+    expect(writeMappingDecision).toHaveBeenCalledWith(expect.objectContaining({
+      mappingRunId,
+      suggestionId,
+      expectedVersion: 4,
+      decision: { kind: "edit", targetField: "category", editedValue: "Produce" }
+    }));
+    expect(controller.snapshot().actions).not.toContain("review_mapping_suggestion");
+    expect(controller.snapshot().actions).toContain("create_mapping_profile");
+  });
+
+  it("fails closed on repeated mapping cursors and duplicate suggestion IDs", async () => {
+    const suggestion = {
+      mappingRunId: id,
+      suggestionId: parseId,
+      suggestionType: "column_mapping" as const,
+      sourceRef: "column:1",
+      targetField: "display_name" as const,
+      confidence: 100,
+      reasonCode: "header_dictionary_exact_v1",
+      status: "suggested" as const,
+      provider: "none" as const,
+      version: 1
+    };
+    for (const page of [
+      { items: [], nextCursor: "repeat" },
+      { items: [suggestion, suggestion], nextCursor: undefined }
+    ]) {
+      const listMappingSuggestions = vi.fn(async () => ({ ok: true as const, serverVersion: 1, data: page }));
+      const controller = new ImportControlRoomController({
+        readMappingRun: async () => ({ ok: true as const, serverVersion: 1, data: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const } }),
+        listMappingSuggestions
+      } as never, session, { storeId: "store", outletId: "outlet" }, "device", {
+        initial: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" }
+      });
+      await controller.refresh();
+      expect(controller.snapshot().projection.kind).toBe("quarantined");
+      expect(controller.snapshot().suggestions).toEqual([]);
+    }
+  });
+
   it("rejects stale or cross-run published confirmation", async () => {
     const otherRunId = "33333333-3333-4333-8333-333333333333";
     const controller = new ImportControlRoomController({
