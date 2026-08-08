@@ -69,10 +69,31 @@ review owner.
    deployment callback for each non-auth generated-client request and forwards
    it only as `X-Device-Binding-Proof`; the deployment still owns session,
    binding, factor, and approval evidence.
+7. **Plan 08 - operator-import host composition authority.** Freeze the exact
+   reuse matrix, test-only resource boundary, secret boundary, and prototype
+   disposition before changing the retained host.
+8. **Plan 09 - operator-import host composition execution.** Assemble the
+   accepted V2-029 and V2-026 test foundations around the already merged
+   V2-013/V2-025/V2-035/V2-024/V2-068/V2-050 runtime, prove the real workbook
+   flow, and leave the loopback host running for the user.
+9. **Plan 10 - host-composition independent review.** Review the plan before
+   execution, then review the exact implementation/evidence candidate after
+   Plan 09. Confirmed P0-P2 findings are repaired and freshly reviewed.
+10. **Plan 11 - retry-safe host connection completion.** Reuse the partial
+    Plan 09 implementation and the already merged product modules. Make only
+    the disposable operator fixture and host lifecycle retry-safe, retain a
+    non-secret failing-stage code, make the documented package command
+    executable, and complete the live connection.
+11. **Plan 12 - completion review.** Independently review Plan 11 before
+    execution and the final Plan 09/11 candidate afterward. This review owns
+    the bounded host connection only; it does not reopen review-clean product
+    specifications or the deferred V2-024 release cutover.
 
-The root coordinator owns the single final cross-package gate after Plan 03.
-Plan 02 and Plan 03 run only their focused worker gates and local
-`git diff --check`; they must not duplicate the final combined command.
+The root coordinator owns the single final host-composition cross-package gate
+after Plan 10. Historical Plan 03 evidence is reused and is not rerun unless a
+material regression is reproduced. Plans 02, 03, 07, 09, and 10 run only their
+focused worker gates and local `git diff --check`; they must not duplicate the
+final combined command.
 
 ## Required upstream contract evidence
 
@@ -109,7 +130,8 @@ preserved:
 - **V2-026:** the current reviewed generated session context contract (Plan
   12), step-up challenge creation (Plan 14), proof verification/token issuance
   (Plan 15), import-control-room permissions and commercial target binding
-  (Plans 24-27), and commercial-configuration read permission (Plan 28). The UI
+  (Plans 24-27), commercial-configuration read permission (Plan 28), and real
+  non-production Kratos/TOTP/device fixture (Plan 29). The UI
   bootstraps through `getAuthSessionContext` and uses the same current opaque
   device proof for challenge creation; it does not invent session/device facts.
   The exact commercial read capability is `commercial.configuration.read`;
@@ -186,3 +208,8 @@ aliases or handwritten DTOs.
 - `V2-013-05-import-control-room-action-contract-constructibility.md`
 - `V2-013-06-import-control-room-action-contract-review.md`
 - `V2-013-07-device-binding-host-compatibility.md`
+- `V2-013-08-operator-import-host-composition.md`
+- `V2-013-09-operator-import-host-composition-execution.md`
+- `V2-013-10-operator-import-host-composition-review.md`
+- `V2-013-11-operator-host-retry-safe-connection-completion.md`
+- `V2-013-12-operator-host-retry-safe-connection-review.md`

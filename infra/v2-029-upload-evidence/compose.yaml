@@ -528,6 +528,7 @@ services:
       - upload_s3_credentials
       - upload_storage_ref_keyring
       - upload_variant_origin_token
+      - catalog_read_cursor_secret
     expose:
       - "8080"
       - "8443"
@@ -814,6 +815,8 @@ secrets:
     file: ${ZAPNA_V2_029_MIGRATION_EVIDENCE_HASH_SALT_FILE:?absolute deployment secret path required}
   upload_variant_origin_token:
     file: ${ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE:?absolute deployment secret path required}
+  catalog_read_cursor_secret:
+    file: ${ZAPNA_V2_029_CATALOG_READ_CURSOR_SECRET_FILE:?absolute deployment secret path required}
   nginx_public_tls_cert:
     file: ${ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE:?absolute deployment secret path required}
   nginx_public_tls_key:

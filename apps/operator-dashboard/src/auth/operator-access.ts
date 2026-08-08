@@ -40,15 +40,21 @@ const ROLE_BY_ACTOR_TYPE: Readonly<Record<string, OperatorRole | undefined>> = {
   owner: "owner",
   operator: "operator",
   tenant_owner: "owner",
-  tenant_operator: "operator"
+  tenant_operator: "operator",
+  tenant_member: "operator"
 };
+
+const TENANT_MEMBER_OWNER_CAPABILITIES = [
+  "mapping.profile.activate",
+  "mapping.profile.revoke"
+] as const;
 
 export function decideOperatorAccess(
   facts: OperatorSessionFacts,
   requestedCapabilities: readonly string[] = IMPORT_CONTROL_ROOM_CAPABILITIES
 ): OperatorAccessDecision {
-  const role = ROLE_BY_ACTOR_TYPE[facts.actorType];
-  if (!role) return { allowed: false, code: "unsupported_actor" };
+  const baseRole = ROLE_BY_ACTOR_TYPE[facts.actorType];
+  if (!baseRole) return { allowed: false, code: "unsupported_actor" };
   if (!facts.tenantId.trim()) return { allowed: false, code: "tenant_context_missing" };
   const expiresAt = Date.parse(facts.expiresAt);
   if (!facts.deviceBindingId.trim() || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
@@ -58,6 +64,10 @@ export function decideOperatorAccess(
   if (requestedCapabilities.some((capability) => !capabilities.has(capability))) {
     return { allowed: false, code: "missing_capability" };
   }
+  const role = facts.actorType === "tenant_member" &&
+    TENANT_MEMBER_OWNER_CAPABILITIES.every((capability) => capabilities.has(capability))
+    ? "owner"
+    : baseRole;
   return { allowed: true, role, capabilities };
 }
 

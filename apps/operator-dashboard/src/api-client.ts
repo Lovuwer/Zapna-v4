@@ -23,8 +23,8 @@ export type OperatorApiResult<T> =
 export type OperatorDashboardApiClient = Readonly<{
   generated: ZapnaApiClient;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
-  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
-  finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
+  finalizeUpload(input: { uploadId: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   readUploadMetadata(input: { uploadId: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   cancelUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   createParseRun(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
@@ -126,22 +126,22 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     signal: input.signal
   }));
   client.createUpload = (input) => {
+    const declaredSHA256 = uploadAPISHA256(input.sha256);
     if (input.kind === "fresh_produce_sheet") {
-      if (!input.scope) return Promise.resolve({ ok: false, error: { code: "scope_required", title: "A store and outlet scope is required.", retryable: false } });
       return read(generated.POST("/v1/uploads/fresh-produce-sheets", {
         params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
-        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: declaredSHA256 },
         signal: input.signal
       }));
     }
     return read(generated.POST("/v1/uploads/stock-sheets", {
-      params: { header: idempotencyHeaders(input.idempotencyKey) },
-      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+      params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
+      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: declaredSHA256 },
       signal: input.signal
     }));
   };
   client.finalizeUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/finalize", {
-    params: { path: { upload_id: input.uploadId }, header: idempotencyHeaders(input.idempotencyKey) },
+    params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
     body: {}, signal: input.signal
   }));
   client.readUploadMetadata = (input) => read(generated.GET("/v1/uploads/{upload_id}", {
@@ -221,4 +221,8 @@ function isAbortError(error: unknown): boolean {
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
   return !path.startsWith("/v1/auth/");
+}
+
+function uploadAPISHA256(value: string): string {
+  return /^sha256:[0-9a-f]{64}$/.test(value) ? value.slice("sha256:".length) : value;
 }

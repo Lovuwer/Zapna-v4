@@ -1,0 +1,147 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-09-operator-import-host-composition",
+  "authority": "V2-013 bounded operator import control-room host composition",
+  "base_sha": "908f7fc52db8ecf16b50877ac5a434afcb160da2",
+  "plan_path": "docs/plans/V2-013/V2-013-09-operator-import-host-composition-execution.md",
+  "production_files": [
+    "apps/operator-dashboard/src/api-client.ts",
+    "apps/operator-dashboard/src/api-client.test.ts",
+    "apps/operator-dashboard/src/app/operator/imports/page.tsx",
+    "apps/operator-dashboard/src/auth/operator-access.ts",
+    "apps/operator-dashboard/src/auth/operator-session-bootstrap.test.ts",
+    "scripts/launch/v2-026-docker-evidence.ts",
+    "scripts/launch/v2-026-docker-evidence.test.mjs",
+    "scripts/launch/v2-013-operator-host-proxy.mjs",
+    "scripts/launch/v2-013-operator-host-proxy.test.mjs",
+    "scripts/launch/v2-013-operator-host-stack.mjs",
+    "scripts/launch/v2-013-operator-host-stack.test.mjs",
+    "package.json"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-004",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-024",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-025",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-026",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-029",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-033",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-035",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-039",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-068",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "V2-026 disposable Kratos operator fixture",
+      "tier": "milestone",
+      "source": "fixture"
+    },
+    {
+      "name": "restricted backend Gemini credential",
+      "tier": "milestone",
+      "source": "worker_secret"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "C:/Users/Joel/Downloads/ITEMS NEW.xlsx",
+      "tier": "milestone"
+    }
+  ],
+  "external_evidence": [
+    {
+      "name": "Computer Use stock-sheet walkthrough",
+      "tier": "milestone"
+    },
+    {
+      "name": "V2-024 legacy HTTP cutover staging telemetry and attestations",
+      "tier": "release"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "operator-host-node-tests",
+        "kind": "unit",
+        "command": "node --experimental-strip-types --test scripts/launch/v2-013-operator-host-stack.test.mjs scripts/launch/v2-013-operator-host-proxy.test.mjs scripts/launch/v2-026-docker-evidence.test.mjs",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "operator-dashboard-import-tests",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/api-client.test.ts src/auth/operator-access.test.ts src/auth/operator-session-bootstrap.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-typecheck",
+        "kind": "static",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck"
+      },
+      {
+        "id": "operator-import-core-contracts",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./cmd/core -run '^TestOperatorImportRuntime' && go test -count=1 ./internal/authstepup -run '^Test(CurrentSessionProofEvidenceVerifier|StepUpChallenge.*Verify|KratosHTTPResolver)' && go test -count=1 ./internal/catalogimport -run '^Test(Approve|ApprovedImport|CatalogImportActionCoordinates)'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "operator-host-docs",
+        "kind": "static",
+        "command": "corepack pnpm repo:docs"
+      },
+      {
+        "id": "operator-host-specs",
+        "kind": "contract",
+        "command": "corepack pnpm repo:spec"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "operator-host-live-walkthrough",
+        "kind": "e2e",
+        "command": "corepack pnpm v2-013:operator-host:start"
+      }
+    ]
+  }
+}

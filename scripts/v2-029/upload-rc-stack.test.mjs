@@ -131,7 +131,7 @@ function validComposeModel() {
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
       networks: ["data", "storage-client", "variant-origin"],
-      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token", "catalog_read_cursor_secret"],
       restart: "unless-stopped",
       depends_on: {
         "database-migrate": { condition: "service_completed_successfully" },
@@ -449,6 +449,7 @@ test("deployment secret environment contract stays canonical and shared", () => 
     release_id: "ZAPNA_V2_029_RELEASE_ID_FILE",
     migration_evidence_hash_salt: "ZAPNA_V2_029_MIGRATION_EVIDENCE_HASH_SALT_FILE",
     upload_variant_origin_token: "ZAPNA_V2_029_UPLOAD_VARIANT_ORIGIN_TOKEN_FILE",
+    catalog_read_cursor_secret: "ZAPNA_V2_029_CATALOG_READ_CURSOR_SECRET_FILE",
     nginx_public_tls_cert: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_CERT_FILE",
     nginx_public_tls_key: "ZAPNA_V2_029_NGINX_PUBLIC_TLS_KEY_FILE",
     nginx_origin_client_cert: "ZAPNA_V2_029_NGINX_ORIGIN_CLIENT_CERT_FILE",
@@ -478,6 +479,7 @@ test("active release-candidate Compose runs core with unexposed public and priva
     "upload_s3_credentials",
     "upload_storage_ref_keyring",
     "upload_variant_origin_token",
+    "catalog_read_cursor_secret",
   ]));
 });
 

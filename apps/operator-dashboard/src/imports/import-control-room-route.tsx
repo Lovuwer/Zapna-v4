@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import React from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { createOperatorDashboardApiClient } from "../api-client";
 import { parseOperatorRuntimeConfig, type OperatorRuntimeConfig } from "../config/operator-runtime-config";
@@ -68,14 +69,25 @@ async function readHostAuthToken(): Promise<string | null> {
   return typeof token === "string" && token.trim() !== "" ? token : null;
 }
 
-function ConnectedImportControlRoom(props: {
+export function ConnectedImportControlRoom(props: {
   adapter: ImportControlRoomPort;
   session: OperatorSession;
   scope: Readonly<{ storeId: string; outletId: string }>;
   importRunId?: string;
   hostCallbacks: OperatorImportHostCallbacks;
 }) {
-  const lifecycle = useMemo(() => new AbortController(), [props.adapter, props.session, props.scope.storeId, props.scope.outletId, props.importRunId]);
+  const lifecycle = useMemo(
+    () => new AbortController(),
+    [
+      props.adapter,
+      props.session,
+      props.scope.storeId,
+      props.scope.outletId,
+      props.importRunId,
+      props.hostCallbacks.stepUpProofEvidenceSource,
+      props.hostCallbacks.approvalInputSource
+    ]
+  );
   const stepUpCoordinator = useMemo(
     () => props.hostCallbacks.stepUpProofEvidenceSource
       ? createOperatorStepUpCoordinator(props.session, props.hostCallbacks.stepUpProofEvidenceSource)
@@ -95,11 +107,30 @@ function ConnectedImportControlRoom(props: {
     }
   ), [lifecycle, props.adapter, props.session, props.scope.storeId, props.scope.outletId, props.importRunId, props.hostCallbacks.approvalInputSource, stepUpCoordinator]);
   const model = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
+  const activeLease = useRef<{
+    controller: ImportControlRoomController;
+    lifecycle: AbortController;
+    generation: symbol;
+  } | null>(null);
   useEffect(() => {
+    const generation = Symbol("operator-import-controller-lease");
+    const previous = activeLease.current;
+    if (previous && previous.controller !== controller) {
+      previous.controller.dispose();
+      previous.lifecycle.abort();
+    }
+    activeLease.current = { controller, lifecycle, generation };
     void controller.dispatch({ type: "refresh" });
-    return () => { controller.dispose(); lifecycle.abort(); };
+    return () => {
+      queueMicrotask(() => {
+        if (activeLease.current?.generation !== generation) return;
+        controller.dispose();
+        lifecycle.abort();
+        activeLease.current = null;
+      });
+    };
   }, [controller, lifecycle]);
-  return <ImportControlRoomView model={model} onIntent={(intent) => { void controller.dispatch(intent); }} />;
+  return <ImportControlRoomView model={model} onIntent={(intent) => controller.dispatch(intent)} />;
 }
 
 function readHostCallbacks(): OperatorImportHostCallbacks {
