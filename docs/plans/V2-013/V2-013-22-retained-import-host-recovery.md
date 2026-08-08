@@ -43,6 +43,10 @@ is owned by this plan.
 
 - Modify: `scripts/launch/v2-013-operator-host-stack.mjs`
 - Modify: `scripts/launch/v2-013-operator-host-stack.test.mjs`
+- Modify only for the reproduced auth-fixture cutoff defect:
+  `scripts/launch/v2-026-docker-evidence.ts`
+- Modify only for the reproduced auth-fixture cutoff defect:
+  `scripts/launch/v2-026-docker-evidence.test.mjs`
 - Modify: `docs/plans/V2-013/V2-013-00-import-control-room-index.md`
 - Create: `docs/plans/V2-013/V2-013-22-retained-import-host-recovery.md`
 - Create:
@@ -145,6 +149,16 @@ failure is not an accepted red test.
   unlink only that exact disposable marker before refresh. The marker writer
   is refuse-to-overwrite, so retaining a digest bound to the expired evidence
   env is invalid.
+- [ ] Preserve V2-026 Plan 29's authentication-only migration boundary in
+  retained `--host-operator` mode. The August 8 refresh reproduced that
+  `goose up` crosses into the later V2-068 product migration and fails before
+  Kratos/session creation. Extend the existing V2-026 fixture owner so both
+  real-operator and retained-host operator modes stop at `202607300026` and
+  use Plan 29's matching local route-registry reconciliation; default/full
+  V2-026 evidence must remain `ci` plus `goose up`. Prove all three mode
+  contracts in the existing focused environment test, then require actual
+  retained Core/Kratos/session startup in the Docker refresh. This is a
+  bounded same-authority prerequisite, not a V2-013 migration override.
 - [ ] Recreate only expired V2-026 disposable TLS/session/device material by
   securely sourcing the private environment and running the existing owner
   entry point from the exact remote source snapshot:
