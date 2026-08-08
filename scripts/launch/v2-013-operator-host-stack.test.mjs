@@ -946,9 +946,9 @@ test("status tears down the owned integrated host if the original provider Core 
   assert.deepEqual(calls, ["presentation-stop", "integrated-remove"]);
 });
 
-test("status reconciles stored running state when a retained presentation supervisor is dead", async () => {
+test("status reconciles stored running state when the retained integrated Core is stopped", async () => {
   let providerRunning = true;
-  let presentationHealthy = true;
+  let integratedRunning = true;
   const calls = [];
   const stack = createOperatorHostStack(hostOptions, withMemoryState({
     inspect: async (target) => ({
@@ -961,24 +961,97 @@ test("status reconciles stored running state when a retained presentation superv
           : HOST_STACK_MARKERS.integrated,
       authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
     }),
+    inspectIntegrated: async () => ({
+      running: integratedRunning,
+      healthy: integratedRunning,
+      marker: HOST_STACK_MARKERS.integrated,
+      authorityFingerprint: "integrated-fingerprint"
+    }),
     quiesceProvider: async () => { providerRunning = false; },
     restoreProvider: async () => { providerRunning = true; calls.push("provider-start"); },
     launchIntegratedCore: async () => {},
     removeIntegratedCore: async () => { calls.push("integrated-remove"); },
     seed: async () => exactSeedSummary(),
     launchPresentation: async () => exactPresentation(),
-    presentationStatus: async () => presentationHealthy,
+    presentationStatus: async () => true,
     stopPresentation: async () => { calls.push("presentation-stop"); },
     geminiReady: async () => false,
     sleep: async () => {}
   }));
 
   assert.equal((await stack.start()).status, "running");
-  presentationHealthy = false;
+  integratedRunning = false;
   const reconciled = await stack.status();
   assert.equal(reconciled.status, "failed");
   assert.equal(reconciled.failureStage, "recovery");
   assert.deepEqual(calls, ["presentation-stop", "integrated-remove", "provider-start"]);
+});
+
+test("start recovers an absent retained integrated Core before TLS or fresh startup mutation", async () => {
+  let persisted;
+  let providerRunning = true;
+  let integratedPresent = true;
+  const calls = [];
+  const dependencies = {
+    inspect: async (target) => ({
+      running: target.resourceName === providerTarget.resourceName ? providerRunning : true,
+      healthy: true,
+      marker: target.resourceName === providerTarget.resourceName
+        ? providerTarget.marker
+        : target.resourceName === authTarget.resourceName
+          ? authTarget.marker
+          : HOST_STACK_MARKERS.integrated,
+      authorityFingerprint: target.resourceName === authTarget.resourceName ? "auth-fingerprint" : "provider-fingerprint"
+    }),
+    inspectIntegrated: async () => integratedPresent
+      ? {
+          running: true,
+          healthy: true,
+          marker: HOST_STACK_MARKERS.integrated,
+          authorityFingerprint: "integrated-fingerprint"
+        }
+      : undefined,
+    inspectBindings: async () => exactBindings(),
+    acquireStartLease: () => ({ release: () => {} }),
+    releaseStartLease: (lease) => lease.release(),
+    authReady: async () => {},
+    tlsPreflight: async () => {
+      calls.push("tls");
+      if (!integratedPresent) throw new Error("expired");
+    },
+    prepareEnvironment: async () => { calls.push("prepare"); return {}; },
+    quiesceProvider: async () => { providerRunning = false; calls.push("quiesce"); },
+    restoreProvider: async () => { providerRunning = true; calls.push("provider-start"); },
+    launchIntegratedCore: async () => { calls.push("integrated-start"); },
+    removeIntegratedCore: async () => { calls.push("integrated-remove"); },
+    seed: async () => { calls.push("seed"); return exactSeedSummary(); },
+    launchPresentation: async () => { calls.push("presentation-start"); return exactPresentation(); },
+    discoverPresentation: async ({ presentation }) => presentation,
+    stopPresentation: async () => { calls.push("presentation-stop"); },
+    cleanupPresentationMarkers: async () => {},
+    presentationStatus: async () => true,
+    geminiReady: async () => ({ enabled: false, model: "" }),
+    sleep: async () => {},
+    loadState: () => persisted ? structuredClone(persisted) : undefined,
+    saveState: (value) => { persisted = structuredClone(value); },
+    scrubPrivateState: async () => { calls.push("scrub"); }
+  };
+
+  assert.equal((await createOperatorHostStack(hostOptions, dependencies).start()).status, "running");
+  integratedPresent = false;
+  calls.length = 0;
+
+  await assert.rejects(
+    () => createOperatorHostStack(hostOptions, dependencies).start(),
+    /^Error: operator host TLS preflight failed$/
+  );
+  assert.deepEqual(calls, [
+    "presentation-stop",
+    "integrated-remove",
+    "provider-start",
+    "scrub",
+    "tls"
+  ]);
 });
 
 function exactSeedSummary() {

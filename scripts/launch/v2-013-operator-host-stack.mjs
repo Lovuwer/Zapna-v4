@@ -362,6 +362,11 @@ export const buildHostStackPlan = buildOperatorHostStackPlan;
 export function createOperatorHostStack(options, dependencies = {}) {
   const plan = buildOperatorHostStackPlan(options);
   const inspect = dependencies.inspect ?? defaultInspect;
+  const inspectIntegrated = dependencies.inspectIntegrated ?? (
+    dependencies.inspect
+      ? (() => inspect(plan.integratedTarget))
+      : (() => defaultInspectIntegratedOptional(plan))
+  );
   const inspectBindings = dependencies.inspectBindings ?? defaultInspectBindings;
   const authReady = dependencies.authReady ?? defaultAuthReady;
   const quiesceProvider = dependencies.quiesceProvider ?? defaultQuiesceProvider;
@@ -628,7 +633,7 @@ export function createOperatorHostStack(options, dependencies = {}) {
   async function assessRunning() {
     const provider = await inspect(plan.providerTarget);
     const auth = await inspect(plan.authTarget);
-    const integrated = await inspect(plan.integratedTarget);
+    const integrated = await inspectIntegrated();
     const observedBindings = await inspectBindings(plan, provider, auth);
     const upgradedBindings = assertPersistedBindings(state, plan, observedBindings, provider, auth);
     if (upgradedBindings) {
@@ -636,9 +641,16 @@ export function createOperatorHostStack(options, dependencies = {}) {
       persist();
     }
     assertObservedTarget(auth, plan.authTarget.marker, "auth resource", true);
-    assertObservedTarget(integrated, plan.integratedTarget.marker, "integrated Core", true);
+    if (integrated !== undefined) {
+      assertObservedTarget(integrated, plan.integratedTarget.marker, "integrated Core", false);
+    }
     const presentationHealthy = await presentationStatus({ plan, presentation: state.presentation });
-    if (provider.running === false && integrated.running === true && integrated.healthy === true && presentationHealthy === true) {
+    if (
+      provider.running === false &&
+      integrated?.running === true &&
+      integrated.healthy === true &&
+      presentationHealthy === true
+    ) {
       return true;
     }
     const cleanupFailures = [];
@@ -993,12 +1005,25 @@ async function defaultInspect(target) {
       }))
     };
   }
+  return normalizeIntegratedObservation(observed, target);
+}
+
+async function defaultInspectIntegratedOptional(plan) {
+  const observed = await inspectDockerResourceOptional(plan.integratedTarget.resourceName);
+  if (!observed) return undefined;
+  return normalizeIntegratedObservation(observed, plan.integratedTarget);
+}
+
+function normalizeIntegratedObservation(observed, target) {
+  const labels = observed.labels;
   if (
     labels["com.zapna.synthetic"] !== "true" ||
     labels["com.zapna.host-schema"] !== HOST_STACK_MARKERS.integrated.schema_version ||
     labels["com.zapna.host-run"] !== target.runId ||
+    labels["com.docker.compose.project"] !== target.composeProject ||
     labels["com.docker.compose.service"] !== "core"
   ) throw new Error("integrated Core marker is invalid");
+  const resourceID = requireContainerID(observed.resourceID);
   return {
     resourceID,
     running: observed.running,
