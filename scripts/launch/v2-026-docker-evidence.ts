@@ -769,7 +769,12 @@ export function seedHostedOperator({
     displayCommand: "node inline-v2-026-hosted-operator-seed",
   });
   const summary = JSON.parse(record.stdout);
-  if (!summary || summary.real_operator_session !== "passed" || summary.kratos_assurance_level !== "aal2" || summary.actors?.creator?.actor_id !== creatorActorID || summary.actors?.approver?.actor_id !== approverActorID || summary.actors?.creator?.device_binding_id !== creatorDeviceID || summary.actors?.approver?.device_binding_id !== approverDeviceID || summary.tenant_id !== tenantID || summary.store_id !== storeID || summary.outlet_id !== outletID || summary.authority_assertions?.actors !== 2 || summary.authority_assertions?.devices !== 2 || summary.authority_assertions?.capability_authority_violations !== 0 || summary.authority_assertions?.wildcards !== 0 || summary.authority_assertions?.upload_guards !== 4 || summary.authority_assertions?.mapping_guards !== 4 || summary.authority_assertions?.creator_capability_count !== 22 || summary.authority_assertions?.approver_capability_count !== 20 || !Array.isArray(summary.authority_assertions?.creator_capability_set) || !Array.isArray(summary.authority_assertions?.approver_capability_set)) {
+  if (!summary || summary.real_operator_session !== "passed" || summary.kratos_assurance_level !== "aal2" || summary.actors?.creator?.actor_id !== creatorActorID || summary.actors?.approver?.actor_id !== approverActorID || summary.actors?.creator?.device_binding_id !== creatorDeviceID || summary.actors?.approver?.device_binding_id !== approverDeviceID || summary.tenant_id !== tenantID || summary.store_id !== storeID || summary.outlet_id !== outletID || summary.authority_assertions?.actors !== 2 || summary.authority_assertions?.devices !== 2 || summary.authority_assertions?.capability_authority_violations !== 0 || summary.authority_assertions?.wildcards !== 0 || summary.authority_assertions?.upload_guards !== 4 || summary.authority_assertions?.mapping_guards !== 4 || summary.authority_assertions?.parser_guards !== 4 || !exactMarker(summary.authority_assertions?.parser_guard_values, {
+    "import.parser.enabled": true,
+    "import.parser.xlsx.enabled": true,
+    "import.parser.safe_raw_values.enabled": true,
+    "import.parser.emergency_stop": false,
+  }) || summary.authority_assertions?.creator_capability_count !== 22 || summary.authority_assertions?.approver_capability_count !== 20 || !Array.isArray(summary.authority_assertions?.creator_capability_set) || !Array.isArray(summary.authority_assertions?.approver_capability_set)) {
     throw new Error("hosted operator auth fixture did not prove exact authority facts");
   }
   return {
@@ -1214,6 +1219,12 @@ function seedOperatorScope() {
       ["mapping.emergency_stop", "false"],
       ["mapping.gemini.enabled", process.env.ZAPNA_V2026_GEMINI_CONFIGURED === "1" ? "true" : "false"]
     ].map(([key, enabled]) => "('" + tenantID + "'::uuid, '" + storeID + "'::uuid, '" + outletID + "'::uuid, '" + key + "', " + enabled + ", '" + (retainOperator ? creatorActorID : actorID) + "'::uuid)").join(",") + " ON CONFLICT (tenant_id, store_id, outlet_id, guard_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by_actor_id = EXCLUDED.updated_by_actor_id, updated_at = statement_timestamp()",
+    "INSERT INTO import_parser_guard_policy (tenant_id, store_id, outlet_id, guard_key, enabled, updated_by_actor_id) VALUES " + [
+      ["import.parser.enabled", "true"],
+      ["import.parser.xlsx.enabled", "true"],
+      ["import.parser.safe_raw_values.enabled", "true"],
+      ["import.parser.emergency_stop", "false"]
+    ].map(([key, enabled]) => "('" + tenantID + "'::uuid, '" + storeID + "'::uuid, '" + outletID + "'::uuid, '" + key + "', " + enabled + ", '" + (retainOperator ? creatorActorID : actorID) + "')").join(",") + " ON CONFLICT (tenant_id, store_id, outlet_id, guard_key) DO UPDATE SET enabled = EXCLUDED.enabled, updated_by_actor_id = EXCLUDED.updated_by_actor_id, updated_at = statement_timestamp()",
     "COMMIT",
   ].join(";\n") + ";";
   runPSQL("seed_operator_scope", sql);
@@ -1238,6 +1249,12 @@ function verifyHostedAuthority(creator, approver) {
     "mapping.emergency_stop": false,
     "mapping.gemini.enabled": geminiEnabled,
   };
+  const expectedParserGuards = {
+    "import.parser.enabled": true,
+    "import.parser.xlsx.enabled": true,
+    "import.parser.safe_raw_values.enabled": true,
+    "import.parser.emergency_stop": false,
+  };
   const sql = "SELECT json_build_object(" +
     "'actors',(SELECT count(*) FROM auth_actor_identity WHERE actor_id IN ('" + creator.actor_id + "'::uuid,'" + approver.actor_id + "'::uuid) AND actor_type='tenant_member' AND status='active')," +
     "'devices',(SELECT count(*) FROM auth_device_binding WHERE id IN ('" + creator.device_binding_id + "'::uuid,'" + approver.device_binding_id + "'::uuid) AND actor_id IN ('" + creator.actor_id + "'::uuid,'" + approver.actor_id + "'::uuid) AND client_surface='operator_web' AND attestation_status='verified' AND status='active')," +
@@ -1250,7 +1267,9 @@ function verifyHostedAuthority(creator, approver) {
     "'upload_guards',(SELECT count(*) FROM upload_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid AND ((guard_key='uploads.stock_sheet.enabled' AND enabled) OR (guard_key='uploads.fresh_produce_sheet.enabled' AND enabled) OR (guard_key='uploads.scan.enforce' AND enabled) OR (guard_key='uploads.emergency_pause' AND NOT enabled)))," +
     "'upload_guard_values',(SELECT COALESCE(jsonb_object_agg(guard_key, enabled),'{}'::jsonb) FROM upload_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid)," +
     "'mapping_guards',(SELECT count(*) FROM mapping_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid AND ((guard_key='mapping.suggestions.enabled' AND enabled) OR (guard_key='mapping.profile.activation.enabled' AND enabled) OR (guard_key='mapping.emergency_stop' AND NOT enabled) OR (guard_key='mapping.gemini.enabled' AND enabled=" + (geminiEnabled ? "true" : "false") + ")))," +
-    "'mapping_guard_values',(SELECT COALESCE(jsonb_object_agg(guard_key, enabled),'{}'::jsonb) FROM mapping_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid)" +
+    "'mapping_guard_values',(SELECT COALESCE(jsonb_object_agg(guard_key, enabled),'{}'::jsonb) FROM mapping_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid)," +
+    "'parser_guards',(SELECT count(*) FROM import_parser_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid AND ((guard_key='import.parser.enabled' AND enabled) OR (guard_key='import.parser.xlsx.enabled' AND enabled) OR (guard_key='import.parser.safe_raw_values.enabled' AND enabled) OR (guard_key='import.parser.emergency_stop' AND NOT enabled)))," +
+    "'parser_guard_values',(SELECT COALESCE(jsonb_object_agg(guard_key, enabled),'{}'::jsonb) FROM import_parser_guard_policy WHERE tenant_id='" + tenantID + "'::uuid AND store_id='" + storeID + "'::uuid AND outlet_id='" + outletID + "'::uuid)" +
     ")::text FROM (SELECT set_config('app.tenant_id', '" + tenantID + "', true)) AS tenant_context";
   let facts;
   try {
@@ -1267,10 +1286,12 @@ function verifyHostedAuthority(creator, approver) {
     facts.scope !== 1 ||
     facts.upload_guards !== 4 ||
     facts.mapping_guards !== 4 ||
+    facts.parser_guards !== 4 ||
     JSON.stringify(facts.creator_capabilities ?? []) !== JSON.stringify([...ownerCapabilities].sort()) ||
     JSON.stringify(facts.approver_capabilities ?? []) !== JSON.stringify([...operatorCapabilities].sort()) ||
     canonicalObjectJSON(facts.upload_guard_values) !== canonicalObjectJSON(expectedUploadGuards) ||
-    canonicalObjectJSON(facts.mapping_guard_values) !== canonicalObjectJSON(expectedMappingGuards)
+    canonicalObjectJSON(facts.mapping_guard_values) !== canonicalObjectJSON(expectedMappingGuards) ||
+    canonicalObjectJSON(facts.parser_guard_values) !== canonicalObjectJSON(expectedParserGuards)
   ) safeFailure("verify_hosted_authority_values");
   facts.creator_capability_count = facts.creator_capabilities.length;
   facts.approver_capability_count = facts.approver_capabilities.length;
@@ -1278,6 +1299,7 @@ function verifyHostedAuthority(creator, approver) {
   facts.approver_capability_set = facts.approver_capabilities;
   facts.upload_guard_values = expectedUploadGuards;
   facts.mapping_guard_values = expectedMappingGuards;
+  facts.parser_guard_values = expectedParserGuards;
   delete facts.creator_capabilities;
   delete facts.approver_capabilities;
   return facts;
@@ -1439,7 +1461,8 @@ async function provisionHostedOperatorPair() {
     },
     guards: {
       upload: ["uploads.stock_sheet.enabled", "uploads.fresh_produce_sheet.enabled", "uploads.scan.enforce", "uploads.emergency_pause"],
-      mapping: ["mapping.suggestions.enabled", "mapping.profile.activation.enabled", "mapping.emergency_stop", "mapping.gemini.enabled"]
+      mapping: ["mapping.suggestions.enabled", "mapping.profile.activation.enabled", "mapping.emergency_stop", "mapping.gemini.enabled"],
+      parser: ["import.parser.enabled", "import.parser.xlsx.enabled", "import.parser.safe_raw_values.enabled", "import.parser.emergency_stop"]
     },
     v2_025_approval_evidence: "not_created"
   };

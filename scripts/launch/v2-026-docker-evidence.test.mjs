@@ -259,6 +259,13 @@ test("V2-026 hosted seed output exposes only exact actor/device/capability/scope
   assert.match(source, /wildcards/);
   assert.match(source, /upload_guards/);
   assert.match(source, /mapping_guards/);
+  assert.match(source, /parser_guards/);
+  assert.match(source, /parser_guard_values/);
+  assert.match(source, /import_parser_guard_policy/);
+  assert.match(source, /import\.parser\.enabled/);
+  assert.match(source, /import\.parser\.xlsx\.enabled/);
+  assert.match(source, /import\.parser\.safe_raw_values\.enabled/);
+  assert.match(source, /import\.parser\.emergency_stop/);
   assert.match(source, /evidence_env_sha256/);
   assert.match(source, /V2026_DISPOSABLE_FIXTURE_MARKER/);
   assert.doesNotMatch(source, /console\.log\([^\n]*(session_token|device_binding_proof|totp_seed|reference_hmac_key)/i);

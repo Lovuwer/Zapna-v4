@@ -50,6 +50,12 @@ const DEFAULT_GUARDS = Object.freeze({
     "mapping.profile.activation.enabled": true,
     "mapping.emergency_stop": false,
     "mapping.gemini.enabled": false
+  }),
+  parser: Object.freeze({
+    "import.parser.enabled": true,
+    "import.parser.xlsx.enabled": true,
+    "import.parser.safe_raw_values.enabled": true,
+    "import.parser.emergency_stop": false
   })
 });
 
@@ -148,6 +154,18 @@ export function storageBridgeConfiguration(endpoint) {
     "}",
     ""
   ].join("\n");
+}
+
+export function operatorDashboardLaunchArgs(sourceRoot, port) {
+  const buildIDPath = join(sourceRoot, "apps", "operator-dashboard", ".next", "BUILD_ID");
+  let command = "dev";
+  try {
+    const buildID = readFileSync(buildIDPath, "utf8").trim();
+    if (lstatSync(buildIDPath).isFile() && /^[A-Za-z0-9_-]{8,128}$/.test(buildID)) command = "start";
+  } catch {
+    // A source-only snapshot remains usable through the existing development host.
+  }
+  return ["pnpm", "--filter", "@zapna/operator-dashboard", command, "--hostname", "127.0.0.1", "--port", String(port)];
 }
 
 export function validateActorFixturePair(value) {
@@ -309,7 +327,8 @@ export function buildOperatorHostStackPlan(options = {}) {
   const gemini = normalizeGeminiConfiguration(options.gemini);
   const guards = {
     upload: { ...DEFAULT_GUARDS.upload },
-    mapping: { ...DEFAULT_GUARDS.mapping }
+    mapping: { ...DEFAULT_GUARDS.mapping },
+    parser: { ...DEFAULT_GUARDS.parser }
   };
   const plan = {
     schemaVersion: HOST_PLAN_SCHEMA,
@@ -525,7 +544,8 @@ export function createOperatorHostStack(options, dependencies = {}) {
         persist();
         const guards = {
           upload: { ...plan.guards.upload },
-          mapping: { ...plan.guards.mapping, "mapping.gemini.enabled": providerConfiguration.enabled === true }
+          mapping: { ...plan.guards.mapping, "mapping.gemini.enabled": providerConfiguration.enabled === true },
+          parser: { ...plan.guards.parser }
         };
 
         failureStage = "seed";
@@ -914,10 +934,12 @@ function assertExactSeedSummary(value, plan, guards) {
     authority.scope !== 1 ||
     authority.upload_guards !== Object.keys(guards.upload).length ||
     authority.mapping_guards !== Object.keys(guards.mapping).length ||
+    authority.parser_guards !== Object.keys(guards.parser).length ||
     !sameStringSet(authority.creator_capability_set, plan.capabilities.creator) ||
     !sameStringSet(authority.approver_capability_set, plan.capabilities.approver) ||
     !sameBooleanMap(authority.upload_guard_values, guards.upload) ||
     !sameBooleanMap(authority.mapping_guard_values, guards.mapping) ||
+    !sameBooleanMap(authority.parser_guard_values, guards.parser) ||
     authority.creator_actor_id !== plan.actors.creator.actorId ||
     authority.approver_actor_id !== plan.actors.approver.actorId ||
     authority.creator_device_binding_id !== plan.actors.creator.deviceBindingId ||
@@ -1291,7 +1313,7 @@ async function defaultLaunchPresentation({ plan }) {
     plan,
     role: "dashboard",
     command: "corepack",
-    args: ["pnpm", "--filter", "@zapna/operator-dashboard", "dev", "--hostname", "127.0.0.1", "--port", plan.ports.dashboard],
+    args: operatorDashboardLaunchArgs(plan.sourceRoot, plan.ports.dashboard),
     cwd: plan.sourceRoot,
     environment: { ZAPNA_OPERATOR_HOST_MODE: "1" },
     logPath: plan.privatePaths.dashboardLog,

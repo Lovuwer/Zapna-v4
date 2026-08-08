@@ -11,11 +11,28 @@ import {
   buildOperatorHostStackPlan,
   createOperatorHostStack,
   integratedCoreLaunchCommands,
+  operatorDashboardLaunchArgs,
   storageBridgeConfiguration,
   validateActorFixturePair,
   validateOperatorHostTLSPreflight,
   validateSyntheticTarget
 } from "./v2-013-operator-host-stack.mjs";
+
+test("dashboard launcher uses the built production server and keeps source-only snapshots usable", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "v2-013-dashboard-launch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  assert.deepEqual(
+    operatorDashboardLaunchArgs(root, 3100),
+    ["pnpm", "--filter", "@zapna/operator-dashboard", "dev", "--hostname", "127.0.0.1", "--port", "3100"]
+  );
+  const nextRoot = join(root, "apps", "operator-dashboard", ".next");
+  await mkdir(nextRoot, { recursive: true });
+  await writeFile(join(nextRoot, "BUILD_ID"), "production-build-20260808\n");
+  assert.deepEqual(
+    operatorDashboardLaunchArgs(root, "3100"),
+    ["pnpm", "--filter", "@zapna/operator-dashboard", "start", "--hostname", "127.0.0.1", "--port", "3100"]
+  );
+});
 
 const providerTarget = {
   kind: "v2-029-synthetic",
@@ -159,6 +176,12 @@ test("stack plan has one product database, one integrated Core, exact guards, an
     "mapping.profile.activation.enabled": true,
     "mapping.emergency_stop": false,
     "mapping.gemini.enabled": false
+  });
+  assert.deepEqual(plan.guards.parser, {
+    "import.parser.enabled": true,
+    "import.parser.xlsx.enabled": true,
+    "import.parser.safe_raw_values.enabled": true,
+    "import.parser.emergency_stop": false
   });
   assert.equal(plan.commands.some((command) => /host_migrate_fixture|migrat(e|ion)|GRANT .* ON (TABLE|SEQUENCE)/i.test(command)), false);
   assert.equal(plan.cleanupMode, "explicit");
@@ -1109,6 +1132,7 @@ function exactSeedSummary() {
       scope: 1,
       upload_guards: 4,
       mapping_guards: 4,
+      parser_guards: 4,
       creator_capability_set: [
         "auth.session.context", "upload.request", "upload.finalize.request",
         "upload.metadata_read", "import.parser.parse.start",
@@ -1143,6 +1167,12 @@ function exactSeedSummary() {
         "mapping.profile.activation.enabled": true,
         "mapping.emergency_stop": false,
         "mapping.gemini.enabled": false
+      },
+      parser_guard_values: {
+        "import.parser.enabled": true,
+        "import.parser.xlsx.enabled": true,
+        "import.parser.safe_raw_values.enabled": true,
+        "import.parser.emergency_stop": false
       },
       creator_actor_id: actors.creator.actorId,
       approver_actor_id: actors.approver.actorId,
