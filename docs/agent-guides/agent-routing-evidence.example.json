@@ -1,0 +1,37 @@
+{
+  "schema_version": "agent-routing-evidence.v1",
+  "task_id": "example-standard-task",
+  "repo_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "catalog_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "task_lane": "standard",
+  "risk_level": "normal",
+  "peak_concurrent_calls": 1,
+  "calls": [
+    {
+      "role": "zapna-implementer",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "medium",
+      "read_only": false,
+      "outcome": "completed",
+      "confirmed_findings": 0,
+      "rerun_kind": "none"
+    },
+    {
+      "role": "zapna-reviewer",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "high",
+      "read_only": true,
+      "outcome": "completed",
+      "confirmed_findings": 1,
+      "rerun_kind": "none"
+    }
+  ],
+  "rereviews": {
+    "broad": 0,
+    "narrow": 0,
+    "reason": null
+  },
+  "outcome": "completed",
+  "usage_observation": null,
+  "user_authorized_overage": false
+}

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { loadAgentRoutingPolicy } from "./agent-routing.mjs";
+
+const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 async function loadSubject() {
   let subject;
@@ -229,6 +233,70 @@ test("ranks task-relevant modules, returns no_match, and excludes legacy specs",
   assert.equal(unmatched.warnings.includes("no_match"), true);
 });
 
+test("returns routed agent-context.v2 while preserving v1 programmatic callers", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("context-v2");
+  await writeManifest(root, apiClientManifest());
+  const routingPolicy = await loadAgentRoutingPolicy(repositoryRoot);
+
+  const routed = await subject.buildAgentContext(root, {
+    intent: "Reuse the generated TypeScript API client",
+    mode: "implement",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+
+  assert.equal(routed.schema_version, "agent-context.v2");
+  assert.equal(routed.query.mode, "implement");
+  assert.equal(routed.task_lane, "protected");
+  assert.equal(routed.capsule_requirement, "full");
+  assert.equal(routed.implementation_route.model, "gpt-5.6-terra");
+  assert.equal(routed.review_route.model, "gpt-5.6-terra");
+  assert.equal(routed.support_route.model, "gpt-5.6-luna");
+  assert.equal(routed.agent_call_limits.maximum_concurrent_subagents, 2);
+
+  const legacy = await subject.buildAgentContext(root, {
+    intent: "Reuse the generated TypeScript API client",
+    repoSha: "f".repeat(40),
+  });
+  assert.equal(legacy.schema_version, "agent-context.v1");
+  assert.equal("task_lane" in legacy, false);
+});
+
+test("suppresses weak cross-root candidates when a likely tooling path is supplied", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("context-path-scope");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(root, tenantManifest({
+    summary: "Tenant-scoped database context and transaction boundary.",
+  }));
+  const routingPolicy = await loadAgentRoutingPolicy(repositoryRoot);
+
+  const context = await subject.buildAgentContext(root, {
+    intent: "simplify repository context tooling",
+    path: "tools/repo-layout",
+    mode: "implement",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+
+  assert.deepEqual(context.candidates, []);
+  assert.equal(context.warnings.includes("no_match"), true);
+  assert.equal(context.task_lane, "standard");
+
+  const explicitCrossRoot = await subject.buildAgentContext(root, {
+    intent: "reuse the generated client",
+    path: "apps/customer-web",
+    mode: "implement",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+  assert.equal(explicitCrossRoot.candidates[0].module_id, "packages.api-client");
+});
+
 test("includes only current-SHA graph signatures and marks stale graph evidence", async () => {
   const subject = await loadSubject();
   const root = await fixture("graph");
@@ -341,11 +409,25 @@ test("evaluates known-owner, ambiguous, and no-match corpus cases", async () => 
   await writeManifest(root, tenantManifest());
   const corpus = {
     schema_version: "agent-context-eval.v1",
+    route_profiles: {
+      "protected-normal": {
+        task_lane: "protected",
+        risk_level: "normal",
+        implementation_model: "gpt-5.6-terra",
+        implementation_effort: "high",
+        review_model: "gpt-5.6-terra",
+        review_effort: "high",
+      },
+    },
     cases: [
       {
         id: "known-client",
         intent: "reuse generated client transport",
-        expected: { kind: "known-owner", module_id: "packages.api-client" },
+        expected: {
+          kind: "known-owner",
+          module_id: "packages.api-client",
+          route_profile: "protected-normal",
+        },
       },
       {
         id: "ambiguous",
@@ -359,13 +441,17 @@ test("evaluates known-owner, ambiguous, and no-match corpus cases", async () => 
       },
     ],
   };
+  const routingPolicy = await loadAgentRoutingPolicy(repositoryRoot);
 
   const result = await subject.evaluateContextCorpus(root, corpus, {
     repoSha: "e".repeat(40),
+    routingPolicy,
   });
   assert.equal(result.summary.total, 3);
   assert.equal(result.summary.known_owner_top3, 1);
   assert.equal(result.summary.no_match_correct, 1);
+  assert.equal(result.summary.routing_total, 1);
+  assert.equal(result.summary.routing_accuracy, 1);
   assert.equal(result.summary.maximum_context_tokens <= 1200, true);
   assert.equal(result.cases.find((item) => item.id === "ambiguous").passed, true);
 });

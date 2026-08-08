@@ -24,7 +24,7 @@ Authority is resolved in this order:
 5. Code-graph evidence bound to the current Git SHA.
 
 Root `specs/` is legacy reference material. It is not current implementation
-authority and must never appear in an `agent-context.v1` result.
+authority and must never appear in an agent-context result.
 
 The legacy V2-001 specification remains untouched. Its implemented layout,
 ownership, affected-change, client-generation, and gate machinery is reused as
@@ -49,9 +49,18 @@ derived evidence. They are not duplicated in manifests.
 
 ## Task Context
 
-`pnpm repo:context --intent "<task>"` returns at most three candidate modules,
-their match reasons, entry points, example, authority, and focused checks. The
-default Markdown bundle is limited to 1,200 approximate tokens.
+`pnpm repo:context --intent "<task>" --mode plan|implement|review` returns at
+most three candidate modules, their match reasons, entry points, example,
+authority, and focused checks. `agent-context.v2` also returns a deterministic
+task lane, risk reasons, proportional capsule requirement, model route,
+conditional skills, and call envelope. The default Markdown bundle is limited
+to 1,200 approximate tokens. Explicit v1 output remains available during
+migration.
+
+Model and effort selection is owned by
+`tools/repo-layout/config/agent-routing.v1.json`; guides and prompts do not
+maintain another routing table. Ambiguity selects the safer lane. Luna routes
+are evidence-only and read-only.
 
 Graph signatures are included only when a `repo-context-symbols.v1` snapshot
 matches the current Git SHA. Missing, invalid, or stale graph evidence is
@@ -62,6 +71,10 @@ Every protected capability task records one decision:
 - `use`: consume the existing public boundary;
 - `extend`: change the existing owner; or
 - `introduce`: create a new owner with a concrete rationale.
+
+Trivial and standard work does not require a full capsule. Protected capability
+boundaries, migrations, public contracts, cross-spec dependencies, and release
+work require `execution-capsule.v2`.
 
 The operator-facing prompts and dispatch workflow are documented in
 [`docs/agent-guides/module-discovery-playbook.md`](../agent-guides/module-discovery-playbook.md).
@@ -76,3 +89,8 @@ without a material false block.
 
 Blocking is promoted per capability, never globally. Uncatalogued and unresolved
 capabilities remain advisory.
+
+Model routing is also advisory until the capped replay corpus and at least 25
+real task records meet the promotion thresholds. Routing records use
+`agent-routing-evidence.v1`; repository code validates call limits but cannot
+read live weekly allowance.

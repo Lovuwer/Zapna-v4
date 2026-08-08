@@ -1,0 +1,8 @@
+diff --git a/services/core/migrations/202608080001_drop_idempotency.sql b/services/core/migrations/202608080001_drop_idempotency.sql
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ b/services/core/migrations/202608080001_drop_idempotency.sql
+@@ -0,0 +1,2 @@
++DROP TABLE request_idempotency;
++DROP TABLE payment_attempts;

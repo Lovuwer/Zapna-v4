@@ -1,0 +1,230 @@
+{
+  "schema_version": "agent-routing.v1",
+  "routing_mode": "advisory",
+  "protected_capabilities": [
+    "api.contract-source",
+    "api.generated-client",
+    "api.route-registration",
+    "catalog.import-approval",
+    "catalog.import-publish",
+    "catalog.import-workflow",
+    "data.rls-context",
+    "data.tenant-transaction",
+    "notification.transactional-otp",
+    "payment.razorpay",
+    "privacy.pii-log-scrubbing",
+    "request.idempotency",
+    "storage.upload",
+    "storage.upload-safety"
+  ],
+  "high_risk_capabilities": [
+    "data.rls-context",
+    "data.tenant-transaction",
+    "notification.transactional-otp",
+    "payment.razorpay",
+    "privacy.pii-log-scrubbing",
+    "request.idempotency"
+  ],
+  "protected_path_prefixes": [
+    "docs/specs/",
+    "packages/api-contracts/",
+    "packages/api-client-ts/",
+    "services/core/migrations/"
+  ],
+  "high_risk_path_prefixes": [
+    "services/core/migrations/",
+    "services/core/internal/auth",
+    "services/core/internal/db",
+    "services/core/internal/idempotency",
+    "services/core/internal/observability",
+    "services/core/internal/storepayments"
+  ],
+  "release_path_prefixes": [
+    "docs/release/",
+    "scripts/launch/",
+    "scripts/repo/production-readiness"
+  ],
+  "high_risk_terms": [
+    "atomic transaction",
+    "authentication",
+    "authorization",
+    "destructive",
+    "migration",
+    "payment",
+    "pii",
+    "razorpay",
+    "rls",
+    "tenant isolation"
+  ],
+  "release_terms": [
+    "production readiness",
+    "production-ready",
+    "release approval",
+    "release gate"
+  ],
+  "complex_terms": [
+    "architecture",
+    "cross-module",
+    "deadlock",
+    "difficult",
+    "failed terra attempt",
+    "flaky",
+    "implementation failure",
+    "race condition",
+    "repeated failure"
+  ],
+  "trivial_path_prefixes": [
+    "docs/agent-guides/",
+    "docs/research/",
+    "docs/generated/"
+  ],
+  "trivial_terms": [
+    "comment only",
+    "correct prose",
+    "documentation only",
+    "formatting only",
+    "generated output",
+    "mechanical rename",
+    "typo"
+  ],
+  "routes": {
+    "implementation_standard": {
+      "role": "zapna-implementer",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "medium"
+    },
+    "implementation_complex": {
+      "role": "zapna-implementer",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "high"
+    },
+    "review_standard": {
+      "role": "zapna-reviewer",
+      "model": "gpt-5.6-terra",
+      "reasoning_effort": "high"
+    },
+    "review_high_risk": {
+      "role": "zapna-critical-reviewer",
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high"
+    },
+    "planning_escalation": {
+      "role": "zapna-adjudicator",
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "high"
+    },
+    "production_adjudication": {
+      "role": "zapna-adjudicator",
+      "model": "gpt-5.6-sol",
+      "reasoning_effort": "xhigh"
+    },
+    "support": {
+      "role": "zapna-evidence-worker",
+      "model": "gpt-5.6-luna"
+    }
+  },
+  "skill_rules": {
+    "capabilities": {
+      "data.rls-context": [
+        "zapna-with-tenant"
+      ],
+      "data.tenant-transaction": [
+        "zapna-with-tenant"
+      ],
+      "notification.transactional-otp": [
+        "zapna-india-otp-dlt",
+        "zapna-pii-scrubber-india"
+      ],
+      "payment.razorpay": [
+        "zapna-paise-discipline",
+        "zapna-idempotency-pattern"
+      ],
+      "privacy.pii-log-scrubbing": [
+        "zapna-pii-scrubber-india"
+      ],
+      "request.idempotency": [
+        "zapna-idempotency-pattern"
+      ]
+    },
+    "intent": [
+      {
+        "terms": [
+          "add feature",
+          "implement feature",
+          "new behavior",
+          "new endpoint"
+        ],
+        "skills": [
+          "tdd"
+        ]
+      },
+      {
+        "terms": [
+          "bug",
+          "deadlock",
+          "flaky",
+          "race condition",
+          "regression"
+        ],
+        "skills": [
+          "diagnosing-bugs"
+        ]
+      },
+      {
+        "terms": [
+          "architecture",
+          "introduce module",
+          "module boundary",
+          "public interface"
+        ],
+        "skills": [
+          "codebase-design"
+        ]
+      },
+      {
+        "terms": [
+          "benchmark",
+          "current external",
+          "latest",
+          "research"
+        ],
+        "skills": [
+          "research"
+        ]
+      }
+    ]
+  },
+  "focused_check_rules": [
+    {
+      "path_prefix": "tools/repo-layout",
+      "commands": [
+        "pnpm --filter @zapna/repo-layout test",
+        "pnpm repo:context:eval"
+      ]
+    },
+    {
+      "path_prefix": "tools/execution-capsules",
+      "commands": [
+        "node --test tools/execution-capsules/src/*.test.mjs"
+      ]
+    }
+  ],
+  "call_limits": {
+    "maximum_concurrent_subagents": 2,
+    "maximum_implementation_calls": 1,
+    "maximum_review_calls": 1,
+    "maximum_support_calls": 1,
+    "maximum_broad_rereviews": 0,
+    "maximum_narrow_rereviews": 1,
+    "maximum_failed_terra_escalations": 1,
+    "require_user_approval_above_envelope": true
+  },
+  "promotion_requirements": {
+    "minimum_advisory_tasks": 25,
+    "known_owner_top3_rate": 0.95,
+    "maximum_false_positive_rate": 0.05,
+    "protected_fixture_route_rate": 1,
+    "median_standard_weekly_allowance_fraction": 0.02,
+    "maximum_automatic_weekly_allowance_fraction": 0.05
+  }
+}

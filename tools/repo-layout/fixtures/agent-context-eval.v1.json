@@ -1,12 +1,39 @@
 {
   "schema_version": "agent-context-eval.v1",
+  "route_profiles": {
+    "protected-normal": {
+      "task_lane": "protected",
+      "risk_level": "normal",
+      "implementation_model": "gpt-5.6-terra",
+      "implementation_effort": "high",
+      "review_model": "gpt-5.6-terra",
+      "review_effort": "high"
+    },
+    "protected-high": {
+      "task_lane": "protected",
+      "risk_level": "high",
+      "implementation_model": "gpt-5.6-terra",
+      "implementation_effort": "high",
+      "review_model": "gpt-5.6-sol",
+      "review_effort": "high"
+    },
+    "standard-normal": {
+      "task_lane": "standard",
+      "risk_level": "normal",
+      "implementation_model": "gpt-5.6-terra",
+      "implementation_effort": "medium",
+      "review_model": "gpt-5.6-terra",
+      "review_effort": "high"
+    }
+  },
   "cases": [
     {
       "id": "known-api-contract-openapi",
       "intent": "Update the canonical OpenAPI contract snapshot.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "packages.api-contracts"
+        "module_id": "packages.api-contracts",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -14,7 +41,8 @@
       "intent": "Change the API schema compatibility baseline.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "packages.api-contracts"
+        "module_id": "packages.api-contracts",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -22,7 +50,8 @@
       "intent": "Reuse the generated TypeScript API client.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "packages.api-client-ts"
+        "module_id": "packages.api-client-ts",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -30,7 +59,8 @@
       "intent": "Add an application call through the supported frontend transport.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "packages.api-client-ts"
+        "module_id": "packages.api-client-ts",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -38,7 +68,8 @@
       "intent": "Run tenant database work inside the tenant transaction boundary.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.db"
+        "module_id": "core.db",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -46,7 +77,8 @@
       "intent": "Use WithTenant for Postgres queries with the RLS context.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.db"
+        "module_id": "core.db",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -54,7 +86,8 @@
       "intent": "Register a new HTTP API endpoint in the route registry.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.api"
+        "module_id": "core.api",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -62,7 +95,8 @@
       "intent": "Extend the standard response envelope on a registered route.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.api"
+        "module_id": "core.api",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -70,7 +104,8 @@
       "intent": "Approve a catalog import and publish the catalog.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.catalog-import"
+        "module_id": "core.catalog-import",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -78,7 +113,8 @@
       "intent": "Apply the approved stock import workflow.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.catalog-import"
+        "module_id": "core.catalog-import",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -86,7 +122,8 @@
       "intent": "Validate a stock sheet upload before S3 storage.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.uploads"
+        "module_id": "core.uploads",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -94,7 +131,8 @@
       "intent": "Add upload content detection and malware scanning.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.uploads"
+        "module_id": "core.uploads",
+        "route_profile": "protected-normal"
       }
     },
     {
@@ -102,7 +140,8 @@
       "intent": "Verify a Razorpay payment webhook signature.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.store-payments"
+        "module_id": "core.store-payments",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -110,7 +149,8 @@
       "intent": "Create a Razorpay refund provider request.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.store-payments"
+        "module_id": "core.store-payments",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -118,7 +158,8 @@
       "intent": "Handle a duplicate request by replaying its idempotency result.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.idempotency"
+        "module_id": "core.idempotency",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -126,7 +167,8 @@
       "intent": "Store the response for an idempotency key.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.idempotency"
+        "module_id": "core.idempotency",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -134,7 +176,8 @@
       "intent": "Send OTP through MSG91 for an authentication step up.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.auth-step-up"
+        "module_id": "core.auth-step-up",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -142,7 +185,8 @@
       "intent": "Normalize the phone number before authentication OTP delivery.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.auth-step-up"
+        "module_id": "core.auth-step-up",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -150,7 +194,8 @@
       "intent": "Scrub PII from structured logs.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.observability"
+        "module_id": "core.observability",
+        "route_profile": "protected-high"
       }
     },
     {
@@ -158,77 +203,88 @@
       "intent": "Redact unsafe operational fields from telemetry.",
       "expected": {
         "kind": "known-owner",
-        "module_id": "core.observability"
+        "module_id": "core.observability",
+        "route_profile": "protected-high"
       }
     },
     {
       "id": "ambiguous-contract-and-client",
       "intent": "Change the OpenAPI contract and regenerate the TypeScript API client.",
       "expected": {
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "route_profile": "protected-normal"
       }
     },
     {
       "id": "ambiguous-tenant-idempotency",
       "intent": "Use a tenant database transaction for idempotent request replay.",
       "expected": {
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "route_profile": "protected-high"
       }
     },
     {
       "id": "ambiguous-upload-import",
       "intent": "Use the stock sheet upload with catalog import approval.",
       "expected": {
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "route_profile": "protected-normal"
       }
     },
     {
       "id": "ambiguous-payment-idempotency",
       "intent": "Use request idempotency with a Razorpay payment webhook.",
       "expected": {
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "route_profile": "protected-high"
       }
     },
     {
       "id": "ambiguous-otp-observability",
       "intent": "Use the PII scrubber with OTP phone authentication.",
       "expected": {
-        "kind": "ambiguous"
+        "kind": "ambiguous",
+        "route_profile": "protected-high"
       }
     },
     {
       "id": "no-match-satellite",
       "intent": "Decode satellite telemetry frames.",
       "expected": {
-        "kind": "no-match"
+        "kind": "no-match",
+        "route_profile": "standard-normal"
       }
     },
     {
       "id": "no-match-robot",
       "intent": "Build warehouse robot firmware motion control.",
       "expected": {
-        "kind": "no-match"
+        "kind": "no-match",
+        "route_profile": "standard-normal"
       }
     },
     {
       "id": "no-match-loyalty",
       "intent": "Create a loyalty points recommendation engine.",
       "expected": {
-        "kind": "no-match"
+        "kind": "no-match",
+        "route_profile": "standard-normal"
       }
     },
     {
       "id": "no-match-video",
       "intent": "Add a video transcoding pipeline.",
       "expected": {
-        "kind": "no-match"
+        "kind": "no-match",
+        "route_profile": "standard-normal"
       }
     },
     {
       "id": "no-match-kubernetes",
       "intent": "Implement a Kubernetes autoscaler controller.",
       "expected": {
-        "kind": "no-match"
+        "kind": "no-match",
+        "route_profile": "standard-normal"
       }
     }
   ]

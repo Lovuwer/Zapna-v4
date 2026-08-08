@@ -9,16 +9,19 @@ structural checks to prevent unjustified parallel implementations.
 ## Delivery
 
 1. Extend `tools/repo-layout` with manifest validation, generated catalog
-   output, intent retrieval, SHA-bound graph enrichment, and a 30-intent
-   evaluation harness.
+   output, intent retrieval, SHA-bound graph enrichment, cost-aware task
+   routing, and a 30-intent evaluation harness.
 2. Catalog the initial API, tenant/database, route, import, upload, payment,
    idempotency, OTP, and PII-scrubbing boundaries without moving product code.
-3. Extend execution capsules additively to `execution-capsule.v2` while
-   retaining v1 compatibility.
-4. Add the repository `zapna-module-discovery` skill for coordinator and
-   subagent task preparation.
+3. Reserve full `execution-capsule.v2` readiness for protected and release
+   lanes while retaining v1 compatibility.
+4. Make `repo:context` the single front door; keep
+   `zapna-module-discovery` as a thin routing skill.
 5. Add catalog validation to affected-change selection and CI. Keep duplicate
    enforcement advisory until evaluation and 25-capsule requirements pass.
+6. Route bounded implementation to Terra, final standard review to a separate
+   Terra-high reviewer, high-risk review to Sol-high, and cheap read-only
+   evidence work to Luna-low/medium under a fixed call envelope.
 
 ## Verification
 
@@ -33,5 +36,5 @@ structural checks to prevent unjustified parallel implementations.
 ## Rollout State
 
 Catalog correctness and generated-document drift are blocking. Capability reuse
-decisions are advisory until the evaluation thresholds and 25-capsule evidence
-requirement are both satisfied.
+and model routing decisions are advisory until the evaluation thresholds and
+25-task evidence requirement are both satisfied.

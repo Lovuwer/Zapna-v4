@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.internal/schemas/agent-routing-evidence.v1.schema.json",
+  "title": "Zapna agent routing evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "task_id",
+    "repo_sha",
+    "catalog_digest",
+    "task_lane",
+    "risk_level",
+    "peak_concurrent_calls",
+    "calls",
+    "rereviews",
+    "outcome",
+    "user_authorized_overage"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "agent-routing-evidence.v1"
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "repo_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "catalog_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "task_lane": {
+      "enum": [
+        "trivial",
+        "standard",
+        "protected",
+        "release"
+      ]
+    },
+    "risk_level": {
+      "enum": [
+        "normal",
+        "high"
+      ]
+    },
+    "peak_concurrent_calls": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "calls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "model",
+          "reasoning_effort",
+          "read_only",
+          "outcome",
+          "confirmed_findings",
+          "rerun_kind"
+        ],
+        "properties": {
+          "role": {
+            "enum": [
+              "zapna-implementer",
+              "zapna-reviewer",
+              "zapna-critical-reviewer",
+              "zapna-adjudicator",
+              "zapna-evidence-worker"
+            ]
+          },
+          "model": {
+            "enum": [
+              "gpt-5.6-terra",
+              "gpt-5.6-sol",
+              "gpt-5.6-luna"
+            ]
+          },
+          "reasoning_effort": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "enum": [
+              "completed",
+              "failed",
+              "blocked",
+              "cancelled"
+            ]
+          },
+          "confirmed_findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rerun_kind": {
+            "enum": [
+              "none",
+              "narrow_rereview",
+              "terra_to_sol_escalation"
+            ]
+          }
+        }
+      }
+    },
+    "rereviews": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "broad",
+        "narrow",
+        "reason"
+      ],
+      "properties": {
+        "broad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "failed",
+        "blocked",
+        "cancelled"
+      ]
+    },
+    "usage_observation": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "user_authorized_overage": {
+      "type": "boolean"
+    }
+  }
+}

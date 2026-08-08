@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import { access, readFile, readdir } from "node:fs/promises";
 import { dirname, join, normalize, relative, sep } from "node:path";
 import { promisify } from "node:util";
+import {
+  buildTaskRouting,
+  loadAgentRoutingPolicy,
+} from "./agent-routing.mjs";
 
 const execFileAsync = promisify(execFile);
 const MANIFEST_NAME = "module.manifest.json";
@@ -93,6 +97,7 @@ export async function buildAgentContext(root, query, options = {}) {
     .filter((module) => module.status !== "deprecated")
     .map((module) => scoreModule(module, query))
     .filter((candidate) => candidate.score >= MIN_CANDIDATE_SCORE)
+    .filter((candidate) => candidateMatchesPathScope(candidate, query.path))
     .sort(compareCandidates);
   const candidates = scored.slice(0, 3).map(toContextCandidate);
   const warnings = [];
@@ -121,7 +126,7 @@ export async function buildAgentContext(root, query, options = {}) {
       .map((authority) => authority.path),
   )].sort();
 
-  return {
+  const baseContext = {
     schema_version: "agent-context.v1",
     repo_sha: repoSha,
     catalog_digest: catalog.digest,
@@ -136,6 +141,24 @@ export async function buildAgentContext(root, query, options = {}) {
     warnings: [...new Set(warnings)],
     decision_required: "use | extend | introduce",
   };
+  const wantsV2 = query.schemaVersion !== "agent-context.v1"
+    && (query.mode || query.schemaVersion === "agent-context.v2");
+  if (!wantsV2) return baseContext;
+
+  const mode = query.mode ?? "implement";
+  const routingPolicy = options.routingPolicy ?? await loadAgentRoutingPolicy(root);
+  const routedContext = {
+    ...baseContext,
+    schema_version: "agent-context.v2",
+    query: {
+      ...baseContext.query,
+      mode,
+    },
+  };
+  return {
+    ...routedContext,
+    ...buildTaskRouting(routedContext, routingPolicy),
+  };
 }
 
 export function renderAgentContextMarkdown(context, options = {}) {
@@ -149,6 +172,46 @@ export function renderAgentContextMarkdown(context, options = {}) {
     `- Module decision: **${context.decision_required}**`,
     `- Intent: ${context.query.intent}`,
   ];
+
+  if (context.schema_version === "agent-context.v2") {
+    lines.push(
+      `- Workflow: **${context.task_lane}** / **${context.risk_level} risk** (${context.routing_mode})`,
+      `- Capsule: **${context.capsule_requirement}**`,
+    );
+    if (context.implementation_route) {
+      lines.push(`- Implementation: ${formatRoute(context.implementation_route)}`);
+    }
+    if (context.review_route.required) {
+      lines.push(`- Review: ${formatRoute(context.review_route)}`);
+    } else {
+      lines.push("- Review: none");
+    }
+    if (context.planning_route.required) {
+      lines.push(
+        `- Planning/adjudication: ${formatRoute(context.planning_route)}`
+        + (context.planning_route.human_decision_required ? " plus human decision" : ""),
+      );
+    }
+    lines.push(
+      `- Optional evidence worker: ${formatRoute(context.support_route)}; `
+      + `read-only; maximum ${context.support_route.maximum_calls}`,
+    );
+    if (context.risk_reasons.length > 0) {
+      lines.push(`- Route reasons: ${context.risk_reasons.map((reason) => `\`${reason}\``).join(", ")}`);
+    }
+    if (context.required_skills.length > 0) {
+      lines.push(`- Skills: ${context.required_skills.map((skill) => `\`${skill}\``).join(", ")}`);
+    }
+    if (context.focused_checks.length > 0) {
+      lines.push(`- Focused checks: ${context.focused_checks.map((command) => `\`${command}\``).join(", ")}`);
+    }
+    lines.push(
+      `- Agent envelope: ${context.agent_call_limits.maximum_implementation_calls} implementation, `
+      + `${context.agent_call_limits.maximum_review_calls} review, `
+      + `${context.agent_call_limits.maximum_support_calls} evidence, `
+      + `${context.agent_call_limits.maximum_broad_rereviews} broad rereview`,
+    );
+  }
 
   if (context.warnings.length > 0) {
     lines.push(`- Warnings: ${context.warnings.map((warning) => `\`${warning}\``).join(", ")}`);
@@ -252,10 +315,18 @@ export async function evaluateContextCorpus(root, corpus, options = {}) {
 
   const results = [];
   for (const item of corpus.cases) {
+    const expectedRoute = item.expected?.route
+      ?? corpus.route_profiles?.[item.expected?.route_profile];
+    if (item.expected?.route_profile && !expectedRoute) {
+      throw new Error(
+        `evaluation case ${item.id} references missing route profile ${item.expected.route_profile}`,
+      );
+    }
     const context = await buildAgentContext(root, {
       intent: item.intent,
       ...(item.spec ? { spec: item.spec } : {}),
       ...(item.path ? { path: item.path } : {}),
+      ...(expectedRoute ? { mode: item.mode ?? "implement" } : {}),
     }, {
       ...options,
       catalog,
@@ -269,11 +340,24 @@ export async function evaluateContextCorpus(root, corpus, options = {}) {
     } else if (item.expected?.kind === "no-match") {
       passed = context.warnings.includes("no_match") && candidateIDs.length === 0;
     }
+    const discoveryPassed = passed;
+    const routePassed = !expectedRoute || routeMatches(context, expectedRoute);
+    passed = discoveryPassed && routePassed;
     results.push({
       id: item.id,
       expected: item.expected,
       candidates: candidateIDs,
       warnings: context.warnings,
+      discovery_passed: discoveryPassed,
+      route_passed: routePassed,
+      ...(context.schema_version === "agent-context.v2"
+        ? {
+            task_lane: context.task_lane,
+            risk_level: context.risk_level,
+            implementation_route: context.implementation_route,
+            review_route: context.review_route,
+          }
+        : {}),
       context_tokens: Math.ceil(renderAgentContextMarkdown(context, { budgetTokens: 1200 }).length / 4),
       passed,
     });
@@ -282,12 +366,22 @@ export async function evaluateContextCorpus(root, corpus, options = {}) {
   const known = results.filter((item) => item.expected?.kind === "known-owner");
   const ambiguous = results.filter((item) => item.expected?.kind === "ambiguous");
   const noMatch = results.filter((item) => item.expected?.kind === "no-match");
-  const knownPassed = known.filter((item) => item.passed).length;
-  const ambiguousPassed = ambiguous.filter((item) => item.passed).length;
-  const noMatchPassed = noMatch.filter((item) => item.passed).length;
+  const routed = results.filter((item) => item.expected?.route || item.expected?.route_profile);
+  const protectedRouted = routed.filter((item) => {
+    const expectedRoute = item.expected?.route
+      ?? corpus.route_profiles?.[item.expected?.route_profile];
+    return expectedRoute?.task_lane === "protected" || expectedRoute?.task_lane === "release";
+  });
+  const knownPassed = known.filter((item) => item.discovery_passed).length;
+  const ambiguousPassed = ambiguous.filter((item) => item.discovery_passed).length;
+  const noMatchPassed = noMatch.filter((item) => item.discovery_passed).length;
+  const routedPassed = routed.filter((item) => item.route_passed).length;
+  const protectedRoutedPassed = protectedRouted.filter((item) => item.route_passed).length;
   const falsePositives = noMatch.length - noMatchPassed;
   const top3Rate = ratio(knownPassed, known.length);
   const falsePositiveRate = ratio(falsePositives, noMatch.length);
+  const routingRate = ratio(routedPassed, routed.length);
+  const protectedRoutingRate = ratio(protectedRoutedPassed, protectedRouted.length);
   const maximumContextTokens = Math.max(0, ...results.map((item) => item.context_tokens));
 
   return {
@@ -298,6 +392,8 @@ export async function evaluateContextCorpus(root, corpus, options = {}) {
       && falsePositiveRate <= 0.05
       && ambiguousPassed === ambiguous.length
       && noMatchPassed === noMatch.length
+      && routingRate === 1
+      && protectedRoutingRate === 1
       && maximumContextTokens <= 1200
       ? "pass"
       : "fail",
@@ -313,6 +409,12 @@ export async function evaluateContextCorpus(root, corpus, options = {}) {
       no_match_correct: noMatchPassed,
       false_positives: falsePositives,
       false_positive_rate: falsePositiveRate,
+      routing_total: routed.length,
+      routing_correct: routedPassed,
+      routing_accuracy: routingRate,
+      protected_routing_total: protectedRouted.length,
+      protected_routing_correct: protectedRoutedPassed,
+      protected_routing_accuracy: protectedRoutingRate,
       maximum_context_tokens: maximumContextTokens,
     },
     cases: results,
@@ -585,6 +687,14 @@ function compareCandidates(left, right) {
   return right.score - left.score || left.module.id.localeCompare(right.module.id);
 }
 
+function candidateMatchesPathScope(candidate, queryPath) {
+  if (!queryPath) return true;
+  const normalizedQueryPath = normalizeRepoPath(queryPath);
+  const queryRoot = normalizedQueryPath.split("/")[0];
+  const moduleRoot = normalizeRepoPath(candidate.module.path).split("/")[0];
+  return queryRoot === moduleRoot || candidate.reasons.some(isDirectMatchReason);
+}
+
 function toContextCandidate(candidate) {
   return {
     module_id: candidate.module.id,
@@ -790,6 +900,24 @@ function formatSymbolPath(value) {
 function plainSymbolPath(value) {
   if (!value) return "none";
   return `${value.path}#${value.symbol}`;
+}
+
+function formatRoute(route) {
+  return `\`${route.role}\` using \`${route.model}\` at \`${route.reasoning_effort}\``;
+}
+
+function routeMatches(context, expected) {
+  return context.schema_version === "agent-context.v2"
+    && (!expected.task_lane || context.task_lane === expected.task_lane)
+    && (!expected.risk_level || context.risk_level === expected.risk_level)
+    && (!expected.implementation_model
+      || context.implementation_route?.model === expected.implementation_model)
+    && (!expected.implementation_effort
+      || context.implementation_route?.reasoning_effort === expected.implementation_effort)
+    && (!expected.review_model
+      || context.review_route?.model === expected.review_model)
+    && (!expected.review_effort
+      || context.review_route?.reasoning_effort === expected.review_effort);
 }
 
 function escapeTable(value) {

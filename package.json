@@ -31,6 +31,7 @@
     "repo:catalog:generate": "node tools/repo-layout/src/catalog-cli.mjs generate",
     "repo:context": "node tools/repo-layout/src/context-cli.mjs",
     "repo:context:eval": "node tools/repo-layout/src/context-eval-cli.mjs",
+    "repo:routing-evidence:validate": "node tools/repo-layout/src/routing-evidence-cli.mjs",
     "repo:toolchain": "node tools/repo-toolchain/src/cli.mjs",
     "repo:format": "node tools/repo-layout/src/deferred-gate.mjs repo:format V2-001-03 Platform/SRE",
     "repo:lint": "node tools/repo-layout/src/lint-cli.mjs",

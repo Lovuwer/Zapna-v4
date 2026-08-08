@@ -1,301 +1,58 @@
 # Zapna Agent Instructions
 
-These instructions apply to the entire repository unless a deeper `AGENTS.md`
-overrides them.
+These rules apply repository-wide unless a nearer `AGENTS.md` narrows them.
 
-## First Rule: You Are Not Alone
+## Safety
 
-You are not alone in this repo. Other humans and parallel agents may be working
-at the same time.
+- Other humans and agents may be working here. Preserve changes you did not
+  make, leave unrelated dirty files alone, and keep commits scoped.
+- Never use destructive Git or filesystem cleanup unless the user explicitly
+  requests the exact operation. Report path conflicts instead of guessing.
+- Do not expose secrets, credentials, PII, or payment data in code, fixtures,
+  prompts, commands, or logs.
 
-- Do not revert, reset, delete, rename, or overwrite changes you did not make.
-- Do not run `git reset --hard`, `git checkout -- <path>`, `git clean`, or
-  destructive cleanup commands unless the user explicitly asks for that exact
-  operation.
-- If another agent or the user changed files in your area, read those changes
-  and work with them.
-- If unrelated files are dirty, leave them alone.
-- If a conflict makes your task impossible, stop and report the conflict with
-  exact paths instead of guessing.
-- Keep commits scoped to the files you intentionally changed.
+## Authority And Task Context
 
-## Required Work Habits
+- `docs/specs/` is the only current product-specification authority. Root
+  `specs/` is legacy and excluded unless a future accepted change activates it.
+- Before nontrivial planning, implementation, or review, run:
 
-- Read the relevant spec and plan before implementing. (Zapna-v3-master/specs don't use this spec folder, use this : C:\Users\Joel\Documents\Zapna-v3-master\docs\specs)
-- For V2 work, read `docs/agent-guides/v2-foundation-spec-usage.md`
-  before implementing or reviewing; record the owning foundation spec and any
-  forbidden dependencies in the plan or review evidence.
-- Build on the already accepted foundation before adding new scaffolding:
-  search the existing apps, packages, services, routes, specs, and plans first,
-  then extend the established foundation instead of creating parallel clients,
-  adapters, services, dashboards, schemas, or workflows.
-- Before spawning implementation or review work for a shared capability, run
-  `pnpm repo:context --intent "<task>"` with known `--spec` and `--path` hints,
-  embed the result in the task, and require a `use`, `extend`, or `introduce`
-  module decision. Use the `zapna-module-discovery` skill and
-  `docs/agent-guides/module-discovery-playbook.md` for this workflow.
-- Prefer small, reviewable changes over broad rewrites.
-- Follow the existing project structure and naming before inventing new
-  patterns.
-- Use `rg` or `rg --files` for searching when available.
-- Use structured parsers and typed tooling instead of ad hoc text munging when
-  the codebase provides a safer option.
-- Do not introduce placeholders such as `TODO`, `TBD`, "implement later", or
-  vague "handle edge cases" instructions in production-facing work.
-- Do not claim completion until verification has actually run.
+  ```text
+  pnpm repo:context --intent "<task>" --mode plan|implement|review \
+    [--spec V2-NNN] [--path <likely-path>]
+  ```
 
-## Execution Capsules And Readiness
+- Treat the result as the task brief: read its current authorities and selected
+  entry points, declare `use`, `extend`, or `introduce`, load only its required
+  skills, follow its agent envelope, and run its focused checks.
+- Resolve `ambiguous_ownership` before editing. `no_match` never manufactures
+  an owner. `stale_graph` means optional graph evidence was omitted.
 
-The default unit of implementation is a **ready execution capsule**, not an
-entire specification or release train.
+## Implementation And Capsules
 
-A ready capsule has:
+- Reuse or extend current modules before introducing a capability. New
+  capability boundaries require a rationale and manifest.
+- Trivial and standard lanes do not require a full execution capsule.
+  Protected and release lanes do. For a full capsule, run
+  `pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>` and stop on
+  `NOT_READY`.
+- Keep work bounded. Split oversized work instead of increasing model effort
+  or discovering unrelated foundation work inside the task.
 
-- one owning authority;
-- no more than 12 explicitly listed production or test files;
-- no more than one migration;
-- no more than one shared contract surface;
-- no unresolved cross-spec dependency;
-- one focused unit gate and one focused integration gate; and
-- external staging, approval, provider, rollback, and E2E evidence assigned to
-  batch, milestone, or release gates instead of capsule completion.
+## Verification And Review
 
-Before implementation, run:
+- Do not claim completion without fresh commands, exit codes, and relevant
+  pass/fail output. Use `pnpm repo:verify:changed --base <SHA>` for affected
+  checks and `pnpm repo:evidence-decision --input <file>` only for expensive or
+  unclear reruns.
+- Behavioral work receives the independent final-diff review emitted by the
+  task brief. Prove findings, repair confirmed P0-P2 findings in one batch,
+  narrowly rereview P0/P1, confirm P2 directly, and leave P3 nonblocking.
+- Implementers and reviewers cannot approve their own work or production
+  readiness. Humans retain release approval.
 
-```text
-pnpm repo:spec-ready <SPEC_ID> --capsule <capsule.json>
-```
+## Git
 
-The result is `READY` or `NOT_READY`. A `NOT_READY` capsule is not an
-implementation task. Record its machine-readable missing prerequisites and
-queue a separate owning capsule. Do not discover and implement unrelated
-foundation work inside the consumer capsule.
-
-Large specifications may require multiple capsules. Measure and review each
-capsule independently, then run shared and release gates once at their assigned
-integration boundary.
-
-## Long-Term Maintainability
-
-Long term maintainability is a core priority. If you add new functionality,
-first check if there is shared logic that can be extracted to a separate
-module. Duplicate logic across multiple files is a code smell and should be
-avoided. Don't be afraid to change existing code. Don't take shortcuts by just
-adding local logic to solve a problem.
-
-## Verification Before Completion
-
-Every implementation agent must use the `verification-before-completion`
-discipline before claiming anything is complete, fixed, passing, or production
-ready.
-
-For every completed capsule, record:
-
-- the exact command run,
-- the exit code,
-- the relevant pass/fail summary,
-- artifact paths or report paths when produced,
-- any command that could not run and the exact blocker.
-
-Verification has four tiers:
-
-- `edit`: format, compile/typecheck, changed-package unit and static checks;
-- `capsule`: one focused unit and one focused integration gate;
-- `batch`: migration, security, contract generation/drift and combined-package
-  gates;
-- `milestone`: full stack, external provider, browser walkthrough and release
-  evidence.
-
-Implementation owners run edit and capsule gates. The root integration owner
-runs batch gates once after their inputs merge. Milestone gates run once at the
-release boundary. A command blocks only the completion level to which it is
-assigned. Agent confidence is not evidence.
-
-Machine-generated worker receipts keyed by tree SHA, command digest, worker
-image and fixture digest are fresh evidence when all four inputs still match.
-Do not rerun an expensive gate after documentation or unrelated source changes
-that do not change those inputs.
-
-### Time-Aware Evidence Reuse
-
-Before every verification command, classify it as:
-
-- `REUSE_VALID_EVIDENCE`;
-- `RUN_FOCUSED_VERIFICATION`; or
-- `RUN_FULL_GATE`.
-
-Use `pnpm repo:evidence-decision --input <decision-input.json>` for expensive
-commands and whenever reuse is not obvious. Evidence remains valid when the
-command, relevant production and test hashes, dependency lock, generated
-artifacts, migration head, fixture digest, worker image and tool versions are
-equivalent. A documentation, evidence, review-record, commit-message, worker
-restart or unrelated-source change does not invalidate matching evidence.
-
-If an SSH client disconnects, inspect durable job status before rerunning.
-When exact head binding is unavailable, compare the relevant input hashes
-before deciding. A verbal claim without logs and an exit code is not reusable
-evidence.
-
-Use focused verification for bounded repairs. Run a full gate only when its
-relevant dependency or authority surface changed, the previous invocation is
-incomplete or superseded, or an accepted plan reserves one final exact-
-candidate gate. Before any command expected to exceed 60 seconds, record why
-it can change the current decision and why a cheaper command is insufficient.
-Never rerun an expensive command solely to attach evidence to a newer commit
-or evidence document.
-
-## MODEL-ORCHESTRATION: Agent And Model Workflow
-
-Before selecting models, dispatching implementation or review agents,
-adjudicating findings, or deciding production readiness, read
-[`docs/agent-guides/model-orchestration.md`](docs/agent-guides/model-orchestration.md).
-
-- Planning and planning-related discovery subagents use `gpt-5.6-terra` with
-  reasoning effort `xhigh`.
-- Implementation subagents use `gpt-5.6-luna` with reasoning effort `max`,
-  including auth, authorization, RLS, migrations, payments, privacy,
-  destructive operations and atomic transactions.
-- Required capsule code review uses a separate `gpt-5.6-luna` agent with
-  reasoning effort `xhigh`. Independent plan review, architecture
-  adjudication, and production-readiness work use a separate `gpt-5.6-luna`
-  agent with reasoning effort `max`.
-- Do not spawn Sol, `codex-auto-review`, GPT-5.4, or GPT-5.5 for repository
-  tasks. Do not use Terra as the implementation owner or Luna as the planning
-  owner.
-- Review independence is still mandatory: a Luna implementation agent cannot
-  review or approve its own work; dispatch a separate Luna reviewer at the
-  required effort.
-- Use deterministic checks without agent review for trivial non-behavioral
-  changes.
-- Reviewer findings must be reproduced or proven before repair.
-- Reviewers cannot approve their own implementation.
-- Parallelize independent work, but serialize overlapping edits and
-  resource-contended verification.
-- P0/P1 findings restart affected verification and capsule rereview. P2
-  findings receive focused repair, reproduction and narrow confirmation only.
-  P3 findings are recorded and nonblocking.
-
-## Code Review Model Policy
-
-After an implementation owner finishes and verifies behavioral work, one
-separate Luna reviewer reviews the final capsule diff against the relevant plan
-and spec before it is treated as review-clean. Use reasoning effort `xhigh` for
-capsule code review. Use a separate Luna-max reviewer for independent plan
-review, architecture disputes, and production-readiness work.
-
-Use a second reviewer only when there are two genuinely independent high-risk
-surfaces or a confirmed architecture dispute. Do not review plans, plan
-repairs, evidence prose, deterministic generated output, and each intermediate
-commit as separate release artifacts. Review the final capsule diff. Fix valid
-findings in one batch. P0/P1 findings receive affected capsule rereview; P2
-findings receive narrow confirmation of the repaired invariant. Do not chase
-stylistic nits or low-value perfection. If the required Luna review tier is
-unavailable, stop that review lane and record the blocker; do not substitute
-another model.
-
-Independent code review is required review input, not automatic production
-approval. Implementation agents still cannot self-approve production
-readiness. Do not use `gpt-5.4-mini` for required code-review loops.
-
-## PONYTAIL-FULL: Minimal Implementation Discipline
-
-For coding, refactoring, review, and design work, use the `ponytail` skill at
-`full` level. Reuse existing project logic, the standard library/native
-platform, and installed dependencies before writing the minimum new code.
-Ponytail must not weaken validation, security, privacy, tenant isolation,
-failure handling, or required verification. Implementation agents run focused
-red/green tests and affected-package gates only. The root orchestrator owns the
-one final plan-required full verification run after all prerequisites exist;
-reviewers reuse recorded evidence and run only focused reproductions for
-confirmed material findings.
-
-## Repository Completion And Production Readiness
-
-Implementation agents cannot self-approve production readiness.
-
-Use these completion states:
-
-- `REPO_COMPLETE`: code, capsule verification and independent slice review
-  passed; safe to merge for the declared capsule.
-- `RELEASE_BLOCKED`: repository work is complete, but staging, rollback,
-  telemetry, operational approval or release evidence remains.
-- `EXTERNAL_E2E_BLOCKED`: repository work is complete, but external provider
-  credentials or systems prevent E2E verification.
-
-Missing release or external evidence does not reopen or block repository-
-complete code. Record it in run state and continue other ready capsules.
-
-Independent production-readiness review happens only at an explicitly assigned
-milestone or release boundary. The reviewer decides whether the combined
-release result is production ready.
-
-Allowed reviewer verdicts:
-
-- `APPROVE_PRODUCTION_READY`
-- `BLOCK_NOT_PRODUCTION_READY`
-
-Conditional approval counts as `BLOCK_NOT_PRODUCTION_READY`.
-
-Production ready means the combined release is safe to operate for its stated
-scope, with security, privacy, rollback, observability, release evidence,
-ownership, and failure behavior handled. `REPO_COMPLETE` is merge readiness,
-not a claim of production readiness.
-
-## Zapna V2 Direction
-
-- Current Phase 1 direction is one-supermarket BYO stock-source/import
-  foundation. The active path is upload/import/validate/approve/publish into
-  Zapna canonical catalog and stock, built on the accepted V2 foundations
-  already present in the repo.
-- The active Phase 1 foundations are V2-001, V2-004, V2-026, and V2-050.
-  Do not create parallel foundations when one of these specs already owns the
-  needed release, API, auth, or generated-client concern.
-- V2-048 is partial/non-foundational for Phase 1. Do not use V2-048 feature
-  flags, kill switches, rollout APIs, SDKs, experiment scaffolding, or related
-  evidence as a dependency or blocker for Phase 1 implementation work unless an
-  accepted future spec explicitly reopens that scope.
-- Do not introduce live POS/ERP adapters, local agents, Tally writeback,
-  PhonePe active payments, standalone platform admin, route optimization, 3PL,
-  Meilisearch service, or automatic reconciliation in Phase 1 unless an accepted
-  future spec explicitly reopens that scope.
-- Do not introduce Frappe, ERPNext, or POSNext runtime scaffold unless an
-  accepted future spec explicitly reopens that scope.
-- Razorpay is the active payment provider direction. Do not introduce legacy
-  payment-provider naming into new active implementation work.
-- V2-001 is repo infrastructure and release engineering only. Do not add
-  catalog, checkout, inventory, auth, notification, payment, reservation, or
-  other product-domain behavior under V2-001.
-
-## Canonical V2-001 Paths
-
-Use these mobile app paths when working on V2-001:
-
-- `apps/customer-app`
-- `apps/picker-app`
-- `apps/rider-app`
-
-Do not rename them to `customer-mobile`, `picker-mobile`, or `rider-mobile`.
-
-## Script Policy
-
-- Prefer Node/TypeScript repo tools for cross-platform gates.
-- Add shell scripts only when there is a clear reason.
-- Shell scripts must be lintable, deterministic, non-destructive, and safe to
-  run from a clean checkout.
-- Do not put secrets in scripts, logs, examples, fixtures, or command output.
-- Windows developers must have a documented PowerShell or Node/TypeScript path
-  for required local workflows.
-
-## Git And Commit Policy
-
-- Check `git status --short` before editing and before committing.
-- Use one worktree per execution capsule for planning, implementation, repair
-  and final review evidence. Do not create separate worktrees for each activity.
-- A reviewed dependency head may be used before it reaches `main` when the
-  coordinator supplies its exact SHA and merge order. Base the dependent branch
-  on that head and prove dependency ancestry before final integration.
-- Stage only intended files.
-- Do not commit unrelated untracked files.
-- Use concise commit messages that describe the actual change.
-- If the user asks for a commit, make the commit after verification and report
-  the commit hash.
+- Check `git status --short` before editing and committing.
+- Stage only intended files. Do not commit unrelated untracked files.
+- If the user requests a commit, verify first and report the commit hash.

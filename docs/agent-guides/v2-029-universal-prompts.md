@@ -3,15 +3,15 @@
 This file is a compatibility shim for historical V2-029 plans. Do not copy its
 former implementation/review prompts.
 
-Use:
+Start from the active V2-029 spec, plan index, and assigned capsule, then run:
 
-1. [`phase1-universal-agent-prompt.md`](phase1-universal-agent-prompt.md) for
-   invocation shape and execution rules;
-2. [`execution-capsules.md`](execution-capsules.md) for readiness, gate tiers,
-   run state and completion states;
-3. [`model-orchestration.md`](model-orchestration.md) for current model effort
-   and review routing; and
-4. the active V2-029 spec, plan index and assigned capsule.
+```text
+pnpm repo:context --intent "<task>" --mode plan|implement|review \
+  --spec V2-029 [--path <likely-path>]
+```
+
+The result owns invocation shape, model routing, focused checks, and skills.
+Use [`execution-capsules.md`](execution-capsules.md) for full-capsule mechanics.
 
 Before V2-029 implementation, create a bounded capsule and run:
 
