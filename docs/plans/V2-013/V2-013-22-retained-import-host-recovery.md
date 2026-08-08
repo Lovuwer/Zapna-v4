@@ -11,9 +11,9 @@ final real workbook walkthrough.
 
 **Architecture:** Extend the existing V2-013 host launcher with a fail-closed,
 pre-mutation X.509 preflight and explicit stored-state reconciliation. Keep
-certificate creation, Kratos sessions, TOTP, and device bindings in the
-existing V2-026 disposable fixture; V2-013 only validates and composes those
-resources.
+certificate creation, Kratos sessions, TOTP, device bindings, and exact
+test-only product-authority hydration in the existing V2-026 disposable
+fixture; V2-013 only validates and composes those resources.
 
 **Tech Stack:** Node.js ESM, Node `X509Certificate`, Docker, PostgreSQL,
 Next.js, the existing V2-026 fixture, and the `zapna-cloud-worker`.
@@ -34,6 +34,10 @@ Next.js, the existing V2-026 fixture, and the `zapna-cloud-worker`.
 - Creator, approver, and dashboard loopback ports refuse connections.
 - The existing private host configuration points to an old immutable remote
   source snapshot.
+- A real generated-client parse request reaches authorization and idempotency
+  but returns stable problem `import_parser.feature_disabled`. The retained
+  fixture hydrates upload and mapping guards but omits the existing V2-033
+  parser guard rows, whose accepted fail-closed defaults are false.
 
 No product API, OpenAPI, generated client, route registry, migration,
 persistence, import-state machine, catalog, stock, approval, or apply authority
@@ -43,6 +47,8 @@ is owned by this plan.
 
 - Modify: `scripts/launch/v2-013-operator-host-stack.mjs`
 - Modify: `scripts/launch/v2-013-operator-host-stack.test.mjs`
+- Modify: `scripts/launch/v2-026-docker-evidence.ts`
+- Modify: `scripts/launch/v2-026-docker-evidence.test.mjs`
 - Modify: `docs/plans/V2-013/V2-013-00-import-control-room-index.md`
 - Create: `docs/plans/V2-013/V2-013-22-retained-import-host-recovery.md`
 - Create:
@@ -51,7 +57,10 @@ is owned by this plan.
 
 Forbidden: product code, V2-026 certificate issuance logic, migrations,
 OpenAPI/generated clients, production/user data, cache pruning, V2-024 Plan
-12B, and the other ten V2-013 dashboard routes.
+12B, and the other ten V2-013 dashboard routes. The one allowed V2-026 fixture
+edit is the existing hosted-operator product seed/attestation seam; it may
+hydrate only the four already-owned V2-033 parser guard rows for the exact
+synthetic tenant/store/outlet and must not create another guard authority.
 
 ## Task 1: Prove expired-TLS and stale-running defects
 
@@ -119,6 +128,34 @@ failure is not an accepted red test.
   recovery fails closed without seeding or launching a replacement stack.
 - [ ] Re-run the focused launcher test on the worker. Expected GREEN: nonzero
   selected tests and zero failures/skips.
+
+## Task 3A: Hydrate the accepted parser guard authority
+
+- [ ] Add a focused failing V2-026 fixture test proving the hosted operator
+  seed currently omits `import.parser.enabled`,
+  `import.parser.xlsx.enabled`, `import.parser.safe_raw_values.enabled`, and
+  `import.parser.emergency_stop`.
+- [ ] Extend only `seedOperatorScope()` in the existing hosted-operator
+  fixture to upsert those exact four rows for the already-classified synthetic
+  tenant/store/outlet. Use the existing creator actor reference and existing
+  `import_parser_guard_policy` authority.
+- [ ] Set the retained walkthrough values to enabled parser, enabled XLSX,
+  enabled safe raw values, and disabled emergency stop. Do not change compiled
+  defaults or production rollout configuration.
+- [ ] Extend the existing hosted-authority verification to require exactly
+  four parser guards and exact boolean agreement. Return only guard names,
+  counts, and booleans; never return row data or credentials.
+- [ ] Extend the V2-013 launcher seed summary assertion so a missing, extra, or
+  mismatched parser guard fails before the presentation is recorded running.
+- [ ] Run the focused fixture and launcher tests through the cloud worker:
+
+```text
+node --experimental-strip-types --test \
+  scripts/launch/v2-026-docker-evidence.test.mjs \
+  scripts/launch/v2-013-operator-host-stack.test.mjs
+```
+
+Expected GREEN: nonzero selected tests, zero failures, and zero skips.
 
 ## Task 4: Refresh exact disposable runtime resources
 
@@ -201,12 +238,16 @@ node --experimental-strip-types \
 - [ ] Require healthy integrated Core, dashboard, creator, approver, storage
   bridge, auth Core/Kratos, PostgreSQL, ClamAV, and mapping worker before
   persisting `running`.
+- [ ] Read back the four parser guard rows through the runtime tenant scope and
+  require exact expected values before replaying the browser parse request.
+  The generated request must progress beyond
+  `import_parser.feature_disabled`; any other failure is diagnosed separately.
 
 ## Task 5: Focused verification and commit
 
 - [ ] Run the capsule commands from the exact remote snapshot.
 - [ ] Run local `git diff --check` and prove the diff contains only this
-  plan's owned code/docs.
+  plan's owned code/docs plus the separately-capsuled Plan 02 UI correction.
 - [ ] Record commands, exits, selected/pass/fail/skip counts, source SHA,
   source manifest, fixture digest, job IDs, and safe transcript paths in Plan
   23.

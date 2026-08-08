@@ -28,6 +28,10 @@ evidence.
 - [ ] Recovery signals/removes only exact immutable/marker-owned resources.
 - [ ] Refresh targets only marker-classified disposable resources and
   preserves V2-029 product storage/database state.
+- [ ] The retained V2-026 fixture hydrates and attests exactly the existing
+  four V2-033 parser guard rows for the synthetic tenant/store/outlet. It does
+  not change secure defaults, introduce a second feature-flag authority, or
+  touch production data.
 - [ ] Upload transfer retries remain connected to the same server-owned import
   run and do not infer success locally.
 - [ ] Creator and approver remain distinct; tenant/store/outlet scope,
@@ -37,6 +41,10 @@ evidence.
   no publish/apply authority or sensitive workbook rows.
 - [ ] No product API, migration, OpenAPI, generated client, route registry, or
   unrelated dashboard route is changed.
+- [ ] The accepted Plan 02 mapping workspace exposes safe suggestion metadata
+  and generated-client accept/edit/reject controls while keeping suggestion
+  IDs, versions, source references, suggested values, and provider material
+  out of the safe model and DOM.
 
 ## Safe evidence ledger
 
@@ -78,6 +86,25 @@ or provider secrets.
 - [ ] Verify no secret, signed field, raw prompt/response, workbook row, or
   proof token appears in the DOM, console, network evidence, logs, or
   screenshots.
+
+## Walkthrough correction authority
+
+- [ ] Resume the unfinished accepted Plan 02 mapping-review workspace because
+  the live walkthrough proved that the current controller drops suggestions
+  and never calls the existing generated `reviewMappingSuggestion` operation.
+- [ ] Preserve the backend-issued import run in the URL query after creation
+  so creator/approver handoff and refresh recovery reopen backend state. Keep
+  unrelated query parameters and fragments; never put credentials or proof
+  material in the URL.
+- [ ] Launch the final built dashboard through `next start` when
+  `.next/BUILD_ID` exists. Development fallback is allowed only for a source
+  snapshot without a production build.
+- [ ] Treat V2-004 Plan 25 as an unrelated deferred foundation lane. Its
+  independent review found a transaction-ID wraparound P1, and it does not
+  repair the reproduced parse guard denial; do not land it into this milestone.
+- [ ] Do not redesign product API, OpenAPI, generated clients, persistence,
+  migrations, authorization, or mapping authority. Any additional reproduced
+  contract defect is classified and repaired at its existing owner.
 
 ## Final gates and landing
 

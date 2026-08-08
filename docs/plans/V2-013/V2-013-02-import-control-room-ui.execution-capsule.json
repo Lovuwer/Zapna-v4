@@ -1,0 +1,96 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-02-import-control-room-ui",
+  "authority": "V2-013 bounded operator import control-room UI",
+  "base_sha": "82ed06b2cf06ab46b691802e7f613eeec6433ded",
+  "plan_path": "docs/plans/V2-013/V2-013-02-import-control-room-ui.md",
+  "production_files": [
+    "apps/operator-dashboard/src/imports/import-control-room-port.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-adapter.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-model.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.test.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-view.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room-view.test.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room-route.tsx",
+    "apps/operator-dashboard/src/imports/import-control-room-route.test.tsx"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-013",
+      "sha": "366c587a750eb7ae116072adecf9c79d237aa160"
+    },
+    {
+      "spec_id": "V2-035",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "67a55eaddba5909cb68ee0c625abbf5df71b78cd"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 import host",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "C:/Users/Joel/Downloads/ITEMS NEW.xlsx",
+      "tier": "milestone"
+    }
+  ],
+  "external_evidence": [
+    {
+      "name": "Computer Use retained-host mapping decision walkthrough",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "operator-mapping-review-tests",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts src/imports/import-control-room-view.test.tsx src/imports/import-control-room-route.test.tsx",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "operator-dashboard-import-tests",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard test:imports",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "operator-dashboard-typecheck-build",
+        "kind": "static",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck && corepack pnpm --filter @zapna/operator-dashboard build"
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 82ed06b2cf06ab46b691802e7f613eeec6433ded"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "operator-mapping-decision-walkthrough",
+        "kind": "e2e",
+        "command": "Computer Use: safe suggestion review and correction through the retained host"
+      }
+    ]
+  }
+}

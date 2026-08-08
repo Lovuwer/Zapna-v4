@@ -88,6 +88,14 @@ review owner.
     execution and the final Plan 09/11 candidate afterward. This review owns
     the bounded host connection only; it does not reopen review-clean product
     specifications or the deferred V2-024 release cutover.
+12. **Plan 22 - retained-host recovery and completion repairs.** Reconcile the
+    restarted host, validate disposable TLS, hydrate and attest the exact
+    existing parser guards, resume the accepted Plan 02 mapping workspace, and
+    run only the bounded `/operator/imports` host.
+13. **Plan 23 - final evidence and independent review.** Operate the real
+    non-production workbook flow, capture safe responsive/accessibility
+    evidence, repair confirmed P0-P2 findings, and selectively land the
+    import-only commits.
 
 The root coordinator owns the single final host-composition cross-package gate
 after Plan 10. Historical Plan 03 evidence is reused and is not rerun unless a
@@ -214,4 +222,6 @@ aliases or handwritten DTOs.
 - `V2-013-11-operator-host-retry-safe-connection-completion.md`
 - `V2-013-12-operator-host-retry-safe-connection-review.md`
 - `V2-013-22-retained-import-host-recovery.md`
+- `V2-013-22-retained-import-host-recovery.execution-capsule.json`
 - `V2-013-23-retained-import-host-final-evidence.md`
+- `V2-013-02-import-control-room-ui.execution-capsule.json`
