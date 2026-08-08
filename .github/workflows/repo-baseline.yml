@@ -25,6 +25,10 @@ jobs:
         include:
           - context: repo-layout
             command: corepack pnpm repo:layout --report json
+          - context: repo-catalog-validate
+            command: corepack pnpm repo:catalog:validate --report json
+          - context: repo-context-eval
+            command: corepack pnpm repo:context:eval
           - context: repo-format
             command: corepack pnpm repo:format --report json
           - context: repo-lint

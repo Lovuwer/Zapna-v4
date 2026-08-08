@@ -30,3 +30,31 @@ test("maps repository-owned agent skills to deterministic docs and security gate
   assert.equal(result.affected_detection_result, "selected");
   assert.deepEqual(result.gates, ["repo:docs", "repo:security"]);
 });
+
+test("maps capability manifests to catalog drift and retrieval evaluation", () => {
+  const result = detectAffectedChanges([
+    "services/core/internal/catalogimport/module.manifest.json",
+  ]);
+  assert.equal(result.affected_detection_result, "selected");
+  assert.deepEqual(result.gates, ["repo:catalog:validate", "repo:context:eval"]);
+});
+
+test("maps generated catalog edits back to manifest drift validation", () => {
+  const result = detectAffectedChanges(["docs/generated/module-catalog.md"]);
+  assert.equal(result.affected_detection_result, "selected");
+  assert.deepEqual(result.gates, ["repo:catalog:validate"]);
+});
+
+test("maps context retrieval tooling to its focused catalog gates", () => {
+  const result = detectAffectedChanges([
+    "tools/repo-layout/src/capability-catalog.mjs",
+  ]);
+  assert.equal(result.affected_detection_result, "selected");
+  assert.deepEqual(result.gates, [
+    "repo:layout",
+    "repo:catalog:validate",
+    "repo:context:eval",
+    "repo:test:unit",
+    "repo:security",
+  ]);
+});

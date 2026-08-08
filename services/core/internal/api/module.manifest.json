@@ -1,0 +1,46 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.api",
+  "path": "services/core/internal/api",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend",
+  "summary": "Canonical HTTP route metadata, response envelopes, problem contracts, and OpenAPI registration boundary.",
+  "aliases": [
+    "route registry",
+    "RegisterRoute",
+    "HTTP API",
+    "response envelope",
+    "OpenAPI emission"
+  ],
+  "capabilities": [
+    {
+      "id": "api.route-registration",
+      "scope": "core public and internal HTTP routes",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "generated TypeScript transport",
+    "domain workflow persistence"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/api/route_record.go",
+      "symbol": "RegisterRoute"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/api/route_record_test.go",
+    "symbol": "TestRouteRecordValidationRequiresContractMetadata"
+  },
+  "authority": [
+    {
+      "path": "docs/plans/V2-050/V2-050-00-plan-index.md",
+      "kind": "accepted-plan"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/api -run '^TestRouteRecord'"
+  ]
+}

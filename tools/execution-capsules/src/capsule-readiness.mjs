@@ -1,8 +1,12 @@
 import { access, readdir } from "node:fs/promises";
 import { basename, dirname, join, normalize, relative, sep } from "node:path";
+import { loadCapabilityCatalog } from "../../repo-layout/src/capability-catalog.mjs";
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
+const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const MIGRATION_ID_PATTERN = /^\d{12}$/;
+const CAPSULE_SCHEMAS = new Set(["execution-capsule.v1", "execution-capsule.v2"]);
+const MODULE_ACTIONS = new Set(["use", "extend", "introduce"]);
 const FOCUSED_COMMAND_PATTERNS = [
   /\s-run(?:=|\s+)/,
   /--test-name-pattern(?:=|\s+)/,
@@ -25,6 +29,9 @@ export async function compileCapsuleReadiness(capsule, options) {
   checkExternalEvidence(capsule, missing);
   await checkFixtures(capsule, root, missing);
   checkGates(capsule, missing);
+  if (capsule?.schema_version === "execution-capsule.v2") {
+    await checkModuleContext(capsule, root, headSha, missing);
+  }
 
   return {
     schema_version: "spec-readiness.v1",
@@ -43,13 +50,19 @@ export async function compileCapsuleReadiness(capsule, options) {
       capsule_gates: array(capsule?.gates?.capsule).length,
       batch_gates: array(capsule?.gates?.batch).length,
       milestone_gates: array(capsule?.gates?.milestone).length,
+      selected_modules: array(capsule?.context?.selected_modules).length,
+      module_decisions: array(capsule?.module_decisions).length,
     },
   };
 }
 
 function checkIdentity(capsule, missing) {
-  if (capsule?.schema_version !== "execution-capsule.v1") {
-    add(missing, "CAPSULE_SCHEMA_UNSUPPORTED", "schema_version must be execution-capsule.v1");
+  if (!CAPSULE_SCHEMAS.has(capsule?.schema_version)) {
+    add(
+      missing,
+      "CAPSULE_SCHEMA_UNSUPPORTED",
+      "schema_version must be execution-capsule.v1 or execution-capsule.v2",
+    );
   }
   if (!/^V2-\d{3}$/.test(capsule?.spec_id ?? "")) {
     add(missing, "CAPSULE_SPEC_ID_INVALID", "spec_id must use canonical V2-NNN form");
@@ -224,6 +237,162 @@ function checkGates(capsule, missing) {
         }
       }
     }
+  }
+}
+
+async function checkModuleContext(capsule, root, headSha, missing) {
+  const context = capsule?.context;
+  if (!context || typeof context !== "object" || Array.isArray(context)) {
+    add(missing, "CAPSULE_CONTEXT_MISSING", "execution-capsule.v2 requires context");
+    return;
+  }
+
+  if (!SHA_PATTERN.test(context.repo_sha ?? "")) {
+    add(missing, "CAPSULE_CONTEXT_SHA_INVALID", "context.repo_sha must be a full 40-character SHA");
+  } else if (headSha && context.repo_sha !== headSha) {
+    add(
+      missing,
+      "CAPSULE_CONTEXT_SHA_STALE",
+      `context repository SHA ${context.repo_sha} does not match ${headSha}`,
+    );
+  }
+  if (!DIGEST_PATTERN.test(context.catalog_digest ?? "")) {
+    add(missing, "CAPSULE_CATALOG_DIGEST_INVALID", "context.catalog_digest must be a SHA-256 digest");
+  }
+  if (typeof context.intent !== "string" || context.intent.trim() === "") {
+    add(missing, "CAPSULE_CONTEXT_INTENT_MISSING", "context.intent must record the discovery query");
+  }
+  if (!Array.isArray(context.selected_modules)) {
+    add(missing, "CAPSULE_SELECTED_MODULES_INVALID", "context.selected_modules must be an array");
+  }
+
+  const catalog = await loadCapabilityCatalog(root);
+  if (catalog.errors.length > 0) {
+    add(
+      missing,
+      "CAPSULE_CATALOG_INVALID",
+      `capability catalog has ${catalog.errors.length} validation error(s)`,
+    );
+    return;
+  }
+  if (DIGEST_PATTERN.test(context.catalog_digest ?? "") && context.catalog_digest !== catalog.digest) {
+    add(
+      missing,
+      "CAPSULE_CATALOG_DIGEST_STALE",
+      `context catalog digest ${context.catalog_digest} does not match ${catalog.digest}`,
+    );
+  }
+
+  const modules = new Map(catalog.modules.map((module) => [module.id, module]));
+  const selectedModules = array(context.selected_modules);
+  for (const moduleID of selectedModules) {
+    if (typeof moduleID !== "string" || !modules.has(moduleID)) {
+      add(missing, "CAPSULE_SELECTED_MODULE_UNKNOWN", `selected catalog module is unknown: ${moduleID}`);
+    }
+  }
+  if (new Set(selectedModules).size !== selectedModules.length) {
+    add(missing, "CAPSULE_SELECTED_MODULE_DUPLICATE", "context.selected_modules contains duplicates");
+  }
+
+  const decisions = array(capsule?.module_decisions);
+  if (decisions.length === 0) {
+    add(missing, "CAPSULE_MODULE_DECISION_MISSING", "execution-capsule.v2 requires a module decision");
+  }
+  for (const decision of decisions) {
+    checkModuleDecision(decision, modules, new Set(selectedModules), missing);
+  }
+  checkDiscoveryEvidence(capsule?.discovery_evidence, missing);
+}
+
+function checkModuleDecision(decision, modules, selectedModules, missing) {
+  const capability = typeof decision?.capability === "string" ? decision.capability.trim() : "";
+  if (!capability) {
+    add(missing, "CAPSULE_DECISION_CAPABILITY_MISSING", "each module decision requires a capability");
+  }
+  if (!MODULE_ACTIONS.has(decision?.action)) {
+    add(missing, "CAPSULE_DECISION_ACTION_INVALID", "module decision action must be use, extend, or introduce");
+    return;
+  }
+
+  if (decision.action === "introduce") {
+    if (typeof decision.rationale !== "string" || decision.rationale.trim() === "") {
+      add(
+        missing,
+        "CAPSULE_INTRODUCE_RATIONALE_MISSING",
+        `introducing ${capability || "a capability"} requires a rationale`,
+      );
+    }
+    if (
+      capability
+      && [...modules.values()].some((module) =>
+        array(module.capabilities).some((claim) => claim.id === capability))
+    ) {
+      add(
+        missing,
+        "CAPSULE_INTRODUCE_EXISTING_CAPABILITY",
+        `${capability} already has a catalog owner; use or extend it`,
+      );
+    }
+    return;
+  }
+
+  const module = modules.get(decision?.module_id);
+  if (!module) {
+    add(
+      missing,
+      "CAPSULE_DECISION_MODULE_UNKNOWN",
+      `${decision.action} decision names an unknown module: ${decision?.module_id ?? "missing"}`,
+    );
+    return;
+  }
+  if (!selectedModules.has(module.id)) {
+    add(
+      missing,
+      "CAPSULE_DECISION_MODULE_NOT_SELECTED",
+      `${module.id} must also appear in context.selected_modules`,
+    );
+  }
+  if (capability && !array(module.capabilities).some((claim) => claim.id === capability)) {
+    add(
+      missing,
+      "CAPSULE_DECISION_CAPABILITY_NOT_OWNED",
+      `${module.id} does not own ${capability}`,
+    );
+  }
+}
+
+function checkDiscoveryEvidence(evidence, missing) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    add(missing, "CAPSULE_DISCOVERY_EVIDENCE_MISSING", "execution-capsule.v2 requires discovery_evidence");
+    return;
+  }
+  for (const field of ["context_tokens", "candidate_count", "commands_before_relevant_file"]) {
+    if (!Number.isInteger(evidence[field]) || evidence[field] < 0) {
+      add(missing, "CAPSULE_DISCOVERY_EVIDENCE_INVALID", `${field} must be a non-negative integer`);
+    }
+  }
+  if (Number.isInteger(evidence.candidate_count) && evidence.candidate_count > 3) {
+    add(missing, "CAPSULE_DISCOVERY_CANDIDATE_COUNT_INVALID", "candidate_count cannot exceed three");
+  }
+  if (
+    evidence.selected_candidate_rank !== null
+    && (!Number.isInteger(evidence.selected_candidate_rank) || evidence.selected_candidate_rank < 1)
+  ) {
+    add(
+      missing,
+      "CAPSULE_DISCOVERY_RANK_INVALID",
+      "selected_candidate_rank must be null or a positive integer",
+    );
+  } else if (
+    Number.isInteger(evidence.selected_candidate_rank)
+    && Number.isInteger(evidence.candidate_count)
+    && evidence.selected_candidate_rank > evidence.candidate_count
+  ) {
+    add(
+      missing,
+      "CAPSULE_DISCOVERY_RANK_INVALID",
+      "selected_candidate_rank cannot exceed candidate_count",
+    );
   }
 }
 

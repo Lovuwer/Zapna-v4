@@ -1,0 +1,46 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "packages.api-contracts",
+  "path": "packages/api-contracts",
+  "kind": "package",
+  "status": "active",
+  "owner": "Backend",
+  "summary": "Canonical emitted OpenAPI snapshots, compatibility baselines, and API contract fixtures.",
+  "aliases": [
+    "OpenAPI contract",
+    "API schema",
+    "contract snapshot",
+    "compatibility baseline"
+  ],
+  "capabilities": [
+    {
+      "id": "api.contract-source",
+      "scope": "core HTTP API",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "runtime route implementation",
+    "handwritten app transport"
+  ],
+  "public_entry_points": [
+    {
+      "path": "packages/api-contracts/openapi/core.v1.json",
+      "symbol": "openapi"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/api/openapi_test.go",
+    "symbol": "TestOpenAPISnapshotIncludesV2004RouteMetadataAndProblemRefs"
+  },
+  "authority": [
+    {
+      "path": "docs/plans/V2-050/V2-050-00-plan-index.md",
+      "kind": "accepted-plan"
+    }
+  ],
+  "focused_checks": [
+    "pnpm api:lint --report json --spec V2-050",
+    "pnpm api:check-drift --report json --spec V2-050"
+  ]
+}

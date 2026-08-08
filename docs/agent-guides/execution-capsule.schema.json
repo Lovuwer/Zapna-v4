@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://zapna.local/schemas/execution-capsule.v1.json",
+  "$id": "https://zapna.local/schemas/execution-capsule.json",
   "title": "Zapna execution capsule",
   "type": "object",
   "additionalProperties": false,
@@ -22,7 +22,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "execution-capsule.v1"
+      "enum": ["execution-capsule.v1", "execution-capsule.v2"]
     },
     "spec_id": {
       "type": "string",
@@ -182,8 +182,102 @@
           "$ref": "#/$defs/gates"
         }
       }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo_sha", "catalog_digest", "intent", "selected_modules"],
+      "properties": {
+        "repo_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "catalog_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "intent": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selected_modules": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "module_decisions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["capability", "action", "module_id", "rationale"],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "enum": ["use", "extend", "introduce"]
+          },
+          "module_id": {
+            "type": ["string", "null"]
+          },
+          "rationale": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "discovery_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "context_tokens",
+        "candidate_count",
+        "selected_candidate_rank",
+        "commands_before_relevant_file"
+      ],
+      "properties": {
+        "context_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidate_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "selected_candidate_rank": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "commands_before_relevant_file": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "execution-capsule.v2"
+          }
+        }
+      },
+      "then": {
+        "required": ["context", "module_decisions", "discovery_evidence"]
+      }
+    }
+  ],
   "$defs": {
     "gates": {
       "type": "array",

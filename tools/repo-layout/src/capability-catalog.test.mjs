@@ -1,0 +1,371 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+async function loadSubject() {
+  let subject;
+  try {
+    subject = await import("./capability-catalog.mjs");
+  } catch {
+    subject = {};
+  }
+  assert.equal(typeof subject.loadCapabilityCatalog, "function");
+  assert.equal(typeof subject.buildAgentContext, "function");
+  assert.equal(typeof subject.renderAgentContextMarkdown, "function");
+  assert.equal(typeof subject.generateCatalogMarkdown, "function");
+  assert.equal(typeof subject.validateGeneratedCatalog, "function");
+  assert.equal(typeof subject.evaluateContextCorpus, "function");
+  return subject;
+}
+
+async function fixture(name) {
+  const root = join(tmpdir(), "zapna-capability-catalog", name);
+  await rm(root, { recursive: true, force: true });
+  await mkdir(join(root, "docs", "specs"), { recursive: true });
+  await mkdir(join(root, "docs", "plans"), { recursive: true });
+  await mkdir(join(root, "docs", "generated"), { recursive: true });
+  await mkdir(join(root, "packages", "api-client", "src"), { recursive: true });
+  await mkdir(join(root, "services", "core", "internal", "tenantdb"), { recursive: true });
+  await mkdir(join(root, "specs"), { recursive: true });
+  await writeFile(join(root, "docs", "specs", "V2-900-current.md"), "# Current\n");
+  await writeFile(join(root, "docs", "plans", "agent-context.md"), "# Plan\n");
+  await writeFile(join(root, "specs", "V2-900-legacy.md"), "# Legacy\n");
+  await writeFile(
+    join(root, "packages", "api-client", "src", "index.ts"),
+    "export function createClient() {}\n",
+  );
+  await writeFile(
+    join(root, "packages", "api-client", "src", "client.test.ts"),
+    "createClient();\n",
+  );
+  await writeFile(
+    join(root, "services", "core", "internal", "tenantdb", "tenant.go"),
+    "package tenantdb\nfunc WithTenant() {}\n",
+  );
+  await writeFile(
+    join(root, "services", "core", "internal", "tenantdb", "tenant_test.go"),
+    "package tenantdb\nfunc TestWithTenant() { WithTenant() }\n",
+  );
+  return root;
+}
+
+function apiClientManifest(overrides = {}) {
+  return {
+    schema_version: "module.manifest.v1",
+    id: "packages.api-client",
+    path: "packages/api-client",
+    kind: "package",
+    status: "active",
+    owner: "Backend/Web/Mobile",
+    summary: "Generated TypeScript API client and supported transport.",
+    aliases: ["generated client", "api client", "transport"],
+    capabilities: [
+      {
+        id: "api.generated-client",
+        scope: "typescript consumers",
+        ownership: "exclusive",
+      },
+    ],
+    does_not_own: ["backend route implementation"],
+    public_entry_points: [
+      {
+        path: "packages/api-client/src/index.ts",
+        symbol: "createClient",
+      },
+    ],
+    preferred_example: {
+      path: "packages/api-client/src/client.test.ts",
+      symbol: "createClient",
+    },
+    authority: [
+      {
+        path: "docs/specs/V2-900-current.md",
+        kind: "current-spec",
+      },
+    ],
+    focused_checks: ["node --test packages/api-client/src/client.test.ts"],
+    ...overrides,
+  };
+}
+
+function tenantManifest(overrides = {}) {
+  return {
+    schema_version: "module.manifest.v1",
+    id: "core.tenant-db",
+    path: "services/core/internal/tenantdb",
+    kind: "service-module",
+    status: "active",
+    owner: "Backend/Data",
+    summary: "Tenant-scoped database transaction boundary.",
+    aliases: ["tenant transaction", "tenant database", "RLS context"],
+    capabilities: [
+      {
+        id: "data.tenant-transaction",
+        scope: "core postgres",
+        ownership: "exclusive",
+      },
+    ],
+    does_not_own: ["authentication"],
+    public_entry_points: [
+      {
+        path: "services/core/internal/tenantdb/tenant.go",
+        symbol: "WithTenant",
+      },
+    ],
+    preferred_example: {
+      path: "services/core/internal/tenantdb/tenant_test.go",
+      symbol: "TestWithTenant",
+    },
+    authority: [
+      {
+        path: "docs/plans/agent-context.md",
+        kind: "accepted-plan",
+      },
+    ],
+    focused_checks: ["go test ./internal/tenantdb -run TestWithTenant"],
+    ...overrides,
+  };
+}
+
+async function writeManifest(root, manifest) {
+  const directory = join(root, ...manifest.path.split("/"));
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "module.manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+}
+
+test("loads valid manifests and rejects legacy specification authority", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("authority");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(root, tenantManifest());
+
+  const valid = await subject.loadCapabilityCatalog(root);
+  assert.equal(valid.errors.length, 0);
+  assert.equal(valid.modules.length, 2);
+  assert.match(valid.digest, /^[0-9a-f]{64}$/);
+
+  await writeManifest(
+    root,
+    tenantManifest({
+      authority: [{ path: "specs/V2-900-legacy.md", kind: "current-spec" }],
+    }),
+  );
+  const invalid = await subject.loadCapabilityCatalog(root);
+  assert.equal(
+    invalid.errors.some((error) => error.code === "CATALOG_LEGACY_AUTHORITY"),
+    true,
+  );
+});
+
+test("detects conflicting exclusive capability owners", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("exclusive-conflict");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(
+    root,
+    tenantManifest({
+      capabilities: [
+        {
+          id: "api.generated-client",
+          scope: "another client",
+          ownership: "exclusive",
+        },
+      ],
+    }),
+  );
+
+  const catalog = await subject.loadCapabilityCatalog(root);
+  const conflict = catalog.errors.find((error) => error.code === "CATALOG_EXCLUSIVE_CONFLICT");
+  assert.ok(conflict);
+  assert.match(conflict.message, /packages\.api-client/);
+  assert.match(conflict.message, /packages\/api-client\/src\/index\.ts#createClient/);
+  assert.match(conflict.message, /client\.test\.ts#createClient/);
+  assert.match(conflict.message, /use or extend/i);
+});
+
+test("rejects focused checks that do not resolve through repository tooling", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("focused-check");
+  await writeManifest(
+    root,
+    apiClientManifest({
+      focused_checks: ["pnpm command-that-does-not-exist"],
+    }),
+  );
+
+  const catalog = await subject.loadCapabilityCatalog(root);
+  assert.equal(
+    catalog.errors.some((error) => error.code === "CATALOG_CHECK_NOT_FOUND"),
+    true,
+  );
+});
+
+test("ranks task-relevant modules, returns no_match, and excludes legacy specs", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("context");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(root, tenantManifest());
+
+  const matched = await subject.buildAgentContext(root, {
+    intent: "Use the generated TypeScript API client for a new screen",
+    repoSha: "a".repeat(40),
+  });
+  assert.equal(matched.candidates[0].module_id, "packages.api-client");
+  assert.deepEqual(matched.current_spec_paths, ["docs/specs/V2-900-current.md"]);
+  assert.equal(JSON.stringify(matched).includes("specs/V2-900-legacy.md"), false);
+  assert.equal(matched.candidates.length <= 3, true);
+  assert.equal(matched.decision_required, "use | extend | introduce");
+
+  const unmatched = await subject.buildAgentContext(root, {
+    intent: "Build a satellite telemetry decoder",
+    repoSha: "a".repeat(40),
+  });
+  assert.equal(unmatched.candidates.length, 0);
+  assert.equal(unmatched.warnings.includes("no_match"), true);
+});
+
+test("includes only current-SHA graph signatures and marks stale graph evidence", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("graph");
+  await writeManifest(root, apiClientManifest());
+  await writeFile(
+    join(root, "graph.json"),
+    `${JSON.stringify({
+      schema_version: "repo-context-symbols.v1",
+      repo_sha: "b".repeat(40),
+      modules: {
+        "packages.api-client": [
+          {
+            path: "packages/api-client/src/index.ts",
+            symbol: "createClient",
+            signature: "createClient(): Client",
+            relations: ["apps.customer"],
+          },
+        ],
+      },
+    })}\n`,
+  );
+
+  const current = await subject.buildAgentContext(root, {
+    intent: "generated client",
+    repoSha: "b".repeat(40),
+    graphPath: "graph.json",
+  });
+  assert.equal(current.symbol_context.length, 1);
+  assert.equal(current.warnings.includes("stale_graph"), false);
+
+  const stale = await subject.buildAgentContext(root, {
+    intent: "generated client",
+    repoSha: "c".repeat(40),
+    graphPath: "graph.json",
+  });
+  assert.equal(stale.symbol_context.length, 0);
+  assert.equal(stale.warnings.includes("stale_graph"), true);
+
+  await writeFile(
+    join(root, "graph.json"),
+    `${JSON.stringify({
+      schema_version: "repo-context-symbols.v1",
+      repo_sha: "b".repeat(40),
+      modules: {
+        "packages.api-client": [{
+          path: "packages/api-client/src/missing.ts",
+          symbol: "missing",
+          signature: "missing(): void",
+          relations: [],
+        }],
+      },
+    })}\n`,
+  );
+  const invalid = await subject.buildAgentContext(root, {
+    intent: "generated client",
+    repoSha: "b".repeat(40),
+    graphPath: "graph.json",
+  });
+  assert.equal(invalid.symbol_context.length, 0);
+  assert.equal(invalid.warnings.includes("stale_graph"), true);
+});
+
+test("renders deterministic generated documentation and a bounded context bundle", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("render");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(root, tenantManifest());
+  const catalog = await subject.loadCapabilityCatalog(root);
+  const generated = subject.generateCatalogMarkdown(catalog);
+  assert.match(generated, /packages\.api-client/);
+  assert.match(generated, /data\.tenant-transaction/);
+
+  const context = await subject.buildAgentContext(root, {
+    intent: "generated API client",
+    repoSha: "d".repeat(40),
+  });
+  const markdown = subject.renderAgentContextMarkdown(context, { budgetTokens: 120 });
+  assert.equal(Math.ceil(markdown.length / 4) <= 120, true);
+  assert.match(markdown, /Module decision/);
+});
+
+test("detects generated catalog drift against current manifests", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("generated-drift");
+  await writeManifest(root, apiClientManifest());
+  const catalog = await subject.loadCapabilityCatalog(root);
+  await writeFile(join(root, "docs", "generated", "module-catalog.md"), "# stale\n");
+
+  const drift = await subject.validateGeneratedCatalog(
+    root,
+    catalog,
+    "docs/generated/module-catalog.md",
+  );
+  assert.equal(drift?.code, "CATALOG_GENERATED_DRIFT");
+
+  await writeFile(
+    join(root, "docs", "generated", "module-catalog.md"),
+    subject.generateCatalogMarkdown(catalog),
+  );
+  assert.equal(
+    await subject.validateGeneratedCatalog(root, catalog, "docs/generated/module-catalog.md"),
+    null,
+  );
+});
+
+test("evaluates known-owner, ambiguous, and no-match corpus cases", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("evaluation");
+  await writeManifest(root, apiClientManifest());
+  await writeManifest(root, tenantManifest());
+  const corpus = {
+    schema_version: "agent-context-eval.v1",
+    cases: [
+      {
+        id: "known-client",
+        intent: "reuse generated client transport",
+        expected: { kind: "known-owner", module_id: "packages.api-client" },
+      },
+      {
+        id: "ambiguous",
+        intent: "change tenant database and generated client",
+        expected: { kind: "ambiguous" },
+      },
+      {
+        id: "new",
+        intent: "add satellite telemetry decoder",
+        expected: { kind: "no-match" },
+      },
+    ],
+  };
+
+  const result = await subject.evaluateContextCorpus(root, corpus, {
+    repoSha: "e".repeat(40),
+  });
+  assert.equal(result.summary.total, 3);
+  assert.equal(result.summary.known_owner_top3, 1);
+  assert.equal(result.summary.no_match_correct, 1);
+  assert.equal(result.summary.maximum_context_tokens <= 1200, true);
+  assert.equal(result.cases.find((item) => item.id === "ambiguous").passed, true);
+});

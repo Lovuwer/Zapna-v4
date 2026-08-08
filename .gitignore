@@ -1,6 +1,7 @@
 node_modules/
 .tmp-tests/
 .codex-local/
+.codebase-memory/repo-context-symbols.json
 .pnpm-store/
 artifacts/
 !docs/release/production-readiness/v2-026/evidence/artifacts/

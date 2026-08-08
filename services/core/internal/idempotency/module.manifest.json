@@ -1,0 +1,46 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.idempotency",
+  "path": "services/core/internal/idempotency",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend",
+  "summary": "Tenant-separated request idempotency, replay, stored-response completion, retries, and audit-aware persistence.",
+  "aliases": [
+    "idempotency",
+    "idempotency key",
+    "request replay",
+    "duplicate request",
+    "stored response"
+  ],
+  "capabilities": [
+    {
+      "id": "request.idempotency",
+      "scope": "core HTTP and workflow mutations",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "provider-specific Razorpay receipt generation",
+    "workflow business state"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/idempotency/postgres_store.go",
+      "symbol": "NewPostgresStore"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/idempotency/idempotency_test.go",
+    "symbol": "TestIdempotencyReplayConflictTenantSeparationAndConcurrentDuplicates"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-004-dedicated-migration-authority-amendment.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/idempotency -run '^TestIdempotencyReplayConflictTenantSeparationAndConcurrentDuplicates$'"
+  ]
+}

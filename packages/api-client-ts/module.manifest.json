@@ -1,0 +1,46 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "packages.api-client-ts",
+  "path": "packages/api-client-ts",
+  "kind": "package",
+  "status": "active",
+  "owner": "Backend/Web/Mobile",
+  "summary": "Generated TypeScript API types and the supported Zapna client transport used by web and mobile applications.",
+  "aliases": [
+    "generated client",
+    "TypeScript API client",
+    "Zapna API client",
+    "frontend transport"
+  ],
+  "capabilities": [
+    {
+      "id": "api.generated-client",
+      "scope": "TypeScript web and mobile consumers",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "backend route registration",
+    "product screen behavior"
+  ],
+  "public_entry_points": [
+    {
+      "path": "packages/api-client-ts/src/index.ts",
+      "symbol": "createZapnaApiClient"
+    }
+  ],
+  "preferred_example": {
+    "path": "packages/api-client-ts/src/client.test.mjs",
+    "symbol": "createZapnaApiClient"
+  },
+  "authority": [
+    {
+      "path": "docs/plans/V2-050/V2-050-00-plan-index.md",
+      "kind": "accepted-plan"
+    }
+  ],
+  "focused_checks": [
+    "pnpm --filter @zapna/api-client-ts typecheck",
+    "pnpm api:check-drift --report json --spec V2-050"
+  ]
+}

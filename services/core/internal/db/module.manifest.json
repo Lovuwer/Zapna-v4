@@ -1,0 +1,51 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.db",
+  "path": "services/core/internal/db",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Data",
+  "summary": "Core Postgres query boundary and tenant-scoped transaction context used to preserve RLS isolation.",
+  "aliases": [
+    "tenant transaction",
+    "tenant database",
+    "RLS context",
+    "WithTenant",
+    "Postgres queries"
+  ],
+  "capabilities": [
+    {
+      "id": "data.tenant-transaction",
+      "scope": "core Postgres writes and reads",
+      "ownership": "exclusive"
+    },
+    {
+      "id": "data.rls-context",
+      "scope": "core tenant and outlet isolation",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "authentication",
+    "product workflow orchestration"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/db/tenant_context.go",
+      "symbol": "WithTenant"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/db/tenant_context_test.go",
+    "symbol": "TestTenantContextSetsLocalStatementsBeforeWork"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-004-dedicated-migration-authority-amendment.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/db -run '^TestTenantContext'"
+  ]
+}

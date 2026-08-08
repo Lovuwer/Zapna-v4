@@ -1,0 +1,47 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.store-payments",
+  "path": "services/core/internal/storepayments",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Payments",
+  "summary": "Store-scoped Razorpay payment attempts, verification, webhook signatures, receipts, refunds, and provider transport.",
+  "aliases": [
+    "Razorpay",
+    "payment provider",
+    "payment webhook",
+    "checkout signature",
+    "refund provider"
+  ],
+  "capabilities": [
+    {
+      "id": "payment.razorpay",
+      "scope": "store-direct payment provider boundary",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "generic request idempotency",
+    "order admission",
+    "settlement or payout"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/storepayments/razorpay_http.go",
+      "symbol": "NewRazorpayHTTPClient"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/storepayments/razorpay_signature_test.go",
+    "symbol": "TestRazorpayWebhookSignatureUsesExactBoundedBody"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-012-razorpay-full-integration.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/storepayments -run '^TestRazorpay'"
+  ]
+}

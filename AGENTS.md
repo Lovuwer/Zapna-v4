@@ -29,6 +29,11 @@ at the same time.
   search the existing apps, packages, services, routes, specs, and plans first,
   then extend the established foundation instead of creating parallel clients,
   adapters, services, dashboards, schemas, or workflows.
+- Before spawning implementation or review work for a shared capability, run
+  `pnpm repo:context --intent "<task>"` with known `--spec` and `--path` hints,
+  embed the result in the task, and require a `use`, `extend`, or `introduce`
+  module decision. Use the `zapna-module-discovery` skill and
+  `docs/agent-guides/module-discovery-playbook.md` for this workflow.
 - Prefer small, reviewable changes over broad rewrites.
 - Follow the existing project structure and naming before inventing new
   patterns.

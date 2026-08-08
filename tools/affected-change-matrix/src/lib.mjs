@@ -1,5 +1,7 @@
 const FULL_RUN_GATES = [
   "repo:layout",
+  "repo:catalog:validate",
+  "repo:context:eval",
   "repo:toolchain",
   "repo:format",
   "repo:lint",
@@ -20,6 +22,12 @@ const FULL_RUN_GATES = [
 ];
 
 const RULES = [
+  { pattern: /(^|\/)module\.manifest\.json$/, gates: ["repo:catalog:validate", "repo:context:eval"] },
+  { pattern: /^docs\/generated\/module-catalog\.md$/, gates: ["repo:catalog:validate"] },
+  {
+    pattern: /^tools\/repo-layout\//,
+    gates: ["repo:layout", "repo:catalog:validate", "repo:context:eval", "repo:test:unit", "repo:security"],
+  },
   { pattern: /^services\/core\//, gates: ["api:lint", "api:check-drift", "api:compat", "repo:test:unit"] },
   { pattern: /^packages\/api-contracts\//, gates: ["api:lint", "api:check-drift", "api:compat"] },
   { pattern: /^packages\/api-client-ts\//, gates: ["api:check-drift", "repo:typecheck", "repo:test:unit"] },

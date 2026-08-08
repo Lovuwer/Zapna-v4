@@ -1,0 +1,235 @@
+{
+  "schema_version": "agent-context-eval.v1",
+  "cases": [
+    {
+      "id": "known-api-contract-openapi",
+      "intent": "Update the canonical OpenAPI contract snapshot.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "packages.api-contracts"
+      }
+    },
+    {
+      "id": "known-api-contract-compatibility",
+      "intent": "Change the API schema compatibility baseline.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "packages.api-contracts"
+      }
+    },
+    {
+      "id": "known-generated-client",
+      "intent": "Reuse the generated TypeScript API client.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "packages.api-client-ts"
+      }
+    },
+    {
+      "id": "known-frontend-transport",
+      "intent": "Add an application call through the supported frontend transport.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "packages.api-client-ts"
+      }
+    },
+    {
+      "id": "known-tenant-transaction",
+      "intent": "Run tenant database work inside the tenant transaction boundary.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.db"
+      }
+    },
+    {
+      "id": "known-rls-context",
+      "intent": "Use WithTenant for Postgres queries with the RLS context.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.db"
+      }
+    },
+    {
+      "id": "known-route-registry",
+      "intent": "Register a new HTTP API endpoint in the route registry.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.api"
+      }
+    },
+    {
+      "id": "known-response-envelope",
+      "intent": "Extend the standard response envelope on a registered route.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.api"
+      }
+    },
+    {
+      "id": "known-catalog-approval",
+      "intent": "Approve a catalog import and publish the catalog.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.catalog-import"
+      }
+    },
+    {
+      "id": "known-catalog-apply",
+      "intent": "Apply the approved stock import workflow.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.catalog-import"
+      }
+    },
+    {
+      "id": "known-upload-validation",
+      "intent": "Validate a stock sheet upload before S3 storage.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.uploads"
+      }
+    },
+    {
+      "id": "known-upload-scan",
+      "intent": "Add upload content detection and malware scanning.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.uploads"
+      }
+    },
+    {
+      "id": "known-razorpay-webhook",
+      "intent": "Verify a Razorpay payment webhook signature.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.store-payments"
+      }
+    },
+    {
+      "id": "known-razorpay-refund",
+      "intent": "Create a Razorpay refund provider request.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.store-payments"
+      }
+    },
+    {
+      "id": "known-idempotency-replay",
+      "intent": "Handle a duplicate request by replaying its idempotency result.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.idempotency"
+      }
+    },
+    {
+      "id": "known-idempotency-response",
+      "intent": "Store the response for an idempotency key.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.idempotency"
+      }
+    },
+    {
+      "id": "known-otp-msg91",
+      "intent": "Send OTP through MSG91 for an authentication step up.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.auth-step-up"
+      }
+    },
+    {
+      "id": "known-phone-authentication",
+      "intent": "Normalize the phone number before authentication OTP delivery.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.auth-step-up"
+      }
+    },
+    {
+      "id": "known-pii-scrubbing",
+      "intent": "Scrub PII from structured logs.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.observability"
+      }
+    },
+    {
+      "id": "known-telemetry-redaction",
+      "intent": "Redact unsafe operational fields from telemetry.",
+      "expected": {
+        "kind": "known-owner",
+        "module_id": "core.observability"
+      }
+    },
+    {
+      "id": "ambiguous-contract-and-client",
+      "intent": "Change the OpenAPI contract and regenerate the TypeScript API client.",
+      "expected": {
+        "kind": "ambiguous"
+      }
+    },
+    {
+      "id": "ambiguous-tenant-idempotency",
+      "intent": "Use a tenant database transaction for idempotent request replay.",
+      "expected": {
+        "kind": "ambiguous"
+      }
+    },
+    {
+      "id": "ambiguous-upload-import",
+      "intent": "Use the stock sheet upload with catalog import approval.",
+      "expected": {
+        "kind": "ambiguous"
+      }
+    },
+    {
+      "id": "ambiguous-payment-idempotency",
+      "intent": "Use request idempotency with a Razorpay payment webhook.",
+      "expected": {
+        "kind": "ambiguous"
+      }
+    },
+    {
+      "id": "ambiguous-otp-observability",
+      "intent": "Use the PII scrubber with OTP phone authentication.",
+      "expected": {
+        "kind": "ambiguous"
+      }
+    },
+    {
+      "id": "no-match-satellite",
+      "intent": "Decode satellite telemetry frames.",
+      "expected": {
+        "kind": "no-match"
+      }
+    },
+    {
+      "id": "no-match-robot",
+      "intent": "Build warehouse robot firmware motion control.",
+      "expected": {
+        "kind": "no-match"
+      }
+    },
+    {
+      "id": "no-match-loyalty",
+      "intent": "Create a loyalty points recommendation engine.",
+      "expected": {
+        "kind": "no-match"
+      }
+    },
+    {
+      "id": "no-match-video",
+      "intent": "Add a video transcoding pipeline.",
+      "expected": {
+        "kind": "no-match"
+      }
+    },
+    {
+      "id": "no-match-kubernetes",
+      "intent": "Implement a Kubernetes autoscaler controller.",
+      "expected": {
+        "kind": "no-match"
+      }
+    }
+  ]
+}

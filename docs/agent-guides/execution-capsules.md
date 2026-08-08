@@ -7,7 +7,10 @@ from ordinary source changes.
 ## Lifecycle
 
 1. Create one capsule JSON using
-   [`execution-capsule.schema.json`](execution-capsule.schema.json).
+   [`execution-capsule.schema.json`](execution-capsule.schema.json). Use
+   `execution-capsule.v2` when the work touches a cataloged capability so the
+   discovery result and module decision become reusable evidence. V1 remains
+   readable during the advisory rollout.
 2. Run `pnpm repo:spec-ready <SPEC_ID> --capsule <path>`.
 3. If `NOT_READY`, record the missing prerequisite and schedule its owning
    capsule. Do not edit consumer code.
@@ -18,6 +21,25 @@ from ordinary source changes.
 7. Record `REPO_COMPLETE`, `RELEASE_BLOCKED` or
    `EXTERNAL_E2E_BLOCKED`.
 8. Run batch and milestone gates once at their assigned integration boundary.
+
+## Module discovery evidence
+
+Before dispatching implementation or review work, run:
+
+```text
+pnpm repo:context --intent "<task>" [--spec V2-NNN] [--path <likely-path>]
+```
+
+Copy the returned repository SHA, catalog digest, intent and selected module
+IDs into the V2 capsule. Record one `use`, `extend` or `introduce` decision per
+affected capability. `use` and `extend` must name a current catalog module;
+`introduce` must explain why none can be extended. Readiness rejects stale
+repository or catalog context.
+
+The V2 discovery counters measure whether this system reduces rediscovery.
+They are operational evidence, not estimates of implementation complexity.
+Promotion from advisory to blocking is controlled by
+`tools/repo-layout/config/capability-enforcement.v1.json`.
 
 ## Gate normalization
 
