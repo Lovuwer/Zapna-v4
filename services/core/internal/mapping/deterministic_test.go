@@ -2,6 +2,7 @@ package mapping
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/zapna/core/internal/importparser"
@@ -91,6 +92,58 @@ func TestDeterministicRejectsForgedImportKindAndDuplicateRefs(t *testing.T) {
 	sample.Rows = append(sample.Rows, sample.Rows[0])
 	if _, err := newDeterministicInput(sample); err == nil {
 		t.Fatal("duplicate staged row ref accepted")
+	}
+}
+
+func TestDeterministicAcceptsRowScopedHashesForEquivalentRemovedHeaders(t *testing.T) {
+	sample := trustedSample(importparser.ImportKindStockSheet)
+	removedHeaderIndex := len(sample.Rows[0].Headers)
+	sample.Rows[0].Headers = append(
+		sample.Rows[0].Headers,
+		importparser.SafeDownstreamValue{
+			Name:        "source_header",
+			RemovedCode: "empty_removed",
+			RemovedHash: sampleRemovedHeaderHash(
+				sample.Rows[0].RowHash,
+				removedHeaderIndex,
+				"empty_removed",
+			),
+		},
+	)
+	second := sample.Rows[0]
+	second.StagedRowRef = "00000000-0000-4000-8000-000000000134"
+	second.RowHash = "sha256:second-row"
+	second.Headers = slices.Clone(sample.Rows[0].Headers)
+	second.Headers[removedHeaderIndex].RemovedHash = sampleRemovedHeaderHash(
+		second.RowHash,
+		removedHeaderIndex,
+		"empty_removed",
+	)
+	sample.Rows = append(sample.Rows, second)
+
+	if _, err := newDeterministicInput(sample); err != nil {
+		t.Fatalf("equivalent removed headers rejected: %v", err)
+	}
+
+	tampered := sample
+	tampered.Rows = slices.Clone(sample.Rows)
+	tampered.Rows[1].Headers = slices.Clone(sample.Rows[1].Headers)
+	tampered.Rows[1].Headers[removedHeaderIndex].RemovedHash = ""
+	if _, err := newDeterministicInput(tampered); err == nil {
+		t.Fatal("missing row-scoped removal proof accepted")
+	}
+
+	drifted := sample
+	drifted.Rows = slices.Clone(sample.Rows)
+	drifted.Rows[1].Headers = slices.Clone(sample.Rows[1].Headers)
+	drifted.Rows[1].Headers[removedHeaderIndex].RemovedCode = "formula_removed"
+	drifted.Rows[1].Headers[removedHeaderIndex].RemovedHash = sampleRemovedHeaderHash(
+		drifted.Rows[1].RowHash,
+		removedHeaderIndex,
+		"formula_removed",
+	)
+	if _, err := newDeterministicInput(drifted); err == nil {
+		t.Fatal("removed-header semantic drift accepted")
 	}
 }
 

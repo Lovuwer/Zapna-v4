@@ -1165,8 +1165,8 @@ func mappingProviderRetryableFailure(
 }
 
 func nextMappingUpdateTime(candidate, previous time.Time) time.Time {
-	candidate = candidate.UTC()
-	previous = previous.UTC()
+	candidate = candidate.UTC().Truncate(time.Microsecond)
+	previous = previous.UTC().Truncate(time.Microsecond)
 	if !candidate.After(previous) {
 		return previous.Add(time.Microsecond)
 	}

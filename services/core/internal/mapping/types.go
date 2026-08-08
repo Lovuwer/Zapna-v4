@@ -1,7 +1,8 @@
 package mapping
 
 import (
-	"reflect"
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 
 	"github.com/zapna/core/internal/importparser"
@@ -135,7 +136,7 @@ func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, [
 	seenRows := make(map[string]struct{}, len(sample.Rows))
 	for _, row := range sample.Rows {
 		if row.StagedRowRef == "" || row.RowHash == "" ||
-			!reflect.DeepEqual(firstHeaders, row.Headers) {
+			!equivalentSampleHeaders(firstHeaders, row.Headers, row.RowHash) {
 			return nil, nil, ErrInvalidSuggestion
 		}
 		sourceRef := "row:" + row.StagedRowRef
@@ -164,4 +165,45 @@ func deriveSampleMaterial(sample importparser.ParseRunSample) ([]ColumnSample, [
 		})
 	}
 	return columns, rows, nil
+}
+
+func equivalentSampleHeaders(
+	expected []importparser.SafeDownstreamValue,
+	actual []importparser.SafeDownstreamValue,
+	rowHash string,
+) bool {
+	if len(expected) != len(actual) {
+		return false
+	}
+	for index, header := range actual {
+		baseline := expected[index]
+		if header.Name != baseline.Name ||
+			header.Value != baseline.Value ||
+			header.RemovedCode != baseline.RemovedCode {
+			return false
+		}
+		if header.RemovedCode == "" {
+			if header.RemovedHash != "" {
+				return false
+			}
+			continue
+		}
+		if header.Value != "" ||
+			header.RemovedHash != sampleRemovedHeaderHash(
+				rowHash,
+				index,
+				header.RemovedCode,
+			) {
+			return false
+		}
+	}
+	return true
+}
+
+func sampleRemovedHeaderHash(rowHash string, index int, code string) string {
+	sum := sha256.Sum256([]byte(
+		"removed-v1\x00" + rowHash + "\x00header:" +
+			strconv.Itoa(index) + "\x00" + code,
+	))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
