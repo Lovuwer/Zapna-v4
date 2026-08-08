@@ -48,6 +48,10 @@
     {
       "path": "C:/Users/Joel/Downloads/ITEMS NEW.xlsx",
       "tier": "milestone"
+    },
+    {
+      "path": "C:/tmp/zapna-v2013-workbook-inspect/outputs/operator-import-e2e/ITEMS NEW - safe import.csv",
+      "tier": "milestone"
     }
   ],
   "external_evidence": [

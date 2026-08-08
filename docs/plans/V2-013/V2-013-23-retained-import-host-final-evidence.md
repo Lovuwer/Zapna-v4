@@ -73,8 +73,20 @@ or provider secrets.
   `C:\Users\Joel\Downloads\ITEMS NEW.xlsx` as `stock_sheet`; verify its local
   SHA-256 is
   `fbbf36c3e3782d4d29cc1c4571a5b7fe004ef187956c2b28fb617227a2238b2d`.
+  Require the server scan to complete cleanly and the parser to reject the
+  workbook with its existing safe worksheet-formula classification. The
+  approved workbook contains one formula at `sheet1!C6314`; never weaken or
+  bypass that parser invariant.
+- [ ] Continue the complete progression with the existing value-only,
+  product-table-only CSV derivative at
+  `C:\tmp\zapna-v2013-workbook-inspect\outputs\operator-import-e2e\ITEMS NEW - safe import.csv`.
+  Require SHA-256
+  `7dffc6be6b93ec0d886d12c39b2ad2b0fb63170213abf04fdd4f6c6476dff91c`,
+  exactly 6301 rows by 8 columns, and zero formula-like CSV values. Record only
+  those provenance facts and hashes; never record raw rows.
 - [ ] Observe server-owned upload, security scan, parse/stage, deterministic
-  mapping, real Gemini suggestion, row decisions, and validation preview.
+  mapping, real Gemini suggestion, row decisions, and validation preview from
+  that derivative.
 - [ ] Intentionally create one recoverable mapping validation failure, confirm
   the backend blocks progression, correct it, and obtain a new valid preview.
 - [ ] Use the distinct approver identity and fresh device/step-up proof to
