@@ -1,0 +1,90 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-24-v2-026-step-up-atomic-replay-prerequisite",
+  "authority": "V2-026 protected-action proof verification consumed by the V2-013 import host",
+  "base_sha": "3b451d55602b0f36b89eb65614833a9415af1f83",
+  "plan_path": "docs/plans/V2-013/V2-013-24-v2-026-step-up-atomic-replay-prerequisite.md",
+  "production_files": [
+    "services/core/internal/authstepup/proof_verify.go",
+    "services/core/internal/authstepup/proof_verify_test.go",
+    "services/core/internal/authstepup/challenge_store.go",
+    "services/core/internal/authstepup/challenge_store_test.go",
+    "services/core/internal/authstepup/challenge_test.go",
+    "services/core/internal/authstepup/token_signer.go",
+    "services/core/internal/authstepup/token_signer_test.go"
+  ],
+  "migrations": [],
+  "shared_contracts": [],
+  "dependencies": [
+    {
+      "spec_id": "V2-004",
+      "sha": "3b451d55602b0f36b89eb65614833a9415af1f83"
+    },
+    {
+      "spec_id": "V2-026",
+      "sha": "3b451d55602b0f36b89eb65614833a9415af1f83"
+    },
+    {
+      "spec_id": "V2-013",
+      "sha": "3b451d55602b0f36b89eb65614833a9415af1f83"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 creator host and synthetic V2-026 auth stack",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [
+    {
+      "name": "Chrome mapping-profile activation with refreshed creator TOTP and device proof",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "step-up-atomic-replay-unit",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/authstepup -run '^TestProofVerify(AtomicallyCompletesSingleReplayResponse|AmbiguousCommitReturnsNoTokenAndRetryReplaysCommittedDescriptor|SignerFailureDoesNotLeaveReplayableSuccess|StoreFailureReturnsNoSignedToken|IssuesDurableNonceBoundTokenAfterFreshProof|ReplayAfterRestartAndKeyRotationPreservesCanonicalClaims)$|^TestTokenSigner(TransactionBoundStagingProof|RejectsForgedTransactionProof)$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "step-up-token-store-integration",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./internal/authstepup -run '^TestTokenStoreIntegration(IssuesTokenAuditAndIdempotency|RollsBackWhenTransactionFinalizerFails)$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "step-up-idempotency-terminal-protection",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/idempotency -run '^Test(MemoryStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal|PostgresStoreLegacyCompleteBindsCurrentRequestHashAndProtectsTerminal)$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base 3b451d55602b0f36b89eb65614833a9415af1f83"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "chrome-step-up-activation",
+        "kind": "e2e",
+        "command": "Chrome: refreshed creator TOTP proof -> step-up token -> mapping profile activation"
+      }
+    ]
+  }
+}
