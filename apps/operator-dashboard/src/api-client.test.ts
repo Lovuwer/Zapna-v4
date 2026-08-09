@@ -51,7 +51,7 @@ describe("operator generated client boundary", () => {
     expect(proofSignals[0]).toBeInstanceOf(AbortSignal);
   });
 
-  it("does not acquire or send a device-binding proof on auth routes", async () => {
+  it("acquires and sends a device-binding proof for step-up verification", async () => {
     const requests: Request[] = [];
     let proofCalls = 0;
     const client = createOperatorDashboardApiClient({
@@ -78,8 +78,8 @@ describe("operator generated client boundary", () => {
       idempotencyKey: "verify-1"
     });
 
-    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBeNull();
-    expect(proofCalls).toBe(0);
+    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(proofCalls).toBe(1);
   });
 
   it("fails closed before transport when the transient device proof is unavailable", async () => {

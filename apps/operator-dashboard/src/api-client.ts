@@ -220,7 +220,8 @@ function isAbortError(error: unknown): boolean {
 
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
-  return !path.startsWith("/v1/auth/");
+  return !path.startsWith("/v1/auth/") ||
+    /^\/v1\/auth\/step-up\/challenges\/[^/]+\/verify$/.test(path);
 }
 
 function uploadAPISHA256(value: string): string {
