@@ -16,7 +16,7 @@ const CALLBACK_BODY_LIMIT = 32 * 1024;
 const UPSTREAM_BODY_LIMIT = 16 * 1024 * 1024;
 const MAX_STEP_UP_SECONDS = 900;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 10_000;
-const ALLOWED_PROOF_METHODS = new Set(["totp"]);
+const ALLOWED_PROOF_METHODS = new Set(["totp", "webauthn", "passkey"]);
 const ALLOWED_PROTECTED_ACTIONS = new Set([
   "mapping_profile_activate",
   "mapping_profile_revoke",
@@ -459,7 +459,12 @@ function callbackNameForPath(pathname) {
 
 function validateStepUpInput(input) {
   if (!isRecord(input) || typeof input.actionKey !== "string" || !ALLOWED_PROTECTED_ACTIONS.has(input.actionKey) || !isSafeTupleField(input.challengeId) || !isSafeTupleField(input.nonce)) throw new HostCallbackError("operator_host_callback_invalid");
-  if (!Array.isArray(input.requiredProofMethods) || input.requiredProofMethods.length === 0 || input.requiredProofMethods.some((method) => typeof method !== "string" || !ALLOWED_PROOF_METHODS.has(method))) throw new HostCallbackError("operator_host_callback_invalid");
+  if (
+    !Array.isArray(input.requiredProofMethods) ||
+    input.requiredProofMethods.length === 0 ||
+    !input.requiredProofMethods.includes("totp") ||
+    input.requiredProofMethods.some((method) => typeof method !== "string" || !ALLOWED_PROOF_METHODS.has(method))
+  ) throw new HostCallbackError("operator_host_callback_invalid");
   if (!Number.isSafeInteger(input.expiresInSeconds) || input.expiresInSeconds <= 0 || input.expiresInSeconds > MAX_STEP_UP_SECONDS) throw new HostCallbackError("operator_host_callback_invalid");
   return input;
 }

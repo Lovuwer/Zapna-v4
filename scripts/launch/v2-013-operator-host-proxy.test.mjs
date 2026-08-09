@@ -416,7 +416,7 @@ test("host callbacks are same-origin, no-store, transient, and reject replay or 
     actionKey: "catalog_import_approve",
     challengeId: "challenge-1",
     nonce: "nonce-1",
-    requiredProofMethods: ["totp"],
+    requiredProofMethods: ["totp", "webauthn", "passkey"],
     expiresInSeconds: 120
   };
   const stepUp = await fetch(`${proxyOrigin}${HOST_CALLBACK_PATHS.stepUpProofEvidence}`, {
@@ -432,6 +432,17 @@ test("host callbacks are same-origin, no-store, transient, and reject replay or 
     body: JSON.stringify(stepUpInput)
   });
   assert.equal(replay.status, 409);
+  const unsupportedStepUp = await fetch(`${proxyOrigin}${HOST_CALLBACK_PATHS.stepUpProofEvidence}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: publicOrigin },
+    body: JSON.stringify({
+      ...stepUpInput,
+      challengeId: "challenge-without-totp",
+      nonce: "nonce-without-totp",
+      requiredProofMethods: ["webauthn", "passkey"]
+    })
+  });
+  assert.equal(unsupportedStepUp.status, 400);
 
   const approvalInput = {
     importRunId: "55555555-5555-4555-8555-555555555555",
