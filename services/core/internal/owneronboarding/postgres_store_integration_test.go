@@ -628,7 +628,8 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		}
 	}
 	t.Logf(
-		"journey_evidence phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s owner_actor_id=%s tenant_id=%s store_id=%s state=%s",
+		"journey_evidence invite_id=%s phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s owner_actor_id=%s tenant_id=%s store_id=%s state=%s",
+		invite.InvitationID,
 		invite.PhoneBindingRef,
 		start.SignupAttemptID,
 		start.OTPChallengeID,
