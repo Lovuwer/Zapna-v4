@@ -424,7 +424,11 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	identity := &recordingIdentityProvisioner{result: InitialOwnerIdentity{
 		KratosIdentityID: "10000000-0000-4000-8000-000000000099",
 	}}
-	service, err := NewSignupCompletionService(store, hmacKey, starter, verifier, identity)
+	completionStore := &diagnosticOwnerSignupCompletionStore{
+		PostgresStore: store,
+		t:             t,
+	}
+	service, err := NewSignupCompletionService(completionStore, hmacKey, starter, verifier, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,6 +637,33 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		completed.StoreID,
 		completed.State,
 	)
+}
+
+type diagnosticOwnerSignupCompletionStore struct {
+	*PostgresStore
+	t *testing.T
+}
+
+func (s *diagnosticOwnerSignupCompletionStore) ReserveInitialOwnerBootstrap(
+	ctx context.Context,
+	request ReserveInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrapReservation, error) {
+	reservation, err := s.PostgresStore.ReserveInitialOwnerBootstrap(ctx, request)
+	if err != nil {
+		s.t.Logf("owner_signup_stage=reserve error_type=%T error=%v", err, err)
+	}
+	return reservation, err
+}
+
+func (s *diagnosticOwnerSignupCompletionStore) CommitInitialOwnerBootstrap(
+	ctx context.Context,
+	request CommitInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrap, error) {
+	bootstrap, err := s.PostgresStore.CommitInitialOwnerBootstrap(ctx, request)
+	if err != nil {
+		s.t.Logf("owner_signup_stage=commit error_type=%T error=%v", err, err)
+	}
+	return bootstrap, err
 }
 
 type durableIntegrationOTPStarter struct {
