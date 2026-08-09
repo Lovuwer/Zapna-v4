@@ -109,6 +109,7 @@ func populateStepUpChallengeVerifyHTTPFacts(r *http.Request, request *StepUpChal
 	request.ClientOperationID = r.Header.Get("X-Client-Operation-ID")
 	request.IdempotencyKey = idempotencyKey
 	request.RawSessionEvidence = currentSessionEvidence(r)
+	request.DeviceBindingProof = strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof"))
 	request.WebSocketCredential = strings.TrimSpace(request.RawSessionEvidence) == "" && websocketCredentialPresent(r)
 }
 

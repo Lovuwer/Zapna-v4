@@ -217,6 +217,16 @@ func TestProofVerifyRejectsMalformedAuditFieldsBeforeDenialPersistence(t *testin
 	}
 }
 
+func TestStepUpChallengeRequestFromVerifyCarriesDeviceBindingProof(t *testing.T) {
+	request := stepUpChallengeRequestFromVerify(StepUpChallengeVerifyRequest{
+		ChallengeID:        "aaaaaaaa-aaaa-4aaa-8aaa-000000000001",
+		DeviceBindingProof: "v1:device-binding:opaque",
+	})
+	if request.DeviceBindingProof != "v1:device-binding:opaque" {
+		t.Fatal("device binding proof was not carried into verification authentication")
+	}
+}
+
 func TestProofVerifyDenialAuditCarriesLoadedChallengeSafeContext(t *testing.T) {
 	service, store := newChallengeTestService(t)
 	service.ProofEvidenceVerifier = fakeStepUpProofEvidenceVerifier{
