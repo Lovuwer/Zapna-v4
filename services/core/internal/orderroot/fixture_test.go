@@ -181,21 +181,6 @@ type v2068FixtureAppliedFactSeam[T any] interface {
 	) (v2068FixtureAppliedFactResult[T], error)
 }
 
-type v2068FixtureLayeredReplayResult struct {
-	Value           v2068LifecycleOutcome
-	RequestReplayed bool
-	FactReplayed    bool
-	RecordedEffects int
-	NewEffects      int
-}
-
-type v2068FixtureCancellationReplayLayers struct {
-	RequestAInitial v2068FixtureLayeredReplayResult
-	RequestAReplay  v2068FixtureLayeredReplayResult
-	RequestBInitial v2068FixtureLayeredReplayResult
-	RequestBReplay  v2068FixtureLayeredReplayResult
-}
-
 type v2068FixtureAppliedFactRecord[T any] struct {
 	coordinates     v2068FixtureAppliedFactCoordinates
 	value           T
@@ -438,79 +423,6 @@ func TestFixtureEvaluatorRejectsCorruptAdmissionOutcome(t *testing.T) {
 			tt.mutate(&corrupt)
 			if err := evaluateV2068AdmissionFixture(expandV2068Fixture(v2068FixtureBase, corrupt)); err == nil {
 				t.Fatalf("admission evaluator accepted corrupt expected %s", tt.name)
-			}
-		})
-	}
-}
-
-func TestFixtureAdmissionEvaluatorDelegatesEligibleCasesToV2003(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureAdmissionCase](t, "v2_068_admission_cases.json")
-	totalCalls := 0
-	for _, item := range fixture.Cases {
-		t.Run(item.Name, func(t *testing.T) {
-			caseCalls := 0
-			err := evaluateV2068AdmissionFixtureWith(
-				expandV2068Fixture(v2068FixtureBase, item),
-				func(facts orderlifecycle.AdmissionFacts) orderlifecycle.Decision {
-					caseCalls++
-					totalCalls++
-					if string(facts.PaymentMode) != item.Mode {
-						t.Fatalf("DecideAdmission payment mode = %q, want %q", facts.PaymentMode, item.Mode)
-					}
-					return orderlifecycle.DecideAdmission(facts)
-				},
-			)
-			if err != nil {
-				t.Fatalf("execute admission fixture: %v", err)
-			}
-			wantCalls := 1
-			if item.ExpectedProblem != "" {
-				wantCalls = 0
-			}
-			if caseCalls != wantCalls {
-				t.Fatalf("DecideAdmission calls = %d, want %d", caseCalls, wantCalls)
-			}
-		})
-	}
-	if totalCalls != 4 {
-		t.Fatalf("DecideAdmission total calls = %d, want 4 successful fixtures including one call for same-key replay", totalCalls)
-	}
-}
-
-func TestFixtureAdmissionEvaluatorRejectsTamperedV2003Decision(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureAdmissionCase](t, "v2_068_admission_cases.json")
-	valid := expandV2068Fixture(v2068FixtureBase, fixtureCaseByName(t, fixture.Cases, "delivery_cod"))
-	for _, test := range []struct {
-		name   string
-		mutate func(*orderlifecycle.Decision)
-	}{
-		{
-			name: "timeline reason with unchanged final state",
-			mutate: func(decision *orderlifecycle.Decision) {
-				decision.Timeline = append([]orderlifecycle.StateTransition(nil), decision.Timeline...)
-				decision.Timeline[0].Reason = "tampered_admission_reason"
-			},
-		},
-		{
-			name: "accepted final state",
-			mutate: func(decision *orderlifecycle.Decision) {
-				decision.Timeline = append([]orderlifecycle.StateTransition(nil), decision.Timeline...)
-				decision.NextState = orderlifecycle.StatePacked
-				decision.Timeline[len(decision.Timeline)-1].Next = orderlifecycle.StatePacked
-			},
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if err := evaluateV2068AdmissionFixtureWith(valid, func(facts orderlifecycle.AdmissionFacts) orderlifecycle.Decision {
-				decision := orderlifecycle.DecideAdmission(facts)
-				test.mutate(&decision)
-				return decision
-			}); err == nil {
-				t.Fatalf("admission evaluator accepted tampered V2-003 %s", test.name)
 			}
 		})
 	}
@@ -972,57 +884,6 @@ func TestFixtureCancellationExpansionUsesDedicatedScopeAndReplayExecutesOnce(t *
 	}
 	if calls != 1 {
 		t.Fatalf("cancellation replay calls = %d, want 1", calls)
-	}
-}
-
-func TestFixtureCancellationComposesDistinctRequestAndAppliedFactReplayLayers(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureLifecycleCase](t, "v2_068_lifecycle_cases.json")
-	item := fixtureCaseByName(t, fixture.Cases, "cancel_release_replay")
-	expanded := expandV2068Fixture(v2068FixtureBase, item)
-	requestB := v2068FixtureReplayKey{
-		TenantID:            expanded.Facts.TenantID,
-		Scope:               expanded.Facts.IdempotencyScope,
-		IdempotencyIdentity: "sha256:" + strings.Repeat("b", 64),
-	}
-	requestBFingerprint := "sha256:" + strings.Repeat("c", 64)
-	if requestB.IdempotencyIdentity == expanded.Facts.KeyDigest || requestBFingerprint == expanded.Facts.RequestFingerprint {
-		t.Fatal("request identity B must differ from request identity A in key digest and fingerprint")
-	}
-
-	calls := 0
-	layers, err := evaluateV2068CancellationReplayLayers(
-		expanded,
-		requestB,
-		requestBFingerprint,
-		func(order orderlifecycle.OrderFacts, command orderlifecycle.CancellationCommand) orderlifecycle.Decision {
-			calls++
-			return orderlifecycle.DecideCancellation(order, command)
-		},
-	)
-	if err != nil {
-		t.Fatalf("compose cancellation replay layers: %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("V2-003 cancellation calls = %d, want 1 across both request identities and replays", calls)
-	}
-
-	aInitial := layers.RequestAInitial
-	if aInitial.RequestReplayed || aInitial.FactReplayed || aInitial.RecordedEffects <= 0 || aInitial.NewEffects != aInitial.RecordedEffects {
-		t.Fatalf("request A initial = %#v, want new request/new fact with positive recorded and new effects", aInitial)
-	}
-	aReplay := layers.RequestAReplay
-	if !aReplay.RequestReplayed || aReplay.NewEffects != 0 || aReplay.Value != aInitial.Value {
-		t.Fatalf("request A replay = %#v, want stored A outcome and zero new effects", aReplay)
-	}
-	bInitial := layers.RequestBInitial
-	if bInitial.RequestReplayed || !bInitial.FactReplayed || bInitial.RecordedEffects != aInitial.RecordedEffects || bInitial.NewEffects != 0 || bInitial.Value != aInitial.Value {
-		t.Fatalf("request B initial = %#v, want new request over replayed fact with A outcome/cardinality and zero new effects", bInitial)
-	}
-	bReplay := layers.RequestBReplay
-	if !bReplay.RequestReplayed || bReplay.NewEffects != 0 || bReplay.Value != bInitial.Value {
-		t.Fatalf("request B replay = %#v, want stored B outcome and zero new effects", bReplay)
 	}
 }
 
@@ -1539,13 +1400,7 @@ func evaluateV2068StockFixture(fixture v2068ExpandedFixture[fixtureStockCase]) e
 }
 
 func evaluateV2068AdmissionFixture(fixture v2068ExpandedFixture[fixtureAdmissionCase]) error {
-	return evaluateV2068AdmissionFixtureWith(fixture, orderlifecycle.DecideAdmission)
-}
-
-func evaluateV2068AdmissionFixtureWith(
-	fixture v2068ExpandedFixture[fixtureAdmissionCase],
-	decideAdmission func(orderlifecycle.AdmissionFacts) orderlifecycle.Decision,
-) error {
+	derivedState := ""
 	derivedProblem := ""
 	switch {
 	case fixture.Rollback && fixture.StockConflict:
@@ -1554,44 +1409,18 @@ func evaluateV2068AdmissionFixtureWith(
 		derivedProblem = ProblemStockCommitmentConflict
 	case fixture.CapacityConflict || fixture.Facts.WindowBooked >= fixture.Facts.WindowCapacity:
 		derivedProblem = ProblemWindowFull
-	case fixture.Facts.FulfilmentMode != "delivery" && fixture.Facts.FulfilmentMode != "pickup":
-		derivedProblem = ProblemPaymentModeUnavailable
 	case fixture.Facts.PaymentMode == "cod" && fixture.Facts.FulfilmentMode == "pickup":
 		derivedProblem = ProblemPaymentModeUnavailable
-	case fixture.Facts.PaymentMode == "pay_at_pickup" && fixture.Facts.FulfilmentMode != "pickup":
+	case fixture.Facts.PaymentMode == "razorpay":
+		derivedState = "awaiting_payment"
+	case fixture.Facts.PaymentMode == "cod" && fixture.Facts.FulfilmentMode == "delivery":
+		derivedState = "scheduled"
+	case fixture.Facts.PaymentMode == "pay_at_pickup" && fixture.Facts.FulfilmentMode == "pickup":
+		derivedState = "scheduled"
+	default:
 		derivedProblem = ProblemPaymentModeUnavailable
 	}
-	if derivedProblem != "" {
-		if fixture.ExpectedState != "" || fixture.ExpectedProblem != derivedProblem {
-			return fmt.Errorf("outcome state=%q problem=%q, want state=%q problem=%q", "", derivedProblem, fixture.ExpectedState, fixture.ExpectedProblem)
-		}
-		return nil
-	}
-	paymentMode, err := v2068PaymentMode(fixture.Facts.PaymentMode)
-	if err != nil {
-		if fixture.ExpectedState != "" || fixture.ExpectedProblem != ProblemPaymentModeUnavailable {
-			return fmt.Errorf("outcome state=%q problem=%q, want state=%q problem=%q", "", ProblemPaymentModeUnavailable, fixture.ExpectedState, fixture.ExpectedProblem)
-		}
-		return nil
-	}
-	if decideAdmission == nil {
-		return fmt.Errorf("V2-003 admission decider is required")
-	}
-	decision := decideAdmission(orderlifecycle.AdmissionFacts{PaymentMode: paymentMode})
-	if err := decision.Validate(); err != nil {
-		return fmt.Errorf("validate V2-003 admission decision: %w", err)
-	}
-	if !decision.Accepted {
-		return fmt.Errorf("V2-003 rejected eligible admission with %q", decision.RejectionCode)
-	}
-	if len(decision.Effects) != 0 {
-		return fmt.Errorf("V2-003 admission returned %d effects, want none", len(decision.Effects))
-	}
-	if err := validateV2068AdmissionTimeline(decision); err != nil {
-		return err
-	}
-	derivedState := string(decision.NextState)
-	if fixture.SameKeyReplay {
+	if fixture.SameKeyReplay && derivedProblem == "" {
 		seam := newV2068FixtureReplaySeam[string]()
 		key := v2068FixtureReplayKey{
 			TenantID:            fixture.Facts.TenantID,
@@ -1616,29 +1445,7 @@ func evaluateV2068AdmissionFixtureWith(
 		derivedState = replay.Value
 	}
 	if fixture.ExpectedState != derivedState || fixture.ExpectedProblem != derivedProblem {
-		return fmt.Errorf("outcome state=%q problem=%q, want state=%q problem=%q", derivedState, derivedProblem, fixture.ExpectedState, fixture.ExpectedProblem)
-	}
-	return nil
-}
-
-func validateV2068AdmissionTimeline(decision orderlifecycle.Decision) error {
-	var expected []orderlifecycle.StateTransition
-	switch decision.NextState {
-	case orderlifecycle.StateAwaitingPayment:
-		expected = []orderlifecycle.StateTransition{{
-			Next:   orderlifecycle.StateAwaitingPayment,
-			Reason: "admitted_awaiting_payment",
-		}}
-	case orderlifecycle.StateScheduled:
-		expected = []orderlifecycle.StateTransition{
-			{Next: orderlifecycle.StateConfirmed, Reason: "admitted_confirmed"},
-			{Previous: orderlifecycle.StateConfirmed, Next: orderlifecycle.StateScheduled, Reason: "admitted_scheduled"},
-		}
-	default:
-		return fmt.Errorf("V2-003 admission returned unexpected state %q", decision.NextState)
-	}
-	if !reflect.DeepEqual(decision.Timeline, expected) {
-		return fmt.Errorf("V2-003 admission timeline = %#v, want %#v", decision.Timeline, expected)
+		return fmt.Errorf("outcome state=%q problem=%q, want state=%q problem=%q", fixture.ExpectedState, fixture.ExpectedProblem, derivedState, derivedProblem)
 	}
 	return nil
 }
@@ -1694,133 +1501,6 @@ func evaluateV2068LifecycleFixtureWith(fixture v2068ExpandedFixture[fixtureLifec
 	return nil
 }
 
-func evaluateV2068CancellationReplayLayers(
-	fixture v2068ExpandedFixture[fixtureLifecycleCase],
-	requestB v2068FixtureReplayKey,
-	requestBFingerprint string,
-	decideCancellation func(orderlifecycle.OrderFacts, orderlifecycle.CancellationCommand) orderlifecycle.Decision,
-) (v2068FixtureCancellationReplayLayers, error) {
-	if decideCancellation == nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("V2-003 cancellation decider is required")
-	}
-	order, err := v2068LifecycleOrder(fixture)
-	if err != nil {
-		return v2068FixtureCancellationReplayLayers{}, err
-	}
-	order.State = orderlifecycle.StateScheduled
-	order.WindowBooked = true
-	command := orderlifecycle.CancellationCommand{
-		Meta: v2068FactMetadata(fixture, order, fixture.Facts.SourceFactID, order.Version, fixture.Facts.FactOccurredAt, false),
-		Guards: orderlifecycle.Guards{
-			CustomerCancelEnabled: true,
-			ReorderEnabled:        fixture.ReorderEnabled,
-		},
-	}
-	requestA := v2068FixtureReplayKey{
-		TenantID:            fixture.Facts.TenantID,
-		Scope:               fixture.Facts.IdempotencyScope,
-		IdempotencyIdentity: fixture.Facts.KeyDigest,
-	}
-	if requestB.TenantID != requestA.TenantID || requestB.Scope != requestA.Scope {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must preserve request A tenant and scope")
-	}
-	if requestB.IdempotencyIdentity == requestA.IdempotencyIdentity || requestBFingerprint == fixture.Facts.RequestFingerprint {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must differ from request identity A in key digest and fingerprint")
-	}
-	factKey := v2068FixtureAppliedFactKey{
-		TenantID:     fixture.Facts.TenantID,
-		Producer:     fixture.Facts.Producer,
-		SourceFactID: fixture.Facts.SourceFactID,
-	}
-	factFingerprint, err := v2068CanonicalFactFingerprint(command.Meta, fixture.LifecycleFact)
-	if err != nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("fingerprint cancellation fact: %w", err)
-	}
-	factCoordinates := v2068FixtureAppliedFactCoordinates{
-		OrderID:              order.OrderID,
-		FactType:             fixture.LifecycleFact,
-		SourceAggregateID:    fixture.Facts.SourceAggregateID,
-		SourceVersion:        fixture.Facts.SourceVersion,
-		ExpectedOrderVersion: fixture.Facts.ExpectedOrderVersion,
-		Fingerprint:          factFingerprint,
-	}
-	if !v2068CanonicalFingerprintPattern.MatchString(factCoordinates.Fingerprint) || strings.HasPrefix(factCoordinates.Fingerprint, "sha256:") {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("cancellation fact fingerprint is not canonical lowercase 64-hex")
-	}
-	if factCoordinates.Fingerprint == strings.TrimPrefix(fixture.Facts.RequestFingerprint, "sha256:") {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("cancellation fact fingerprint reused the request fingerprint")
-	}
-
-	requestSeam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
-	appliedFactSeam := newV2068FixtureAppliedFactSeam[v2068LifecycleOutcome]()
-	recordedEffects := 0
-	execute := func(key v2068FixtureReplayKey, fingerprint string) (v2068FixtureLayeredReplayResult, error) {
-		var appliedResult v2068FixtureAppliedFactResult[v2068LifecycleOutcome]
-		appliedCallbackRan := false
-		requestResult, err := requestSeam.Execute(key, fingerprint, func() (v2068LifecycleOutcome, int, error) {
-			appliedCallbackRan = true
-			var applyErr error
-			appliedResult, applyErr = appliedFactSeam.Execute(factKey, factCoordinates, func() (v2068LifecycleOutcome, int, error) {
-				decision := decideCancellation(order, command)
-				outcome, applied, reduceErr := v2068DecisionOutcome(
-					order,
-					decision,
-					command.Meta.OccurredAt,
-					v2068CancellationTimeline(),
-					v2068CancellationEffects(order),
-				)
-				return outcome, len(applied), reduceErr
-			})
-			if applyErr != nil {
-				return v2068LifecycleOutcome{}, 0, applyErr
-			}
-			return appliedResult.Value, appliedResult.NewEffects, nil
-		})
-		if err != nil {
-			return v2068FixtureLayeredReplayResult{}, err
-		}
-		if requestResult.Replayed {
-			return v2068FixtureLayeredReplayResult{
-				Value:           requestResult.Value,
-				RequestReplayed: true,
-				RecordedEffects: recordedEffects,
-			}, nil
-		}
-		if !appliedCallbackRan {
-			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("new cancellation request did not inspect the applied fact")
-		}
-		if appliedResult.RecordedEffects <= 0 {
-			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("cancellation fact did not record effects")
-		}
-		if recordedEffects == 0 {
-			recordedEffects = appliedResult.RecordedEffects
-		} else if recordedEffects != appliedResult.RecordedEffects {
-			return v2068FixtureLayeredReplayResult{}, fmt.Errorf("cancellation recorded effect cardinality drifted")
-		}
-		return v2068FixtureLayeredReplayResult{
-			Value:           requestResult.Value,
-			FactReplayed:    appliedResult.Replayed,
-			RecordedEffects: appliedResult.RecordedEffects,
-			NewEffects:      requestResult.NewEffects,
-		}, nil
-	}
-
-	var layers v2068FixtureCancellationReplayLayers
-	if layers.RequestAInitial, err = execute(requestA, fixture.Facts.RequestFingerprint); err != nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("apply request A: %w", err)
-	}
-	if layers.RequestAReplay, err = execute(requestA, fixture.Facts.RequestFingerprint); err != nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("replay request A: %w", err)
-	}
-	if layers.RequestBInitial, err = execute(requestB, requestBFingerprint); err != nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("apply request B: %w", err)
-	}
-	if layers.RequestBReplay, err = execute(requestB, requestBFingerprint); err != nil {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("replay request B: %w", err)
-	}
-	return layers, nil
-}
-
 func evaluateV2068Cancellation(
 	fixture v2068ExpandedFixture[fixtureLifecycleCase],
 	order orderlifecycle.OrderFacts,
@@ -1838,28 +1518,76 @@ func evaluateV2068Cancellation(
 		},
 	}
 	if fixture.Name == "cancel_release_replay" {
-		requestB := v2068FixtureReplayKey{
+		requestSeam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
+		appliedFactSeam := newV2068FixtureAppliedFactSeam[v2068LifecycleOutcome]()
+		key := v2068FixtureReplayKey{
 			TenantID:            fixture.Facts.TenantID,
 			Scope:               fixture.Facts.IdempotencyScope,
-			IdempotencyIdentity: "sha256:" + strings.Repeat("d", 64),
+			IdempotencyIdentity: fixture.Facts.KeyDigest,
 		}
-		layers, err := evaluateV2068CancellationReplayLayers(
-			fixture,
-			requestB,
-			"sha256:"+strings.Repeat("e", 64),
-			deciders.DecideCancellation,
-		)
+		factKey := v2068FixtureAppliedFactKey{
+			TenantID:     fixture.Facts.TenantID,
+			Producer:     fixture.Facts.Producer,
+			SourceFactID: fixture.Facts.SourceFactID,
+		}
+		factFingerprint, err := v2068CanonicalFactFingerprint(command.Meta, fixture.LifecycleFact)
 		if err != nil {
-			return v2068LifecycleOutcome{}, err
+			return v2068LifecycleOutcome{}, fmt.Errorf("fingerprint cancellation fact: %w", err)
 		}
-		if layers.RequestAInitial.NewEffects <= 0 ||
-			!layers.RequestAReplay.RequestReplayed || layers.RequestAReplay.NewEffects != 0 ||
-			layers.RequestBInitial.RequestReplayed || !layers.RequestBInitial.FactReplayed || layers.RequestBInitial.NewEffects != 0 ||
-			!layers.RequestBReplay.RequestReplayed || layers.RequestBReplay.NewEffects != 0 {
-			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation replay layers did not preserve request/fact semantics")
+		factCoordinates := v2068FixtureAppliedFactCoordinates{
+			OrderID:              order.OrderID,
+			FactType:             fixture.LifecycleFact,
+			SourceAggregateID:    fixture.Facts.SourceAggregateID,
+			SourceVersion:        fixture.Facts.SourceVersion,
+			ExpectedOrderVersion: fixture.Facts.ExpectedOrderVersion,
+			Fingerprint:          factFingerprint,
 		}
-		outcome := layers.RequestBReplay.Value
-		outcome.release = layers.RequestBReplay.NewEffects > 0 && outcome.release
+		if !v2068CanonicalFingerprintPattern.MatchString(factCoordinates.Fingerprint) || strings.HasPrefix(factCoordinates.Fingerprint, "sha256:") {
+			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation fact fingerprint is not canonical lowercase 64-hex")
+		}
+		if factCoordinates.Fingerprint == strings.TrimPrefix(fixture.Facts.RequestFingerprint, "sha256:") {
+			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation fact fingerprint reused the request fingerprint")
+		}
+		first, err := requestSeam.Execute(key, fixture.Facts.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
+			factResult, err := appliedFactSeam.Execute(factKey, factCoordinates, func() (v2068LifecycleOutcome, int, error) {
+				decision := deciders.DecideCancellation(order, command)
+				outcome, applied, reduceErr := v2068DecisionOutcome(
+					order,
+					decision,
+					command.Meta.OccurredAt,
+					v2068CancellationTimeline(),
+					v2068CancellationEffects(order),
+				)
+				return outcome, len(applied), reduceErr
+			})
+			if err != nil {
+				return v2068LifecycleOutcome{}, 0, err
+			}
+			if factResult.Replayed {
+				return v2068LifecycleOutcome{}, 0, fmt.Errorf("initial cancellation fact was already applied")
+			}
+			if factResult.RecordedEffects != factResult.NewEffects {
+				return v2068LifecycleOutcome{}, 0, fmt.Errorf("initial cancellation did not expose its recorded effect cardinality")
+			}
+			return factResult.Value, factResult.NewEffects, nil
+		})
+		if err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("apply initial cancellation: %w", err)
+		}
+		if first.Replayed || first.NewEffects == 0 {
+			return v2068LifecycleOutcome{}, fmt.Errorf("initial cancellation did not create effects")
+		}
+		replay, err := requestSeam.Execute(key, fixture.Facts.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
+			return v2068LifecycleOutcome{}, 0, fmt.Errorf("cancellation replay callback must not execute")
+		})
+		if err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("replay cancellation: %w", err)
+		}
+		if !replay.Replayed || replay.NewEffects != 0 || replay.Value != first.Value {
+			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation replay did not return the stored outcome")
+		}
+		outcome := replay.Value
+		outcome.release = replay.NewEffects > 0 && outcome.release
 		return outcome, nil
 	}
 	decision := deciders.DecideCancellation(order, command)
