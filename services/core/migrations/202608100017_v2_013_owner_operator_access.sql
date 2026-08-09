@@ -1,25 +1,34 @@
 -- +goose Up
 -- The initial owner is a tenant_member. Runtime authorization never infers
--- leaf permissions from operator.owner, so provisioning must persist the exact
--- operator/import leaves and device enrollment must remain a narrow function.
+-- leaf permissions from operator.owner, so bootstrap completion must persist
+-- the exact operator/import leaves and device enrollment must remain narrow.
+--
+-- auth_actor_capability deliberately remains owned by the legacy application
+-- role. zapna_core_owner has only SELECT/INSERT on it, so this migration must
+-- not install a trigger on that table. Owner-owned functions keep the grant
+-- atomic without widening the dedicated migration authority.
 
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION public.grant_initial_owner_operator_capabilities()
-RETURNS trigger
+CREATE OR REPLACE FUNCTION public.grant_initial_owner_operator_capabilities(
+  p_actor_id UUID,
+  p_tenant_id UUID
+)
+RETURNS void
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
+  v_previous_tenant TEXT;
   v_capability TEXT;
 BEGIN
-  IF NEW.capability <> 'operator.owner'
-     OR NEW.source <> 'tenant_membership'
-     OR NEW.status <> 'active'
-     OR NEW.tenant_id IS NULL
-     OR NEW.case_id IS NOT NULL THEN
-    RETURN NEW;
+  IF p_actor_id IS NULL OR p_tenant_id IS NULL THEN
+    RAISE EXCEPTION 'initial owner capability grant binding invalid'
+      USING ERRCODE = '42501';
   END IF;
+
+  v_previous_tenant := current_setting('app.tenant_id', true);
+  PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
 
   FOREACH v_capability IN ARRAY ARRAY[
     'import.parser.parse.start',
@@ -53,8 +62,8 @@ BEGIN
       status,
       granted_at
     ) VALUES (
-      NEW.actor_id,
-      NEW.tenant_id,
+      p_actor_id,
+      p_tenant_id,
       v_capability,
       'tenant_membership',
       'active',
@@ -63,70 +72,90 @@ BEGIN
     ON CONFLICT DO NOTHING;
   END LOOP;
 
-  RETURN NEW;
+  PERFORM set_config(
+    'app.tenant_id',
+    COALESCE(v_previous_tenant, ''),
+    true
+  );
 END;
 $$;
 -- +goose StatementEnd
 
-DROP TRIGGER IF EXISTS auth_actor_capability_initial_owner_leaves
-  ON public.auth_actor_capability;
-CREATE TRIGGER auth_actor_capability_initial_owner_leaves
-  AFTER INSERT ON public.auth_actor_capability
-  FOR EACH ROW
-  WHEN (
-    NEW.capability = 'operator.owner'
-    AND NEW.source = 'tenant_membership'
-    AND NEW.status = 'active'
-  )
-  EXECUTE FUNCTION public.grant_initial_owner_operator_capabilities();
-
--- Backfill owners committed before this forward migration.
-INSERT INTO public.auth_actor_capability (
-  actor_id,
-  tenant_id,
-  capability,
-  source,
-  status,
-  granted_at
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION public.owner_signup_commit_with_operator_access(
+  p_signup_attempt_id UUID,
+  p_kratos_identity_id_hash BYTEA,
+  p_request_id TEXT
 )
-SELECT
-  owner_grant.actor_id,
-  owner_grant.tenant_id,
-  leaf.capability,
-  'tenant_membership',
-  'active',
-  statement_timestamp()
-FROM public.auth_actor_capability AS owner_grant
-CROSS JOIN unnest(ARRAY[
-  'import.parser.parse.start',
-  'import.parser.parse.read',
-  'upload.request',
-  'upload.finalize.request',
-  'upload.metadata_read',
-  'upload.cancel',
-  'mapping.run.create',
-  'mapping.run.read',
-  'mapping.suggestion.review',
-  'mapping.profile.create',
-  'mapping.profile.activate',
-  'mapping.profile.read',
-  'mapping.profile.revoke',
-  'catalog.import.run.create',
-  'catalog.import.run.read',
-  'catalog.import.validate',
-  'catalog.import.decision.write',
-  'catalog.import.approve',
-  'catalog.import.apply',
-  'catalog.import.repair',
-  'commercial.configuration.read',
-  'commercial.configuration.activate'
-]) AS leaf(capability)
-WHERE owner_grant.capability = 'operator.owner'
-  AND owner_grant.source = 'tenant_membership'
-  AND owner_grant.status = 'active'
-  AND owner_grant.tenant_id IS NOT NULL
-  AND owner_grant.case_id IS NULL
-ON CONFLICT DO NOTHING;
+RETURNS TABLE (
+  signup_attempt_id UUID,
+  owner_actor_id UUID,
+  tenant_id UUID,
+  store_id UUID,
+  state TEXT
+)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_signup_attempt_id UUID;
+  v_owner_actor_id UUID;
+  v_tenant_id UUID;
+  v_store_id UUID;
+  v_state TEXT;
+BEGIN
+  SELECT
+    committed.signup_attempt_id,
+    committed.owner_actor_id,
+    committed.tenant_id,
+    committed.store_id,
+    committed.state
+  INTO
+    v_signup_attempt_id,
+    v_owner_actor_id,
+    v_tenant_id,
+    v_store_id,
+    v_state
+  FROM public.owner_signup_commit(
+    p_signup_attempt_id,
+    p_kratos_identity_id_hash,
+    p_request_id
+  ) AS committed;
+
+  IF NOT FOUND OR v_state <> 'bootstrapped' THEN
+    RAISE EXCEPTION 'owner signup operator access unavailable'
+      USING ERRCODE = 'P0001';
+  END IF;
+
+  PERFORM public.grant_initial_owner_operator_capabilities(
+    v_owner_actor_id,
+    v_tenant_id
+  );
+
+  RETURN QUERY
+  SELECT
+    v_signup_attempt_id,
+    v_owner_actor_id,
+    v_tenant_id,
+    v_store_id,
+    v_state;
+END;
+$$;
+-- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION public.grant_initial_owner_operator_capabilities(
+  UUID, UUID
+) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+REVOKE ALL ON FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
+  FROM PUBLIC, zapna_core_runtime;
+REVOKE ALL ON FUNCTION public.owner_signup_commit_with_operator_access(
+  UUID, BYTEA, TEXT
+) FROM PUBLIC, zapna_core_runtime;
+GRANT EXECUTE ON FUNCTION public.owner_signup_commit_with_operator_access(
+  UUID, BYTEA, TEXT
+) TO zapna_core_runtime;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.owner_operator_device_bind(
@@ -179,6 +208,14 @@ BEGIN
     RAISE EXCEPTION 'owner operator device binding authority denied'
       USING ERRCODE = '42501';
   END IF;
+
+  -- Owners committed before this migration receive the same exact capability
+  -- set on their first device enrollment. New commits already receive these
+  -- grants atomically through owner_signup_commit_with_operator_access.
+  PERFORM public.grant_initial_owner_operator_capabilities(
+    p_actor_id,
+    p_tenant_id
+  );
 
   IF EXISTS (
     SELECT 1
@@ -245,16 +282,30 @@ GRANT EXECUTE ON FUNCTION public.owner_operator_device_bind(
 DO $$
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
-    ALTER FUNCTION public.grant_initial_owner_operator_capabilities()
+    ALTER FUNCTION public.grant_initial_owner_operator_capabilities(UUID, UUID)
       OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.owner_signup_commit_with_operator_access(
+      UUID, BYTEA, TEXT
+    ) OWNER TO zapna_core_owner;
     ALTER FUNCTION public.owner_operator_device_bind(
       UUID, UUID, UUID, BYTEA, TEXT, TEXT
     ) OWNER TO zapna_core_owner;
-    REVOKE ALL ON FUNCTION public.grant_initial_owner_operator_capabilities()
+    REVOKE ALL ON FUNCTION public.grant_initial_owner_operator_capabilities(
+      UUID, UUID
+    )
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.owner_signup_commit_with_operator_access(
+      UUID, BYTEA, TEXT
+    )
       FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
     REVOKE ALL ON FUNCTION public.owner_operator_device_bind(
       UUID, UUID, UUID, BYTEA, TEXT, TEXT
     ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.owner_signup_commit_with_operator_access(
+      UUID, BYTEA, TEXT
+    ) TO zapna_core_runtime;
     GRANT EXECUTE ON FUNCTION public.owner_operator_device_bind(
       UUID, UUID, UUID, BYTEA, TEXT, TEXT
     ) TO zapna_core_runtime;

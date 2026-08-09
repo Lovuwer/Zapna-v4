@@ -822,7 +822,7 @@ func (s *PostgresStore) CommitInitialOwnerBootstrap(
 				tenant_id::text,
 				store_id::text,
 				state
-			FROM public.owner_signup_commit(
+			FROM public.owner_signup_commit_with_operator_access(
 				$1::uuid,
 				$2::bytea,
 				$3::text

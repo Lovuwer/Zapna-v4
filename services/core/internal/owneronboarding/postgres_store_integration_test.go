@@ -428,7 +428,7 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	identity := &recordingIdentityProvisioner{result: InitialOwnerIdentity{
 		KratosIdentityID: "10000000-0000-4000-8000-000000000099",
 	}}
-	completionStore := &diagnosticOwnerSignupCompletionStore{
+	completionStore := &legacyOwnerSignupCompletionStore{
 		PostgresStore: store,
 		t:             t,
 	}
@@ -531,6 +531,19 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	}
 	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
 		t.Fatal(err)
+	}
+	upgradedBootstrap, err := store.CommitInitialOwnerBootstrap(
+		ctx,
+		completionStore.lastCommitRequest,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upgradedBootstrap.OwnerActorID != completed.OwnerActorID ||
+		upgradedBootstrap.TenantID != completed.TenantID ||
+		upgradedBootstrap.StoreID != completed.StoreID ||
+		upgradedBootstrap.State != SignupStateBootstrapped {
+		t.Fatalf("upgraded bootstrap replay = %#v, completed = %#v", upgradedBootstrap, completed)
 	}
 
 	if _, err := pool.Exec(ctx, `
@@ -708,7 +721,8 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	}
 	deviceRequest.Body, _ = json.Marshal(deviceRequest)
 	resolvedEvidence := authstepup.ResolvedSessionEvidence{
-		TenantID: completed.TenantID,
+		TenantID:        completed.TenantID,
+		DeviceBindingID: deviceID,
 		Evidence: authstepup.KratosEvidence{
 			KratosIdentityID:   identity.result.KratosIdentityID,
 			RawKratosSessionID: "kratos-owner-session-integration",
@@ -749,6 +763,45 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if err != nil || !decision.Allowed || !posture.Trusted {
 		t.Fatalf("enrolled device posture=%#v decision=%#v err=%v", posture, decision, err)
 	}
+	deviceProof := "v1:" + deviceID + ":" + deviceSecret
+	sessionAdapter := &authstepup.AdapterContextService{
+		Store:               deviceStore,
+		IdempotencyStore:    idempotency.NewPostgresStore(pool),
+		SecurityEventWriter: audit.NewPostgresWriter(pool),
+		ReferenceHasher:     referenceHasher,
+	}
+	sessionService := &authstepup.SessionService{
+		AdapterContext:   sessionAdapter,
+		EvidenceResolver: staticOwnerSessionEvidence{resolved: resolvedEvidence},
+	}
+	sessionBody, err := json.Marshal(map[string]string{
+		"client_surface":       authstepup.OperatorWebClientSurface,
+		"device_binding_proof": deviceProof,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionContext, err := sessionService.SessionContext(ctx, authstepup.SessionContextRequest{
+		ClientSurface:      authstepup.OperatorWebClientSurface,
+		DeviceBindingProof: deviceProof,
+		Method:             "POST",
+		Path:               "/v1/auth/session/context",
+		Body:               sessionBody,
+		RequestID:          "10000000-0000-4000-8000-000000000039",
+		IdempotencyKey:     "owner-session-context-integration-v1",
+		RawSessionEvidence: deviceRequest.RawSessionEvidence,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sessionContext.ActorID != completed.OwnerActorID ||
+		sessionContext.TenantID == nil ||
+		*sessionContext.TenantID != completed.TenantID ||
+		sessionContext.DeviceBindingID != deviceID ||
+		!containsString(sessionContext.Capabilities, "operator.owner") ||
+		!containsString(sessionContext.Capabilities, "catalog.import.run.read") {
+		t.Fatalf("owner session context = %#v", sessionContext)
+	}
 	enrolledReplay, err := deviceService.EnrollDevice(ctx, deviceRequest)
 	if err != nil || !enrolledReplay.Replayed || enrolledReplay.DeviceBindingID != deviceID {
 		t.Fatalf("device enrollment replay=%#v err=%v", enrolledReplay, err)
@@ -780,6 +833,55 @@ type staticOwnerSessionEvidence struct {
 	resolved authstepup.ResolvedSessionEvidence
 }
 
+type legacyOwnerSignupCompletionStore struct {
+	*PostgresStore
+	t                 *testing.T
+	lastCommitRequest CommitInitialOwnerBootstrapRequest
+}
+
+func (s *legacyOwnerSignupCompletionStore) CommitInitialOwnerBootstrap(
+	ctx context.Context,
+	request CommitInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrap, error) {
+	s.lastCommitRequest = request
+	var bootstrap InitialOwnerBootstrap
+	err := db.WithPlatformGlobal(ctx, s.db, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupCompleteAction,
+		RequestID: request.RequestID,
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				signup_attempt_id::text,
+				owner_actor_id::text,
+				tenant_id::text,
+				store_id::text,
+				state
+			FROM public.owner_signup_commit(
+				$1::uuid,
+				$2::bytea,
+				$3::text
+			)
+		`,
+			request.SignupAttemptID,
+			request.KratosIdentityHash[:],
+			request.RequestID,
+		).Scan(
+			&bootstrap.SignupAttemptID,
+			&bootstrap.OwnerActorID,
+			&bootstrap.TenantID,
+			&bootstrap.StoreID,
+			&bootstrap.State,
+		)
+	})
+	if err != nil {
+		s.t.Logf("owner_signup_stage=legacy_commit error_type=%T error=%v", err, err)
+		return InitialOwnerBootstrap{}, err
+	}
+	return bootstrap, nil
+}
+
 func (s staticOwnerSessionEvidence) ResolveSessionEvidence(context.Context, authstepup.SessionEvidenceRequest) (authstepup.ResolvedSessionEvidence, error) {
 	return s.resolved, nil
 }
@@ -787,6 +889,15 @@ func (s staticOwnerSessionEvidence) ResolveSessionEvidence(context.Context, auth
 type diagnosticOwnerSignupCompletionStore struct {
 	*PostgresStore
 	t *testing.T
+}
+
+func containsString(values []string, expected string) bool {
+	for _, value := range values {
+		if value == expected {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *diagnosticOwnerSignupCompletionStore) ReserveInitialOwnerBootstrap(
