@@ -564,25 +564,27 @@ export class ImportControlRoomController {
     if (!isPositiveInteger(summary.version) || summary.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import run projection is not usable.", importRunId, generation);
     if (summary.version < this.latestImportVersion) return this.completeStaleRefresh(generation);
     this.latestImportVersion = summary.version;
-    const trustedValidation = trustedValidationCoordinates(summary);
-    if (trustedValidation === "invalid" || (summary.state === "created" && trustedValidation === "missing" && (!this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion) || !this.profile))) {
-      return this.contractFailure(summary.version, "The server-owned validation coordinates are incomplete or inconsistent.", importRunId, generation);
-    }
-    if (trustedValidation !== "missing") {
-      this.profile = undefined;
-      const profileResult = await this.extendedPort.readMappingProfile({ mappingProfileId: trustedValidation.mappingProfile.profile_id, signal: this.signal });
-      if (!this.isActive(generation)) return;
-      if (!profileResult.ok) return this.publish(problemProjection(profileResult, importRunId), false, generation);
-      const profile = profileResult.data.profile;
-      if (!validProfileResult(profileResult.data, trustedValidation.mappingProfile.profile_id, trustedValidation.parseRunId) ||
-        profile.profileVersion !== trustedValidation.mappingProfile.version ||
-        profile.state !== "active") {
-        return this.contractFailure(summary.version, "The active mapping profile does not match the server-owned validation coordinates.", importRunId, generation);
+    if (requiresTrustedValidationProfile(summary.state)) {
+      const trustedValidation = trustedValidationCoordinates(summary);
+      if (trustedValidation === "invalid" || (trustedValidation === "missing" && (!this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion) || !this.profile))) {
+        return this.contractFailure(summary.version, "The server-owned validation coordinates are incomplete or inconsistent.", importRunId, generation);
       }
-      this.resources.parseRunId = trustedValidation.parseRunId;
-      this.resources.parseRunVersion = trustedValidation.parseRunVersion;
-      this.resources.stockMutationMode = trustedValidation.stockMutationMode;
-      this.profile = profile;
+      if (trustedValidation !== "missing") {
+        this.profile = undefined;
+        const profileResult = await this.extendedPort.readMappingProfile({ mappingProfileId: trustedValidation.mappingProfile.profile_id, signal: this.signal });
+        if (!this.isActive(generation)) return;
+        if (!profileResult.ok) return this.publish(problemProjection(profileResult, importRunId), false, generation);
+        const profile = profileResult.data.profile;
+        if (!validProfileResult(profileResult.data, trustedValidation.mappingProfile.profile_id, trustedValidation.parseRunId) ||
+          profile.profileVersion !== trustedValidation.mappingProfile.version ||
+          profile.state !== "active") {
+          return this.contractFailure(summary.version, "The active mapping profile does not match the server-owned validation coordinates.", importRunId, generation);
+        }
+        this.resources.parseRunId = trustedValidation.parseRunId;
+        this.resources.parseRunVersion = trustedValidation.parseRunVersion;
+        this.resources.stockMutationMode = trustedValidation.stockMutationMode;
+        this.profile = profile;
+      }
     }
     const coordinates = validateActionCoordinates(summary.state, summary.actionCoordinates);
     if (coordinates === "invalid") return this.contractFailure(summary.version, "The server action coordinates are incomplete or inconsistent.", importRunId, generation);
@@ -983,6 +985,10 @@ function normalizedRowFields(row: NonNullable<ImportPreviewRow["normalizedRow"]>
 
 function hasPreviewState(state: string): boolean {
   return state === "preview_ready" || state === "review_in_progress" || state === "approved" || state === "approval_revoked";
+}
+
+function requiresTrustedValidationProfile(state: string): boolean {
+  return state === "created" || state === "validating" || state === "validation_failed";
 }
 
 function validProfileResult(result: MappingProfileMutationResult, expectedProfileId?: string, expectedParseRunId?: string, expectedImportKind?: ImportKind): boolean {

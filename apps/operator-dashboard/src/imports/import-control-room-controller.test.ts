@@ -209,6 +209,78 @@ describe("ImportControlRoomController", () => {
     }));
   });
 
+  it("uses persisted publication authority for an applied import when its mapping profile is revoked", async () => {
+    const mappingProfileId = "33333333-3333-4333-8333-333333333333";
+    const readMappingProfile = vi.fn(async () => ({
+      ok: true as const,
+      serverVersion: 10,
+      data: {
+        profile: {
+          mappingProfileId,
+          parseRunId: parseId,
+          importKind: "stock_sheet" as const,
+          profileVersion: 5,
+          fieldMap: {
+            display_name: "column:1",
+            selling_price_paise: "column:2",
+            stock_quantity: "column:3"
+          },
+          createdFromRunId: id,
+          state: "revoked" as const,
+          stateVersion: 10,
+          createdAt: "2026-08-03T00:00:00.000Z",
+          updatedAt: "2026-08-03T00:00:00.000Z"
+        }
+      }
+    }));
+    const controller = new ImportControlRoomController({
+      readImportRun: async () => ({
+        ok: true as const,
+        serverVersion: 9,
+        data: {
+          importRunId: id,
+          state: "applied" as const,
+          version: 9,
+          parseRunId: parseId,
+          parseRunVersion: 7,
+          mappingProfile: { profile_id: mappingProfileId, version: 5 },
+          stockMutationMode: "apply_stock" as const,
+          previewHash: hash,
+          approvedDecisionSetHash: hash,
+          identityBindingSetHash: hash
+        }
+      }),
+      readMappingProfile,
+      readPublishedImportConfirmation: async () => ({
+        ok: true as const,
+        serverVersion: 10,
+        data: {
+          importRunId: id,
+          importRunState: "applied" as const,
+          applyState: "applied" as const,
+          confirmationState: "confirmed" as const,
+          projectionState: "current" as const,
+          version: 10,
+          applyLedgerId: parseId,
+          catalogPublishLedgerId: id,
+          counts: { observed_current_listings: 2, observed_current_stock: 3 }
+        }
+      })
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+
+    await controller.refresh();
+
+    expect(readMappingProfile).not.toHaveBeenCalled();
+    expect(controller.snapshot().projection).toMatchObject({
+      kind: "published",
+      serverVersion: 10,
+      importRunId: id,
+      catalogPublishId: id,
+      publishedListingCount: 2,
+      stockConfirmationCount: 3
+    });
+  });
+
   it("preserves the server parse version when constructing import create", async () => {
     const createImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 4, data: { importRunId: id, state: "created" as const, version: 4 } }));
     const controller = new ImportControlRoomController({
