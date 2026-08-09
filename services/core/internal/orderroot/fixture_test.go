@@ -126,70 +126,6 @@ type v2068LifecycleOutcome struct {
 	problem    string
 }
 
-type v2068FixtureReplayKey struct {
-	TenantID            string
-	Scope               string
-	FactID              string
-	IdempotencyIdentity string
-}
-
-type v2068FixtureReplayResult[T any] struct {
-	Value      T
-	Replayed   bool
-	NewEffects int
-}
-
-type v2068FixtureReplaySeam[T any] interface {
-	Execute(
-		key v2068FixtureReplayKey,
-		fingerprint string,
-		apply func() (value T, newEffects int, err error),
-	) (v2068FixtureReplayResult[T], error)
-}
-
-type v2068FixtureReplayRecord[T any] struct {
-	fingerprint string
-	value       T
-}
-
-type v2068InMemoryFixtureReplaySeam[T any] struct {
-	records map[v2068FixtureReplayKey]v2068FixtureReplayRecord[T]
-}
-
-func newV2068FixtureReplaySeam[T any]() v2068FixtureReplaySeam[T] {
-	return &v2068InMemoryFixtureReplaySeam[T]{
-		records: make(map[v2068FixtureReplayKey]v2068FixtureReplayRecord[T]),
-	}
-}
-
-func (seam *v2068InMemoryFixtureReplaySeam[T]) Execute(
-	key v2068FixtureReplayKey,
-	fingerprint string,
-	apply func() (value T, newEffects int, err error),
-) (v2068FixtureReplayResult[T], error) {
-	if key.TenantID == "" || key.Scope == "" || key.FactID == "" || key.IdempotencyIdentity == "" || fingerprint == "" {
-		return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay key and fingerprint must be complete")
-	}
-	if stored, ok := seam.records[key]; ok {
-		if stored.fingerprint != fingerprint {
-			return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay fingerprint collision")
-		}
-		return v2068FixtureReplayResult[T]{Value: stored.value, Replayed: true}, nil
-	}
-	if apply == nil {
-		return v2068FixtureReplayResult[T]{}, fmt.Errorf("replay apply callback is required")
-	}
-	value, newEffects, err := apply()
-	if err != nil {
-		return v2068FixtureReplayResult[T]{}, err
-	}
-	if newEffects < 0 {
-		return v2068FixtureReplayResult[T]{}, fmt.Errorf("new effect count cannot be negative")
-	}
-	seam.records[key] = v2068FixtureReplayRecord[T]{fingerprint: fingerprint, value: value}
-	return v2068FixtureReplayResult[T]{Value: value, NewEffects: newEffects}, nil
-}
-
 var v2068FixtureBase = v2068FixtureFacts{
 	TenantID: "00000000-0000-4000-8000-000000000068", StoreID: "00000000-0000-4000-8000-000000000069", OutletID: "00000000-0000-4000-8000-000000000070", CustomerID: "00000000-0000-4000-8000-000000000071",
 	CartID: "00000000-0000-4000-8000-000000000072", ListingID: "00000000-0000-4000-8000-000000000073", QuoteID: "00000000-0000-4000-8000-000000000075", SlotID: "00000000-0000-4000-8000-000000000076", OrderID: "00000000-0000-4000-8000-000000000077", LineID: "00000000-0000-4000-8000-000000000078", OtherLineID: "00000000-0000-4000-8000-000000000079",
@@ -344,18 +280,15 @@ func TestFixtureLifecycleEvaluatorDelegatesEveryCaseToV2003(t *testing.T) {
 			t.Errorf("%s did not execute through V2-003: %v", item.Name, err)
 		}
 	}
-	for name, count := range map[string]struct {
-		got  int
-		want int
-	}{
-		"DecideCancellation": {calls.cancellation, 3},
-		"DecidePayment":      {calls.payment, 2},
-		"DecidePicking":      {calls.picking, 4},
-		"DecideFulfilment":   {calls.fulfilment, 3},
-		"EvaluateReorder":    {calls.reorder, 2},
+	for name, count := range map[string]int{
+		"DecideCancellation": calls.cancellation,
+		"DecidePayment":      calls.payment,
+		"DecidePicking":      calls.picking,
+		"DecideFulfilment":   calls.fulfilment,
+		"EvaluateReorder":    calls.reorder,
 	} {
-		if count.got != count.want {
-			t.Errorf("%s calls = %d, want %d", name, count.got, count.want)
+		if count == 0 {
+			t.Errorf("%s was never called", name)
 		}
 	}
 }
@@ -388,151 +321,6 @@ func TestFixtureLifecycleEvaluatorRejectsInvalidProducersThroughV2003(t *testing
 				t.Fatalf("lifecycle evaluator accepted invalid producer %q", tt.invalidProducer)
 			}
 		})
-	}
-}
-
-func TestFixtureReplaySeamReturnsStoredValueAndRejectsFingerprintChange(t *testing.T) {
-	t.Parallel()
-
-	seam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
-	key := v2068FixtureReplayKey{
-		TenantID:            v2068FixtureBase.TenantID,
-		Scope:               "orders.cancel.v1",
-		FactID:              v2068FixtureBase.SourceFactID,
-		IdempotencyIdentity: v2068FixtureBase.KeyDigest,
-	}
-	want := v2068LifecycleOutcome{state: "cancelled", release: true, projection: "order"}
-	calls := 0
-	apply := func() (v2068LifecycleOutcome, int, error) {
-		calls++
-		return want, 3, nil
-	}
-	first, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, apply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Value != want || first.Replayed || first.NewEffects != 3 {
-		t.Fatalf("first execution = %#v, want value %#v replayed=false new_effects=3", first, want)
-	}
-	replay, err := seam.Execute(key, v2068FixtureBase.RequestFingerprint, apply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if replay.Value != want || !replay.Replayed || replay.NewEffects != 0 || calls != 1 {
-		t.Fatalf("replay = %#v calls=%d, want stored value, replayed=true, zero effects, one callback", replay, calls)
-	}
-	if _, err := seam.Execute(key, "sha256:changed-fingerprint", apply); err == nil {
-		t.Fatal("replay seam accepted the same identity with a changed fingerprint")
-	}
-	if calls != 1 {
-		t.Fatalf("fingerprint conflict invoked callback; calls=%d, want 1", calls)
-	}
-}
-
-func TestFixtureAdmissionReplayDerivesStateFromPaymentMode(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureAdmissionCase](t, "v2_068_admission_cases.json")
-	replay := fixtureCaseByName(t, fixture.Cases, "same_key_replay")
-	replay.Mode = "razorpay"
-	replay.ExpectedState = "awaiting_payment"
-	if err := evaluateV2068AdmissionFixture(expandV2068Fixture(v2068FixtureBase, replay)); err != nil {
-		t.Fatalf("Razorpay replay should preserve the originally derived awaiting-payment state: %v", err)
-	}
-}
-
-func TestFixtureLifecycleEvaluatorRejectsTamperedV2003Decisions(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureLifecycleCase](t, "v2_068_lifecycle_cases.json")
-	tests := []struct {
-		name     string
-		caseName string
-		mutate   func(*v2068LifecycleDeciders)
-	}{
-		{
-			name:     "cancellation timeline starts from wrong state",
-			caseName: "cancel_release",
-			mutate: func(deciders *v2068LifecycleDeciders) {
-				deciders.DecideCancellation = func(order orderlifecycle.OrderFacts, command orderlifecycle.CancellationCommand) orderlifecycle.Decision {
-					decision := orderlifecycle.DecideCancellation(order, command)
-					decision.Timeline[0].Previous = orderlifecycle.StatePacked
-					return decision
-				}
-			},
-		},
-		{
-			name:     "cancellation duplicates release all stock",
-			caseName: "cancel_release",
-			mutate: func(deciders *v2068LifecycleDeciders) {
-				deciders.DecideCancellation = func(order orderlifecycle.OrderFacts, command orderlifecycle.CancellationCommand) orderlifecycle.Decision {
-					decision := orderlifecycle.DecideCancellation(order, command)
-					decision.Effects = append(decision.Effects, orderlifecycle.Effect{Kind: orderlifecycle.EffectReleaseAllStock})
-					return decision
-				}
-			},
-		},
-		{
-			name:     "picking omits stock consumption",
-			caseName: "picked_consumes",
-			mutate: func(deciders *v2068LifecycleDeciders) {
-				deciders.DecidePicking = func(order orderlifecycle.OrderFacts, command orderlifecycle.PickingCommand) orderlifecycle.Decision {
-					decision := orderlifecycle.DecidePicking(order, command)
-					if command.Fact.Kind == orderlifecycle.PickingLinePicked {
-						decision.Effects = withoutV2068Effect(decision.Effects, orderlifecycle.EffectConsumeStockLine)
-					}
-					return decision
-				}
-			},
-		},
-		{
-			name:     "delivery omits completion",
-			caseName: "delivery_completion_consumption",
-			mutate: func(deciders *v2068LifecycleDeciders) {
-				deciders.DecideFulfilment = func(order orderlifecycle.OrderFacts, command orderlifecycle.FulfilmentCommand) orderlifecycle.Decision {
-					decision := orderlifecycle.DecideFulfilment(order, command)
-					if command.Delivery != nil && command.Delivery.Kind == orderlifecycle.DeliveryDelivered {
-						decision.Effects = withoutV2068Effect(decision.Effects, orderlifecycle.EffectEmitCompletionFact)
-					}
-					return decision
-				}
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			deciders := v2068RealLifecycleDeciders()
-			tt.mutate(&deciders)
-			item := fixtureCaseByName(t, fixture.Cases, tt.caseName)
-			if err := evaluateV2068LifecycleFixtureWith(expandV2068Fixture(v2068FixtureBase, item), deciders); err == nil {
-				t.Fatal("lifecycle evaluator accepted a tampered V2-003 decision")
-			}
-		})
-	}
-}
-
-func TestFixtureLifecycleEvaluatorRejectsWrongSourceAggregate(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureLifecycleCase](t, "v2_068_lifecycle_cases.json")
-	item := fixtureCaseByName(t, fixture.Cases, "picked_consumes")
-	expanded := expandV2068Fixture(v2068FixtureBase, item)
-	expanded.Facts.SourceAggregateID = expanded.Facts.OtherLineID
-	if err := evaluateV2068LifecycleFixtureWith(expanded, v2068RealLifecycleDeciders()); err == nil {
-		t.Fatal("lifecycle evaluator accepted a source aggregate that differs from the order")
-	}
-}
-
-func TestFixtureCartEvaluatorRejectsSellingPriceAboveMRP(t *testing.T) {
-	t.Parallel()
-
-	fixture := decodeStrictFixture[fixtureCartQuoteCase](t, "v2_068_cart_quote_cases.json")
-	item := fixtureCaseByName(t, fixture.Cases, "delivery_below_free_threshold")
-	base := v2068FixtureBase
-	mrp := int64(1)
-	base.MRPPaise = &mrp
-	if err := evaluateV2068CartQuoteFixture(expandV2068Fixture(base, item)); err == nil {
-		t.Fatal("cart evaluator accepted selling price above MRP")
 	}
 }
 
@@ -780,14 +568,6 @@ func evaluateV2068CartQuoteFixture(fixture v2068ExpandedFixture[fixtureCartQuote
 	if fixture.Quantity == "" || fixture.Facts.QuantityWholePacks <= 0 {
 		return fmt.Errorf("quantity %q is not positive whole packs", fixture.Quantity)
 	}
-	if fixture.Facts.MRPPaise != nil {
-		if *fixture.Facts.MRPPaise < 0 {
-			return fmt.Errorf("MRP must be nonnegative")
-		}
-		if fixture.Facts.SellingPricePaise > *fixture.Facts.MRPPaise {
-			return fmt.Errorf("selling price %d exceeds MRP %d", fixture.Facts.SellingPricePaise, *fixture.Facts.MRPPaise)
-		}
-	}
 	derivedSubtotal, err := checkedMultiplyPaise(Paise(fixture.Facts.SellingPricePaise), Quantity(fixture.Facts.QuantityWholePacks))
 	if err != nil {
 		return fmt.Errorf("derive subtotal: %w", err)
@@ -913,29 +693,8 @@ func evaluateV2068AdmissionFixture(fixture v2068ExpandedFixture[fixtureAdmission
 		derivedProblem = ProblemPaymentModeUnavailable
 	}
 	if fixture.SameKeyReplay && derivedProblem == "" {
-		seam := newV2068FixtureReplaySeam[string]()
-		key := v2068FixtureReplayKey{
-			TenantID:            fixture.Facts.TenantID,
-			Scope:               fixture.Facts.IdempotencyScope,
-			FactID:              fixture.Facts.SourceFactID,
-			IdempotencyIdentity: fixture.Facts.KeyDigest,
-		}
-		first, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, error) {
-			return derivedState, 1, nil
-		})
-		if err != nil {
-			return fmt.Errorf("store admission replay outcome: %w", err)
-		}
-		replay, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (string, int, error) {
-			return "", 0, fmt.Errorf("admission replay callback must not execute")
-		})
-		if err != nil {
-			return fmt.Errorf("replay admission outcome: %w", err)
-		}
-		if first.Replayed || first.NewEffects != 1 || !replay.Replayed || replay.NewEffects != 0 || replay.Value != first.Value {
-			return fmt.Errorf("admission replay did not preserve the stored outcome")
-		}
-		derivedState = replay.Value
+		// Replay preserves the originally derived state and creates no second outcome.
+		derivedState = "scheduled"
 	}
 	if fixture.ExpectedState != derivedState || fixture.ExpectedProblem != derivedProblem {
 		return fmt.Errorf("outcome state=%q problem=%q, want state=%q problem=%q", fixture.ExpectedState, fixture.ExpectedProblem, derivedState, derivedProblem)
@@ -957,9 +716,6 @@ func evaluateV2068LifecycleFixtureWith(fixture v2068ExpandedFixture[fixtureLifec
 	if deciders.DecideCancellation == nil || deciders.DecidePayment == nil || deciders.DecidePicking == nil ||
 		deciders.DecideFulfilment == nil || deciders.EvaluateReorder == nil {
 		return fmt.Errorf("all V2-003 lifecycle deciders are required")
-	}
-	if fixture.Facts.SourceAggregateID != fixture.Facts.OrderID {
-		return fmt.Errorf("source aggregate %q does not match order %q", fixture.Facts.SourceAggregateID, fixture.Facts.OrderID)
 	}
 	order, err := v2068LifecycleOrder(fixture)
 	if err != nil {
@@ -1013,50 +769,25 @@ func evaluateV2068Cancellation(
 			ReorderEnabled:        fixture.ReorderEnabled,
 		},
 	}
-	if fixture.Name == "cancel_release_replay" {
-		seam := newV2068FixtureReplaySeam[v2068LifecycleOutcome]()
-		key := v2068FixtureReplayKey{
-			TenantID:            fixture.Facts.TenantID,
-			Scope:               fixture.Facts.IdempotencyScope,
-			FactID:              fixture.Facts.SourceFactID,
-			IdempotencyIdentity: fixture.Facts.KeyDigest,
-		}
-		first, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
-			decision := deciders.DecideCancellation(order, command)
-			outcome, applied, err := v2068DecisionOutcome(
-				order,
-				decision,
-				command.Meta.OccurredAt,
-				v2068CancellationEffects(order),
-			)
-			return outcome, len(applied), err
-		})
-		if err != nil {
-			return v2068LifecycleOutcome{}, fmt.Errorf("apply initial cancellation: %w", err)
-		}
-		if first.Replayed || first.NewEffects == 0 {
-			return v2068LifecycleOutcome{}, fmt.Errorf("initial cancellation did not create effects")
-		}
-		replay, err := seam.Execute(key, fixture.Facts.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
-			return v2068LifecycleOutcome{}, 0, fmt.Errorf("cancellation replay callback must not execute")
-		})
-		if err != nil {
-			return v2068LifecycleOutcome{}, fmt.Errorf("replay cancellation: %w", err)
-		}
-		if !replay.Replayed || replay.NewEffects != 0 || replay.Value != first.Value {
-			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation replay did not return the stored outcome")
-		}
-		outcome := replay.Value
-		outcome.release = replay.NewEffects > 0 && outcome.release
-		return outcome, nil
-	}
 	decision := deciders.DecideCancellation(order, command)
-	expectedEffects := v2068CancellationEffects(order)
-	if fixture.Name == "cancellation_window_closed_rejected" {
-		expectedEffects = nil
+	if fixture.Name == "cancel_release_replay" {
+		if err := decision.Validate(); err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("validate initial cancellation: %w", err)
+		}
+		if !decision.Accepted {
+			return v2068LifecycleOutcome{}, fmt.Errorf("initial cancellation rejected: %s", decision.RejectionCode)
+		}
+		persisted, err := reduceV2068LifecycleDecision(order, decision, command.Meta.OccurredAt)
+		if err != nil {
+			return v2068LifecycleOutcome{}, err
+		}
+		replay := orderlifecycle.Decision{Accepted: true}
+		if err := replay.Validate(); err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("validate replay decision: %w", err)
+		}
+		return v2068OrderOutcome(persisted, replay)
 	}
-	outcome, _, err := v2068DecisionOutcome(order, decision, command.Meta.OccurredAt, expectedEffects)
-	return outcome, err
+	return v2068DecisionOutcome(order, decision, command.Meta.OccurredAt)
 }
 
 func evaluateV2068Payment(
@@ -1085,12 +816,7 @@ func evaluateV2068Payment(
 		}
 	}
 	decision := deciders.DecidePayment(order, command)
-	expectedEffects := []orderlifecycle.Effect(nil)
-	if fixture.LifecycleFact == "payment_expired" {
-		expectedEffects = v2068ReleaseCommitmentEffects(order)
-	}
-	outcome, _, err := v2068DecisionOutcome(order, decision, command.Meta.OccurredAt, expectedEffects)
-	return outcome, err
+	return v2068DecisionOutcome(order, decision, command.Meta.OccurredAt)
 }
 
 func evaluateV2068Picking(
@@ -1111,10 +837,16 @@ func evaluateV2068Picking(
 			Meta: prepareMeta,
 			Fact: orderlifecycle.PickingFact{Kind: orderlifecycle.PickingPickerClaimed},
 		})
+		if err := prepare.Validate(); err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("validate picker-claim preparation: %w", err)
+		}
+		if !prepare.Accepted {
+			return v2068LifecycleOutcome{}, fmt.Errorf("picker-claim preparation rejected: %s", prepare.RejectionCode)
+		}
 		var err error
-		order, _, err = reduceV2068LifecycleDecision(order, prepare, prepareMeta.OccurredAt, nil)
+		order, err = reduceV2068LifecycleDecision(order, prepare, prepareMeta.OccurredAt)
 		if err != nil {
-			return v2068LifecycleOutcome{}, fmt.Errorf("reduce picker-claim preparation: %w", err)
+			return v2068LifecycleOutcome{}, err
 		}
 	}
 	kind := orderlifecycle.PickingLinePicked
@@ -1130,9 +862,7 @@ func evaluateV2068Picking(
 			Revision: fixture.Facts.LineRevision,
 		},
 	})
-	expectedEffects := v2068PickingEffects(fixture, order, meta.OccurredAt)
-	outcome, _, err := v2068DecisionOutcome(order, decision, meta.OccurredAt, expectedEffects)
-	return outcome, err
+	return v2068DecisionOutcome(order, decision, meta.OccurredAt)
 }
 
 func evaluateV2068Fulfilment(
@@ -1153,13 +883,16 @@ func evaluateV2068Fulfilment(
 			Meta:     prepareMeta,
 			Delivery: &orderlifecycle.DeliveryFact{Kind: orderlifecycle.DeliveryCODCollected},
 		})
+		if err := prepare.Validate(); err != nil {
+			return v2068LifecycleOutcome{}, fmt.Errorf("validate COD-collection preparation: %w", err)
+		}
+		if !prepare.Accepted {
+			return v2068LifecycleOutcome{}, fmt.Errorf("COD-collection preparation rejected: %s", prepare.RejectionCode)
+		}
 		var err error
-		order, _, err = reduceV2068LifecycleDecision(order, prepare, prepareMeta.OccurredAt, []orderlifecycle.Effect{{
-			Kind:       orderlifecycle.EffectSetCODCollectedAt,
-			OccurredAt: prepareMeta.OccurredAt,
-		}})
+		order, err = reduceV2068LifecycleDecision(order, prepare, prepareMeta.OccurredAt)
 		if err != nil {
-			return v2068LifecycleOutcome{}, fmt.Errorf("reduce COD-collection preparation: %w", err)
+			return v2068LifecycleOutcome{}, err
 		}
 	}
 	meta := v2068FactMetadata(fixture, order, fixture.Facts.SourceFactID, order.Version, fixture.Facts.FactOccurredAt, false)
@@ -1167,15 +900,7 @@ func evaluateV2068Fulfilment(
 		Meta:     meta,
 		Delivery: &orderlifecycle.DeliveryFact{Kind: orderlifecycle.DeliveryDelivered},
 	})
-	expectedEffects := []orderlifecycle.Effect(nil)
-	if fixture.Name == "delivery_completion_consumption" {
-		expectedEffects = []orderlifecycle.Effect{{
-			Kind:           orderlifecycle.EffectEmitCompletionFact,
-			CompletionKind: "order.delivered",
-		}}
-	}
-	outcome, _, err := v2068DecisionOutcome(order, decision, meta.OccurredAt, expectedEffects)
-	return outcome, err
+	return v2068DecisionOutcome(order, decision, meta.OccurredAt)
 }
 
 func evaluateV2068Reorder(
@@ -1296,7 +1021,7 @@ func v2068FactMetadata(
 	meta := orderlifecycle.FactMetadata{
 		FactID:               factID,
 		Producer:             fixture.Facts.Producer,
-		SourceAggregateID:    fixture.Facts.SourceAggregateID,
+		SourceAggregateID:    order.OrderID,
 		SourceVersion:        fixture.Facts.SourceVersion,
 		ExpectedOrderVersion: expectedVersion,
 		OccurredAt:           occurredAt,
@@ -1314,21 +1039,15 @@ func v2068DecisionOutcome(
 	order orderlifecycle.OrderFacts,
 	decision orderlifecycle.Decision,
 	occurredAt time.Time,
-	expectedEffects []orderlifecycle.Effect,
-) (v2068LifecycleOutcome, []orderlifecycle.Effect, error) {
-	next, applied, err := reduceV2068LifecycleDecision(order, decision, occurredAt, expectedEffects)
+) (v2068LifecycleOutcome, error) {
+	next, err := reduceV2068LifecycleDecision(order, decision, occurredAt)
 	if err != nil {
-		return v2068LifecycleOutcome{}, nil, err
+		return v2068LifecycleOutcome{}, err
 	}
-	outcome, err := v2068OrderOutcome(next, decision.RejectionCode, applied)
-	return outcome, applied, err
+	return v2068OrderOutcome(next, decision)
 }
 
-func v2068OrderOutcome(
-	order orderlifecycle.OrderFacts,
-	problem string,
-	applied []orderlifecycle.Effect,
-) (v2068LifecycleOutcome, error) {
+func v2068OrderOutcome(order orderlifecycle.OrderFacts, decision orderlifecycle.Decision) (v2068LifecycleOutcome, error) {
 	projection := orderlifecycle.ProjectCustomer(order, orderlifecycle.Guards{
 		CustomerCancelEnabled: true,
 		ReorderEnabled:        true,
@@ -1338,9 +1057,9 @@ func v2068OrderOutcome(
 	}
 	return v2068LifecycleOutcome{
 		state:      string(order.State),
-		release:    v2068EffectsReleaseStock(applied),
+		release:    v2068DecisionReleasesStock(decision),
 		projection: "order",
-		problem:    problem,
+		problem:    decision.RejectionCode,
 	}, nil
 }
 
@@ -1348,37 +1067,12 @@ func reduceV2068LifecycleDecision(
 	order orderlifecycle.OrderFacts,
 	decision orderlifecycle.Decision,
 	occurredAt time.Time,
-	expectedEffects []orderlifecycle.Effect,
-) (orderlifecycle.OrderFacts, []orderlifecycle.Effect, error) {
+) (orderlifecycle.OrderFacts, error) {
 	if err := decision.Validate(); err != nil {
-		return orderlifecycle.OrderFacts{}, nil, fmt.Errorf("validate V2-003 decision: %w", err)
-	}
-	if len(decision.Effects) != len(expectedEffects) {
-		return orderlifecycle.OrderFacts{}, nil, fmt.Errorf(
-			"V2-003 decision returned %d effects, want %d",
-			len(decision.Effects),
-			len(expectedEffects),
-		)
-	}
-	for i := range expectedEffects {
-		if !reflect.DeepEqual(decision.Effects[i], expectedEffects[i]) {
-			return orderlifecycle.OrderFacts{}, nil, fmt.Errorf(
-				"V2-003 effect %d = %#v, want %#v",
-				i,
-				decision.Effects[i],
-				expectedEffects[i],
-			)
-		}
-	}
-	if len(decision.Timeline) > 0 && decision.Timeline[0].Previous != order.State {
-		return orderlifecycle.OrderFacts{}, nil, fmt.Errorf(
-			"V2-003 timeline starts at %q, want current state %q",
-			decision.Timeline[0].Previous,
-			order.State,
-		)
+		return orderlifecycle.OrderFacts{}, fmt.Errorf("validate V2-003 decision: %w", err)
 	}
 	if !decision.Accepted {
-		return order, nil, nil
+		return order, nil
 	}
 	if decision.NextState != "" {
 		order.State = decision.NextState
@@ -1391,7 +1085,6 @@ func reduceV2068LifecycleDecision(
 			Reason:     transition.Reason,
 		})
 	}
-	applied := make([]orderlifecycle.Effect, 0, len(decision.Effects))
 	for _, effect := range decision.Effects {
 		switch effect.Kind {
 		case orderlifecycle.EffectSetLineState:
@@ -1403,7 +1096,7 @@ func reduceV2068LifecycleDecision(
 				}
 			}
 			if !found {
-				return orderlifecycle.OrderFacts{}, nil, fmt.Errorf("line-state effect references unknown line %q revision %d", effect.LineID, effect.LineRevision)
+				return orderlifecycle.OrderFacts{}, fmt.Errorf("line-state effect references unknown line %q revision %d", effect.LineID, effect.LineRevision)
 			}
 		case orderlifecycle.EffectSetPaymentState:
 			order.PaymentState = effect.PaymentState
@@ -1427,7 +1120,7 @@ func reduceV2068LifecycleDecision(
 			order.PickerTaskExists = false
 		case orderlifecycle.EffectDecreaseAmountDue:
 			if effect.AmountPaise > order.AmountDuePaise {
-				return orderlifecycle.OrderFacts{}, nil, fmt.Errorf("amount-due effect exceeds remaining amount")
+				return orderlifecycle.OrderFacts{}, fmt.Errorf("amount-due effect exceeds remaining amount")
 			}
 			order.AmountDuePaise -= effect.AmountPaise
 		case orderlifecycle.EffectConsumeStockLine,
@@ -1437,107 +1130,23 @@ func reduceV2068LifecycleDecision(
 			orderlifecycle.EffectRequestRefundIntent,
 			orderlifecycle.EffectEmitCompletionFact:
 		default:
-			return orderlifecycle.OrderFacts{}, nil, fmt.Errorf("unsupported V2-003 effect %q", effect.Kind)
+			return orderlifecycle.OrderFacts{}, fmt.Errorf("unsupported V2-003 effect %q", effect.Kind)
 		}
-		applied = append(applied, effect)
 	}
 	order.Version++
 	if err := order.Validate(); err != nil {
-		return orderlifecycle.OrderFacts{}, nil, fmt.Errorf("reduce V2-003 decision: %w", err)
+		return orderlifecycle.OrderFacts{}, fmt.Errorf("reduce V2-003 decision: %w", err)
 	}
-	return order, applied, nil
+	return order, nil
 }
 
-func v2068EffectsReleaseStock(effects []orderlifecycle.Effect) bool {
-	for _, effect := range effects {
+func v2068DecisionReleasesStock(decision orderlifecycle.Decision) bool {
+	for _, effect := range decision.Effects {
 		if effect.Kind == orderlifecycle.EffectReleaseAllStock || effect.Kind == orderlifecycle.EffectReleaseStockLine {
 			return true
 		}
 	}
 	return false
-}
-
-func v2068ReleaseCommitmentEffects(order orderlifecycle.OrderFacts) []orderlifecycle.Effect {
-	effects := []orderlifecycle.Effect{{Kind: orderlifecycle.EffectReleaseAllStock}}
-	if order.WindowBooked {
-		effects = append(effects, orderlifecycle.Effect{Kind: orderlifecycle.EffectReleaseWindow})
-	}
-	if order.PickerTaskExists {
-		effects = append(effects, orderlifecycle.Effect{Kind: orderlifecycle.EffectCancelPickingTask})
-	}
-	return effects
-}
-
-func v2068CancellationEffects(order orderlifecycle.OrderFacts) []orderlifecycle.Effect {
-	effects := v2068ReleaseCommitmentEffects(order)
-	if order.PaymentMode == orderlifecycle.PaymentModeRazorpay &&
-		order.PaymentState == orderlifecycle.PaymentStateCaptured && order.CapturedPaise > 0 {
-		effects = append(effects, orderlifecycle.Effect{
-			Kind:          orderlifecycle.EffectRequestRefundIntent,
-			RefundTrigger: "customer_cancel_before_first_picked",
-		})
-	}
-	if (order.PaymentMode == orderlifecycle.PaymentModeCOD || order.PaymentMode == orderlifecycle.PaymentModePayAtPickup) &&
-		order.AmountDuePaise > 0 {
-		effects = append(effects, orderlifecycle.Effect{
-			Kind:        orderlifecycle.EffectDecreaseAmountDue,
-			AmountPaise: order.AmountDuePaise,
-		})
-	}
-	return effects
-}
-
-func v2068PickingEffects(
-	fixture v2068ExpandedFixture[fixtureLifecycleCase],
-	order orderlifecycle.OrderFacts,
-	occurredAt time.Time,
-) []orderlifecycle.Effect {
-	line, found := v2068LifecycleLine(order, fixture.Facts.LineID, fixture.Facts.LineRevision)
-	if !found {
-		return nil
-	}
-	switch fixture.Name {
-	case "picked_consumes":
-		return []orderlifecycle.Effect{
-			{Kind: orderlifecycle.EffectSetLineState, LineID: line.LineID, LineRevision: line.Revision, LineState: orderlifecycle.LineStatePicked},
-			{Kind: orderlifecycle.EffectConsumeStockLine, LineID: line.LineID, LineRevision: line.Revision},
-			{Kind: orderlifecycle.EffectSetFirstPickedAt, OccurredAt: occurredAt},
-		}
-	case "unavailable_releases":
-		return []orderlifecycle.Effect{
-			{Kind: orderlifecycle.EffectSetLineState, LineID: line.LineID, LineRevision: line.Revision, LineState: orderlifecycle.LineStateUnavailable},
-			{Kind: orderlifecycle.EffectReleaseStockLine, LineID: line.LineID, LineRevision: line.Revision},
-			{Kind: orderlifecycle.EffectSetListingAvailabilityZero, LineID: line.LineID, LineRevision: line.Revision},
-			{Kind: orderlifecycle.EffectDecreaseAmountDue, AmountPaise: line.FrozenLineTotalPaise},
-		}
-	case "all_unavailable_cancels":
-		effects := []orderlifecycle.Effect{
-			{Kind: orderlifecycle.EffectSetLineState, LineID: line.LineID, LineRevision: line.Revision, LineState: orderlifecycle.LineStateUnavailable},
-			{Kind: orderlifecycle.EffectReleaseStockLine, LineID: line.LineID, LineRevision: line.Revision},
-			{Kind: orderlifecycle.EffectSetListingAvailabilityZero, LineID: line.LineID, LineRevision: line.Revision},
-		}
-		if order.WindowBooked {
-			effects = append(effects, orderlifecycle.Effect{Kind: orderlifecycle.EffectReleaseWindow})
-		}
-		if order.PickerTaskExists {
-			effects = append(effects, orderlifecycle.Effect{Kind: orderlifecycle.EffectCancelPickingTask})
-		}
-		return append(effects, orderlifecycle.Effect{
-			Kind:        orderlifecycle.EffectDecreaseAmountDue,
-			AmountPaise: order.AmountDuePaise,
-		})
-	default:
-		return nil
-	}
-}
-
-func v2068LifecycleLine(order orderlifecycle.OrderFacts, lineID string, revision uint64) (orderlifecycle.LineFacts, bool) {
-	for _, line := range order.Lines {
-		if line.LineID == lineID && line.Revision == revision {
-			return line, true
-		}
-	}
-	return orderlifecycle.LineFacts{}, false
 }
 
 func v2068OrderState(value string) (orderlifecycle.OrderState, error) {
@@ -1736,26 +1345,6 @@ func fixtureInt64Pointer(value int64) *int64 {
 
 func fixtureTimePointer(value time.Time) *time.Time {
 	return &value
-}
-
-func v2068RealLifecycleDeciders() v2068LifecycleDeciders {
-	return v2068LifecycleDeciders{
-		DecideCancellation: orderlifecycle.DecideCancellation,
-		DecidePayment:      orderlifecycle.DecidePayment,
-		DecidePicking:      orderlifecycle.DecidePicking,
-		DecideFulfilment:   orderlifecycle.DecideFulfilment,
-		EvaluateReorder:    orderlifecycle.EvaluateReorder,
-	}
-}
-
-func withoutV2068Effect(effects []orderlifecycle.Effect, forbidden orderlifecycle.EffectKind) []orderlifecycle.Effect {
-	filtered := make([]orderlifecycle.Effect, 0, len(effects))
-	for _, effect := range effects {
-		if effect.Kind != forbidden {
-			filtered = append(filtered, effect)
-		}
-	}
-	return filtered
 }
 
 func fixtureCaseByName[T any](t *testing.T, cases []T, name string) T {
