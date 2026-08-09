@@ -157,6 +157,30 @@ func TestOpenAPIV2050OperatorImportSchemasStayWithinReviewedBoundary(t *testing.
 			t.Fatalf("validation request leaked response-only field %q", forbidden)
 		}
 	}
+	previewSource := openAPISchemaProperty(t, doc, "ValidateCatalogImportRunRequest", "preview_source")
+	if enum, ok := previewSource["enum"].([]any); !ok || len(enum) != 1 || enum[0] != "trusted_mapping_profile" || previewSource["x-zapna-enum-mode"] != "closed" {
+		t.Fatalf("ValidateCatalogImportRunRequest.preview_source = %#v, want optional exact closed trusted_mapping_profile", previewSource)
+	}
+	required, ok := requestSchema["required"].([]any)
+	if !ok {
+		t.Fatalf("ValidateCatalogImportRunRequest.required = %#v, want rows", requestSchema["required"])
+	}
+	rowsRequired := false
+	for _, field := range required {
+		if field == "rows" {
+			rowsRequired = true
+			break
+		}
+	}
+	rows := openAPISchemaProperty(t, doc, "ValidateCatalogImportRunRequest", "rows")
+	if !rowsRequired || rows["type"] != "array" || rows["nullable"] == true {
+		t.Fatalf("ValidateCatalogImportRunRequest.rows = %#v; required = %#v, want required non-null array", rows, required)
+	}
+	for _, forbidden := range []string{"raw_values", "source_values", "raw_value", "source_ref"} {
+		if strings.Contains(string(requestBytes), `"`+forbidden+`"`) {
+			t.Fatalf("validation request schema leaked raw/source field %q", forbidden)
+		}
+	}
 	for _, tc := range []struct {
 		schema, field string
 	}{
