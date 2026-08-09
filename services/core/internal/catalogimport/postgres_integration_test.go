@@ -136,6 +136,24 @@ func runTrustedProfileValidationNegativeMatrix(
 		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
 	})
 
+	t.Run("stale_parse_version", func(t *testing.T) {
+		stale := command
+		stale.IdempotencyKey = "trusted-negative-stale-parse-version"
+		stale.Input.ParseRunVersion++
+		_, err := service.Validate(ctx, scope, stale)
+		assertTrustedValidationProblem(t, "stale parse version", err, ProblemPreviewStale)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
+	})
+
+	t.Run("stock_mode_coordinate_drift", func(t *testing.T) {
+		stale := command
+		stale.IdempotencyKey = "trusted-negative-stock-mode"
+		stale.Input.StockMutationMode = StockMutationModeCatalogOnly
+		_, err := service.Validate(ctx, scope, stale)
+		assertTrustedValidationProblem(t, "stock mode coordinate drift", err, ProblemPreviewStale)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
+	})
+
 	t.Run("stale_profile_coordinate", func(t *testing.T) {
 		stale := command
 		stale.IdempotencyKey = "trusted-negative-stale-profile"
