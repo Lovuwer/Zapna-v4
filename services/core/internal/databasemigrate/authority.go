@@ -312,6 +312,11 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil {
 		return prior, nil, false, err
 	}
+	if ownershipPhase == cutoverOwnershipComplete {
+		if err := validateOwnerBootstrapDependencyACL(ctx, transaction); err != nil {
+			return prior, nil, false, err
+		}
+	}
 	for _, schema := range legacy.Schemas {
 		if schema.Name != "public" {
 			if err := validateNonPublicSchemaAuthority(schema); err != nil {
@@ -388,6 +393,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	}
 	if err := applyV2033ImportParserOwnership(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if err := validateOwnerBootstrapDependencyACL(ctx, transaction); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	if v2026RegistryPhase == v2026RegistryAuthorityLegacy {
 		if err := applyV2026RegistryAuthority(ctx, transaction, config); err != nil {
@@ -1136,7 +1144,10 @@ func validateV2033ImportParserAuthority(ctx context.Context, database catalogQue
 	}
 	wantDependencyACL := []aclState(nil)
 	if wantOwner == ownerRole {
-		wantDependencyACL = []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}
+		wantDependencyACL = []aclState{
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		}
 	}
 	dependencyACL, err := loadRelationACL(ctx, database, "auth_actor_capability")
 	if err != nil {
@@ -1707,7 +1718,9 @@ func validateOwnerHasNoUnmanagedAuthority(
 								'auth_otp_verified_handoff'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
-							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type = 'SELECT' AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'store' AND acl.privilege_type = 'INSERT' AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_identity' AND acl.privilege_type = 'INSERT' AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type IN ('INSERT', 'SELECT') AND NOT acl.is_grantable)
 						)
 				)
 			)
@@ -1982,7 +1995,7 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
 				'import_parser_guard_policy', 'store', 'outlet', 'product', 'listing', 'catalog_publish_ledger',
 				'catalog_publish_approval_evidence',
-				'auth_actor_capability', 'auth_step_up_action', 'auth_proof_send_decision',
+				'auth_actor_identity', 'auth_actor_capability', 'auth_step_up_action', 'auth_proof_send_decision',
 				'auth_otp_verified_handoff'
 			))
 		ORDER BY 1
@@ -2117,7 +2130,9 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.api_route_version OWNER TO " + ownerRole,
 			"ALTER TABLE public.auth_proof_send_decision OWNER TO " + ownerRole,
 			"ALTER TABLE public.auth_otp_verified_handoff OWNER TO " + ownerRole,
-			"GRANT REFERENCES ON public.store, public.listing TO " + ownerRole,
+			"GRANT INSERT, REFERENCES ON public.store TO " + ownerRole,
+			"GRANT REFERENCES ON public.listing TO " + ownerRole,
+			"GRANT INSERT ON public.auth_actor_identity, public.auth_actor_capability TO " + ownerRole,
 		}},
 		{"database_acl", []string{
 			"REVOKE CONNECT, TEMPORARY ON DATABASE " + quoteIdentifier(databaseName) + " FROM PUBLIC",
@@ -2242,6 +2257,35 @@ func validateOwnerOnboardingAuthOwnership(
 	}
 	if aclCount != 5 || !aclExact {
 		return errors.New("owner-onboarding auth runtime ACL contract failed")
+	}
+	return nil
+}
+
+func validateOwnerBootstrapDependencyACL(
+	ctx context.Context,
+	database catalogQuerier,
+) error {
+	expected := map[string][]aclState{
+		"auth_actor_identity": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+		},
+		"auth_actor_capability": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
+		"store": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "REFERENCES"},
+		},
+	}
+	for relation, want := range expected {
+		acl, err := loadGranteeRelationACL(ctx, database, relation, ownerRole)
+		if err != nil {
+			return fmt.Errorf("inspect owner-bootstrap dependency %s ACL: %w", relation, err)
+		}
+		if !sameACL(acl, want) {
+			return fmt.Errorf("owner-bootstrap dependency %s ACL contract failed", relation)
+		}
 	}
 	return nil
 }
@@ -2889,7 +2933,10 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 		!sameACL(snapshot.GooseACL, []aclState{{Grantee: runtimeRole, Privilege: "SELECT"}}) {
 		return errors.New("migration ACL contract failed")
 	}
-	if !sameACL(snapshot.ReferenceACL["store"], []aclState{{Grantee: ownerRole, Privilege: "REFERENCES"}}) {
+	if !sameACL(snapshot.ReferenceACL["store"], []aclState{
+		{Grantee: ownerRole, Privilege: "INSERT"},
+		{Grantee: ownerRole, Privilege: "REFERENCES"},
+	}) {
 		return errors.New("owner reference ACL contract failed for store")
 	}
 	if !sameACL(snapshot.ReferenceACL["outlet"], []aclState{
@@ -2910,7 +2957,10 @@ func validateCatalogSnapshot(snapshot migrationSnapshot) error {
 	}) {
 		return errors.New("catalog migration owner ACL contract failed for listing")
 	}
-	if !sameACL(snapshot.V2033DependencyACL, []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}) {
+	if !sameACL(snapshot.V2033DependencyACL, []aclState{
+		{Grantee: ownerRole, Privilege: "INSERT"},
+		{Grantee: ownerRole, Privilege: "SELECT"},
+	}) {
 		return errors.New("V2-033 auth_actor_capability owner dependency ACL contract failed")
 	}
 	if err := validateV2033DependencySecurity(snapshot.V2033DependencySecurity, snapshot.ApplicationRole); err != nil {

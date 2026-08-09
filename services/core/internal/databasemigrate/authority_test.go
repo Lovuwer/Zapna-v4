@@ -1660,7 +1660,10 @@ func validMigrationSnapshot() migrationSnapshot {
 			Using: expectedStockPolicyExpression, WithCheck: expectedStockPolicyExpression,
 		},
 		ReferenceACL: map[string][]aclState{
-			"store": {{Grantee: ownerRole, Privilege: "REFERENCES"}},
+			"store": {
+				{Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantee: ownerRole, Privilege: "REFERENCES"},
+			},
 			"outlet": {
 				{Grantee: runtimeRole, Privilege: "INSERT"},
 				{Grantee: runtimeRole, Privilege: "SELECT"},
@@ -1676,7 +1679,10 @@ func validMigrationSnapshot() migrationSnapshot {
 				{Grantee: ownerRole, Privilege: "UPDATE"},
 			},
 		},
-		V2033DependencyACL:      []aclState{{Grantee: ownerRole, Privilege: "SELECT"}},
+		V2033DependencyACL: []aclState{
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
 		V2033DependencySecurity: v2033DependencySecurityState{Owner: "application", RLSEnabled: true, RLSForced: true, PolicyCount: 2, PolicySHA256: acceptedV2033DependencyPolicySHA256},
 		V2026RegistryAuthority:  validV2026RegistryAuthorityState(v2026RegistryAuthorityExact),
 		SecurityDefiners:        []functionState{{Identity: "public.fn()", Owner: "application"}},

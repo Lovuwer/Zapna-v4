@@ -1319,6 +1319,27 @@ func TestAuthorityCutoverRejectsV2033DependencyACLDriftWithoutMutation(t *testin
 	}
 }
 
+func TestAuthorityCutoverRejectsOwnerBootstrapDependencyACLDriftWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		statement string
+	}{
+		{"identity_missing_insert", `REVOKE INSERT ON TABLE public.auth_actor_identity FROM zapna_core_owner`},
+		{"identity_excess_select", `GRANT SELECT ON TABLE public.auth_actor_identity TO zapna_core_owner`},
+		{"store_missing_insert", `REVOKE INSERT ON TABLE public.store FROM zapna_core_owner`},
+		{"store_excess_update", `GRANT UPDATE ON TABLE public.store TO zapna_core_owner`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newAuthorityIntegrationHarness(t, false)
+			if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+				t.Fatalf("establish cut-over fixture: %v", err)
+			}
+			execAuthorityAdmin(t, harness, test.statement)
+			assertCutoverPreflightRejectsWithoutMutation(t, harness)
+		})
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
