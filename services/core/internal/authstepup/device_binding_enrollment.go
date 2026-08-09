@@ -198,7 +198,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	if err != nil {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem("system.internal", err)
 	}
-	event, err := NewSecurityEvent(EventAuthDeviceBindingEnrolled, SecurityEventInput{
+	event, err := NewSecurityEvent(EventAuthIdentityAdapterReconciled, SecurityEventInput{
 		EventID:         s.newEventID(),
 		TenantID:        tenantID,
 		ActorID:         actor.ActorID,
@@ -206,13 +206,23 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 		DeviceBindingID: deviceBindingID,
 		ActionKey:       "auth.device_binding.enroll",
 		RequestID:       request.RequestID,
-		Result:          "created",
+		Result:          "reconciled",
 		ReasonCode:      "none",
 		RiskLevel:       "low",
 		Payload: map[string]any{
-			"client_surface":  OperatorWebClientSurface,
-			"app_version":     strings.TrimSpace(request.AppVersion),
-			"runtime_version": strings.TrimSpace(request.RuntimeVersion),
+			"kratos_identity_id_hash_prefix": hmacReferencePrefix(s.ReferenceHasher.KratosIdentityHash(resolved.Evidence.KratosIdentityID)),
+			"kratos_session_id_hash_prefix":  hmacReferencePrefix(s.ReferenceHasher.KratosSessionHash(resolved.Evidence.RawKratosSessionID)),
+			"actor_id":                       actor.ActorID,
+			"outcome":                        "reconciled",
+			"reason_code":                    "none",
+			"assurance_level":                safeAssuranceLevel(resolved.Evidence.AssuranceLevel),
+			"expires_at":                     safeEventTime(resolved.Evidence.ExpiresAt),
+			"identity_state":                 safeIdentityState(resolved.Evidence.IdentityState),
+			"session_state":                  safeSessionState(resolved.Evidence.SessionState),
+			"operation":                      "device_binding_enrollment",
+			"client_surface":                 OperatorWebClientSurface,
+			"app_version":                    strings.TrimSpace(request.AppVersion),
+			"runtime_version":                strings.TrimSpace(request.RuntimeVersion),
 		},
 		CreatedAt: createdAt,
 	})

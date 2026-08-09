@@ -57,6 +57,11 @@ func TestDeviceBindingEnrollmentCreatesOneHashedOwnerBindingAndReplays(t *testin
 	if store.createCount != 1 || len(store.mutation.SecretDigest) != 32 {
 		t.Fatalf("create count/digest = %d/%d", store.createCount, len(store.mutation.SecretDigest))
 	}
+	if store.mutation.Event.EventName != string(EventAuthIdentityAdapterReconciled) ||
+		store.mutation.Event.Result != "reconciled" ||
+		store.mutation.Event.Payload["operation"] != "device_binding_enrollment" {
+		t.Fatalf("device enrollment audit event = %#v", store.mutation.Event)
+	}
 	safeEvent, err := json.Marshal(store.mutation.Event.Payload)
 	if err != nil {
 		t.Fatalf("marshal event: %v", err)

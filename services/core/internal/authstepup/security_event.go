@@ -19,7 +19,6 @@ const (
 	EventAuthIdentityAdapterAccepted   SecurityEventName = "auth.identity_adapter.accepted"
 	EventAuthIdentityAdapterDenied     SecurityEventName = "auth.identity_adapter.denied"
 	EventAuthIdentityAdapterReconciled SecurityEventName = "auth.identity_adapter.reconciled"
-	EventAuthDeviceBindingEnrolled     SecurityEventName = "auth.device_binding.enrolled"
 	EventAuthStepUpChallengeCreated    SecurityEventName = "auth.step_up.challenge_created"
 	EventAuthStepUpProofVerified       SecurityEventName = "auth.step_up.proof_verified"
 	EventAuthStepUpDenied              SecurityEventName = "auth.step_up.denied"
@@ -63,7 +62,6 @@ var securityEventRequiredPayload = map[SecurityEventName][]string{
 	EventAuthIdentityAdapterAccepted:   {"kratos_identity_id_hash_prefix", "kratos_session_id_hash_prefix", "actor_id", "outcome", "reason_code", "assurance_level", "expires_at"},
 	EventAuthIdentityAdapterDenied:     {"kratos_identity_id_hash_prefix", "kratos_session_id_hash_prefix", "actor_id", "outcome", "reason_code", "assurance_level", "expires_at"},
 	EventAuthIdentityAdapterReconciled: {"kratos_identity_id_hash_prefix", "kratos_session_id_hash_prefix", "actor_id", "outcome", "reason_code", "assurance_level", "expires_at"},
-	EventAuthDeviceBindingEnrolled:     {"actor_id", "device_binding_id", "client_surface", "outcome", "reason_code"},
 	EventAuthStepUpChallengeCreated:    {"challenge_id", "action_key", "capability", "target_hash", "case_id", "registry_version", "outcome"},
 	EventAuthStepUpProofVerified:       {"challenge_id", "action_key", "reason_code", "nonce_hash_prefix", "proof_method", "outcome"},
 	EventAuthStepUpDenied:              {"challenge_id", "action_key", "reason_code", "nonce_hash_prefix", "proof_method", "outcome"},

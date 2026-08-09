@@ -418,6 +418,12 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf(
+		"journey_stage=invite-provisioned invite_id=%s phone_binding_ref=%s state=%s",
+		invite.InvitationID,
+		invite.PhoneBindingRef,
+		invite.State,
+	)
 	starter := newDurableIntegrationOTPStarter(t, pool, hmacKey, authstepup.OTPSendResponse{
 		ProofFlowRef:      "proof-flow-owner-signup-complete",
 		DeliveryHint:      "if_allowed",
@@ -446,6 +452,14 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf(
+		"journey_stage=otp-started invite_id=%s phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s state=%s",
+		invite.InvitationID,
+		invite.PhoneBindingRef,
+		start.SignupAttemptID,
+		start.OTPChallengeID,
+		start.State,
+	)
 	verifyRequest := VerifySignupOTPRequest{
 		InviteSecret:    invite.InviteSecret,
 		OwnerPhoneE164:  "+919876543210",
@@ -465,6 +479,13 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		verified.OTPChallengeID != start.OTPChallengeID {
 		t.Fatalf("verified result = %#v", verified)
 	}
+	t.Logf(
+		"journey_stage=otp-verified phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s state=%s",
+		invite.PhoneBindingRef,
+		verified.SignupAttemptID,
+		verified.OTPChallengeID,
+		verified.State,
+	)
 	replayed, err := service.VerifySignupOTP(ctx, verifyRequest)
 	if err != nil {
 		t.Fatal(err)
@@ -495,6 +516,17 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		completed.StoreID == "" {
 		t.Fatalf("completed result = %#v", completed)
 	}
+	t.Logf(
+		"journey_stage=bootstrap-committed invite_id=%s phone_binding_ref=%s signup_attempt_id=%s owner_actor_id=%s tenant_id=%s store_id=%s idempotency_scope=%s state=%s",
+		invite.InvitationID,
+		invite.PhoneBindingRef,
+		completed.SignupAttemptID,
+		completed.OwnerActorID,
+		completed.TenantID,
+		completed.StoreID,
+		"owner.signup.complete.v1",
+		completed.State,
+	)
 	completedReplay, err := service.CompleteSignup(ctx, CompleteSignupRequest{
 		VerifySignupOTPRequest: verifyRequest,
 	})
@@ -802,6 +834,13 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		!containsString(sessionContext.Capabilities, "catalog.import.run.read") {
 		t.Fatalf("owner session context = %#v", sessionContext)
 	}
+	t.Logf(
+		"journey_stage=session-context owner_actor_id=%s tenant_id=%s store_id=%s session_id=%s state=active",
+		sessionContext.ActorID,
+		*sessionContext.TenantID,
+		completed.StoreID,
+		sessionContext.SessionID,
+	)
 	enrolledReplay, err := deviceService.EnrollDevice(ctx, deviceRequest)
 	if err != nil || !enrolledReplay.Replayed || enrolledReplay.DeviceBindingID != deviceID {
 		t.Fatalf("device enrollment replay=%#v err=%v", enrolledReplay, err)
