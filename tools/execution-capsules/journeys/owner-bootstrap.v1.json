@@ -136,7 +136,7 @@
         "module_id": "core.owner-onboarding",
         "input": "enumeration-safe signup start guarded by invite digest, phone binding, rate limit, risk, and MSG91 policy"
       },
-      "transport": "generated startInitialOwnerSignup client to POST /v1/onboarding/owner/signup/start",
+      "transport": "generated startInitialOwnerSignup client to POST /v1/owner/signup/start",
       "identifier_fields": [
         "invite_id",
         "phone_binding_ref",
@@ -159,7 +159,7 @@
         "module_id": "core.owner-onboarding",
         "input": "proof bound to the same phone digest, challenge, attempt, purpose, and candidate transaction"
       },
-      "transport": "internal OTP verifier invoked by POST /v1/onboarding/owner/signup/complete",
+      "transport": "internal OTP verifier invoked by POST /v1/owner/signup/complete",
       "identifier_fields": [
         "phone_binding_ref",
         "signup_attempt_id",
