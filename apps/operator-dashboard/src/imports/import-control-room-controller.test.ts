@@ -97,15 +97,20 @@ describe("ImportControlRoomController", () => {
       serverVersion: 12,
       data: { importRunId: id, state: "preview_ready" as const, version: 12 }
     }));
-    const readImportRun = vi.fn()
-      .mockResolvedValueOnce({ ok: true as const, serverVersion: 11, data: { importRunId: id, state: "created" as const, version: 11 } })
-      .mockResolvedValueOnce({ ok: true as const, serverVersion: 12, data: { importRunId: id, state: "preview_ready" as const, version: 12, previewHash: hash } });
+    let createdImportRunId = "";
+    const createImportRun = vi.fn(async ({ importRunId }: { importRunId: string }) => {
+      createdImportRunId = importRunId;
+      return { ok: true as const, serverVersion: 11, data: { importRunId, state: "created" as const, version: 11 } };
+    });
+    const readImportRun = vi.fn(async ({ importRunId }: { importRunId: string }) => validateImportRun.mock.calls.length === 0
+      ? { ok: true as const, serverVersion: 11, data: { importRunId, state: "created" as const, version: 11 } }
+      : { ok: true as const, serverVersion: 12, data: { importRunId, state: "preview_ready" as const, version: 12, previewHash: hash } });
     const controller = new ImportControlRoomController({
       readMappingRun: async () => ({ ok: true as const, serverVersion: 7, data: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const } }),
       listMappingSuggestions: async () => ({ ok: true as const, serverVersion: 7, data: { items: [], nextCursor: undefined } }),
       createMappingProfile: async () => ({ ok: true as const, serverVersion: 8, data: { profile } }),
       activateMappingProfile: async () => ({ ok: true as const, serverVersion: 9, data: { profile: { ...profile, state: "active" as const, stateVersion: 9 } } }),
-      createImportRun: async () => ({ ok: true as const, serverVersion: 11, data: { importRunId: id, state: "created" as const, version: 11 } }),
+      createImportRun,
       readImportRun,
       readImportPreview: async () => ({ ok: true as const, serverVersion: 12, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } }),
       listParseRows,
@@ -124,7 +129,7 @@ describe("ImportControlRoomController", () => {
     expect(listParseRows).not.toHaveBeenCalled();
     expect(validateImportRun).toHaveBeenCalledTimes(1);
     expect(validateImportRun).toHaveBeenCalledWith(expect.objectContaining({
-      importRunId: id,
+      importRunId: createdImportRunId,
       body: {
         expected_run_version: 11,
         parse_run_id: parseId,
