@@ -83,8 +83,20 @@ func readCatalogImportRunDetail(row db.GetCatalogImportRunRow) (ImportRunDetail,
 	if result.PreviewHash, err = readNullableDigest(row.PreviewHash); err != nil {
 		return ImportRunDetail{}, err
 	}
-	if result.ApprovedDecisionSetHash, err = readNullableDigest(row.ApprovedDecisionSetHash); err != nil {
+	approvedDecisionSetHash, err := readNullableDigest(row.ApprovedDecisionSetHash)
+	if err != nil {
 		return ImportRunDetail{}, err
+	}
+	switch result.State {
+	case ImportRunPreviewReady, ImportRunReviewInProgress, ImportRunApprovalRevoked:
+		// The current decision-set hash is retained internally before approval,
+		// but it is not part of the public run-detail contract until approval.
+	case ImportRunApproved, ImportRunApplying, ImportRunApplied, ImportRunApplyFailed, ImportRunRepairRequired:
+		result.ApprovedDecisionSetHash = approvedDecisionSetHash
+	default:
+		if approvedDecisionSetHash != "" {
+			return ImportRunDetail{}, ErrImportRunStateCorrupt
+		}
 	}
 	if result.IdentityBindingSetHash, err = readNullableDigest(row.IdentityBindingSetHash); err != nil {
 		return ImportRunDetail{}, err

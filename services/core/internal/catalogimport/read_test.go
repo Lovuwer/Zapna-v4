@@ -80,6 +80,22 @@ func TestReadCatalogImportRunDetailPresenceMatrix(t *testing.T) {
 	}
 }
 
+func TestReadCatalogImportRunDetailKeepsUnapprovedDecisionSetHashInternal(t *testing.T) {
+	row := validReadRunRow(ImportRunPreviewReady)
+	row.PreviewHash = pgtype.Text{String: validHash(), Valid: true}
+	row.ApprovedDecisionSetHash = pgtype.Text{String: validHash(), Valid: true}
+	row.PreviewSummaryJson = []byte(`{"accepted":0,"needs_review":1,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`)
+	row.NeedsReviewRowCount = 1
+
+	result, err := readCatalogImportRunDetail(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ApprovedDecisionSetHash != "" {
+		t.Fatalf("unapproved decision-set hash was published: %q", result.ApprovedDecisionSetHash)
+	}
+}
+
 func TestReadCatalogImportRunDetailRejectsCorruptPresence(t *testing.T) {
 	tests := []struct {
 		name   string
