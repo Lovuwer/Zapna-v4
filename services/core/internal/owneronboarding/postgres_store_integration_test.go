@@ -140,6 +140,14 @@ func TestInitialOwnerInvitationMigratesAndRoundTripsThroughForcedRLS(t *testing.
 		replayed.OTPChallengeID != signup.OTPChallengeID {
 		t.Fatalf("signup replay = %#v, want identifiers from %#v", replayed, signup)
 	}
+	t.Logf(
+		"journey_evidence invite_id=%s phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s state=%s",
+		result.InvitationID,
+		result.PhoneBindingRef,
+		signup.SignupAttemptID,
+		signup.OTPChallengeID,
+		signup.State,
+	)
 
 	var unscopedSignupCount int
 	if err := pool.QueryRow(ctx, `
