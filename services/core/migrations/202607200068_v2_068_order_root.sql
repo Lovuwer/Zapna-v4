@@ -196,18 +196,8 @@ CREATE TABLE order_root_outbox_event (
 CREATE INDEX order_root_outbox_due_queued_idx ON order_root_outbox_event(tenant_id,next_attempt_at,created_at,event_id) WHERE state='queued';
 CREATE INDEX order_root_outbox_due_claimed_idx ON order_root_outbox_event(tenant_id,claim_expires_at,created_at,event_id) WHERE state='claimed';
 
--- +goose StatementBegin
 CREATE OR REPLACE FUNCTION orderroot_lock_commercial_revision(p_tenant_id UUID,p_store_id UUID,p_outlet_id UUID) RETURNS void
-LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
-DECLARE configured_tenant_id UUID;
-BEGIN
-  configured_tenant_id := nullif(current_setting('app.tenant_id',true),'')::uuid;
-  IF configured_tenant_id IS NULL OR configured_tenant_id <> p_tenant_id OR NOT pg_has_role(session_user,'zapna_core_runtime','MEMBER') THEN
-    RAISE EXCEPTION 'runtime role and exact tenant context required for commercial revision lock' USING ERRCODE='42501';
-  END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_store_id::text || ':' || p_outlet_id::text,68039));
-END $$;
--- +goose StatementEnd
+LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(hashtextextended(p_tenant_id::text || ':' || p_store_id::text || ':' || p_outlet_id::text,68039)); END $$;
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION orderroot_reject_quote_business_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -266,10 +256,10 @@ END $$;
 CREATE TRIGGER customer_cart_guarded_update BEFORE UPDATE ON customer_cart FOR EACH ROW EXECUTE FUNCTION orderroot_guard_cart_update();
 CREATE TRIGGER customer_cart_no_delete BEFORE DELETE ON customer_cart FOR EACH ROW EXECUTE FUNCTION orderroot_reject_all_update();
 -- +goose StatementBegin
-CREATE OR REPLACE FUNCTION orderroot_reject_closed_cart_line() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION orderroot_reject_closed_cart_line() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE c UUID; t UUID; k UUID; BEGIN
   IF TG_OP='DELETE' THEN t:=OLD.tenant_id; k:=OLD.cart_id; ELSE t:=NEW.tenant_id; k:=NEW.cart_id; END IF;
-  SELECT cart_id INTO c FROM public.customer_cart WHERE tenant_id=t AND cart_id=k AND closed_at IS NULL;
+  SELECT cart_id INTO c FROM customer_cart WHERE tenant_id=t AND cart_id=k AND closed_at IS NULL;
   IF c IS NULL THEN RAISE EXCEPTION 'closed cart lines are immutable' USING ERRCODE='23514',CONSTRAINT='customer_cart_line_parent_open'; END IF;
   IF TG_OP='DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
 END $$;
@@ -316,16 +306,6 @@ SELECT tenant_id,store_id,outlet_id,listing_id,
        ELSE available_to_sell::text || '.000' END AS quantity_available,
   version AS stock_version
 FROM listing_stock_account;
-
-REVOKE ALL ON public.commerce_configuration_revision, public.customer_cart, public.customer_cart_line, public.checkout_quote, public.checkout_quote_line, public.order_root, public.order_line, public.order_applied_fact, public.order_timeline_event, public.listing_stock_account, public.stock_commitment_group, public.stock_commitment, public.stock_consumption_ledger, public.stock_overcommitment_exception, public.order_root_outbox_event FROM PUBLIC, zapna_core_runtime;
-GRANT SELECT,INSERT ON public.commerce_configuration_revision, public.checkout_quote_line, public.order_applied_fact, public.order_timeline_event, public.stock_consumption_ledger, public.stock_overcommitment_exception TO zapna_core_runtime;
-GRANT SELECT,INSERT,UPDATE ON public.customer_cart, public.checkout_quote, public.order_root, public.order_line, public.listing_stock_account, public.stock_commitment_group, public.stock_commitment, public.order_root_outbox_event TO zapna_core_runtime;
-GRANT SELECT,INSERT,UPDATE,DELETE ON public.customer_cart_line TO zapna_core_runtime;
-REVOKE ALL ON public.orderroot_catalog_stock_projection FROM PUBLIC, zapna_core_runtime;
-GRANT SELECT ON public.orderroot_catalog_stock_projection TO zapna_core_runtime;
-
-REVOKE ALL ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID), public.orderroot_reject_quote_business_update(), public.orderroot_reject_all_update(), public.orderroot_guard_root_update(), public.orderroot_guard_line_update(), public.orderroot_guard_cart_update(), public.orderroot_reject_closed_cart_line(), public.orderroot_guard_outbox_update(), public.orderroot_guard_commitment_group_update(), public.orderroot_guard_commitment_update() FROM PUBLIC, zapna_core_runtime;
-GRANT EXECUTE ON FUNCTION public.orderroot_lock_commercial_revision(UUID,UUID,UUID) TO zapna_core_runtime;
 
 -- +goose StatementBegin
 DO $rls$
