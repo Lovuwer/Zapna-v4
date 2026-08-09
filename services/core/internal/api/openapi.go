@@ -1833,6 +1833,7 @@ type ValidateCatalogImportRunRequest struct {
 	ParseRunID         string                              `json:"parse_run_id" required:"true" format:"uuid"`
 	ParseRunVersion    uint64                              `json:"parse_run_version" required:"true" minimum:"1"`
 	MappingProfile     *CatalogImportMappingProfileBinding `json:"mapping_profile,omitempty"`
+	PreviewSource      string                              `json:"preview_source,omitempty" enum:"trusted_mapping_profile"`
 	StockMutationMode  string                              `json:"stock_mutation_mode" required:"true" enum:"apply_stock,catalog_only"`
 	Rows               []CatalogImportPreviewInputRow      `json:"rows" required:"true" nullable:"false"`
 }
@@ -3084,7 +3085,7 @@ func applyV2050OperatorImportEnumModes(doc map[string]any) {
 		{schemaName: "MappingProfileResponse", fields: []string{"import_kind", "state"}},
 		{schemaName: "CreateCatalogImportRunRequest", fields: []string{"stock_mutation_mode"}},
 		{schemaName: "CatalogImportRunResponse", fields: []string{"stock_mutation_mode", "state"}},
-		{schemaName: "ValidateCatalogImportRunRequest", fields: []string{"stock_mutation_mode"}},
+		{schemaName: "ValidateCatalogImportRunRequest", fields: []string{"preview_source", "stock_mutation_mode"}},
 		{schemaName: "CatalogImportPreviewRow", fields: []string{"decision"}},
 		{schemaName: "CatalogImportPreviewInputRow", fields: []string{"decision"}},
 		{schemaName: "CatalogImportObservation", fields: []string{"kind", "precision"}},

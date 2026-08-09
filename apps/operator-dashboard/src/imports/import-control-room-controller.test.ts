@@ -73,48 +73,77 @@ function proof(action: string, expectedVersion: number) {
 }
 
 describe("ImportControlRoomController", () => {
-  it("pages staged rows at the Core-owned maximum before validation", async () => {
-    const firstRow = {
-      stagedRowId: id,
-      sourceSheetName: "Sheet1",
-      rowNumber: 1,
-      rowHash: hash,
-      normalizedValues: { "column:1": "Apples" },
-      issueCodes: []
-    } as const;
-    const secondRow = {
-      stagedRowId: parseId,
-      sourceSheetName: "Sheet1",
-      rowNumber: 2,
-      rowHash: `sha256:${"b".repeat(64)}`,
-      normalizedValues: { "column:1": "Bananas" },
-      issueCodes: []
-    } as const;
-    const listParseRows = vi.fn(async ({ cursor }: { cursor?: string }) => ({
+  it("validates an active trusted mapping profile without reading redacted staged rows", async () => {
+    const mappingProfileId = "33333333-3333-4333-8333-333333333333";
+    const profile = {
+      mappingProfileId,
+      parseRunId: parseId,
+      importKind: "stock_sheet" as const,
+      profileVersion: 5,
+      fieldMap: { display_name: "column:1" },
+      createdFromRunId: id,
+      state: "approved" as const,
+      stateVersion: 8,
+      createdAt: "2026-08-03T00:00:00.000Z",
+      updatedAt: "2026-08-03T00:00:00.000Z"
+    };
+    const listParseRows = vi.fn(async () => ({
+      ok: false as const,
+      serverVersion: 11,
+      problem: { code: "import.rows_redacted", title: "Staged rows are intentionally unavailable.", retryable: false }
+    }));
+    const validateImportRun = vi.fn(async () => ({
       ok: true as const,
-      serverVersion: 7,
-      data: cursor === "page-2"
-        ? { items: [secondRow], nextCursor: undefined }
-        : { items: [firstRow], nextCursor: "page-2" }
+      serverVersion: 12,
+      data: { importRunId: id, state: "preview_ready" as const, version: 12 }
     }));
+    let createdImportRunId = "";
+    const createImportRun = vi.fn(async ({ importRunId }: { importRunId: string }) => {
+      createdImportRunId = importRunId;
+      return { ok: true as const, serverVersion: 11, data: { importRunId, state: "created" as const, version: 11 } };
+    });
+    const readImportRun = vi.fn(async ({ importRunId }: { importRunId: string }) => validateImportRun.mock.calls.length === 0
+      ? { ok: true as const, serverVersion: 11, data: { importRunId, state: "created" as const, version: 11 } }
+      : { ok: true as const, serverVersion: 12, data: { importRunId, state: "preview_ready" as const, version: 12, previewHash: hash } });
     const controller = new ImportControlRoomController({
-      listParseRows
-    } as never, session, { storeId: "store", outletId: "outlet" }, "device");
+      readMappingRun: async () => ({ ok: true as const, serverVersion: 7, data: { mappingRunId: id, parseRunId: parseId, importKind: "stock_sheet" as const, state: "review_ready" as const } }),
+      listMappingSuggestions: async () => ({ ok: true as const, serverVersion: 7, data: { items: [], nextCursor: undefined } }),
+      createMappingProfile: async () => ({ ok: true as const, serverVersion: 8, data: { profile } }),
+      activateMappingProfile: async () => ({ ok: true as const, serverVersion: 9, data: { profile: { ...profile, state: "active" as const, stateVersion: 9 } } }),
+      createImportRun,
+      readImportRun,
+      readImportPreview: async () => ({ ok: true as const, serverVersion: 12, data: { importRunId: id, previewHash: hash, items: [], nextCursor: undefined } }),
+      listParseRows,
+      validateImportRun
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", {
+      initial: { mappingRunId: id, parseRunId: parseId, parseRunVersion: 7, importKind: "stock_sheet" },
+      stepUpCoordinator: async ({ actionKey, expectedVersion }) => proof(actionKey, expectedVersion)
+    });
 
-    const rows = await (controller as unknown as {
-      loadAllStagedRows(parseRunId: string, generation: number): Promise<readonly unknown[] | undefined>;
-    }).loadAllStagedRows(parseId, 0);
+    await controller.refresh();
+    await controller.dispatch({ type: "create_mapping_profile" });
+    await controller.dispatch({ type: "activate_mapping_profile" });
+    await controller.dispatch({ type: "create_import_run", stockMutationMode: "catalog_only" });
+    await controller.dispatch({ type: "validate_import_run" });
 
-    expect(rows).toEqual([firstRow, secondRow]);
-    expect(listParseRows).toHaveBeenNthCalledWith(1, expect.objectContaining({
-      parseRunId: parseId,
-      pageSize: 99
+    expect(listParseRows).not.toHaveBeenCalled();
+    expect(validateImportRun).toHaveBeenCalledTimes(1);
+    expect(validateImportRun).toHaveBeenCalledWith(expect.objectContaining({
+      importRunId: createdImportRunId,
+      body: {
+        expected_run_version: 11,
+        parse_run_id: parseId,
+        parse_run_version: 7,
+        mapping_profile: { profile_id: mappingProfileId, version: 5 },
+        preview_source: "trusted_mapping_profile",
+        rows: [],
+        stock_mutation_mode: "catalog_only"
+      }
     }));
-    expect(listParseRows).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      parseRunId: parseId,
-      pageSize: 99,
-      cursor: "page-2"
-    }));
+    const serialized = JSON.stringify({ model: controller.snapshot(), request: validateImportRun.mock.calls });
+    for (const privateMaterial of ["column:1", "normalizedValues", "raw_values", "source_ref"]) {
+      expect(serialized).not.toContain(privateMaterial);
+    }
   });
 
   it("preserves the server parse version when constructing import create", async () => {

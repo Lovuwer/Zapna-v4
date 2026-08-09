@@ -2613,6 +2613,8 @@ export interface components {
             parse_run_id: string;
             /** Format: int64 */
             parse_run_version: number;
+            /** @enum {string} */
+            preview_source?: "trusted_mapping_profile";
             rows: components["schemas"]["CatalogImportPreviewInputRow"][];
             /** @enum {string} */
             stock_mutation_mode: "apply_stock" | "catalog_only";
