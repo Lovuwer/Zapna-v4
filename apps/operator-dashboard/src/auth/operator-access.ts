@@ -2,13 +2,16 @@ export const IMPORT_CONTROL_ROOM_CAPABILITIES = [
   "upload.request",
   "upload.finalize.request",
   "upload.metadata_read",
+  "upload.cancel",
   "import.parser.parse.start",
   "import.parser.parse.read",
   "mapping.run.create",
   "mapping.run.read",
   "mapping.suggestion.review",
   "mapping.profile.create",
+  "mapping.profile.activate",
   "mapping.profile.read",
+  "mapping.profile.revoke",
   "catalog.import.run.create",
   "catalog.import.run.read",
   "catalog.import.validate",
@@ -47,14 +50,16 @@ export function decideOperatorAccess(
   facts: OperatorSessionFacts,
   requestedCapabilities: readonly string[] = IMPORT_CONTROL_ROOM_CAPABILITIES
 ): OperatorAccessDecision {
-  const role = ROLE_BY_ACTOR_TYPE[facts.actorType];
+  const capabilities = new Set(facts.capabilities);
+  const role = facts.actorType === "tenant_member"
+    ? capabilities.has("operator.owner") ? "owner" : "operator"
+    : ROLE_BY_ACTOR_TYPE[facts.actorType];
   if (!role) return { allowed: false, code: "unsupported_actor" };
   if (!facts.tenantId.trim()) return { allowed: false, code: "tenant_context_missing" };
   const expiresAt = Date.parse(facts.expiresAt);
   if (!facts.deviceBindingId.trim() || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
     return { allowed: false, code: "expired_session" };
   }
-  const capabilities = new Set(facts.capabilities);
   if (requestedCapabilities.some((capability) => !capabilities.has(capability))) {
     return { allowed: false, code: "missing_capability" };
   }

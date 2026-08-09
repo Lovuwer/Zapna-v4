@@ -1,0 +1,350 @@
+package authstepup
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
+)
+
+const (
+	OperatorWebClientSurface                       = "operator_web"
+	CapabilityInitialOperatorOwner                 = "operator.owner"
+	DefaultDeviceBindingEnrollmentIdempotencyScope = "auth.session.device_binding.enroll.v1"
+)
+
+type DeviceBindingEnrollmentAPI interface {
+	EnrollDevice(context.Context, DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error)
+}
+
+type DeviceBindingEnrollmentRequest struct {
+	ClientSurface       string `json:"client_surface"`
+	DeviceBindingID     string `json:"device_binding_id"`
+	DeviceBindingSecret string `json:"device_binding_secret"`
+	AppVersion          string `json:"app_version"`
+	RuntimeVersion      string `json:"runtime_version"`
+
+	RawSessionEvidence string `json:"-"`
+	RequestID          string `json:"-"`
+	Method             string `json:"-"`
+	Path               string `json:"-"`
+	Body               []byte `json:"-"`
+	IdempotencyKey     string `json:"-"`
+}
+
+type DeviceBindingEnrollmentResponse struct {
+	DeviceBindingID string    `json:"device_binding_id"`
+	ClientSurface   string    `json:"client_surface"`
+	CreatedAt       time.Time `json:"created_at"`
+	Replayed        bool      `json:"-"`
+}
+
+type DeviceBindingEnrollmentMutation struct {
+	Actor           ActorBinding
+	TenantID        string
+	DeviceBindingID string
+	SecretDigest    []byte
+	ClientSurface   string
+	AppVersion      string
+	RuntimeVersion  string
+	RequestID       string
+	Event           audit.SecurityEvent
+	Completion      AdapterContextIdempotencyCompletion
+}
+
+type DeviceBindingEnrollmentStore interface {
+	LookupActiveActorByKratosIdentityHash(context.Context, []byte) (ActorBinding, AuthorizationDecision, error)
+	CurrentCapabilitySnapshot(context.Context, ActorBinding, string) (CapabilitySnapshot, error)
+	CreateDeviceBinding(context.Context, audit.SecurityEventTxWriter, DeviceBindingEnrollmentMutation) error
+}
+
+type DeviceBindingEnrollmentService struct {
+	EvidenceResolver    SessionEvidenceResolver
+	Store               DeviceBindingEnrollmentStore
+	ReferenceHasher     ReferenceHasher
+	SecurityEventWriter audit.SecurityEventTxWriter
+	IdempotencyStore    idempotency.Store
+	Now                 func() time.Time
+	NewEventID          func() string
+}
+
+func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, request DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error) {
+	if s == nil || s.EvidenceResolver == nil || s.Store == nil || !s.ReferenceHasher.Available() {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment unavailable"))
+	}
+	if err := idempotency.ValidateKey(request.IdempotencyKey); err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(err.Error(), err)
+	}
+	deviceBindingID := strings.TrimSpace(request.DeviceBindingID)
+	secret := strings.TrimSpace(request.DeviceBindingSecret)
+	if strings.TrimSpace(request.ClientSurface) != OperatorWebClientSurface ||
+		!validEnrollmentBindingID(deviceBindingID) ||
+		!validEnrollmentSecret(secret) ||
+		!safeEnrollmentVersion(request.AppVersion) ||
+		!safeEnrollmentVersion(request.RuntimeVersion) {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("request.validation_failed", errors.New("device enrollment request invalid"))
+	}
+	resolved, err := s.EvidenceResolver.ResolveSessionEvidence(ctx, SessionEvidenceRequest{
+		RawSessionEvidence: request.RawSessionEvidence,
+		ClientSurface:      OperatorWebClientSurface,
+		RequestID:          request.RequestID,
+		Operation:          "device_binding_enroll",
+	})
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, err
+	}
+	decision := ValidateKratosEvidence(resolved.Evidence, EvidencePolicy{
+		Now:                    s.now(),
+		RequiredAssuranceLevel: AssuranceLevel1,
+		ReferenceHasher:        s.ReferenceHasher,
+	})
+	if !decision.Allowed {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(sessionProblemCodeFromDecision(decision), errors.New("device enrollment session denied"))
+	}
+	tenantID := strings.TrimSpace(resolved.TenantID)
+	if tenantID == "" {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment tenant missing"))
+	}
+	identityDigest, err := s.ReferenceHasher.KratosIdentityDigest(resolved.Evidence.KratosIdentityID)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	actor, actorDecision, err := s.Store.LookupActiveActorByKratosIdentityHash(ctx, identityDigest)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	if !actorDecision.Allowed || actor.ActorType != ActorTypeTenantMember {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment actor denied"))
+	}
+	capabilities, err := s.Store.CurrentCapabilitySnapshot(ctx, actor, tenantID)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	if !capabilities.RequireExactCapability(CapabilityInitialOperatorOwner).Allowed {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment capability denied"))
+	}
+	if s.IdempotencyStore == nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment idempotency unavailable"))
+	}
+
+	secretDigest, err := s.ReferenceHasher.DeviceBindingSecretDigest(deviceBindingID, secret)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	createdAt := s.now()
+	sessionID, err := DeriveZapnaSessionID(s.ReferenceHasher, resolved.Evidence.RawKratosSessionID)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	requestHash, err := idempotency.CanonicalRequestHash(idempotency.HashInput{
+		Method:             firstNonEmpty(request.Method, http.MethodPost),
+		Path:               firstNonEmpty(request.Path, "/v1/auth/session/device-bind"),
+		Body:               request.Body,
+		ActorID:            actor.ActorID,
+		ActorType:          string(actor.ActorType),
+		TenantID:           tenantID,
+		Scope:              DefaultDeviceBindingEnrollmentIdempotencyScope,
+		ReplayEvidenceHash: s.ReferenceHasher.KratosSessionHash(resolved.Evidence.RawKratosSessionID),
+		RequestID:          request.RequestID,
+	})
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("request.validation_failed", err)
+	}
+	begin, err := s.IdempotencyStore.Begin(ctx, idempotency.Record{
+		TenantID:    tenantID,
+		Scope:       DefaultDeviceBindingEnrollmentIdempotencyScope,
+		Key:         request.IdempotencyKey,
+		RequestHash: requestHash,
+		ActorType:   string(actor.ActorType),
+		ActorID:     actor.ActorID,
+		RequestID:   request.RequestID,
+		ExpiresAt:   createdAt.Add(24 * time.Hour),
+	})
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("system.internal", err)
+	}
+	switch begin.Outcome {
+	case idempotency.BeginReplay:
+		var replay DeviceBindingEnrollmentResponse
+		if err := json.Unmarshal(begin.Record.ResponseBody, &replay); err != nil {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem("system.internal", err)
+		}
+		replay.Replayed = true
+		return replay, nil
+	case idempotency.BeginKeyReuse:
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("idempotency.key_reuse", errors.New("device enrollment idempotency key reused"))
+	case idempotency.BeginInProgress:
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("idempotency.in_progress", errors.New("device enrollment in progress"))
+	case idempotency.BeginStarted:
+	default:
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("system.internal", errors.New("device enrollment idempotency outcome invalid"))
+	}
+
+	response := DeviceBindingEnrollmentResponse{
+		DeviceBindingID: deviceBindingID,
+		ClientSurface:   OperatorWebClientSurface,
+		CreatedAt:       createdAt,
+	}
+	responseBody, err := json.Marshal(response)
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("system.internal", err)
+	}
+	event, err := NewSecurityEvent(EventAuthDeviceBindingEnrolled, SecurityEventInput{
+		EventID:         s.newEventID(),
+		TenantID:        tenantID,
+		ActorID:         actor.ActorID,
+		SessionID:       sessionID,
+		DeviceBindingID: deviceBindingID,
+		ActionKey:       "auth.device_binding.enroll",
+		RequestID:       request.RequestID,
+		Result:          "created",
+		ReasonCode:      "none",
+		RiskLevel:       "low",
+		Payload: map[string]any{
+			"client_surface":  OperatorWebClientSurface,
+			"app_version":     strings.TrimSpace(request.AppVersion),
+			"runtime_version": strings.TrimSpace(request.RuntimeVersion),
+		},
+		CreatedAt: createdAt,
+	})
+	if err != nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem("auth.audit_unavailable", err)
+	}
+	err = s.Store.CreateDeviceBinding(ctx, s.SecurityEventWriter, DeviceBindingEnrollmentMutation{
+		Actor:           actor,
+		TenantID:        tenantID,
+		DeviceBindingID: deviceBindingID,
+		SecretDigest:    secretDigest,
+		ClientSurface:   OperatorWebClientSurface,
+		AppVersion:      strings.TrimSpace(request.AppVersion),
+		RuntimeVersion:  strings.TrimSpace(request.RuntimeVersion),
+		RequestID:       request.RequestID,
+		Event:           event,
+		Completion: AdapterContextIdempotencyCompletion{
+			TenantID: tenantID,
+			Scope:    DefaultDeviceBindingEnrollmentIdempotencyScope,
+			Key:      request.IdempotencyKey,
+			Status:   http.StatusCreated,
+			Body:     responseBody,
+		},
+	})
+	if err != nil {
+		if errors.Is(err, audit.ErrAuditWriteFailed) {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem("auth.audit_unavailable", err)
+		}
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+	}
+	return response, nil
+}
+
+func (s *DeviceBindingEnrollmentService) now() time.Time {
+	if s != nil && s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (s *DeviceBindingEnrollmentService) newEventID() string {
+	if s != nil && s.NewEventID != nil {
+		return strings.TrimSpace(s.NewEventID())
+	}
+	return uuid.NewString()
+}
+
+func safeEnrollmentVersion(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 64 {
+		return false
+	}
+	for _, character := range value {
+		if character < 0x21 || character > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func validEnrollmentBindingID(value string) bool {
+	parsed, err := uuid.Parse(strings.TrimSpace(value))
+	return err == nil && parsed.Version() == 4
+}
+
+func validEnrollmentSecret(value string) bool {
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(value))
+	return err == nil && len(decoded) == 32
+}
+
+func (s *PostgresAdapterContextStore) CreateDeviceBinding(ctx context.Context, writer audit.SecurityEventTxWriter, mutation DeviceBindingEnrollmentMutation) error {
+	if s == nil || s.DB == nil || mutation.Actor.ActorType != ActorTypeTenantMember {
+		return ErrAdapterContextStoreUnavailable
+	}
+	return s.withContext(adapterContextContext(ctx, mutation.RequestID), mutation.Actor, mutation.TenantID, func(ctx context.Context, tx db.Tx) error {
+		return RequireAdapterContextMutationSecurityEventTx(ctx, writer, tx, mutation.Event, func(ctx context.Context, tx db.Tx) error {
+			var enrolledID string
+			err := tx.QueryRow(ctx, `
+				SELECT public.owner_operator_device_bind($1::uuid, $2::uuid, $3::uuid, $4::bytea, $5::text, $6::text)
+			`, mutation.Actor.ActorID, mutation.TenantID, mutation.DeviceBindingID, mutation.SecretDigest, mutation.AppVersion, mutation.RuntimeVersion).Scan(&enrolledID)
+			if err != nil {
+				return err
+			}
+			if enrolledID != mutation.DeviceBindingID {
+				return fmt.Errorf("device binding enrollment mismatch")
+			}
+			return completeAdapterContextIdempotencyTx(ctx, tx, mutation.Completion)
+		})
+	})
+}
+
+type DeviceBindingEnrollmentHTTPHandler struct {
+	Service DeviceBindingEnrollmentAPI
+}
+
+func NewDeviceBindingEnrollmentHTTPHandler(service DeviceBindingEnrollmentAPI) DeviceBindingEnrollmentHTTPHandler {
+	return DeviceBindingEnrollmentHTTPHandler{Service: service}
+}
+
+func (h DeviceBindingEnrollmentHTTPHandler) Enroll(w http.ResponseWriter, r *http.Request) {
+	if h.Service == nil {
+		writeSessionProblem(w, r, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment service unavailable")))
+		return
+	}
+	idempotencyKey := r.Header.Get(idempotency.Header)
+	if err := idempotency.ValidateKey(idempotencyKey); err != nil {
+		writeSessionProblem(w, r, SessionProblem(err.Error(), err))
+		return
+	}
+	body, err := readHTTPBody(r)
+	if err != nil {
+		writeSessionProblem(w, r, SessionProblem(httpBodyProblemCode(err), err))
+		return
+	}
+	var request DeviceBindingEnrollmentRequest
+	if err := json.Unmarshal(body, &request); err != nil {
+		writeSessionProblem(w, r, SessionProblem("request.invalid_json", err))
+		return
+	}
+	request.RawSessionEvidence = currentSessionEvidence(r)
+	request.RequestID = requestIDFromHTTP(r)
+	request.Method = r.Method
+	request.Path = r.URL.Path
+	request.Body = body
+	request.IdempotencyKey = idempotencyKey
+	response, err := h.Service.EnrollDevice(r.Context(), request)
+	if err != nil {
+		writeSessionProblem(w, r, err)
+		return
+	}
+	if response.Replayed {
+		markSessionIdempotencyReplay(w)
+	}
+	writeSessionJSON(w, http.StatusCreated, response, request.RequestID)
+}

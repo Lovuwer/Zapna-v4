@@ -65,8 +65,16 @@ type SessionService struct {
 	TargetLoader        *TargetLoader
 	ProtectedRouteGuard *ProtectedRouteGuard
 	StepUpProofVerifier StepUpProofVerifier
+	DeviceEnrollment    DeviceBindingEnrollmentAPI
 	Now                 func() time.Time
 	NewEventID          func() string
+}
+
+func (s *SessionService) EnrollDevice(ctx context.Context, request DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error) {
+	if s == nil || s.DeviceEnrollment == nil {
+		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment unavailable"))
+	}
+	return s.DeviceEnrollment.EnrollDevice(ctx, request)
 }
 
 type SessionContextRequest struct {

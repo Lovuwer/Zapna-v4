@@ -3,11 +3,10 @@ const MAXIMUM_KRATOS_RESPONSE_BYTES = 256 * 1024;
 export type KratosCodeLoginFlow = Readonly<{
   flowId: string;
   csrfToken: string;
+  identifier: string;
 }>;
 
-export type KratosNativeSession = Readonly<{
-  sessionToken: string;
-}>;
+export type KratosBrowserSession = Readonly<{ authenticated: true }>;
 
 export class KratosCodeLoginError extends Error {
   readonly code: "invalid_input" | "invalid_code" | "provider_unavailable";
@@ -35,10 +34,11 @@ export async function startKratosCodeLogin(input: {
     const fetchImpl = input.fetch ?? globalThis.fetch;
     const origin = exactOrigin(input.kratosPublicOrigin);
     const flow = await requestJSON(fetchImpl, new Request(
-      `${origin}/self-service/login/api`,
+      `${origin}/self-service/login/browser`,
       {
         method: "GET",
         headers: { Accept: "application/json" },
+        credentials: "include",
         redirect: "error",
         signal: input.signal
       }
@@ -52,6 +52,7 @@ export async function startKratosCodeLogin(input: {
           Accept: "application/json",
           "Content-Type": "application/json"
         },
+        credentials: "include",
         body: JSON.stringify({
           method: "code",
           identifier: phone,
@@ -65,7 +66,10 @@ export async function startKratosCodeLogin(input: {
     if (pending.flowId !== parsed.flowId) {
       throw new KratosCodeLoginError("provider_unavailable", true);
     }
-    return pending;
+    return {
+      ...pending,
+      identifier: phone
+    };
   } catch (error) {
     throw publicProviderError(error);
   }
@@ -77,8 +81,9 @@ export async function completeKratosCodeLogin(input: {
   code: string;
   fetch?: typeof globalThis.fetch;
   signal?: AbortSignal;
-}): Promise<KratosNativeSession> {
+}): Promise<KratosBrowserSession> {
   const code = input.code.trim();
+  const identifier = normalizeIndiaOperatorPhone(input.flow.identifier);
   if (!/^\d{6}$/.test(code) || !safeOpaqueFlowID(input.flow.flowId)) {
     throw new KratosCodeLoginError("invalid_input", false);
   }
@@ -94,9 +99,11 @@ export async function completeKratosCodeLogin(input: {
           Accept: "application/json",
           "Content-Type": "application/json"
         },
+        credentials: "include",
         body: JSON.stringify({
           method: "code",
           code,
+          identifier,
           csrf_token: input.flow.csrfToken
         }),
         redirect: "error",
@@ -110,12 +117,13 @@ export async function completeKratosCodeLogin(input: {
     throw publicProviderError(error);
   }
   if (!isRecord(result) ||
-      typeof result.session_token !== "string" ||
-      result.session_token.trim() === "" ||
-      !isRecord(result.session)) {
+      "session_token" in result ||
+      !isRecord(result.session) ||
+      typeof result.session.id !== "string" ||
+      result.session.id.trim() === "") {
     throw new KratosCodeLoginError("provider_unavailable", true);
   }
-  return { sessionToken: result.session_token.trim() };
+  return { authenticated: true };
 }
 
 export function normalizeIndiaOperatorPhone(input: string): string {
@@ -159,7 +167,7 @@ async function requestJSON(
   }
 }
 
-function parseLoginFlow(input: unknown): KratosCodeLoginFlow {
+function parseLoginFlow(input: unknown): Omit<KratosCodeLoginFlow, "identifier"> {
   if (!isRecord(input) || !safeOpaqueFlowID(input.id) || !isRecord(input.ui) ||
       !Array.isArray(input.ui.nodes)) {
     throw new KratosCodeLoginError("provider_unavailable", true);
@@ -172,6 +180,9 @@ function parseLoginFlow(input: unknown): KratosCodeLoginFlow {
       csrfToken = node.attributes.value;
       break;
     }
+  }
+  if (!safeCSRFToken(csrfToken)) {
+    throw new KratosCodeLoginError("provider_unavailable", true);
   }
   return { flowId: input.id, csrfToken };
 }
@@ -191,7 +202,18 @@ function exactOrigin(value: string): string {
           parsed.port !== ""))) {
     throw new KratosCodeLoginError("provider_unavailable", false);
   }
+  if (typeof globalThis.location !== "undefined" &&
+      globalThis.location.origin !== "null" &&
+      parsed.origin !== globalThis.location.origin) {
+    throw new KratosCodeLoginError("provider_unavailable", false);
+  }
   return parsed.origin;
+}
+
+function safeCSRFToken(value: string): boolean {
+  return value.length >= 8 &&
+    value.length <= 4096 &&
+    !/[\u0000-\u001f\u007f]/.test(value);
 }
 
 function safeOpaqueFlowID(value: unknown): value is string {

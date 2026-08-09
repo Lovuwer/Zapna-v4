@@ -17,6 +17,15 @@ describe("operator access", () => {
     expect(decision.allowed).toBe(true);
   });
 
+  it("recognizes a provisioned tenant-member owner from the exact owner capability", () => {
+    const decision = decideOperatorAccess({
+      ...facts,
+      actorType: "tenant_member",
+      capabilities: ["operator.owner", ...IMPORT_CONTROL_ROOM_CAPABILITIES]
+    });
+    expect(decision.allowed && decision.role).toBe("owner");
+  });
+
   it("fails closed for an actor without import capabilities", () => {
     const decision = decideOperatorAccess({ ...facts, capabilities: [] });
     expect(decision).toEqual({ allowed: false, code: "missing_capability" });

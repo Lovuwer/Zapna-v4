@@ -704,6 +704,10 @@ func productionHTTPOptionsWithRuntime(
 	operatorRuntime *operatorImportRuntime,
 	operatorRuntimeErr error,
 ) httpserver.Options {
+	var deviceBindingEnrollmentService authstepup.DeviceBindingEnrollmentAPI
+	if candidate, ok := sessionService.(authstepup.DeviceBindingEnrollmentAPI); ok {
+		deviceBindingEnrollmentService = candidate
+	}
 	sourceTruthGuardrailEventStore := newProductionSourceTruthGuardrailEventStore(config)
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
@@ -789,6 +793,7 @@ func productionHTTPOptionsWithRuntime(
 		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
 		OwnerSignupService:                           newProductionOwnerSignupService(config, ownerPool),
 		SessionService:                               sessionService,
+		DeviceBindingEnrollmentService:               deviceBindingEnrollmentService,
 		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
 		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
 		IdempotencyStore:                             newProductionIdempotencyStore(config),
@@ -1613,14 +1618,24 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		Metrics:             productionStepUpTokenConsumeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
+	adapterContext := &authstepup.AdapterContextService{
+		Store:               store,
+		IdempotencyStore:    idempotencyStore,
+		SecurityEventWriter: postgresAudit,
+		ReferenceHasher:     hasher,
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+	deviceEnrollment := &authstepup.DeviceBindingEnrollmentService{
+		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		Store:               store,
+		ReferenceHasher:     hasher,
+		SecurityEventWriter: postgresAudit,
+		IdempotencyStore:    idempotencyStore,
+		Now:                 func() time.Time { return time.Now().UTC() },
+	}
 	return &authstepup.SessionService{
-		AdapterContext: &authstepup.AdapterContextService{
-			Store:               store,
-			IdempotencyStore:    idempotencyStore,
-			SecurityEventWriter: postgresAudit,
-			ReferenceHasher:     hasher,
-			Now:                 func() time.Time { return time.Now().UTC() },
-		},
+		AdapterContext:      adapterContext,
+		DeviceEnrollment:    deviceEnrollment,
 		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
 		IdempotencyStore:    idempotencyStore,
 		AuditWriter:         postgresAudit,

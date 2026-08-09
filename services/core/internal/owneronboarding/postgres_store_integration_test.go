@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
@@ -387,15 +389,17 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	pool, cleanup, err := integrationdb.OpenMigratedHead(
+	fixture, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
 		ctx,
 		migrationDirectory,
 		"owner-signup-complete",
+		202608100016,
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cleanup(context.Background()) })
+	pool := fixture.Runtime
 
 	hmacKey := bytes.Repeat([]byte{0x43}, sha256.Size)
 	store := NewPostgresStore(pool)
@@ -504,6 +508,29 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 			len(identity.activationRequests),
 			err,
 		)
+	}
+	var preUpgradeLeafCount int
+	if err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  completed.TenantID,
+		RequestID: "10000000-0000-4000-8000-000000000038",
+		ActorID:   completed.OwnerActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.auth_actor_capability
+			WHERE tenant_id = $1::uuid
+			  AND actor_id = $2::uuid
+			  AND capability <> 'operator.owner'
+			  AND status = 'active'
+		`, completed.TenantID, completed.OwnerActorID).Scan(&preUpgradeLeafCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if preUpgradeLeafCount != 0 {
+		t.Fatalf("pre-upgrade leaf capability count = %d, want 0", preUpgradeLeafCount)
+	}
+	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := pool.Exec(ctx, `
@@ -617,6 +644,115 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if tenantFacts != 2 {
 		t.Fatalf("tenant bootstrap facts = %d, want 2", tenantFacts)
 	}
+	var ownerLeafCount int
+	if err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  completed.TenantID,
+		RequestID: "10000000-0000-4000-8000-000000000036",
+		ActorID:   completed.OwnerActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.auth_actor_capability
+			WHERE tenant_id = $1::uuid
+			  AND actor_id = $2::uuid
+			  AND status = 'active'
+			  AND capability = ANY($3::text[])
+		`, completed.TenantID, completed.OwnerActorID, []string{
+			"import.parser.parse.start",
+			"import.parser.parse.read",
+			"upload.request",
+			"upload.finalize.request",
+			"upload.metadata_read",
+			"upload.cancel",
+			"mapping.run.create",
+			"mapping.run.read",
+			"mapping.suggestion.review",
+			"mapping.profile.create",
+			"mapping.profile.activate",
+			"mapping.profile.read",
+			"mapping.profile.revoke",
+			"catalog.import.run.create",
+			"catalog.import.run.read",
+			"catalog.import.validate",
+			"catalog.import.decision.write",
+			"catalog.import.approve",
+			"catalog.import.apply",
+			"catalog.import.repair",
+			"commercial.configuration.read",
+			"commercial.configuration.activate",
+		}).Scan(&ownerLeafCount)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ownerLeafCount != 22 {
+		t.Fatalf("owner leaf capability count = %d, want 22", ownerLeafCount)
+	}
+
+	referenceHasher, err := authstepup.NewReferenceHasher(hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deviceID := uuid.NewString()
+	deviceSecret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 32))
+	deviceRequest := authstepup.DeviceBindingEnrollmentRequest{
+		ClientSurface:       authstepup.OperatorWebClientSurface,
+		DeviceBindingID:     deviceID,
+		DeviceBindingSecret: deviceSecret,
+		AppVersion:          "operator-dashboard-0.0.0",
+		RuntimeVersion:      "browser",
+		RawSessionEvidence:  "ory_kratos_session=integration",
+		RequestID:           "10000000-0000-4000-8000-000000000037",
+		Method:              "POST",
+		Path:                "/v1/auth/session/device-bind",
+		IdempotencyKey:      "owner-device-integration-v1",
+	}
+	deviceRequest.Body, _ = json.Marshal(deviceRequest)
+	resolvedEvidence := authstepup.ResolvedSessionEvidence{
+		TenantID: completed.TenantID,
+		Evidence: authstepup.KratosEvidence{
+			KratosIdentityID:   identity.result.KratosIdentityID,
+			RawKratosSessionID: "kratos-owner-session-integration",
+			AssuranceLevel:     authstepup.AssuranceLevel1,
+			AuthTime:           time.Now().UTC().Add(-time.Minute),
+			AuthenticatedAt:    time.Now().UTC().Add(-time.Minute),
+			ExpiresAt:          time.Now().UTC().Add(time.Hour),
+			ActiveMethods:      []authstepup.ProofMethod{authstepup.ProofMethodOTP},
+			IdentityState:      authstepup.IdentityStateActive,
+			SessionState:       authstepup.SessionStateActive,
+		},
+	}
+	deviceStore := authstepup.NewPostgresAdapterContextStore(pool)
+	deviceService := &authstepup.DeviceBindingEnrollmentService{
+		EvidenceResolver:    staticOwnerSessionEvidence{resolved: resolvedEvidence},
+		Store:               deviceStore,
+		ReferenceHasher:     referenceHasher,
+		SecurityEventWriter: audit.NewPostgresWriter(pool),
+		IdempotencyStore:    idempotency.NewPostgresStore(pool),
+	}
+	enrolled, err := deviceService.EnrollDevice(ctx, deviceRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enrolled.DeviceBindingID != deviceID || enrolled.Replayed {
+		t.Fatalf("device enrollment = %#v", enrolled)
+	}
+	deviceDigest, err := referenceHasher.DeviceBindingSecretDigest(deviceID, deviceSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posture, decision, err := deviceStore.LookupActiveDevice(
+		ctx,
+		authstepup.ActorBinding{ActorID: completed.OwnerActorID, ActorType: authstepup.ActorTypeTenantMember},
+		completed.TenantID,
+		authstepup.DeviceBindingProof{DeviceBindingID: deviceID, SecretHash: deviceDigest},
+	)
+	if err != nil || !decision.Allowed || !posture.Trusted {
+		t.Fatalf("enrolled device posture=%#v decision=%#v err=%v", posture, decision, err)
+	}
+	enrolledReplay, err := deviceService.EnrollDevice(ctx, deviceRequest)
+	if err != nil || !enrolledReplay.Replayed || enrolledReplay.DeviceBindingID != deviceID {
+		t.Fatalf("device enrollment replay=%#v err=%v", enrolledReplay, err)
+	}
 	for _, forbidden := range []string{
 		invite.InviteSecret,
 		"+919876543210",
@@ -638,6 +774,14 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		completed.StoreID,
 		completed.State,
 	)
+}
+
+type staticOwnerSessionEvidence struct {
+	resolved authstepup.ResolvedSessionEvidence
+}
+
+func (s staticOwnerSessionEvidence) ResolveSessionEvidence(context.Context, authstepup.SessionEvidenceRequest) (authstepup.ResolvedSessionEvidence, error) {
+	return s.resolved, nil
 }
 
 type diagnosticOwnerSignupCompletionStore struct {

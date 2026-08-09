@@ -8,7 +8,7 @@ export type OperatorRuntimeConfig = Readonly<{
 }>;
 
 export type OperatorLoginRuntimeConfig = Readonly<{
-  authMode: "bearer";
+  authMode: "cookie";
   kratosPublicOrigin: string;
   production: boolean;
 }>;
@@ -47,8 +47,8 @@ export function parseOperatorRuntimeConfig(input: RuntimeInput = readDeploymentI
 export function parseOperatorLoginRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorLoginRuntimeConfig {
   const production = input.production === true || input.production === "true";
   const authMode = parseAuthMode(input.authMode);
-  if (authMode !== "bearer") {
-    throw new OperatorRuntimeConfigError("login_auth_mode_requires_bearer");
+  if (authMode !== "cookie") {
+    throw new OperatorRuntimeConfigError("login_auth_mode_requires_cookie");
   }
   const kratosPublicOrigin = parseCanonicalOrigin(input.kratosPublicOrigin, {
     production,

@@ -1032,6 +1032,20 @@ type AuthSessionContextResponse struct {
 	ExpiresAt       time.Time `json:"expires_at"`
 }
 
+type AuthDeviceBindingEnrollmentRequest struct {
+	ClientSurface       string `json:"client_surface" enum:"operator_web"`
+	DeviceBindingID     string `json:"device_binding_id" format:"uuid"`
+	DeviceBindingSecret string `json:"device_binding_secret" minLength:"43" maxLength:"43" doc:"Browser-generated 256-bit base64url secret. Never log or persist the raw value server-side."`
+	AppVersion          string `json:"app_version" minLength:"1" maxLength:"64"`
+	RuntimeVersion      string `json:"runtime_version" minLength:"1" maxLength:"64"`
+}
+
+type AuthDeviceBindingEnrollmentResponse struct {
+	DeviceBindingID string    `json:"device_binding_id" format:"uuid"`
+	ClientSurface   string    `json:"client_surface" enum:"operator_web"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 type AuthStepUpChallengeCreateRequest struct {
 	ActionKey  string  `json:"action_key"`
 	TargetType string  `json:"target_type"`
@@ -1147,6 +1161,11 @@ type AuthSessionContextEnvelope struct {
 	Meta ResponseMeta               `json:"meta"`
 }
 
+type AuthDeviceBindingEnrollmentEnvelope struct {
+	Data AuthDeviceBindingEnrollmentResponse `json:"data"`
+	Meta ResponseMeta                        `json:"meta"`
+}
+
 type AuthStepUpChallengeCreateEnvelope struct {
 	Data AuthStepUpChallengeCreateResponse `json:"data"`
 	Meta ResponseMeta                      `json:"meta"`
@@ -1205,6 +1224,16 @@ type authSessionContextOutput struct {
 	ZapnaIdempotencyReplayed string                     `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                     `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     AuthSessionContextEnvelope `nameHint:"AuthSessionContextEnvelope"`
+}
+
+type authDeviceBindingEnrollmentInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this device enrollment request."`
+	Body           AuthDeviceBindingEnrollmentRequest
+}
+
+type authDeviceBindingEnrollmentOutput struct {
+	Status int                                 `status:"201"`
+	Body   AuthDeviceBindingEnrollmentEnvelope `nameHint:"AuthDeviceBindingEnrollmentEnvelope"`
 }
 
 type authStepUpChallengeCreateInput struct {
@@ -2738,6 +2767,21 @@ func registerV2026AuthDocumentationRoutes(app huma.API) {
 			Capabilities:    []string{"customer.account.read"},
 			ExpiresAt:       zeroServedAt(),
 		}, Meta: sampleResponseMeta()}}, nil
+	})
+	deviceBindingOp := operationWithProblem(authDeviceBindingEnrollRouteRecord(), "enrollAuthDeviceBinding")
+	deviceBindingOp.DefaultStatus = http.StatusCreated
+	huma.Register(app, deviceBindingOp, func(context.Context, *authDeviceBindingEnrollmentInput) (*authDeviceBindingEnrollmentOutput, error) {
+		return &authDeviceBindingEnrollmentOutput{
+			Status: http.StatusCreated,
+			Body: AuthDeviceBindingEnrollmentEnvelope{
+				Data: AuthDeviceBindingEnrollmentResponse{
+					DeviceBindingID: "00000000-0000-4000-8000-000000000002",
+					ClientSurface:   "operator_web",
+					CreatedAt:       zeroServedAt(),
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
 	})
 	challengeOp := operationWithProblem(authStepUpChallengeCreateRouteRecord(), "createAuthStepUpChallenge")
 	challengeOp.DefaultStatus = http.StatusCreated

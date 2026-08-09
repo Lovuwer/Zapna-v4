@@ -583,6 +583,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		authOTPSendRouteRecord(),
 		authOTPVerifyRouteRecord(),
 		authSessionContextRouteRecord(),
+		authDeviceBindingEnrollRouteRecord(),
 		authStepUpChallengeCreateRouteRecord(),
 		authStepUpChallengeVerifyRouteRecord(),
 		authLogoutRouteRecord(),
@@ -1460,6 +1461,41 @@ func authSessionContextRouteRecord() RouteRecord {
 	record.ForceUpgradeAllowed = true
 	record.KillSwitchAllowed = true
 	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func authDeviceBindingEnrollRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/session/device-bind", "enrollAuthDeviceBinding", "operator.owner", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "AuthDeviceBindingEnrollmentRequest"
+	record.ResponseSchema = "AuthDeviceBindingEnrollmentEnvelope"
+	record.Example = map[string]any{
+		"device_binding_id": "00000000-0000-4000-8000-000000000002",
+		"client_surface":    "operator_web",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.IdempotencyScope = authRouteMetadata(".session.device_binding.enroll.v1")
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = "auth.device_binding.enrolled"
+	record.ErrorCodes = []string{
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.capability_denied",
+		"auth.audit_unavailable",
+		"rate.limit_exceeded",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "enrollAuthDeviceBinding"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
 	return normalizeRouteRecord(record)
 }
 

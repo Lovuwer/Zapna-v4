@@ -65,6 +65,104 @@
         ],
         "type": "object"
       },
+      "AuthDeviceBindingEnrollmentEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthDeviceBindingEnrollmentEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuthDeviceBindingEnrollmentResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "AuthDeviceBindingEnrollmentRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthDeviceBindingEnrollmentRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "app_version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "client_surface": {
+            "enum": [
+              "operator_web"
+            ],
+            "type": "string"
+          },
+          "device_binding_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "device_binding_secret": {
+            "description": "Browser-generated 256-bit base64url secret. Never log or persist the raw value server-side.",
+            "maxLength": 43,
+            "minLength": 43,
+            "type": "string"
+          },
+          "runtime_version": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_surface",
+          "device_binding_id",
+          "device_binding_secret",
+          "app_version",
+          "runtime_version"
+        ],
+        "type": "object"
+      },
+      "AuthDeviceBindingEnrollmentResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "client_surface": {
+            "enum": [
+              "operator_web"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "device_binding_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_binding_id",
+          "client_surface",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "AuthLogoutAllEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -15351,6 +15449,329 @@
         "x-zapna-namespace-path-prefix": "/v1/auth",
         "x-zapna-object-auth": "none",
         "x-zapna-package-export": "getAuthSessionContext",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.identity_adapter_context.session.60s.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/auth/session/device-bind": {
+      "post": {
+        "operationId": "enrollAuthDeviceBinding",
+        "parameters": [
+          {
+            "description": "Unique key for safe replay of this device enrollment request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key for safe replay of this device enrollment request.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "app_version": "example",
+                "client_surface": "operator_web",
+                "device_binding_id": "00000000-0000-4000-8000-000000000000",
+                "device_binding_secret": "redacted_device_binding_secret",
+                "runtime_version": "example"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AuthDeviceBindingEnrollmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "client_surface": "operator_web",
+                    "created_at": "1970-01-01T00:00:00Z",
+                    "device_binding_id": "00000000-0000-4000-8000-000000000000"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AuthDeviceBindingEnrollmentEnvelope"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.invalid_json",
+                  "detail": "The request body is not valid JSON.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Invalid JSON",
+                  "type": "https://api.zapna.invalid/problems/request.invalid_json"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.invalid_json",
+                  "detail": "The request body is not valid JSON.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Invalid JSON",
+                  "type": "https://api.zapna.invalid/problems/request.invalid_json"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.invalid_json",
+                  "detail": "The request body is not valid JSON.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Invalid JSON",
+                  "type": "https://api.zapna.invalid/problems/request.invalid_json"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_adapter_unavailable",
+                  "detail": "Identity verification is unavailable.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Identity adapter unavailable",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_adapter_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "enrollAuthDeviceBinding",
+        "tags": [
+          "auth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "auth.device_binding.enrolled",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "operator.owner"
+        ],
+        "x-zapna-capability": "operator.owner",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.identity_session_invalid",
+          "auth.identity_adapter_unavailable",
+          "auth.capability_denied",
+          "auth.audit_unavailable",
+          "rate.limit_exceeded",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "client_surface": "operator_web",
+          "device_binding_id": "00000000-0000-4000-8000-000000000002"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "auth",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "auth.session.device_binding.enroll.v1",
+        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/auth",
+        "x-zapna-object-auth": "operator_tenant_membership",
+        "x-zapna-package-export": "enrollAuthDeviceBinding",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "auth.identity_adapter_context.session.60s.v1",
         "x-zapna-replacement-route": "",

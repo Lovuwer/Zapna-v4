@@ -12,14 +12,15 @@ const flow = {
     nodes: [{
       attributes: {
         name: "csrf_token",
-        value: ""
+        value: "csrf-owner-login-123"
       }
     }]
   }
 };
+const browserOrigin = globalThis.location.origin;
 
 describe("Kratos phone-code login", () => {
-  it("starts a native code flow without persisting or logging the phone", async () => {
+  it("starts a browser-cookie code flow without persisting or logging the phone", async () => {
     const requests: Request[] = [];
     const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
       const request = input instanceof Request ? input : new Request(input);
@@ -29,53 +30,67 @@ describe("Kratos phone-code login", () => {
         : json(flow, 400);
     });
     const result = await startKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test",
+      kratosPublicOrigin: browserOrigin,
       ownerPhone: "98765 43210",
       fetch: fetchMock as typeof globalThis.fetch
     });
-    expect(result).toEqual({ flowId: flow.id, csrfToken: "" });
+    expect(result).toEqual({
+      flowId: flow.id,
+      csrfToken: "csrf-owner-login-123",
+      identifier: "+919876543210"
+    });
     expect(requests.map((request) => [
       request.method,
       new URL(request.url).pathname,
       new URL(request.url).search
     ])).toEqual([
-      ["GET", "/self-service/login/api", ""],
+      ["GET", "/self-service/login/browser", ""],
       ["POST", "/self-service/login", `?flow=${flow.id}`]
     ]);
     expect(await requests[1].clone().json()).toEqual({
       method: "code",
       identifier: "+919876543210",
-      csrf_token: ""
+      csrf_token: "csrf-owner-login-123"
     });
     expect(requests.every((request) => request.redirect === "error")).toBe(true);
+    expect(requests.every((request) => request.credentials === "include")).toBe(true);
   });
 
-  it("completes the same native flow and returns only the opaque session", async () => {
+  it("completes the same browser flow without exposing a bearer token", async () => {
     const requests: Request[] = [];
     const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
       requests.push(input instanceof Request ? input : new Request(input));
       return json({
-        session: { id: "session-safe-shape" },
-        session_token: " opaque-session-token "
+        session: { id: "session-safe-shape" }
       }, 200);
     });
     await expect(completeKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test",
-      flow: { flowId: flow.id, csrfToken: "" },
+      kratosPublicOrigin: browserOrigin,
+      flow: {
+        flowId: flow.id,
+        csrfToken: "csrf-owner-login-123",
+        identifier: "+919876543210"
+      },
       code: "123456",
       fetch: fetchMock as typeof globalThis.fetch
-    })).resolves.toEqual({ sessionToken: "opaque-session-token" });
+    })).resolves.toEqual({ authenticated: true });
     expect(await requests[0].clone().json()).toEqual({
       method: "code",
       code: "123456",
-      csrf_token: ""
+      identifier: "+919876543210",
+      csrf_token: "csrf-owner-login-123"
     });
+    expect(requests[0].credentials).toBe("include");
   });
 
   it("maps a rejected code to one safe error", async () => {
     await expect(completeKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test",
-      flow: { flowId: flow.id, csrfToken: "" },
+      kratosPublicOrigin: browserOrigin,
+      flow: {
+        flowId: flow.id,
+        csrfToken: "csrf-owner-login-123",
+        identifier: "+919876543210"
+      },
       code: "123456",
       fetch: async () => json(flow, 400)
     })).rejects.toMatchObject({
@@ -86,20 +101,34 @@ describe("Kratos phone-code login", () => {
 
   it("fails closed on redirects, cross-origin configuration, and malformed success", async () => {
     await expect(startKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test/path",
+      kratosPublicOrigin: `${browserOrigin}/path`,
       ownerPhone: "9876543210",
       fetch: vi.fn()
     })).rejects.toMatchObject({ code: "provider_unavailable" });
     await expect(startKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test",
+      kratosPublicOrigin: browserOrigin,
       ownerPhone: "9876543210",
       fetch: async () => Response.redirect("https://evil.example.test")
     })).rejects.toMatchObject({ code: "provider_unavailable" });
     await expect(completeKratosCodeLogin({
-      kratosPublicOrigin: "https://identity.example.test",
-      flow: { flowId: flow.id, csrfToken: "" },
+      kratosPublicOrigin: browserOrigin,
+      flow: {
+        flowId: flow.id,
+        csrfToken: "csrf-owner-login-123",
+        identifier: "+919876543210"
+      },
       code: "123456",
       fetch: async () => json({ session: {} }, 200)
+    })).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(completeKratosCodeLogin({
+      kratosPublicOrigin: browserOrigin,
+      flow: {
+        flowId: flow.id,
+        csrfToken: "csrf-owner-login-123",
+        identifier: "+919876543210"
+      },
+      code: "123456",
+      fetch: async () => json({ session: {}, session_token: "must-not-reach-js" }, 200)
     })).rejects.toMatchObject({ code: "provider_unavailable" });
   });
 

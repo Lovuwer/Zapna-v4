@@ -59,6 +59,7 @@ type Options struct {
 	OwnerSignupService                           owneronboarding.SignupAPI
 	OTPService                                   authstepup.OTPAPI
 	SessionService                               authstepup.SessionAPI
+	DeviceBindingEnrollmentService               authstepup.DeviceBindingEnrollmentAPI
 	StepUpChallengeService                       authstepup.StepUpChallengeAPI
 	SupportRecoveryService                       authstepup.SupportRecoveryAPI
 	IdempotencyStore                             idempotency.Store
@@ -989,6 +990,16 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
 	)
 	router.Post("/v1/auth/session/context", withRouteLifecycle(sessionContextRecord, options, withRouteSecurityControls(sessionContextRecord, options, routeLimiter, sessionHandler.Context)))
+	deviceEnrollmentHandler := authstepup.NewDeviceBindingEnrollmentHTTPHandler(options.DeviceBindingEnrollmentService)
+	deviceEnrollmentRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/session/device-bind")]
+	registerRuntimeRouteControls(controlPlan, deviceEnrollmentRecord,
+		runtimeControlEvidence(runtimeControlTenant, "authenticated_owner_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "handler_required_key_and_durable_store"),
+		runtimeControlEvidence(runtimeControlObject, "owner_tenant_membership_and_capability"),
+		runtimeControlEvidence(runtimeControlAudit, "transactional_auth_security_event"),
+	)
+	router.Post("/v1/auth/session/device-bind", withRouteLifecycle(deviceEnrollmentRecord, options, withRouteSecurityControls(deviceEnrollmentRecord, options, routeLimiter, deviceEnrollmentHandler.Enroll)))
 	challengeHandler := authstepup.NewStepUpChallengeHTTPHandler(options.StepUpChallengeService)
 	challengeRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/step-up/challenges")]
 	registerRuntimeRouteControls(controlPlan, challengeRecord,

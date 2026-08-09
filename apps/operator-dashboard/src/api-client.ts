@@ -22,6 +22,7 @@ export type OperatorApiResult<T> =
 
 export type OperatorDashboardApiClient = Readonly<{
   generated: ZapnaApiClient;
+  enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
   finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
@@ -123,6 +124,17 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.getAuthSessionContext = (input) => read(generated.POST("/v1/auth/session/context", {
     params: { header: idempotencyHeaders(input.idempotencyKey) },
     body: { client_surface: "operator_web", device_binding_proof: input.deviceBindingProof },
+    signal: input.signal
+  }));
+  client.enrollAuthDeviceBinding = (input) => read(generated.POST("/v1/auth/session/device-bind", {
+    params: { header: idempotencyHeaders(input.idempotencyKey) },
+    body: {
+      client_surface: "operator_web",
+      device_binding_id: input.deviceBindingId,
+      device_binding_secret: input.deviceBindingSecret,
+      app_version: "operator-dashboard-0.0.0",
+      runtime_version: "browser"
+    },
     signal: input.signal
   }));
   client.createUpload = (input) => {

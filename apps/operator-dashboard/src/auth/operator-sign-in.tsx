@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import React, { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   completeKratosCodeLogin,
@@ -9,13 +9,10 @@ import {
   type KratosCodeLoginFlow
 } from "./kratos-code-login";
 import {
-  clearTransientOperatorSessionToken,
-  setTransientOperatorSessionToken
-} from "./operator-auth-token";
-import {
   parseOperatorLoginRuntimeConfig,
   type OperatorLoginRuntimeConfig
 } from "../config/operator-runtime-config";
+import { clearOperatorDeviceBindingProof } from "./operator-device-binding";
 
 type RuntimeInput = Readonly<{
   authMode?: unknown;
@@ -38,14 +35,20 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
   const [status, setStatus] = useState<"idle" | "sending" | "verifying">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const operationRef = useRef(0);
+
+  useEffect(() => () => {
+    operationRef.current += 1;
+    abortRef.current?.abort();
+  }, []);
 
   async function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!runtime || status !== "idle") return;
     abortRef.current?.abort();
     const abort = new AbortController();
+    const operation = ++operationRef.current;
     abortRef.current = abort;
-    clearTransientOperatorSessionToken();
     setStatus("sending");
     setMessage(null);
     try {
@@ -54,12 +57,16 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
         ownerPhone: phone,
         signal: abort.signal
       });
-      setFlow(nextFlow);
-      setMessage("If this operator account is active, a sign-in code was sent by SMS.");
+      if (operation === operationRef.current) {
+        setFlow(nextFlow);
+        setMessage("If this operator account is active, a sign-in code was sent by SMS.");
+      }
     } catch (error) {
-      setMessage(loginMessage(error, "The sign-in service is temporarily unavailable."));
+      if (operation === operationRef.current && !abort.signal.aborted) {
+        setMessage(loginMessage(error, "The sign-in service is temporarily unavailable."));
+      }
     } finally {
-      if (!abort.signal.aborted) setStatus("idle");
+      if (operation === operationRef.current) setStatus("idle");
     }
   }
 
@@ -68,22 +75,27 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
     if (!runtime || !flow || status !== "idle") return;
     abortRef.current?.abort();
     const abort = new AbortController();
+    const operation = ++operationRef.current;
     abortRef.current = abort;
     setStatus("verifying");
     setMessage(null);
     try {
-      const session = await completeKratosCodeLogin({
+      await completeKratosCodeLogin({
         kratosPublicOrigin: runtime.kratosPublicOrigin,
         flow,
         code,
         signal: abort.signal
       });
-      setTransientOperatorSessionToken(session.sessionToken);
-      router.replace("/operator/imports");
+      if (operation === operationRef.current) {
+        clearOperatorDeviceBindingProof();
+        router.replace("/operator/imports");
+      }
     } catch (error) {
-      setMessage(loginMessage(error, "The code could not be verified."));
+      if (operation === operationRef.current && !abort.signal.aborted) {
+        setMessage(loginMessage(error, "The code could not be verified."));
+      }
     } finally {
-      if (!abort.signal.aborted) setStatus("idle");
+      if (operation === operationRef.current) setStatus("idle");
     }
   }
 
@@ -91,7 +103,7 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
     return <section className="boundary-message" role="alert">
       <p className="eyebrow">Operator sign in</p>
       <h1>Sign-in configuration is unavailable.</h1>
-      <p>The deployment must provide the approved Kratos HTTPS origin and bearer authentication mode.</p>
+      <p>The deployment must provide a same-origin Kratos HTTPS route and cookie authentication mode.</p>
     </section>;
   }
 
@@ -136,14 +148,17 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
             {status === "verifying" ? "Verifying…" : "Continue"}
           </button>
           <button type="button" onClick={() => {
+            operationRef.current += 1;
             abortRef.current?.abort();
+            abortRef.current = null;
             setFlow(null);
             setCode("");
             setMessage(null);
+            setStatus("idle");
           }}>Use another number</button>
         </form>}
       {message ? <p className="sign-in-message" role="status">{message}</p> : null}
-      <p className="sign-in-privacy">The session stays in memory and is cleared when this tab reloads. Codes and phone numbers are never placed in URLs.</p>
+      <p className="sign-in-privacy">The protected session is held in a secure same-origin cookie. Codes and phone numbers are never placed in URLs.</p>
     </div>
   </section>;
 }
