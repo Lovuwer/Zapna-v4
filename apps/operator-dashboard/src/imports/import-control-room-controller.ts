@@ -13,7 +13,6 @@ import type {
   MappingProviderMode,
   MappingSuggestion,
   PortResult,
-  SafeStagedRow,
   ServerIssuedStepUpProof
 } from "./import-control-room-port";
 import type {
@@ -164,7 +163,6 @@ export class ImportControlRoomController {
   private uploadReady = false;
   private profile?: PrivateProfile;
   private mappingSuggestions?: readonly MappingSuggestion[];
-  private stagedRows?: readonly SafeStagedRow[];
   private preview?: ImportPreviewPage;
   private actionCoordinates?: PrivateCoordinates;
   private latestImportVersion = 0;
@@ -534,26 +532,21 @@ export class ImportControlRoomController {
     if (!this.isActive(generation) || !importRunId || !parseRunId || !isPositiveInteger(parseRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The persisted parse version is required before validation.", importRunId, generation);
     const expectedRunVersion = this.latestImportVersion || this.model.projection.serverVersion;
     if (!isPositiveInteger(expectedRunVersion)) return this.contractFailure(this.model.projection.serverVersion, "The import run version is required before validation.", importRunId, generation);
-    const rows = await this.loadAllStagedRows(parseRunId, generation);
-    if (!this.isActive(generation)) return;
-    if (!rows) return this.contractFailure(expectedRunVersion, "The server staged-row projection is incomplete for validation.", importRunId, generation);
-    this.stagedRows = rows;
-    const profile = this.profile?.state === "active" ? { profile_id: this.profile.mappingProfileId, version: this.profile.profileVersion } : undefined;
-    const body = buildValidationBody(rows, {
-      importRunId,
-      parseRunId,
-      parseRunVersion,
-      expectedRunVersion,
-      stockMutationMode: this.resources.stockMutationMode ?? "catalog_only",
-      profile: this.profile?.state === "active" ? this.profile : undefined
-    });
-    if (!body) {
-      this.clearSensitiveState(generation);
-      return this.contractFailure(expectedRunVersion, "The server staged-row projection cannot construct validation candidates.", importRunId, generation);
-    }
+    const mappingProfile = this.profile?.state === "active"
+      ? { profile_id: this.profile.mappingProfileId, version: this.profile.profileVersion }
+      : undefined;
+    if (!mappingProfile) return this.contractFailure(expectedRunVersion, "An active mapping profile is required before trusted validation.", importRunId, generation);
+    const body: ValidateRequest = {
+      expected_run_version: expectedRunVersion,
+      parse_run_id: parseRunId,
+      parse_run_version: parseRunVersion,
+      mapping_profile: mappingProfile,
+      preview_source: "trusted_mapping_profile",
+      rows: [],
+      stock_mutation_mode: this.resources.stockMutationMode ?? "catalog_only"
+    };
     const result = await this.extendedPort.validateImportRun({ importRunId, body, idempotencyKey: newIdempotencyKey(), signal: this.signal });
     if (!this.isActive(generation)) return;
-    this.stagedRows = undefined;
     if (!result.ok) return this.publish(problemProjection(result, importRunId), false, generation);
     if (!isPositiveInteger(result.data.version) || result.data.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The validation response is not usable.", importRunId, generation);
     this.latestImportVersion = result.data.version;
@@ -585,26 +578,6 @@ export class ImportControlRoomController {
     if (projection.serverVersion < this.latestImportVersion) return this.completeStaleRefresh(generation);
     this.latestImportVersion = projection.serverVersion;
     this.publish(projection, false, generation);
-  }
-
-  private async loadAllStagedRows(parseRunId: string, generation: number): Promise<readonly SafeStagedRow[] | undefined> {
-    const rows: SafeStagedRow[] = [];
-    const seen = new Set<string>();
-    let cursor: string | undefined;
-    for (let page = 0; page < 1000; page += 1) {
-      const result = await this.extendedPort.listParseRows({ parseRunId, pageSize: 99, ...(cursor ? { cursor } : {}), signal: this.signal });
-      if (!this.isActive(generation)) return undefined;
-      if (!result.ok) return undefined;
-      for (const row of result.data.items) {
-        if (!isUUID(row.stagedRowId) || !row.sourceSheetName.trim() || !Number.isSafeInteger(row.rowNumber) || row.rowNumber < 1 || !isHash(row.rowHash) || seen.has(row.stagedRowId) || Object.keys(row.normalizedValues).some((key) => !/^column:[1-9][0-9]*$/.test(key) || typeof row.normalizedValues[key] !== "string")) return undefined;
-        seen.add(row.stagedRowId);
-        rows.push(row);
-      }
-      if (!result.data.nextCursor) return rows;
-      if (result.data.nextCursor === cursor) return undefined;
-      cursor = result.data.nextCursor;
-    }
-    return undefined;
   }
 
   private async importProjection(summary: {
@@ -761,7 +734,6 @@ export class ImportControlRoomController {
     if (generation !== undefined && !this.isActive(generation)) return;
     this.preview = undefined;
     this.actionCoordinates = undefined;
-    this.stagedRows = undefined;
     this.mappingSuggestions = undefined;
   }
 
@@ -1034,75 +1006,6 @@ function validRepairBody(value: unknown): value is components["schemas"]["Catalo
   const agreement = value.agreement;
   return isUUID(agreement.apply_ledger_id) && isHash(agreement.catalog_publish_input_hash) && isUUID(agreement.catalog_publish_ledger_id) && isHash(agreement.identity_binding_set_hash) && isHash(agreement.stored_response_hash);
 }
-
-function buildValidationBody(rows: readonly SafeStagedRow[], expected: Readonly<{
-  importRunId: string;
-  parseRunId: string;
-  parseRunVersion: number;
-  expectedRunVersion: number;
-  stockMutationMode: "apply_stock" | "catalog_only";
-  profile?: PrivateProfile;
-}>): ValidateRequest | undefined {
-  if (!expected.profile) return undefined;
-  const bodyRows: components["schemas"]["CatalogImportPreviewInputRow"][] = [];
-  for (const row of rows) {
-    const fields: Record<string, string> = {};
-    for (const [targetField, sourceRef] of Object.entries(expected.profile.fieldMap)) {
-      if (typeof sourceRef !== "string" || !/^column:[1-9][0-9]*$/.test(sourceRef)) return undefined;
-      const value = row.normalizedValues[sourceRef];
-      if (typeof value !== "string") return undefined;
-      fields[targetField] = value;
-    }
-    const issues: components["schemas"]["CatalogImportPreviewInputRow"]["issues"] = [];
-    for (const issue of row.issueCodes) {
-      if (!catalogIssueCodes.has(issue as CatalogIssueCode)) return undefined;
-      issues.push(issue as CatalogIssueCode);
-    }
-    bodyRows.push({
-      coordinate: {
-        staged_row_id: row.stagedRowId,
-        source_row_number: row.rowNumber,
-        source_sheet_name: row.sourceSheetName,
-        row_sha256: row.rowHash
-      },
-      candidate: { fields },
-      decision: "hold",
-      decision_version: 1,
-      issues
-    });
-  }
-  return {
-    expected_run_version: expected.expectedRunVersion,
-    parse_run_id: expected.parseRunId,
-    parse_run_version: expected.parseRunVersion,
-    rows: bodyRows,
-    stock_mutation_mode: expected.stockMutationMode,
-    mapping_profile: { profile_id: expected.profile.mappingProfileId, version: expected.profile.profileVersion }
-  };
-}
-
-type CatalogIssueCode =
-  | "catalog_import.missing_required_field"
-  | "catalog_import.duplicate_identity"
-  | "catalog_import.missing_price"
-  | "catalog_import.missing_stock"
-  | "catalog_import.suspicious_unit"
-  | "catalog_import.price_above_mrp"
-  | "catalog_import.unsafe_image"
-  | "catalog_import.inactive_row"
-  | "catalog_import.stock_observation_failure";
-
-const catalogIssueCodes = new Set<CatalogIssueCode>([
-  "catalog_import.missing_required_field",
-  "catalog_import.duplicate_identity",
-  "catalog_import.missing_price",
-  "catalog_import.missing_stock",
-  "catalog_import.suspicious_unit",
-  "catalog_import.price_above_mrp",
-  "catalog_import.unsafe_image",
-  "catalog_import.inactive_row",
-  "catalog_import.stock_observation_failure"
-]);
 
 function uploadProjection(uploadId: string, state: string): ImportControlRoomProjection {
   if (state === "ready") return { kind: "uploaded", serverVersion: 0, uploadId };
