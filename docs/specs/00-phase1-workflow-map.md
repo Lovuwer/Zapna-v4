@@ -7,7 +7,8 @@ It adds no product scope or parallel authority.
 
 ```mermaid
 flowchart TD
-  A["Owner/operator configures outlet"] --> B["Upload ordinary or fresh-produce sheet"]
+  S["Approved owner redeems single-use invite with MSG91 OTP"] --> A["Owner configures outlet and staff"]
+  A --> B["Upload ordinary or fresh-produce sheet"]
   B --> C["Parse and stage rows"]
   C --> D["Deterministic/Gemini mapping suggestions"]
   D --> E["Operator validates and approves"]
