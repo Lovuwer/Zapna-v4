@@ -96,6 +96,155 @@ func TestProofVerifyIssuesDurableNonceBoundTokenAfterFreshProof(t *testing.T) {
 	}
 }
 
+func TestProofVerifyAtomicallyCompletesSingleReplayResponse(t *testing.T) {
+	TestProofVerifyIssuesDurableNonceBoundTokenAfterFreshProof(t)
+}
+
+func TestProofVerifyAmbiguousCommitReturnsNoTokenAndRetryReplaysCommittedDescriptor(t *testing.T) {
+	service, store := newChallengeTestService(t)
+	now := service.Now()
+	service.ProofEvidenceVerifier = fakeStepUpProofEvidenceVerifier{
+		result: StepUpProofEvidenceResult{
+			Verified:    true,
+			Method:      ProofMethodOTP,
+			CompletedAt: now.Add(time.Second),
+		},
+	}
+	service.TokenStore = store
+	service.TokenSigner = tokenTestSigner(now.Add(2 * time.Second))
+	service.ReferenceHasher = mustReferenceHasher(t)
+
+	createResponse, err := service.CreateStepUpChallenge(context.Background(), baseChallengeRequest())
+	if err != nil {
+		t.Fatalf("CreateStepUpChallenge: %v", err)
+	}
+	service.Now = func() time.Time { return now.Add(2 * time.Second) }
+	store.errAfterCommit = errors.New("commit result ambiguous")
+	request := baseProofVerifyRequest(createResponse.ChallengeID, createResponse.Nonce)
+
+	first, err := service.VerifyStepUpChallenge(context.Background(), request)
+	if err == nil {
+		t.Fatalf("expected ambiguous commit error")
+	}
+	if first.StepUpToken != "" {
+		t.Fatalf("ambiguous commit returned token %q", first.StepUpToken)
+	}
+	if len(store.tokenIssues) != 1 {
+		t.Fatalf("committed token issues = %d, want 1", len(store.tokenIssues))
+	}
+
+	store.errAfterCommit = nil
+	replay, err := service.VerifyStepUpChallenge(context.Background(), request)
+	if err != nil {
+		t.Fatalf("retry after ambiguous commit: %v", err)
+	}
+	if !replay.Replayed || replay.StepUpToken == "" {
+		t.Fatalf("retry response = %#v, want committed semantic replay", replay)
+	}
+	if len(store.tokenIssues) != 1 {
+		t.Fatalf("retry duplicated token issue: %d", len(store.tokenIssues))
+	}
+}
+
+func TestProofVerifyStoreFailureReturnsNoSignedToken(t *testing.T) {
+	service, store := newChallengeTestService(t)
+	now := service.Now()
+	service.ProofEvidenceVerifier = fakeStepUpProofEvidenceVerifier{
+		result: StepUpProofEvidenceResult{
+			Verified:    true,
+			Method:      ProofMethodOTP,
+			CompletedAt: now.Add(time.Second),
+		},
+	}
+	service.TokenStore = store
+	signed := false
+	service.TokenSigner = observingTokenSigner{
+		delegate: tokenTestSigner(now.Add(2 * time.Second)),
+		signed:   &signed,
+	}
+	service.ReferenceHasher = mustReferenceHasher(t)
+
+	createResponse, err := service.CreateStepUpChallenge(context.Background(), baseChallengeRequest())
+	if err != nil {
+		t.Fatalf("CreateStepUpChallenge: %v", err)
+	}
+	service.Now = func() time.Time { return now.Add(2 * time.Second) }
+	store.errAfterFinalizer = errors.New("transaction completion failed")
+
+	response, err := service.VerifyStepUpChallenge(context.Background(), baseProofVerifyRequest(createResponse.ChallengeID, createResponse.Nonce))
+	if err == nil {
+		t.Fatalf("expected store failure")
+	}
+	if !signed {
+		t.Fatalf("store failure did not exercise post-sign rollback path")
+	}
+	if response.StepUpToken != "" {
+		t.Fatalf("store failure returned token %q", response.StepUpToken)
+	}
+	if len(store.tokenIssues) != 0 {
+		t.Fatalf("store failure persisted token issues: %#v", store.tokenIssues)
+	}
+	for _, completion := range store.completions {
+		if completion.Scope == DefaultStepUpProofVerifyIdempotencyScope && completion.Status == http.StatusOK {
+			t.Fatalf("store failure persisted successful completion: %#v", completion)
+		}
+	}
+}
+
+func TestProofVerifyReplayAfterRestartAndKeyRotationPreservesCanonicalClaims(t *testing.T) {
+	service, store := newChallengeTestService(t)
+	now := service.Now()
+	service.ProofEvidenceVerifier = fakeStepUpProofEvidenceVerifier{
+		result: StepUpProofEvidenceResult{
+			Verified:    true,
+			Method:      ProofMethodOTP,
+			CompletedAt: now.Add(time.Second),
+		},
+	}
+	service.TokenStore = store
+	service.TokenSigner = tokenTestSigner(now.Add(2 * time.Second))
+	service.ReferenceHasher = mustReferenceHasher(t)
+
+	createResponse, err := service.CreateStepUpChallenge(context.Background(), baseChallengeRequest())
+	if err != nil {
+		t.Fatalf("CreateStepUpChallenge: %v", err)
+	}
+	service.Now = func() time.Time { return now.Add(2 * time.Second) }
+	request := baseProofVerifyRequest(createResponse.ChallengeID, createResponse.Nonce)
+	first, err := service.VerifyStepUpChallenge(context.Background(), request)
+	if err != nil {
+		t.Fatalf("first VerifyStepUpChallenge: %v", err)
+	}
+
+	service.TokenSigner = tokenTestSignerWithKey(now.Add(2*time.Second), "kid-rotated", "v2-026-step-up-token-rotated-test-key")
+	replay, err := service.VerifyStepUpChallenge(context.Background(), request)
+	if err != nil {
+		t.Fatalf("rotated replay VerifyStepUpChallenge: %v", err)
+	}
+	if !replay.Replayed || replay.StepUpToken == "" || replay.StepUpToken == first.StepUpToken {
+		t.Fatalf("rotated replay = %#v, want new compact token with semantic replay", replay)
+	}
+	firstClaims, err := DecodeStepUpTokenDiagnostics(first.StepUpToken)
+	if err != nil {
+		t.Fatalf("decode first token: %v", err)
+	}
+	replayClaims, err := DecodeStepUpTokenDiagnostics(replay.StepUpToken)
+	if err != nil {
+		t.Fatalf("decode replay token: %v", err)
+	}
+	if firstClaims.Claims != replayClaims.Claims {
+		t.Fatalf("rotated replay claims changed:\nfirst=%#v\nreplay=%#v", firstClaims.Claims, replayClaims.Claims)
+	}
+	if got := tokenHeader(t, replay.StepUpToken)["kid"]; got != "kid-rotated" {
+		t.Fatalf("rotated replay kid = %v, want kid-rotated", got)
+	}
+	for _, completion := range store.completions {
+		if strings.Contains(string(completion.Body), first.StepUpToken) || strings.Contains(string(completion.Body), replay.StepUpToken) {
+			t.Fatalf("completion persisted compact token: %s", completion.Body)
+		}
+	}
+}
+
 func TestProofVerifySignerFailureDoesNotLeaveReplayableSuccess(t *testing.T) {
 	service, store := newChallengeTestService(t)
 	now := service.Now()
@@ -577,6 +726,7 @@ type observingTokenSigner struct {
 	delegate         StepUpTokenSigner
 	store            *fakeChallengeStore
 	signedAfterStore *bool
+	signed           *bool
 }
 
 func (s observingTokenSigner) Sign(ctx context.Context, input StepUpTokenIssueInput) (SignedStepUpToken, error) {
@@ -586,11 +736,28 @@ func (s observingTokenSigner) Sign(ctx context.Context, input StepUpTokenIssueIn
 	return s.delegate.Sign(ctx, input)
 }
 
+func (s observingTokenSigner) SignTransactionBound(ctx context.Context, input StepUpTokenIssueInput, jtiHash []byte, proof stepUpTokenRowStagingProof) (SignedStepUpToken, error) {
+	if s.signed != nil {
+		*s.signed = true
+	}
+	if s.signedAfterStore != nil && proof.valid() {
+		*s.signedAfterStore = true
+	}
+	return s.delegate.SignTransactionBound(ctx, input, jtiHash, proof)
+}
+
 type failingTokenSigner struct {
 	err error
 }
 
 func (s failingTokenSigner) Sign(context.Context, StepUpTokenIssueInput) (SignedStepUpToken, error) {
+	if s.err != nil {
+		return SignedStepUpToken{}, s.err
+	}
+	return SignedStepUpToken{}, errors.New("token signer unavailable")
+}
+
+func (s failingTokenSigner) SignTransactionBound(context.Context, StepUpTokenIssueInput, []byte, stepUpTokenRowStagingProof) (SignedStepUpToken, error) {
 	if s.err != nil {
 		return SignedStepUpToken{}, s.err
 	}

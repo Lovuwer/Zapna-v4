@@ -761,12 +761,14 @@ func (f fakeChallengeProofGate) EvaluateStepUpChallengeProof(context.Context, St
 }
 
 type fakeChallengeStore struct {
-	idempotency idempotency.Store
-	records     []StepUpChallengeRecord
-	tokenIssues []StepUpTokenIssueRecord
-	events      []audit.SecurityEvent
-	completions []StepUpChallengeIdempotencyCompletion
-	err         error
+	idempotency       idempotency.Store
+	records           []StepUpChallengeRecord
+	tokenIssues       []StepUpTokenIssueRecord
+	events            []audit.SecurityEvent
+	completions       []StepUpChallengeIdempotencyCompletion
+	err               error
+	errAfterFinalizer error
+	errAfterCommit    error
 }
 
 func (f *fakeChallengeStore) RecordStepUpChallengeCreation(ctx context.Context, record StepUpChallengeRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
@@ -807,32 +809,42 @@ func (f *fakeChallengeStore) LoadStepUpChallengeForVerify(_ context.Context, loo
 	return StepUpChallengeRecord{}, ErrStepUpChallengeNotFound
 }
 
-func (f *fakeChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
+func (f *fakeChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, finalizer StepUpTokenIssueFinalizer) (SignedStepUpToken, error) {
 	if f.err != nil {
-		return f.err
+		return SignedStepUpToken{}, f.err
 	}
-	updated := false
+	recordIndex := -1
 	for index := range f.records {
 		if f.records[index].ID == issue.ChallengeID {
-			f.records[index].Status = ChallengeStatusTokenIssued
-			f.records[index].ProofVerifiedAt = issue.ProofVerifiedAt
-			f.records[index].ProofAttemptCount++
-			updated = true
+			recordIndex = index
 			break
 		}
 	}
-	if !updated {
-		return ErrStepUpChallengeNotFound
+	if recordIndex < 0 {
+		return SignedStepUpToken{}, ErrStepUpChallengeNotFound
 	}
+	signed, completion, err := finalizer(ctx, newStepUpTokenRowStagingProof(issue))
+	if err != nil {
+		return SignedStepUpToken{}, err
+	}
+	if f.errAfterFinalizer != nil {
+		return SignedStepUpToken{}, f.errAfterFinalizer
+	}
+	if f.idempotency != nil {
+		if err := f.idempotency.Complete(ctx, completion.TenantID, completion.Scope, completion.Key, completion.Status, completion.Body); err != nil {
+			return SignedStepUpToken{}, err
+		}
+	}
+	f.records[recordIndex].Status = ChallengeStatusTokenIssued
+	f.records[recordIndex].ProofVerifiedAt = issue.ProofVerifiedAt
+	f.records[recordIndex].ProofAttemptCount++
 	f.tokenIssues = append(f.tokenIssues, issue)
 	f.events = append(f.events, event)
 	f.completions = append(f.completions, completion)
-	if f.idempotency != nil {
-		if err := f.idempotency.Complete(ctx, completion.TenantID, completion.Scope, completion.Key, completion.Status, completion.Body); err != nil {
-			return err
-		}
+	if f.errAfterCommit != nil {
+		return SignedStepUpToken{}, f.errAfterCommit
 	}
-	return nil
+	return signed, nil
 }
 
 func (f *fakeChallengeStore) RecordStepUpProofVerifyDenial(ctx context.Context, _ string, challengeID string, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {

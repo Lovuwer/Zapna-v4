@@ -108,12 +108,23 @@ func NewStepUpTokenSigner(config StepUpTokenSignerConfig) (StepUpTokenSigner, er
 }
 
 func (s StepUpTokenSigner) Sign(_ context.Context, input StepUpTokenIssueInput) (SignedStepUpToken, error) {
+	return s.sign(input, true)
+}
+
+func (s StepUpTokenSigner) SignTransactionBound(_ context.Context, input StepUpTokenIssueInput, jtiHash []byte, proof stepUpTokenRowStagingProof) (SignedStepUpToken, error) {
+	if input.TokenRowDurablyStored || !proof.matches(input, jtiHash) {
+		return SignedStepUpToken{}, ErrStepUpTokenStateRequired
+	}
+	return s.sign(input, false)
+}
+
+func (s StepUpTokenSigner) sign(input StepUpTokenIssueInput, requireDurableTokenRow bool) (SignedStepUpToken, error) {
 	now := s.now().UTC()
 	issuedAt := input.IssuedAt.UTC()
 	if issuedAt.IsZero() {
 		issuedAt = now
 	}
-	if err := validateIssueInput(input, now, issuedAt); err != nil {
+	if err := validateIssueInput(input, now, issuedAt, requireDurableTokenRow); err != nil {
 		return SignedStepUpToken{}, err
 	}
 	signingKey, err := validateSigningKeyProfile(s.key, issuedAt)
@@ -158,8 +169,8 @@ func (s StepUpTokenSigner) Sign(_ context.Context, input StepUpTokenIssueInput) 
 	}, nil
 }
 
-func validateIssueInput(input StepUpTokenIssueInput, now time.Time, issuedAt time.Time) error {
-	if !input.ChallengeDurablyStored || input.ProofVerifiedAt.IsZero() || !input.TokenRowDurablyStored {
+func validateIssueInput(input StepUpTokenIssueInput, now time.Time, issuedAt time.Time, requireDurableTokenRow bool) error {
+	if !input.ChallengeDurablyStored || input.ProofVerifiedAt.IsZero() || (requireDurableTokenRow && !input.TokenRowDurablyStored) {
 		return ErrStepUpTokenStateRequired
 	}
 	if strings.TrimSpace(input.JTI) == "" || strings.TrimSpace(input.ChallengeID) == "" ||

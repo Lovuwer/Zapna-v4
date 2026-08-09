@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -176,13 +177,17 @@ func (s *PostgresStepUpChallengeStore) LoadStepUpChallengeForVerify(ctx context.
 	return record, err
 }
 
-func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
+func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, finalizer StepUpTokenIssueFinalizer) (SignedStepUpToken, error) {
 	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
-		return ErrStepUpChallengeStoreUnavailable
+		return SignedStepUpToken{}, ErrStepUpChallengeStoreUnavailable
 	}
 	if err := validateStepUpTokenIssueRecord(issue); err != nil {
-		return err
+		return SignedStepUpToken{}, err
 	}
+	if finalizer == nil {
+		return SignedStepUpToken{}, ErrStepUpChallengeStoreUnavailable
+	}
+	var committed SignedStepUpToken
 	write := func(ctx context.Context, tx db.Tx) error {
 		return RequireTokenIssuanceSecurityEventTx(ctx, s.SecurityEventWriter, tx, event, func(ctx context.Context, tx db.Tx) error {
 			var createdAt time.Time
@@ -277,10 +282,28 @@ func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Contex
 			`, issue.JTIHash, issue.ChallengeID, issue.ActionKey, issue.Capability, issue.RegistryVersion, nullableText(issue.SessionID), nullableUUIDAny(issue.DeviceBindingID), nullableUUIDAny(issue.TenantID), issue.TargetHash, issue.ChallengeNonceHash, issue.Status, issue.IssuedAt, issue.ExpiresAt); err != nil {
 				return err
 			}
+			signed, completion, err := finalizer(ctx, newStepUpTokenRowStagingProof(issue))
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(signed.Compact) == "" ||
+				completion.TenantID != issue.TenantID ||
+				completion.RequestID != issue.RequestID ||
+				completion.ActorID != issue.ActorID ||
+				completion.Scope != DefaultStepUpProofVerifyIdempotencyScope ||
+				strings.TrimSpace(completion.Key) == "" ||
+				completion.Status != http.StatusOK ||
+				len(completion.Body) == 0 {
+				return ErrStepUpChallengeStoreUnavailable
+			}
+			committed = signed
 			return completeStepUpChallengeIdempotencyTx(ctx, tx, completion)
 		})
 	}
-	return s.withStepUpTokenTenant(ctx, completion.TenantID, completion.RequestID, "auth.step_up.proof_verified", write)
+	if err := s.withStepUpTokenTenant(ctx, issue.TenantID, issue.RequestID, "auth.step_up.proof_verified", write); err != nil {
+		return SignedStepUpToken{}, err
+	}
+	return committed, nil
 }
 
 func (s *PostgresStepUpChallengeStore) RecordStepUpProofVerifyDenial(ctx context.Context, tenantID string, challengeID string, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {

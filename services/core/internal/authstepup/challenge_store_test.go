@@ -430,6 +430,14 @@ func TestChallengeStoreIntegrationRecordsChallengeAuditAndIdempotency(t *testing
 }
 
 func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
+	testTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t, false)
+}
+
+func TestTokenStoreIntegrationRollsBackWhenTransactionFinalizerFails(t *testing.T) {
+	testTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t, true)
+}
+
+func testTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T, failFinalizer bool) {
 	ctx, pool := authStoreIntegrationPool(t)
 	runID := time.Now().UTC().UnixNano()
 	actorID := integrationUUID(runID, 301)
@@ -574,7 +582,7 @@ func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
 			  new_status text NOT NULL,
 			  sequence bigserial PRIMARY KEY
 			) ON COMMIT PRESERVE ROWS;
-			CREATE OR REPLACE FUNCTION auth_step_up_challenge_transition_logger()
+			CREATE OR REPLACE FUNCTION pg_temp.auth_step_up_challenge_transition_logger()
 			RETURNS trigger
 			LANGUAGE plpgsql
 			AS $$
@@ -588,7 +596,7 @@ func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
 			$$;
 			CREATE TRIGGER auth_step_up_challenge_transition_logger
 			AFTER UPDATE ON auth_step_up_challenge
-			FOR EACH ROW EXECUTE FUNCTION auth_step_up_challenge_transition_logger();
+			FOR EACH ROW EXECUTE FUNCTION pg_temp.auth_step_up_challenge_transition_logger();
 		`)
 		return err
 	})
@@ -641,7 +649,7 @@ func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
 		ActorID:            actorID,
 		ProofVerifiedAt:    now.Add(2 * time.Second),
 	}
-	if err := store.RecordStepUpTokenIssue(ctx, issue, verifyEvent, StepUpChallengeIdempotencyCompletion{
+	completion := StepUpChallengeIdempotencyCompletion{
 		TenantID:  storeTestTenantA,
 		Scope:     DefaultStepUpProofVerifyIdempotencyScope,
 		Key:       "idem-token-store-verify",
@@ -649,7 +657,49 @@ func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
 		Body:      []byte(`{"replay_type":"proof_verify_replay.v1","challenge_id":"` + challengeID + `","action_key":"payment_method_remove"}`),
 		RequestID: requestID,
 		ActorID:   actorID,
-	}); err != nil {
+	}
+	_, err = store.RecordStepUpTokenIssue(ctx, issue, verifyEvent, func(context.Context, stepUpTokenRowStagingProof) (SignedStepUpToken, StepUpChallengeIdempotencyCompletion, error) {
+		if failFinalizer {
+			return SignedStepUpToken{}, StepUpChallengeIdempotencyCompletion{}, errors.New("forced transaction finalizer failure")
+		}
+		return SignedStepUpToken{Compact: "test-compact-token"}, completion, nil
+	})
+	if failFinalizer {
+		if err == nil {
+			t.Fatalf("expected forced transaction finalizer failure")
+		}
+		err = db.WithTenant(ctx, pool, db.TenantContext{
+			TenantID:  storeTestTenantA,
+			RequestID: requestID,
+			ActorID:   "customer:" + actorID,
+		}, func(ctx context.Context, tx db.Tx) error {
+			var status string
+			var tokenCount int
+			var eventCount int
+			var idempotencyState string
+			if err := tx.QueryRow(ctx, "SELECT status FROM auth_step_up_challenge WHERE id = $1", challengeID).Scan(&status); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM auth_step_up_token WHERE challenge_id = $1", challengeID).Scan(&tokenCount); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM auth_security_event WHERE event_id = $1", verifyEventID).Scan(&eventCount); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, "SELECT state FROM idempotency_record WHERE tenant_id = $1 AND scope = $2 AND key = $3", storeTestTenantA, DefaultStepUpProofVerifyIdempotencyScope, completion.Key).Scan(&idempotencyState); err != nil {
+				return err
+			}
+			if status != ChallengeStatusProofPending || tokenCount != 0 || eventCount != 0 || idempotencyState != idempotency.StateInProgress {
+				t.Fatalf("rollback state = status:%s tokens:%d events:%d idempotency:%s", status, tokenCount, eventCount, idempotencyState)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("verify finalizer rollback: %v", err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatalf("RecordStepUpTokenIssue: %v", err)
 	}
 
@@ -899,7 +949,7 @@ func TestTokenStoreIntegrationRollsBackTokenIssueWhenAuditFails(t *testing.T) {
 		ProofVerifiedAt:    now.Add(2 * time.Second),
 	}
 	rollbackStore := NewPostgresStepUpChallengeStore(pool, failingAfterSecurityEventWriter{})
-	if err := rollbackStore.RecordStepUpTokenIssue(ctx, issue, verifyEvent, StepUpChallengeIdempotencyCompletion{
+	completion := StepUpChallengeIdempotencyCompletion{
 		TenantID:  storeTestTenantA,
 		Scope:     DefaultStepUpProofVerifyIdempotencyScope,
 		Key:       verifyKey,
@@ -907,6 +957,10 @@ func TestTokenStoreIntegrationRollsBackTokenIssueWhenAuditFails(t *testing.T) {
 		Body:      []byte(`{"replay_type":"proof_verify_replay.v1","challenge_id":"` + challengeID + `"}`),
 		RequestID: requestID,
 		ActorID:   actorID,
+	}
+	if _, err := rollbackStore.RecordStepUpTokenIssue(ctx, issue, verifyEvent, func(context.Context, stepUpTokenRowStagingProof) (SignedStepUpToken, StepUpChallengeIdempotencyCompletion, error) {
+		t.Fatalf("transaction finalizer called after audit failure")
+		return SignedStepUpToken{}, completion, nil
 	}); err == nil {
 		t.Fatalf("expected forced token issue audit failure")
 	}

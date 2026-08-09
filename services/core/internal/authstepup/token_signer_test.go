@@ -69,6 +69,35 @@ func TestTokenSignerRejectsBeforeDurableChallengeProofAndTokenRows(t *testing.T)
 	}
 }
 
+func TestTokenSignerTransactionBoundStagingProof(t *testing.T) {
+	now := tokenTestNow()
+	input := validTokenIssueInput(now)
+	input.TokenRowDurablyStored = false
+	jtiHash := testDigest("transaction-bound-jti")
+	proof := newStepUpTokenRowStagingProof(tokenIssueRecordForSignerTest(input, jtiHash))
+
+	issued, err := tokenTestSigner(now).SignTransactionBound(context.Background(), input, jtiHash, proof)
+	if err != nil {
+		t.Fatalf("SignTransactionBound: %v", err)
+	}
+	if issued.Compact == "" {
+		t.Fatalf("SignTransactionBound returned empty compact token")
+	}
+}
+
+func TestTokenSignerRejectsForgedTransactionProof(t *testing.T) {
+	now := tokenTestNow()
+	input := validTokenIssueInput(now)
+	input.TokenRowDurablyStored = false
+	jtiHash := testDigest("transaction-bound-jti")
+	proof := newStepUpTokenRowStagingProof(tokenIssueRecordForSignerTest(input, jtiHash))
+	proof.issue.TargetHash = "v1:test:forged"
+
+	if _, err := tokenTestSigner(now).SignTransactionBound(context.Background(), input, jtiHash, proof); !errors.Is(err, ErrStepUpTokenStateRequired) {
+		t.Fatalf("SignTransactionBound forged proof err = %v, want ErrStepUpTokenStateRequired", err)
+	}
+}
+
 func TestTokenSignerRejectsNonEdDSAAndMixedAudienceKeys(t *testing.T) {
 	now := tokenTestNow()
 	key := tokenTestSigningKey()
@@ -130,10 +159,14 @@ func tokenTestNow() time.Time {
 }
 
 func tokenTestSigningKey() StepUpSigningKey {
-	seed := sha256.Sum256([]byte("v2-026-step-up-token-test-key"))
+	return tokenTestSigningKeyWithID("kid-current", "v2-026-step-up-token-test-key")
+}
+
+func tokenTestSigningKeyWithID(keyID string, seedMaterial string) StepUpSigningKey {
+	seed := sha256.Sum256([]byte(seedMaterial))
 	privateKey := ed25519.NewKeyFromSeed(seed[:])
 	return StepUpSigningKey{
-		KeyID:      "kid-current",
+		KeyID:      keyID,
 		Algorithm:  StepUpTokenAlgorithm,
 		Audience:   StepUpTokenAudience,
 		Use:        StepUpKeyUseSignature,
@@ -144,15 +177,38 @@ func tokenTestSigningKey() StepUpSigningKey {
 }
 
 func tokenTestSigner(now time.Time) StepUpTokenSigner {
+	return tokenTestSignerWithKey(now, "kid-current", "v2-026-step-up-token-test-key")
+}
+
+func tokenTestSignerWithKey(now time.Time, keyID string, seedMaterial string) StepUpTokenSigner {
 	signer, err := NewStepUpTokenSigner(StepUpTokenSignerConfig{
 		Issuer: tokenTestIssuer,
-		Key:    tokenTestSigningKey(),
+		Key:    tokenTestSigningKeyWithID(keyID, seedMaterial),
 		Now:    func() time.Time { return now },
 	})
 	if err != nil {
 		panic(err)
 	}
 	return signer
+}
+
+func tokenIssueRecordForSignerTest(input StepUpTokenIssueInput, jtiHash []byte) StepUpTokenIssueRecord {
+	return StepUpTokenIssueRecord{
+		JTIHash:            jtiHash,
+		ChallengeID:        input.ChallengeID,
+		ActionKey:          input.ActionKey,
+		Capability:         input.Capability,
+		RegistryVersion:    input.RegistryVersion,
+		SessionID:          input.SessionID,
+		DeviceBindingID:    input.DeviceBindingID,
+		TenantID:           input.TenantID,
+		TargetHash:         input.TargetHash,
+		ChallengeNonceHash: input.NonceHash,
+		Status:             StepUpTokenStatusIssued,
+		IssuedAt:           input.IssuedAt,
+		ExpiresAt:          input.ExpiresAt,
+		ProofVerifiedAt:    input.ProofVerifiedAt,
+	}
 }
 
 func validTokenIssueInput(now time.Time) StepUpTokenIssueInput {
