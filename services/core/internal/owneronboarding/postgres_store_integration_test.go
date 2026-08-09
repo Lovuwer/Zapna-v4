@@ -113,7 +113,7 @@ func TestInitialOwnerInvitationMigratesAndRoundTripsThroughForcedRLS(t *testing.
 		RemoteAddr:            "127.0.0.1:4321",
 		UserAgent:             "owner-portal-integration",
 		ClientFingerprintHash: "owner-bootstrap-integration-device",
-		IdempotencyKey:        "owner-bootstrap-integration-otp-start-v1",
+		IdempotencyKey:        "owner-bootstrap-integration-start-v1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestInitialOwnerInvitationMigratesAndRoundTripsThroughForcedRLS(t *testing.
 		RemoteAddr:            "127.0.0.1:4321",
 		UserAgent:             "owner-portal-integration",
 		ClientFingerprintHash: "owner-bootstrap-integration-device",
-		IdempotencyKey:        "owner-bootstrap-integration-otp-start-v1",
+		IdempotencyKey:        "owner-bootstrap-integration-start-v1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -309,7 +309,7 @@ func TestInitialOwnerInvitationUpgradeFromApplied013RepairsAuthority(t *testing.
 		OwnerPhoneE164: "+919876543210",
 		ClientSurface:  "owner_portal",
 		RequestID:      "owner-bootstrap-upgrade-otp-start",
-		IdempotencyKey: "owner-bootstrap-upgrade-otp-start-v1",
+		IdempotencyKey: "owner-bootstrap-upgrade-start-v1",
 	})
 	if err != nil {
 		t.Fatal(err)
