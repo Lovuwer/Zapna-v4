@@ -1,0 +1,110 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-25-parse-row-read-rate-limit-compatibility",
+  "authority": "V2-033 staged-row safe read and V2-050 route metadata consumed by the V2-013 import control room",
+  "base_sha": "f0829b0653c87152240dde40e2cbc4c54a734c03",
+  "plan_path": "docs/plans/V2-013/V2-013-25-parse-row-read-rate-limit-compatibility.md",
+  "production_files": [
+    "services/core/internal/api/route_record.go",
+    "services/core/internal/api/route_record_test.go",
+    "services/core/internal/httpserver/parse_run_read_test.go",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-client-ts/openapi-client-manifest.json"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "canonical Core route/OpenAPI metadata for listImportParseRunRows",
+      "owner": "V2-050"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-013",
+      "sha": "f0829b0653c87152240dde40e2cbc4c54a734c03"
+    },
+    {
+      "spec_id": "V2-025",
+      "sha": "f0829b0653c87152240dde40e2cbc4c54a734c03"
+    },
+    {
+      "spec_id": "V2-033",
+      "sha": "f0829b0653c87152240dde40e2cbc4c54a734c03"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "f0829b0653c87152240dde40e2cbc4c54a734c03"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 creator and approver host",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [
+    {
+      "name": "Chrome page-21 HTTP 429 reproducer and repaired 64-page validation progression",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "parse-row-route-record-policy",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/api -run '^TestV2033SummaryRowsRoutesPublishSafeContracts$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "parse-row-full-sheet-pagination-budget",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./internal/httpserver -run '^TestParseRunRowsRouteAllowsFullSheetPaginationBudget$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "parse-row-route-record-openapi",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/api -run '^Test(V2033SummaryRowsRoutesPublishSafeContracts|V2033RouteRegistrySeedMatchesRuntimeContract)$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "parse-row-runtime-pagination-budget",
+        "kind": "integration",
+        "command": "cd services/core && go test -count=1 ./internal/httpserver -run '^Test(ParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers|ParseRunRowsRouteAllowsFullSheetPaginationBudget|RuntimeRateLimitPoliciesMatchCommittedConfig)$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "canonical-api-generation",
+        "kind": "generation",
+        "command": "corepack pnpm api:generate"
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base f0829b0653c87152240dde40e2cbc4c54a734c03"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "chrome-full-sheet-validation",
+        "kind": "e2e",
+        "command": "Chrome: 64 staged-row pages without HTTP 429 -> V2-025 validation preview -> protected approval -> atomic apply -> V2-024 confirmation"
+      }
+    ]
+  }
+}
