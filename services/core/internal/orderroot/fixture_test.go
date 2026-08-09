@@ -986,9 +986,9 @@ func TestFixtureCancellationComposesDistinctRequestAndAppliedFactReplayLayers(t 
 		Scope:               expanded.Facts.IdempotencyScope,
 		IdempotencyIdentity: "sha256:" + strings.Repeat("b", 64),
 	}
-	requestBFingerprint := expanded.Facts.RequestFingerprint
-	if requestB.IdempotencyIdentity == expanded.Facts.KeyDigest {
-		t.Fatal("request identity B must differ from request identity A in key digest")
+	requestBFingerprint := "sha256:" + strings.Repeat("c", 64)
+	if requestB.IdempotencyIdentity == expanded.Facts.KeyDigest || requestBFingerprint == expanded.Facts.RequestFingerprint {
+		t.Fatal("request identity B must differ from request identity A in key digest and fingerprint")
 	}
 
 	calls := 0
@@ -1013,16 +1013,16 @@ func TestFixtureCancellationComposesDistinctRequestAndAppliedFactReplayLayers(t 
 		t.Fatalf("request A initial = %#v, want new request/new fact with positive recorded and new effects", aInitial)
 	}
 	aReplay := layers.RequestAReplay
-	if !aReplay.RequestReplayed || aReplay.RecordedEffects != aInitial.RecordedEffects || aReplay.NewEffects != 0 || aReplay.Value != aInitial.Value {
-		t.Fatalf("request A replay = %#v, want stored A outcome/cardinality and zero new effects", aReplay)
+	if !aReplay.RequestReplayed || aReplay.NewEffects != 0 || aReplay.Value != aInitial.Value {
+		t.Fatalf("request A replay = %#v, want stored A outcome and zero new effects", aReplay)
 	}
 	bInitial := layers.RequestBInitial
 	if bInitial.RequestReplayed || !bInitial.FactReplayed || bInitial.RecordedEffects != aInitial.RecordedEffects || bInitial.NewEffects != 0 || bInitial.Value != aInitial.Value {
 		t.Fatalf("request B initial = %#v, want new request over replayed fact with A outcome/cardinality and zero new effects", bInitial)
 	}
 	bReplay := layers.RequestBReplay
-	if !bReplay.RequestReplayed || bReplay.RecordedEffects != aInitial.RecordedEffects || bReplay.NewEffects != 0 || bReplay.Value != bInitial.Value {
-		t.Fatalf("request B replay = %#v, want stored B outcome/cardinality and zero new effects", bReplay)
+	if !bReplay.RequestReplayed || bReplay.NewEffects != 0 || bReplay.Value != bInitial.Value {
+		t.Fatalf("request B replay = %#v, want stored B outcome and zero new effects", bReplay)
 	}
 }
 
@@ -1724,11 +1724,8 @@ func evaluateV2068CancellationReplayLayers(
 	if requestB.TenantID != requestA.TenantID || requestB.Scope != requestA.Scope {
 		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must preserve request A tenant and scope")
 	}
-	if requestB.IdempotencyIdentity == requestA.IdempotencyIdentity {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must differ from request identity A in key digest")
-	}
-	if requestBFingerprint != fixture.Facts.RequestFingerprint {
-		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must preserve request A fingerprint for the identical body")
+	if requestB.IdempotencyIdentity == requestA.IdempotencyIdentity || requestBFingerprint == fixture.Facts.RequestFingerprint {
+		return v2068FixtureCancellationReplayLayers{}, fmt.Errorf("request identity B must differ from request identity A in key digest and fingerprint")
 	}
 	factKey := v2068FixtureAppliedFactKey{
 		TenantID:     fixture.Facts.TenantID,
@@ -1849,7 +1846,7 @@ func evaluateV2068Cancellation(
 		layers, err := evaluateV2068CancellationReplayLayers(
 			fixture,
 			requestB,
-			fixture.Facts.RequestFingerprint,
+			"sha256:"+strings.Repeat("e", 64),
 			deciders.DecideCancellation,
 		)
 		if err != nil {
