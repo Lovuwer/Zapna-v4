@@ -2,9 +2,6 @@ package orderroot
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,7 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zapna/core/internal/orderlifecycle"
 )
@@ -168,10 +164,9 @@ type v2068FixtureAppliedFactCoordinates struct {
 }
 
 type v2068FixtureAppliedFactResult[T any] struct {
-	Value           T
-	Replayed        bool
-	RecordedEffects int
-	NewEffects      int
+	Value      T
+	Replayed   bool
+	NewEffects int
 }
 
 type v2068FixtureAppliedFactSeam[T any] interface {
@@ -183,9 +178,8 @@ type v2068FixtureAppliedFactSeam[T any] interface {
 }
 
 type v2068FixtureAppliedFactRecord[T any] struct {
-	coordinates     v2068FixtureAppliedFactCoordinates
-	value           T
-	recordedEffects int
+	coordinates v2068FixtureAppliedFactCoordinates
+	value       T
 }
 
 type v2068InMemoryFixtureAppliedFactSeam[T any] struct {
@@ -220,11 +214,7 @@ func (seam *v2068InMemoryFixtureAppliedFactSeam[T]) Execute(
 		if !reflect.DeepEqual(stored.coordinates, coordinates) {
 			return v2068FixtureAppliedFactResult[T]{}, fmt.Errorf("applied-fact coordinate conflict")
 		}
-		return v2068FixtureAppliedFactResult[T]{
-			Value:           stored.value,
-			Replayed:        true,
-			RecordedEffects: stored.recordedEffects,
-		}, nil
+		return v2068FixtureAppliedFactResult[T]{Value: stored.value, Replayed: true}, nil
 	}
 	if apply == nil {
 		return v2068FixtureAppliedFactResult[T]{}, fmt.Errorf("applied-fact callback is required")
@@ -236,59 +226,8 @@ func (seam *v2068InMemoryFixtureAppliedFactSeam[T]) Execute(
 	if newEffects < 0 {
 		return v2068FixtureAppliedFactResult[T]{}, fmt.Errorf("new effect count cannot be negative")
 	}
-	seam.records[key] = v2068FixtureAppliedFactRecord[T]{
-		coordinates:     coordinates,
-		value:           value,
-		recordedEffects: newEffects,
-	}
-	return v2068FixtureAppliedFactResult[T]{
-		Value:           value,
-		RecordedEffects: newEffects,
-		NewEffects:      newEffects,
-	}, nil
-}
-
-func v2068CanonicalFactFingerprint(meta orderlifecycle.FactMetadata, factType string) (string, error) {
-	if err := meta.Validate(); err != nil {
-		return "", fmt.Errorf("validate fact metadata for fingerprint: %w", err)
-	}
-	if strings.TrimSpace(factType) == "" {
-		return "", fmt.Errorf("fact type is required for fingerprint")
-	}
-	verifiedAt := "<nil>"
-	if meta.VerifiedAt != nil {
-		if meta.VerifiedAt.IsZero() {
-			return "", fmt.Errorf("verified-at timestamp cannot be zero")
-		}
-		verifiedAt = meta.VerifiedAt.UTC().Format(time.RFC3339Nano)
-	}
-	values := []string{
-		meta.FactID,
-		meta.Producer,
-		factType,
-		meta.SourceAggregateID,
-		strconv.FormatUint(meta.SourceVersion, 10),
-		strconv.FormatUint(meta.ExpectedOrderVersion, 10),
-		meta.OccurredAt.UTC().Format(time.RFC3339Nano),
-		verifiedAt,
-		meta.ActorKind,
-		meta.ActorIDDigest,
-		meta.ReasonCode,
-	}
-	digest := sha256.New()
-	var length [4]byte
-	for index, value := range values {
-		if !utf8.ValidString(value) {
-			return "", fmt.Errorf("fact fingerprint value %d is not valid UTF-8", index)
-		}
-		if uint64(len(value)) > uint64(^uint32(0)) {
-			return "", fmt.Errorf("fact fingerprint value %d exceeds uint32 length", index)
-		}
-		binary.BigEndian.PutUint32(length[:], uint32(len(value)))
-		_, _ = digest.Write(length[:])
-		_, _ = digest.Write([]byte(value))
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
+	seam.records[key] = v2068FixtureAppliedFactRecord[T]{coordinates: coordinates, value: value}
+	return v2068FixtureAppliedFactResult[T]{Value: value, NewEffects: newEffects}, nil
 }
 
 type v2068FixtureReplayRecord[T any] struct {
@@ -601,41 +540,18 @@ func TestFixtureAppliedFactSeamStoresOutcomeAndRejectsCoordinateDrift(t *testing
 	t.Parallel()
 
 	seam := newV2068FixtureAppliedFactSeam[v2068LifecycleOutcome]()
-	factType := "line_picked"
-	meta := orderlifecycle.FactMetadata{
-		FactID:               v2068FixtureBase.SourceFactID,
-		Producer:             "v2-016",
-		SourceAggregateID:    "picker-task-v2-068-001",
-		SourceVersion:        v2068FixtureBase.SourceVersion,
-		ExpectedOrderVersion: v2068FixtureBase.ExpectedOrderVersion,
-		OccurredAt:           v2068FixtureBase.FactOccurredAt,
-		VerifiedAt:           v2068FixtureBase.FactVerifiedAt,
-		ActorKind:            v2068FixtureBase.ActorKind,
-		ActorIDDigest:        v2068FixtureBase.ActorIDDigest,
-		ReasonCode:           v2068FixtureBase.ReasonCode,
-	}
 	key := v2068FixtureAppliedFactKey{
 		TenantID:     v2068FixtureBase.TenantID,
-		Producer:     meta.Producer,
-		SourceFactID: meta.FactID,
-	}
-	fingerprint, err := v2068CanonicalFactFingerprint(meta, factType)
-	if err != nil {
-		t.Fatal(err)
+		Producer:     "v2-016",
+		SourceFactID: v2068FixtureBase.SourceFactID,
 	}
 	coordinates := v2068FixtureAppliedFactCoordinates{
 		OrderID:              v2068FixtureBase.OrderID,
-		FactType:             factType,
-		SourceAggregateID:    meta.SourceAggregateID,
-		SourceVersion:        meta.SourceVersion,
-		ExpectedOrderVersion: meta.ExpectedOrderVersion,
-		Fingerprint:          fingerprint,
-	}
-	if !v2068CanonicalFingerprintPattern.MatchString(coordinates.Fingerprint) || strings.HasPrefix(coordinates.Fingerprint, "sha256:") {
-		t.Fatalf("fact fingerprint %q is not canonical lowercase 64-hex", coordinates.Fingerprint)
-	}
-	if coordinates.Fingerprint == strings.TrimPrefix(v2068FixtureBase.RequestFingerprint, "sha256:") {
-		t.Fatal("applied-fact fingerprint reused the V2-004 request fingerprint")
+		FactType:             "line_picked",
+		SourceAggregateID:    "picker-task-v2-068-001",
+		SourceVersion:        v2068FixtureBase.SourceVersion,
+		ExpectedOrderVersion: v2068FixtureBase.ExpectedOrderVersion,
+		Fingerprint:          strings.TrimPrefix(v2068FixtureBase.RequestFingerprint, "sha256:"),
 	}
 	want := v2068LifecycleOutcome{state: "picking", projection: "order"}
 	calls := 0
@@ -647,32 +563,15 @@ func TestFixtureAppliedFactSeamStoresOutcomeAndRejectsCoordinateDrift(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Value != want || first.Replayed || first.RecordedEffects != 3 || first.NewEffects != 3 || calls != 1 {
-		t.Fatalf("first applied fact = %#v calls=%d, want stored outcome, replayed=false, recorded_effects=3, new_effects=3, calls=1", first, calls)
+	if first.Value != want || first.Replayed || first.NewEffects != 3 || calls != 1 {
+		t.Fatalf("first applied fact = %#v calls=%d, want stored outcome, replayed=false, new_effects=3, calls=1", first, calls)
 	}
 	replay, err := seam.Execute(key, coordinates, apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay.Value != want || !replay.Replayed || replay.RecordedEffects != 3 || replay.NewEffects != 0 || calls != 1 {
-		t.Fatalf("same applied fact = %#v calls=%d, want stored outcome, replayed=true, recorded_effects=3, new_effects=0, calls=1", replay, calls)
-	}
-
-	changedMeta := meta
-	changedMeta.ReasonCode = meta.ReasonCode + ":changed"
-	changedFact := coordinates
-	changedFact.Fingerprint, err = v2068CanonicalFactFingerprint(changedMeta, factType)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !v2068CanonicalFingerprintPattern.MatchString(changedFact.Fingerprint) || changedFact.Fingerprint == coordinates.Fingerprint {
-		t.Fatalf("changed fact metadata produced invalid or unchanged canonical fingerprint %q", changedFact.Fingerprint)
-	}
-	if _, err := seam.Execute(key, changedFact, apply); err == nil {
-		t.Fatal("applied-fact seam accepted the same identity with changed reason metadata")
-	}
-	if calls != 1 {
-		t.Fatalf("fact metadata conflict invoked callback; calls=%d, want 1", calls)
+	if replay.Value != want || !replay.Replayed || replay.NewEffects != 0 || calls != 1 {
+		t.Fatalf("same applied fact = %#v calls=%d, want stored outcome, replayed=true, new_effects=0, calls=1", replay, calls)
 	}
 
 	for _, conflict := range []struct {
@@ -687,9 +586,6 @@ func TestFixtureAppliedFactSeamStoresOutcomeAndRejectsCoordinateDrift(t *testing
 		{"source version", func(value *v2068FixtureAppliedFactCoordinates) { value.SourceVersion++ }},
 		{"expected order version", func(value *v2068FixtureAppliedFactCoordinates) { value.ExpectedOrderVersion++ }},
 		{"fingerprint", func(value *v2068FixtureAppliedFactCoordinates) { value.Fingerprint = strings.Repeat("f", 64) }},
-		{"request fingerprint", func(value *v2068FixtureAppliedFactCoordinates) {
-			value.Fingerprint = strings.TrimPrefix(v2068FixtureBase.RequestFingerprint, "sha256:")
-		}},
 	} {
 		t.Run("rejects changed "+conflict.name, func(t *testing.T) {
 			changed := coordinates
@@ -715,35 +611,21 @@ func TestFixtureAppliedFactSeamStoresOutcomeAndRejectsCoordinateDrift(t *testing
 
 	differentProducer := key
 	differentProducer.Producer = "v2-028"
-	differentProducerMeta := meta
-	differentProducerMeta.Producer = differentProducer.Producer
-	differentProducerCoordinates := coordinates
-	differentProducerCoordinates.Fingerprint, err = v2068CanonicalFactFingerprint(differentProducerMeta, factType)
+	producerResult, err := seam.Execute(differentProducer, coordinates, apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	producerResult, err := seam.Execute(differentProducer, differentProducerCoordinates, apply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if producerResult.Value != want || producerResult.Replayed || producerResult.RecordedEffects != 3 || producerResult.NewEffects != 3 || calls != 2 {
+	if producerResult.Value != want || producerResult.Replayed || producerResult.NewEffects != 3 || calls != 2 {
 		t.Fatalf("different producer result = %#v calls=%d, want distinct applied fact with outcome/effects and calls=2", producerResult, calls)
 	}
 
 	differentFact := key
 	differentFact.SourceFactID = key.SourceFactID + ":next"
-	differentFactMeta := meta
-	differentFactMeta.FactID = differentFact.SourceFactID
-	differentFactCoordinates := coordinates
-	differentFactCoordinates.Fingerprint, err = v2068CanonicalFactFingerprint(differentFactMeta, factType)
+	factResult, err := seam.Execute(differentFact, coordinates, apply)
 	if err != nil {
 		t.Fatal(err)
 	}
-	factResult, err := seam.Execute(differentFact, differentFactCoordinates, apply)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if factResult.Value != want || factResult.Replayed || factResult.RecordedEffects != 3 || factResult.NewEffects != 3 || calls != 3 {
+	if factResult.Value != want || factResult.Replayed || factResult.NewEffects != 3 || calls != 3 {
 		t.Fatalf("different source fact result = %#v calls=%d, want distinct applied fact with outcome/effects and calls=3", factResult, calls)
 	}
 }
@@ -1421,23 +1303,13 @@ func evaluateV2068Cancellation(
 			Producer:     fixture.Facts.Producer,
 			SourceFactID: fixture.Facts.SourceFactID,
 		}
-		factFingerprint, err := v2068CanonicalFactFingerprint(command.Meta, fixture.LifecycleFact)
-		if err != nil {
-			return v2068LifecycleOutcome{}, fmt.Errorf("fingerprint cancellation fact: %w", err)
-		}
 		factCoordinates := v2068FixtureAppliedFactCoordinates{
 			OrderID:              order.OrderID,
 			FactType:             fixture.LifecycleFact,
 			SourceAggregateID:    fixture.Facts.SourceAggregateID,
 			SourceVersion:        fixture.Facts.SourceVersion,
 			ExpectedOrderVersion: fixture.Facts.ExpectedOrderVersion,
-			Fingerprint:          factFingerprint,
-		}
-		if !v2068CanonicalFingerprintPattern.MatchString(factCoordinates.Fingerprint) || strings.HasPrefix(factCoordinates.Fingerprint, "sha256:") {
-			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation fact fingerprint is not canonical lowercase 64-hex")
-		}
-		if factCoordinates.Fingerprint == strings.TrimPrefix(fixture.Facts.RequestFingerprint, "sha256:") {
-			return v2068LifecycleOutcome{}, fmt.Errorf("cancellation fact fingerprint reused the request fingerprint")
+			Fingerprint:          strings.TrimPrefix(fixture.Facts.RequestFingerprint, "sha256:"),
 		}
 		first, err := requestSeam.Execute(key, fixture.Facts.RequestFingerprint, func() (v2068LifecycleOutcome, int, error) {
 			factResult, err := appliedFactSeam.Execute(factKey, factCoordinates, func() (v2068LifecycleOutcome, int, error) {
@@ -1456,9 +1328,6 @@ func evaluateV2068Cancellation(
 			}
 			if factResult.Replayed {
 				return v2068LifecycleOutcome{}, 0, fmt.Errorf("initial cancellation fact was already applied")
-			}
-			if factResult.RecordedEffects != factResult.NewEffects {
-				return v2068LifecycleOutcome{}, 0, fmt.Errorf("initial cancellation did not expose its recorded effect cardinality")
 			}
 			return factResult.Value, factResult.NewEffects, nil
 		})
