@@ -1,0 +1,248 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "owner-bootstrap",
+  "summary": "Prove that one deployment-provisioned invite becomes exactly one authenticated initial owner and supermarket store shell without public registration or manual database mutation.",
+  "current_specs": [
+    "docs/specs/V2-013-operator-dashboard-base.md",
+    "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
+    "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
+    "docs/specs/V2-004-dedicated-migration-authority-amendment.md"
+  ],
+  "boundary_groups": [
+    "app:onboarding-wizard",
+    "package:api-client-ts",
+    "service:core",
+    "database:postgres"
+  ],
+  "capabilities": [
+    {
+      "id": "onboarding.initial-owner-bootstrap",
+      "module_id": "core.owner-onboarding"
+    },
+    {
+      "id": "notification.transactional-otp",
+      "module_id": "core.auth-step-up"
+    },
+    {
+      "id": "data.tenant-transaction",
+      "module_id": "core.db"
+    },
+    {
+      "id": "api.generated-client",
+      "module_id": "packages.api-client-ts"
+    }
+  ],
+  "entry_condition": "A clean one-store test environment and a deployment-owned sanitized bootstrap fixture are bound to the candidate; no owner, membership, store, or outlet exists for the fixture.",
+  "terminal_condition": "The invite is consumed exactly once, the authenticated session resolves the same owner and tenant, and the operator store-shell read returns the same server-issued store identifier.",
+  "terminal_identifier_fields": [
+    "owner_actor_id",
+    "tenant_id",
+    "store_id"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "invite_id",
+      "stages": [
+        "invite-provisioned",
+        "otp-started",
+        "bootstrap-committed"
+      ]
+    },
+    {
+      "field": "phone_binding_ref",
+      "stages": [
+        "invite-provisioned",
+        "otp-started",
+        "otp-verified",
+        "bootstrap-committed"
+      ]
+    },
+    {
+      "field": "signup_attempt_id",
+      "stages": [
+        "otp-started",
+        "otp-verified",
+        "bootstrap-committed"
+      ]
+    },
+    {
+      "field": "otp_challenge_id",
+      "stages": [
+        "otp-started",
+        "otp-verified"
+      ]
+    },
+    {
+      "field": "owner_actor_id",
+      "stages": [
+        "bootstrap-committed",
+        "session-context",
+        "store-shell-read"
+      ]
+    },
+    {
+      "field": "tenant_id",
+      "stages": [
+        "bootstrap-committed",
+        "session-context",
+        "store-shell-read"
+      ]
+    },
+    {
+      "field": "store_id",
+      "stages": [
+        "bootstrap-committed",
+        "session-context",
+        "store-shell-read"
+      ]
+    },
+    {
+      "field": "session_id",
+      "stages": [
+        "bootstrap-committed",
+        "session-context"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "invite-provisioned",
+      "producer": {
+        "module_id": "deployment.owner-bootstrap",
+        "output": "one expiring single-use invite digest bound to the approved supermarket and owner phone digest"
+      },
+      "consumer": {
+        "module_id": "core.owner-onboarding",
+        "input": "durable pending invitation readable only by the bootstrap service"
+      },
+      "transport": "deployment-owned owner-invite command using the dedicated migration/runtime database authority",
+      "identifier_fields": [
+        "invite_id",
+        "phone_binding_ref",
+        "state"
+      ],
+      "required_state": "pending invite exists; owner membership and store shell do not",
+      "auth_target_version_retry": "deployment authority only; secret is write-only; idempotent fixture provision; no public HTTP route",
+      "success_probe": "sanitized invite status reports pending with an expiry and no secret, owner, membership, or store",
+      "stable_failure": "invalid bootstrap authority, duplicate active fixture, unsafe secret output, or persistence failure"
+    },
+    {
+      "id": "otp-started",
+      "producer": {
+        "module_id": "apps.onboarding-wizard",
+        "output": "opaque invite secret and matching owner phone submitted once"
+      },
+      "consumer": {
+        "module_id": "core.owner-onboarding",
+        "input": "enumeration-safe signup start guarded by invite digest, phone binding, rate limit, risk, and MSG91 policy"
+      },
+      "transport": "generated startInitialOwnerSignup client to POST /v1/onboarding/owner/signup/start",
+      "identifier_fields": [
+        "invite_id",
+        "phone_binding_ref",
+        "signup_attempt_id",
+        "otp_challenge_id",
+        "state"
+      ],
+      "required_state": "invite is pending, unexpired, unused, and bound to the normalized phone",
+      "auth_target_version_retry": "unauthenticated invite capability; enumeration-safe public result; one idempotency key survives one online retry",
+      "success_probe": "a server-issued signup attempt and OTP challenge are returned without revealing invite validity or phone",
+      "stable_failure": "the same public onboarding.invite_unavailable problem covers unknown, expired, used, or mismatched invitations"
+    },
+    {
+      "id": "otp-verified",
+      "producer": {
+        "module_id": "core.auth-step-up",
+        "output": "verified, single-use MSG91 proof for the invite-bound phone and signup attempt"
+      },
+      "consumer": {
+        "module_id": "core.owner-onboarding",
+        "input": "proof bound to the same phone digest, challenge, attempt, purpose, and candidate transaction"
+      },
+      "transport": "internal OTP verifier invoked by POST /v1/onboarding/owner/signup/complete",
+      "identifier_fields": [
+        "phone_binding_ref",
+        "signup_attempt_id",
+        "otp_challenge_id",
+        "state"
+      ],
+      "required_state": "challenge is accepted, unexpired, within attempt limits, and not previously consumed",
+      "auth_target_version_retry": "MSG91 proof purpose initial_owner_signup; no fallback channel; OTP and provider payload never enter evidence",
+      "success_probe": "the proof becomes consumed for this attempt exactly once",
+      "stable_failure": "wrong, expired, replayed, rate-limited, risk-denied, or unavailable proof returns a safe bounded problem"
+    },
+    {
+      "id": "bootstrap-committed",
+      "producer": {
+        "module_id": "core.owner-onboarding",
+        "output": "atomically consumed invite plus initial owner identity, tenant membership, supermarket store shell, capability grant, and session"
+      },
+      "consumer": {
+        "module_id": "database.postgres",
+        "input": "one tenant-scoped serializable bootstrap transaction with unique invite and phone bindings"
+      },
+      "transport": "owner-onboarding Postgres store through the repository tenant transaction boundary",
+      "identifier_fields": [
+        "invite_id",
+        "phone_binding_ref",
+        "signup_attempt_id",
+        "owner_actor_id",
+        "membership_id",
+        "tenant_id",
+        "store_id",
+        "session_id",
+        "idempotency_scope",
+        "state"
+      ],
+      "required_state": "verified proof and pending invite are locked in the same transaction; no bootstrap records already exist",
+      "auth_target_version_retry": "single idempotency scope; transaction replay returns the same identifiers; conflicting reuse fails closed",
+      "success_probe": "exactly one owner membership and setup-state store shell exist and the invite is durably consumed",
+      "stable_failure": "any owner, membership, capability, store, session, audit, or invite-consume failure rolls back everything"
+    },
+    {
+      "id": "session-context",
+      "producer": {
+        "module_id": "core.auth-step-up",
+        "output": "authenticated tenant-member session context for the bootstrapped owner"
+      },
+      "consumer": {
+        "module_id": "apps.onboarding-wizard",
+        "input": "minimum safe session context used to enter owner configuration"
+      },
+      "transport": "generated getAuthSessionContext client",
+      "identifier_fields": [
+        "owner_actor_id",
+        "tenant_id",
+        "store_id",
+        "session_id",
+        "state"
+      ],
+      "required_state": "session is active and bound to owner actor, tenant membership, and store shell",
+      "auth_target_version_retry": "current authenticated session is read at request time; no invitation or OTP retained",
+      "success_probe": "session context returns the same owner, tenant, store, and owner capability",
+      "stable_failure": "missing or mismatched membership, revoked session, or cross-tenant context is denied"
+    },
+    {
+      "id": "store-shell-read",
+      "producer": {
+        "module_id": "core.owner-onboarding",
+        "output": "safe setup-state projection of the bootstrapped supermarket store shell"
+      },
+      "consumer": {
+        "module_id": "apps.onboarding-wizard",
+        "input": "server identifiers and incomplete setup state that begin outlet configuration"
+      },
+      "transport": "generated getInitialOwnerStoreShell client to GET /v1/operator/onboarding/store",
+      "identifier_fields": [
+        "owner_actor_id",
+        "tenant_id",
+        "store_id",
+        "state"
+      ],
+      "required_state": "authenticated owner membership owns the requested tenant/store shell",
+      "auth_target_version_retry": "owner capability and exact object scope; safe repeatable read",
+      "success_probe": "the same server-issued owner, tenant, and store identifiers are returned with setup state",
+      "stable_failure": "unauthenticated, non-owner, missing store, or cross-tenant read is denied without existence leakage"
+    }
+  ]
+}

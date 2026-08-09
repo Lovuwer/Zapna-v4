@@ -41,6 +41,16 @@ const definition = JSON.parse(await readFile(
   ),
   "utf8",
 ));
+const ownerBootstrapDefinition = JSON.parse(await readFile(
+  join(
+    repositoryRoot,
+    "tools",
+    "execution-capsules",
+    "journeys",
+    "owner-bootstrap.v1.json",
+  ),
+  "utf8",
+));
 
 function newJourney() {
   return createIntegrationJourney(definition, {
@@ -102,6 +112,18 @@ test("validates the checked-in operator import golden journey", () => {
     "available_stock",
   ]);
   assert.equal(JSON.stringify(definition).includes("\"specs/"), false);
+});
+
+test("validates the invite-protected initial owner bootstrap journey", () => {
+  assert.deepEqual(validateJourneyDefinition(ownerBootstrapDefinition), []);
+  assert.equal(ownerBootstrapDefinition.stages[0].id, "invite-provisioned");
+  assert.equal(ownerBootstrapDefinition.stages.at(-1).id, "store-shell-read");
+  assert.deepEqual(ownerBootstrapDefinition.terminal_identifier_fields, [
+    "owner_actor_id",
+    "tenant_id",
+    "store_id",
+  ]);
+  assert.equal(JSON.stringify(ownerBootstrapDefinition).includes("\"specs/"), false);
 });
 
 test("records stages in order and requires the customer-visible terminal assertion", () => {
