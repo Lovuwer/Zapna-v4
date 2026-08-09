@@ -125,7 +125,7 @@ test("native Kratos TOTP produces the exact fresh current-session proof referenc
   assert.equal(handoff.session_token, "refreshed-session-token");
   assert.equal(proofState.authenticated_at, "2026-08-03T14:00:01.5Z");
   assert.deepEqual(requests.map(({ method, url }) => ({ method, url })), [
-    { method: "GET", url: "/self-service/login/api?aal=aal2" },
+    { method: "GET", url: "/self-service/login/api?aal=aal2&refresh=true" },
     { method: "POST", url: "/self-service/login?flow=flow-1" },
     { method: "GET", url: "/sessions/whoami" }
   ]);

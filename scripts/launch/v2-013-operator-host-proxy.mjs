@@ -98,7 +98,7 @@ export function createKratosTotpProofEvidenceSource({
     const previousAuthenticatedAtMs = Date.parse(previousAuthenticatedAt);
     const startedAtMs = now().getTime();
     const sessionToken = handoff.session_token;
-    const flow = await fetchHostJSON(request, new URL("/self-service/login/api?aal=aal2", origin), {
+    const flow = await fetchHostJSON(request, new URL("/self-service/login/api?aal=aal2&refresh=true", origin), {
       headers: { accept: "application/json", "x-session-token": sessionToken },
       signal: input.signal
     }, requestTimeoutMs);
