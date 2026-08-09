@@ -3,6 +3,7 @@ package owneronboarding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,13 +24,16 @@ func TestKratosIdentityProvisionerCreatesBoundIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		traits := body["traits"].(map[string]any)
-		if traits["phone"] != "+919876543210" || body["schema_id"] != "zapna-phone" {
+		if traits["phone"] != "+919876543210" ||
+			body["schema_id"] != "zapna-phone" ||
+			body["state"] != "inactive" {
 			t.Fatalf("identity body = %#v", body)
 		}
 		metadata := body["metadata_public"].(map[string]any)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":              identityID,
+			"state":           "inactive",
 			"metadata_public": metadata,
 		})
 	}))
@@ -54,6 +58,42 @@ func TestKratosIdentityProvisionerCreatesBoundIdentity(t *testing.T) {
 	}
 	if result.KratosIdentityID != identityID {
 		t.Fatalf("identity = %#v", result)
+	}
+}
+
+func TestKratosIdentityProvisionerActivatesOnlyTheCommittedBinding(t *testing.T) {
+	const identityID = "10000000-0000-4000-8000-000000000099"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/admin/identities/"+identityID {
+			t.Fatalf("request = %s %s", r.Method, r.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if body["state"] != "active" || body["schema_id"] != "zapna-phone" {
+			t.Fatalf("activation body = %#v", body)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":              identityID,
+			"state":           "active",
+			"metadata_public": body["metadata_public"],
+		})
+	}))
+	defer server.Close()
+	provisioner, err := NewKratosIdentityProvisioner(KratosIdentityConfig{
+		AdminURL: server.URL, AdminToken: "kratos-admin-test",
+		SchemaID: "zapna-phone", PhoneTrait: "phone", Client: server.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := provisioner.ActivateInitialOwnerIdentity(
+		context.Background(),
+		InitialOwnerIdentity{KratosIdentityID: identityID},
+		validInitialOwnerIdentityRequest(),
+	); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -127,6 +167,16 @@ func TestKratosIdentityProvisionerRejectsConflictingBindingWithoutLeak(t *testin
 	}
 	if strings.Contains(err.Error(), "+919876543210") {
 		t.Fatal("identity error exposed phone")
+	}
+}
+
+func TestKratosIdentityProvisionerRejectsPlaintextRemoteAdminURL(t *testing.T) {
+	_, err := NewKratosIdentityProvisioner(KratosIdentityConfig{
+		AdminURL: "http://kratos.internal:4434", AdminToken: "kratos-admin-test",
+		SchemaID: "zapna-phone", PhoneTrait: "phone", Client: http.DefaultClient,
+	})
+	if !errors.Is(err, ErrSignupIdentity) {
+		t.Fatalf("error = %v", err)
 	}
 }
 

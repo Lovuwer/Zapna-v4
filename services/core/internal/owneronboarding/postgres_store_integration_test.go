@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
@@ -463,6 +464,16 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if replayed != verified || len(verifier.codes) != 1 {
 		t.Fatalf("verified replay=%#v provider_calls=%d", replayed, len(verifier.codes))
 	}
+	tamperedReplay := verifyRequest
+	tamperedReplay.InviteSecret = base64.RawURLEncoding.EncodeToString(
+		bytes.Repeat([]byte{0x53}, sha256.Size),
+	)
+	if _, err := service.VerifySignupOTP(ctx, tamperedReplay); !errors.Is(err, ErrInviteUnavailable) {
+		t.Fatalf("tampered verified replay error = %v", err)
+	}
+	if len(verifier.codes) != 1 {
+		t.Fatal("tampered verified replay reached the OTP provider")
+	}
 	completed, err := service.CompleteSignup(ctx, CompleteSignupRequest{
 		VerifySignupOTPRequest: verifyRequest,
 	})
@@ -479,8 +490,23 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	completedReplay, err := service.CompleteSignup(ctx, CompleteSignupRequest{
 		VerifySignupOTPRequest: verifyRequest,
 	})
-	if err != nil || completedReplay != completed || len(identity.requests) != 2 {
-		t.Fatalf("complete replay=%#v identity_calls=%d err=%v", completedReplay, len(identity.requests), err)
+	if err != nil || completedReplay != completed ||
+		len(identity.requests) != 2 ||
+		len(identity.activationRequests) != 2 {
+		t.Fatalf(
+			"complete replay=%#v identity_calls=%d activation_calls=%d err=%v",
+			completedReplay,
+			len(identity.requests),
+			len(identity.activationRequests),
+			err,
+		)
+	}
+
+	if _, err := pool.Exec(ctx, `
+		SELECT *
+		FROM public.owner_signup_reserve($1::uuid, $2::text)
+	`, start.SignupAttemptID, "unscoped-owner-signup-reservation"); err == nil {
+		t.Fatal("unscoped runtime reserved owner bootstrap identifiers")
 	}
 
 	var unscopedClaims int
@@ -494,10 +520,11 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		t.Fatalf("unscoped runtime read exposed %d verification claims", unscopedClaims)
 	}
 	var (
-		claimCount     int
-		verifiedCount  int
-		bootstrapCount int
-		safeRows       string
+		claimCount       int
+		verifiedCount    int
+		reservationCount int
+		bootstrapCount   int
+		safeRows         string
 	)
 	if err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
 		TenantID:  db.PlatformTenantID,
@@ -517,6 +544,13 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 			FROM public.initial_owner_signup_otp_verified
 			WHERE signup_attempt_id = $1::uuid
 		`, start.SignupAttemptID).Scan(&verifiedCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.initial_owner_bootstrap_reservation
+			WHERE signup_attempt_id = $1::uuid
+		`, start.SignupAttemptID).Scan(&reservationCount); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `
@@ -548,8 +582,14 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if claimCount != 1 || verifiedCount != 1 || bootstrapCount != 1 {
-		t.Fatalf("claim_count=%d verified_count=%d bootstrap_count=%d", claimCount, verifiedCount, bootstrapCount)
+	if claimCount != 1 || verifiedCount != 1 || reservationCount != 1 || bootstrapCount != 1 {
+		t.Fatalf(
+			"claim_count=%d verified_count=%d reservation_count=%d bootstrap_count=%d",
+			claimCount,
+			verifiedCount,
+			reservationCount,
+			bootstrapCount,
+		)
 	}
 	var tenantFacts int
 	if err := db.WithTenant(ctx, pool, db.TenantContext{

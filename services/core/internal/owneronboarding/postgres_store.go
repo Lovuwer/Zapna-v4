@@ -407,6 +407,8 @@ func (s *PostgresStore) PrepareSignupOTPVerification(
 		var (
 			storedPhone     []byte
 			storedProof     []byte
+			storedInvite    []byte
+			authorityValid  bool
 			failureReason   *string
 			verifiedClaimID *uuid.UUID
 		)
@@ -419,12 +421,24 @@ func (s *PostgresStore) PrepareSignupOTPVerification(
 				claim.created_at,
 				claim.expires_at,
 				failure.reason_code,
-				verified.verification_claim_id
+				verified.verification_claim_id,
+				invitation.invitation_digest,
+				bootstrap.signup_attempt_id IS NOT NULL OR (
+					invitation.state = 'pending'
+					AND invitation.expires_at > statement_timestamp()
+					AND attempt.expires_at > statement_timestamp()
+				)
 			FROM public.initial_owner_signup_otp_verification_claim AS claim
+			JOIN public.initial_owner_signup_attempt AS attempt
+			  ON attempt.signup_attempt_id = claim.signup_attempt_id
+			JOIN public.initial_owner_invitation AS invitation
+			  ON invitation.invitation_id = attempt.invitation_id
 			LEFT JOIN public.initial_owner_signup_otp_failure AS failure
 			  ON failure.verification_claim_id = claim.verification_claim_id
 			LEFT JOIN public.initial_owner_signup_otp_verified AS verified
 			  ON verified.verification_claim_id = claim.verification_claim_id
+			LEFT JOIN public.initial_owner_bootstrap AS bootstrap
+			  ON bootstrap.signup_attempt_id = claim.signup_attempt_id
 			WHERE claim.idempotency_key_hash = $1
 		`, request.IdempotencyKeyHash[:]).Scan(
 			&claim.ID,
@@ -435,11 +449,15 @@ func (s *PostgresStore) PrepareSignupOTPVerification(
 			&claim.ExpiresAt,
 			&failureReason,
 			&verifiedClaimID,
+			&storedInvite,
+			&authorityValid,
 		)
 		if err == nil {
 			if claim.SignupAttemptID != request.Claim.SignupAttemptID ||
 				!equalDigest(storedProof, request.Claim.ProofFlowHash[:]) ||
-				!equalDigest(storedPhone, request.Claim.PhoneHMAC[:]) {
+				!equalDigest(storedPhone, request.Claim.PhoneHMAC[:]) ||
+				!equalDigest(storedInvite, request.InvitationDigest[:]) ||
+				!authorityValid {
 				return ErrInviteUnavailable
 			}
 			copy(claim.ProofFlowHash[:], storedProof)
@@ -730,17 +748,63 @@ func (s *PostgresStore) RecordSignupOTPFailure(
 	})
 }
 
+func (s *PostgresStore) ReserveInitialOwnerBootstrap(
+	ctx context.Context,
+	request ReserveInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrapReservation, error) {
+	if s == nil || s.db == nil ||
+		request.SignupAttemptID == uuid.Nil ||
+		!safeOperatorReference(request.RequestID) {
+		return InitialOwnerBootstrapReservation{}, ErrSignupUnavailable
+	}
+	var reservation InitialOwnerBootstrapReservation
+	err := db.WithPlatformGlobal(ctx, s.db, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupCompleteAction,
+		RequestID: request.RequestID,
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				signup_attempt_id::text,
+				owner_actor_id::text,
+				tenant_id::text,
+				store_id::text,
+				state
+			FROM public.owner_signup_reserve(
+				$1::uuid,
+				$2::text
+			)
+		`,
+			request.SignupAttemptID,
+			request.RequestID,
+		).Scan(
+			&reservation.SignupAttemptID,
+			&reservation.OwnerActorID,
+			&reservation.TenantID,
+			&reservation.StoreID,
+			&reservation.State,
+		)
+	})
+	if err != nil {
+		if isUniqueViolation(err) || errors.Is(err, pgx.ErrNoRows) {
+			return InitialOwnerBootstrapReservation{}, ErrSignupUnavailable
+		}
+		return InitialOwnerBootstrapReservation{}, err
+	}
+	if reservation.State != "reserved" {
+		return InitialOwnerBootstrapReservation{}, ErrSignupUnavailable
+	}
+	return reservation, nil
+}
+
 func (s *PostgresStore) CommitInitialOwnerBootstrap(
 	ctx context.Context,
 	request CommitInitialOwnerBootstrapRequest,
 ) (InitialOwnerBootstrap, error) {
 	if s == nil || s.db == nil ||
 		request.SignupAttemptID == uuid.Nil ||
-		request.OwnerActorID == uuid.Nil ||
-		request.TenantID == uuid.Nil ||
-		request.StoreID == uuid.Nil ||
 		request.KratosIdentityHash == ([sha256.Size]byte{}) ||
-		request.CommittedAt.IsZero() ||
 		!safeOperatorReference(request.RequestID) {
 		return InitialOwnerBootstrap{}, ErrSignupUnavailable
 	}
@@ -760,21 +824,13 @@ func (s *PostgresStore) CommitInitialOwnerBootstrap(
 				state
 			FROM public.owner_signup_commit(
 				$1::uuid,
-				$2::uuid,
-				$3::uuid,
-				$4::uuid,
-				$5::bytea,
-				$6::text,
-				$7::timestamptz
+				$2::bytea,
+				$3::text
 			)
 		`,
 			request.SignupAttemptID,
-			request.OwnerActorID,
-			request.TenantID,
-			request.StoreID,
 			request.KratosIdentityHash[:],
 			request.RequestID,
-			request.CommittedAt.UTC(),
 		).Scan(
 			&bootstrap.SignupAttemptID,
 			&bootstrap.OwnerActorID,

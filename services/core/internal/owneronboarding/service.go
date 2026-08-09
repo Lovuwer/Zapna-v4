@@ -177,6 +177,7 @@ type SignupVerificationStore interface {
 
 type SignupCompletionStore interface {
 	SignupVerificationStore
+	ReserveInitialOwnerBootstrap(context.Context, ReserveInitialOwnerBootstrapRequest) (InitialOwnerBootstrapReservation, error)
 	CommitInitialOwnerBootstrap(context.Context, CommitInitialOwnerBootstrapRequest) (InitialOwnerBootstrap, error)
 }
 
@@ -202,6 +203,7 @@ type InitialOwnerIdentityRequest struct {
 
 type InitialOwnerIdentityProvisioner interface {
 	ProvisionInitialOwnerIdentity(context.Context, InitialOwnerIdentityRequest) (InitialOwnerIdentity, error)
+	ActivateInitialOwnerIdentity(context.Context, InitialOwnerIdentity, InitialOwnerIdentityRequest) error
 }
 
 type StartSignupRequest struct {
@@ -249,14 +251,23 @@ type InitialOwnerBootstrap struct {
 	State           string
 }
 
+type InitialOwnerBootstrapReservation struct {
+	SignupAttemptID string
+	OwnerActorID    string
+	TenantID        string
+	StoreID         string
+	State           string
+}
+
+type ReserveInitialOwnerBootstrapRequest struct {
+	SignupAttemptID uuid.UUID
+	RequestID       string
+}
+
 type CommitInitialOwnerBootstrapRequest struct {
 	SignupAttemptID    uuid.UUID
-	OwnerActorID       uuid.UUID
-	TenantID           uuid.UUID
-	StoreID            uuid.UUID
 	KratosIdentityHash [sha256.Size]byte
 	RequestID          string
-	CommittedAt        time.Time
 }
 
 type CompleteSignupRequest struct {
@@ -291,7 +302,7 @@ type Service struct {
 }
 
 func NewSignupCompletionService(
-	store SignupVerificationStore,
+	store SignupCompletionStore,
 	phoneHMACKey []byte,
 	otpStarter OTPStarter,
 	otpVerifier OTPVerifier,
@@ -305,7 +316,7 @@ func NewSignupCompletionService(
 		return nil, err
 	}
 	service.verificationStore = store
-	service.completionStore, _ = store.(SignupCompletionStore)
+	service.completionStore = store
 	service.otpVerifier = otpVerifier
 	if len(identityProvisioners) == 1 && identityProvisioners[0] != nil {
 		service.identityProvisioner = identityProvisioners[0]
@@ -722,16 +733,25 @@ func (s *Service) CompleteSignup(
 	if err != nil || attemptID == uuid.Nil {
 		return CompleteSignupResult{}, ErrSignupUnavailable
 	}
-	ownerActorID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:actor:v1"))
-	tenantID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:tenant:v1"))
-	storeID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:store:v1"))
-	identity, err := s.identityProvisioner.ProvisionInitialOwnerIdentity(ctx, InitialOwnerIdentityRequest{
-		OwnerPhoneE164:  strings.TrimSpace(request.OwnerPhoneE164),
-		SignupAttemptID: attemptID.String(),
-		OwnerActorID:    ownerActorID.String(),
-		TenantID:        tenantID.String(),
-		StoreID:         storeID.String(),
+	reservation, err := s.completionStore.ReserveInitialOwnerBootstrap(ctx, ReserveInitialOwnerBootstrapRequest{
+		SignupAttemptID: attemptID,
+		RequestID:       strings.TrimSpace(request.RequestID),
 	})
+	if err != nil {
+		return CompleteSignupResult{}, normalizeSignupOTPStoreError(err)
+	}
+	normalizedPhone, err := s.normalizer.Normalize(request.OwnerPhoneE164)
+	if err != nil {
+		return CompleteSignupResult{}, ErrInvalidSignupStart
+	}
+	identityRequest := InitialOwnerIdentityRequest{
+		OwnerPhoneE164:  normalizedPhone.E164,
+		SignupAttemptID: attemptID.String(),
+		OwnerActorID:    reservation.OwnerActorID,
+		TenantID:        reservation.TenantID,
+		StoreID:         reservation.StoreID,
+	}
+	identity, err := s.identityProvisioner.ProvisionInitialOwnerIdentity(ctx, identityRequest)
 	if err != nil || strings.TrimSpace(identity.KratosIdentityID) == "" {
 		return CompleteSignupResult{}, ErrSignupIdentity
 	}
@@ -748,15 +768,14 @@ func (s *Service) CompleteSignup(
 	copy(identityHash[:], identityDigest)
 	bootstrap, err := s.completionStore.CommitInitialOwnerBootstrap(ctx, CommitInitialOwnerBootstrapRequest{
 		SignupAttemptID:    attemptID,
-		OwnerActorID:       ownerActorID,
-		TenantID:           tenantID,
-		StoreID:            storeID,
 		KratosIdentityHash: identityHash,
 		RequestID:          strings.TrimSpace(request.RequestID),
-		CommittedAt:        s.now().UTC().Truncate(time.Microsecond),
 	})
 	if err != nil {
 		return CompleteSignupResult{}, normalizeSignupOTPStoreError(err)
+	}
+	if err := s.identityProvisioner.ActivateInitialOwnerIdentity(ctx, identity, identityRequest); err != nil {
+		return CompleteSignupResult{}, ErrSignupIdentity
 	}
 	return CompleteSignupResult{
 		SignupAttemptID: bootstrap.SignupAttemptID,

@@ -35,6 +35,7 @@ type KratosIdentityProvisioner struct {
 
 type kratosIdentity struct {
 	ID             string         `json:"id"`
+	State          string         `json:"state"`
 	MetadataPublic map[string]any `json:"metadata_public"`
 }
 
@@ -79,7 +80,7 @@ func (p *KratosIdentityProvisioner) ProvisionInitialOwnerIdentity(
 	}
 	payload := map[string]any{
 		"schema_id": p.schemaID,
-		"state":     "active",
+		"state":     "inactive",
 		"traits": map[string]any{
 			p.phoneTrait: phone,
 		},
@@ -115,6 +116,66 @@ func (p *KratosIdentityProvisioner) ProvisionInitialOwnerIdentity(
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumKratosIdentityBodyBytes))
 		return InitialOwnerIdentity{}, fmt.Errorf("%w: create status %d", ErrSignupIdentity, response.StatusCode)
 	}
+}
+
+func (p *KratosIdentityProvisioner) ActivateInitialOwnerIdentity(
+	ctx context.Context,
+	identity InitialOwnerIdentity,
+	request InitialOwnerIdentityRequest,
+) error {
+	identityID := strings.TrimSpace(identity.KratosIdentityID)
+	if p == nil || p.client == nil ||
+		uuid.Validate(identityID) != nil ||
+		!safeOpaqueReference(request.SignupAttemptID) ||
+		uuid.Validate(request.OwnerActorID) != nil ||
+		uuid.Validate(request.TenantID) != nil ||
+		uuid.Validate(request.StoreID) != nil {
+		return ErrSignupIdentity
+	}
+	phone := strings.TrimSpace(request.OwnerPhoneE164)
+	if !strings.HasPrefix(phone, "+91") || len(phone) != 13 {
+		return ErrSignupIdentity
+	}
+	metadata := map[string]any{
+		"zapna_actor_id":          request.OwnerActorID,
+		"zapna_tenant_id":         request.TenantID,
+		"zapna_store_id":          request.StoreID,
+		"zapna_signup_attempt_id": request.SignupAttemptID,
+	}
+	body, err := json.Marshal(map[string]any{
+		"schema_id": p.schemaID,
+		"state":     "active",
+		"traits": map[string]any{
+			p.phoneTrait: phone,
+		},
+		"metadata_public": metadata,
+	})
+	if err != nil {
+		return ErrSignupIdentity
+	}
+	endpoint := p.adminURL + "/admin/identities/" + url.PathEscape(identityID)
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return ErrSignupIdentity
+	}
+	httpRequest.Header.Set("Authorization", "Bearer "+p.adminToken)
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Accept", "application/json")
+	response, err := p.client.Do(httpRequest)
+	if err != nil {
+		return ErrSignupIdentity
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maximumKratosIdentityBodyBytes))
+		return fmt.Errorf("%w: activate status %d", ErrSignupIdentity, response.StatusCode)
+	}
+	activated, err := decodeKratosIdentity(response.Body)
+	if err != nil || activated.ID != identityID || activated.State != "active" ||
+		!kratosIdentityMatches(activated, metadata) {
+		return ErrSignupIdentity
+	}
+	return nil
 }
 
 func (p *KratosIdentityProvisioner) lookupIdentity(
@@ -185,6 +246,9 @@ func normalizedKratosAdminURL(raw string) (string, error) {
 		(parsed.Scheme != "https" && parsed.Scheme != "http") {
 		return "", ErrSignupIdentity
 	}
+	if parsed.Scheme == "http" && !isLoopbackHost(parsed.Hostname()) {
+		return "", ErrSignupIdentity
+	}
 	cleanPath := path.Clean(parsed.Path)
 	if cleanPath == "." || cleanPath == "/" {
 		cleanPath = ""
@@ -193,6 +257,15 @@ func normalizedKratosAdminURL(raw string) (string, error) {
 	parsed.RawQuery = ""
 	parsed.Fragment = ""
 	return strings.TrimSuffix(parsed.String(), "/"), nil
+}
+
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(strings.TrimSpace(host)) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
 }
 
 func safeKratosSchemaID(value string) bool {

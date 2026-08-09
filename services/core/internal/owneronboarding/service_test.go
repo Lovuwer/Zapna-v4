@@ -37,9 +37,32 @@ type recordingSignupCompletionStore struct {
 	prepareVerificationErr      error
 	recordVerifiedErr           error
 	recordFailureErr            error
+	reservationRequests         []ReserveInitialOwnerBootstrapRequest
+	reservationResult           InitialOwnerBootstrapReservation
+	reservationErr              error
 	bootstrapRequests           []CommitInitialOwnerBootstrapRequest
 	bootstrapResult             InitialOwnerBootstrap
 	bootstrapErr                error
+}
+
+func (s *recordingSignupCompletionStore) ReserveInitialOwnerBootstrap(
+	_ context.Context,
+	request ReserveInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrapReservation, error) {
+	s.reservationRequests = append(s.reservationRequests, request)
+	if s.reservationErr != nil {
+		return InitialOwnerBootstrapReservation{}, s.reservationErr
+	}
+	if s.reservationResult.State != "" {
+		return s.reservationResult, nil
+	}
+	return InitialOwnerBootstrapReservation{
+		SignupAttemptID: request.SignupAttemptID.String(),
+		OwnerActorID:    "10000000-0000-4000-8000-000000000012",
+		TenantID:        "10000000-0000-4000-8000-000000000013",
+		StoreID:         "10000000-0000-4000-8000-000000000014",
+		State:           "reserved",
+	}, nil
 }
 
 func (s *recordingSignupCompletionStore) CommitInitialOwnerBootstrap(
@@ -55,9 +78,9 @@ func (s *recordingSignupCompletionStore) CommitInitialOwnerBootstrap(
 	}
 	return InitialOwnerBootstrap{
 		SignupAttemptID: request.SignupAttemptID.String(),
-		OwnerActorID:    request.OwnerActorID.String(),
-		TenantID:        request.TenantID.String(),
-		StoreID:         request.StoreID.String(),
+		OwnerActorID:    "10000000-0000-4000-8000-000000000012",
+		TenantID:        "10000000-0000-4000-8000-000000000013",
+		StoreID:         "10000000-0000-4000-8000-000000000014",
 		State:           SignupStateBootstrapped,
 	}, nil
 }
@@ -143,9 +166,11 @@ type recordingOTPVerifier struct {
 }
 
 type recordingIdentityProvisioner struct {
-	requests []InitialOwnerIdentityRequest
-	result   InitialOwnerIdentity
-	err      error
+	requests           []InitialOwnerIdentityRequest
+	activationRequests []InitialOwnerIdentityRequest
+	result             InitialOwnerIdentity
+	err                error
+	activationErr      error
 }
 
 func (p *recordingIdentityProvisioner) ProvisionInitialOwnerIdentity(
@@ -154,6 +179,15 @@ func (p *recordingIdentityProvisioner) ProvisionInitialOwnerIdentity(
 ) (InitialOwnerIdentity, error) {
 	p.requests = append(p.requests, request)
 	return p.result, p.err
+}
+
+func (p *recordingIdentityProvisioner) ActivateInitialOwnerIdentity(
+	_ context.Context,
+	_ InitialOwnerIdentity,
+	request InitialOwnerIdentityRequest,
+) error {
+	p.activationRequests = append(p.activationRequests, request)
+	return p.activationErr
 }
 
 func (v *recordingOTPVerifier) VerifyOTP(
@@ -592,7 +626,7 @@ func TestVerifySignupOTPRequiresBoundAttemptAndPersistsOnlyDigests(t *testing.T)
 	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
 	request := VerifySignupOTPRequest{
 		InviteSecret:    secret,
-		OwnerPhoneE164:  "+919876543210",
+		OwnerPhoneE164:  "+91 98765-43210",
 		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
 		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
 		OTPCode:         "123456",
@@ -609,7 +643,7 @@ func TestVerifySignupOTPRequiresBoundAttemptAndPersistsOnlyDigests(t *testing.T)
 		result.State != SignupStateOTPVerified {
 		t.Fatalf("verification result = %#v", result)
 	}
-	if len(verifier.phones) != 1 || verifier.phones[0] != request.OwnerPhoneE164 ||
+	if len(verifier.phones) != 1 || verifier.phones[0] != "+919876543210" ||
 		len(verifier.codes) != 1 || verifier.codes[0] != request.OTPCode {
 		t.Fatalf("provider inputs phones=%v codes=%v", verifier.phones, verifier.codes)
 	}
@@ -664,7 +698,7 @@ func TestVerifySignupOTPRecordsBoundedFailureAndDoesNotPersistProviderUnavailabl
 	}
 	request := VerifySignupOTPRequest{
 		InviteSecret:    base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size)),
-		OwnerPhoneE164:  "+919876543210",
+		OwnerPhoneE164:  "98765 43210",
 		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
 		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
 		OTPCode:         "123456",
@@ -714,7 +748,7 @@ func TestCompleteSignupCommitsDeterministicOwnerTenantAndStoreAfterVerification(
 	}
 	request := CompleteSignupRequest{VerifySignupOTPRequest: VerifySignupOTPRequest{
 		InviteSecret:    base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size)),
-		OwnerPhoneE164:  "+919876543210",
+		OwnerPhoneE164:  "98765 43210",
 		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
 		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
 		OTPCode:         "123456",
@@ -730,15 +764,30 @@ func TestCompleteSignupCommitsDeterministicOwnerTenantAndStoreAfterVerification(
 	if result.State != SignupStateBootstrapped ||
 		result.SignupAttemptID != request.SignupAttemptID ||
 		len(identity.requests) != 1 ||
+		len(identity.activationRequests) != 1 ||
+		len(store.reservationRequests) != 1 ||
 		len(store.bootstrapRequests) != 1 {
 		t.Fatalf("result=%#v identity=%#v bootstrap=%#v", result, identity.requests, store.bootstrapRequests)
 	}
 	identityRequest := identity.requests[0]
 	bootstrapRequest := store.bootstrapRequests[0]
-	if identityRequest.OwnerActorID != bootstrapRequest.OwnerActorID.String() ||
-		identityRequest.TenantID != bootstrapRequest.TenantID.String() ||
-		identityRequest.StoreID != bootstrapRequest.StoreID.String() ||
+	if identityRequest.OwnerPhoneE164 != "+919876543210" ||
+		identityRequest.OwnerActorID != result.OwnerActorID ||
+		identityRequest.TenantID != result.TenantID ||
+		identityRequest.StoreID != result.StoreID ||
 		bootstrapRequest.KratosIdentityHash == ([sha256.Size]byte{}) {
 		t.Fatalf("identity request=%#v bootstrap=%#v", identityRequest, bootstrapRequest)
+	}
+
+	store.bootstrapErr = errors.New("database commit unavailable")
+	if _, err := service.CompleteSignup(context.Background(), request); err == nil {
+		t.Fatal("database commit failure was accepted")
+	}
+	if len(identity.requests) != 2 || len(identity.activationRequests) != 1 {
+		t.Fatalf(
+			"commit failure identity_calls=%d activation_calls=%d",
+			len(identity.requests),
+			len(identity.activationRequests),
+		)
 	}
 }
