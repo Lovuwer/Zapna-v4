@@ -1,7 +1,7 @@
 {
   "schema_version": "openapi-client-manifest.v1",
   "source": "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
-  "source_sha256": "sha256:af9ca8427cd0f62a91f761049aeb5af277bc1fd665c226f66e83cf308561ca97",
+  "source_sha256": "sha256:d7f50c0bc8da82d707dda3e87eca508fe1c632ed5266a46f422cc71184bc5df3",
   "generator": {
     "name": "openapi-typescript",
     "version": "7.8.0"

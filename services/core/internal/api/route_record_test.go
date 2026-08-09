@@ -414,6 +414,9 @@ func TestV2033SummaryRowsRoutesPublishSafeContracts(t *testing.T) {
 		}
 	}
 	rows := records[1]
+	if rows.RateLimitPolicyKey != "catalog.read.default.v1" {
+		t.Fatalf("rows rate-limit policy = %q, want catalog.read.default.v1", rows.RateLimitPolicyKey)
+	}
 	if rows.Pagination == nil || rows.Pagination.DefaultLimit != 25 || rows.Pagination.MaxLimit != 99 || !reflect.DeepEqual(rows.Pagination.CursorFields, []string{"source_sheet_name", "source_row_number", "staged_row_id"}) {
 		t.Fatalf("rows pagination = %#v", rows.Pagination)
 	}

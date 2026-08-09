@@ -43,7 +43,7 @@ func (parseRunReadHTTPStore) HandoffInput(context.Context, importparser.ParseRun
 	return importparser.ParseRunHandoff{}, nil
 }
 
-func TestParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers(t *testing.T) {
+func newParseRunReadHTTPHandler() http.Handler {
 	service := importparser.NewParseRunReadService(importparser.ParseRunReadServiceConfig{
 		Store: parseRunReadHTTPStore{}, AuditWriter: &audit.MemoryWriter{}, CursorSecret: []byte(strings.Repeat("s", 32)),
 		Now: func() time.Time { return time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC) },
@@ -61,9 +61,13 @@ func TestParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers(t *testing.T) {
 			},
 		}, nil
 	}
-	handler := NewWithOptions(buildinfo.Info{Service: "core", Version: "test"}, Options{
+	return NewWithOptions(buildinfo.Info{Service: "core", Version: "test"}, Options{
 		Environment: api.EnvironmentLocal, Listener: api.ListenerPublic, ParseRunReader: service, ParseRunRouteSecurityResolver: resolver,
 	})
+}
+
+func TestParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers(t *testing.T) {
+	handler := newParseRunReadHTTPHandler()
 	for _, path := range []string{
 		"/v1/imports/parse-runs/55555555-5555-4555-8555-555555555555",
 		"/v1/imports/parse-runs/55555555-5555-4555-8555-555555555555/rows",
@@ -74,6 +78,20 @@ func TestParseRunSummaryRowsRoutesUseSharedSecurityAndHandlers(t *testing.T) {
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s response = %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestParseRunRowsRouteAllowsFullSheetPaginationBudget(t *testing.T) {
+	handler := newParseRunReadHTTPHandler()
+	const path = "/v1/imports/parse-runs/55555555-5555-4555-8555-555555555555/rows?limit=99"
+	for page := 1; page <= 64; page++ {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set(api.RequestIDHeader, "77777777-7777-4777-8777-777777777777")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("page %d response = %d %s", page, response.Code, response.Body.String())
 		}
 	}
 }

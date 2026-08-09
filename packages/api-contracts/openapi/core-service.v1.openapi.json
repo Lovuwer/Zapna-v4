@@ -22453,7 +22453,7 @@
           "DefaultSort": "source_sheet_name,source_row_number,staged_row_id",
           "MaxLimit": 99
         },
-        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-rate-limit": "catalog.read.default.v1",
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",

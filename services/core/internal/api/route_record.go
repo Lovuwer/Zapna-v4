@@ -720,6 +720,7 @@ func parseRunRowsRouteRecord() RouteRecord {
 		},
 	}
 	record = parseRunReadRouteRecord(record)
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.Pagination = &PaginationMetadata{
 		CursorFields: []string{"source_sheet_name", "source_row_number", "staged_row_id"},
 		DefaultSort:  "source_sheet_name,source_row_number,staged_row_id", DefaultLimit: 25, MaxLimit: 99,
