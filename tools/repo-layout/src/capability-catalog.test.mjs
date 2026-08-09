@@ -255,6 +255,8 @@ test("returns routed agent-context.v2 while preserving v1 programmatic callers",
   assert.equal(routed.review_route.model, "gpt-5.6-terra");
   assert.equal(routed.support_route.model, "gpt-5.6-luna");
   assert.equal(routed.agent_call_limits.maximum_concurrent_subagents, 2);
+  assert.equal(routed.journey_requirement, "none");
+  assert.equal(routed.journey_status, "not_applicable");
 
   const legacy = await subject.buildAgentContext(root, {
     intent: "Reuse the generated TypeScript API client",
@@ -262,6 +264,87 @@ test("returns routed agent-context.v2 while preserving v1 programmatic callers",
   });
   assert.equal(legacy.schema_version, "agent-context.v1");
   assert.equal("task_lane" in legacy, false);
+});
+
+test("requires a candidate-bound journey for vertical work and exposes its first action", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("context-journey");
+  await writeManifest(root, apiClientManifest());
+  const routingPolicy = await loadAgentRoutingPolicy(repositoryRoot);
+
+  const missing = await subject.buildAgentContext(root, {
+    intent: "prove the generated client flow end-to-end",
+    mode: "implement",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+  assert.equal(missing.journey_requirement, "required");
+  assert.equal(missing.journey_status, "missing");
+  assert.equal(missing.completion_ceiling, "component_complete");
+  assert.match(missing.allowed_next_action, /repo:journey:start/);
+
+  const { createIntegrationJourney } = await import(
+    "../../execution-capsules/src/integration-journey.mjs"
+  );
+  const definition = {
+    schema_version: "integration-journey-definition.v1",
+    id: "test-client-flow",
+    summary: "Test-only generated-client integration flow.",
+    current_specs: ["docs/specs/V2-900-current.md"],
+    boundary_groups: ["api:generated-client", "app:customer-web"],
+    capabilities: [
+      { id: "api.generated-client", module_id: "packages.api-client" },
+    ],
+    entry_condition: "A test client and deterministic fixture are available.",
+    terminal_condition: "The consumer reads the server-issued result.",
+    terminal_identifier_fields: ["product_ref"],
+    stages: [
+      {
+        id: "request",
+        producer: { module_id: "packages.api-client", output: "request" },
+        consumer: { module_id: "test.server", input: "request" },
+        transport: "generated transport",
+        identifier_fields: ["request_id"],
+        required_state: "test server ready",
+        auth_target_version_retry: "test target and version explicit",
+        success_probe: "request accepted",
+        stable_failure: "request rejected",
+      },
+      {
+        id: "response",
+        producer: { module_id: "test.server", output: "response" },
+        consumer: { module_id: "test.consumer", input: "response" },
+        transport: "generated response decoder",
+        identifier_fields: ["product_ref"],
+        required_state: "request accepted",
+        auth_target_version_retry: "response version explicit",
+        success_probe: "consumer reads result",
+        stable_failure: "response rejected",
+      },
+    ],
+  };
+  const journey = createIntegrationJourney(definition, {
+    journey_id: "test-client-flow-run",
+    base_sha: "e".repeat(40),
+    candidate_sha: "f".repeat(40),
+    fixture_ref: "test-fixture-v1",
+    fixture_reset_state: "clean-test-state",
+  });
+  const active = await subject.buildAgentContext(root, {
+    intent: "prove the generated client flow end-to-end",
+    mode: "implement",
+    journey: "test-client-flow-run",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+    journey,
+    journeyBinding: { current: true, evidence_only: false },
+  });
+  assert.equal(active.journey_status, "active");
+  assert.equal(active.journey_id, "test-client-flow-run");
+  assert.equal(active.active_stage, "request");
+  assert.deepEqual(active.current_spec_paths, ["docs/specs/V2-900-current.md"]);
 });
 
 test("suppresses weak cross-root candidates when a likely tooling path is supplied", async () => {

@@ -8,7 +8,9 @@ Review the bounded final diff against explicit high-risk invariants and current
 authority. Prove each material finding from code or a focused reproducer.
 Prioritize authorization, tenant isolation, money, PII, migrations,
 transactions, destructive behavior, rollback, and failure safety as applicable.
-Do not edit, spawn child agents, or approve production readiness.
+Before a journey is green, accept only the explicitly recorded first broken
+edge; refuse a broad review. Do not edit, spawn child agents, or approve
+production readiness.
 """
 
 [features]

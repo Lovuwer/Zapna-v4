@@ -18,6 +18,7 @@ const GATE_TIERS = {
   "repo:expo": "capsule",
   "repo:build": "batch",
   "repo:observability": "batch",
+  "repo:journey:check": "capsule",
   "repo:release-dry-run": "milestone",
   "repo:production-ready": "milestone",
   "github:rulesets:verify": "batch",

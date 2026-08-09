@@ -18,6 +18,7 @@ const FULL_RUN_GATES = [
   "repo:expo",
   "repo:build",
   "repo:observability",
+  "repo:journey:check",
   "repo:release-dry-run",
 ];
 
@@ -57,6 +58,7 @@ export function detectAffectedChanges(paths, options = {}) {
     if (!rule) return fullRun("unknown_file_type");
     for (const gate of rule.gates) gates.add(gate);
   }
+  if (detectVerticalChange(paths).required) gates.add("repo:journey:check");
 
   if (gates.size === 0) return fullRun("no_paths");
   return {
@@ -66,10 +68,69 @@ export function detectAffectedChanges(paths, options = {}) {
   };
 }
 
+export function detectVerticalChange(paths) {
+  const boundaryGroups = new Set();
+  const reasons = [];
+  for (const rawPath of paths) {
+    const path = normalizePath(rawPath);
+    if (isJourneyEvidence(path)) continue;
+    if (isCompletionClaim(path)) reasons.push(`completion_claim:${path}`);
+    if (isNonProductionPath(path)) continue;
+    const group = integrationBoundaryGroup(path);
+    if (group) boundaryGroups.add(group);
+  }
+  if (boundaryGroups.size >= 2) {
+    reasons.push(`cross_boundary:${[...boundaryGroups].sort().join(",")}`);
+  }
+  return {
+    required: reasons.length > 0,
+    reasons: [...new Set(reasons)],
+    boundary_groups: [...boundaryGroups].sort(),
+  };
+}
+
 function fullRun(reason) {
   return {
     affected_detection_result: "full_run",
     reason,
     gates: FULL_RUN_GATES,
   };
+}
+
+function integrationBoundaryGroup(path) {
+  if (path.startsWith("services/core/migrations/")) return "core:migrations";
+  const coreModule = path.match(/^services\/core\/internal\/([^/]+)\//)?.[1];
+  if (coreModule) return `core:${coreModule}`;
+  const app = path.match(/^apps\/(customer-app|customer-web|operator-dashboard|picker-app|rider-app)\//)?.[1];
+  if (app) return `app:${app}`;
+  if (path.startsWith("packages/api-contracts/")) return "api:contracts";
+  if (path.startsWith("packages/api-client-ts/")) return "api:generated-client";
+  if (path.startsWith("scripts/launch/")) return "runtime:launch";
+  if (path.startsWith("infra/")) return "runtime:infra";
+  return null;
+}
+
+function isNonProductionPath(path) {
+  return path.startsWith("docs/")
+    || path.startsWith("tools/")
+    || path.startsWith(".github/")
+    || path.includes("/testdata/")
+    || path.includes("/fixtures/")
+    || path.includes("/__tests__/")
+    || /(?:^|\/)[^/]+_test\.go$/.test(path)
+    || /(?:\.test|\.spec)\.[cm]?[jt]sx?$/.test(path)
+    || path.endsWith(".md");
+}
+
+function isCompletionClaim(path) {
+  return path.startsWith("docs/release/")
+    || path.startsWith("scripts/repo/production-readiness");
+}
+
+function isJourneyEvidence(path) {
+  return path.startsWith("docs/agent-evidence/integration-journeys/");
+}
+
+function normalizePath(value) {
+  return String(value ?? "").replaceAll("\\", "/").replace(/^\.\/+/, "");
 }

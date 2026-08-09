@@ -6,6 +6,7 @@ import {
   createRunState,
   readRunState,
   updateCapsuleState,
+  updateJourneyState,
   writeRunState,
 } from "./run-state.mjs";
 
@@ -42,7 +43,22 @@ async function main() {
     console.log(JSON.stringify(updated.active_capsules[capsuleID], null, 2));
     return;
   }
-  throw new Error("usage: repo:run-state init|show|set [options]");
+  if (action === "set-journey") {
+    const journeyID = flag(args, "--journey");
+    const state = await readRunState(path);
+    const patch = {
+      ...(flag(args, "--journey-path") ? { path: flag(args, "--journey-path") } : {}),
+      ...(flag(args, "--candidate") ? { candidate_sha: flag(args, "--candidate") } : {}),
+      ...(flag(args, "--status") ? { status: flag(args, "--status") } : {}),
+      ...(flag(args, "--stage") ? { current_stage_id: flag(args, "--stage") } : {}),
+      ...(flag(args, "--resume") ? { resume_command: flag(args, "--resume") } : {}),
+    };
+    const updated = updateJourneyState(state, journeyID, patch);
+    await writeRunState(path, updated);
+    console.log(JSON.stringify(updated.active_journeys[journeyID], null, 2));
+    return;
+  }
+  throw new Error("usage: repo:run-state init|show|set|set-journey [options]");
 }
 
 async function git(args) {

@@ -5,7 +5,7 @@ import { planChangedVerification } from "./verification-plan.mjs";
 test("classifies expensive gates outside the capsule critical path", () => {
   const result = planChangedVerification([
     "tools/execution-capsules/src/capsule-readiness.mjs",
-    "docs/agent-guides/model-orchestration.md",
+    "docs/agent-guides/execution-capsules.md",
   ]);
 
   assert.equal(result.edit.includes("repo:format"), true);
@@ -14,6 +14,16 @@ test("classifies expensive gates outside the capsule critical path", () => {
   assert.equal(result.batch.includes("repo:security"), true);
   assert.equal(result.milestone.includes("repo:release-dry-run"), true);
   assert.equal(result.run_now.includes("repo:security"), false);
+});
+
+test("puts candidate-bound integration enforcement on the immediate path", () => {
+  const result = planChangedVerification([
+    "services/core/internal/catalogimport/apply.go",
+    "apps/operator-dashboard/src/app/import/page.tsx",
+  ]);
+
+  assert.equal(result.capsule.includes("repo:journey:check"), true);
+  assert.equal(result.run_now.includes("repo:journey:check"), true);
 });
 
 test("retains fail-closed full selection while tiering unknown changes", () => {

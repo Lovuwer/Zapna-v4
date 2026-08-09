@@ -124,6 +124,8 @@ export function buildTaskRouting(input, policy) {
     intent,
     mode,
     capabilities,
+    candidates,
+    input?.current_spec_paths,
     policy.skill_rules,
   );
   const focusedChecks = collectFocusedChecks(
@@ -393,7 +395,14 @@ function buildPlanningRoute(mode, taskLane, complex, policy) {
   };
 }
 
-function collectRequiredSkills(intent, mode, capabilities, rules) {
+function collectRequiredSkills(
+  intent,
+  mode,
+  capabilities,
+  candidates,
+  currentSpecPaths,
+  rules,
+) {
   const skills = [];
   if (mode === "review") skills.push("zapna-slice-review-verdict");
   for (const capability of capabilities) {
@@ -403,6 +412,32 @@ function collectRequiredSkills(intent, mode, capabilities, rules) {
     if (array(rule.terms).some((term) => intent.includes(normalized(term)))) {
       skills.push(...array(rule.skills));
     }
+  }
+  const integration = rules.integration;
+  const intentSpecs = unique(intent.match(/\bv2-\d{3}\b/g) ?? []);
+  const currentSpecs = new Set(array(currentSpecPaths)
+    .map(normalizePath)
+    .filter((path) => path.startsWith("docs/specs/"))
+    .flatMap((path) => path.match(/\bv2-\d{3}\b/g) ?? []));
+  const matchedCurrentSpecs = intentSpecs.filter((spec) => currentSpecs.has(spec));
+  const integrationTerm = array(integration?.terms).some((term) =>
+    intent.includes(normalized(term)));
+  const qualifiedCandidates = candidates.filter((candidate) =>
+    ["high", "medium"].includes(candidate?.confidence));
+  const candidateCapabilities = unique(
+    qualifiedCandidates.flatMap((candidate) => array(candidate.capability_ids)),
+  );
+  const capabilityThreshold = Number.isInteger(integration?.minimum_capabilities)
+    && candidateCapabilities.length >= integration.minimum_capabilities;
+  const specThreshold = Number.isInteger(integration?.minimum_current_specs)
+    && matchedCurrentSpecs.length >= integration.minimum_current_specs;
+  const crossOwnerCandidate = capabilityThreshold
+    && unique(qualifiedCandidates.map((candidate) => candidate.module_id).filter(Boolean)).length > 1;
+  if (
+    typeof integration?.skill === "string"
+    && (integrationTerm || crossOwnerCandidate || specThreshold)
+  ) {
+    skills.push(integration.skill);
   }
   return unique(skills);
 }
@@ -491,6 +526,18 @@ function validatePolicy(policy) {
     if (!policy.routes?.[key]?.role || !policy.routes[key].model) {
       throw new Error(`agent routing policy is missing route ${key}`);
     }
+  }
+  const integration = policy.skill_rules?.integration;
+  if (
+    typeof integration?.skill !== "string"
+    || integration.skill.trim() === ""
+    || !Array.isArray(integration.terms)
+    || !Number.isInteger(integration.minimum_capabilities)
+    || integration.minimum_capabilities < 2
+    || !Number.isInteger(integration.minimum_current_specs)
+    || integration.minimum_current_specs < 2
+  ) {
+    throw new Error("agent routing policy has an invalid integration skill rule");
   }
 }
 

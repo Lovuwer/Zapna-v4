@@ -7,6 +7,11 @@ import {
   buildTaskRouting,
   loadAgentRoutingPolicy,
 } from "./agent-routing.mjs";
+import {
+  readJourneyState,
+  summarizeJourney,
+  validateJourneyBinding,
+} from "../../execution-capsules/src/integration-journey.mjs";
 
 const execFileAsync = promisify(execFile);
 const MANIFEST_NAME = "module.manifest.json";
@@ -153,11 +158,32 @@ export async function buildAgentContext(root, query, options = {}) {
     query: {
       ...baseContext.query,
       mode,
+      ...(query.journey ? { journey: query.journey } : {}),
+      ...(query.reviewScope ? { review_scope: query.reviewScope } : {}),
     },
   };
+  const routing = buildTaskRouting(routedContext, routingPolicy);
+  const journeyRequired = routing.required_skills.includes("zapna-vertical-integration");
+  const journeyContext = await buildJourneyContext(root, {
+    required: journeyRequired,
+    reference: query.journey,
+    repoSha,
+    mode,
+    reviewScope: query.reviewScope,
+    intent,
+  }, options);
+  const {
+    currentSpecPaths: journeySpecPaths = [],
+    ...journeyFields
+  } = journeyContext;
   return {
     ...routedContext,
-    ...buildTaskRouting(routedContext, routingPolicy),
+    current_spec_paths: [...new Set([
+      ...routedContext.current_spec_paths,
+      ...journeySpecPaths,
+    ])].sort(),
+    ...routing,
+    ...journeyFields,
   };
 }
 
@@ -177,7 +203,32 @@ export function renderAgentContextMarkdown(context, options = {}) {
     lines.push(
       `- Workflow: **${context.task_lane}** / **${context.risk_level} risk** (${context.routing_mode})`,
       `- Capsule: **${context.capsule_requirement}**`,
+      `- Integration journey: **${context.journey_requirement}** / **${context.journey_status}**`,
+      `- Completion ceiling: **${context.completion_ceiling}**`,
+      `- Next action: ${context.allowed_next_action}`,
     );
+    if (context.journey_id) lines.push(`- Journey ID: \`${context.journey_id}\``);
+    if (context.active_stage) lines.push(`- Active stage: \`${context.active_stage}\``);
+    if (context.journey_timebox) {
+      lines.push(
+        `- Edge budget: ${context.journey_timebox.edge_elapsed_minutes}`
+        + `/${context.journey_timebox.edge_ceiling_minutes} minutes total; `
+        + `${context.journey_timebox.no_progress_minutes_elapsed}`
+        + `/${context.journey_timebox.no_progress_minutes} minutes without evidence; `
+        + `${context.journey_timebox.repair_attempts}`
+        + `/${context.journey_timebox.max_repair_attempts} repairs`,
+      );
+    }
+    if (context.journey_stop_reason) {
+      lines.push(`- Stop reason: \`${context.journey_stop_reason}\``);
+    }
+    if (context.first_broken_edge) {
+      lines.push(
+        `- First broken edge: \`${context.first_broken_edge.stage_id}\` `
+        + `(${context.first_broken_edge.failure_class}; ${context.first_broken_edge.owner}) -- `
+        + context.first_broken_edge.narrow_repair,
+      );
+    }
     if (context.implementation_route) {
       lines.push(`- Implementation: ${formatRoute(context.implementation_route)}`);
     }
@@ -247,6 +298,91 @@ export function renderAgentContextMarkdown(context, options = {}) {
   if (markdown.length <= maxCharacters) return markdown;
   const suffix = "\n\n_Context truncated to the requested token budget._\n";
   return `${markdown.slice(0, Math.max(0, maxCharacters - suffix.length)).trimEnd()}${suffix}`;
+}
+
+async function buildJourneyContext(root, input, options) {
+  if (!input.required) {
+    return {
+      journey_requirement: "none",
+      journey_status: "not_applicable",
+      journey_id: null,
+      completion_ceiling: "component_complete",
+      allowed_next_action: "Continue with the bounded component task and focused checks.",
+      active_stage: null,
+      first_broken_edge: null,
+      journey_timebox: null,
+      journey_stop_reason: null,
+    };
+  }
+  if (!input.reference) {
+    const definition = /\b(operator|workbook|catalog(?:ue)? import)\b/.test(input.intent)
+      ? "operator-import-publish"
+      : "<task-local-definition-path>";
+    return {
+      journey_requirement: "required",
+      journey_status: "missing",
+      journey_id: null,
+      completion_ceiling: "component_complete",
+      allowed_next_action:
+        `Start a journey with \`pnpm repo:journey:start --definition ${definition} --journey <id> --fixture <safe-ref> --reset-state <state>\`.`,
+      active_stage: null,
+      first_broken_edge: null,
+      journey_timebox: null,
+      journey_stop_reason: null,
+    };
+  }
+  try {
+    const loaded = options.journey
+      ? { journey: options.journey }
+      : await readJourneyState(root, input.reference);
+    const binding = options.journeyBinding
+      ?? await validateJourneyBinding(root, loaded.journey, input.repoSha);
+    const summary = summarizeJourney(loaded.journey, binding);
+    const status = summary.status;
+    const finalReview = input.mode === "review" && input.reviewScope !== "edge";
+    return {
+      currentSpecPaths: loaded.journey.current_specs,
+      journey_requirement: "required",
+      journey_status: status,
+      journey_id: summary.journey_id,
+      completion_ceiling: status === "green"
+        ? "vertical_slice_green"
+        : "component_complete",
+      allowed_next_action: status === "stale"
+        ? "Rebind and preflight a rebuilt candidate before resuming."
+        : status === "stalled"
+          ? "Stop this edge. Do not repeat commands or create another repair batch; inspect the durable evidence and choose independent P0/P1 work or request intervention."
+          : status === "infrastructure_blocked"
+            ? "Stop product repair. The same infrastructure failure repeated after reset; require infrastructure intervention before a new journey."
+            : status === "external_blocked"
+              ? "Freeze this journey until the external dependency changes; continue only independent work."
+              : status === "authority_gap"
+                ? "Stop implementation and request the named current-spec authority decision."
+        : status === "blocked"
+          ? `Repair only ${summary.first_broken_edge.stage_id}: ${summary.first_broken_edge.narrow_repair}`
+          : status === "green"
+            ? finalReview
+              ? "Perform the single independent final-diff review."
+              : "Do not modify this candidate; start a new journey for further product changes."
+            : `Continue the continuous journey at ${summary.current_stage_id}.`,
+      active_stage: summary.current_stage_id,
+      first_broken_edge: summary.first_broken_edge,
+      journey_timebox: summary.timebox,
+      journey_stop_reason: summary.stop_reason,
+    };
+  } catch {
+    return {
+      journey_requirement: "required",
+      journey_status: "stale",
+      journey_id: null,
+      completion_ceiling: "component_complete",
+      allowed_next_action: "Repair or recreate the invalid journey state before implementation or review.",
+      active_stage: null,
+      first_broken_edge: null,
+      journey_timebox: null,
+      journey_stop_reason: null,
+    };
+  }
 }
 
 export function generateCatalogMarkdown(catalog) {

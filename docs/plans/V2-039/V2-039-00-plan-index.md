@@ -34,8 +34,8 @@ composition. V2-013 remains transport-only.
   revalidation base.
 - **Foundation usage authority:**
   `docs/agent-guides/v2-foundation-spec-usage.md`.
-- **Model/review authority:**
-  `docs/agent-guides/model-orchestration.md`.
+- **Model/review authority:** `pnpm repo:context` using
+  `tools/repo-layout/config/agent-routing.v1.json`.
 - **Current accepted V2-004 amendment SHA-256:**
   `74e8da854006e5afa111c6801192471ebf4ffcc9c1d92515982ed17130bb0f4d`.
 - **V2-004 idempotency audit:** review head

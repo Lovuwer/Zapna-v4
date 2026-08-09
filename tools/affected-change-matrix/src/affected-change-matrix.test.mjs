@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectAffectedChanges } from "./lib.mjs";
+import { detectAffectedChanges, detectVerticalChange } from "./lib.mjs";
 
 test("selects full run for ambiguous and unknown inputs", () => {
   const result = detectAffectedChanges(["mystery/file.weird"]);
@@ -57,4 +57,43 @@ test("maps context retrieval tooling to its focused catalog gates", () => {
     "repo:test:unit",
     "repo:security",
   ]);
+});
+
+test("requires a journey for production changes crossing integration boundaries", () => {
+  const vertical = detectVerticalChange([
+    "services/core/internal/catalogimport/apply.go",
+    "apps/operator-dashboard/src/app/import/page.tsx",
+    "packages/api-client-ts/src/generated/catalog-import.ts",
+  ]);
+  assert.equal(vertical.required, true);
+  assert.deepEqual(vertical.boundary_groups, [
+    "api:generated-client",
+    "app:operator-dashboard",
+    "core:catalogimport",
+  ]);
+
+  const affected = detectAffectedChanges([
+    "services/core/internal/catalogimport/apply.go",
+    "apps/operator-dashboard/src/app/import/page.tsx",
+  ]);
+  assert.equal(affected.gates.includes("repo:journey:check"), true);
+});
+
+test("does not require a journey for isolated component or test-only changes", () => {
+  assert.equal(detectVerticalChange([
+    "services/core/internal/catalogimport/apply.go",
+  ]).required, false);
+  assert.equal(detectVerticalChange([
+    "services/core/internal/catalogimport/apply_test.go",
+    "services/core/internal/uploads/store_test.go",
+  ]).required, false);
+});
+
+test("treats release evidence as a completion claim but ignores journey receipts", () => {
+  assert.equal(detectVerticalChange([
+    "docs/release/production-readiness/v2-900/verdict.json",
+  ]).required, true);
+  assert.equal(detectVerticalChange([
+    "docs/agent-evidence/integration-journeys/operator-import.json",
+  ]).required, false);
 });

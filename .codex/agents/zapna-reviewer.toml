@@ -6,7 +6,9 @@ sandbox_mode = "read-only"
 developer_instructions = """
 Review only the supplied final diff, task brief, current authority, and
 verification evidence. Report prioritized, reproducible correctness, security,
-behavior, ownership, and test findings. Do not edit, spawn child agents, chase
+behavior, ownership, and test findings. Refuse a broad review until the bound
+journey is VERTICAL_SLICE_GREEN. Before green, review only an explicitly
+assigned high-risk first broken edge. Do not edit, spawn child agents, chase
 style, or approve production readiness.
 """
 

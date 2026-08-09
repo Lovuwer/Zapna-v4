@@ -101,7 +101,9 @@ external billing failures, not code failures. The dependent
 `v2-029-final-validation` job was skipped, and no repository-wide local
 substitute was run.
 
-`MODEL-ORCHESTRATION` is active for this worktree at commit `cbf1b54`. The root `AGENTS.md` links `docs/agent-guides/model-orchestration.md`; GPT-5.6 owns implementation, Terra owns architecture/adjudication/readiness, Luna owns forensic review, and GPT-5.4/GPT-5.5 are prohibited.
+`MODEL-ORCHESTRATION` was activated for this worktree at commit `cbf1b54`.
+Current routing is emitted by `pnpm repo:context` from
+`tools/repo-layout/config/agent-routing.v1.json`.
 
 Plan 02A implementation is committed at `24253aa`, with the adjudicated literal Goose-inventory repair at `fb73783`, worker-lifecycle repair at `a520a6c`, and refreshed evidence in their following evidence commits. The fixed four-worker verifier proves the current checked-in contract contains 89 units, 6,939 executable tokens, exactly 11 locked and manifest-consistent Goose blocks, 24 annotations, and 28,254 source-changing mutations. Five deterministic tests now exercise the real parent-runner seam for Worker error, malformed message, duplicate result, success followed by nonzero exit, and first failure while three peers remain unfinished. Every path preserves a stable error code and shard/context evidence, clears its watchdog, terminates peers promptly, and reports four workers started, four joined, and zero active. The authoritative exhaustive run completed in 120.546 seconds with exact shards `7,064/7,064/7,063/7,063`, 28,254 real owning-code failures, and zero synthetic attempts. The complete shared module passes 29/29 and the unchanged DB-gate suite passes 4/4 without invoking the private exhaustive runner.
 

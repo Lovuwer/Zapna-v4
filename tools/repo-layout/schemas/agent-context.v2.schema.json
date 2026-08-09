@@ -25,7 +25,16 @@
     "support_route",
     "required_skills",
     "focused_checks",
-    "agent_call_limits"
+    "agent_call_limits",
+    "journey_requirement",
+    "journey_status",
+    "journey_id",
+    "completion_ceiling",
+    "allowed_next_action",
+    "active_stage",
+    "first_broken_edge",
+    "journey_timebox",
+    "journey_stop_reason"
   ],
   "properties": {
     "schema_version": {
@@ -65,6 +74,16 @@
         "path": {
           "type": "string",
           "minLength": 1
+        },
+        "journey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "review_scope": {
+          "enum": [
+            "final",
+            "edge"
+          ]
         }
       }
     },
@@ -237,6 +256,157 @@
           "const": true
         }
       }
+    },
+    "journey_requirement": {
+      "enum": [
+        "none",
+        "required"
+      ]
+    },
+    "journey_status": {
+      "enum": [
+        "not_applicable",
+        "missing",
+        "active",
+        "blocked",
+        "stalled",
+        "infrastructure_blocked",
+        "external_blocked",
+        "authority_gap",
+        "green",
+        "stale"
+      ]
+    },
+    "journey_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "completion_ceiling": {
+      "enum": [
+        "component_complete",
+        "vertical_slice_green"
+      ]
+    },
+    "allowed_next_action": {
+      "type": "string",
+      "minLength": 1
+    },
+    "active_stage": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "journey_timebox": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "no_progress_minutes",
+            "edge_ceiling_minutes",
+            "max_repair_attempts",
+            "max_resets_per_attempt",
+            "edge_elapsed_minutes",
+            "no_progress_minutes_elapsed",
+            "repair_attempts",
+            "resets_by_attempt"
+          ],
+          "properties": {
+            "no_progress_minutes": {
+              "const": 45
+            },
+            "edge_ceiling_minutes": {
+              "const": 90
+            },
+            "max_repair_attempts": {
+              "const": 2
+            },
+            "max_resets_per_attempt": {
+              "const": 1
+            },
+            "edge_elapsed_minutes": {
+              "type": "number",
+              "minimum": 0
+            },
+            "no_progress_minutes_elapsed": {
+              "type": "number",
+              "minimum": 0
+            },
+            "repair_attempts": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "resets_by_attempt": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "journey_stop_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "first_broken_edge": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "stage_id",
+            "failure_class",
+            "owner",
+            "narrow_repair"
+          ],
+          "properties": {
+            "stage_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "failure_class": {
+              "enum": [
+                "infrastructure",
+                "fixture",
+                "contract",
+                "product",
+                "evidence",
+                "external"
+              ]
+            },
+            "owner": {
+              "type": "string",
+              "minLength": 1
+            },
+            "narrow_repair": {
+              "type": "string",
+              "minLength": 1
+            },
+            "failure_fingerprint": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {

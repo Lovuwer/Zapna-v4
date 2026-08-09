@@ -12,4 +12,6 @@ pnpm repo:context --intent "<task>" --mode plan|implement|review \
 
 The result supplies current authorities, module ownership, task lane, capsule
 requirement, agent route, conditional skills, focused checks, and call limits.
-Use `execution-capsules.md` only when it requires a full capsule.
+When it requires a vertical journey, start or resume the emitted journey before
+implementation. Use `execution-capsules.md` only when it requires a full
+capsule.

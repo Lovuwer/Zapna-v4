@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zapna.internal/schemas/integration-journey.v1.schema.json",
+  "title": "Candidate-bound Zapna vertical integration journey",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "journey_id",
+    "definition_id",
+    "definition_digest",
+    "current_specs",
+    "boundary_groups",
+    "capabilities",
+    "base_sha",
+    "candidate",
+    "preflight",
+    "fixture",
+    "entry_condition",
+    "terminal_condition",
+    "terminal_identifier_fields",
+    "identifier_bindings",
+    "stages",
+    "stage_results",
+    "current_stage_id",
+    "first_broken_edge",
+    "repair_batches",
+    "authority_gap",
+    "verdict",
+    "created_at",
+    "updated_at"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "integration-journey.v1"
+    },
+    "journey_id": {
+      "$ref": "#/$defs/id"
+    },
+    "definition_id": {
+      "$ref": "#/$defs/id"
+    },
+    "definition_digest": {
+      "$ref": "#/$defs/digest"
+    },
+    "current_specs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^docs/specs/"
+      }
+    },
+    "boundary_groups": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+:[a-z0-9-]+$"
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "module_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "module_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "base_sha": {
+      "$ref": "#/$defs/sha"
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_sha",
+        "repair_batch"
+      ],
+      "properties": {
+        "repo_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "repair_batch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "preflight": {
+      "type": "object",
+      "required": [
+        "source_sha",
+        "artifact_digest",
+        "generated_client_digest",
+        "migration_head",
+        "configuration_digest",
+        "tls_endpoint",
+        "tls_valid_until",
+        "supervisor_health",
+        "evidence",
+        "complete"
+      ]
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "reset_state"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reset_state": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "entry_condition": {
+      "type": "string",
+      "minLength": 1
+    },
+    "terminal_condition": {
+      "type": "string",
+      "minLength": 1
+    },
+    "terminal_identifier_fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "identifier_bindings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "stages"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "stages": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          }
+        }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object"
+      }
+    },
+    "stage_results": {
+      "type": "array"
+    },
+    "current_stage_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "first_broken_edge": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "repair_batches": {
+      "type": "array"
+    },
+    "time_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "no_progress_minutes",
+        "edge_ceiling_minutes",
+        "max_repair_attempts",
+        "max_resets_per_attempt"
+      ],
+      "properties": {
+        "no_progress_minutes": {
+          "const": 45
+        },
+        "edge_ceiling_minutes": {
+          "const": 90
+        },
+        "max_repair_attempts": {
+          "const": 2
+        },
+        "max_resets_per_attempt": {
+          "const": 1
+        }
+      }
+    },
+    "edge_control": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "authority_gap": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "verdict": {
+      "enum": [
+        "COMPONENT_COMPLETE",
+        "INTEGRATION_READY",
+        "VERTICAL_SLICE_GREEN",
+        "BLOCKED_EDGE",
+        "STALLED",
+        "INFRA_BLOCKED",
+        "EXTERNAL_BLOCKED",
+        "AUTHORITY_GAP"
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,79}$"
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

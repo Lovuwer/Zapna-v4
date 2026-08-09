@@ -29,6 +29,8 @@ jobs:
             command: corepack pnpm repo:catalog:validate --report json
           - context: repo-context-eval
             command: corepack pnpm repo:context:eval
+          - context: repo-journey-check
+            command: corepack pnpm repo:journey:check --base "$API_GATE_BASE_REF" --head "$API_GATE_HEAD_REF" --ci
           - context: repo-format
             command: corepack pnpm repo:format --report json
           - context: repo-lint

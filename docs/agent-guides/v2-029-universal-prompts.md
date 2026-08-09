@@ -11,6 +11,7 @@ pnpm repo:context --intent "<task>" --mode plan|implement|review \
 ```
 
 The result owns invocation shape, model routing, focused checks, and skills.
+Start or resume its candidate-bound journey whenever one is required.
 Use [`execution-capsules.md`](execution-capsules.md) for full-capsule mechanics.
 
 Before V2-029 implementation, create a bounded capsule and run:

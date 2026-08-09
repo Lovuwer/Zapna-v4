@@ -146,6 +146,31 @@
         "zapna-idempotency-pattern"
       ]
     },
+    "integration": {
+      "skill": "zapna-vertical-integration",
+      "minimum_capabilities": 2,
+      "minimum_current_specs": 2,
+      "terms": [
+        "candidate-bound",
+        "cross-module",
+        "cross-spec",
+        "end to end",
+        "end-to-end",
+        "full walkthrough",
+        "full flow",
+        "golden journey",
+        "host composition",
+        "integration seam",
+        "milestone complete",
+        "completion claim",
+        "real walkthrough",
+        "release readiness",
+        "runtime composition",
+        "system integration",
+        "vertical integration",
+        "vertical slice"
+      ]
+    },
     "intent": [
       {
         "terms": [

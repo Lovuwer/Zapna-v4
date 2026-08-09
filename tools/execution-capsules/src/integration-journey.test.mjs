@@ -1,0 +1,608 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import {
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import {
+  applyJourneyTimePolicy,
+  buildJourneyReceipt,
+  checkChangedJourneyEvidence,
+  checkJourneyClaim,
+  createIntegrationJourney,
+  recordJourneyProgress,
+  recordJourneyPreflight,
+  recordJourneyStage,
+  rebindJourneyCandidate,
+  setJourneyAuthorityGap,
+  summarizeJourney,
+  validateIntegrationJourney,
+  validateJourneyDefinition,
+  validateJourneyReceipt,
+  validateReceiptAgainstDefinition,
+} from "./integration-journey.mjs";
+
+const execFileAsync = promisify(execFile);
+const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const definition = JSON.parse(await readFile(
+  join(
+    repositoryRoot,
+    "tools",
+    "execution-capsules",
+    "journeys",
+    "operator-import-publish.v1.json",
+  ),
+  "utf8",
+));
+
+function newJourney() {
+  return createIntegrationJourney(definition, {
+    journey_id: "operator-import-test",
+    base_sha: "a".repeat(40),
+    candidate_sha: "b".repeat(40),
+    fixture_ref: "sanitized-stock-fixture-v1",
+    fixture_reset_state: "empty-outlet-reset-v1",
+  }, {
+    now: "2026-08-09T00:00:00.000Z",
+  });
+}
+
+function preflight(journey) {
+  return preflightAt(journey, "2026-08-09T00:01:00.000Z", "v1");
+}
+
+function preflightAt(journey, now, suffix) {
+  return recordJourneyPreflight(journey, {
+    artifact_digest: `core-artifact-${suffix}`,
+    generated_client_digest: `generated-client-${suffix}`,
+    migration_head: "migration-head-v1",
+    configuration_digest: "configuration-v1",
+    tls_endpoint: "https://zapna.invalid",
+    tls_valid_until: "2026-08-16T00:00:00.000Z",
+    supervisor_health: "wrapper-and-child-processes-healthy",
+    evidence: [`artifacts/preflight-${suffix}.json`],
+  }, {
+    now,
+  });
+}
+
+function identifiers(stage, suffix = "v1") {
+  return Object.fromEntries(stage.identifier_fields.map((key) => [
+    key,
+    key === "price_paise" ? 1250 : key === "available_stock" ? 18 : `${key}-${suffix}`,
+  ]));
+}
+
+function blockedStage(journey, failureClass, observed) {
+  return {
+    stage_id: journey.current_stage_id,
+    status: "blocked",
+    evidence: [`artifacts/${observed}.json`],
+    failure_class: failureClass,
+    expected: "server-issued identifier reaches the next owner",
+    observed,
+    owner: failureClass === "infrastructure" ? "Platform/SRE" : "core.api",
+    narrow_repair: "repair only the active boundary",
+  };
+}
+
+test("validates the checked-in operator import golden journey", () => {
+  assert.deepEqual(validateJourneyDefinition(definition), []);
+  assert.equal(definition.stages.at(-1).id, "customer-catalogue-read");
+  assert.deepEqual(definition.terminal_identifier_fields, [
+    "product_ref",
+    "price_paise",
+    "available_stock",
+  ]);
+  assert.equal(JSON.stringify(definition).includes("\"specs/"), false);
+});
+
+test("records stages in order and requires the customer-visible terminal assertion", () => {
+  let journey = preflight(newJourney());
+  assert.throws(
+    () => recordJourneyStage(journey, {
+      stage_id: journey.stages[1].id,
+      status: "passed",
+      evidence: ["artifacts/out-of-order.json"],
+      identifiers: identifiers(journey.stages[1]),
+    }, { now: journey.updated_at }),
+    /stage order requires upload/i,
+  );
+
+  for (const stage of journey.stages) {
+    journey = recordJourneyStage(journey, {
+      stage_id: stage.id,
+      status: "passed",
+      evidence: [`artifacts/${stage.id}.json`],
+      identifiers: identifiers(stage),
+    }, { now: journey.updated_at });
+  }
+
+  assert.equal(journey.verdict, "VERTICAL_SLICE_GREEN");
+  assert.equal(checkJourneyClaim(journey, "vertical_slice_green").passed, true);
+  const receipt = buildJourneyReceipt(journey);
+  assert.deepEqual(validateJourneyReceipt(receipt), []);
+  assert.deepEqual(receipt.terminal_assertion, {
+    product_ref: "product_ref-v1",
+    price_paise: 1250,
+    available_stock: 18,
+  });
+});
+
+test("rejects identifier changes between producer and consumer stages", () => {
+  let journey = preflight(newJourney());
+  const upload = journey.stages[0];
+  const scan = journey.stages[1];
+  journey = recordJourneyStage(journey, {
+    stage_id: upload.id,
+    status: "passed",
+    evidence: ["artifacts/upload.json"],
+    identifiers: identifiers(upload, "same"),
+  }, { now: journey.updated_at });
+
+  assert.throws(
+    () => recordJourneyStage(journey, {
+      stage_id: scan.id,
+      status: "passed",
+      evidence: ["artifacts/scan.json"],
+      identifiers: {
+        ...identifiers(scan, "same"),
+        upload_id: "upload_id-different",
+      },
+    }, { now: journey.updated_at }),
+    /upload_id must match upload/i,
+  );
+
+  journey = recordJourneyStage(journey, {
+    stage_id: scan.id,
+    status: "passed",
+    evidence: ["artifacts/scan.json"],
+    identifiers: identifiers(scan, "same"),
+  }, { now: journey.updated_at });
+  const forged = structuredClone(journey);
+  forged.stage_results[1].identifiers.upload_id = "upload_id-forged";
+  assert.match(
+    validateIntegrationJourney(forged).join("\n"),
+    /upload_id changes between upload and scan/i,
+  );
+});
+
+test("stops at the first broken edge and requires one regression-bound candidate rebind", () => {
+  let journey = preflight(newJourney());
+  const upload = journey.stages[0];
+  journey = recordJourneyStage(journey, {
+    stage_id: upload.id,
+    status: "blocked",
+    evidence: ["artifacts/upload-failure.json"],
+    failure_class: "contract",
+    expected: "server-issued upload identifier",
+    observed: "client discarded the response identifier",
+    owner: "packages.api-client-ts",
+    narrow_repair: "preserve the server-issued upload identifier",
+  }, { now: journey.updated_at });
+  assert.equal(journey.verdict, "BLOCKED_EDGE");
+  assert.throws(
+    () => recordJourneyStage(journey, {
+      stage_id: upload.id,
+      status: "passed",
+      evidence: ["artifacts/upload-pass.json"],
+      identifiers: identifiers(upload),
+    }, { now: journey.updated_at }),
+    /must be repaired and rebound/i,
+  );
+
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "c".repeat(40),
+    regression: "packages/api-client-ts/src/upload-response.test.mjs",
+    checkpoint_evidence: "artifacts/reset-checkpoint-v2.json",
+  }, { now: journey.updated_at });
+  assert.equal(journey.first_broken_edge, null);
+  assert.equal(journey.preflight.complete, false);
+  assert.equal(journey.candidate.repair_batch, 1);
+  assert.equal(journey.repair_batches[0].broken_edge.stage_id, "upload");
+});
+
+test("candidate rebind archives old evidence and requires every stage to replay", () => {
+  let journey = preflight(newJourney());
+  const upload = journey.stages[0];
+  const scan = journey.stages[1];
+  journey = recordJourneyStage(journey, {
+    stage_id: upload.id,
+    status: "passed",
+    evidence: ["artifacts/upload-old-candidate.json"],
+    identifiers: identifiers(upload, "old"),
+  }, { now: journey.updated_at });
+  journey = recordJourneyStage(journey, {
+    ...blockedStage(journey, "contract", "scan-contract-broken"),
+    stage_id: scan.id,
+  }, { now: journey.updated_at });
+
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "c".repeat(40),
+    regression: "services/core/internal/uploads/scan_contract_test.go",
+    checkpoint_evidence: "artifacts/reset-checkpoint-v2.json",
+  }, { now: journey.updated_at });
+
+  assert.equal(journey.stage_results.length, 0);
+  assert.equal(journey.current_stage_id, upload.id);
+  assert.equal(journey.repair_batches[0].completed_stage_results[0].candidate_sha, "b".repeat(40));
+  assert.equal(
+    journey.repair_batches[0].completed_stage_results[0].evidence[0],
+    "artifacts/upload-old-candidate.json",
+  );
+
+  journey = preflightAt(journey, "2026-08-09T00:02:00.000Z", "rebound");
+  assert.throws(
+    () => recordJourneyStage(journey, {
+      stage_id: scan.id,
+      status: "passed",
+      evidence: ["artifacts/scan-new-candidate.json"],
+      identifiers: identifiers(scan, "new"),
+    }, { now: journey.updated_at }),
+    /stage order requires upload/i,
+  );
+
+  for (const stage of journey.stages) {
+    journey = recordJourneyStage(journey, {
+      stage_id: stage.id,
+      status: "passed",
+      evidence: [`artifacts/${stage.id}-new-candidate.json`],
+      identifiers: identifiers(stage, "new"),
+    }, { now: journey.updated_at });
+  }
+  assert.equal(journey.verdict, "VERTICAL_SLICE_GREEN");
+  assert.equal(journey.stage_results.every((result) =>
+    result.candidate_sha === "c".repeat(40)), true);
+});
+
+test("stops after 45 minutes without new evidence and after 90 minutes on one edge", () => {
+  const preflightStall = applyJourneyTimePolicy(newJourney(), {
+    now: "2026-08-09T00:45:00.000Z",
+  });
+  assert.equal(preflightStall.verdict, "STALLED");
+  assert.equal(preflightStall.edge_control.stop_reason, "no_new_evidence_limit");
+
+  let journey = preflight(newJourney());
+  let evaluated = applyJourneyTimePolicy(journey, {
+    now: "2026-08-09T00:46:00.000Z",
+  });
+  assert.equal(evaluated.verdict, "STALLED");
+  assert.equal(evaluated.edge_control.stop_reason, "no_new_evidence_limit");
+  assert.throws(
+    () => recordJourneyStage(evaluated, {
+      stage_id: evaluated.current_stage_id,
+      status: "passed",
+      evidence: ["artifacts/late-pass.json"],
+      identifiers: identifiers(evaluated.stages[0]),
+    }),
+    /journey work is stopped/i,
+  );
+
+  journey = preflight(newJourney());
+  journey = recordJourneyProgress(journey, {
+    stage_id: journey.current_stage_id,
+    evidence: ["artifacts/new-boundary-trace.json"],
+  }, {
+    now: "2026-08-09T00:45:00.000Z",
+  });
+  evaluated = applyJourneyTimePolicy(journey, {
+    now: "2026-08-09T01:31:00.000Z",
+  });
+  assert.equal(evaluated.verdict, "STALLED");
+  assert.equal(evaluated.edge_control.stop_reason, "edge_time_limit");
+  assert.equal(summarizeJourney(evaluated, { current: true }, {
+    now: "2026-08-09T01:31:00.000Z",
+  }).status, "stalled");
+});
+
+test("does not allow repeated preflight evidence to reset the no-progress timer", () => {
+  const journey = preflightAt(newJourney(), "2026-08-09T00:01:00.000Z", "original");
+  assert.throws(
+    () => preflightAt(journey, "2026-08-09T00:44:00.000Z", "duplicate"),
+    /preflight is immutable once complete/i,
+  );
+  const stalled = applyJourneyTimePolicy(journey, {
+    now: "2026-08-09T00:46:00.000Z",
+  });
+  assert.equal(stalled.verdict, "STALLED");
+  assert.equal(stalled.edge_control.stop_reason, "no_new_evidence_limit");
+  assert.equal(stalled.edge_control.progress_events.length, 1);
+});
+
+test("only genuinely new evidence extends the no-progress window", () => {
+  let journey = preflight(newJourney());
+  journey = recordJourneyProgress(journey, {
+    stage_id: journey.current_stage_id,
+    evidence: ["artifacts/trace-v1.json"],
+  }, {
+    now: "2026-08-09T00:30:00.000Z",
+  });
+  assert.throws(
+    () => recordJourneyProgress(journey, {
+      stage_id: journey.current_stage_id,
+      evidence: ["artifacts/trace-v1.json"],
+    }, {
+      now: "2026-08-09T00:31:00.000Z",
+    }),
+    /genuinely new evidence/i,
+  );
+  const evaluated = applyJourneyTimePolicy(journey, {
+    now: "2026-08-09T01:14:00.000Z",
+  });
+  assert.equal(evaluated.verdict, "INTEGRATION_READY");
+  assert.equal(evaluated.edge_control.last_progress_at, "2026-08-09T00:30:00.000Z");
+});
+
+test("repeating an infrastructure fingerprint twice stops product repair", () => {
+  let journey = preflight(newJourney());
+  const failure = blockedStage(journey, "infrastructure", "supervisor-child-is-dead");
+  journey = recordJourneyStage(journey, failure, {
+    now: "2026-08-09T00:02:00.000Z",
+  });
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "c".repeat(40),
+    regression: "artifacts/supervisor-child-regression.json",
+    checkpoint_evidence: "artifacts/host-reset-v1.json",
+  }, {
+    now: "2026-08-09T00:03:00.000Z",
+  });
+  journey = recordJourneyPreflight(journey, {
+    artifact_digest: "core-artifact-v2",
+    generated_client_digest: "generated-client-v2",
+    migration_head: "migration-head-v1",
+    configuration_digest: "configuration-v1",
+    tls_endpoint: "https://zapna.invalid",
+    tls_valid_until: "2026-08-16T00:00:00.000Z",
+    supervisor_health: "wrapper-healthy-child-dead",
+    evidence: ["artifacts/preflight-v2.json"],
+  }, {
+    now: "2026-08-09T00:04:00.000Z",
+  });
+  journey = recordJourneyStage(journey, {
+    ...failure,
+    stage_id: journey.current_stage_id,
+  }, {
+    now: "2026-08-09T00:05:00.000Z",
+  });
+  assert.equal(journey.verdict, "INFRA_BLOCKED");
+  assert.equal(journey.edge_control.stop_reason, "same_infrastructure_failure_twice");
+  assert.equal(journey.edge_control.repair_attempts, 1);
+  assert.deepEqual(journey.edge_control.reset_counts, [1]);
+  assert.equal(validateJourneyReceipt(buildJourneyReceipt(journey)).length, 0);
+});
+
+test("allows only two repair attempts and one reset in each attempt", () => {
+  let journey = preflight(newJourney());
+  const candidateShas = ["c".repeat(40), "d".repeat(40)];
+  for (let index = 0; index < candidateShas.length; index += 1) {
+    journey = recordJourneyStage(
+      journey,
+      blockedStage(journey, "contract", `distinct-contract-failure-${index + 1}`),
+      { now: `2026-08-09T00:0${index * 3 + 2}:00.000Z` },
+    );
+    journey = rebindJourneyCandidate(journey, {
+      candidate_sha: candidateShas[index],
+      regression: `artifacts/regression-${index + 1}.json`,
+      checkpoint_evidence: `artifacts/reset-${index + 1}.json`,
+    }, {
+      now: `2026-08-09T00:0${index * 3 + 3}:00.000Z`,
+    });
+    journey = preflightAt(
+      journey,
+      `2026-08-09T00:0${index * 3 + 4}:00.000Z`,
+      `v${index + 2}`,
+    );
+  }
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "product", "third-distinct-failure"),
+    { now: "2026-08-09T00:08:00.000Z" },
+  );
+  assert.equal(journey.verdict, "STALLED");
+  assert.equal(journey.edge_control.stop_reason, "repair_attempt_limit");
+  assert.equal(journey.edge_control.repair_attempts, 2);
+  assert.deepEqual(journey.edge_control.reset_counts, [1, 1]);
+
+  const forged = structuredClone(journey);
+  forged.edge_control.reset_counts[1] = 2;
+  assert.equal(
+    validateIntegrationJourney(forged).some((issue) =>
+      issue.includes("per-attempt reset limit")),
+    true,
+  );
+  const weakenedPolicy = structuredClone(journey);
+  weakenedPolicy.time_policy.edge_ceiling_minutes = 900;
+  assert.equal(
+    validateIntegrationJourney(weakenedPolicy).some((issue) =>
+      issue.includes("must remain 90")),
+    true,
+  );
+});
+
+test("classifies external and authority stops without allowing implementation to continue", () => {
+  let external = preflight(newJourney());
+  external = recordJourneyStage(
+    external,
+    blockedStage(external, "external", "provider-credential-unavailable"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  assert.equal(external.verdict, "EXTERNAL_BLOCKED");
+  assert.equal(summarizeJourney(external, { current: true }, {
+    now: "2026-08-09T00:02:00.000Z",
+  }).status, "external_blocked");
+
+  let authority = preflight(newJourney());
+  authority = setJourneyAuthorityGap(authority, {
+    missing_rule: "No accepted rule defines the consumer-visible conflict outcome",
+    requested_owner: "Product owner",
+  }, {
+    now: "2026-08-09T00:02:00.000Z",
+  });
+  assert.equal(authority.verdict, "AUTHORITY_GAP");
+  assert.equal(authority.edge_control.stop_reason, "missing_product_authority");
+  assert.equal(validateJourneyReceipt(buildJourneyReceipt(authority)).length, 0);
+});
+
+test("sanitized receipts reject secret-like evidence", () => {
+  let journey = preflight(newJourney());
+  for (const stage of journey.stages) {
+    journey = recordJourneyStage(journey, {
+      stage_id: stage.id,
+      status: "passed",
+      evidence: [`artifacts/${stage.id}.json`],
+      identifiers: identifiers(stage),
+    }, { now: journey.updated_at });
+  }
+  const receipt = buildJourneyReceipt(journey);
+  receipt.preflight_evidence = ["Authorization: Bearer unsafe-token"];
+  assert.equal(
+    validateJourneyReceipt(receipt).some((issue) => issue.includes("secret or PII")),
+    true,
+  );
+});
+
+test("rejects forged green state and receipts that omit definition stages", () => {
+  let journey = preflight(newJourney());
+  for (const stage of journey.stages) {
+    journey = recordJourneyStage(journey, {
+      stage_id: stage.id,
+      status: "passed",
+      evidence: [`artifacts/${stage.id}.json`],
+      identifiers: identifiers(stage),
+    }, { now: journey.updated_at });
+  }
+  const forgedState = structuredClone(journey);
+  forgedState.stage_results = [];
+  forgedState.current_stage_id = forgedState.stages[0].id;
+  assert.equal(
+    validateIntegrationJourney(forgedState).some((issue) =>
+      issue.includes("VERTICAL_SLICE_GREEN requires")),
+    true,
+  );
+
+  const forgedReceipt = buildJourneyReceipt(journey);
+  forgedReceipt.stage_evidence.pop();
+  assert.equal(
+    validateReceiptAgainstDefinition(forgedReceipt, definition).some((issue) =>
+      issue.includes("every definition stage")),
+    true,
+  );
+});
+
+test("CI accepts only an evidence-only descendant of the exact green candidate", async () => {
+  const root = join(tmpdir(), "zapna-integration-journey", "candidate-binding");
+  await rm(root, { recursive: true, force: true });
+  await mkdir(root, { recursive: true });
+  await git(root, ["init"]);
+  await git(root, ["config", "user.email", "journey-test@zapna.invalid"]);
+  await git(root, ["config", "user.name", "Zapna Journey Test"]);
+  await writeFile(join(root, "README.md"), "# fixture\n");
+  const definitionDirectory = join(root, "tools", "execution-capsules", "journeys");
+  await mkdir(definitionDirectory, { recursive: true });
+  await writeFile(
+    join(definitionDirectory, "operator-import-publish.v1.json"),
+    `${JSON.stringify(definition, null, 2)}\n`,
+  );
+  for (const specPath of definition.current_specs) {
+    const absolute = join(root, ...specPath.split("/"));
+    await mkdir(dirname(absolute), { recursive: true });
+    await writeFile(absolute, "# Current test authority\n");
+  }
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-m", "fixture: baseline"]);
+  const base = await rev(root);
+
+  await mkdir(join(root, "services", "core", "internal", "catalogimport"), { recursive: true });
+  await mkdir(join(root, "apps", "operator-dashboard", "src"), { recursive: true });
+  await writeFile(
+    join(root, "services", "core", "internal", "catalogimport", "apply.go"),
+    "package catalogimport\n",
+  );
+  await writeFile(
+    join(root, "apps", "operator-dashboard", "src", "import.ts"),
+    "export const importFlow = true;\n",
+  );
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-m", "feat: integrate import flow"]);
+  const candidate = await rev(root);
+
+  let journey = createIntegrationJourney(definition, {
+    journey_id: "operator-import-ci",
+    base_sha: base,
+    candidate_sha: candidate,
+    fixture_ref: "sanitized-stock-fixture-v1",
+    fixture_reset_state: "empty-outlet-reset-v1",
+  }, {
+    now: "2026-08-09T00:00:00.000Z",
+  });
+  journey = preflight(journey);
+  for (const stage of journey.stages) {
+    journey = recordJourneyStage(journey, {
+      stage_id: stage.id,
+      status: "passed",
+      evidence: [`artifacts/${stage.id}.json`],
+      identifiers: identifiers(stage),
+    }, { now: journey.updated_at });
+  }
+  const receiptDirectory = join(root, "docs", "agent-evidence", "integration-journeys");
+  await mkdir(receiptDirectory, { recursive: true });
+  await writeFile(
+    join(receiptDirectory, "operator-import-ci.json"),
+    `${JSON.stringify(buildJourneyReceipt(journey), null, 2)}\n`,
+  );
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-m", "evidence: bind green import journey"]);
+  const evidenceHead = await rev(root);
+  const paths = await changedPaths(root, base, evidenceHead);
+  const accepted = await checkChangedJourneyEvidence({
+    root,
+    base,
+    head: evidenceHead,
+    paths,
+    added_paths: paths,
+  });
+  assert.equal(accepted.passed, true);
+  assert.equal(accepted.code, "VERTICAL_SLICE_GREEN");
+
+  await writeFile(
+    join(root, "services", "core", "internal", "catalogimport", "apply.go"),
+    "package catalogimport\n// changed after evidence\n",
+  );
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-m", "fix: mutate candidate after evidence"]);
+  const staleHead = await rev(root);
+  const stale = await checkChangedJourneyEvidence({
+    root,
+    base,
+    head: staleHead,
+    paths: await changedPaths(root, base, staleHead),
+    added_paths: [],
+  });
+  assert.equal(stale.passed, false);
+  assert.equal(stale.code, "JOURNEY_RECEIPT_REQUIRED");
+});
+
+async function git(root, args) {
+  return execFileAsync("git", ["-C", root, ...args], { windowsHide: true });
+}
+
+async function rev(root) {
+  return (await git(root, ["rev-parse", "HEAD"])).stdout.trim();
+}
+
+async function changedPaths(root, base, head) {
+  const output = (await git(root, [
+    "diff",
+    "--name-only",
+    "--diff-filter=ACMRD",
+    `${base}...${head}`,
+  ])).stdout;
+  return output.split(/\r?\n/).filter(Boolean).map((path) => path.replaceAll("\\", "/"));
+}

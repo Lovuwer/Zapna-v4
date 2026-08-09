@@ -184,6 +184,103 @@ test("ambiguous product ownership selects the protected lane", async () => {
   assert.equal(routing.risk_reasons.includes("ambiguous_ownership"), true);
 });
 
+test("emits vertical integration for explicit journeys and cross-owner capability chains", async () => {
+  const policy = await loadAgentRoutingPolicy(repositoryRoot);
+  const explicitJourney = buildTaskRouting({
+    query: {
+      intent: "prove the operator import flow end-to-end",
+      mode: "implement",
+    },
+    candidates: [],
+    warnings: ["no_match"],
+  }, policy);
+  assert.equal(
+    explicitJourney.required_skills.includes("zapna-vertical-integration"),
+    true,
+  );
+
+  const crossOwnerChain = buildTaskRouting({
+    query: {
+      intent: "connect upload creation to catalog approval",
+      mode: "implement",
+    },
+    candidates: [
+      candidate("storage.upload", { module_id: "core.upload" }),
+      candidate("catalog.import-approval", {
+        module_id: "core.catalog-import",
+        confidence: "medium",
+      }),
+    ],
+    warnings: [],
+  }, policy);
+  assert.equal(
+    crossOwnerChain.required_skills.includes("zapna-vertical-integration"),
+    true,
+  );
+});
+
+test("emits vertical integration when an intent names multiple current specs", async () => {
+  const policy = await loadAgentRoutingPolicy(repositoryRoot);
+  const routing = buildTaskRouting({
+    query: {
+      intent: "connect the accepted V2-029 handoff to V2-025",
+      mode: "plan",
+    },
+    current_spec_paths: [
+      "docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md",
+      "docs/specs/V2-029-upload-service.md",
+    ],
+    candidates: [],
+    warnings: ["no_match"],
+  }, policy);
+
+  assert.equal(routing.required_skills.includes("zapna-vertical-integration"), true);
+});
+
+test("does not emit vertical integration for isolated component work", async () => {
+  const policy = await loadAgentRoutingPolicy(repositoryRoot);
+  const routing = buildTaskRouting({
+    query: {
+      intent: "repair upload checksum validation",
+      mode: "implement",
+    },
+    candidates: [candidate("storage.upload", { module_id: "core.upload" })],
+    warnings: [],
+  }, policy);
+
+  assert.equal(routing.required_skills.includes("zapna-vertical-integration"), false);
+});
+
+test("does not treat legacy or unknown V2 identifiers as current specs", async () => {
+  const policy = await loadAgentRoutingPolicy(repositoryRoot);
+  const routing = buildTaskRouting({
+    query: {
+      intent: "compare the legacy V2-001 contract to V2-999 notes",
+      mode: "plan",
+    },
+    current_spec_paths: [],
+    candidates: [],
+    warnings: ["no_match"],
+  }, policy);
+
+  assert.equal(routing.required_skills.includes("zapna-vertical-integration"), false);
+});
+
+test("rejects an invalid vertical integration skill rule", async () => {
+  const policy = await loadAgentRoutingPolicy(repositoryRoot);
+  const invalid = structuredClone(policy);
+  invalid.skill_rules.integration.minimum_capabilities = 1;
+
+  assert.throws(
+    () => buildTaskRouting({
+      query: { intent: "prove an end-to-end flow", mode: "implement" },
+      candidates: [],
+      warnings: ["no_match"],
+    }, invalid),
+    /invalid integration skill rule/,
+  );
+});
+
 test("project agent profiles keep Luna read-only and avoid automatic max effort", async () => {
   const policy = await loadAgentRoutingPolicy(repositoryRoot);
   const serialized = JSON.stringify(policy);
@@ -218,6 +315,12 @@ test("root agent instructions stay below the always-loaded budget", async () => 
     Math.ceil(instructions.length / 4) <= 800,
     true,
     "AGENTS.md must stay within the 800-token approximation",
+  );
+  assert.match(instructions, /repo:journey:check/);
+  assert.match(instructions, /first broken edge/i);
+  await assert.rejects(
+    access(join(repositoryRoot, "docs", "agent-guides", "model-orchestration.md")),
+    /ENOENT/,
   );
 });
 
