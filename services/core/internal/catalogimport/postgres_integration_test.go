@@ -49,7 +49,7 @@ func TestTrustedProfileValidationTransportPostgresIntegration(t *testing.T) {
 	profileID := "25100000-0000-4000-8000-000000000051"
 	seedTrustedProfileValidationTransport(t, ctx, pool, profileID)
 	service := NewService(NewPostgresStore(pool), StaticGuards{
-		CreateEnabled: true, ValidateEnabled: true,
+		CreateEnabled: true, ValidateEnabled: true, ApproveEnabled: true,
 	}, allowingRouteAuthorizer{})
 	scope := integrationScope(integrationCreator, "trusted-profile-validation-transport")
 	runID := "25100000-0000-4000-8000-000000000052"
@@ -85,6 +85,7 @@ func TestTrustedProfileValidationTransportPostgresIntegration(t *testing.T) {
 	if err != nil || replayed != validated {
 		t.Fatalf("trusted validation replay=%#v err=%v, want %#v", replayed, err, validated)
 	}
+	assertTrustedValidationStoredPrivacy(t, ctx, pool, scope, command, validated)
 	page, err := service.Preview(ctx, scope, PreviewQuery{ImportRunID: runID, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +98,367 @@ func TestTrustedProfileValidationTransportPostgresIntegration(t *testing.T) {
 	coordinateDrift.Input.MappingProfile = &MappingProfileBinding{ProfileID: profileID, Version: 2}
 	_, err = service.Validate(ctx, scope, coordinateDrift)
 	assertIdempotencyKeyReuse(t, "trusted profile coordinate drift", err)
+
+	runTrustedProfileValidationNegativeMatrix(t, ctx, pool, service, scope, runID, validated.Version, profileID)
+}
+
+func runTrustedProfileValidationNegativeMatrix(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	service Service,
+	scope Scope,
+	happyRunID string,
+	happyRunVersion uint64,
+	profileID string,
+) {
+	t.Helper()
+	supersedeTrustedValidationFixtureRun(t, ctx, service, scope, happyRunID, happyRunVersion, "trusted-negative-retire-happy")
+
+	baseRunID := "25100000-0000-4000-8000-000000000053"
+	base := createTrustedValidationRun(t, ctx, service, scope, baseRunID, profileID, 1, "trusted-negative-create-base")
+	command := trustedValidationCommand(baseRunID, base.Version, profileID, 1, "trusted-negative-stale-run")
+
+	t.Run("stale_run_version", func(t *testing.T) {
+		stale := command
+		stale.ExpectedRunVersion++
+		_, err := service.Validate(ctx, scope, stale)
+		assertTrustedValidationProblem(t, "stale run version", err, ProblemPreviewStale)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
+	})
+
+	t.Run("stale_parse_coordinate", func(t *testing.T) {
+		stale := command
+		stale.IdempotencyKey = "trusted-negative-stale-parse"
+		stale.Input.ParseRunID = "25100000-0000-4000-8000-000000000054"
+		_, err := service.Validate(ctx, scope, stale)
+		assertTrustedValidationProblem(t, "stale parse coordinate", err, ProblemPreviewStale)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
+	})
+
+	t.Run("stale_profile_coordinate", func(t *testing.T) {
+		stale := command
+		stale.IdempotencyKey = "trusted-negative-stale-profile"
+		stale.Input.MappingProfile = &MappingProfileBinding{ProfileID: profileID, Version: 2}
+		_, err := service.Validate(ctx, scope, stale)
+		assertTrustedValidationProblem(t, "stale profile coordinate", err, ProblemPreviewStale)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, stale, baseRunID, base.Version)
+	})
+
+	t.Run("cross_tenant_concealment", func(t *testing.T) {
+		otherScope := scope
+		otherScope.TenantID = "25100000-0000-4000-8000-000000000099"
+		otherScope.RequestID = uuid.NewString()
+		crossTenant := command
+		crossTenant.IdempotencyKey = "trusted-negative-cross-tenant"
+		crossTenant.Input.TenantID = otherScope.TenantID
+		_, err := service.Validate(ctx, otherScope, crossTenant)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("cross-tenant trusted validation error=%v, want concealed no rows", err)
+		}
+		assertNoTrustedSourceCellMarkers(t, "cross-tenant error", err.Error())
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, otherScope, crossTenant, baseRunID, base.Version)
+	})
+
+	revokeTrustedValidationProfile(t, ctx, pool, profileID)
+	t.Run("revoked_active_profile", func(t *testing.T) {
+		revoked := command
+		revoked.IdempotencyKey = "trusted-negative-revoked-profile"
+		_, err := service.Validate(ctx, scope, revoked)
+		assertTrustedValidationProblem(t, "revoked active profile", err, ProblemMappingProfileRequired)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, revoked, baseRunID, base.Version)
+	})
+
+	supersedeTrustedValidationFixtureRun(t, ctx, service, scope, baseRunID, base.Version, "trusted-negative-retire-base")
+
+	missingProfileID := "25100000-0000-4000-8000-000000000055"
+	seedTrustedValidationProfile(t, ctx, pool, trustedValidationProfileSeed{
+		ProfileID: missingProfileID, MappingRunID: "25100000-0000-4000-8000-000000000050",
+		ProfileVersion: 2, ImportKind: "stock_sheet", State: "active",
+		FieldMapJSON: `{"display_name":"column:1","selling_price_paise":"column:2","stock_quantity":"column:4"}`,
+	})
+	missingRunID := "25100000-0000-4000-8000-000000000056"
+	missing := createTrustedValidationRun(t, ctx, service, scope, missingRunID, missingProfileID, 2, "trusted-negative-create-missing")
+	t.Run("partial_missing_requested_source_value", func(t *testing.T) {
+		missingSource := trustedValidationCommand(missingRunID, missing.Version, missingProfileID, 2, "trusted-negative-missing-source")
+		_, err := service.Validate(ctx, scope, missingSource)
+		assertTrustedValidationProblem(t, "partial missing requested source value", err, ProblemMappingProfileRequired)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, missingSource, missingRunID, missing.Version)
+	})
+
+	supersedeTrustedValidationFixtureRun(t, ctx, service, scope, missingRunID, missing.Version, "trusted-negative-retire-missing")
+
+	wrongKindProfileID := "25100000-0000-4000-8000-000000000058"
+	seedTrustedValidationProfile(t, ctx, pool, trustedValidationProfileSeed{
+		ProfileID: wrongKindProfileID, MappingRunID: "25100000-0000-4000-8000-000000000057",
+		ProfileVersion: 1, ImportKind: "fresh_produce_sheet", State: "active",
+		FieldMapJSON: `{"display_name":"column:1","selling_price_paise":"column:2","stock_quantity":"column:3","pack_size":"column:1","unit":"column:1"}`,
+	})
+	wrongKindRunID := "25100000-0000-4000-8000-000000000059"
+	wrongKind := createTrustedValidationRun(t, ctx, service, scope, wrongKindRunID, wrongKindProfileID, 1, "trusted-negative-create-wrong-kind")
+	t.Run("wrong_import_kind_profile", func(t *testing.T) {
+		wrongProfile := trustedValidationCommand(wrongKindRunID, wrongKind.Version, wrongKindProfileID, 1, "trusted-negative-wrong-kind")
+		_, err := service.Validate(ctx, scope, wrongProfile)
+		assertTrustedValidationProblem(t, "wrong import-kind profile", err, ProblemMappingProfileRequired)
+		assertTrustedValidationFailureInvariant(t, ctx, pool, scope, scope, wrongProfile, wrongKindRunID, wrongKind.Version)
+	})
+}
+
+func createTrustedValidationRun(
+	t *testing.T,
+	ctx context.Context,
+	service Service,
+	scope Scope,
+	runID string,
+	profileID string,
+	profileVersion uint64,
+	idempotencyKey string,
+) ImportRun {
+	t.Helper()
+	created, err := service.Create(ctx, scope, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		MappingProfile:    &MappingProfileBinding{ProfileID: profileID, Version: profileVersion},
+		StockMutationMode: StockMutationModeApply, IdempotencyKey: idempotencyKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.State != ImportRunCreated || created.Version != 1 {
+		t.Fatalf("trusted negative fixture run=%#v, want created version 1", created)
+	}
+	return created
+}
+
+func trustedValidationCommand(
+	runID string,
+	expectedRunVersion uint64,
+	profileID string,
+	profileVersion uint64,
+	idempotencyKey string,
+) ValidateCommand {
+	return ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: expectedRunVersion, IdempotencyKey: idempotencyKey,
+		PreviewSource: ValidationPreviewSourceTrustedMappingProfile,
+		Input: PreviewInput{
+			TenantID: integrationTenant, StoreID: integrationStore, OutletID: integrationOutlet,
+			ParseRunID: integrationParse, ParseRunVersion: 4,
+			MappingProfile:    &MappingProfileBinding{ProfileID: profileID, Version: profileVersion},
+			StockMutationMode: StockMutationModeApply,
+			Rows:              []PreviewRow{},
+		},
+	}
+}
+
+func supersedeTrustedValidationFixtureRun(
+	t *testing.T,
+	ctx context.Context,
+	service Service,
+	scope Scope,
+	runID string,
+	expectedVersion uint64,
+	idempotencyKey string,
+) {
+	t.Helper()
+	superseded, err := service.Supersede(ctx, scope, SupersedeCommand{
+		ImportRunID: runID, ExpectedRunVersion: expectedVersion,
+		IdempotencyKey: idempotencyKey, Reason: "advance trusted validation fixture",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if superseded.State != ImportRunSuperseded || superseded.Version != expectedVersion+1 {
+		t.Fatalf("trusted validation fixture supersede=%#v, want superseded version %d", superseded, expectedVersion+1)
+	}
+}
+
+func assertTrustedValidationProblem(t *testing.T, operation string, err error, want ProblemCode) {
+	t.Helper()
+	assertNoTrustedSourceCellMarkers(t, operation+" error", err.Error())
+	var problem Problem
+	if !errors.As(err, &problem) || problem.Code() != want {
+		t.Fatalf("%s error=%v, want %s", operation, err, want)
+	}
+}
+
+func assertTrustedValidationStoredPrivacy(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	scope Scope,
+	command ValidateCommand,
+	validated ImportRun,
+) {
+	t.Helper()
+	requestHash, err := trustedValidationRequestHash(scope, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedResponse, err := json.Marshal(validated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoTrustedSourceCellMarkers(t, "trusted request hash", requestHash)
+	assertNoTrustedSourceCellMarkers(t, "trusted expected stored response", string(expectedResponse))
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: scope.TenantID, RequestID: uuid.NewString(), ActorID: scope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var storedRequestHash, state string
+		var responseStatus int32
+		var responseBody []byte
+		if err := tx.QueryRow(ctx, `
+			SELECT request_hash, state, response_status, response_body_bytes
+			FROM idempotency_record
+			WHERE tenant_id=$1::uuid AND scope=$2 AND key=$3
+		`, scope.TenantID, validateIdempotencyScope, command.IdempotencyKey).Scan(
+			&storedRequestHash,
+			&state,
+			&responseStatus,
+			&responseBody,
+		); err != nil {
+			return err
+		}
+		if state != idempotency.StateCompleted || responseStatus != 200 ||
+			storedRequestHash != requestHash || string(responseBody) != string(expectedResponse) {
+			return errors.New("trusted validation durable replay record does not match its sealed response contract")
+		}
+		if err := trustedSourceCellMarkerError("trusted idempotency request hash", storedRequestHash); err != nil {
+			return err
+		}
+		if err := trustedSourceCellMarkerError("trusted idempotency stored response", string(responseBody)); err != nil {
+			return err
+		}
+
+		var auditCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM api_audit_log
+			WHERE tenant_id=$1::uuid AND target_id=$2 AND action='catalog_import.validated'
+		`, scope.TenantID, command.ImportRunID).Scan(&auditCount); err != nil {
+			return err
+		}
+		if auditCount != 1 {
+			return fmt.Errorf("trusted validation audit count=%d, want 1", auditCount)
+		}
+		var reason, safeOld, safeNew, safeDiff string
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(reason,''), COALESCE(safe_old::text,''),
+			       COALESCE(safe_new::text,''), COALESCE(safe_diff::text,'')
+			FROM api_audit_log
+			WHERE tenant_id=$1::uuid AND target_id=$2 AND action='catalog_import.validated'
+		`, scope.TenantID, command.ImportRunID).Scan(
+			&reason,
+			&safeOld,
+			&safeNew,
+			&safeDiff,
+		); err != nil {
+			return err
+		}
+		for location, payload := range map[string]string{
+			"trusted validation audit reason":    reason,
+			"trusted validation audit safe_old":  safeOld,
+			"trusted validation audit safe_new":  safeNew,
+			"trusted validation audit safe_diff": safeDiff,
+		} {
+			if err := trustedSourceCellMarkerError(location, payload); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertNoTrustedSourceCellMarkers(t *testing.T, location string, payload string) {
+	t.Helper()
+	if err := trustedSourceCellMarkerError(location, payload); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func trustedSourceCellMarkerError(location string, payload string) error {
+	for _, marker := range []string{"column:", "Trusted Chai", "12.50", `"stock_quantity":"10"`} {
+		if strings.Contains(payload, marker) {
+			return fmt.Errorf("%s exposed a trusted source-cell marker", location)
+		}
+	}
+	return nil
+}
+
+func assertTrustedValidationFailureInvariant(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	ownerScope Scope,
+	callerScope Scope,
+	command ValidateCommand,
+	runID string,
+	wantVersion uint64,
+) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: ownerScope.TenantID, RequestID: uuid.NewString(), ActorID: ownerScope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var state string
+		var version int64
+		var decisionCount, validationAuditCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT state, version
+			FROM catalog_import_run
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, ownerScope.TenantID, ownerScope.StoreID, ownerScope.OutletID, runID).Scan(&state, &version); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM catalog_import_row_decision
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND import_run_id=$4::uuid
+		`, ownerScope.TenantID, ownerScope.StoreID, ownerScope.OutletID, runID).Scan(&decisionCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM api_audit_log
+			WHERE tenant_id=$1::uuid AND target_id=$2 AND action='catalog_import.validated'
+		`, ownerScope.TenantID, runID).Scan(&validationAuditCount); err != nil {
+			return err
+		}
+		if state != string(ImportRunCreated) || version != int64(wantVersion) || decisionCount != 0 || validationAuditCount != 0 {
+			return fmt.Errorf(
+				"trusted validation failure durable effects state=%s version=%d decisions=%d validation_audits=%d",
+				state,
+				version,
+				decisionCount,
+				validationAuditCount,
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: callerScope.TenantID, RequestID: uuid.NewString(), ActorID: callerScope.ActorID,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		var idempotencyCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM idempotency_record
+			WHERE tenant_id=$1::uuid AND scope=$2 AND key=$3
+		`, callerScope.TenantID, validateIdempotencyScope, command.IdempotencyKey).Scan(&idempotencyCount); err != nil {
+			return err
+		}
+		if idempotencyCount != 0 {
+			return fmt.Errorf("trusted validation failure left durable idempotency count=%d", idempotencyCount)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestCatalogIdentityBindingReplayIntegration(t *testing.T) {
@@ -1948,6 +2310,84 @@ func seedTrustedProfileValidationTransport(t *testing.T, ctx context.Context, po
 		`, integrationTenant, integrationStore, integrationOutlet, profileID, integrationParse,
 			"25100000-0000-4000-8000-000000000050", integrationCreator)
 		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+type trustedValidationProfileSeed struct {
+	ProfileID      string
+	MappingRunID   string
+	ProfileVersion int64
+	ImportKind     string
+	State          string
+	FieldMapJSON   string
+}
+
+func seedTrustedValidationProfile(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	seed trustedValidationProfileSeed,
+) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if seed.MappingRunID != "25100000-0000-4000-8000-000000000050" {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO mapping_run (
+				  tenant_id,store_id,outlet_id,mapping_run_id,parse_run_id,import_kind,
+				  sample_hash,input_snapshot_hash,deterministic_rules_version,provider_key,
+				  response_schema_version,provider_outcome,state,state_version,created_by_actor_id
+				) VALUES (
+				  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,
+				  'sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+				  'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+				  'v2-035-deterministic-v1','none','v2-035-mapping-output-v1','not_requested','created',1,$7::text
+				)
+			`, integrationTenant, integrationStore, integrationOutlet, seed.MappingRunID,
+				integrationParse, seed.ImportKind, integrationCreator); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO mapping_profile (
+			  tenant_id,store_id,outlet_id,mapping_profile_id,parse_run_id,import_kind,
+			  profile_version,field_map_json,created_from_run_id,approved_by_actor_id,state,state_version
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::bigint,
+			  $8::jsonb,$9::uuid,$10::text,$11::text,2
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, seed.ProfileID, integrationParse,
+			seed.ImportKind, seed.ProfileVersion, seed.FieldMapJSON, seed.MappingRunID,
+			integrationCreator, seed.State)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func revokeTrustedValidationProfile(t *testing.T, ctx context.Context, pool *pgxpool.Pool, profileID string) {
+	t.Helper()
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		result, err := tx.Exec(ctx, `
+			UPDATE mapping_profile
+			SET state='revoked', state_version=state_version+1, updated_at=statement_timestamp()
+			WHERE tenant_id=$1::uuid AND store_id=$2::uuid AND outlet_id=$3::uuid
+			  AND mapping_profile_id=$4::uuid AND profile_version=1 AND state='active'
+		`, integrationTenant, integrationStore, integrationOutlet, profileID)
+		if err != nil {
+			return err
+		}
+		if result.RowsAffected() != 1 {
+			return fmt.Errorf("revoke trusted validation profile affected=%d", result.RowsAffected())
+		}
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
