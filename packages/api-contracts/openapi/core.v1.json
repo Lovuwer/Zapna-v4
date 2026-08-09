@@ -5588,6 +5588,13 @@
             "minimum": 1,
             "type": "integer"
           },
+          "preview_source": {
+            "enum": [
+              "trusted_mapping_profile"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/CatalogImportPreviewInputRow"
