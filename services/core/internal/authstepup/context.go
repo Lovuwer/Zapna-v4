@@ -141,6 +141,14 @@ func (h ReferenceHasher) DeviceBindingSecretDigest(deviceBindingID string, secre
 	return digestBytesFromReference(h.reference("device_binding_secret", strings.TrimSpace(deviceBindingID)+"\x00"+strings.TrimSpace(secret)))
 }
 
+func (h ReferenceHasher) ProofFlowRefDigest(proofFlowRef string) ([]byte, error) {
+	proofFlowRef = strings.TrimSpace(proofFlowRef)
+	if proofFlowRef == "" {
+		return nil, ErrReferenceHashKeyRequired
+	}
+	return digestBytesFromReference(h.reference("proof_flow_ref", proofFlowRef))
+}
+
 func (h ReferenceHasher) reference(kind string, value string) string {
 	if value == "" || !h.Available() {
 		return ""

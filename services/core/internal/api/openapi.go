@@ -29,6 +29,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	registerV2033ImportParserDocumentationRoutes(app)
 	registerV2050OperatorImportDocumentationRoutes(app)
 	registerV2050AdminDocumentationRoutes(app)
+	registerOwnerOnboardingDocumentationRoutes(app)
 	registerV2026AuthDocumentationRoutes(app)
 	registerV2032SourceTruthDocumentationRoutes(app)
 	applyV2026AuthSchemaConstraints(app)
@@ -921,6 +922,36 @@ type authJWKSOutput struct {
 	Body StepUpJWKS `nameHint:"StepUpJWKS"`
 }
 
+type InitialOwnerSignupStartRequest struct {
+	InviteSecret   string `json:"invite_secret" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$"`
+	OwnerPhoneE164 string `json:"owner_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	ClientSurface  string `json:"client_surface" pattern:"^owner_portal$"`
+}
+
+type InitialOwnerSignupStartResponse struct {
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OTPChallengeID  string `json:"otp_challenge_id"`
+	DeliveryHint    string `json:"delivery_hint"`
+	ExpiresIn       int    `json:"expires_in_seconds" minimum:"1" maximum:"300"`
+	RetryAfter      int    `json:"retry_after_seconds" minimum:"0"`
+	State           string `json:"state" pattern:"^otp_sent$"`
+}
+
+type InitialOwnerSignupStartEnvelope struct {
+	Data InitialOwnerSignupStartResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type initialOwnerSignupStartInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this owner signup start request."`
+	Body           InitialOwnerSignupStartRequest
+}
+
+type initialOwnerSignupStartOutput struct {
+	Status int                             `status:"202"`
+	Body   InitialOwnerSignupStartEnvelope `nameHint:"InitialOwnerSignupStartEnvelope"`
+}
+
 type OTPSendRequest struct {
 	PhoneE164         string `json:"phone_e164"`
 	Purpose           string `json:"purpose"`
@@ -970,10 +1001,10 @@ type AuthSessionContextResponse struct {
 }
 
 type AuthStepUpChallengeCreateRequest struct {
-	ActionKey          string  `json:"action_key"`
-	TargetType         string  `json:"target_type"`
-	TargetID           string  `json:"target_id"`
-	CaseID             *string `json:"case_id"`
+	ActionKey  string  `json:"action_key"`
+	TargetType string  `json:"target_type"`
+	TargetID   string  `json:"target_id"`
+	CaseID     *string `json:"case_id"`
 	// ExpectedVersion is required by resource-bound actions whose registry
 	// metadata enables authoritative version binding. It remains optional for
 	// actor/tenant/case-bound actions that do not have a mutable resource
@@ -1557,7 +1588,7 @@ type CatalogImportRunResponse struct {
 	ApprovedDecisionSetHash string                              `json:"approved_decision_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	IdentityBindingSetHash  string                              `json:"identity_binding_set_hash,omitempty" pattern:"^sha256:[0-9a-f]{64}$"`
 	Summary                 *CatalogImportPreviewSummary        `json:"summary,omitempty"`
-	ActionCoordinates       *CatalogImportActionCoordinates      `json:"action_coordinates,omitempty"`
+	ActionCoordinates       *CatalogImportActionCoordinates     `json:"action_coordinates,omitempty"`
 }
 
 type CatalogImportActionCoordinates struct {
@@ -1844,8 +1875,8 @@ type GetCatalogImportPreviewRequest struct {
 }
 
 type GetCatalogImportRowActionCoordinateRequest struct {
-	ImportRunID  string `path:"import_run_id" required:"true" format:"uuid"`
-	StagedRowID  string `path:"staged_row_id" required:"true" format:"uuid"`
+	ImportRunID string `path:"import_run_id" required:"true" format:"uuid"`
+	StagedRowID string `path:"staged_row_id" required:"true" format:"uuid"`
 }
 
 type recordCatalogImportDecisionInput struct {
@@ -2585,6 +2616,34 @@ func sampleUploadMetadataOutput(kind string, state string, scanState string) *up
 			Meta: sampleResponseMeta(),
 		},
 	}
+}
+
+func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
+	operation := operationWithProblem(
+		ownerSignupStartRouteRecord(),
+		"startInitialOwnerSignup",
+	)
+	operation.DefaultStatus = http.StatusAccepted
+	huma.Register(
+		app,
+		operation,
+		func(context.Context, *initialOwnerSignupStartInput) (*initialOwnerSignupStartOutput, error) {
+			return &initialOwnerSignupStartOutput{
+				Status: http.StatusAccepted,
+				Body: InitialOwnerSignupStartEnvelope{
+					Data: InitialOwnerSignupStartResponse{
+						SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+						OTPChallengeID:  "opaque-proof-flow-ref",
+						DeliveryHint:    "if_allowed",
+						ExpiresIn:       300,
+						RetryAfter:      30,
+						State:           "otp_sent",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
 }
 
 func registerV2026AuthDocumentationRoutes(app huma.API) {

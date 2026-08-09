@@ -620,7 +620,7 @@ func proofPurposeRateLimitMaterial(purpose ProofPurpose) string {
 
 func validateProofPurpose(purpose ProofPurpose) error {
 	switch purpose {
-	case ProofPurposeLogin, ProofPurposeStepUp, ProofPurposePhoneChange, ProofPurposeAccountRecovery:
+	case ProofPurposeLogin, ProofPurposeStepUp, ProofPurposePhoneChange, ProofPurposeAccountRecovery, ProofPurposeInitialOwnerSignup:
 		return nil
 	default:
 		return fmt.Errorf("%w: purpose", ErrRateLimitKeyMaterialMissing)

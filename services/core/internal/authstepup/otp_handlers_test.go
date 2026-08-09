@@ -219,6 +219,33 @@ func TestOTPSendDoesNotDiscloseKnownUnknownOrBlocklistedPhones(t *testing.T) {
 	}
 }
 
+func TestOTPSendAllowsUnknownPhoneOnlyForExplicitRegistration(t *testing.T) {
+	now := otpTestNow()
+	service := testOTPService(t, now, nil)
+	service.AccountResolver.(*fakeOTPAccountResolver).result = OTPAccountLookupResult{Known: false}
+	request := validOTPSendRequest()
+	request.Purpose = ProofPurposeInitialOwnerSignup
+	request.RegisterIfMissing = true
+	request.ClientSurface = "owner_portal"
+	request.TenantHint = "10000000-0000-4000-8000-000000000011"
+
+	result, err := service.SendOTP(context.Background(), request)
+	if err != nil {
+		t.Fatalf("registration SendOTP error = %v", err)
+	}
+	if calls := service.ProofProvider.(*fakeOTPProofProvider).sendCalls; calls != 1 {
+		t.Fatalf("registration provider sends = %d, want 1", calls)
+	}
+	if result.ProofFlowRef == "" || result.DeliveryHint == "" {
+		t.Fatalf("registration response omitted opaque challenge metadata: %#v", result)
+	}
+	store := service.DecisionStore.(*fakeOTPDecisionStore)
+	if store.lastSend.Purpose != ProofPurposeInitialOwnerSignup ||
+		store.lastSend.Status != ProofSendStatusSent {
+		t.Fatalf("registration send decision = %#v", store.lastSend)
+	}
+}
+
 func TestOTPSendAppliesTimingEnvelopeToPublicSuccessPaths(t *testing.T) {
 	now := otpTestNow()
 	for _, tc := range []struct {

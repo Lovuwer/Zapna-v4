@@ -436,7 +436,7 @@ func (s *OTPService) SendOTP(ctx context.Context, request OTPSendRequest) (resul
 		SMSDispatch: s.SMSDispatchGate,
 	}, health)
 
-	dispatchAllowed := policy.ProviderDispatchAllowed && account.Known
+	dispatchAllowed := policy.ProviderDispatchAllowed && (account.Known || request.RegisterIfMissing)
 	if !account.Known && !request.RegisterIfMissing {
 		dispatchAllowed = false
 		policy.Status = ProofSendStatusSuppressed
@@ -888,17 +888,10 @@ func (s *OTPService) newOTPVerifyEvent(name SecurityEventName, request OTPVerify
 }
 
 func (s *OTPService) proofFlowRefDigest(ref string) ([]byte, error) {
-	if strings.TrimSpace(ref) == "" {
-		return nil, errors.New("proof flow ref is required")
-	}
-	hash := ""
-	if s != nil && s.ReferenceHasher.Available() {
-		hash = s.ReferenceHasher.reference("proof_flow_ref", ref)
-	}
-	if hash == "" {
+	if s == nil {
 		return nil, errors.New("reference hasher unavailable")
 	}
-	return decodeHMACReference(hash)
+	return s.ReferenceHasher.ProofFlowRefDigest(ref)
 }
 
 func decodeHMACReference(value string) ([]byte, error) {

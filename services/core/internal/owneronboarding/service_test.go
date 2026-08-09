@@ -4,17 +4,78 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zapna/core/internal/authstepup"
 )
 
 type recordingInvitationStore struct {
 	invitations []Invitation
 	err         error
+}
+
+type recordingSignupStore struct {
+	recordingInvitationStore
+	prepareRequests []PrepareSignupAttemptRequest
+	markRequests    []MarkSignupOTPSentRequest
+	attempt         SignupAttempt
+	prepareErr      error
+	markErr         error
+}
+
+func (s *recordingSignupStore) PrepareSignupAttempt(
+	_ context.Context,
+	request PrepareSignupAttemptRequest,
+) (SignupAttempt, error) {
+	s.prepareRequests = append(s.prepareRequests, request)
+	if s.prepareErr != nil {
+		return SignupAttempt{}, s.prepareErr
+	}
+	if s.attempt.ID != uuid.Nil {
+		return s.attempt, nil
+	}
+	request.Attempt.InvitationID = uuid.MustParse("10000000-0000-4000-8000-000000000010")
+	s.attempt = request.Attempt
+	return s.attempt, nil
+}
+
+func (s *recordingSignupStore) MarkSignupOTPSent(
+	_ context.Context,
+	request MarkSignupOTPSentRequest,
+) error {
+	s.markRequests = append(s.markRequests, request)
+	if s.markErr != nil {
+		return s.markErr
+	}
+	if s.attempt.State == SignupStatePrepared {
+		s.attempt.State = SignupStateOTPSent
+		s.attempt.Version++
+		s.attempt.ProofFlowHash = request.ProofFlowHash
+		s.attempt.OTPExpiresAt = request.OTPExpiresAt
+	}
+	return nil
+}
+
+type recordingOTPStarter struct {
+	requests []authstepup.OTPSendRequest
+	response authstepup.OTPSendResponse
+	err      error
+}
+
+func (s *recordingOTPStarter) SendOTP(
+	_ context.Context,
+	request authstepup.OTPSendRequest,
+) (authstepup.OTPSendResponse, error) {
+	s.requests = append(s.requests, request)
+	if s.err != nil {
+		return authstepup.OTPSendResponse{}, s.err
+	}
+	return s.response, nil
 }
 
 func (s *recordingInvitationStore) CreatePending(_ context.Context, invitation Invitation) error {
@@ -275,5 +336,138 @@ func TestProvisionDurationUsesOneAuthoritativeClockAtMinimumTTL(t *testing.T) {
 	want := now.Truncate(time.Microsecond).Add(MinimumInviteTTL)
 	if !result.ExpiresAt.Equal(want) {
 		t.Fatalf("minimum TTL expiry = %s, want %s", result.ExpiresAt, want)
+	}
+}
+
+func TestStartSignupBindsInviteAndPhoneBeforeStartingIdempotentOTP(t *testing.T) {
+	store := &recordingSignupStore{}
+	otp := &recordingOTPStarter{response: authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-bootstrap-001",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  300,
+		RetryAfterSeconds: 30,
+	}}
+	service, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 10, 2, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	service.newID = func() uuid.UUID {
+		return uuid.MustParse("10000000-0000-4000-8000-000000000011")
+	}
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
+	request := StartSignupRequest{
+		InviteSecret:          secret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "owner-signup-start-001",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-test",
+		ClientFingerprintHash: "fingerprint-owner-bootstrap-001",
+		IdempotencyKey:        "owner-signup-idempotency-001",
+	}
+
+	result, err := service.StartSignup(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SignupAttemptID != "10000000-0000-4000-8000-000000000011" ||
+		result.OTPChallengeID != otp.response.ProofFlowRef ||
+		result.State != SignupStateOTPSent ||
+		result.ExpiresIn != 300 {
+		t.Fatalf("unexpected signup start result %#v", result)
+	}
+	if len(store.prepareRequests) != 1 || len(store.markRequests) != 1 ||
+		len(otp.requests) != 1 {
+		t.Fatalf(
+			"unexpected call counts prepare=%d mark=%d otp=%d",
+			len(store.prepareRequests),
+			len(store.markRequests),
+			len(otp.requests),
+		)
+	}
+	prepared := store.prepareRequests[0]
+	if prepared.InvitationDigest != sha256.Sum256([]byte(secret)) ||
+		prepared.Attempt.PhoneHMAC == ([sha256.Size]byte{}) ||
+		prepared.Attempt.IdempotencyKeyHash != sha256.Sum256([]byte(request.IdempotencyKey)) {
+		t.Fatalf("signup attempt was not bound to digested authority %#v", prepared)
+	}
+	if strings.Contains(string(prepared.Attempt.PhoneHMAC[:]), request.OwnerPhoneE164) {
+		t.Fatal("raw phone reached signup persistence")
+	}
+	sent := otp.requests[0]
+	if sent.PhoneE164 != request.OwnerPhoneE164 ||
+		sent.Purpose != authstepup.ProofPurposeInitialOwnerSignup ||
+		!sent.RegisterIfMissing ||
+		sent.TenantHint != result.SignupAttemptID ||
+		sent.IdempotencyKey != request.IdempotencyKey {
+		t.Fatalf("unexpected OTP start request %#v", sent)
+	}
+	wantProofDigest, err := service.refHasher.ProofFlowRefDigest(otp.response.ProofFlowRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(store.markRequests[0].ProofFlowHash[:], wantProofDigest) {
+		t.Fatal("provider proof reference was not stored as a digest")
+	}
+
+	replayed, err := service.StartSignup(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed != result {
+		t.Fatalf("idempotent replay = %#v, want %#v", replayed, result)
+	}
+	if len(otp.requests) != 2 ||
+		otp.requests[1].IdempotencyKey != otp.requests[0].IdempotencyKey {
+		t.Fatal("replay did not preserve the OTP service idempotency key")
+	}
+}
+
+func TestStartSignupHidesInviteAndPhoneMismatchAndFailsClosedOnProviderError(t *testing.T) {
+	store := &recordingSignupStore{prepareErr: ErrInviteUnavailable}
+	otp := &recordingOTPStarter{}
+	service, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time {
+		return time.Date(2026, 8, 10, 2, 0, 0, 0, time.UTC)
+	}
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
+	request := StartSignupRequest{
+		InviteSecret:   secret,
+		OwnerPhoneE164: "+919876543210",
+		ClientSurface:  "owner_portal",
+		RequestID:      "owner-signup-start-002",
+		IdempotencyKey: "owner-signup-idempotency-002",
+	}
+	if _, err := service.StartSignup(
+		context.Background(),
+		request,
+	); !errors.Is(err, ErrInviteUnavailable) {
+		t.Fatalf("mismatched invite error = %v", err)
+	}
+	if len(otp.requests) != 0 {
+		t.Fatal("OTP dispatch was attempted before invite and phone binding")
+	}
+
+	store.prepareErr = nil
+	store.attempt = SignupAttempt{}
+	otp.err = errors.New("provider unavailable")
+	if _, err := service.StartSignup(
+		context.Background(),
+		request,
+	); !errors.Is(err, ErrSignupUnavailable) {
+		t.Fatalf("provider failure = %v", err)
 	}
 }

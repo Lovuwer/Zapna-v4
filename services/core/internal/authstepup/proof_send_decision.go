@@ -5,10 +5,11 @@ import "time"
 type ProofPurpose string
 
 const (
-	ProofPurposeLogin           ProofPurpose = "login"
-	ProofPurposeStepUp          ProofPurpose = "step_up"
-	ProofPurposePhoneChange     ProofPurpose = "phone_change"
-	ProofPurposeAccountRecovery ProofPurpose = "account_recovery"
+	ProofPurposeLogin              ProofPurpose = "login"
+	ProofPurposeStepUp             ProofPurpose = "step_up"
+	ProofPurposePhoneChange        ProofPurpose = "phone_change"
+	ProofPurposeAccountRecovery    ProofPurpose = "account_recovery"
+	ProofPurposeInitialOwnerSignup ProofPurpose = "initial_owner_signup"
 )
 
 type ProofChannel string

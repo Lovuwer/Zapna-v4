@@ -29,11 +29,15 @@
     {
       "path": "services/core/internal/owneronboarding/service.go",
       "symbol": "NewService"
+    },
+    {
+      "path": "services/core/internal/owneronboarding/service.go",
+      "symbol": "NewSignupService"
     }
   ],
   "preferred_example": {
     "path": "services/core/internal/owneronboarding/service_test.go",
-    "symbol": "TestProvisionInvitePersistsOnlyDigestsAndReturnsSecretOnce"
+    "symbol": "TestStartSignupBindsInviteAndPhoneBeforeStartingIdempotentOTP"
   },
   "authority": [
     {

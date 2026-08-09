@@ -26,6 +26,7 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
+	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
@@ -1399,6 +1400,52 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 		lastLog["actor_id_hash"] == "none" ||
 		lastLog["actor_type"] != "customer" {
 		t.Fatalf("protected route log missing hashed actor/tenant fields: %#v", lastLog)
+	}
+}
+
+func TestServerOwnerSignupRouteUsesInviteBoundService(t *testing.T) {
+	service := &fakeOwnerSignupService{result: owneronboarding.StartSignupResult{
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OTPChallengeID:  "opaque-owner-signup-proof-flow",
+		DeliveryHint:    "if_allowed",
+		ExpiresIn:       300,
+		RetryAfter:      30,
+		State:           owneronboarding.SignupStateOTPSent,
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		OwnerSignupService:     service,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	})
+	body := `{
+		"invite_secret":"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+		"owner_phone_e164":"+919876543210",
+		"client_surface":"owner_portal"
+	}`
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/owner/signup/start",
+		strings.NewReader(body),
+	)
+	request.Header.Set(api.RequestIDHeader, "owner-signup-route-request-v1")
+	request.Header.Set(idempotency.Header, "owner-signup-route-idempotency-v1")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if service.last.InviteSecret == "" ||
+		service.last.OwnerPhoneE164 != "+919876543210" ||
+		service.last.IdempotencyKey != "owner-signup-route-idempotency-v1" {
+		t.Fatalf("owner signup service request = %#v", service.last)
+	}
+	if !strings.Contains(response.Body.String(), `"state":"otp_sent"`) ||
+		strings.Contains(response.Body.String(), "+919876543210") ||
+		strings.Contains(response.Body.String(), service.last.InviteSecret) {
+		t.Fatalf("owner signup response privacy/shape = %s", response.Body.String())
 	}
 }
 
@@ -3606,6 +3653,20 @@ type compatibilityStateResolverFunc func(context.Context, apiversioning.MobileHe
 
 func (fn compatibilityStateResolverFunc) ResolveCompatibilityState(ctx context.Context, mobile apiversioning.MobileHeaders, route apiversioning.RouteContext, environment string) (apiversioning.CompatibilityState, error) {
 	return fn(ctx, mobile, route, environment)
+}
+
+type fakeOwnerSignupService struct {
+	result owneronboarding.StartSignupResult
+	err    error
+	last   owneronboarding.StartSignupRequest
+}
+
+func (s *fakeOwnerSignupService) StartSignup(
+	_ context.Context,
+	request owneronboarding.StartSignupRequest,
+) (owneronboarding.StartSignupResult, error) {
+	s.last = request
+	return s.result, s.err
 }
 
 type fakeHTTPOTPService struct {

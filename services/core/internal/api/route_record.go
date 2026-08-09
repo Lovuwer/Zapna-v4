@@ -578,6 +578,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		metaRouteRecord(http.MethodGet, "/v1/_meta/web-build", "getWebBuild"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/support/blocked-client", "getBlockedClientSupport"),
 		authStepUpJWKSRouteRecord(),
+		ownerSignupStartRouteRecord(),
 		authOTPSendRouteRecord(),
 		authOTPVerifyRouteRecord(),
 		authSessionContextRouteRecord(),
@@ -1279,6 +1280,50 @@ func authStepUpJWKSRouteRecord() RouteRecord {
 	record.ErrorCodes = []string{"rate.limit_exceeded", "auth.step_up_unavailable", "system.internal"}
 	record.GeneratedClientTag = "auth"
 	record.PackageExportName = "getAuthStepUpJWKS"
+	return normalizeRouteRecord(record)
+}
+
+func ownerSignupStartRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/owner/signup/start",
+		"startInitialOwnerSignup",
+		"public.owner.signup.start",
+		AuthClassNone,
+		"public",
+		false,
+	)
+	record.RequestSchema = "InitialOwnerSignupStartRequest"
+	record.ResponseSchema = "InitialOwnerSignupStartEnvelope"
+	record.Example = map[string]any{
+		"signup_attempt_id": "10000000-0000-4000-8000-000000000011",
+		"delivery_hint":     "if_allowed",
+		"state":             "otp_sent",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.IdempotencyScope = "owner.signup.start.v1"
+	record.RateLimitPolicyKey = authRouteMetadata(".otp_send.phone_purpose.10m.v1")
+	record.AuditEvent = "owner.signup.otp_requested"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"onboarding.signup_request_invalid",
+		"onboarding.invite_unavailable",
+		"onboarding.signup_unavailable",
+		"rate.limit_exceeded",
+		"auth.rate_limited",
+		"auth.provider_unavailable_fail_closed",
+		"auth.device_risk_locked",
+		"auth.audit_unavailable",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "onboarding"
+	record.PackageExportName = "startInitialOwnerSignup"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
 	return normalizeRouteRecord(record)
 }
 

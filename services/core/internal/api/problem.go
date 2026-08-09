@@ -131,6 +131,7 @@ func ProblemCodeSpecs() []ProblemCodeSpec {
 		uploadProblemCodeSpecs(),
 		importParserProblemCodeSpecs(),
 		operatorImportProblemCodeSpecs(),
+		ownerOnboardingProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -143,8 +144,17 @@ func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
 		uploadProblemCodeSpecs(),
 		importParserProblemCodeSpecs(),
 		operatorImportProblemCodeSpecs(),
+		ownerOnboardingProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
+}
+
+func ownerOnboardingProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "onboarding.signup_request_invalid", Title: "Invalid owner signup request", Status: 400, Detail: "The owner signup request is invalid."},
+		{Code: "onboarding.invite_unavailable", Title: "Invitation unavailable", Status: 404, Detail: "The invitation is invalid, expired, consumed, revoked, or does not match this owner."},
+		{Code: "onboarding.signup_unavailable", Title: "Owner signup unavailable", Status: 503, Retryable: true, Detail: "Owner signup cannot be completed safely right now."},
+	}
 }
 
 func importParserProblemCodeSpecs() []ProblemCodeSpec {

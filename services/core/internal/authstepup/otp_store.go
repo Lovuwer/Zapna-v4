@@ -350,7 +350,7 @@ func validateOTPVerifiedHandoff(handoff OTPVerifiedHandoff) error {
 		return err
 	}
 	switch handoff.Purpose {
-	case ProofPurposeLogin, ProofPurposeStepUp, ProofPurposePhoneChange, ProofPurposeAccountRecovery:
+	case ProofPurposeLogin, ProofPurposeStepUp, ProofPurposePhoneChange, ProofPurposeAccountRecovery, ProofPurposeInitialOwnerSignup:
 	default:
 		return errors.New("OTP verified handoff purpose is invalid")
 	}

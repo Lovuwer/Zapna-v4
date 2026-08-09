@@ -34,6 +34,7 @@ import (
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/observability"
+	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
@@ -55,6 +56,7 @@ type Options struct {
 	MobileSurfaceRegistered                      MobileSurfaceRegistrationEvaluator
 	WebBuilds                                    map[string]apiversioning.WebBuildPolicy
 	StepUpJWKSProvider                           authstepup.StepUpJWKSProvider
+	OwnerSignupService                           owneronboarding.SignupAPI
 	OTPService                                   authstepup.OTPAPI
 	SessionService                               authstepup.SessionAPI
 	StepUpChallengeService                       authstepup.StepUpChallengeAPI
@@ -908,6 +910,34 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		writeJSON(w, http.StatusOK, jwks)
 	}))
+
+	ownerSignupHandler := owneronboarding.NewHTTPHandler(
+		options.OwnerSignupService,
+		options.Now,
+	)
+	ownerSignupRecord := routeRecords[routeKey(
+		http.MethodPost,
+		"/v1/owner/signup/start",
+	)]
+	registerRuntimeRouteControls(controlPlan, ownerSignupRecord,
+		runtimeControlEvidence(runtimeControlTenant, "invite_phone_binding"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "durable_signup_attempt"),
+		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
+	)
+	router.Post(
+		"/v1/owner/signup/start",
+		withRouteLifecycle(
+			ownerSignupRecord,
+			options,
+			withRouteSecurityControls(
+				ownerSignupRecord,
+				options,
+				routeLimiter,
+				ownerSignupHandler.Start,
+			),
+		),
+	)
 
 	otpHandler := authstepup.NewOTPHTTPHandler(options.OTPService, options.Now)
 	otpSendRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/otp/send")]

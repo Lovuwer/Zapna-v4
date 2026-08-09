@@ -7,11 +7,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -86,6 +91,126 @@ func TestInitialOwnerInvitationMigratesAndRoundTripsThroughForcedRLS(t *testing.
 	if storeCount != 0 {
 		t.Fatalf("invite provisioning created %d store rows before OTP bootstrap", storeCount)
 	}
+	otp := newDurableIntegrationOTPStarter(t, pool, bytes.Repeat([]byte{0x41}, sha256.Size), authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-bootstrap-integration",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  300,
+		RetryAfterSeconds: 30,
+	})
+	signupService, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signup, err := signupService.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:          result.InviteSecret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "owner-bootstrap-integration-otp-start",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-integration",
+		ClientFingerprintHash: "owner-bootstrap-integration-device",
+		IdempotencyKey:        "owner-bootstrap-integration-otp-start-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signup.State != SignupStateOTPSent ||
+		signup.OTPChallengeID != otp.response.ProofFlowRef ||
+		signup.SignupAttemptID == "" {
+		t.Fatalf("durable signup start = %#v", signup)
+	}
+	replayed, err := signupService.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:          result.InviteSecret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "owner-bootstrap-integration-otp-start-replay",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-integration",
+		ClientFingerprintHash: "owner-bootstrap-integration-device",
+		IdempotencyKey:        "owner-bootstrap-integration-otp-start-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed.SignupAttemptID != signup.SignupAttemptID ||
+		replayed.OTPChallengeID != signup.OTPChallengeID {
+		t.Fatalf("signup replay = %#v, want identifiers from %#v", replayed, signup)
+	}
+
+	var unscopedSignupCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM public.initial_owner_signup_attempt
+	`).Scan(&unscopedSignupCount); err != nil {
+		t.Fatal(err)
+	}
+	if unscopedSignupCount != 0 {
+		t.Fatalf("unscoped runtime read exposed %d signup attempts", unscopedSignupCount)
+	}
+	var persistedSignupJSON string
+	if err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "owner-bootstrap-integration-attempt-read",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT json_build_object(
+				'attempt', row_to_json(attempt),
+				'otp_start', row_to_json(otp_start)
+			)::text
+			FROM public.initial_owner_signup_attempt AS attempt
+			LEFT JOIN public.initial_owner_signup_otp_start AS otp_start
+			  ON otp_start.signup_attempt_id = attempt.signup_attempt_id
+			WHERE attempt.signup_attempt_id = $1::uuid
+		`, signup.SignupAttemptID).Scan(&persistedSignupJSON)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{
+		result.InviteSecret,
+		"+919876543210",
+		otp.response.ProofFlowRef,
+	} {
+		if strings.Contains(persistedSignupJSON, forbidden) {
+			t.Fatalf("signup persistence exposed raw sensitive value %q", forbidden)
+		}
+	}
+
+	mutationErr := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "owner-bootstrap-integration-forged-attempt-update",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		forgedPhone := sha256.Sum256([]byte("forged-owner-phone"))
+		_, err := tx.Exec(ctx, `
+			UPDATE public.initial_owner_signup_attempt
+			SET owner_phone_hmac = $2
+			WHERE signup_attempt_id = $1::uuid
+		`, signup.SignupAttemptID, forgedPhone[:])
+		return err
+	})
+	if mutationErr == nil {
+		t.Fatal("runtime could forge the signup phone binding")
+	}
+	callsBeforeMismatch := len(otp.requests)
+	if _, err := signupService.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:   result.InviteSecret,
+		OwnerPhoneE164: "+919876543211",
+		ClientSurface:  "owner_portal",
+		RequestID:      "owner-bootstrap-integration-phone-mismatch",
+		IdempotencyKey: "owner-bootstrap-integration-phone-mismatch",
+	}); !errors.Is(err, ErrInviteUnavailable) {
+		t.Fatalf("phone-mismatched invite start = %v", err)
+	}
+	if len(otp.requests) != callsBeforeMismatch {
+		t.Fatal("phone-mismatched invitation reached OTP dispatch")
+	}
 	if _, err := service.Provision(ctx, ProvisionRequest{
 		SupermarketRef:   "second-supermarket",
 		StoreName:        "Second Supermarket",
@@ -115,10 +240,13 @@ func TestInitialOwnerInvitationMigratesAndRoundTripsThroughForcedRLS(t *testing.
 		t.Fatal("runtime received table-wide invitation update authority")
 	}
 	t.Logf(
-		"safe_invite_receipt invitation_id=%s phone_binding_ref=%s state=%s",
+		"safe_invite_receipt invitation_id=%s phone_binding_ref=%s state=%s signup_attempt_id=%s otp_challenge_id=%s signup_state=%s",
 		status.InvitationID,
 		status.PhoneBindingRef,
 		status.State,
+		signup.SignupAttemptID,
+		signup.OTPChallengeID,
+		signup.State,
 	)
 }
 
@@ -161,6 +289,34 @@ func TestInitialOwnerInvitationUpgradeFromApplied013RepairsAuthority(t *testing.
 
 	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
 		t.Fatal(err)
+	}
+	otp := newDurableIntegrationOTPStarter(t, fixture.Runtime, bytes.Repeat([]byte{0x42}, sha256.Size), authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-bootstrap-upgrade",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  300,
+		RetryAfterSeconds: 30,
+	})
+	signupService, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x42}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signup, err := signupService.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:   result.InviteSecret,
+		OwnerPhoneE164: "+919876543210",
+		ClientSurface:  "owner_portal",
+		RequestID:      "owner-bootstrap-upgrade-otp-start",
+		IdempotencyKey: "owner-bootstrap-upgrade-otp-start-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signup.State != SignupStateOTPSent ||
+		signup.OTPChallengeID != otp.response.ProofFlowRef {
+		t.Fatalf("post-upgrade signup start = %#v", signup)
 	}
 
 	var slot string
@@ -211,4 +367,118 @@ func TestInitialOwnerInvitationUpgradeFromApplied013RepairsAuthority(t *testing.
 	}); !errors.Is(err, ErrInviteAlreadyExists) {
 		t.Fatalf("post-upgrade second bootstrap authority = %v, want singleton rejection", err)
 	}
+}
+
+type durableIntegrationOTPStarter struct {
+	t             *testing.T
+	store         *authstepup.PostgresOTPDecisionStore
+	normalizer    authstepup.IndiaPhoneNormalizer
+	phoneHasher   authstepup.PhoneHasher
+	referenceHash authstepup.ReferenceHasher
+	response      authstepup.OTPSendResponse
+	requests      []authstepup.OTPSendRequest
+	recorded      bool
+}
+
+func newDurableIntegrationOTPStarter(
+	t *testing.T,
+	database db.Beginner,
+	hmacKey []byte,
+	response authstepup.OTPSendResponse,
+) *durableIntegrationOTPStarter {
+	t.Helper()
+	referenceHash, err := authstepup.NewReferenceHasher(hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &durableIntegrationOTPStarter{
+		t:             t,
+		store:         authstepup.NewPostgresOTPDecisionStore(database, audit.NewPostgresWriter(database)),
+		normalizer:    authstepup.NewIndiaPhoneNormalizer(),
+		phoneHasher:   authstepup.NewPhoneHasher(hmacKey),
+		referenceHash: referenceHash,
+		response:      response,
+	}
+}
+
+func (s *durableIntegrationOTPStarter) SendOTP(
+	ctx context.Context,
+	request authstepup.OTPSendRequest,
+) (authstepup.OTPSendResponse, error) {
+	s.t.Helper()
+	s.requests = append(s.requests, request)
+	if s.recorded {
+		return s.response, nil
+	}
+	if request.Purpose != authstepup.ProofPurposeInitialOwnerSignup ||
+		!request.RegisterIfMissing {
+		return authstepup.OTPSendResponse{}, fmt.Errorf("unexpected owner signup OTP request")
+	}
+	phone, err := s.normalizer.Normalize(request.PhoneE164)
+	if err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	phoneHMAC, err := s.phoneHasher.HMAC(phone)
+	if err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	proofFlowHash, err := s.referenceHash.ProofFlowRefDigest(s.response.ProofFlowRef)
+	if err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	expiresAt := now.Add(time.Duration(s.response.ExpiresInSeconds) * time.Second)
+	record, err := authstepup.NewProofSendDecisionRecord(authstepup.ProofSendDecisionInput{
+		ID:                uuid.NewString(),
+		KratosFlowRefHash: proofFlowHash,
+		PhoneHMAC:         phoneHMAC,
+		Purpose:           request.Purpose,
+		Channel:           authstepup.ProofChannelSMS,
+		Status:            authstepup.ProofSendStatusQueued,
+		RiskDecisionID:    uuid.NewString(),
+		CreatedAt:         now,
+		ExpiresAt:         expiresAt,
+	})
+	if err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	ipHash := sha256.Sum256([]byte("owner-signup-integration-ip"))
+	sendEvent, err := authstepup.NewSecurityEvent(authstepup.EventAuthOTPRequested, authstepup.SecurityEventInput{
+		EventID:    uuid.NewString(),
+		PhoneHMAC:  phoneHMAC,
+		IPHash:     ipHash[:],
+		RequestID:  uuid.NewString(),
+		Result:     string(authstepup.ProofSendStatusQueued),
+		ReasonCode: "none",
+		RiskLevel:  "low",
+		CreatedAt:  now,
+		Payload: map[string]any{
+			"purpose":             string(request.Purpose),
+			"retry_after_seconds": s.response.RetryAfterSeconds,
+		},
+	})
+	if err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	if err := s.store.RecordOTPSendDecision(ctx, record, sendEvent); err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	acceptedEvent := sendEvent
+	acceptedEvent.EventID = uuid.NewString()
+	acceptedEvent.RequestID = uuid.NewString()
+	acceptedEvent.Result = string(authstepup.ProofSendStatusSent)
+	acceptedEvent.Payload["result"] = string(authstepup.ProofSendStatusSent)
+	acceptedEvent.Payload["outcome"] = string(authstepup.ProofSendStatusSent)
+	providerRef := sha256.Sum256([]byte("owner-signup-integration-provider-reference"))
+	if err := s.store.RecordOTPSendProviderAccepted(
+		ctx,
+		proofFlowHash,
+		providerRef[:],
+		expiresAt,
+		acceptedEvent,
+	); err != nil {
+		return authstepup.OTPSendResponse{}, err
+	}
+	s.recorded = true
+	return s.response, nil
 }
