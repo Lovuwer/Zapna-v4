@@ -87,6 +87,14 @@ tr:last-child td { border-bottom:0; }
 .boundary-message { max-width:680px; margin:12vh auto; padding:36px; border:1px solid var(--rule); background:var(--surface); }
 .boundary-message h1 { font-size:30px; margin:8px 0; }
 .boundary-message p:not(.eyebrow) { color:var(--muted); line-height:1.5; }
+.sign-in-page { min-height:100vh; display:grid; place-items:center; padding:28px 18px; }
+.sign-in-panel { width:min(100%,480px); border:1px solid var(--rule); background:var(--surface); padding:clamp(24px,5vw,42px); }
+.sign-in-panel h1 { font-size:clamp(30px,5vw,46px); line-height:1; letter-spacing:-.035em; margin:8px 0 12px; }
+.sign-in-form { display:grid; gap:12px; margin-top:26px; }
+.sign-in-form label { font:11px var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.sign-in-form input { min-height:48px; border:1px solid var(--rule-strong); border-radius:2px; background:white; color:var(--ink); padding:0 12px; font:16px var(--mono); }
+.sign-in-message { border-left:3px solid var(--info); background:var(--info-soft); padding:11px 12px; font-size:13px; line-height:1.45; margin:18px 0 0; }
+.sign-in-privacy { color:var(--muted); font:10px/1.55 var(--mono); margin:22px 0 0; }
 .loading-line { width:35%; height:4px; background:var(--action); margin-top:26px; animation:load 1.5s linear infinite; }
 @keyframes load { 50% { opacity:.25; } }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation-duration:.001ms !important; transition-duration:.001ms !important; } }

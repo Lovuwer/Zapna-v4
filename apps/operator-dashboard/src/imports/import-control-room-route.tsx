@@ -6,6 +6,7 @@ import { createOperatorDashboardApiClient } from "../api-client";
 import { parseOperatorRuntimeConfig, type OperatorRuntimeConfig } from "../config/operator-runtime-config";
 import { bootstrapOperatorSession, type BootstrapResult, type DeviceBindingProofSource, type OperatorSession } from "../auth/operator-session-bootstrap";
 import { createOperatorStepUpCoordinator, type StepUpProofEvidenceSource } from "../auth/operator-step-up-coordinator";
+import { readOperatorAuthToken } from "../auth/operator-auth-token";
 import { createImportControlRoomAdapter } from "./import-control-room-adapter";
 import { transferPresignedPost } from "./presigned-post-transfer";
 import { ImportControlRoomController, type ApprovalInputSource } from "./import-control-room-controller";
@@ -32,7 +33,7 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   const api = useMemo(() => runtime ? createOperatorDashboardApiClient({
     baseUrl: runtime.apiOrigin,
     authMode: runtime.authMode,
-    authToken: runtime.authMode === "bearer" ? readHostAuthToken : undefined,
+    authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
     deviceBindingProof: hostCallbacks.deviceBindingProofSource
   }) : null, [hostCallbacks.deviceBindingProofSource, runtime]);
   const adapter = useMemo(() => api && scope && runtime ? createImportControlRoomAdapter(api, { scope, uploadStorageOrigins: runtime.uploadStorageOrigins, production: runtime.production, sourceTransfer: async (target, source, input) => { await transferPresignedPost({ target, source, declaredSizeBytes: input.sizeBytes, declaredContentType: input.contentType, declaredSha256: input.sha256, allowedOrigins: runtime.uploadStorageOrigins, production: runtime.production, signal: input.signal }); } }) : undefined, [api, runtime, scope]);
@@ -57,15 +58,6 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
   if (!bootstrap.ok) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Operator access is unavailable.</h1><p>{bootstrap.failure.code === "capability_denied" ? "This identity does not have the import-control-room capability." : "The protected session could not be confirmed."}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry session</button></section>;
   if (!adapter || !scope) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Import transport is unavailable.</h1><p>The protected generated client could not be composed. No import state was changed.</p></section>;
   return <ConnectedImportControlRoom adapter={adapter} session={bootstrap.session} scope={scope} importRunId={importRunId} hostCallbacks={hostCallbacks} />;
-}
-
-async function readHostAuthToken(): Promise<string | null> {
-  const source = (globalThis as {
-    __ZAPNA_OPERATOR_AUTH_TOKEN_SOURCE__?: () => Promise<unknown>;
-  }).__ZAPNA_OPERATOR_AUTH_TOKEN_SOURCE__;
-  if (typeof source !== "function") return null;
-  const token = await source();
-  return typeof token === "string" && token.trim() !== "" ? token : null;
 }
 
 function ConnectedImportControlRoom(props: {

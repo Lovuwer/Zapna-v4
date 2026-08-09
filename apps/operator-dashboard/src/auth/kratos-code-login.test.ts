@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  completeKratosCodeLogin,
+  KratosCodeLoginError,
+  normalizeIndiaOperatorPhone,
+  startKratosCodeLogin
+} from "./kratos-code-login";
+
+const flow = {
+  id: "flow-owner-login-123",
+  ui: {
+    nodes: [{
+      attributes: {
+        name: "csrf_token",
+        value: ""
+      }
+    }]
+  }
+};
+
+describe("Kratos phone-code login", () => {
+  it("starts a native code flow without persisting or logging the phone", async () => {
+    const requests: Request[] = [];
+    const fetch = vi.fn(async (request: Request) => {
+      requests.push(request);
+      return requests.length === 1
+        ? json(flow, 200)
+        : json(flow, 400);
+    });
+    const result = await startKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test",
+      ownerPhone: "98765 43210",
+      fetch
+    });
+    expect(result).toEqual({ flowId: flow.id, csrfToken: "" });
+    expect(requests.map((request) => [
+      request.method,
+      new URL(request.url).pathname,
+      new URL(request.url).search
+    ])).toEqual([
+      ["GET", "/self-service/login/api", ""],
+      ["POST", "/self-service/login", `?flow=${flow.id}`]
+    ]);
+    expect(await requests[1].clone().json()).toEqual({
+      method: "code",
+      identifier: "+919876543210",
+      csrf_token: ""
+    });
+    expect(requests.every((request) => request.redirect === "error")).toBe(true);
+  });
+
+  it("completes the same native flow and returns only the opaque session", async () => {
+    const fetch = vi.fn(async () => json({
+      session: { id: "session-safe-shape" },
+      session_token: " opaque-session-token "
+    }, 200));
+    await expect(completeKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test",
+      flow: { flowId: flow.id, csrfToken: "" },
+      code: "123456",
+      fetch
+    })).resolves.toEqual({ sessionToken: "opaque-session-token" });
+    const request = fetch.mock.calls[0][0] as Request;
+    expect(await request.clone().json()).toEqual({
+      method: "code",
+      code: "123456",
+      csrf_token: ""
+    });
+  });
+
+  it("maps a rejected code to one safe error", async () => {
+    await expect(completeKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test",
+      flow: { flowId: flow.id, csrfToken: "" },
+      code: "123456",
+      fetch: async () => json(flow, 400)
+    })).rejects.toMatchObject({
+      code: "invalid_code",
+      retryable: false
+    } satisfies Partial<KratosCodeLoginError>);
+  });
+
+  it("fails closed on redirects, cross-origin configuration, and malformed success", async () => {
+    await expect(startKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test/path",
+      ownerPhone: "9876543210",
+      fetch: vi.fn()
+    })).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(startKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test",
+      ownerPhone: "9876543210",
+      fetch: async () => Response.redirect("https://evil.example.test")
+    })).rejects.toMatchObject({ code: "provider_unavailable" });
+    await expect(completeKratosCodeLogin({
+      kratosPublicOrigin: "https://identity.example.test",
+      flow: { flowId: flow.id, csrfToken: "" },
+      code: "123456",
+      fetch: async () => json({ session: {} }, 200)
+    })).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("normalizes only valid Indian mobile numbers", () => {
+    expect(normalizeIndiaOperatorPhone("+91 98765-43210")).toBe("+919876543210");
+    expect(normalizeIndiaOperatorPhone("9876543210")).toBe("+919876543210");
+    expect(() => normalizeIndiaOperatorPhone("1234567890")).toThrow("invalid_input");
+    expect(() => normalizeIndiaOperatorPhone("+1 9876543210")).toThrow("invalid_input");
+  });
+});
+
+function json(value: unknown, status: number): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" }
+  });
+}

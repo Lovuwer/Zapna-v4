@@ -7,9 +7,16 @@ export type OperatorRuntimeConfig = Readonly<{
   production: boolean;
 }>;
 
+export type OperatorLoginRuntimeConfig = Readonly<{
+  authMode: "bearer";
+  kratosPublicOrigin: string;
+  production: boolean;
+}>;
+
 type RuntimeInput = Readonly<{
   apiOrigin?: unknown;
   authMode?: unknown;
+  kratosPublicOrigin?: unknown;
   uploadStorageOrigins?: unknown;
   production?: unknown;
 }>;
@@ -35,6 +42,19 @@ export function parseOperatorRuntimeConfig(input: RuntimeInput = readDeploymentI
   const authMode = parseAuthMode(input.authMode);
   const uploadStorageOrigins = parseStorageOrigins(input.uploadStorageOrigins, production);
   return Object.freeze({ apiOrigin, authMode, uploadStorageOrigins, production });
+}
+
+export function parseOperatorLoginRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorLoginRuntimeConfig {
+  const production = input.production === true || input.production === "true";
+  const authMode = parseAuthMode(input.authMode);
+  if (authMode !== "bearer") {
+    throw new OperatorRuntimeConfigError("login_auth_mode_requires_bearer");
+  }
+  const kratosPublicOrigin = parseCanonicalOrigin(input.kratosPublicOrigin, {
+    production,
+    field: "kratos_public_origin"
+  });
+  return Object.freeze({ authMode, kratosPublicOrigin, production });
 }
 
 export function parseCanonicalOrigin(value: unknown, options: { production: boolean; field?: string }): string {
@@ -85,6 +105,7 @@ function readDeploymentInput(): RuntimeInput {
   return {
     apiOrigin: env?.ZAPNA_OPERATOR_API_ORIGIN,
     authMode: env?.ZAPNA_OPERATOR_AUTH_MODE,
+    kratosPublicOrigin: env?.ZAPNA_OPERATOR_KRATOS_PUBLIC_ORIGIN,
     uploadStorageOrigins: env?.ZAPNA_OPERATOR_UPLOAD_STORAGE_ORIGINS,
     production: env?.NODE_ENV === "production"
   };
