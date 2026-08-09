@@ -202,6 +202,11 @@ export type ImportRunSummary = {
   readonly importRunId: string;
   readonly state: ImportRunState;
   readonly version: number;
+  /** Server-owned validation coordinates; never derive these from staged rows. */
+  readonly parseRunId?: string;
+  readonly parseRunVersion?: number;
+  readonly mappingProfile?: components["schemas"]["CatalogImportMappingProfileBinding"];
+  readonly stockMutationMode?: "apply_stock" | "catalog_only";
   readonly previewHash?: string;
   readonly approvedDecisionSetHash?: string;
   readonly identityBindingSetHash?: string;

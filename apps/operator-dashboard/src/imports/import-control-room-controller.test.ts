@@ -146,6 +146,69 @@ describe("ImportControlRoomController", () => {
     }
   });
 
+  it("restores trusted validation coordinates for a retained created import without reading staged rows", async () => {
+    const mappingProfileId = "33333333-3333-4333-8333-333333333333";
+    const trustedImportRun = {
+      importRunId: id,
+      state: "created" as const,
+      version: 11,
+      parseRunId: parseId,
+      parseRunVersion: 7,
+      mappingProfile: { profile_id: mappingProfileId, version: 5 },
+      stockMutationMode: "apply_stock" as const
+    };
+    const profile = {
+      mappingProfileId,
+      parseRunId: parseId,
+      importKind: "stock_sheet" as const,
+      profileVersion: 5,
+      fieldMap: {
+        display_name: "column:1",
+        selling_price_paise: "column:2",
+        stock_quantity: "column:3"
+      },
+      createdFromRunId: id,
+      state: "active" as const,
+      stateVersion: 9,
+      createdAt: "2026-08-03T00:00:00.000Z",
+      updatedAt: "2026-08-03T00:00:00.000Z"
+    };
+    const listParseRows = vi.fn();
+    const readMappingProfile = vi.fn(async () => ({ ok: true as const, serverVersion: 9, data: { profile } }));
+    const readImportRun = vi.fn()
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 11, data: trustedImportRun })
+      .mockResolvedValueOnce({ ok: true as const, serverVersion: 12, data: { ...trustedImportRun, version: 12 } });
+    const validateImportRun = vi.fn(async () => ({
+      ok: true as const,
+      serverVersion: 12,
+      data: { importRunId: id, state: "created" as const, version: 12 }
+    }));
+    const controller = new ImportControlRoomController({
+      readImportRun,
+      readMappingProfile,
+      listParseRows,
+      validateImportRun
+    } as never, session, { storeId: "store", outletId: "outlet" }, "device", { importRunId: id });
+
+    await controller.refresh();
+    await controller.dispatch({ type: "validate_import_run" });
+
+    expect(readMappingProfile).toHaveBeenCalledWith(expect.objectContaining({ mappingProfileId }));
+    expect(listParseRows).not.toHaveBeenCalled();
+    expect(validateImportRun).toHaveBeenCalledWith(expect.objectContaining({
+      importRunId: id,
+      body: {
+        expected_run_version: 11,
+        parse_run_id: parseId,
+        parse_run_version: 7,
+        mapping_profile: { profile_id: mappingProfileId, version: 5 },
+        preview_source: "trusted_mapping_profile",
+        rows: [],
+        stock_mutation_mode: "apply_stock"
+      }
+    }));
+  });
+
   it("preserves the server parse version when constructing import create", async () => {
     const createImportRun = vi.fn(async () => ({ ok: true as const, serverVersion: 4, data: { importRunId: id, state: "created" as const, version: 4 } }));
     const controller = new ImportControlRoomController({

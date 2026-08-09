@@ -8,6 +8,7 @@ import type {
   ImportPreviewRow,
   ImportRepairCommand,
   ImportRowDecision,
+  ImportRunSummary,
   MappingDecision,
   MappingProfileMutationResult,
   MappingProviderMode,
@@ -563,6 +564,26 @@ export class ImportControlRoomController {
     if (!isPositiveInteger(summary.version) || summary.importRunId !== importRunId) return this.contractFailure(result.serverVersion, "The import run projection is not usable.", importRunId, generation);
     if (summary.version < this.latestImportVersion) return this.completeStaleRefresh(generation);
     this.latestImportVersion = summary.version;
+    const trustedValidation = trustedValidationCoordinates(summary);
+    if (trustedValidation === "invalid" || (summary.state === "created" && trustedValidation === "missing" && (!this.resources.parseRunId || !isPositiveInteger(this.resources.parseRunVersion) || !this.profile))) {
+      return this.contractFailure(summary.version, "The server-owned validation coordinates are incomplete or inconsistent.", importRunId, generation);
+    }
+    if (trustedValidation !== "missing") {
+      this.profile = undefined;
+      const profileResult = await this.extendedPort.readMappingProfile({ mappingProfileId: trustedValidation.mappingProfile.profile_id, signal: this.signal });
+      if (!this.isActive(generation)) return;
+      if (!profileResult.ok) return this.publish(problemProjection(profileResult, importRunId), false, generation);
+      const profile = profileResult.data.profile;
+      if (!validProfileResult(profileResult.data, trustedValidation.mappingProfile.profile_id, trustedValidation.parseRunId) ||
+        profile.profileVersion !== trustedValidation.mappingProfile.version ||
+        profile.state !== "active") {
+        return this.contractFailure(summary.version, "The active mapping profile does not match the server-owned validation coordinates.", importRunId, generation);
+      }
+      this.resources.parseRunId = trustedValidation.parseRunId;
+      this.resources.parseRunVersion = trustedValidation.parseRunVersion;
+      this.resources.stockMutationMode = trustedValidation.stockMutationMode;
+      this.profile = profile;
+    }
     const coordinates = validateActionCoordinates(summary.state, summary.actionCoordinates);
     if (coordinates === "invalid") return this.contractFailure(summary.version, "The server action coordinates are incomplete or inconsistent.", importRunId, generation);
     this.actionCoordinates = coordinates;
@@ -973,6 +994,34 @@ function validProfileResult(result: MappingProfileMutationResult, expectedProfil
     isPositiveInteger(profile.profileVersion) &&
     isPositiveInteger(profile.stateVersion) &&
     Object.keys(profile.fieldMap).length > 0;
+}
+
+type TrustedValidationCoordinates = Readonly<{
+  parseRunId: string;
+  parseRunVersion: number;
+  mappingProfile: components["schemas"]["CatalogImportMappingProfileBinding"];
+  stockMutationMode: "apply_stock" | "catalog_only";
+}>;
+
+function trustedValidationCoordinates(summary: ImportRunSummary): TrustedValidationCoordinates | "missing" | "invalid" {
+  const hasAnyCoordinate = summary.parseRunId !== undefined ||
+    summary.parseRunVersion !== undefined ||
+    summary.mappingProfile !== undefined ||
+    summary.stockMutationMode !== undefined;
+  if (!hasAnyCoordinate) return "missing";
+  const mappingProfile = summary.mappingProfile;
+  if (!isUUID(summary.parseRunId) ||
+    !isPositiveInteger(summary.parseRunVersion) ||
+    !mappingProfile ||
+    !isUUID(mappingProfile.profile_id) ||
+    !isPositiveInteger(mappingProfile.version) ||
+    (summary.stockMutationMode !== "apply_stock" && summary.stockMutationMode !== "catalog_only")) return "invalid";
+  return {
+    parseRunId: summary.parseRunId,
+    parseRunVersion: summary.parseRunVersion,
+    mappingProfile,
+    stockMutationMode: summary.stockMutationMode
+  };
 }
 
 function validPreviewForRun(preview: ImportPreviewPage, summary: { importRunId: string; version: number; previewHash?: string }): boolean {

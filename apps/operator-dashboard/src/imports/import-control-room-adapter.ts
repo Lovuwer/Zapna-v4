@@ -470,7 +470,19 @@ function mapSuggestion(data: components["schemas"]["MappingSuggestionResponse"],
 }
 
 function mapImportRun(data: components["schemas"]["CatalogImportRunResponse"]): ImportRunSummary {
-  return { importRunId: data.import_run_id, state: data.state, version: data.version, ...(data.preview_hash ? { previewHash: data.preview_hash } : {}), ...(data.approved_decision_set_hash ? { approvedDecisionSetHash: data.approved_decision_set_hash } : {}), ...(data.identity_binding_set_hash ? { identityBindingSetHash: data.identity_binding_set_hash } : {}), ...(data.action_coordinates ? { actionCoordinates: data.action_coordinates } : {}) };
+  return {
+    importRunId: data.import_run_id,
+    state: data.state,
+    version: data.version,
+    ...(data.parse_run_id !== undefined ? { parseRunId: data.parse_run_id } : {}),
+    ...(data.parse_run_version !== undefined ? { parseRunVersion: data.parse_run_version } : {}),
+    ...(data.mapping_profile !== undefined ? { mappingProfile: data.mapping_profile } : {}),
+    ...(data.stock_mutation_mode !== undefined ? { stockMutationMode: data.stock_mutation_mode } : {}),
+    ...(data.preview_hash ? { previewHash: data.preview_hash } : {}),
+    ...(data.approved_decision_set_hash ? { approvedDecisionSetHash: data.approved_decision_set_hash } : {}),
+    ...(data.identity_binding_set_hash ? { identityBindingSetHash: data.identity_binding_set_hash } : {}),
+    ...(data.action_coordinates ? { actionCoordinates: data.action_coordinates } : {})
+  };
 }
 
 function mapPreview(
