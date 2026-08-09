@@ -694,6 +694,27 @@ GRANT EXECUTE ON FUNCTION public.owner_signup_commit(
   UUID, BYTEA, TEXT
 ) TO zapna_core_runtime;
 
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF to_regrole('zapna_core_owner') IS NOT NULL THEN
+    ALTER FUNCTION public.owner_signup_reserve(UUID, TEXT)
+      OWNER TO zapna_core_owner;
+    ALTER FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
+      OWNER TO zapna_core_owner;
+    REVOKE ALL ON FUNCTION public.owner_signup_reserve(UUID, TEXT)
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    REVOKE ALL ON FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.owner_signup_reserve(UUID, TEXT)
+      TO zapna_core_runtime;
+    GRANT EXECUTE ON FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
+      TO zapna_core_runtime;
+  END IF;
+END
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
 -- Verification claims and receipts are security evidence. Reverse them only
 -- through a separately reviewed forward migration.
