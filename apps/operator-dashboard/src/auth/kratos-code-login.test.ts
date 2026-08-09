@@ -21,7 +21,8 @@ const flow = {
 describe("Kratos phone-code login", () => {
   it("starts a native code flow without persisting or logging the phone", async () => {
     const requests: Request[] = [];
-    const fetch = vi.fn(async (request: Request) => {
+    const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
+      const request = input instanceof Request ? input : new Request(input);
       requests.push(request);
       return requests.length === 1
         ? json(flow, 200)
@@ -30,7 +31,7 @@ describe("Kratos phone-code login", () => {
     const result = await startKratosCodeLogin({
       kratosPublicOrigin: "https://identity.example.test",
       ownerPhone: "98765 43210",
-      fetch
+      fetch: fetchMock as typeof globalThis.fetch
     });
     expect(result).toEqual({ flowId: flow.id, csrfToken: "" });
     expect(requests.map((request) => [
@@ -50,18 +51,21 @@ describe("Kratos phone-code login", () => {
   });
 
   it("completes the same native flow and returns only the opaque session", async () => {
-    const fetch = vi.fn(async () => json({
-      session: { id: "session-safe-shape" },
-      session_token: " opaque-session-token "
-    }, 200));
+    const requests: Request[] = [];
+    const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
+      requests.push(input instanceof Request ? input : new Request(input));
+      return json({
+        session: { id: "session-safe-shape" },
+        session_token: " opaque-session-token "
+      }, 200);
+    });
     await expect(completeKratosCodeLogin({
       kratosPublicOrigin: "https://identity.example.test",
       flow: { flowId: flow.id, csrfToken: "" },
       code: "123456",
-      fetch
+      fetch: fetchMock as typeof globalThis.fetch
     })).resolves.toEqual({ sessionToken: "opaque-session-token" });
-    const request = fetch.mock.calls[0][0] as Request;
-    expect(await request.clone().json()).toEqual({
+    expect(await requests[0].clone().json()).toEqual({
       method: "code",
       code: "123456",
       csrf_token: ""
