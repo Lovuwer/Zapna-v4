@@ -63,6 +63,11 @@ var catalogMigrationCutoverRelations = []string{
 	v2025ApprovalEvidenceRelation,
 }
 
+var ownerOnboardingAuthCutoverRelations = []string{
+	"auth_proof_send_decision",
+	"auth_otp_verified_handoff",
+}
+
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
 	"catalog_import_approve",
@@ -374,6 +379,9 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	}
 	if err := applyFocusedOwnershipAndACL(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
+	}
+	if err := validateOwnerOnboardingAuthOwnership(ctx, transaction, ownerRole); err != nil {
+		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
 	if err := applyCatalogMigrationOwnership(ctx, transaction, config); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errDatabaseOperation, err)
@@ -1679,7 +1687,8 @@ func validateOwnerHasNoUnmanagedAuthority(
 						'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
 						'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
 						'outlet', 'product', 'listing', 'catalog_publish_ledger',
-						'catalog_publish_approval_evidence'
+						'catalog_publish_approval_evidence', 'auth_proof_send_decision',
+						'auth_otp_verified_handoff'
 					)
 				))
 				OR EXISTS (
@@ -1694,7 +1703,8 @@ func validateOwnerHasNoUnmanagedAuthority(
 								'upload_guard_policy', 'api_namespace_registry', 'api_route_version',
 								'stock_import_parse_run', 'stock_import_staged_row', 'import_parser_guard_policy',
 								'outlet', 'product', 'listing', 'catalog_publish_ledger',
-								'catalog_publish_approval_evidence'
+								'catalog_publish_approval_evidence', 'auth_proof_send_decision',
+								'auth_otp_verified_handoff'
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type = 'SELECT' AND NOT acl.is_grantable)
@@ -1972,7 +1982,8 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 				'api_namespace_registry', 'api_route_version', 'stock_import_parse_run', 'stock_import_staged_row',
 				'import_parser_guard_policy', 'store', 'outlet', 'product', 'listing', 'catalog_publish_ledger',
 				'catalog_publish_approval_evidence',
-				'auth_actor_capability', 'auth_step_up_action'
+				'auth_actor_capability', 'auth_step_up_action', 'auth_proof_send_decision',
+				'auth_otp_verified_handoff'
 			))
 		ORDER BY 1
 	`)
@@ -2104,6 +2115,8 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.upload_guard_policy OWNER TO " + ownerRole,
 			"ALTER TABLE public.api_namespace_registry OWNER TO " + ownerRole,
 			"ALTER TABLE public.api_route_version OWNER TO " + ownerRole,
+			"ALTER TABLE public.auth_proof_send_decision OWNER TO " + ownerRole,
+			"ALTER TABLE public.auth_otp_verified_handoff OWNER TO " + ownerRole,
 			"GRANT REFERENCES ON public.store, public.listing TO " + ownerRole,
 		}},
 		{"database_acl", []string{
@@ -2144,6 +2157,40 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 		if err := afterAuthorityMutation(config, class.name); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateOwnerOnboardingAuthOwnership(
+	ctx context.Context,
+	database catalogQuerier,
+	expectedOwner string,
+) error {
+	var (
+		count int
+		exact bool
+	)
+	if err := database.QueryRowContext(ctx, `
+		SELECT
+			pg_catalog.count(*),
+			COALESCE(pg_catalog.bool_and(
+				owner.rolname = $2
+				AND relation.relkind = 'r'
+				AND relation.relrowsecurity
+				AND relation.relforcerowsecurity
+			), false)
+		FROM pg_catalog.pg_class AS relation
+		JOIN pg_catalog.pg_namespace AS namespace
+		  ON namespace.oid = relation.relnamespace
+		JOIN pg_catalog.pg_roles AS owner
+		  ON owner.oid = relation.relowner
+		WHERE namespace.nspname = 'public'
+		  AND relation.relname = ANY($1::text[])
+	`, pqTextArray(ownerOnboardingAuthCutoverRelations), expectedOwner).Scan(&count, &exact); err != nil {
+		return fmt.Errorf("inspect owner-onboarding auth migration ownership: %w", err)
+	}
+	if count != len(ownerOnboardingAuthCutoverRelations) || !exact {
+		return errors.New("owner-onboarding auth migration ownership contract failed")
 	}
 	return nil
 }
