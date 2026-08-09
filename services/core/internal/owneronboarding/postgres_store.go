@@ -135,6 +135,9 @@ func (s *PostgresStore) PrepareSignupAttempt(
 		ActorID:   OnboardingActorID,
 	}, func(ctx context.Context, tx db.Tx) error {
 		var inviteExpiresAt time.Time
+		// Keep the invitation immutable to the runtime role. PostgreSQL row
+		// locks require UPDATE privilege, so the append-only signup-attempt
+		// uniqueness constraint serializes concurrent starts instead.
 		if err := tx.QueryRow(ctx, `
 			SELECT invitation_id, expires_at
 			FROM public.initial_owner_invitation
@@ -142,7 +145,6 @@ func (s *PostgresStore) PrepareSignupAttempt(
 			  AND owner_phone_hmac = $2
 			  AND state = $3
 			  AND expires_at > $4
-			FOR SHARE
 		`,
 			request.InvitationDigest[:],
 			request.Attempt.PhoneHMAC[:],
