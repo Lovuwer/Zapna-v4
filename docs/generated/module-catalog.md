@@ -2,7 +2,7 @@
 
 # Zapna Module Capability Catalog
 
-Catalog digest: `ce319df581c7c36582a5551935fd364ee342dc50e179635d9916ee1c77fd0c49`
+Catalog digest: `a0b042575a8e690d67efc6c94643ea855af9b5e275c9a72230e5f656d8fda015`
 
 `docs/specs/` is the current product-spec authority. Root `specs/` is legacy and excluded.
 
@@ -14,6 +14,7 @@ Catalog digest: `ce319df581c7c36582a5551935fd364ee342dc50e179635d9916ee1c77fd0c4
 | `core.db` | Backend/Data | `data.tenant-transaction`<br>`data.rls-context` | `services/core/internal/db/tenant_context.go#WithTenant` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.idempotency` | Backend | `request.idempotency` | `services/core/internal/idempotency/postgres_store.go#NewPostgresStore` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.observability` | Backend/SRE | `privacy.pii-log-scrubbing` | `services/core/internal/observability/logging.go#ScrubLogFields` | `docs/architecture/agent-context-and-capability-reuse.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
+| `core.owner-onboarding` | Backend/Identity | `onboarding.initial-owner-bootstrap` | `services/core/internal/owneronboarding/service.go#NewService` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md` |
 | `core.store-payments` | Backend/Payments | `payment.razorpay` | `services/core/internal/storepayments/razorpay_http.go#NewRazorpayHTTPClient` | `docs/specs/V2-012-razorpay-full-integration.md` |
 | `core.uploads` | Backend/Storage | `storage.upload`<br>`storage.upload-safety` | `services/core/internal/uploads/store.go#NewUploadService` | `docs/specs/V2-029-upload-service.md` |
 | `packages.api-client-ts` | Backend/Web/Mobile | `api.generated-client` | `packages/api-client-ts/src/index.ts#createZapnaApiClient` | `docs/plans/V2-050/V2-050-00-plan-index.md` |
