@@ -43,6 +43,62 @@ func TestPostgresIntegration(t *testing.T) {
 	runPostgresWorkflowIntegration(t)
 }
 
+func TestTrustedProfileValidationTransportPostgresIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := catalogImportIntegrationFixture(t, "trusted-profile-validation-transport")
+	profileID := "25100000-0000-4000-8000-000000000051"
+	seedTrustedProfileValidationTransport(t, ctx, pool, profileID)
+	service := NewService(NewPostgresStore(pool), StaticGuards{
+		CreateEnabled: true, ValidateEnabled: true,
+	}, allowingRouteAuthorizer{})
+	scope := integrationScope(integrationCreator, "trusted-profile-validation-transport")
+	runID := "25100000-0000-4000-8000-000000000052"
+	created, err := service.Create(ctx, scope, CreateCommand{
+		ImportRunID: runID, ParseRunID: integrationParse, ParseRunVersion: 4,
+		MappingProfile:    &MappingProfileBinding{ProfileID: profileID, Version: 1},
+		StockMutationMode: StockMutationModeApply, IdempotencyKey: "trusted-profile-create-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := ValidateCommand{
+		ImportRunID: runID, ExpectedRunVersion: created.Version,
+		IdempotencyKey: "trusted-profile-validate-1",
+		PreviewSource:  ValidationPreviewSourceTrustedMappingProfile,
+		Input: PreviewInput{
+			TenantID: integrationTenant, StoreID: integrationStore, OutletID: integrationOutlet,
+			ParseRunID: integrationParse, ParseRunVersion: 4,
+			MappingProfile:    &MappingProfileBinding{ProfileID: profileID, Version: 1},
+			StockMutationMode: StockMutationModeApply,
+			Rows:              []PreviewRow{},
+		},
+	}
+	validated, err := service.Validate(ctx, scope, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validated.State != ImportRunPreviewReady || validated.Version != created.Version+2 ||
+		!validSHA256Digest(validated.PreviewHash) || !validSHA256Digest(validated.ApprovedDecisionSetHash) {
+		t.Fatalf("trusted validation result=%#v", validated)
+	}
+	replayed, err := service.Validate(ctx, scope, command)
+	if err != nil || replayed != validated {
+		t.Fatalf("trusted validation replay=%#v err=%v, want %#v", replayed, err, validated)
+	}
+	page, err := service.Preview(ctx, scope, PreviewQuery{ImportRunID: runID, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 1 || page.Rows[0].Candidate.Fields[CandidateFieldProductName] != "Trusted Chai" ||
+		page.Rows[0].Candidate.Fields[CandidateFieldSellingPricePaise] != "1250" {
+		t.Fatalf("trusted preview rows=%#v", page.Rows)
+	}
+	coordinateDrift := command
+	coordinateDrift.Input.MappingProfile = &MappingProfileBinding{ProfileID: profileID, Version: 2}
+	_, err = service.Validate(ctx, scope, coordinateDrift)
+	assertIdempotencyKeyReuse(t, "trusted profile coordinate drift", err)
+}
+
 func TestCatalogIdentityBindingReplayIntegration(t *testing.T) {
 	runPostgresWorkflowIntegration(t)
 }
@@ -1849,7 +1905,72 @@ func seedCatalogImportParse(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	seedCatalogImportParseWithRows(t, ctx, pool, nil)
 }
 
+func seedTrustedProfileValidationTransport(t *testing.T, ctx context.Context, pool *pgxpool.Pool, profileID string) {
+	t.Helper()
+	seedCatalogImportParseWithPrimaryRow(t, ctx, pool, nil,
+		[]byte(`["display_name","selling_price_paise","stock_quantity"]`),
+		[]byte(`{"display_name":"Trusted Chai","selling_price_paise":"12.50","stock_quantity":"10"}`),
+		[]byte(`{"product_name":"Trusted Chai"}`),
+	)
+	err := coredb.WithTenant(ctx, pool, coredb.TenantContext{
+		TenantID: integrationTenant, RequestID: uuid.NewString(), ActorID: integrationCreator,
+	}, func(ctx context.Context, tx coredb.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO auth_actor_capability (actor_id,tenant_id,capability,source,status,granted_at)
+			VALUES ($1::uuid,$2::uuid,'catalog.import.validate','tenant_membership','active',statement_timestamp())
+		`, integrationCreator, integrationTenant); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO mapping_run (
+			  tenant_id,store_id,outlet_id,mapping_run_id,parse_run_id,import_kind,
+			  sample_hash,input_snapshot_hash,deterministic_rules_version,provider_key,
+			  response_schema_version,provider_outcome,state,state_version,created_by_actor_id
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,'stock_sheet',
+			  'sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+			  'sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
+			  'v2-035-deterministic-v1','none','v2-035-mapping-output-v1','not_requested','created',1,$6::text
+			)
+		`, integrationTenant, integrationStore, integrationOutlet,
+			"25100000-0000-4000-8000-000000000050", integrationParse, integrationCreator); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO mapping_profile (
+			  tenant_id,store_id,outlet_id,mapping_profile_id,parse_run_id,import_kind,
+			  profile_version,field_map_json,created_from_run_id,approved_by_actor_id,state,state_version
+			) VALUES (
+			  $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,'stock_sheet',1,
+			  '{"display_name":"column:1","selling_price_paise":"column:2","stock_quantity":"column:3"}'::jsonb,
+			  $6::uuid,$7::text,'active',2
+			)
+		`, integrationTenant, integrationStore, integrationOutlet, profileID, integrationParse,
+			"25100000-0000-4000-8000-000000000050", integrationCreator)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedCatalogImportParseWithRows(t *testing.T, ctx context.Context, pool *pgxpool.Pool, extraRows []PreviewRow) {
+	seedCatalogImportParseWithPrimaryRow(t, ctx, pool, extraRows,
+		[]byte(`["product_name"]`),
+		[]byte(`{"product_name":"Chai"}`),
+		[]byte(`{"product_name":"Chai"}`),
+	)
+}
+
+func seedCatalogImportParseWithPrimaryRow(
+	t *testing.T,
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	extraRows []PreviewRow,
+	primarySourceColumns []byte,
+	primaryRawValues []byte,
+	primaryNormalizedValues []byte,
+) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO auth_actor_identity (
@@ -1939,9 +2060,9 @@ func seedCatalogImportParseWithRows(t *testing.T, ctx context.Context, pool *pgx
 			TenantID: tenantID, StoreID: storeID, OutletID: outletID,
 			ParseRunID: parseRunID, StagedRowID: stagedRowID,
 			SourceSheetName: "Sheet1", SourceRowNumber: 2,
-			SourceColumnsJson:    []byte(`["product_name"]`),
-			RawValuesJson:        []byte(`{"product_name":"Chai"}`),
-			NormalizedValuesJson: []byte(`{"product_name":"Chai"}`),
+			SourceColumnsJson:    primarySourceColumns,
+			RawValuesJson:        primaryRawValues,
+			NormalizedValuesJson: primaryNormalizedValues,
 			ParserErrorsJson:     []byte(`[]`),
 			RowHash:              "sha256:" + strings.Repeat("b", 64), RowState: "staged",
 		}); err != nil {

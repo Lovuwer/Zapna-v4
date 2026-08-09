@@ -161,6 +161,49 @@ func TestCatalogImportHTTPValidatePathVersionStaleAndScopedDecision(t *testing.T
 	}
 }
 
+func TestTrustedProfileValidationTransportHTTPRejectsInvalidShapesBeforeService(t *testing.T) {
+	fixture := newCatalogImportHTTPFixture()
+	fixture.request.Actor.Capabilities = []string{string(CapabilityValidate)}
+	runID := "44444444-4444-4444-8444-444444444444"
+	profile := `"mapping_profile":{"profile_id":"77777777-7777-4777-8777-777777777777","version":1}`
+	prefix := `{"expected_run_version":1,"parse_run_id":"55555555-5555-4555-8555-555555555555","parse_run_version":1,"stock_mutation_mode":"catalog_only","preview_source":"trusted_mapping_profile",` + profile
+
+	request := func(body string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		httpRequest := httptest.NewRequest(http.MethodPost, "/v1/catalog-import/runs/"+runID+"/validate", bytes.NewBufferString(body))
+		httpRequest.Header.Set(idempotency.Header, "catalog-http-trusted-profile")
+		httpRequest = withCatalogImportHTTPURLParam(httpRequest, "import_run_id", runID)
+		fixture.handlers.ValidateRun(response, httpRequest)
+		return response
+	}
+
+	accepted := request(prefix + `,"rows":[]}`)
+	if accepted.Code != http.StatusOK || fixture.service.validateCalls != 1 {
+		t.Fatalf("literal trusted empty rows response=%d calls=%d body=%s", accepted.Code, fixture.service.validateCalls, accepted.Body.String())
+	}
+
+	for _, malformed := range []struct {
+		name string
+		body string
+	}{
+		{name: "omitted rows", body: prefix + `}`},
+		{name: "null rows", body: prefix + `,"rows":null}`},
+		{name: "unknown source", body: strings.Replace(prefix, `"trusted_mapping_profile"`, `"untrusted_browser_rows"`, 1) + `,"rows":[]}`},
+		{name: "nonempty rows", body: prefix + `,"rows":[{"coordinate":{"source_sheet_name":"Sheet1","source_row_number":2,"staged_row_id":"66666666-6666-4666-8666-666666666666","row_sha256":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"decision":"hold","decision_version":1}]}`},
+		{name: "missing profile", body: `{"expected_run_version":1,"parse_run_id":"55555555-5555-4555-8555-555555555555","parse_run_version":1,"stock_mutation_mode":"catalog_only","preview_source":"trusted_mapping_profile","rows":[]}`},
+		{name: "zero profile version", body: strings.Replace(prefix, `"version":1`, `"version":0`, 1) + `,"rows":[]}`},
+	} {
+		t.Run(malformed.name, func(t *testing.T) {
+			before := fixture.service.validateCalls
+			response := request(malformed.body)
+			assertCatalogImportHTTPProblem(t, response, http.StatusBadRequest, "request.validation_failed")
+			if fixture.service.validateCalls != before {
+				t.Fatalf("invalid trusted shape reached service: before=%d after=%d", before, fixture.service.validateCalls)
+			}
+		})
+	}
+}
+
 func TestCatalogImportHTTPProtectedRouteDenialPrecedesIdempotency(t *testing.T) {
 	fixture := newCatalogImportHTTPFixture()
 	fixture.request.Actor.Capabilities = []string{string(CapabilityApprove)}

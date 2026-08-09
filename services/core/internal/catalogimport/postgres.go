@@ -667,6 +667,25 @@ func workflowRequestHash(domain string, scope Scope, fields ...[]byte) (string, 
 	return domainHash(domain, scopedFields...)
 }
 
+func trustedValidationRequestHash(scope Scope, command ValidateCommand) (string, error) {
+	profile := command.Input.MappingProfile
+	if profile == nil {
+		return "", invalidDomainValue("mapping_profile", "required")
+	}
+	return workflowRequestHash(
+		"zapna.catalog-import.validate-trusted-mapping-profile-request.v1",
+		scope,
+		[]byte(command.ImportRunID),
+		uint64Bytes(command.ExpectedRunVersion),
+		[]byte(command.Input.ParseRunID),
+		uint64Bytes(command.Input.ParseRunVersion),
+		[]byte(command.Input.StockMutationMode),
+		[]byte(profile.ProfileID),
+		uint64Bytes(profile.Version),
+		[]byte(command.PreviewSource),
+	)
+}
+
 func decisionRequestHash(scope Scope, command DecisionCommand) (string, error) {
 	candidateBytes := []byte("absent")
 	if command.ApprovedCandidate != nil {
@@ -878,19 +897,30 @@ func (store *PostgresStore) Validate(
 ) (ImportRun, error) {
 	var result ImportRun
 	err := store.withTenant(ctx, scope, func(ctx context.Context, tx db.Tx, queries *db.Queries, ids postgresScope) error {
-		provenanceHash, err := previewProvenanceHash(preview)
-		if err != nil {
-			return err
+		if !command.PreviewSource.Valid() {
+			return invalidDomainValue("preview_source", "unsupported")
 		}
-		requestHash, err := workflowRequestHash(
-			"zapna.catalog-import.validate-request.v1",
-			scope,
-			[]byte(command.ImportRunID),
-			uint64Bytes(command.ExpectedRunVersion),
-			[]byte(preview.PreviewHash),
-			[]byte(preview.ApprovedRowsHash),
-			[]byte(provenanceHash),
-		)
+		trusted := command.PreviewSource == ValidationPreviewSourceTrustedMappingProfile
+		var provenanceHash string
+		var requestHash string
+		var err error
+		if trusted {
+			requestHash, err = trustedValidationRequestHash(scope, command)
+		} else {
+			provenanceHash, err = previewProvenanceHash(preview)
+			if err != nil {
+				return err
+			}
+			requestHash, err = workflowRequestHash(
+				"zapna.catalog-import.validate-request.v1",
+				scope,
+				[]byte(command.ImportRunID),
+				uint64Bytes(command.ExpectedRunVersion),
+				[]byte(preview.PreviewHash),
+				[]byte(preview.ApprovedRowsHash),
+				[]byte(provenanceHash),
+			)
+		}
 		if err != nil {
 			return err
 		}
@@ -908,6 +938,13 @@ func (store *PostgresStore) Validate(
 			record,
 			200,
 			func(value ImportRun) bool {
+				if trusted {
+					return value.ImportRunID == command.ImportRunID &&
+						value.State == ImportRunPreviewReady &&
+						value.Version == command.ExpectedRunVersion+2 &&
+						validSHA256Digest(value.PreviewHash) &&
+						validSHA256Digest(value.ApprovedDecisionSetHash)
+				}
 				return value.ImportRunID == command.ImportRunID &&
 					value.State == ImportRunPreviewReady &&
 					value.Version == command.ExpectedRunVersion+2 &&
@@ -932,7 +969,20 @@ func (store *PostgresStore) Validate(
 		if err != nil {
 			return err
 		}
-		if locked.Version != int64(command.ExpectedRunVersion) ||
+		if trusted {
+			profile := command.Input.MappingProfile
+			if profile == nil ||
+				locked.Version != int64(command.ExpectedRunVersion) ||
+				locked.ParseRunVersion != int64(command.Input.ParseRunVersion) ||
+				postgresUUIDString(locked.ParseRunID) != command.Input.ParseRunID ||
+				locked.StockMutationMode != string(command.Input.StockMutationMode) ||
+				!locked.MappingProfileID.Valid || !locked.MappingProfileVersion.Valid ||
+				postgresUUIDString(locked.MappingProfileID) != profile.ProfileID ||
+				locked.MappingProfileVersion.Int64 != int64(profile.Version) ||
+				(locked.State != string(ImportRunCreated) && locked.State != string(ImportRunValidationFailed)) {
+				return stalePreviewProblem()
+			}
+		} else if locked.Version != int64(command.ExpectedRunVersion) ||
 			locked.ParseRunVersion != int64(preview.ParseRunVersion) ||
 			postgresUUIDString(locked.ParseRunID) != preview.ParseRunID ||
 			(locked.State != string(ImportRunCreated) && locked.State != string(ImportRunValidationFailed)) {
@@ -951,11 +1001,19 @@ func (store *PostgresStore) Validate(
 		if err != nil {
 			return err
 		}
-		if trustedPreview.PreviewHash != preview.PreviewHash ||
-			trustedPreview.ApprovedRowsHash != preview.ApprovedRowsHash {
-			return stalePreviewProblem()
+		if trusted {
+			preview = trustedPreview
+			provenanceHash, err = previewProvenanceHash(preview)
+			if err != nil {
+				return err
+			}
+		} else {
+			if trustedPreview.PreviewHash != preview.PreviewHash ||
+				trustedPreview.ApprovedRowsHash != preview.ApprovedRowsHash {
+				return stalePreviewProblem()
+			}
+			preview = trustedPreview
 		}
-		preview = trustedPreview
 		if _, err := queries.TransitionCatalogImportRun(ctx, tx, transitionParams(
 			ids,
 			importRunID,

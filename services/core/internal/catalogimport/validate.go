@@ -5,10 +5,21 @@ import (
 	"strings"
 )
 
+type ValidationPreviewSource string
+
+const (
+	ValidationPreviewSourceTrustedMappingProfile ValidationPreviewSource = "trusted_mapping_profile"
+)
+
+func (source ValidationPreviewSource) Valid() bool {
+	return source == "" || source == ValidationPreviewSourceTrustedMappingProfile
+}
+
 type ValidateCommand struct {
 	ImportRunID        string
 	ExpectedRunVersion uint64
 	IdempotencyKey     string
+	PreviewSource      ValidationPreviewSource
 	Input              PreviewInput
 }
 
@@ -48,11 +59,49 @@ func (service *workflowService) Validate(ctx context.Context, scope Scope, comma
 		command.Input.OutletID != normalizedScope.OutletID {
 		return ImportRun{}, invalidDomainValue("preview_scope", "scope_mismatch")
 	}
+	if !command.PreviewSource.Valid() {
+		return ImportRun{}, invalidDomainValue("preview_source", "unsupported")
+	}
+	if command.PreviewSource == ValidationPreviewSourceTrustedMappingProfile {
+		if err := normalizeTrustedValidationInput(&command.Input); err != nil {
+			return ImportRun{}, err
+		}
+		return service.store.Validate(ctx, normalizedScope, command, Preview{})
+	}
 	preview, err := BuildPreview(command.Input)
 	if err != nil {
 		return ImportRun{}, err
 	}
 	return service.store.Validate(ctx, normalizedScope, command, preview)
+}
+
+func normalizeTrustedValidationInput(input *PreviewInput) error {
+	var err error
+	if input.ParseRunID, err = normalizeUUID("parse_run_id", input.ParseRunID); err != nil {
+		return err
+	}
+	if input.ParseRunVersion == 0 {
+		return invalidDomainValue("parse_run_version", "zero_version")
+	}
+	if !input.StockMutationMode.Valid() {
+		return invalidDomainValue("stock_mutation_mode", "unsupported")
+	}
+	if input.MappingProfile == nil {
+		return invalidDomainValue("mapping_profile", "required")
+	}
+	if input.MappingProfile.ProfileID, err = normalizeUUID("mapping_profile.profile_id", input.MappingProfile.ProfileID); err != nil {
+		return err
+	}
+	if input.MappingProfile.Version == 0 {
+		return invalidDomainValue("mapping_profile.version", "zero_version")
+	}
+	if input.Rows == nil {
+		return invalidDomainValue("rows", "required")
+	}
+	if len(input.Rows) != 0 {
+		return invalidDomainValue("rows", "trusted_source_requires_empty")
+	}
+	return nil
 }
 
 func (service *workflowService) Preview(ctx context.Context, scope Scope, query PreviewQuery) (PreviewPage, error) {

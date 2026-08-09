@@ -8,6 +8,7 @@ import (
 
 type recordingWorkflowStore struct {
 	created         CreateCommand
+	validated       ValidateCommand
 	preview         Preview
 	decision        DecisionCommand
 	identityBinding BindCatalogIdentityCommand
@@ -22,7 +23,8 @@ func (store *recordingWorkflowStore) Create(_ context.Context, _ Scope, command 
 func (store *recordingWorkflowStore) ReadRun(_ context.Context, _ Scope, query ReadRunQuery) (ImportRunDetail, error) {
 	return ImportRunDetail{ImportRunID: query.ImportRunID, State: ImportRunPreviewReady, Version: 1}, nil
 }
-func (store *recordingWorkflowStore) Validate(_ context.Context, _ Scope, _ ValidateCommand, preview Preview) (ImportRun, error) {
+func (store *recordingWorkflowStore) Validate(_ context.Context, _ Scope, command ValidateCommand, preview Preview) (ImportRun, error) {
+	store.validated = command
 	store.preview = preview
 	return ImportRun{State: ImportRunPreviewReady, Version: 2, PreviewHash: preview.PreviewHash}, nil
 }
@@ -87,6 +89,117 @@ func TestValidateBuildsDeterministicPreview(t *testing.T) {
 	}
 	if store.preview.PreviewHash != second.PreviewHash {
 		t.Fatalf("preview hash drift: %q != %q", store.preview.PreviewHash, second.PreviewHash)
+	}
+}
+
+func TestTrustedProfileValidationTransportServiceBypassesClientPreview(t *testing.T) {
+	store := &recordingWorkflowStore{}
+	service := NewService(store, StaticGuards{ValidateEnabled: true}, allowingRouteAuthorizer{})
+	input := validPreviewInput()
+	input.Rows = []PreviewRow{}
+	input.MappingProfile = &MappingProfileBinding{
+		ProfileID: "77777777-7777-4777-8777-777777777777",
+		Version:   1,
+	}
+	_, err := service.Validate(context.Background(), validScope(), ValidateCommand{
+		ImportRunID:        "44444444-4444-4444-8444-444444444444",
+		ExpectedRunVersion: 1,
+		IdempotencyKey:     "trusted-profile-validate-1",
+		PreviewSource:       ValidationPreviewSourceTrustedMappingProfile,
+		Input:               input,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.preview.PreviewHash != "" || store.preview.ApprovedRowsHash != "" ||
+		store.preview.MappingProfile != nil || len(store.preview.Rows) != 0 {
+		t.Fatalf("trusted validation constructed a client preview: %#v", store.preview)
+	}
+	if store.validated.PreviewSource != ValidationPreviewSourceTrustedMappingProfile ||
+		store.validated.Input.MappingProfile == nil ||
+		store.validated.Input.MappingProfile.ProfileID != input.MappingProfile.ProfileID ||
+		store.validated.Input.MappingProfile.Version != input.MappingProfile.Version ||
+		store.validated.Input.Rows == nil || len(store.validated.Input.Rows) != 0 {
+		t.Fatalf("trusted validation command drifted: %#v", store.validated)
+	}
+}
+
+func TestTrustedProfileValidationTransportRequestHashBindsCoordinatesWithoutRows(t *testing.T) {
+	command := ValidateCommand{
+		ImportRunID:        "44444444-4444-4444-8444-444444444444",
+		ExpectedRunVersion: 1,
+		PreviewSource:       ValidationPreviewSourceTrustedMappingProfile,
+		Input: PreviewInput{
+			ParseRunID:        "55555555-5555-4555-8555-555555555555",
+			ParseRunVersion:   1,
+			StockMutationMode: StockMutationModeCatalogOnly,
+			MappingProfile: &MappingProfileBinding{
+				ProfileID: "77777777-7777-4777-8777-777777777777",
+				Version:   1,
+			},
+		},
+	}
+	first, err := trustedValidationRequestHash(validScope(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, variant := range map[string]ValidateCommand{
+		"import run": func() ValidateCommand {
+			next := command
+			next.ImportRunID = "88888888-8888-4888-8888-888888888888"
+			return next
+		}(),
+		"run version": func() ValidateCommand { next := command; next.ExpectedRunVersion = 2; return next }(),
+		"parse run": func() ValidateCommand {
+			next := command
+			next.Input.ParseRunID = "99999999-9999-4999-8999-999999999999"
+			return next
+		}(),
+		"parse version": func() ValidateCommand { next := command; next.Input.ParseRunVersion = 2; return next }(),
+		"stock mode": func() ValidateCommand {
+			next := command
+			next.Input.StockMutationMode = StockMutationModeApply
+			return next
+		}(),
+		"profile id": func() ValidateCommand {
+			next := command
+			profile := *next.Input.MappingProfile
+			profile.ProfileID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+			next.Input.MappingProfile = &profile
+			return next
+		}(),
+		"profile version": func() ValidateCommand {
+			next := command
+			profile := *next.Input.MappingProfile
+			profile.Version = 2
+			next.Input.MappingProfile = &profile
+			return next
+		}(),
+		"source": func() ValidateCommand { next := command; next.PreviewSource = ""; return next }(),
+	} {
+		next, hashErr := trustedValidationRequestHash(validScope(), variant)
+		if hashErr != nil {
+			t.Fatalf("%s hash: %v", name, hashErr)
+		}
+		if next == first {
+			t.Fatalf("%s did not change trusted request hash", name)
+		}
+	}
+	rowVariant := command
+	rowVariant.Input.Rows = []PreviewRow{{Candidate: NormalizedCandidate{Fields: map[CandidateField]string{CandidateFieldProductName: "source-value-must-not-hash"}}}}
+	withoutRows, err := trustedValidationRequestHash(validScope(), rowVariant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withoutRows != first {
+		t.Fatalf("trusted request hash included caller rows: %q != %q", withoutRows, first)
+	}
+	legacy, err := workflowRequestHash("zapna.catalog-import.validate-request.v1", validScope(), []byte(command.ImportRunID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy == first {
+		t.Fatalf("trusted and legacy validation hash domains matched: %q", first)
 	}
 }
 

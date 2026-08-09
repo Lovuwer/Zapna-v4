@@ -126,7 +126,8 @@ type validateBody struct {
 	ParseRunVersion    uint64                 `json:"parse_run_version"`
 	MappingProfile     *MappingProfileBinding `json:"mapping_profile,omitempty"`
 	StockMutationMode  StockMutationMode      `json:"stock_mutation_mode"`
-	Rows               []PreviewRow           `json:"rows"`
+	PreviewSource      ValidationPreviewSource `json:"preview_source,omitempty"`
+	Rows               *[]PreviewRow          `json:"rows"`
 }
 
 type previewCursor struct {
@@ -323,12 +324,21 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 	}
 	runID := strings.TrimSpace(chi.URLParam(r, "import_run_id"))
 	if !canonicalCatalogUUID(runID) || body.ExpectedRunVersion == 0 || !canonicalCatalogUUID(body.ParseRunID) || body.ParseRunVersion == 0 ||
-		!body.StockMutationMode.Valid() || !validMappingProfileBinding(body.MappingProfile) {
+		!body.StockMutationMode.Valid() || !validMappingProfileBinding(body.MappingProfile) || !body.PreviewSource.Valid() {
 		writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
 		return
 	}
-	for index := range body.Rows {
-		row := &body.Rows[index]
+	var rows []PreviewRow
+	if body.Rows != nil {
+		rows = *body.Rows
+	}
+	if body.PreviewSource == ValidationPreviewSourceTrustedMappingProfile &&
+		(body.Rows == nil || len(rows) != 0 || body.MappingProfile == nil) {
+		writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
+		return
+	}
+	for index := range rows {
+		row := &rows[index]
 		if !canonicalCatalogUUID(row.Coordinate.StagedRowID) || row.DecisionVersion == 0 || !row.Decision.Valid() {
 			writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
 			return
@@ -350,10 +360,11 @@ func (handlers *HTTPHandlers) ValidateRun(w http.ResponseWriter, r *http.Request
 	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayValidate, handlers.meta(request.RequestID))
 	result, err := handlers.config.Service.Validate(serviceCtx, request.scope(), ValidateCommand{
 		ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion,
+		PreviewSource: body.PreviewSource,
 		IdempotencyKey: key, Input: PreviewInput{
 			TenantID: request.Scope.TenantID, StoreID: request.Scope.StoreID, OutletID: request.Scope.OutletID,
 			ParseRunID: body.ParseRunID, ParseRunVersion: body.ParseRunVersion, MappingProfile: body.MappingProfile,
-			StockMutationMode: body.StockMutationMode, Rows: body.Rows,
+			StockMutationMode: body.StockMutationMode, Rows: rows,
 		},
 	})
 	if err != nil {
