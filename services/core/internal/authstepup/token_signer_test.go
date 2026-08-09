@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zapna/core/internal/authstepup/stagingproof"
 )
 
 func TestTokenSignerIssuesEdDSAJWTAfterDurableState(t *testing.T) {
@@ -69,32 +71,28 @@ func TestTokenSignerRejectsBeforeDurableChallengeProofAndTokenRows(t *testing.T)
 	}
 }
 
-func TestTokenSignerTransactionBoundStagingProof(t *testing.T) {
+func TestTokenSignerRejectsFullyMatchingCallerCreatedTransactionProof(t *testing.T) {
 	now := tokenTestNow()
 	input := validTokenIssueInput(now)
 	input.TokenRowDurablyStored = false
 	jtiHash := testDigest("transaction-bound-jti")
-	proof := newStepUpTokenRowStagingProof(tokenIssueRecordForSignerTest(input, jtiHash))
-
-	issued, err := tokenTestSigner(now).SignTransactionBound(context.Background(), input, jtiHash, proof)
+	store := NewPostgresStepUpChallengeStore(nil, nil)
+	signer, err := store.BindTransactionBoundTokenSigner(rawTokenTestSigner(now, "kid-current", "v2-026-step-up-token-test-key"))
 	if err != nil {
-		t.Fatalf("SignTransactionBound: %v", err)
+		t.Fatalf("BindTransactionBoundTokenSigner: %v", err)
 	}
-	if issued.Compact == "" {
-		t.Fatalf("SignTransactionBound returned empty compact token")
+	callerAuthority, err := stagingproof.NewAuthority()
+	if err != nil {
+		t.Fatalf("NewAuthority: %v", err)
 	}
-}
+	forged, err := callerAuthority.Issue(stepUpTokenStagingPayload(tokenIssueRecordForSignerTest(input, jtiHash)))
+	if err != nil {
+		t.Fatalf("Issue forged proof: %v", err)
+	}
+	proof := stepUpTokenRowStagingProof{sealed: forged}
 
-func TestTokenSignerRejectsForgedTransactionProof(t *testing.T) {
-	now := tokenTestNow()
-	input := validTokenIssueInput(now)
-	input.TokenRowDurablyStored = false
-	jtiHash := testDigest("transaction-bound-jti")
-	proof := newStepUpTokenRowStagingProof(tokenIssueRecordForSignerTest(input, jtiHash))
-	proof.issue.TargetHash = "v1:test:forged"
-
-	if _, err := tokenTestSigner(now).SignTransactionBound(context.Background(), input, jtiHash, proof); !errors.Is(err, ErrStepUpTokenStateRequired) {
-		t.Fatalf("SignTransactionBound forged proof err = %v, want ErrStepUpTokenStateRequired", err)
+	if _, err := signer.SignTransactionBound(context.Background(), input, jtiHash, proof); !errors.Is(err, ErrStepUpTokenStateRequired) {
+		t.Fatalf("SignTransactionBound fully matching caller proof err = %v, want ErrStepUpTokenStateRequired", err)
 	}
 }
 
@@ -176,11 +174,26 @@ func tokenTestSigningKeyWithID(keyID string, seedMaterial string) StepUpSigningK
 	}
 }
 
+var tokenTestStagingAuthority = func() *stagingproof.Authority {
+	authority, err := stagingproof.NewAuthority()
+	if err != nil {
+		panic(err)
+	}
+	return authority
+}()
+
 func tokenTestSigner(now time.Time) StepUpTokenSigner {
 	return tokenTestSignerWithKey(now, "kid-current", "v2-026-step-up-token-test-key")
 }
 
 func tokenTestSignerWithKey(now time.Time, keyID string, seedMaterial string) StepUpTokenSigner {
+	signer := rawTokenTestSigner(now, keyID, seedMaterial)
+	signer.transactionProofVerifier = tokenTestStagingAuthority.Verifier()
+	signer.transactionProofBound = true
+	return signer
+}
+
+func rawTokenTestSigner(now time.Time, keyID string, seedMaterial string) StepUpTokenSigner {
 	signer, err := NewStepUpTokenSigner(StepUpTokenSignerConfig{
 		Issuer: tokenTestIssuer,
 		Key:    tokenTestSigningKeyWithID(keyID, seedMaterial),

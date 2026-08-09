@@ -1619,6 +1619,7 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 	idempotencyStore := idempotency.NewPostgresStore(pool)
 	peppers := newProductionAuthPepperProvider(config.AuthReferenceHMACSecret)
 	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
+	challengeStore := authstepup.NewPostgresStepUpChallengeStore(pool, postgresAudit)
 	var tokenSigner authstepup.StepUpTokenIssuer
 	if config.StepUpSigningKeyConfigured && strings.TrimSpace(config.StepUpTokenIssuer) != "" {
 		signer, err := authstepup.NewStepUpTokenSigner(authstepup.StepUpTokenSignerConfig{
@@ -1629,10 +1630,14 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		if err != nil {
 			log.Printf("V2-026 auth step-up token signer unavailable: %v", err)
 		} else {
-			tokenSigner = signer
+			boundSigner, bindErr := challengeStore.BindTransactionBoundTokenSigner(signer)
+			if bindErr != nil {
+				log.Printf("V2-026 auth step-up transaction signer unavailable: %v", bindErr)
+			} else {
+				tokenSigner = boundSigner
+			}
 		}
 	}
-	challengeStore := authstepup.NewPostgresStepUpChallengeStore(pool, postgresAudit)
 	return &authstepup.StepUpChallengeService{
 		AdapterContext: &authstepup.AdapterContextService{
 			Store:               store,

@@ -740,7 +740,7 @@ func (s observingTokenSigner) SignTransactionBound(ctx context.Context, input St
 	if s.signed != nil {
 		*s.signed = true
 	}
-	if s.signedAfterStore != nil && proof.valid() {
+	if s.signedAfterStore != nil && proof.present() {
 		*s.signedAfterStore = true
 	}
 	return s.delegate.SignTransactionBound(ctx, input, jtiHash, proof)

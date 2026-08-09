@@ -1,7 +1,6 @@
 package authstepup
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup/stagingproof"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
@@ -155,43 +155,52 @@ type StepUpTokenIssueRecord struct {
 	ProofVerifiedAt    time.Time
 }
 
-type stepUpTokenRowStagingMarker struct{}
-
 type stepUpTokenRowStagingProof struct {
-	marker *stepUpTokenRowStagingMarker
-	issue  StepUpTokenIssueRecord
+	sealed stagingproof.Proof
 }
 
 type StepUpTokenIssueFinalizer func(context.Context, stepUpTokenRowStagingProof) (SignedStepUpToken, StepUpChallengeIdempotencyCompletion, error)
 
-func newStepUpTokenRowStagingProof(issue StepUpTokenIssueRecord) stepUpTokenRowStagingProof {
-	return stepUpTokenRowStagingProof{
-		marker: &stepUpTokenRowStagingMarker{},
-		issue:  issue,
+func stepUpTokenStagingPayload(issue StepUpTokenIssueRecord) stagingproof.Payload {
+	return stagingproof.Payload{
+		JTIHash:            append([]byte(nil), issue.JTIHash...),
+		ChallengeID:        issue.ChallengeID,
+		SessionID:          issue.SessionID,
+		DeviceBindingID:    issue.DeviceBindingID,
+		TenantID:           issue.TenantID,
+		ActionKey:          issue.ActionKey,
+		Capability:         issue.Capability,
+		TargetHash:         issue.TargetHash,
+		ChallengeNonceHash: issue.ChallengeNonceHash,
+		RegistryVersion:    issue.RegistryVersion,
+		Status:             issue.Status,
+		IssuedAtUnixMicro:  issue.IssuedAt.UTC().UnixMicro(),
+		ExpiresAtUnixMicro: issue.ExpiresAt.UTC().UnixMicro(),
+		ProofAtUnixMicro:   issue.ProofVerifiedAt.UTC().UnixMicro(),
 	}
 }
 
-func (proof stepUpTokenRowStagingProof) valid() bool {
-	return proof.marker != nil && len(proof.issue.JTIHash) == 32
+func stepUpTokenStagingPayloadForInput(input StepUpTokenIssueInput, jtiHash []byte) stagingproof.Payload {
+	return stagingproof.Payload{
+		JTIHash:            append([]byte(nil), jtiHash...),
+		ChallengeID:        input.ChallengeID,
+		SessionID:          input.SessionID,
+		DeviceBindingID:    input.DeviceBindingID,
+		TenantID:           input.TenantID,
+		ActionKey:          input.ActionKey,
+		Capability:         input.Capability,
+		TargetHash:         input.TargetHash,
+		ChallengeNonceHash: input.NonceHash,
+		RegistryVersion:    input.RegistryVersion,
+		Status:             StepUpTokenStatusIssued,
+		IssuedAtUnixMicro:  input.IssuedAt.UTC().UnixMicro(),
+		ExpiresAtUnixMicro: input.ExpiresAt.UTC().UnixMicro(),
+		ProofAtUnixMicro:   input.ProofVerifiedAt.UTC().UnixMicro(),
+	}
 }
 
-func (proof stepUpTokenRowStagingProof) matches(input StepUpTokenIssueInput, jtiHash []byte) bool {
-	issue := proof.issue
-	return proof.valid() &&
-		bytes.Equal(issue.JTIHash, jtiHash) &&
-		issue.ChallengeID == input.ChallengeID &&
-		issue.SessionID == input.SessionID &&
-		issue.DeviceBindingID == input.DeviceBindingID &&
-		issue.TenantID == input.TenantID &&
-		issue.ActionKey == input.ActionKey &&
-		issue.Capability == input.Capability &&
-		issue.TargetHash == input.TargetHash &&
-		issue.ChallengeNonceHash == input.NonceHash &&
-		issue.RegistryVersion == input.RegistryVersion &&
-		issue.Status == StepUpTokenStatusIssued &&
-		issue.IssuedAt.Equal(input.IssuedAt.UTC()) &&
-		issue.ExpiresAt.Equal(input.ExpiresAt.UTC()) &&
-		issue.ProofVerifiedAt.Equal(input.ProofVerifiedAt.UTC())
+func (proof stepUpTokenRowStagingProof) present() bool {
+	return proof.sealed.Present()
 }
 
 func (s *StepUpChallengeService) VerifyStepUpChallenge(ctx context.Context, request StepUpChallengeVerifyRequest) (result StepUpChallengeVerifyResponse, err error) {

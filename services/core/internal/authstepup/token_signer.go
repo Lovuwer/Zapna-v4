@@ -9,6 +9,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/zapna/core/internal/authstepup/stagingproof"
 )
 
 var (
@@ -29,9 +30,11 @@ type StepUpTokenSignerConfig struct {
 }
 
 type StepUpTokenSigner struct {
-	issuer string
-	key    StepUpSigningKey
-	now    func() time.Time
+	issuer                   string
+	key                      StepUpSigningKey
+	now                      func() time.Time
+	transactionProofVerifier stagingproof.Verifier
+	transactionProofBound    bool
 }
 
 type StepUpTokenIssueInput struct {
@@ -112,7 +115,9 @@ func (s StepUpTokenSigner) Sign(_ context.Context, input StepUpTokenIssueInput) 
 }
 
 func (s StepUpTokenSigner) SignTransactionBound(_ context.Context, input StepUpTokenIssueInput, jtiHash []byte, proof stepUpTokenRowStagingProof) (SignedStepUpToken, error) {
-	if input.TokenRowDurablyStored || !proof.matches(input, jtiHash) {
+	if input.TokenRowDurablyStored ||
+		!s.transactionProofBound ||
+		!s.transactionProofVerifier.Verify(stepUpTokenStagingPayloadForInput(input, jtiHash), proof.sealed) {
 		return SignedStepUpToken{}, ErrStepUpTokenStateRequired
 	}
 	return s.sign(input, false)

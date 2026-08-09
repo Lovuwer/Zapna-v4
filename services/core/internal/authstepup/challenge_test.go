@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup/stagingproof"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
 )
@@ -595,7 +596,10 @@ func setChallengeTestResourceTenant(service *StepUpChallengeService, tenantID st
 func newChallengeTestService(t *testing.T) (*StepUpChallengeService, *fakeChallengeStore) {
 	t.Helper()
 	idempotencyStore := idempotency.NewMemoryStore()
-	store := &fakeChallengeStore{idempotency: idempotencyStore}
+	store := &fakeChallengeStore{
+		idempotency:           idempotencyStore,
+		tokenStagingAuthority: tokenTestStagingAuthority,
+	}
 	service := &StepUpChallengeService{
 		IdempotencyStore: idempotencyStore,
 		Registry:         fakeChallengeRegistry{action: defaultChallengeAction(), decision: allowAuthorization(AuditEventProtectedActionAllowed, nil)},
@@ -761,14 +765,15 @@ func (f fakeChallengeProofGate) EvaluateStepUpChallengeProof(context.Context, St
 }
 
 type fakeChallengeStore struct {
-	idempotency       idempotency.Store
-	records           []StepUpChallengeRecord
-	tokenIssues       []StepUpTokenIssueRecord
-	events            []audit.SecurityEvent
-	completions       []StepUpChallengeIdempotencyCompletion
-	err               error
-	errAfterFinalizer error
-	errAfterCommit    error
+	idempotency           idempotency.Store
+	tokenStagingAuthority *stagingproof.Authority
+	records               []StepUpChallengeRecord
+	tokenIssues           []StepUpTokenIssueRecord
+	events                []audit.SecurityEvent
+	completions           []StepUpChallengeIdempotencyCompletion
+	err                   error
+	errAfterFinalizer     error
+	errAfterCommit        error
 }
 
 func (f *fakeChallengeStore) RecordStepUpChallengeCreation(ctx context.Context, record StepUpChallengeRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
@@ -823,7 +828,11 @@ func (f *fakeChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue S
 	if recordIndex < 0 {
 		return SignedStepUpToken{}, ErrStepUpChallengeNotFound
 	}
-	signed, completion, err := finalizer(ctx, newStepUpTokenRowStagingProof(issue))
+	sealed, err := f.tokenStagingAuthority.Issue(stepUpTokenStagingPayload(issue))
+	if err != nil {
+		return SignedStepUpToken{}, err
+	}
+	signed, completion, err := finalizer(ctx, stepUpTokenRowStagingProof{sealed: sealed})
 	if err != nil {
 		return SignedStepUpToken{}, err
 	}

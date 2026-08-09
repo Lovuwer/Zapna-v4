@@ -11,16 +11,34 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authstepup/stagingproof"
 	"github.com/zapna/core/internal/db"
 )
 
 type PostgresStepUpChallengeStore struct {
-	DB                  db.Beginner
-	SecurityEventWriter audit.SecurityEventTxWriter
+	DB                    db.Beginner
+	SecurityEventWriter   audit.SecurityEventTxWriter
+	tokenStagingAuthority *stagingproof.Authority
+	tokenStagingError     error
 }
 
 func NewPostgresStepUpChallengeStore(database db.Beginner, writer audit.SecurityEventTxWriter) *PostgresStepUpChallengeStore {
-	return &PostgresStepUpChallengeStore{DB: database, SecurityEventWriter: writer}
+	authority, err := stagingproof.NewAuthority()
+	return &PostgresStepUpChallengeStore{
+		DB:                    database,
+		SecurityEventWriter:   writer,
+		tokenStagingAuthority: authority,
+		tokenStagingError:     err,
+	}
+}
+
+func (s *PostgresStepUpChallengeStore) BindTransactionBoundTokenSigner(signer StepUpTokenSigner) (StepUpTokenSigner, error) {
+	if s == nil || s.tokenStagingAuthority == nil || s.tokenStagingError != nil {
+		return StepUpTokenSigner{}, ErrStepUpChallengeStoreUnavailable
+	}
+	signer.transactionProofVerifier = s.tokenStagingAuthority.Verifier()
+	signer.transactionProofBound = true
+	return signer, nil
 }
 
 func (s *PostgresStepUpChallengeStore) RecordStepUpChallengeCreation(ctx context.Context, record StepUpChallengeRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
@@ -282,7 +300,14 @@ func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Contex
 			`, issue.JTIHash, issue.ChallengeID, issue.ActionKey, issue.Capability, issue.RegistryVersion, nullableText(issue.SessionID), nullableUUIDAny(issue.DeviceBindingID), nullableUUIDAny(issue.TenantID), issue.TargetHash, issue.ChallengeNonceHash, issue.Status, issue.IssuedAt, issue.ExpiresAt); err != nil {
 				return err
 			}
-			signed, completion, err := finalizer(ctx, newStepUpTokenRowStagingProof(issue))
+			if s.tokenStagingAuthority == nil || s.tokenStagingError != nil {
+				return ErrStepUpChallengeStoreUnavailable
+			}
+			sealed, err := s.tokenStagingAuthority.Issue(stepUpTokenStagingPayload(issue))
+			if err != nil {
+				return ErrStepUpChallengeStoreUnavailable
+			}
+			signed, completion, err := finalizer(ctx, stepUpTokenRowStagingProof{sealed: sealed})
 			if err != nil {
 				return err
 			}
