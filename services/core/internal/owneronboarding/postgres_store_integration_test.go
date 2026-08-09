@@ -377,6 +377,224 @@ func TestInitialOwnerInvitationUpgradeFromApplied013RepairsAuthority(t *testing.
 	}
 }
 
+func TestOwnerSignupCompleteIntegration(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		migrationDirectory,
+		"owner-signup-complete",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+
+	hmacKey := bytes.Repeat([]byte{0x43}, sha256.Size)
+	store := NewPostgresStore(pool)
+	provisioner, err := NewService(store, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, err := provisioner.Provision(ctx, ProvisionRequest{
+		SupermarketRef:   "verified-owner-pilot",
+		StoreName:        "Verified Owner Pilot",
+		OwnerPhoneE164:   "+919876543210",
+		CreatedByActorID: ProvisionerActorID,
+		RequestID:        "10000000-0000-4000-8000-000000000031",
+		ExpiresIn:        24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := newDurableIntegrationOTPStarter(t, pool, hmacKey, authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-signup-complete",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  300,
+		RetryAfterSeconds: 30,
+	})
+	verifier := &recordingOTPVerifier{}
+	identity := &recordingIdentityProvisioner{result: InitialOwnerIdentity{
+		KratosIdentityID: "10000000-0000-4000-8000-000000000099",
+	}}
+	service, err := NewSignupCompletionService(store, hmacKey, starter, verifier, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := service.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:   invite.InviteSecret,
+		OwnerPhoneE164: "+919876543210",
+		ClientSurface:  "owner_portal",
+		RequestID:      "10000000-0000-4000-8000-000000000032",
+		IdempotencyKey: "owner-signup-complete-start-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyRequest := VerifySignupOTPRequest{
+		InviteSecret:    invite.InviteSecret,
+		OwnerPhoneE164:  "+919876543210",
+		SignupAttemptID: start.SignupAttemptID,
+		OTPChallengeID:  start.OTPChallengeID,
+		OTPCode:         "123456",
+		ClientSurface:   "owner_portal",
+		RequestID:       "10000000-0000-4000-8000-000000000033",
+		IdempotencyKey:  "owner-signup-complete-verify-v1",
+	}
+	verified, err := service.VerifySignupOTP(ctx, verifyRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified.State != SignupStateOTPVerified ||
+		verified.SignupAttemptID != start.SignupAttemptID ||
+		verified.OTPChallengeID != start.OTPChallengeID {
+		t.Fatalf("verified result = %#v", verified)
+	}
+	replayed, err := service.VerifySignupOTP(ctx, verifyRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed != verified || len(verifier.codes) != 1 {
+		t.Fatalf("verified replay=%#v provider_calls=%d", replayed, len(verifier.codes))
+	}
+	completed, err := service.CompleteSignup(ctx, CompleteSignupRequest{
+		VerifySignupOTPRequest: verifyRequest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completed.State != SignupStateBootstrapped ||
+		completed.SignupAttemptID != start.SignupAttemptID ||
+		completed.OwnerActorID == "" ||
+		completed.TenantID == "" ||
+		completed.StoreID == "" {
+		t.Fatalf("completed result = %#v", completed)
+	}
+	completedReplay, err := service.CompleteSignup(ctx, CompleteSignupRequest{
+		VerifySignupOTPRequest: verifyRequest,
+	})
+	if err != nil || completedReplay != completed || len(identity.requests) != 2 {
+		t.Fatalf("complete replay=%#v identity_calls=%d err=%v", completedReplay, len(identity.requests), err)
+	}
+
+	var unscopedClaims int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*)
+		FROM public.initial_owner_signup_otp_verification_claim
+	`).Scan(&unscopedClaims); err != nil {
+		t.Fatal(err)
+	}
+	if unscopedClaims != 0 {
+		t.Fatalf("unscoped runtime read exposed %d verification claims", unscopedClaims)
+	}
+	var (
+		claimCount     int
+		verifiedCount  int
+		bootstrapCount int
+		safeRows       string
+	)
+	if err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupCompleteAction,
+		RequestID: "10000000-0000-4000-8000-000000000034",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.initial_owner_signup_otp_verification_claim
+			WHERE signup_attempt_id = $1::uuid
+		`, start.SignupAttemptID).Scan(&claimCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.initial_owner_signup_otp_verified
+			WHERE signup_attempt_id = $1::uuid
+		`, start.SignupAttemptID).Scan(&verifiedCount); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.initial_owner_bootstrap
+			WHERE signup_attempt_id = $1::uuid
+		`, start.SignupAttemptID).Scan(&bootstrapCount); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			SELECT json_build_object(
+				'claims', (
+					SELECT json_agg(row_to_json(claim))
+					FROM public.initial_owner_signup_otp_verification_claim AS claim
+					WHERE claim.signup_attempt_id = $1::uuid
+				),
+				'verified', (
+					SELECT json_agg(row_to_json(receipt))
+					FROM public.initial_owner_signup_otp_verified AS receipt
+					WHERE receipt.signup_attempt_id = $1::uuid
+				),
+				'bootstrap', (
+					SELECT json_agg(row_to_json(bootstrap))
+					FROM public.initial_owner_bootstrap AS bootstrap
+					WHERE bootstrap.signup_attempt_id = $1::uuid
+				)
+			)::text
+		`, start.SignupAttemptID).Scan(&safeRows)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if claimCount != 1 || verifiedCount != 1 || bootstrapCount != 1 {
+		t.Fatalf("claim_count=%d verified_count=%d bootstrap_count=%d", claimCount, verifiedCount, bootstrapCount)
+	}
+	var tenantFacts int
+	if err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  completed.TenantID,
+		RequestID: "10000000-0000-4000-8000-000000000035",
+		ActorID:   completed.OwnerActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				(SELECT count(*) FROM public.store
+				 WHERE tenant_id = $1::uuid AND store_id = $2::uuid)
+			  + (SELECT count(*) FROM public.auth_actor_capability
+				 WHERE tenant_id = $1::uuid
+				   AND actor_id = $3::uuid
+				   AND capability = 'operator.owner'
+				   AND status = 'active')
+		`, completed.TenantID, completed.StoreID, completed.OwnerActorID).Scan(&tenantFacts)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if tenantFacts != 2 {
+		t.Fatalf("tenant bootstrap facts = %d, want 2", tenantFacts)
+	}
+	for _, forbidden := range []string{
+		invite.InviteSecret,
+		"+919876543210",
+		start.OTPChallengeID,
+		verifyRequest.OTPCode,
+	} {
+		if strings.Contains(safeRows, forbidden) {
+			t.Fatalf("verification persistence exposed a raw sensitive value")
+		}
+	}
+	t.Logf(
+		"journey_evidence phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s owner_actor_id=%s tenant_id=%s store_id=%s state=%s",
+		invite.PhoneBindingRef,
+		start.SignupAttemptID,
+		start.OTPChallengeID,
+		completed.OwnerActorID,
+		completed.TenantID,
+		completed.StoreID,
+		completed.State,
+	)
+}
+
 type durableIntegrationOTPStarter struct {
 	t             *testing.T
 	store         *authstepup.PostgresOTPDecisionStore

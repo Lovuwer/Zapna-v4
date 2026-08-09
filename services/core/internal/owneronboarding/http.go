@@ -18,6 +18,7 @@ const maximumSignupStartBodyBytes = 16 * 1024
 
 type SignupAPI interface {
 	StartSignup(context.Context, StartSignupRequest) (StartSignupResult, error)
+	CompleteSignup(context.Context, CompleteSignupRequest) (CompleteSignupResult, error)
 }
 
 type HTTPHandler struct {
@@ -43,6 +44,28 @@ type signupStartData struct {
 type signupStartEnvelope struct {
 	Data signupStartData  `json:"data"`
 	Meta api.ResponseMeta `json:"meta"`
+}
+
+type signupCompleteBody struct {
+	InviteSecret    string `json:"invite_secret"`
+	OwnerPhoneE164  string `json:"owner_phone_e164"`
+	SignupAttemptID string `json:"signup_attempt_id"`
+	OTPChallengeID  string `json:"otp_challenge_id"`
+	OTPCode         string `json:"otp_code"`
+	ClientSurface   string `json:"client_surface"`
+}
+
+type signupCompleteData struct {
+	SignupAttemptID string `json:"signup_attempt_id"`
+	OwnerActorID    string `json:"owner_actor_id"`
+	TenantID        string `json:"tenant_id"`
+	StoreID         string `json:"store_id"`
+	State           string `json:"state"`
+}
+
+type signupCompleteEnvelope struct {
+	Data signupCompleteData `json:"data"`
+	Meta api.ResponseMeta   `json:"meta"`
 }
 
 func NewHTTPHandler(service SignupAPI, now func() time.Time) HTTPHandler {
@@ -112,6 +135,67 @@ func (h HTTPHandler) Start(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h HTTPHandler) Complete(w http.ResponseWriter, r *http.Request) {
+	requestID := ownerSignupRequestID(r)
+	if h.service == nil {
+		writeOwnerSignupProblem(w, requestID, "onboarding.signup_unavailable")
+		return
+	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get(idempotency.Header))
+	if err := idempotency.ValidateKey(idempotencyKey); err != nil {
+		writeOwnerSignupProblem(w, requestID, err.Error())
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, maximumSignupStartBodyBytes)
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	var input signupCompleteBody
+	if err := decoder.Decode(&input); err != nil {
+		writeOwnerSignupProblem(w, requestID, ownerSignupBodyProblemCode(err))
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeOwnerSignupProblem(w, requestID, "onboarding.signup_request_invalid")
+		return
+	}
+	result, err := h.service.CompleteSignup(r.Context(), CompleteSignupRequest{
+		VerifySignupOTPRequest: VerifySignupOTPRequest{
+			InviteSecret:    input.InviteSecret,
+			OwnerPhoneE164:  input.OwnerPhoneE164,
+			SignupAttemptID: input.SignupAttemptID,
+			OTPChallengeID:  input.OTPChallengeID,
+			OTPCode:         input.OTPCode,
+			ClientSurface:   input.ClientSurface,
+			RequestID:       requestID,
+			IdempotencyKey:  idempotencyKey,
+		},
+	})
+	if err != nil {
+		writeOwnerSignupProblem(w, requestID, ownerSignupProblemCode(err))
+		return
+	}
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID: requestID, APIVersion: apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
+	})
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(signupCompleteEnvelope{
+		Data: signupCompleteData{
+			SignupAttemptID: result.SignupAttemptID,
+			OwnerActorID:    result.OwnerActorID,
+			TenantID:        result.TenantID,
+			StoreID:         result.StoreID,
+			State:           result.State,
+		},
+		Meta: api.ResponseMeta{
+			RequestID:     requestID,
+			ServedAt:      h.now().UTC().Format(time.RFC3339Nano),
+			APIVersion:    apiversioning.DefaultAPIVersion,
+			SchemaVersion: apiversioning.DefaultSchemaVersion,
+		},
+	})
+}
+
 func ownerSignupRequestID(r *http.Request) string {
 	requestID := strings.TrimSpace(r.Header.Get(api.RequestIDHeader))
 	if requestID == "" {
@@ -139,6 +223,14 @@ func ownerSignupProblemCode(err error) string {
 		return "onboarding.invite_unavailable"
 	case errors.Is(err, ErrSignupUnavailable):
 		return "onboarding.signup_unavailable"
+	case errors.Is(err, ErrSignupIdentity):
+		return "onboarding.signup_unavailable"
+	case errors.Is(err, ErrSignupOTPInvalid):
+		return "auth.otp_invalid"
+	case errors.Is(err, ErrSignupOTPExpired):
+		return "auth.otp_expired"
+	case errors.Is(err, ErrSignupOTPAttempts):
+		return "auth.otp_max_attempts"
 	default:
 		return "system.internal"
 	}

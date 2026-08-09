@@ -1934,6 +1934,44 @@ func TestRuntimeConfigUsesEnvForListenerTimeoutsAndShutdown(t *testing.T) {
 	}
 }
 
+func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
+	env := readyProductionEnv()
+	env["ZAPNA_CORE_OWNER_SIGNUP_ENABLED"] = "true"
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "AUTH_REFERENCE_HMAC_SECRET") {
+		t.Fatalf("missing owner signup HMAC error = %v", err)
+	}
+
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "owner-signup-reference-hmac-secret-32-bytes"
+	env["ZAPNA_CORE_MSG91_OTP_AUTH_KEY"] = strings.Repeat("a", 24)
+	env["ZAPNA_CORE_MSG91_OTP_TEMPLATE_ID"] = "owner-signup-template"
+	env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
+	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !config.OwnerSignupEnabled ||
+		config.MSG91OTPAuthKey != strings.Repeat("a", 24) ||
+		config.MSG91OTPTemplateID != "owner-signup-template" {
+		t.Fatalf("owner signup config = %#v", config)
+	}
+
+	delete(env, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED") {
+		t.Fatalf("disabled provider config error = %v", err)
+	}
+}
+
 func TestServeShutsDownWhenContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	server := newHTTPServer("127.0.0.1:0", http.NewServeMux())

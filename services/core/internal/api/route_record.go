@@ -579,6 +579,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		metaRouteRecord(http.MethodGet, "/v1/_meta/support/blocked-client", "getBlockedClientSupport"),
 		authStepUpJWKSRouteRecord(),
 		ownerSignupStartRouteRecord(),
+		ownerSignupCompleteRouteRecord(),
 		authOTPSendRouteRecord(),
 		authOTPVerifyRouteRecord(),
 		authSessionContextRouteRecord(),
@@ -1321,6 +1322,50 @@ func ownerSignupStartRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "onboarding"
 	record.PackageExportName = "startInitialOwnerSignup"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func ownerSignupCompleteRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/owner/signup/complete",
+		"completeInitialOwnerSignup",
+		"public.owner.signup.complete",
+		AuthClassNone,
+		"public",
+		false,
+	)
+	record.RequestSchema = "InitialOwnerSignupCompleteRequest"
+	record.ResponseSchema = "InitialOwnerSignupCompleteEnvelope"
+	record.Example = map[string]any{
+		"owner_actor_id": "10000000-0000-4000-8000-000000000011",
+		"tenant_id":      "10000000-0000-4000-8000-000000000012",
+		"store_id":       "10000000-0000-4000-8000-000000000013",
+		"state":          "bootstrapped",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.IdempotencyScope = "owner.signup.complete.v1"
+	record.RateLimitPolicyKey = authRouteMetadata(".proof_verify_handoff.flow_ttl.v1")
+	record.AuditEvent = "owner.signup.bootstrapped"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"onboarding.signup_request_invalid",
+		"onboarding.invite_unavailable",
+		"onboarding.signup_unavailable",
+		"auth.otp_invalid",
+		"auth.otp_expired",
+		"auth.otp_max_attempts",
+		"rate.limit_exceeded",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "onboarding"
+	record.PackageExportName = "completeInitialOwnerSignup"
 	record.ForceUpgradeAllowed = true
 	record.KillSwitchAllowed = true
 	record.MobileImpactRequired = true

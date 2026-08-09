@@ -28,6 +28,75 @@ type recordingSignupStore struct {
 	markErr         error
 }
 
+type recordingSignupCompletionStore struct {
+	recordingSignupStore
+	prepareVerificationRequests []PrepareSignupOTPVerificationRequest
+	verifiedRequests            []RecordSignupOTPVerificationRequest
+	failureRequests             []RecordSignupOTPFailureRequest
+	claim                       SignupOTPVerificationClaim
+	prepareVerificationErr      error
+	recordVerifiedErr           error
+	recordFailureErr            error
+	bootstrapRequests           []CommitInitialOwnerBootstrapRequest
+	bootstrapResult             InitialOwnerBootstrap
+	bootstrapErr                error
+}
+
+func (s *recordingSignupCompletionStore) CommitInitialOwnerBootstrap(
+	_ context.Context,
+	request CommitInitialOwnerBootstrapRequest,
+) (InitialOwnerBootstrap, error) {
+	s.bootstrapRequests = append(s.bootstrapRequests, request)
+	if s.bootstrapErr != nil {
+		return InitialOwnerBootstrap{}, s.bootstrapErr
+	}
+	if s.bootstrapResult.State != "" {
+		return s.bootstrapResult, nil
+	}
+	return InitialOwnerBootstrap{
+		SignupAttemptID: request.SignupAttemptID.String(),
+		OwnerActorID:    request.OwnerActorID.String(),
+		TenantID:        request.TenantID.String(),
+		StoreID:         request.StoreID.String(),
+		State:           SignupStateBootstrapped,
+	}, nil
+}
+
+func (s *recordingSignupCompletionStore) PrepareSignupOTPVerification(
+	_ context.Context,
+	request PrepareSignupOTPVerificationRequest,
+) (SignupOTPVerificationClaim, error) {
+	s.prepareVerificationRequests = append(s.prepareVerificationRequests, request)
+	if s.prepareVerificationErr != nil {
+		return SignupOTPVerificationClaim{}, s.prepareVerificationErr
+	}
+	if s.claim.ID != uuid.Nil {
+		return s.claim, nil
+	}
+	s.claim = request.Claim
+	return s.claim, nil
+}
+
+func (s *recordingSignupCompletionStore) RecordSignupOTPVerified(
+	_ context.Context,
+	request RecordSignupOTPVerificationRequest,
+) error {
+	s.verifiedRequests = append(s.verifiedRequests, request)
+	if s.recordVerifiedErr != nil {
+		return s.recordVerifiedErr
+	}
+	s.claim.AlreadyVerified = true
+	return nil
+}
+
+func (s *recordingSignupCompletionStore) RecordSignupOTPFailure(
+	_ context.Context,
+	request RecordSignupOTPFailureRequest,
+) error {
+	s.failureRequests = append(s.failureRequests, request)
+	return s.recordFailureErr
+}
+
 func (s *recordingSignupStore) PrepareSignupAttempt(
 	_ context.Context,
 	request PrepareSignupAttemptRequest,
@@ -65,6 +134,36 @@ type recordingOTPStarter struct {
 	requests []authstepup.OTPSendRequest
 	response authstepup.OTPSendResponse
 	err      error
+}
+
+type recordingOTPVerifier struct {
+	phones []string
+	codes  []string
+	err    error
+}
+
+type recordingIdentityProvisioner struct {
+	requests []InitialOwnerIdentityRequest
+	result   InitialOwnerIdentity
+	err      error
+}
+
+func (p *recordingIdentityProvisioner) ProvisionInitialOwnerIdentity(
+	_ context.Context,
+	request InitialOwnerIdentityRequest,
+) (InitialOwnerIdentity, error) {
+	p.requests = append(p.requests, request)
+	return p.result, p.err
+}
+
+func (v *recordingOTPVerifier) VerifyOTP(
+	_ context.Context,
+	phoneE164 string,
+	code string,
+) error {
+	v.phones = append(v.phones, phoneE164)
+	v.codes = append(v.codes, code)
+	return v.err
 }
 
 func (s *recordingOTPStarter) SendOTP(
@@ -469,5 +568,177 @@ func TestStartSignupHidesInviteAndPhoneMismatchAndFailsClosedOnProviderError(t *
 		request,
 	); !errors.Is(err, ErrSignupUnavailable) {
 		t.Fatalf("provider failure = %v", err)
+	}
+}
+
+func TestVerifySignupOTPRequiresBoundAttemptAndPersistsOnlyDigests(t *testing.T) {
+	store := &recordingSignupCompletionStore{}
+	starter := &recordingOTPStarter{}
+	verifier := &recordingOTPVerifier{}
+	service, err := NewSignupCompletionService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		starter,
+		verifier,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 10, 3, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	service.newID = func() uuid.UUID {
+		return uuid.MustParse("10000000-0000-4000-8000-000000000021")
+	}
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
+	request := VerifySignupOTPRequest{
+		InviteSecret:    secret,
+		OwnerPhoneE164:  "+919876543210",
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
+		OTPCode:         "123456",
+		ClientSurface:   "owner_portal",
+		RequestID:       "owner-signup-complete-001",
+		IdempotencyKey:  "owner-signup-complete-idempotency-001",
+	}
+	result, err := service.VerifySignupOTP(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.SignupAttemptID != request.SignupAttemptID ||
+		result.OTPChallengeID != request.OTPChallengeID ||
+		result.State != SignupStateOTPVerified {
+		t.Fatalf("verification result = %#v", result)
+	}
+	if len(verifier.phones) != 1 || verifier.phones[0] != request.OwnerPhoneE164 ||
+		len(verifier.codes) != 1 || verifier.codes[0] != request.OTPCode {
+		t.Fatalf("provider inputs phones=%v codes=%v", verifier.phones, verifier.codes)
+	}
+	if len(store.prepareVerificationRequests) != 1 || len(store.verifiedRequests) != 1 {
+		t.Fatalf(
+			"store calls prepare=%d verified=%d",
+			len(store.prepareVerificationRequests),
+			len(store.verifiedRequests),
+		)
+	}
+	prepared := store.prepareVerificationRequests[0]
+	if prepared.InvitationDigest != sha256.Sum256([]byte(secret)) ||
+		prepared.IdempotencyKeyHash != sha256.Sum256([]byte(request.IdempotencyKey)) ||
+		prepared.Claim.PhoneHMAC == ([sha256.Size]byte{}) ||
+		prepared.Claim.ProofFlowHash == ([sha256.Size]byte{}) {
+		t.Fatalf("verification authority was not bound as digests: %#v", prepared)
+	}
+	if strings.Contains(string(prepared.Claim.PhoneHMAC[:]), request.OwnerPhoneE164) ||
+		strings.Contains(string(prepared.Claim.ProofFlowHash[:]), request.OTPChallengeID) {
+		t.Fatal("raw phone or proof reference reached persistence")
+	}
+
+	replayed, err := service.VerifySignupOTP(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed != result {
+		t.Fatalf("replay = %#v, want %#v", replayed, result)
+	}
+	if len(verifier.codes) != 1 {
+		t.Fatal("verified replay called MSG91 again")
+	}
+}
+
+func TestVerifySignupOTPRecordsBoundedFailureAndDoesNotPersistProviderUnavailable(t *testing.T) {
+	store := &recordingSignupCompletionStore{}
+	verifier := &recordingOTPVerifier{err: authstepup.ErrMSG91OTPInvalid}
+	service, err := NewSignupCompletionService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		&recordingOTPStarter{},
+		verifier,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time {
+		return time.Date(2026, 8, 10, 3, 0, 0, 0, time.UTC)
+	}
+	service.newID = func() uuid.UUID {
+		return uuid.MustParse("10000000-0000-4000-8000-000000000022")
+	}
+	request := VerifySignupOTPRequest{
+		InviteSecret:    base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size)),
+		OwnerPhoneE164:  "+919876543210",
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
+		OTPCode:         "123456",
+		ClientSurface:   "owner_portal",
+		RequestID:       "owner-signup-complete-002",
+		IdempotencyKey:  "owner-signup-complete-idempotency-002",
+	}
+	if _, err := service.VerifySignupOTP(context.Background(), request); !errors.Is(err, ErrSignupOTPInvalid) {
+		t.Fatalf("invalid OTP error = %v", err)
+	}
+	if len(store.failureRequests) != 1 || store.failureRequests[0].ReasonCode != "otp_wrong" {
+		t.Fatalf("failure receipts = %#v", store.failureRequests)
+	}
+
+	store.claim = SignupOTPVerificationClaim{}
+	store.failureRequests = nil
+	verifier.err = authstepup.ErrMSG91Unavailable
+	if _, err := service.VerifySignupOTP(context.Background(), request); !errors.Is(err, ErrSignupUnavailable) {
+		t.Fatalf("provider unavailable error = %v", err)
+	}
+	if len(store.failureRequests) != 0 {
+		t.Fatal("provider outage consumed an OTP attempt")
+	}
+}
+
+func TestCompleteSignupCommitsDeterministicOwnerTenantAndStoreAfterVerification(t *testing.T) {
+	store := &recordingSignupCompletionStore{}
+	identity := &recordingIdentityProvisioner{
+		result: InitialOwnerIdentity{
+			KratosIdentityID: "10000000-0000-4000-8000-000000000099",
+		},
+	}
+	service, err := NewSignupCompletionService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		&recordingOTPStarter{},
+		&recordingOTPVerifier{},
+		identity,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 10, 3, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	service.newID = func() uuid.UUID {
+		return uuid.MustParse("10000000-0000-4000-8000-000000000021")
+	}
+	request := CompleteSignupRequest{VerifySignupOTPRequest: VerifySignupOTPRequest{
+		InviteSecret:    base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size)),
+		OwnerPhoneE164:  "+919876543210",
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OTPChallengeID:  "proof-flow-owner-bootstrap-001",
+		OTPCode:         "123456",
+		ClientSurface:   "owner_portal",
+		RequestID:       "owner-signup-complete-003",
+		IdempotencyKey:  "owner-signup-complete-idempotency-003",
+	}}
+
+	result, err := service.CompleteSignup(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != SignupStateBootstrapped ||
+		result.SignupAttemptID != request.SignupAttemptID ||
+		len(identity.requests) != 1 ||
+		len(store.bootstrapRequests) != 1 {
+		t.Fatalf("result=%#v identity=%#v bootstrap=%#v", result, identity.requests, store.bootstrapRequests)
+	}
+	identityRequest := identity.requests[0]
+	bootstrapRequest := store.bootstrapRequests[0]
+	if identityRequest.OwnerActorID != bootstrapRequest.OwnerActorID.String() ||
+		identityRequest.TenantID != bootstrapRequest.TenantID.String() ||
+		identityRequest.StoreID != bootstrapRequest.StoreID.String() ||
+		bootstrapRequest.KratosIdentityHash == ([sha256.Size]byte{}) {
+		t.Fatalf("identity request=%#v bootstrap=%#v", identityRequest, bootstrapRequest)
 	}
 }

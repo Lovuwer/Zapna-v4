@@ -95,13 +95,6 @@
         "session-context",
         "store-shell-read"
       ]
-    },
-    {
-      "field": "session_id",
-      "stages": [
-        "bootstrap-committed",
-        "session-context"
-      ]
     }
   ],
   "stages": [
@@ -175,7 +168,7 @@
       "id": "bootstrap-committed",
       "producer": {
         "module_id": "core.owner-onboarding",
-        "output": "atomically consumed invite plus initial owner identity, tenant membership, supermarket store shell, capability grant, and session"
+        "output": "atomically consumed invite plus initial owner identity, tenant membership, supermarket store shell, and owner capability grant"
       },
       "consumer": {
         "module_id": "database.postgres",
@@ -187,17 +180,15 @@
         "phone_binding_ref",
         "signup_attempt_id",
         "owner_actor_id",
-        "membership_id",
         "tenant_id",
         "store_id",
-        "session_id",
         "idempotency_scope",
         "state"
       ],
       "required_state": "verified proof and pending invite are locked in the same transaction; no bootstrap records already exist",
       "auth_target_version_retry": "single idempotency scope; transaction replay returns the same identifiers; conflicting reuse fails closed",
       "success_probe": "exactly one owner membership and setup-state store shell exist and the invite is durably consumed",
-      "stable_failure": "any owner, membership, capability, store, session, audit, or invite-consume failure rolls back everything"
+      "stable_failure": "any owner, membership, capability, store, audit, or invite-consume failure rolls back everything"
     },
     {
       "id": "session-context",

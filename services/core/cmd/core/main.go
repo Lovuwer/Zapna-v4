@@ -43,6 +43,7 @@ import (
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/mapping"
+	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
@@ -144,6 +145,12 @@ type runtimeConfig struct {
 	StepUpSigningKey                       authstepup.StepUpSigningKey
 	StepUpSigningKeyConfigured             bool
 	AuthReferenceHMACSecret                string
+	OwnerSignupEnabled                     bool
+	MSG91OTPBaseURL                        string
+	MSG91OTPAuthKey                        string
+	MSG91OTPTemplateID                     string
+	OwnerSignupKratosSchemaID              string
+	OwnerSignupKratosPhoneTrait            string
 	KratosPublicURL                        string
 	KratosAdminURL                         string
 	KratosAdminBearerToken                 string
@@ -284,6 +291,16 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 	}
 	if operatorRuntime != nil && operatorRuntime.pool != uploadRuntime.pool {
 		uploadRuntime.operatorPool = operatorRuntime.pool
+	}
+	if config.OwnerSignupEnabled &&
+		uploadRuntime.pool == nil &&
+		(operatorRuntime == nil || operatorRuntime.pool == nil) {
+		ownerPool, poolErr := pgxpool.New(ctx, config.RegistryDatabaseURL)
+		if poolErr != nil {
+			uploadRuntime.Close()
+			return errors.New("owner signup database runtime unavailable")
+		}
+		uploadRuntime.operatorPool = ownerPool
 	}
 	if uploadRuntime.pool != nil {
 		if err := uploadRuntime.ConfigureParseRun(ctx, info.Version); err != nil {
@@ -480,6 +497,12 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CompatibilityTelemetryBackend:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
 		StepUpTokenIssuer:                      stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
 		AuthReferenceHMACSecret:                stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
+		OwnerSignupEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "")),
+		MSG91OTPBaseURL:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_BASE_URL", ""),
+		MSG91OTPAuthKey:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_AUTH_KEY", ""), // #nosec G101 -- secret value comes from runtime environment.
+		MSG91OTPTemplateID:                     stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_TEMPLATE_ID", ""),
+		OwnerSignupKratosSchemaID:              stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID", ""),
+		OwnerSignupKratosPhoneTrait:            stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_PHONE_TRAIT", "phone"),
 		KratosPublicURL:                        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
 		KratosAdminURL:                         stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
 		KratosAdminBearerToken:                 stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
@@ -512,6 +535,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	config.Listener = strings.ToLower(strings.TrimSpace(config.Listener))
 	config.CompatibilityTelemetryBackend = strings.ToLower(strings.TrimSpace(config.CompatibilityTelemetryBackend))
 	if err := validateRuntimeConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
+	if err := validateRuntimeOwnerSignupConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
 	if err := validateRuntimeOperatorImportConfig(config); err != nil {
@@ -701,6 +727,13 @@ func productionHTTPOptionsWithRuntime(
 		commercialConfigurationHandlers = operatorRuntime.commercialConfigurationHandlers()
 		publishedConfirmationHandler = operatorRuntime.publishedConfirmationHandler()
 	}
+	ownerPool := uploadRuntime.pool
+	if ownerPool == nil && operatorRuntime != nil {
+		ownerPool = operatorRuntime.pool
+	}
+	if ownerPool == nil {
+		ownerPool = uploadRuntime.operatorPool
+	}
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -754,12 +787,69 @@ func productionHTTPOptionsWithRuntime(
 		PaginationCursorSecret:                       config.AdminContextHMACSecret,
 		CatalogReadPaginationCursorSecret:            config.CatalogReadCursorSecret,
 		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
+		OwnerSignupService:                           newProductionOwnerSignupService(config, ownerPool),
 		SessionService:                               sessionService,
 		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
 		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
 		IdempotencyStore:                             newProductionIdempotencyStore(config),
 		IdempotencyAuditWriter:                       newProductionAuditWriter(config),
 	}
+}
+
+func newProductionOwnerSignupService(
+	config runtimeConfig,
+	pool *pgxpool.Pool,
+) owneronboarding.SignupAPI {
+	if !config.OwnerSignupEnabled || pool == nil {
+		return nil
+	}
+	provider, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
+		BaseURL:    config.MSG91OTPBaseURL,
+		AuthKey:    config.MSG91OTPAuthKey,
+		TemplateID: config.MSG91OTPTemplateID,
+	})
+	if err != nil {
+		log.Printf("V2-013 owner signup OTP provider unavailable")
+		return nil
+	}
+	decisionStore := authstepup.NewPostgresOTPDecisionStore(
+		pool,
+		audit.NewPostgresWriter(pool),
+	)
+	otp, err := owneronboarding.NewInitialOwnerOTP(
+		decisionStore,
+		provider,
+		[]byte(config.AuthReferenceHMACSecret),
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup OTP service unavailable")
+		return nil
+	}
+	identityProvisioner, err := owneronboarding.NewKratosIdentityProvisioner(
+		owneronboarding.KratosIdentityConfig{
+			AdminURL:   config.KratosAdminURL,
+			AdminToken: config.KratosAdminBearerToken,
+			SchemaID:   config.OwnerSignupKratosSchemaID,
+			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+			Client:     &http.Client{Timeout: 5 * time.Second},
+		},
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup identity provider unavailable")
+		return nil
+	}
+	service, err := owneronboarding.NewSignupCompletionService(
+		owneronboarding.NewPostgresStore(pool),
+		[]byte(config.AuthReferenceHMACSecret),
+		otp,
+		otp,
+		identityProvisioner,
+	)
+	if err != nil {
+		log.Printf("V2-013 owner signup service unavailable")
+		return nil
+	}
+	return service
 }
 
 func buildProductionParseRunStarter(beginner coredb.Beginner, readiness importparser.UploadReadinessReader, enqueuer importparser.ParseRunEnqueuer, parserVersion string) (*importparser.ParseRunStarter, error) {
@@ -3734,6 +3824,43 @@ func validateRuntimeConfig(config runtimeConfig) error {
 		if value <= 0 {
 			return fmt.Errorf("%s must be positive", name)
 		}
+	}
+	return nil
+}
+
+func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
+	if !config.OwnerSignupEnabled {
+		if strings.TrimSpace(config.MSG91OTPAuthKey) != "" ||
+			strings.TrimSpace(config.MSG91OTPTemplateID) != "" ||
+			strings.TrimSpace(config.MSG91OTPBaseURL) != "" ||
+			strings.TrimSpace(config.OwnerSignupKratosSchemaID) != "" {
+			return errors.New("MSG91 owner-signup configuration requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
+		}
+		return nil
+	}
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return errors.New("ZAPNA_DATABASE_URL is required when owner signup is enabled")
+	}
+	if _, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret)); err != nil {
+		return errors.New("ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET must contain at least 32 bytes when owner signup is enabled")
+	}
+	if _, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
+		BaseURL:    config.MSG91OTPBaseURL,
+		AuthKey:    config.MSG91OTPAuthKey,
+		TemplateID: config.MSG91OTPTemplateID,
+	}); err != nil {
+		return errors.New("MSG91 owner-signup OTP configuration is invalid")
+	}
+	if _, err := owneronboarding.NewKratosIdentityProvisioner(
+		owneronboarding.KratosIdentityConfig{
+			AdminURL:   config.KratosAdminURL,
+			AdminToken: config.KratosAdminBearerToken,
+			SchemaID:   config.OwnerSignupKratosSchemaID,
+			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+			Client:     &http.Client{Timeout: 5 * time.Second},
+		},
+	); err != nil {
+		return errors.New("Kratos owner-signup identity configuration is invalid")
 	}
 	return nil
 }

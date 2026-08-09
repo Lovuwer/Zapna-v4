@@ -12,9 +12,20 @@ import (
 )
 
 type recordingSignupAPI struct {
-	requests []StartSignupRequest
-	result   StartSignupResult
-	err      error
+	requests         []StartSignupRequest
+	result           StartSignupResult
+	err              error
+	completeRequests []CompleteSignupRequest
+	completeResult   CompleteSignupResult
+	completeErr      error
+}
+
+func (s *recordingSignupAPI) CompleteSignup(
+	_ context.Context,
+	request CompleteSignupRequest,
+) (CompleteSignupResult, error) {
+	s.completeRequests = append(s.completeRequests, request)
+	return s.completeResult, s.completeErr
 }
 
 func (s *recordingSignupAPI) StartSignup(
@@ -134,5 +145,58 @@ func TestOwnerSignupHTTPStartRejectsUnknownFieldsBeforeService(t *testing.T) {
 	}
 	if len(service.requests) != 0 {
 		t.Fatal("invalid request reached signup service")
+	}
+}
+
+func TestOwnerSignupHTTPCompleteReturnsBootstrapIdentifiersWithoutSecrets(t *testing.T) {
+	service := &recordingSignupAPI{completeResult: CompleteSignupResult{
+		SignupAttemptID: "10000000-0000-4000-8000-000000000010",
+		OwnerActorID:    "10000000-0000-4000-8000-000000000011",
+		TenantID:        "10000000-0000-4000-8000-000000000012",
+		StoreID:         "10000000-0000-4000-8000-000000000013",
+		State:           SignupStateBootstrapped,
+	}}
+	handler := NewHTTPHandler(service, time.Now)
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/owner/signup/complete",
+		strings.NewReader(`{
+			"invite_secret":"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+			"owner_phone_e164":"+919876543210",
+			"signup_attempt_id":"10000000-0000-4000-8000-000000000010",
+			"otp_challenge_id":"owner-signup-proof-flow",
+			"otp_code":"123456",
+			"client_surface":"owner_portal"
+		}`),
+	)
+	request.Header.Set("Idempotency-Key", "owner-signup-complete-http-v1")
+	request.Header.Set("X-Request-ID", "10000000-0000-4000-8000-000000000020")
+	recorder := httptest.NewRecorder()
+
+	handler.Complete(recorder, request)
+
+	if recorder.Code != http.StatusCreated || len(service.completeRequests) != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", recorder.Code, len(service.completeRequests), recorder.Body.String())
+	}
+	rendered := recorder.Body.String()
+	for _, forbidden := range []string{
+		"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+		"+919876543210",
+		"123456",
+		"owner-signup-proof-flow",
+	} {
+		if strings.Contains(rendered, forbidden) {
+			t.Fatalf("response exposed sensitive input %q", forbidden)
+		}
+	}
+	for _, expected := range []string{
+		`"owner_actor_id":"10000000-0000-4000-8000-000000000011"`,
+		`"tenant_id":"10000000-0000-4000-8000-000000000012"`,
+		`"store_id":"10000000-0000-4000-8000-000000000013"`,
+		`"state":"bootstrapped"`,
+	} {
+		if !strings.Contains(rendered, expected) {
+			t.Fatalf("response missing %s: %s", expected, rendered)
+		}
 	}
 }

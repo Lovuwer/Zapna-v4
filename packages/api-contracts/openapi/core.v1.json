@@ -4081,6 +4081,116 @@
         ],
         "type": "object"
       },
+      "InitialOwnerSignupCompleteEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/InitialOwnerSignupCompleteEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/InitialOwnerSignupCompleteResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "InitialOwnerSignupCompleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/InitialOwnerSignupCompleteRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "client_surface": {
+            "pattern": "^owner_portal$",
+            "type": "string"
+          },
+          "invite_secret": {
+            "maxLength": 43,
+            "minLength": 43,
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "type": "string"
+          },
+          "otp_challenge_id": {
+            "type": "string"
+          },
+          "otp_code": {
+            "maxLength": 8,
+            "minLength": 4,
+            "pattern": "^[0-9]{4,8}$",
+            "type": "string"
+          },
+          "owner_phone_e164": {
+            "maxLength": 13,
+            "minLength": 13,
+            "pattern": "^\\+91[6-9][0-9]{9}$",
+            "type": "string"
+          },
+          "signup_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invite_secret",
+          "owner_phone_e164",
+          "signup_attempt_id",
+          "otp_challenge_id",
+          "otp_code",
+          "client_surface"
+        ],
+        "type": "object"
+      },
+      "InitialOwnerSignupCompleteResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "owner_actor_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "signup_attempt_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "state": {
+            "pattern": "^bootstrapped$",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signup_attempt_id",
+          "owner_actor_id",
+          "tenant_id",
+          "store_id",
+          "state"
+        ],
+        "type": "object"
+      },
       "InitialOwnerSignupStartEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -24955,6 +25065,333 @@
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
         "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/owner/signup/complete": {
+      "post": {
+        "operationId": "completeInitialOwnerSignup",
+        "parameters": [
+          {
+            "description": "Unique key for safe replay of this owner signup completion request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key for safe replay of this owner signup completion request.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "client_surface": "example",
+                "invite_secret": "redacted_invite_secret",
+                "otp_challenge_id": "redacted_otp_challenge_id",
+                "otp_code": "redacted_otp_code",
+                "owner_phone_e164": "redacted_owner_phone_e164",
+                "signup_attempt_id": "00000000-0000-4000-8000-000000000000"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/InitialOwnerSignupCompleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "owner_actor_id": "00000000-0000-4000-8000-000000000000",
+                    "signup_attempt_id": "00000000-0000-4000-8000-000000000000",
+                    "state": "example",
+                    "store_id": "00000000-0000-4000-8000-000000000000",
+                    "tenant_id": "00000000-0000-4000-8000-000000000000"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InitialOwnerSignupCompleteEnvelope"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "onboarding.invite_unavailable",
+                  "detail": "The invitation is invalid, expired, consumed, revoked, or does not match this owner.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Invitation unavailable",
+                  "type": "https://api.zapna.invalid/problems/onboarding.invite_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.otp_max_attempts",
+                  "detail": "The proof flow exhausted allowed attempts.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 429,
+                  "title": "OTP attempts exhausted",
+                  "type": "https://api.zapna.invalid/problems/auth.otp_max_attempts"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "onboarding.signup_unavailable",
+                  "detail": "Owner signup cannot be completed safely right now.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Owner signup unavailable",
+                  "type": "https://api.zapna.invalid/problems/onboarding.signup_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [],
+        "summary": "completeInitialOwnerSignup",
+        "tags": [
+          "onboarding"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "owner.signup.bootstrapped",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "public",
+        "x-zapna-auth-class": "none",
+        "x-zapna-capabilities": [
+          "public.owner.signup.complete"
+        ],
+        "x-zapna-capability": "public.owner.signup.complete",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "onboarding.signup_request_invalid",
+          "onboarding.invite_unavailable",
+          "onboarding.signup_unavailable",
+          "auth.otp_invalid",
+          "auth.otp_expired",
+          "auth.otp_max_attempts",
+          "rate.limit_exceeded",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "owner_actor_id": "10000000-0000-4000-8000-000000000011",
+          "state": "bootstrapped",
+          "store_id": "10000000-0000-4000-8000-000000000013",
+          "tenant_id": "10000000-0000-4000-8000-000000000012"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "onboarding",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "owner.signup.complete.v1",
+        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": true,
+        "x-zapna-namespace-path-prefix": "/v1/owner",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "completeInitialOwnerSignup",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.proof_verify_handoff.flow_ttl.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "none"
       }
     },
     "/v1/owner/signup/start": {

@@ -13,20 +13,24 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/idempotency"
 )
 
 const (
-	InviteStatePending  = "pending"
-	SignupStatePrepared = "prepared"
-	SignupStateOTPSent  = "otp_sent"
-	ProvisionerActorID  = "service:owner-invite-provisioner"
-	OnboardingActorID   = "service:owner-onboarding"
-	ProvisionAction     = "owner.invite.provision"
-	SignupStartAction   = "owner.signup.start"
-	MinimumInviteTTL    = 15 * time.Minute
-	MaximumInviteTTL    = 72 * time.Hour
+	InviteStatePending      = "pending"
+	SignupStatePrepared     = "prepared"
+	SignupStateOTPSent      = "otp_sent"
+	SignupStateOTPVerified  = "otp_verified"
+	SignupStateBootstrapped = "bootstrapped"
+	ProvisionerActorID      = "service:owner-invite-provisioner"
+	OnboardingActorID       = "service:owner-onboarding"
+	ProvisionAction         = "owner.invite.provision"
+	SignupStartAction       = "owner.signup.start"
+	SignupCompleteAction    = "owner.signup.complete"
+	MinimumInviteTTL        = 15 * time.Minute
+	MaximumInviteTTL        = 72 * time.Hour
 )
 
 var (
@@ -34,6 +38,10 @@ var (
 	ErrInviteNotFound      = errors.New("initial owner invite not found")
 	ErrInviteUnavailable   = errors.New("initial owner invite unavailable")
 	ErrSignupUnavailable   = errors.New("initial owner signup unavailable")
+	ErrSignupOTPInvalid    = errors.New("initial owner signup OTP invalid")
+	ErrSignupOTPExpired    = errors.New("initial owner signup OTP expired")
+	ErrSignupOTPAttempts   = errors.New("initial owner signup OTP attempts exhausted")
+	ErrSignupIdentity      = errors.New("initial owner signup identity unavailable")
 	ErrInvalidProvisioning = errors.New("invalid initial owner invite provisioning request")
 	ErrInvalidSignupStart  = errors.New("invalid initial owner signup start request")
 
@@ -118,8 +126,82 @@ type SignupStore interface {
 	MarkSignupOTPSent(context.Context, MarkSignupOTPSentRequest) error
 }
 
+type SignupOTPVerificationClaim struct {
+	ID              uuid.UUID
+	SignupAttemptID uuid.UUID
+	ProofFlowHash   [sha256.Size]byte
+	PhoneHMAC       [sha256.Size]byte
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
+	AlreadyVerified bool
+}
+
+type PrepareSignupOTPVerificationRequest struct {
+	Claim               SignupOTPVerificationClaim
+	InvitationDigest    [sha256.Size]byte
+	IdempotencyKeyHash  [sha256.Size]byte
+	ExpectedSignupState string
+	RequestID           string
+}
+
+type RecordSignupOTPVerificationRequest struct {
+	ClaimID         uuid.UUID
+	SignupAttemptID uuid.UUID
+	ProofFlowHash   [sha256.Size]byte
+	PhoneHMAC       [sha256.Size]byte
+	RequestID       string
+	RecordedAt      time.Time
+	SecurityEvent   audit.SecurityEvent
+}
+
+type RecordSignupOTPFailureRequest struct {
+	ClaimID         uuid.UUID
+	SignupAttemptID uuid.UUID
+	ReasonCode      string
+	RequestID       string
+	RecordedAt      time.Time
+	SecurityEvent   audit.SecurityEvent
+}
+
+type SignupOTPVerificationStore interface {
+	PrepareSignupOTPVerification(context.Context, PrepareSignupOTPVerificationRequest) (SignupOTPVerificationClaim, error)
+	RecordSignupOTPVerified(context.Context, RecordSignupOTPVerificationRequest) error
+	RecordSignupOTPFailure(context.Context, RecordSignupOTPFailureRequest) error
+}
+
+type SignupVerificationStore interface {
+	InvitationStore
+	SignupStore
+	SignupOTPVerificationStore
+}
+
+type SignupCompletionStore interface {
+	SignupVerificationStore
+	CommitInitialOwnerBootstrap(context.Context, CommitInitialOwnerBootstrapRequest) (InitialOwnerBootstrap, error)
+}
+
 type OTPStarter interface {
 	SendOTP(context.Context, authstepup.OTPSendRequest) (authstepup.OTPSendResponse, error)
+}
+
+type OTPVerifier interface {
+	VerifyOTP(context.Context, string, string) error
+}
+
+type InitialOwnerIdentity struct {
+	KratosIdentityID string
+}
+
+type InitialOwnerIdentityRequest struct {
+	OwnerPhoneE164  string
+	SignupAttemptID string
+	OwnerActorID    string
+	TenantID        string
+	StoreID         string
+}
+
+type InitialOwnerIdentityProvisioner interface {
+	ProvisionInitialOwnerIdentity(context.Context, InitialOwnerIdentityRequest) (InitialOwnerIdentity, error)
 }
 
 type StartSignupRequest struct {
@@ -142,18 +224,95 @@ type StartSignupResult struct {
 	State           string
 }
 
+type VerifySignupOTPRequest struct {
+	InviteSecret    string
+	OwnerPhoneE164  string
+	SignupAttemptID string
+	OTPChallengeID  string
+	OTPCode         string
+	ClientSurface   string
+	RequestID       string
+	IdempotencyKey  string
+}
+
+type VerifySignupOTPResult struct {
+	SignupAttemptID string
+	OTPChallengeID  string
+	State           string
+}
+
+type InitialOwnerBootstrap struct {
+	SignupAttemptID string
+	OwnerActorID    string
+	TenantID        string
+	StoreID         string
+	State           string
+}
+
+type CommitInitialOwnerBootstrapRequest struct {
+	SignupAttemptID    uuid.UUID
+	OwnerActorID       uuid.UUID
+	TenantID           uuid.UUID
+	StoreID            uuid.UUID
+	KratosIdentityHash [sha256.Size]byte
+	RequestID          string
+	CommittedAt        time.Time
+}
+
+type CompleteSignupRequest struct {
+	VerifySignupOTPRequest
+}
+
+type CompleteSignupResult struct {
+	SignupAttemptID string
+	OwnerActorID    string
+	TenantID        string
+	StoreID         string
+	State           string
+}
+
 type SecretSink func(ProvisionResult) error
 
 type Service struct {
-	store       InvitationStore
-	signupStore SignupStore
-	otpStarter  OTPStarter
-	normalizer  authstepup.IndiaPhoneNormalizer
-	phoneHasher authstepup.PhoneHasher
-	refHasher   authstepup.ReferenceHasher
-	now         func() time.Time
-	newID       func() uuid.UUID
-	newSecret   func() ([]byte, error)
+	store               InvitationStore
+	signupStore         SignupStore
+	otpStarter          OTPStarter
+	otpVerifier         OTPVerifier
+	verificationStore   SignupOTPVerificationStore
+	completionStore     SignupCompletionStore
+	identityProvisioner InitialOwnerIdentityProvisioner
+	normalizer          authstepup.IndiaPhoneNormalizer
+	phoneHasher         authstepup.PhoneHasher
+	refHasher           authstepup.ReferenceHasher
+	now                 func() time.Time
+	newID               func() uuid.UUID
+	newSecret           func() ([]byte, error)
+	newEventID          func() string
+}
+
+func NewSignupCompletionService(
+	store SignupVerificationStore,
+	phoneHMACKey []byte,
+	otpStarter OTPStarter,
+	otpVerifier OTPVerifier,
+	identityProvisioners ...InitialOwnerIdentityProvisioner,
+) (*Service, error) {
+	if store == nil || otpVerifier == nil {
+		return nil, ErrSignupUnavailable
+	}
+	service, err := NewSignupService(store, phoneHMACKey, otpStarter)
+	if err != nil {
+		return nil, err
+	}
+	service.verificationStore = store
+	service.completionStore, _ = store.(SignupCompletionStore)
+	service.otpVerifier = otpVerifier
+	if len(identityProvisioners) == 1 && identityProvisioners[0] != nil {
+		service.identityProvisioner = identityProvisioners[0]
+	} else if len(identityProvisioners) > 0 {
+		return nil, ErrSignupUnavailable
+	}
+	return service, nil
 }
 
 func NewSignupService(store SignupStore, phoneHMACKey []byte, otpStarter OTPStarter) (*Service, error) {
@@ -186,6 +345,7 @@ func NewService(store InvitationStore, phoneHMACKey []byte) (*Service, error) {
 		now:         time.Now,
 		newID:       uuid.New,
 		newSecret:   randomInviteSecret,
+		newEventID:  uuid.NewString,
 	}, nil
 }
 
@@ -409,6 +569,248 @@ func (s *Service) StartSignup(ctx context.Context, request StartSignupRequest) (
 	}, nil
 }
 
+func (s *Service) VerifySignupOTP(
+	ctx context.Context,
+	request VerifySignupOTPRequest,
+) (VerifySignupOTPResult, error) {
+	if s == nil || s.verificationStore == nil || s.otpVerifier == nil ||
+		s.now == nil || s.newID == nil {
+		return VerifySignupOTPResult{}, ErrSignupUnavailable
+	}
+	request.InviteSecret = strings.TrimSpace(request.InviteSecret)
+	request.OwnerPhoneE164 = strings.TrimSpace(request.OwnerPhoneE164)
+	request.SignupAttemptID = strings.TrimSpace(request.SignupAttemptID)
+	request.OTPChallengeID = strings.TrimSpace(request.OTPChallengeID)
+	request.OTPCode = strings.TrimSpace(request.OTPCode)
+	request.ClientSurface = strings.TrimSpace(request.ClientSurface)
+	request.RequestID = strings.TrimSpace(request.RequestID)
+	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
+	attemptID, err := uuid.Parse(request.SignupAttemptID)
+	if !safeInviteSecret(request.InviteSecret) ||
+		err != nil || attemptID == uuid.Nil ||
+		!safeOpaqueReference(request.OTPChallengeID) ||
+		!safeOTPCode(request.OTPCode) ||
+		request.ClientSurface != "owner_portal" ||
+		!safeOperatorReference(request.RequestID) ||
+		idempotency.ValidateKey(request.IdempotencyKey) != nil {
+		return VerifySignupOTPResult{}, ErrInvalidSignupStart
+	}
+	phone, err := s.normalizer.Normalize(request.OwnerPhoneE164)
+	if err != nil {
+		return VerifySignupOTPResult{}, ErrInviteUnavailable
+	}
+	phoneDigest, err := s.phoneHasher.HMAC(phone)
+	if err != nil || len(phoneDigest) != sha256.Size {
+		return VerifySignupOTPResult{}, ErrSignupUnavailable
+	}
+	proofDigest, err := s.refHasher.ProofFlowRefDigest(request.OTPChallengeID)
+	if err != nil || len(proofDigest) != sha256.Size {
+		return VerifySignupOTPResult{}, ErrSignupUnavailable
+	}
+	var phoneHMAC [sha256.Size]byte
+	var proofFlowHash [sha256.Size]byte
+	copy(phoneHMAC[:], phoneDigest)
+	copy(proofFlowHash[:], proofDigest)
+	now := s.now().UTC().Truncate(time.Microsecond)
+	claimID := s.newID()
+	if claimID == uuid.Nil {
+		return VerifySignupOTPResult{}, ErrSignupUnavailable
+	}
+	claim, err := s.verificationStore.PrepareSignupOTPVerification(ctx, PrepareSignupOTPVerificationRequest{
+		Claim: SignupOTPVerificationClaim{
+			ID:              claimID,
+			SignupAttemptID: attemptID,
+			ProofFlowHash:   proofFlowHash,
+			PhoneHMAC:       phoneHMAC,
+			CreatedAt:       now,
+			ExpiresAt:       now.Add(time.Duration(authstepup.DefaultOTPExpiresInSeconds) * time.Second),
+		},
+		InvitationDigest:    sha256.Sum256([]byte(request.InviteSecret)),
+		IdempotencyKeyHash:  sha256.Sum256([]byte(request.IdempotencyKey)),
+		ExpectedSignupState: SignupStateOTPSent,
+		RequestID:           request.RequestID,
+	})
+	if err != nil {
+		return VerifySignupOTPResult{}, normalizeSignupOTPStoreError(err)
+	}
+	if claim.AlreadyVerified {
+		return VerifySignupOTPResult{
+			SignupAttemptID: request.SignupAttemptID,
+			OTPChallengeID:  request.OTPChallengeID,
+			State:           SignupStateOTPVerified,
+		}, nil
+	}
+	err = s.otpVerifier.VerifyOTP(ctx, phone.E164, request.OTPCode)
+	if err != nil {
+		reasonCode := ""
+		publicErr := ErrSignupUnavailable
+		switch {
+		case errors.Is(err, authstepup.ErrMSG91OTPInvalid):
+			reasonCode = "otp_wrong"
+			publicErr = ErrSignupOTPInvalid
+		case errors.Is(err, authstepup.ErrMSG91OTPExpired):
+			reasonCode = "otp_expired"
+			publicErr = ErrSignupOTPExpired
+		}
+		if reasonCode != "" {
+			event, eventErr := s.signupOTPEvent(
+				authstepup.EventAuthOTPFailed,
+				claim,
+				request.RequestID,
+				"failed",
+				reasonCode,
+				now,
+			)
+			if eventErr != nil {
+				return VerifySignupOTPResult{}, ErrSignupUnavailable
+			}
+			recordErr := s.verificationStore.RecordSignupOTPFailure(ctx, RecordSignupOTPFailureRequest{
+				ClaimID:         claim.ID,
+				SignupAttemptID: attemptID,
+				ReasonCode:      reasonCode,
+				RequestID:       request.RequestID,
+				RecordedAt:      now,
+				SecurityEvent:   event,
+			})
+			if recordErr != nil {
+				return VerifySignupOTPResult{}, ErrSignupUnavailable
+			}
+		}
+		return VerifySignupOTPResult{}, publicErr
+	}
+	event, err := s.signupOTPEvent(
+		authstepup.EventAuthOTPVerified,
+		claim,
+		request.RequestID,
+		"verified",
+		"none",
+		now,
+	)
+	if err != nil {
+		return VerifySignupOTPResult{}, ErrSignupUnavailable
+	}
+	if err := s.verificationStore.RecordSignupOTPVerified(ctx, RecordSignupOTPVerificationRequest{
+		ClaimID:         claim.ID,
+		SignupAttemptID: attemptID,
+		ProofFlowHash:   proofFlowHash,
+		PhoneHMAC:       phoneHMAC,
+		RequestID:       request.RequestID,
+		RecordedAt:      now,
+		SecurityEvent:   event,
+	}); err != nil {
+		return VerifySignupOTPResult{}, normalizeSignupOTPStoreError(err)
+	}
+	return VerifySignupOTPResult{
+		SignupAttemptID: request.SignupAttemptID,
+		OTPChallengeID:  request.OTPChallengeID,
+		State:           SignupStateOTPVerified,
+	}, nil
+}
+
+func (s *Service) CompleteSignup(
+	ctx context.Context,
+	request CompleteSignupRequest,
+) (CompleteSignupResult, error) {
+	if s == nil || s.completionStore == nil || s.identityProvisioner == nil {
+		return CompleteSignupResult{}, ErrSignupUnavailable
+	}
+	verified, err := s.VerifySignupOTP(ctx, request.VerifySignupOTPRequest)
+	if err != nil {
+		return CompleteSignupResult{}, err
+	}
+	attemptID, err := uuid.Parse(verified.SignupAttemptID)
+	if err != nil || attemptID == uuid.Nil {
+		return CompleteSignupResult{}, ErrSignupUnavailable
+	}
+	ownerActorID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:actor:v1"))
+	tenantID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:tenant:v1"))
+	storeID := uuid.NewSHA1(attemptID, []byte("zapna:initial-owner:store:v1"))
+	identity, err := s.identityProvisioner.ProvisionInitialOwnerIdentity(ctx, InitialOwnerIdentityRequest{
+		OwnerPhoneE164:  strings.TrimSpace(request.OwnerPhoneE164),
+		SignupAttemptID: attemptID.String(),
+		OwnerActorID:    ownerActorID.String(),
+		TenantID:        tenantID.String(),
+		StoreID:         storeID.String(),
+	})
+	if err != nil || strings.TrimSpace(identity.KratosIdentityID) == "" {
+		return CompleteSignupResult{}, ErrSignupIdentity
+	}
+	identityReference := s.refHasher.KratosIdentityHash(strings.TrimSpace(identity.KratosIdentityID))
+	const identityHashPrefix = "hmac-sha256:"
+	if !strings.HasPrefix(identityReference, identityHashPrefix) {
+		return CompleteSignupResult{}, ErrSignupIdentity
+	}
+	identityDigest, err := hex.DecodeString(strings.TrimPrefix(identityReference, identityHashPrefix))
+	if err != nil || len(identityDigest) != sha256.Size {
+		return CompleteSignupResult{}, ErrSignupIdentity
+	}
+	var identityHash [sha256.Size]byte
+	copy(identityHash[:], identityDigest)
+	bootstrap, err := s.completionStore.CommitInitialOwnerBootstrap(ctx, CommitInitialOwnerBootstrapRequest{
+		SignupAttemptID:    attemptID,
+		OwnerActorID:       ownerActorID,
+		TenantID:           tenantID,
+		StoreID:            storeID,
+		KratosIdentityHash: identityHash,
+		RequestID:          strings.TrimSpace(request.RequestID),
+		CommittedAt:        s.now().UTC().Truncate(time.Microsecond),
+	})
+	if err != nil {
+		return CompleteSignupResult{}, normalizeSignupOTPStoreError(err)
+	}
+	return CompleteSignupResult{
+		SignupAttemptID: bootstrap.SignupAttemptID,
+		OwnerActorID:    bootstrap.OwnerActorID,
+		TenantID:        bootstrap.TenantID,
+		StoreID:         bootstrap.StoreID,
+		State:           bootstrap.State,
+	}, nil
+}
+
+func (s *Service) signupOTPEvent(
+	name authstepup.SecurityEventName,
+	claim SignupOTPVerificationClaim,
+	requestID string,
+	result string,
+	reasonCode string,
+	now time.Time,
+) (audit.SecurityEvent, error) {
+	if s == nil || s.newEventID == nil {
+		return audit.SecurityEvent{}, ErrSignupUnavailable
+	}
+	return authstepup.NewSecurityEvent(name, authstepup.SecurityEventInput{
+		EventID:    s.newEventID(),
+		PhoneHMAC:  claim.PhoneHMAC[:],
+		RequestID:  requestID,
+		Result:     result,
+		ReasonCode: reasonCode,
+		RiskLevel:  "low",
+		CreatedAt:  now,
+		Payload: map[string]any{
+			"proof_flow_ref_hash_prefix": hex.EncodeToString(claim.ProofFlowHash[:6]),
+			"purpose":                    string(authstepup.ProofPurposeInitialOwnerSignup),
+			"actor_id":                   "unmapped",
+			"session_id":                 "pending-bootstrap",
+			"device_binding_id":          "pending-bootstrap",
+		},
+	})
+}
+
+func normalizeSignupOTPStoreError(err error) error {
+	switch {
+	case errors.Is(err, ErrInviteUnavailable):
+		return ErrInviteUnavailable
+	case errors.Is(err, ErrSignupOTPInvalid):
+		return ErrSignupOTPInvalid
+	case errors.Is(err, ErrSignupOTPExpired):
+		return ErrSignupOTPExpired
+	case errors.Is(err, ErrSignupOTPAttempts):
+		return ErrSignupOTPAttempts
+	default:
+		return ErrSignupUnavailable
+	}
+}
+
 func validateProvisionRequest(request ProvisionRequest, now time.Time) error {
 	if !safeReferencePattern.MatchString(request.SupermarketRef) ||
 		request.CreatedByActorID != ProvisionerActorID ||
@@ -440,6 +842,18 @@ func safeInviteSecret(value string) bool {
 func safeOpaqueReference(value string) bool {
 	value = strings.TrimSpace(value)
 	return value != "" && len(value) <= 256 && !strings.ContainsAny(value, "\r\n\t")
+}
+
+func safeOTPCode(value string) bool {
+	if len(value) < 4 || len(value) > 8 {
+		return false
+	}
+	for _, character := range value {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func randomInviteSecret() ([]byte, error) {

@@ -938,6 +938,29 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			),
 		),
 	)
+	ownerSignupCompleteRecord := routeRecords[routeKey(
+		http.MethodPost,
+		"/v1/owner/signup/complete",
+	)]
+	registerRuntimeRouteControls(controlPlan, ownerSignupCompleteRecord,
+		runtimeControlEvidence(runtimeControlTenant, "invite_phone_proof_binding"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "durable_bootstrap_receipt"),
+		runtimeControlEvidence(runtimeControlAudit, "auth_and_bootstrap_evidence"),
+	)
+	router.Post(
+		"/v1/owner/signup/complete",
+		withRouteLifecycle(
+			ownerSignupCompleteRecord,
+			options,
+			withRouteSecurityControls(
+				ownerSignupCompleteRecord,
+				options,
+				routeLimiter,
+				ownerSignupHandler.Complete,
+			),
+		),
+	)
 
 	otpHandler := authstepup.NewOTPHTTPHandler(options.OTPService, options.Now)
 	otpSendRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/otp/send")]
@@ -2995,8 +3018,11 @@ func routeRateLimitBucketKey(policy ratelimit.Policy, record api.RouteRecord, r 
 	case "kratos_session_id_hash":
 		return audit.HashValue("rate_limit_kratos_session", valueOrUnknown(authSessionEvidenceMaterial(r), "unknown_session")) + ":" + route
 	case "kratos_flow_ref_hash":
-		fields := requestJSONFields(r, "proof_flow_ref", "kratos_flow_ref_hash")
-		material := valueOrUnknown(fields["kratos_flow_ref_hash"], fields["proof_flow_ref"])
+		fields := requestJSONFields(r, "proof_flow_ref", "kratos_flow_ref_hash", "otp_challenge_id")
+		material := valueOrUnknown(
+			fields["kratos_flow_ref_hash"],
+			valueOrUnknown(fields["proof_flow_ref"], fields["otp_challenge_id"]),
+		)
 		if strings.TrimSpace(material) == "" {
 			return ""
 		}

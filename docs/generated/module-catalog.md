@@ -2,7 +2,7 @@
 
 # Zapna Module Capability Catalog
 
-Catalog digest: `3036424669127552099844783adbee8b9832694f37c863f99e073195f540e370`
+Catalog digest: `ea7888c57be5590ae0217eab9693e334a139482c61913c23018bc7c0e618dfc3`
 
 `docs/specs/` is the current product-spec authority. Root `specs/` is legacy and excluded.
 
@@ -14,7 +14,7 @@ Catalog digest: `3036424669127552099844783adbee8b9832694f37c863f99e073195f540e37
 | `core.db` | Backend/Data | `data.tenant-transaction`<br>`data.rls-context` | `services/core/internal/db/tenant_context.go#WithTenant` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.idempotency` | Backend | `request.idempotency` | `services/core/internal/idempotency/postgres_store.go#NewPostgresStore` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.observability` | Backend/SRE | `privacy.pii-log-scrubbing` | `services/core/internal/observability/logging.go#ScrubLogFields` | `docs/architecture/agent-context-and-capability-reuse.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
-| `core.owner-onboarding` | Backend/Identity | `onboarding.initial-owner-bootstrap` | `services/core/internal/owneronboarding/service.go#NewService`<br>`services/core/internal/owneronboarding/service.go#NewSignupService` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md` |
+| `core.owner-onboarding` | Backend/Identity | `onboarding.initial-owner-bootstrap` | `services/core/internal/owneronboarding/service.go#NewService`<br>`services/core/internal/owneronboarding/service.go#NewSignupService`<br>`services/core/internal/owneronboarding/service.go#NewSignupCompletionService` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md` |
 | `core.store-payments` | Backend/Payments | `payment.razorpay` | `services/core/internal/storepayments/razorpay_http.go#NewRazorpayHTTPClient` | `docs/specs/V2-012-razorpay-full-integration.md` |
 | `core.uploads` | Backend/Storage | `storage.upload`<br>`storage.upload-safety` | `services/core/internal/uploads/store.go#NewUploadService` | `docs/specs/V2-029-upload-service.md` |
 | `packages.api-client-ts` | Backend/Web/Mobile | `api.generated-client` | `packages/api-client-ts/src/index.ts#createZapnaApiClient` | `docs/plans/V2-050/V2-050-00-plan-index.md` |

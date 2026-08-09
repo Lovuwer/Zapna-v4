@@ -952,6 +952,38 @@ type initialOwnerSignupStartOutput struct {
 	Body   InitialOwnerSignupStartEnvelope `nameHint:"InitialOwnerSignupStartEnvelope"`
 }
 
+type InitialOwnerSignupCompleteRequest struct {
+	InviteSecret    string `json:"invite_secret" minLength:"43" maxLength:"43" pattern:"^[A-Za-z0-9_-]{43}$"`
+	OwnerPhoneE164  string `json:"owner_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OTPChallengeID  string `json:"otp_challenge_id"`
+	OTPCode         string `json:"otp_code" minLength:"4" maxLength:"8" pattern:"^[0-9]{4,8}$"`
+	ClientSurface   string `json:"client_surface" pattern:"^owner_portal$"`
+}
+
+type InitialOwnerSignupCompleteResponse struct {
+	SignupAttemptID string `json:"signup_attempt_id" format:"uuid"`
+	OwnerActorID    string `json:"owner_actor_id" format:"uuid"`
+	TenantID        string `json:"tenant_id" format:"uuid"`
+	StoreID         string `json:"store_id" format:"uuid"`
+	State           string `json:"state" pattern:"^bootstrapped$"`
+}
+
+type InitialOwnerSignupCompleteEnvelope struct {
+	Data InitialOwnerSignupCompleteResponse `json:"data"`
+	Meta ResponseMeta                       `json:"meta"`
+}
+
+type initialOwnerSignupCompleteInput struct {
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this owner signup completion request."`
+	Body           InitialOwnerSignupCompleteRequest
+}
+
+type initialOwnerSignupCompleteOutput struct {
+	Status int                                `status:"201"`
+	Body   InitialOwnerSignupCompleteEnvelope `nameHint:"InitialOwnerSignupCompleteEnvelope"`
+}
+
 type OTPSendRequest struct {
 	PhoneE164         string `json:"phone_e164"`
 	Purpose           string `json:"purpose"`
@@ -2638,6 +2670,30 @@ func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
 						ExpiresIn:       300,
 						RetryAfter:      30,
 						State:           "otp_sent",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	completeOperation := operationWithProblem(
+		ownerSignupCompleteRouteRecord(),
+		"completeInitialOwnerSignup",
+	)
+	completeOperation.DefaultStatus = http.StatusCreated
+	huma.Register(
+		app,
+		completeOperation,
+		func(context.Context, *initialOwnerSignupCompleteInput) (*initialOwnerSignupCompleteOutput, error) {
+			return &initialOwnerSignupCompleteOutput{
+				Status: http.StatusCreated,
+				Body: InitialOwnerSignupCompleteEnvelope{
+					Data: InitialOwnerSignupCompleteResponse{
+						SignupAttemptID: "10000000-0000-4000-8000-000000000010",
+						OwnerActorID:    "10000000-0000-4000-8000-000000000011",
+						TenantID:        "10000000-0000-4000-8000-000000000012",
+						StoreID:         "10000000-0000-4000-8000-000000000013",
+						State:           "bootstrapped",
 					},
 					Meta: sampleResponseMeta(),
 				},

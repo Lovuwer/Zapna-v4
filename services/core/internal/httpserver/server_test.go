@@ -1411,6 +1411,12 @@ func TestServerOwnerSignupRouteUsesInviteBoundService(t *testing.T) {
 		ExpiresIn:       300,
 		RetryAfter:      30,
 		State:           owneronboarding.SignupStateOTPSent,
+	}, completeResult: owneronboarding.CompleteSignupResult{
+		SignupAttemptID: "10000000-0000-4000-8000-000000000011",
+		OwnerActorID:    "10000000-0000-4000-8000-000000000012",
+		TenantID:        "10000000-0000-4000-8000-000000000013",
+		StoreID:         "10000000-0000-4000-8000-000000000014",
+		State:           owneronboarding.SignupStateBootstrapped,
 	}}
 	server := NewWithOptions(testBuildInfo(), Options{
 		Now:                    fixedHTTPTestNow,
@@ -1446,6 +1452,44 @@ func TestServerOwnerSignupRouteUsesInviteBoundService(t *testing.T) {
 		strings.Contains(response.Body.String(), "+919876543210") ||
 		strings.Contains(response.Body.String(), service.last.InviteSecret) {
 		t.Fatalf("owner signup response privacy/shape = %s", response.Body.String())
+	}
+
+	completeBody := `{
+		"invite_secret":"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+		"owner_phone_e164":"+919876543210",
+		"signup_attempt_id":"10000000-0000-4000-8000-000000000011",
+		"otp_challenge_id":"opaque-owner-signup-proof-flow",
+		"otp_code":"123456",
+		"client_surface":"owner_portal"
+	}`
+	complete := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/owner/signup/complete",
+		strings.NewReader(completeBody),
+	)
+	complete.Header.Set(api.RequestIDHeader, "owner-signup-route-request-v2")
+	complete.Header.Set(idempotency.Header, "owner-signup-route-idempotency-v2")
+	completeResponse := httptest.NewRecorder()
+	server.ServeHTTP(completeResponse, complete)
+	if completeResponse.Code != http.StatusCreated ||
+		service.completeLast.OTPCode != "123456" ||
+		!strings.Contains(completeResponse.Body.String(), `"state":"bootstrapped"`) {
+		t.Fatalf(
+			"complete status=%d request=%#v body=%s",
+			completeResponse.Code,
+			service.completeLast,
+			completeResponse.Body.String(),
+		)
+	}
+	for _, secret := range []string{
+		"+919876543210",
+		"123456",
+		"opaque-owner-signup-proof-flow",
+		"UlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlJSUlI",
+	} {
+		if strings.Contains(completeResponse.Body.String(), secret) {
+			t.Fatalf("complete response exposed sensitive value")
+		}
 	}
 }
 
@@ -3656,9 +3700,20 @@ func (fn compatibilityStateResolverFunc) ResolveCompatibilityState(ctx context.C
 }
 
 type fakeOwnerSignupService struct {
-	result owneronboarding.StartSignupResult
-	err    error
-	last   owneronboarding.StartSignupRequest
+	result         owneronboarding.StartSignupResult
+	err            error
+	last           owneronboarding.StartSignupRequest
+	completeResult owneronboarding.CompleteSignupResult
+	completeErr    error
+	completeLast   owneronboarding.CompleteSignupRequest
+}
+
+func (s *fakeOwnerSignupService) CompleteSignup(
+	_ context.Context,
+	request owneronboarding.CompleteSignupRequest,
+) (owneronboarding.CompleteSignupResult, error) {
+	s.completeLast = request
+	return s.completeResult, s.completeErr
 }
 
 func (s *fakeOwnerSignupService) StartSignup(
