@@ -2146,6 +2146,10 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"GRANT SELECT, INSERT ON TABLE public.api_namespace_registry TO " + runtimeRole,
 			"REVOKE ALL ON TABLE public.api_route_version FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
 			"GRANT SELECT, INSERT, UPDATE ON TABLE public.api_route_version TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.auth_proof_send_decision FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT, UPDATE ON TABLE public.auth_proof_send_decision TO " + runtimeRole,
+			"REVOKE ALL ON TABLE public.auth_otp_verified_handoff FROM PUBLIC, " + runtimeRole + ", " + app + ", " + migratorRole,
+			"GRANT SELECT, INSERT ON TABLE public.auth_otp_verified_handoff TO " + runtimeRole,
 		}},
 	}
 	for _, class := range classes {
@@ -2191,6 +2195,53 @@ func validateOwnerOnboardingAuthOwnership(
 	}
 	if count != len(ownerOnboardingAuthCutoverRelations) || !exact {
 		return errors.New("owner-onboarding auth migration ownership contract failed")
+	}
+	var (
+		aclCount int
+		aclExact bool
+	)
+	if err := database.QueryRowContext(ctx, `
+		WITH auth_acl AS (
+			SELECT
+				relation.relname,
+				CASE
+					WHEN acl.grantee = 0 THEN 'PUBLIC'
+					ELSE pg_catalog.pg_get_userbyid(acl.grantee)
+				END AS grantee,
+				acl.privilege_type,
+				acl.is_grantable
+			FROM pg_catalog.pg_class AS relation
+			JOIN pg_catalog.pg_namespace AS namespace
+			  ON namespace.oid = relation.relnamespace
+			CROSS JOIN LATERAL pg_catalog.aclexplode(
+				COALESCE(relation.relacl, pg_catalog.acldefault('r', relation.relowner))
+			) AS acl
+			WHERE namespace.nspname = 'public'
+			  AND relation.relname = ANY($1::text[])
+			  AND acl.grantee <> relation.relowner
+		)
+		SELECT
+			pg_catalog.count(*),
+			COALESCE(pg_catalog.bool_and(
+				grantee = 'zapna_core_runtime'
+				AND NOT is_grantable
+				AND (
+					(
+						relname = 'auth_proof_send_decision'
+						AND privilege_type IN ('SELECT', 'INSERT', 'UPDATE')
+					)
+					OR (
+						relname = 'auth_otp_verified_handoff'
+						AND privilege_type IN ('SELECT', 'INSERT')
+					)
+				)
+			), false)
+		FROM auth_acl
+	`, pqTextArray(ownerOnboardingAuthCutoverRelations)).Scan(&aclCount, &aclExact); err != nil {
+		return fmt.Errorf("inspect owner-onboarding auth runtime ACL: %w", err)
+	}
+	if aclCount != 5 || !aclExact {
+		return errors.New("owner-onboarding auth runtime ACL contract failed")
 	}
 	return nil
 }
