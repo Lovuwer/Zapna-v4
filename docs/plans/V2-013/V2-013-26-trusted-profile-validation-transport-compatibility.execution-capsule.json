@@ -1,0 +1,83 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-26-trusted-profile-validation-transport-compatibility",
+  "authority": "V2-025 trusted validation using the accepted V2-035 active-profile and V2-033 caller-transaction source-value seams",
+  "base_sha": "d19ed287b680c73d0e453225809f02f9948e20c0",
+  "plan_path": "docs/plans/V2-013/V2-013-26-trusted-profile-validation-transport-compatibility.md",
+  "production_files": [
+    "services/core/internal/catalogimport/validate.go",
+    "services/core/internal/catalogimport/http_runtime.go",
+    "services/core/internal/catalogimport/postgres.go",
+    "services/core/internal/catalogimport/workflow_test.go",
+    "services/core/internal/catalogimport/http_runtime_test.go",
+    "services/core/internal/catalogimport/postgres_integration_test.go"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "V2-025 validation command trusted mapping-profile preview source",
+      "owner": "V2-025"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-025",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    },
+    {
+      "spec_id": "V2-033",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    },
+    {
+      "spec_id": "V2-035",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "isolated PostgreSQL 16.8 catalog-import fixture",
+      "tier": "capsule",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [],
+  "external_evidence": [],
+  "gates": {
+    "edit": [
+      {
+        "id": "trusted-profile-validation-product-red-green",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/catalogimport -run '^Test.*TrustedProfileValidationTransport'",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "trusted-profile-validation-product-unit",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/catalogimport -run '^Test.*TrustedProfileValidationTransport'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "trusted-profile-validation-postgres",
+        "kind": "integration",
+        "command": "cd services/core && go test -tags=integration -count=1 ./internal/catalogimport -run '^TestTrustedProfileValidationTransportPostgresIntegration$'",
+        "allow_zero_tests": false
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base d19ed287b680c73d0e453225809f02f9948e20c0"
+      }
+    ],
+    "milestone": []
+  }
+}

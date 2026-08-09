@@ -1,0 +1,129 @@
+{
+  "schema_version": "execution-capsule.v1",
+  "spec_id": "V2-013",
+  "capsule_id": "V2-013-27-trusted-profile-validation-client-integration",
+  "authority": "V2-050 serialized validation request integration consumed by the bounded V2-013 operator import control room",
+  "base_sha": "d19ed287b680c73d0e453225809f02f9948e20c0",
+  "plan_path": "docs/plans/V2-013/V2-013-27-trusted-profile-validation-client-integration.md",
+  "production_files": [
+    "services/core/internal/api/openapi.go",
+    "services/core/internal/api/operator_import_openapi_test.go",
+    "packages/api-contracts/openapi/core-service.v1.openapi.json",
+    "packages/api-contracts/openapi/core.v1.json",
+    "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
+    "packages/api-client-ts/src/generated/core.ts",
+    "packages/api-client-ts/openapi-client-manifest.json",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.ts",
+    "apps/operator-dashboard/src/imports/import-control-room-controller.test.ts"
+  ],
+  "migrations": [],
+  "shared_contracts": [
+    {
+      "name": "ValidateCatalogImportRunRequest optional trusted mapping-profile preview source",
+      "owner": "V2-050"
+    }
+  ],
+  "dependencies": [
+    {
+      "spec_id": "V2-013",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    },
+    {
+      "spec_id": "V2-025",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    },
+    {
+      "spec_id": "V2-050",
+      "sha": "d19ed287b680c73d0e453225809f02f9948e20c0"
+    }
+  ],
+  "required_environment": [
+    {
+      "name": "zapna-v2-029-test",
+      "tier": "capsule",
+      "source": "fixture"
+    },
+    {
+      "name": "retained V2-013 creator and approver host",
+      "tier": "milestone",
+      "source": "fixture"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "C:/Users/Joel/Downloads/ITEMS NEW-value-only.csv",
+      "sha256": "7dffc6be6b93ec0d886d12c39b2ad2b0fb63170213abf04fdd4f6c6476dff91c",
+      "classification": "approved non-production value-only stock fixture"
+    }
+  ],
+  "external_evidence": [
+    {
+      "name": "Chrome retained-run trusted validation, approval, apply, and publication walkthrough",
+      "tier": "milestone"
+    }
+  ],
+  "gates": {
+    "edit": [
+      {
+        "id": "trusted-validation-openapi-red-green",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/api -run '^TestOpenAPIV2050OperatorImport(SchemasStayWithinReviewedBoundary|RoutesPublishExactOperations)$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "trusted-validation-controller-red-green",
+        "kind": "unit",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts",
+        "allow_zero_tests": false
+      }
+    ],
+    "capsule": [
+      {
+        "id": "trusted-validation-openapi-unit",
+        "kind": "unit",
+        "command": "cd services/core && go test -count=1 ./internal/api -run '^TestOpenAPIV2050OperatorImport(SchemasStayWithinReviewedBoundary|RoutesPublishExactOperations)$'",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "trusted-validation-controller-integration",
+        "kind": "integration",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec vitest run src/imports/import-control-room-controller.test.ts",
+        "allow_zero_tests": false
+      },
+      {
+        "id": "canonical-api-generation",
+        "kind": "generation",
+        "command": "corepack pnpm api:generate"
+      },
+      {
+        "id": "generated-client-typecheck",
+        "kind": "typecheck",
+        "command": "corepack pnpm --filter @zapna/api-client-ts typecheck"
+      },
+      {
+        "id": "operator-dashboard-build",
+        "kind": "build",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard typecheck && corepack pnpm --filter @zapna/operator-dashboard build"
+      }
+    ],
+    "batch": [
+      {
+        "id": "changed-path-verification",
+        "kind": "static",
+        "command": "corepack pnpm repo:verify:changed --base d19ed287b680c73d0e453225809f02f9948e20c0"
+      }
+    ],
+    "milestone": [
+      {
+        "id": "operator-import-browser",
+        "kind": "e2e",
+        "command": "corepack pnpm --filter @zapna/operator-dashboard exec playwright test src/imports/imports.spec.ts"
+      },
+      {
+        "id": "chrome-trusted-profile-import-completion",
+        "kind": "e2e",
+        "command": "Chrome: retained 6300-row run -> trusted V2-025 preview -> recoverable validation correction -> decisions -> protected approval -> atomic apply -> V2-024 catalog and stock confirmation"
+      }
+    ]
+  }
+}
