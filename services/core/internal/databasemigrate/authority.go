@@ -31,7 +31,7 @@ const (
 	maintenanceRole = "zapna_import_parser_maintenance"
 
 	acceptedFunctionInventorySHA256                 = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
-	acceptedV2033PostCutoverFunctionInventorySHA256 = "c0a57567a2032b6ff616d118adb0477a5ac1c54cbe89759d62fc428721a6ebbf"
+	acceptedV2033PostCutoverFunctionInventorySHA256 = "ffce41ec5bcc422bc65af34697d75750fd237fd2404c7db9642f4a2416a3fb66"
 	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                   = "catalog_publish_approval_evidence"
