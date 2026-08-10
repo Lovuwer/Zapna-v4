@@ -3,8 +3,9 @@
 -- supermarket. Keep creation inside the existing owner-signup transaction and
 -- make old completed bootstraps safe to resume after this forward migration.
 
-CREATE UNIQUE INDEX outlet_one_per_store_idx
-  ON public.outlet (tenant_id, store_id);
+ALTER TABLE public.outlet
+  ADD CONSTRAINT outlet_one_per_store_unique
+  UNIQUE (tenant_id, store_id);
 
 -- The dedicated migrator deliberately cannot read tenant catalog tables.
 -- Execute this one-time upgrade through a locked owner function so FORCE RLS
@@ -70,7 +71,7 @@ BEGIN
       statement_timestamp(),
       statement_timestamp()
     )
-    ON CONFLICT (tenant_id, store_id) DO NOTHING;
+    ON CONFLICT ON CONSTRAINT outlet_one_per_store_unique DO NOTHING;
 
     IF NOT FOUND AND NOT EXISTS (
       SELECT 1
@@ -197,7 +198,7 @@ BEGIN
     statement_timestamp(),
     statement_timestamp()
   )
-  ON CONFLICT (tenant_id, store_id) DO NOTHING;
+  ON CONFLICT ON CONSTRAINT outlet_one_per_store_unique DO NOTHING;
 
   SELECT count(*)
   INTO v_outlet_count
