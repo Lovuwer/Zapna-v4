@@ -4,17 +4,18 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { createOperatorDashboardApiClient } from "../api-client";
 import { parseOperatorRuntimeConfig, type OperatorRuntimeConfig } from "../config/operator-runtime-config";
-import { bootstrapOperatorSession, type BootstrapResult, type DeviceBindingProofSource, type OperatorSession } from "../auth/operator-session-bootstrap";
+import { type BootstrapResult, type DeviceBindingProofSource, type OperatorSession } from "../auth/operator-session-bootstrap";
 import { ensureOperatorDeviceBindingProof } from "../auth/operator-device-binding";
 import { createOperatorStepUpCoordinator, type StepUpProofEvidenceSource } from "../auth/operator-step-up-coordinator";
 import { readOperatorAuthToken } from "../auth/operator-auth-token";
 import { createImportControlRoomAdapter } from "./import-control-room-adapter";
+import { bootstrapOwnerImport } from "./owner-import-bootstrap";
 import { transferPresignedPost } from "./presigned-post-transfer";
 import { ImportControlRoomController, type ApprovalInputSource } from "./import-control-room-controller";
 import { ImportControlRoomView } from "./import-control-room-view";
 import type { ImportControlRoomPort } from "./import-control-room-port";
 
-type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown; storeId?: unknown; outletId?: unknown }>;
+type RuntimeInput = Readonly<{ apiOrigin?: unknown; authMode?: unknown; uploadStorageOrigins?: unknown; production?: unknown }>;
 export type OperatorImportHostCallbacks = Readonly<{
   deviceBindingProofSource?: DeviceBindingProofSource;
   stepUpProofEvidenceSource?: StepUpProofEvidenceSource;
@@ -52,17 +53,18 @@ export function ImportControlRoomRoute({ runtimeInput, hostCallbacks: injectedHo
 
   useEffect(() => {
     if (!runtime || !api || !sessionTransport) return;
-    const configuredStore = typeof runtimeInput.storeId === "string" ? runtimeInput.storeId : undefined;
-    const configuredOutlet = typeof runtimeInput.outletId === "string" ? runtimeInput.outletId : undefined;
-    if (!configuredStore || !configuredOutlet) { setBootstrap({ ok: false, failure: { code: "dependency_unready", retryable: false } }); return; }
     setBootstrap(null);
-    setScope({ storeId: configuredStore, outletId: configuredOutlet });
+    setScope(null);
     const lifecycle = new AbortController();
-    void bootstrapOperatorSession(api, sessionTransport.proofSource, { signal: lifecycle.signal })
-      .then((value) => { if (!lifecycle.signal.aborted) setBootstrap(value); })
+    void bootstrapOwnerImport(api, sessionTransport.proofSource, lifecycle.signal)
+      .then((value) => {
+        if (lifecycle.signal.aborted) return;
+        setBootstrap(value.bootstrap);
+        setScope("scope" in value ? value.scope : null);
+      })
       .catch((error) => { if (!isAbortError(error) && !lifecycle.signal.aborted) setBootstrap({ ok: false, failure: { code: "dependency_unready", retryable: true } }); });
     return () => { lifecycle.abort(); };
-  }, [api, runtime, sessionTransport, attempt, runtimeInput.outletId, runtimeInput.storeId]);
+  }, [api, runtime, sessionTransport, attempt]);
 
   if (!runtime) return <section className="boundary-message" role="alert"><p className="eyebrow">Operator imports</p><h1>Workspace configuration is unavailable.</h1><p>The deployment has not provided a valid API and upload-storage origin allowlist. No protected call was made.</p></section>;
   if (!bootstrap) return <section className="boundary-message" aria-live="polite"><p className="eyebrow">Operator imports</p><h1>Confirming protected session</h1><p>Device binding and tenant membership are checked before import state is requested.</p><div className="loading-line" /></section>;

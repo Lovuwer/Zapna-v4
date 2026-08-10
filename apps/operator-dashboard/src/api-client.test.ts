@@ -51,6 +51,37 @@ describe("operator generated client boundary", () => {
     expect(proofSignals[0]).toBeInstanceOf(AbortSignal);
   });
 
+  it("reads the authenticated operator workspace through the protected generated route", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {
+            actor_id: "11111111-1111-4111-8111-111111111111",
+            tenant_id: "22222222-2222-4222-8222-222222222222",
+            store_id: "33333333-3333-4333-8333-333333333333",
+            outlet_id: "44444444-4444-4444-8444-444444444444",
+            name: "Pilot supermarket",
+            status: "setup"
+          },
+          meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    const result = await client.readOperatorWorkspace({});
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.outlet_id).toBe("44444444-4444-4444-8444-444444444444");
+    expect(new URL(requests[0].url).pathname).toBe("/v1/operator/workspace");
+    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(requests[0].credentials).toBe("include");
+  });
+
   it("does not acquire or send a device-binding proof on auth routes", async () => {
     const requests: Request[] = [];
     let proofCalls = 0;

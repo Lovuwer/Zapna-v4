@@ -88,6 +88,55 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 	}
 }
 
+func TestOperatorWorkspaceHTTPReadUsesAuthenticatedTenantMemberScope(t *testing.T) {
+	reader := &recordingStoreShellReader{result: StoreShell{
+		OwnerActorID: "10000000-0000-4000-8000-000000000021",
+		TenantID:     "10000000-0000-4000-8000-000000000022",
+		StoreID:      "10000000-0000-4000-8000-000000000023",
+		OutletID:     "10000000-0000-4000-8000-000000000024",
+		Name:         "Pilot supermarket",
+		Status:       "active",
+	}}
+	now := time.Date(2026, 8, 10, 1, 0, 0, 0, time.UTC)
+	auditWriter := &audit.MemoryWriter{}
+	handler := NewStoreShellHTTPHandler(
+		reader,
+		func(*http.Request) (StoreShellQuery, error) {
+			return StoreShellQuery{
+				OwnerActorID: reader.result.OwnerActorID,
+				TenantID:     reader.result.TenantID,
+			}, nil
+		},
+		auditWriter,
+		func() time.Time { return now },
+	)
+	request := httptest.NewRequest(http.MethodGet, "/v1/operator/workspace", nil)
+	request.Header.Set("X-Request-ID", "10000000-0000-4000-8000-000000000025")
+	response := httptest.NewRecorder()
+
+	handler.ReadOperatorWorkspace(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	var body operatorWorkspaceEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.ActorID != reader.result.OwnerActorID ||
+		body.Data.TenantID != reader.result.TenantID ||
+		body.Data.StoreID != reader.result.StoreID ||
+		body.Data.OutletID != reader.result.OutletID {
+		t.Fatalf("body = %#v", body)
+	}
+	if len(auditWriter.Entries) != 1 ||
+		auditWriter.Entries[0].Capability != "commercial.configuration.read" ||
+		auditWriter.Entries[0].Action != "operator.workspace.read" ||
+		auditWriter.Entries[0].ActorID != reader.result.OwnerActorID {
+		t.Fatalf("audit entries = %#v", auditWriter.Entries)
+	}
+}
+
 func TestStoreShellHTTPReadFailsClosed(t *testing.T) {
 	for name, test := range map[string]struct {
 		reader     *recordingStoreShellReader

@@ -1536,6 +1536,47 @@ func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
 	}
 }
 
+func TestServerOperatorWorkspaceUsesAuthenticatedRouteScope(t *testing.T) {
+	reader := &fakeOwnerStoreShellReader{result: owneronboarding.StoreShell{
+		TenantID: "00000000-0000-4000-8000-000000000004",
+		StoreID:  "10000000-0000-4000-8000-000000000024",
+		OutletID: "10000000-0000-4000-8000-000000000025",
+		Name:     "Pilot supermarket",
+		Status:   "active",
+	}}
+	auditWriter := &audit.MemoryWriter{}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    fixedHTTPTestNow,
+		OwnerStoreShellReader:  reader,
+		IdempotencyAuditWriter: auditWriter,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/operator/workspace", nil)
+	request.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	request.Header.Set("Authorization", "Bearer current-operator-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if reader.query.OwnerActorID == "" ||
+		reader.query.TenantID != "00000000-0000-4000-8000-000000000004" {
+		t.Fatalf("workspace query = %#v", reader.query)
+	}
+	if !strings.Contains(response.Body.String(), `"actor_id":`) ||
+		!strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000024"`) ||
+		!strings.Contains(response.Body.String(), `"outlet_id":"10000000-0000-4000-8000-000000000025"`) {
+		t.Fatalf("workspace response = %s", response.Body.String())
+	}
+	if len(auditWriter.Entries) != 1 ||
+		auditWriter.Entries[0].Action != "operator.workspace.read" ||
+		auditWriter.Entries[0].Capability != "commercial.configuration.read" {
+		t.Fatalf("workspace audit entries = %#v", auditWriter.Entries)
+	}
+}
+
 func TestServerAuthRoutesOTPFailClosedWithoutConfiguredService(t *testing.T) {
 	server := NewWithOptions(testBuildInfo(), Options{Now: fixedHTTPTestNow, IdempotencyStore: idempotency.NewMemoryStore()})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/send", strings.NewReader(`{"phone_e164":"+919876543210","purpose":"login","client_surface":"customer_app"}`))

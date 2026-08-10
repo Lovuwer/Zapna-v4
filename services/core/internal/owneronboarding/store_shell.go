@@ -63,6 +63,20 @@ type storeShellEnvelope struct {
 	Meta api.ResponseMeta `json:"meta"`
 }
 
+type operatorWorkspaceData struct {
+	ActorID  string `json:"actor_id"`
+	TenantID string `json:"tenant_id"`
+	StoreID  string `json:"store_id"`
+	OutletID string `json:"outlet_id"`
+	Name     string `json:"name"`
+	Status   string `json:"status"`
+}
+
+type operatorWorkspaceEnvelope struct {
+	Data operatorWorkspaceData `json:"data"`
+	Meta api.ResponseMeta      `json:"meta"`
+}
+
 func NewStoreShellHTTPHandler(
 	reader StoreShellReader,
 	resolveScope StoreShellScopeResolver,
@@ -132,6 +146,68 @@ func (h StoreShellHTTPHandler) Read(w http.ResponseWriter, r *http.Request) {
 			OutletID:     shell.OutletID,
 			Name:         shell.Name,
 			Status:       shell.Status,
+		},
+		Meta: api.ResponseMeta{
+			RequestID:     requestID,
+			ServedAt:      h.now().UTC().Format(time.RFC3339Nano),
+			APIVersion:    apiversioning.DefaultAPIVersion,
+			SchemaVersion: apiversioning.DefaultSchemaVersion,
+		},
+	})
+}
+
+func (h StoreShellHTTPHandler) ReadOperatorWorkspace(w http.ResponseWriter, r *http.Request) {
+	requestID := ownerSignupRequestID(r)
+	if h.reader == nil || h.resolveScope == nil {
+		writeStoreShellProblem(w, requestID, "system.dependency_unready")
+		return
+	}
+	query, err := h.resolveScope(r)
+	if err != nil {
+		writeStoreShellProblem(w, requestID, storeShellProblemCode(err))
+		return
+	}
+	query.RequestID = requestID
+	shell, err := h.reader.ReadStoreShell(r.Context(), query)
+	if err != nil {
+		writeStoreShellProblem(w, requestID, storeShellProblemCode(err))
+		return
+	}
+	if err := audit.RequiredWrite(r.Context(), h.auditWriter, audit.Entry{
+		TenantID:          shell.TenantID,
+		RequestID:         requestID,
+		ActorType:         "tenant_member",
+		ActorID:           shell.OwnerActorID,
+		Capability:        "commercial.configuration.read",
+		Action:            "operator.workspace.read",
+		TargetType:        "operator_workspace",
+		TargetID:          shell.StoreID,
+		Decision:          "allow",
+		Reason:            "authenticated_tenant_member_read",
+		RetentionClass:    audit.RetentionClassOperationalAudit,
+		CreatedAt:         h.now().UTC(),
+		OperationID:       "getOperatorWorkspace",
+		HighRiskAbortable: true,
+		SafeDiff: map[string]any{
+			"store_status": shell.Status,
+		},
+	}); err != nil {
+		writeStoreShellProblem(w, requestID, "audit.write_unavailable")
+		return
+	}
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID: requestID, APIVersion: apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
+	})
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(operatorWorkspaceEnvelope{
+		Data: operatorWorkspaceData{
+			ActorID:  shell.OwnerActorID,
+			TenantID: shell.TenantID,
+			StoreID:  shell.StoreID,
+			OutletID: shell.OutletID,
+			Name:     shell.Name,
+			Status:   shell.Status,
 		},
 		Meta: api.ResponseMeta{
 			RequestID:     requestID,

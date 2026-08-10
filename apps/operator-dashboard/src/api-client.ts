@@ -24,6 +24,7 @@ export type OperatorDashboardApiClient = Readonly<{
   generated: ZapnaApiClient;
   enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
+  readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
   finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   readUploadMetadata(input: { uploadId: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
@@ -135,6 +136,12 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
       app_version: "operator-dashboard-0.0.0",
       runtime_version: "browser"
     },
+    signal: input.signal
+  }));
+  client.readOperatorWorkspace = (input) => read(generated.GET("/v1/operator/workspace", {
+    // The generated signature models the required wire header. The guarded
+    // fetch boundary above replaces this sentinel with a fresh transient proof.
+    params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
     signal: input.signal
   }));
   client.createUpload = (input) => {

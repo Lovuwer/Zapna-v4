@@ -581,6 +581,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		ownerSignupStartRouteRecord(),
 		ownerSignupCompleteRouteRecord(),
 		ownerStoreShellReadRouteRecord(),
+		operatorWorkspaceReadRouteRecord(),
 		authOTPSendRouteRecord(),
 		authOTPVerifyRouteRecord(),
 		authSessionContextRouteRecord(),
@@ -1413,6 +1414,51 @@ func ownerStoreShellReadRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "onboarding"
 	record.PackageExportName = "getInitialOwnerStoreShell"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
+	return normalizeRouteRecord(record)
+}
+
+func operatorWorkspaceReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/operator/workspace",
+		"getOperatorWorkspace",
+		"commercial.configuration.read",
+		AuthClassBearer,
+		"tenant_member",
+		false,
+	)
+	record.ResponseSchema = "OperatorWorkspaceEnvelope"
+	record.Example = map[string]any{
+		"actor_id":  "10000000-0000-4000-8000-000000000011",
+		"tenant_id": "10000000-0000-4000-8000-000000000012",
+		"store_id":  "10000000-0000-4000-8000-000000000013",
+		"outlet_id": "10000000-0000-4000-8000-000000000014",
+		"name":      "Pilot supermarket",
+		"status":    "setup",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = "operator.workspace.read"
+	record.ErrorCodes = []string{
+		"auth.identity_session_invalid",
+		"auth.identity_reauthentication_required",
+		"auth.identity_adapter_unavailable",
+		"auth.device_binding_failed",
+		"auth.capability_denied",
+		"object.not_found",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "operator"
+	record.PackageExportName = "getOperatorWorkspace"
 	record.ForceUpgradeAllowed = true
 	record.KillSwitchAllowed = true
 	record.MobileImpactRequired = false

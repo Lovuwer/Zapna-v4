@@ -560,6 +560,42 @@ func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.
 	}
 }
 
+func TestProductionOperatorWorkspaceAcceptsImportCapableNonOwner(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+	service := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{
+			Capabilities: []string{"commercial.configuration.read"},
+		},
+	}}}
+	resolver := productionOwnerStoreShellRouteSecurityResolver(service)
+	record := routeRecordByOperationForTest(t, "getOperatorWorkspace")
+	request := httptest.NewRequest(http.MethodGet, "/v1/operator/workspace", nil)
+	request.Header.Set("Authorization", "Bearer current-operator-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:secret")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve operator workspace security: %v", err)
+	}
+	if service.request.Operation != "getOperatorWorkspace" ||
+		security.Actor.ID != actorID ||
+		security.Actor.TenantID != tenantID ||
+		security.Object.TenantID != tenantID {
+		t.Fatalf("operator workspace security = %#v request=%#v", security, service.request)
+	}
+
+	service.response.Context.Capabilities = authstepup.CapabilitySnapshot{
+		Capabilities: []string{"operator.owner"},
+	}
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("owner marker without workspace read error = %v", err)
+	}
+}
+
 type visibilityRouteAuthSessionStub struct {
 	response authstepup.RouteAuthContextResponse
 	request  authstepup.RouteAuthContextRequest

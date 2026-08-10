@@ -1006,6 +1006,28 @@ type initialOwnerStoreShellOutput struct {
 	Body InitialOwnerStoreShellEnvelope `nameHint:"InitialOwnerStoreShellEnvelope"`
 }
 
+type OperatorWorkspaceResponse struct {
+	ActorID  string `json:"actor_id" format:"uuid"`
+	TenantID string `json:"tenant_id" format:"uuid"`
+	StoreID  string `json:"store_id" format:"uuid"`
+	OutletID string `json:"outlet_id" format:"uuid"`
+	Name     string `json:"name" minLength:"1"`
+	Status   string `json:"status" pattern:"^(setup|active|paused|closed)$"`
+}
+
+type OperatorWorkspaceEnvelope struct {
+	Data OperatorWorkspaceResponse `json:"data"`
+	Meta ResponseMeta              `json:"meta"`
+}
+
+type operatorWorkspaceInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type operatorWorkspaceOutput struct {
+	Body OperatorWorkspaceEnvelope `nameHint:"OperatorWorkspaceEnvelope"`
+}
+
 type OTPSendRequest struct {
 	PhoneE164         string `json:"phone_e164"`
 	Purpose           string `json:"purpose"`
@@ -2764,6 +2786,25 @@ func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
 						OutletID:     "10000000-0000-4000-8000-000000000014",
 						Name:         "Pilot supermarket",
 						Status:       "setup",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(operatorWorkspaceReadRouteRecord(), "getOperatorWorkspace"),
+		func(context.Context, *operatorWorkspaceInput) (*operatorWorkspaceOutput, error) {
+			return &operatorWorkspaceOutput{
+				Body: OperatorWorkspaceEnvelope{
+					Data: OperatorWorkspaceResponse{
+						ActorID:  "10000000-0000-4000-8000-000000000011",
+						TenantID: "10000000-0000-4000-8000-000000000012",
+						StoreID:  "10000000-0000-4000-8000-000000000013",
+						OutletID: "10000000-0000-4000-8000-000000000014",
+						Name:     "Pilot supermarket",
+						Status:   "setup",
 					},
 					Meta: sampleResponseMeta(),
 				},

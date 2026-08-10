@@ -999,6 +999,35 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			),
 		),
 	)
+	operatorWorkspaceRecord := routeRecords[routeKey(
+		http.MethodGet,
+		"/v1/operator/workspace",
+	)]
+	registerRuntimeRouteControls(controlPlan, operatorWorkspaceRecord,
+		runtimeControlEvidence(runtimeControlTenant, "authenticated_operator_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlObject, "operator_tenant_membership_and_capability"),
+		runtimeControlEvidence(runtimeControlAudit, "route_authorization_audit"),
+	)
+	operatorWorkspaceOptions := options
+	if options.OwnerStoreShellRouteSecurityResolver != nil {
+		operatorWorkspaceOptions.RouteSecurityResolver = options.OwnerStoreShellRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		operatorWorkspaceOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	router.Get(
+		"/v1/operator/workspace",
+		withRouteLifecycle(
+			operatorWorkspaceRecord,
+			operatorWorkspaceOptions,
+			withRouteSecurityControls(
+				operatorWorkspaceRecord,
+				operatorWorkspaceOptions,
+				routeLimiter,
+				ownerStoreShellHandler.ReadOperatorWorkspace,
+			),
+		),
+	)
 
 	otpHandler := authstepup.NewOTPHTTPHandler(options.OTPService, options.Now)
 	otpSendRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/otp/send")]
