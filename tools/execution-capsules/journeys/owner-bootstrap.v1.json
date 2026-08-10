@@ -10,9 +10,17 @@
   ],
   "boundary_groups": [
     "app:onboarding-wizard",
-    "package:api-client-ts",
-    "service:core",
-    "database:postgres"
+    "app:operator-dashboard",
+    "api:contracts",
+    "api:generated-client",
+    "core:api",
+    "core:authstepup",
+    "core:db",
+    "core:httpserver",
+    "core:migrations",
+    "core:owneronboarding",
+    "runtime:infra",
+    "runtime:launch"
   ],
   "capabilities": [
     {
