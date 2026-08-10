@@ -32,6 +32,7 @@ const (
 
 	acceptedFunctionInventorySHA256                 = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
 	acceptedV2033PostCutoverFunctionInventorySHA256 = "ffce41ec5bcc422bc65af34697d75750fd237fd2404c7db9642f4a2416a3fb66"
+	acceptedOwnerBootstrapLegacyRelationSHA256      = "a7138230619cb056dcd80c41683c4c64fd29be1da72b57552979b4e9948b37e0"
 	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                   = "catalog_publish_approval_evidence"
@@ -342,7 +343,13 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil || validateStockPolicy(stockPolicy) != nil {
 		return prior, nil, false, errors.New("stock snapshot policy contract failed")
 	}
-	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction, v2026RegistryPhase); err != nil {
+	if err := validateOwnerAuthorityForVersion(
+		ctx,
+		transaction,
+		v2026RegistryPhase,
+		*prior,
+		legacy.UnrelatedRelations,
+	); err != nil {
 		return prior, nil, false, err
 	}
 	if ownershipPhase == cutoverOwnershipLegacy {
@@ -457,10 +464,16 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if v2026Registry.CatalogSecuritySHA256 != legacy.V2026RegistryAuthority.CatalogSecuritySHA256 {
 		return prior, nil, false, fmt.Errorf("%w: V2-026 registry catalog security drifted", errPostflightContract)
 	}
-	if err := validateOwnerHasNoUnmanagedAuthority(ctx, transaction, v2026RegistryAuthorityExact); err != nil {
+	if err := validateOwnerAuthorityForVersion(
+		ctx,
+		transaction,
+		v2026RegistryAuthorityExact,
+		*prior,
+		legacy.UnrelatedRelations,
+	); err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
-	unchangedRelations, err := loadUnrelatedRelationInventory(ctx, transaction)
+	unchangedRelations, err := loadUnrelatedRelationInventory(ctx, transaction, config.ApplicationRole)
 	if err != nil {
 		return prior, nil, false, fmt.Errorf("%w: %w", errPostflightContract, err)
 	}
@@ -656,7 +669,7 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 	if _, err := validateV2026RegistryAuthority(result.V2026RegistryAuthority, applicationRole); err != nil {
 		return result, err
 	}
-	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction)
+	result.UnrelatedRelations, err = loadUnrelatedRelationInventory(ctx, transaction, applicationRole)
 	if err != nil {
 		return result, err
 	}
@@ -1732,6 +1745,35 @@ func validateManagedUploadTenantPolicies(ctx context.Context, database catalogQu
 	return nil
 }
 
+func validateOwnerAuthorityForVersion(
+	ctx context.Context,
+	database catalogQuerier,
+	registryPhase v2026RegistryAuthorityPhase,
+	version int64,
+	unrelatedRelations map[string]string,
+) error {
+	if version != ownerBootstrapAuthorityLegacyHead {
+		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
+	}
+	if digest := hashUnrelatedRelationInventory(unrelatedRelations); digest != acceptedOwnerBootstrapLegacyRelationSHA256 {
+		return fmt.Errorf("legacy owner-bootstrap relation inventory drifted: got %s", digest)
+	}
+	return validateOwnerColumnAuthority(ctx, database, registryPhase)
+}
+
+func hashUnrelatedRelationInventory(inventory map[string]string) string {
+	identities := make([]string, 0, len(inventory))
+	for identity := range inventory {
+		identities = append(identities, identity)
+	}
+	slices.Sort(identities)
+	hash := sha256.New()
+	for _, identity := range identities {
+		_, _ = fmt.Fprintf(hash, "%s\x1f%s\x1e", identity, inventory[identity])
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
 func validateOwnerHasNoUnmanagedAuthority(
 	ctx context.Context,
 	database catalogQuerier,
@@ -1788,6 +1830,14 @@ func validateOwnerHasNoUnmanagedAuthority(
 	if count != 0 {
 		return errors.New("unmanaged legacy owner authority detected")
 	}
+	return validateOwnerColumnAuthority(ctx, database, registryPhase)
+}
+
+func validateOwnerColumnAuthority(
+	ctx context.Context,
+	database catalogQuerier,
+	registryPhase v2026RegistryAuthorityPhase,
+) error {
 	columnACL, err := loadOwnerColumnACL(ctx, database)
 	if err != nil {
 		return err
@@ -2026,14 +2076,29 @@ func validateMigratorHasNoPermanentRelationAuthority(ctx context.Context, databa
 	return nil
 }
 
-func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier) (map[string]string, error) {
+func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier, applicationRole string) (map[string]string, error) {
 	rows, err := database.QueryContext(ctx, `
 		SELECT pg_catalog.format('%I.%I', namespace.nspname, class.relname), class.relkind,
 			pg_catalog.pg_get_userbyid(class.relowner),
 			COALESCE((
 				SELECT pg_catalog.string_agg(
-					pg_catalog.format('%s:%s:%s', acl.grantee, acl.privilege_type, acl.is_grantable), ','
-					ORDER BY acl.grantee, acl.privilege_type, acl.is_grantable
+					pg_catalog.format(
+						'%s:%s:%s',
+						CASE
+							WHEN acl.grantee = 0 THEN 'PUBLIC'
+							ELSE pg_catalog.pg_get_userbyid(acl.grantee)
+						END,
+						acl.privilege_type,
+						acl.is_grantable
+					),
+					','
+					ORDER BY
+						CASE
+							WHEN acl.grantee = 0 THEN 'PUBLIC'
+							ELSE pg_catalog.pg_get_userbyid(acl.grantee)
+						END,
+						acl.privilege_type,
+						acl.is_grantable
 				)
 				FROM pg_catalog.aclexplode(COALESCE(class.relacl, pg_catalog.acldefault(
 					CASE WHEN class.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, class.relowner
@@ -2067,6 +2132,8 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 		if err := rows.Scan(&identity, &kind, &owner, &acl); err != nil {
 			return nil, err
 		}
+		owner = strings.ReplaceAll(owner, applicationRole, "$application")
+		acl = strings.ReplaceAll(acl, applicationRole, "$application")
 		inventory[identity] = kind + "\x1f" + owner + "\x1f" + acl
 	}
 	if err := rows.Err(); err != nil {

@@ -67,6 +67,25 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 	}
 }
 
+func TestUnrelatedRelationInventoryHashIsDeterministicAndExact(t *testing.T) {
+	first := map[string]string{
+		"public.beta":  "r\x1fzapna_core_owner\x1f",
+		"public.alpha": "r\x1fzapna_core_owner\x1f",
+	}
+	second := map[string]string{
+		"public.alpha": "r\x1fzapna_core_owner\x1f",
+		"public.beta":  "r\x1fzapna_core_owner\x1f",
+	}
+	baseline := hashUnrelatedRelationInventory(first)
+	if baseline != hashUnrelatedRelationInventory(second) {
+		t.Fatal("relation inventory hash depends on map iteration order")
+	}
+	second["public.beta"] = "r\x1fzapna_core_owner\x1fextra"
+	if baseline == hashUnrelatedRelationInventory(second) {
+		t.Fatal("relation inventory hash ignored authority drift")
+	}
+}
+
 func TestValidateRelationOwnershipTransition(t *testing.T) {
 	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
 	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
