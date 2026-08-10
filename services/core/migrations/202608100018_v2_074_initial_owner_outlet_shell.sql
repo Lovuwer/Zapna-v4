@@ -37,8 +37,13 @@ BEGIN
   );
 
   FOR v_bootstrap IN
-    SELECT bootstrap.tenant_id, bootstrap.store_id
+    SELECT
+      bootstrap.tenant_id,
+      bootstrap.store_id,
+      invitation.store_name
     FROM public.initial_owner_bootstrap AS bootstrap
+    JOIN public.initial_owner_invitation AS invitation
+      ON invitation.invitation_id = bootstrap.invitation_id
     ORDER BY bootstrap.tenant_id, bootstrap.store_id
   LOOP
     PERFORM set_config(
@@ -56,17 +61,15 @@ BEGIN
       created_at,
       updated_at
     )
-    SELECT
-      store.tenant_id,
-      store.store_id,
+    VALUES (
+      v_bootstrap.tenant_id,
+      v_bootstrap.store_id,
       gen_random_uuid(),
-      store.name,
-      store.status,
+      v_bootstrap.store_name,
+      'setup',
       statement_timestamp(),
       statement_timestamp()
-    FROM public.store AS store
-    WHERE store.tenant_id = v_bootstrap.tenant_id
-      AND store.store_id = v_bootstrap.store_id
+    )
     ON CONFLICT (tenant_id, store_id) DO NOTHING;
 
     IF NOT FOUND AND NOT EXISTS (
@@ -135,6 +138,7 @@ DECLARE
   v_owner_actor_id UUID;
   v_tenant_id UUID;
   v_store_id UUID;
+  v_store_name TEXT;
   v_state TEXT;
   v_outlet_count INTEGER;
 BEGIN
@@ -161,6 +165,18 @@ BEGIN
       USING ERRCODE = 'P0001';
   END IF;
 
+  SELECT invitation.store_name
+  INTO v_store_name
+  FROM public.initial_owner_bootstrap AS bootstrap
+  JOIN public.initial_owner_invitation AS invitation
+    ON invitation.invitation_id = bootstrap.invitation_id
+  WHERE bootstrap.signup_attempt_id = v_signup_attempt_id;
+
+  IF NOT FOUND OR btrim(v_store_name) = '' THEN
+    RAISE EXCEPTION 'owner signup outlet name unavailable'
+      USING ERRCODE = 'P0001';
+  END IF;
+
   PERFORM set_config('app.tenant_id', v_tenant_id::text, true);
 
   INSERT INTO public.outlet (
@@ -172,25 +188,22 @@ BEGIN
     created_at,
     updated_at
   )
-  SELECT
-    store.tenant_id,
-    store.store_id,
+  VALUES (
+    v_tenant_id,
+    v_store_id,
     gen_random_uuid(),
-    store.name,
-    store.status,
+    v_store_name,
+    'setup',
     statement_timestamp(),
     statement_timestamp()
-  FROM public.store AS store
-  WHERE store.tenant_id = v_tenant_id
-    AND store.store_id = v_store_id
+  )
   ON CONFLICT (tenant_id, store_id) DO NOTHING;
 
   SELECT count(*)
   INTO v_outlet_count
   FROM public.outlet AS outlet
   WHERE outlet.tenant_id = v_tenant_id
-    AND outlet.store_id = v_store_id
-    AND outlet.status = 'setup';
+    AND outlet.store_id = v_store_id;
 
   IF v_outlet_count <> 1 THEN
     RAISE EXCEPTION 'owner signup outlet shell unavailable'
