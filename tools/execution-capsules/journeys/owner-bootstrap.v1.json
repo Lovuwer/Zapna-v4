@@ -223,12 +223,12 @@
         "module_id": "apps.onboarding-wizard",
         "input": "server identifiers and incomplete setup state that begin outlet configuration"
       },
-      "transport": "generated getInitialOwnerStoreShell client to GET /v1/operator/onboarding/store",
+      "transport": "generated getInitialOwnerStoreShell client to GET /v1/owner/store-shell",
       "identifier_fields": [
         "owner_actor_id",
         "tenant_id",
         "store_id",
-        "state"
+        "status"
       ],
       "required_state": "authenticated owner membership owns the requested tenant/store shell",
       "auth_target_version_retry": "owner capability and exact object scope; safe repeatable read",
