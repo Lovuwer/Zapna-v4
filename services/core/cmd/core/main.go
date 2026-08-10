@@ -1650,11 +1650,16 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		pool.Close()
 		return nil
 	}
-	resourceTargets, err := authstepup.NewResourceTargetSourceMux(productionTargets, map[string]authstepup.ResourceTargetSource{
-		authstepup.CommercialConfigurationTargetType: commercialResource,
-	})
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	resourceTargets, err := newProductionResourceTargetSourceMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+	)
 	if err != nil {
-		log.Printf("V2-039 commercial configuration target source unavailable: %v", err)
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
 		pool.Close()
 		return nil
 	}
@@ -1733,10 +1738,31 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 	store := authstepup.NewPostgresAdapterContextStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
 	productionCapabilities := productionStepUpCapabilitySource{DB: pool}
+	commercialResource, err := authstepup.NewCommercialConfigurationResourceTargetSource(
+		commercialconfig.NewPostgresStepUpTargetFactsSource(pool),
+	)
+	if err != nil {
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
+	mappingResource := mapping.NewMappingProfileTargetSource(
+		mapping.NewPostgresMappingStore(pool, nil),
+	)
+	resourceTargets, err := newProductionResourceTargetSourceMux(
+		productionTargets,
+		commercialResource,
+		mappingResource,
+	)
+	if err != nil {
+		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
+		pool.Close()
+		return nil
+	}
 	targetLoader := authstepup.NewTargetLoader(authstepup.TargetSources{
 		Actors:       productionTargets,
 		Tenants:      productionTargets,
-		Resources:    productionTargets,
+		Resources:    resourceTargets,
 		Cases:        productionTargets,
 		Capabilities: productionCapabilities,
 	})
@@ -1794,6 +1820,20 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		Metrics:             productionStepUpChallengeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func newProductionResourceTargetSourceMux(
+	fallback authstepup.ResourceTargetSource,
+	commercial authstepup.ResourceTargetSource,
+	mappingProfiles authstepup.ResourceTargetSource,
+) (authstepup.ResourceTargetSource, error) {
+	return authstepup.NewResourceTargetSourceMux(
+		fallback,
+		map[string]authstepup.ResourceTargetSource{
+			authstepup.CommercialConfigurationTargetType: commercial,
+			mapping.MappingProfileTargetType:             mappingProfiles,
+		},
+	)
 }
 
 func newProductionIdempotencyStore(config runtimeConfig) idempotency.Store {

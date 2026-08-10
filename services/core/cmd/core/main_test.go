@@ -30,6 +30,7 @@ import (
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/jobs"
+	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
@@ -203,6 +204,61 @@ func (s *recordingMainGuardrailEventStore) RecordCheck(_ context.Context, input 
 type recordingMainSupportEventReader struct {
 	events []sourcetruth.GuardrailEvent
 	filter sourcetruth.GuardrailEventListFilter
+}
+
+type recordingMainResourceTargetSource struct {
+	target authstepup.ResourceTarget
+	calls  int
+}
+
+func (source *recordingMainResourceTargetSource) LoadStepUpResourceTarget(
+	context.Context,
+	string,
+	string,
+) (authstepup.ResourceTarget, error) {
+	source.calls++
+	return source.target, nil
+}
+
+func TestProductionResourceTargetMuxRoutesMappingProfiles(t *testing.T) {
+	fallback := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{TargetType: "fallback", Exists: true},
+	}
+	commercial := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: authstepup.CommercialConfigurationTargetType,
+			Exists:     true,
+		},
+	}
+	profiles := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: mapping.MappingProfileTargetType,
+			Exists:     true,
+		},
+	}
+	mux, err := newProductionResourceTargetSourceMux(fallback, commercial, profiles)
+	if err != nil {
+		t.Fatalf("new production resource target mux: %v", err)
+	}
+
+	target, err := mux.LoadStepUpResourceTarget(
+		context.Background(),
+		mapping.MappingProfileTargetType,
+		"11111111-1111-4111-8111-111111111111",
+	)
+	if err != nil {
+		t.Fatalf("load mapping profile target: %v", err)
+	}
+	if target.TargetType != mapping.MappingProfileTargetType ||
+		profiles.calls != 1 || commercial.calls != 0 || fallback.calls != 0 {
+		t.Fatalf(
+			"mapping target=%#v calls profile=%d commercial=%d fallback=%d",
+			target,
+			profiles.calls,
+			commercial.calls,
+			fallback.calls,
+		)
+	}
 }
 
 func (r *recordingMainSupportEventReader) ListSupportEvents(_ context.Context, filter sourcetruth.GuardrailEventListFilter) ([]sourcetruth.GuardrailEvent, error) {

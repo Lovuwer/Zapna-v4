@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"testing"
 	"time"
 
@@ -210,6 +211,14 @@ func (reader *mappingProfileFactsReaderStub) LoadMappingProfileTargetFacts(
 	return reader.facts, reader.err
 }
 
+func (reader *mappingProfileFactsReaderStub) LoadMappingProfileTargetFactsForTenant(
+	context.Context,
+	string,
+	string,
+) (MappingProfileTargetFacts, error) {
+	return reader.facts, reader.err
+}
+
 type mappingProfileCapabilitySource struct {
 	capabilities []string
 }
@@ -310,5 +319,43 @@ func TestMappingProfileGuardBindsProfileScopeIdentityAndStateVersion(t *testing.
 				t.Fatalf("changed target allowed: decision=%#v sealed=%t err=%v", decision, sealed, err)
 			}
 		})
+	}
+}
+
+func TestMappingProfileTargetSourceResolvesChallengeFromTenantLookup(t *testing.T) {
+	request := validMappingRequestContext()
+	profileID := uuid.NewString()
+	reader := &mappingProfileFactsReaderStub{facts: MappingProfileTargetFacts{
+		Scope:        request.Scope,
+		ProfileID:    profileID,
+		StateVersion: 3,
+		Exists:       true,
+	}}
+	source := NewMappingProfileTargetSource(reader)
+	ctx := authstepup.ContextWithTargetLookup(context.Background(), authstepup.TargetLookupContext{
+		RequestID:          request.RequestID,
+		ActorID:            request.ActorID,
+		ActorType:          authstepup.ActorTypeTenantMember,
+		TenantID:           request.Scope.TenantID,
+		CandidateTenantIDs: []string{request.Scope.TenantID},
+	})
+
+	target, err := source.LoadStepUpResourceTarget(ctx, MappingProfileTargetType, profileID)
+	if err != nil {
+		t.Fatalf("load challenge profile target: %v", err)
+	}
+	if !target.Exists || target.TargetType != MappingProfileTargetType ||
+		target.TargetID != profileID || target.TenantID != request.Scope.TenantID ||
+		target.AuthoritativeVersion == nil || *target.AuthoritativeVersion != 3 {
+		t.Fatalf("challenge profile target = %#v", target)
+	}
+
+	reader.facts.Scope.TenantID = uuid.NewString()
+	if _, err := source.LoadStepUpResourceTarget(
+		ctx,
+		MappingProfileTargetType,
+		profileID,
+	); !errors.Is(err, ErrMappingAuthorization) {
+		t.Fatalf("cross-tenant challenge target error = %v, want %v", err, ErrMappingAuthorization)
 	}
 }
