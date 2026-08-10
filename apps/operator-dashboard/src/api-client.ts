@@ -26,9 +26,9 @@ export type OperatorDashboardApiClient = Readonly<{
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
-  finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
-  readUploadMetadata(input: { uploadId: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
-  cancelUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  finalizeUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  readUploadMetadata(input: { uploadId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  cancelUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   createParseRun(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
   readParseRun(input: { parseRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunSummary"]>>;
   listParseRows(input: { parseRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunRowsData"]>>;
@@ -145,28 +145,39 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     signal: input.signal
   }));
   client.createUpload = (input) => {
+    const sha256 = uploadRequestSha256(input.sha256);
+    if (!sha256) {
+      return Promise.resolve({
+        ok: false,
+        error: {
+          code: "request.validation_failed",
+          title: "The upload checksum is invalid.",
+          retryable: false
+        }
+      });
+    }
     if (input.kind === "fresh_produce_sheet") {
       return read(generated.POST("/v1/uploads/fresh-produce-sheets", {
         params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
-        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
         signal: input.signal
       }));
     }
     return read(generated.POST("/v1/uploads/stock-sheets", {
       params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
-      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
+      body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
       signal: input.signal
     }));
   };
   client.finalizeUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/finalize", {
-    params: { path: { upload_id: input.uploadId }, header: idempotencyHeaders(input.idempotencyKey) },
+    params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
     body: {}, signal: input.signal
   }));
   client.readUploadMetadata = (input) => read(generated.GET("/v1/uploads/{upload_id}", {
-    params: { path: { upload_id: input.uploadId }, ...(input.scope ? { header: scopeHeaders(input.scope) } : {}) }, signal: input.signal
+    params: { path: { upload_id: input.uploadId }, header: scopeHeaders(input.scope) }, signal: input.signal
   }));
   client.cancelUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/cancel", {
-    params: { path: { upload_id: input.uploadId }, header: idempotencyHeaders(input.idempotencyKey) }, body: {}, signal: input.signal
+    params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: {}, signal: input.signal
   }));
   client.createParseRun = (input) => read(generated.POST("/v1/imports/parse-runs", {
     params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
@@ -239,4 +250,9 @@ function isAbortError(error: unknown): boolean {
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
   return !path.startsWith("/v1/auth/");
+}
+
+function uploadRequestSha256(value: string): string | null {
+  const match = /^sha256:([0-9a-f]{64})$/.exec(value);
+  return match?.[1] ?? (/^[0-9a-f]{64}$/.test(value) ? value : null);
 }
