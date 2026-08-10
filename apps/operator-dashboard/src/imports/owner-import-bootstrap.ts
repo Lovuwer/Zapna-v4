@@ -4,6 +4,7 @@ import {
   type BootstrapResult,
   type DeviceBindingProofSource
 } from "../auth/operator-session-bootstrap";
+import { OPERATOR_IMPORT_WORKSPACE_CAPABILITIES } from "../auth/operator-access";
 
 export type OwnerImportBootstrapResult =
   | Readonly<{ bootstrap: Extract<BootstrapResult, { ok: true }>; scope: OperatorScope }>
@@ -14,7 +15,10 @@ export async function bootstrapOwnerImport(
   deviceProofSource: DeviceBindingProofSource,
   signal?: AbortSignal
 ): Promise<OwnerImportBootstrapResult> {
-  const bootstrap = await bootstrapOperatorSession(api, deviceProofSource, { signal });
+  const bootstrap = await bootstrapOperatorSession(api, deviceProofSource, {
+    signal,
+    requiredCapabilities: OPERATOR_IMPORT_WORKSPACE_CAPABILITIES
+  });
   if (!bootstrap.ok) return { bootstrap };
 
   const shell = await api.readOperatorWorkspace({ signal });

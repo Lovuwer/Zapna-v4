@@ -23,6 +23,35 @@ export const IMPORT_CONTROL_ROOM_CAPABILITIES = [
   "commercial.configuration.activate"
 ] as const;
 
+/**
+ * Capabilities shared by both V2-013 owner and operator assignments.
+ *
+ * The control room still exposes owner-only actions when their individual
+ * capabilities are present, but those optional actions must not prevent an
+ * operator from entering the workspace.
+ */
+export const OPERATOR_IMPORT_WORKSPACE_CAPABILITIES = [
+  "upload.request",
+  "upload.finalize.request",
+  "upload.metadata_read",
+  "import.parser.parse.start",
+  "import.parser.parse.read",
+  "mapping.run.create",
+  "mapping.run.read",
+  "mapping.suggestion.review",
+  "mapping.profile.create",
+  "mapping.profile.read",
+  "catalog.import.run.create",
+  "catalog.import.run.read",
+  "catalog.import.validate",
+  "catalog.import.decision.write",
+  "catalog.import.approve",
+  "catalog.import.apply",
+  "catalog.import.repair",
+  "commercial.configuration.read",
+  "commercial.configuration.activate"
+] as const;
+
 export type OperatorRole = "owner" | "operator";
 
 export type OperatorSessionFacts = Readonly<{

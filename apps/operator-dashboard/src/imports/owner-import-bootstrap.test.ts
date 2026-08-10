@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OperatorDashboardApiClient } from "../api-client";
-import { IMPORT_CONTROL_ROOM_CAPABILITIES } from "../auth/operator-access";
+import { OPERATOR_IMPORT_WORKSPACE_CAPABILITIES } from "../auth/operator-access";
 import { bootstrapOwnerImport } from "./owner-import-bootstrap";
 
 const actorId = "11111111-1111-4111-8111-111111111111";
@@ -55,7 +55,7 @@ function createApi(shell = {
         actor_id: actorId,
         actor_type: "tenant_member",
         assurance_level: "aal2",
-        capabilities: [...IMPORT_CONTROL_ROOM_CAPABILITIES],
+        capabilities: [...OPERATOR_IMPORT_WORKSPACE_CAPABILITIES],
         device_binding_id: "66666666-6666-4666-8666-666666666666",
         expires_at: new Date(Date.now() + 60_000).toISOString(),
         session_context_id: "77777777-7777-4777-8777-777777777777",
