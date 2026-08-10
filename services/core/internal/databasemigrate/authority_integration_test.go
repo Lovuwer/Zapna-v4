@@ -1340,6 +1340,29 @@ func TestAuthorityCutoverRejectsOwnerBootstrapDependencyACLDriftWithoutMutation(
 	}
 }
 
+func TestAuthorityCutoverUpgradesExactLegacyOwnerBootstrapDependencyACL(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("establish cut-over fixture: %v", err)
+	}
+	execAuthorityAdmin(t, harness, `
+		REVOKE INSERT ON TABLE public.auth_actor_identity FROM zapna_core_owner;
+		REVOKE INSERT ON TABLE public.auth_actor_capability FROM zapna_core_owner;
+		REVOKE INSERT ON TABLE public.store FROM zapna_core_owner;
+	`)
+	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
+		t.Fatalf("upgrade exact legacy owner-bootstrap dependency ACL: %v", err)
+	}
+	database, err := sql.Open("pgx", harness.adminTargetURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := validateOwnerBootstrapDependencyACL(context.Background(), database); err != nil {
+		t.Fatalf("validate upgraded owner-bootstrap dependency ACL: %v", err)
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid

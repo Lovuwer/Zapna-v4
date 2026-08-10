@@ -68,6 +68,9 @@ var ownerOnboardingAuthCutoverRelations = []string{
 	"auth_otp_verified_handoff",
 }
 
+const ownerBootstrapAuthorityMigrationVersion int64 = 202608100013
+const ownerBootstrapAuthorityLegacyHead int64 = 202608030050
+
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
 	"catalog_import_approve",
@@ -283,7 +286,7 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return nil, nil, false, errors.New("authority cutover requires the deployment admin")
 	}
 	version, err := gooseVersionQuery(ctx, transaction)
-	if err != nil || version == nil || *version != cutoverVersion {
+	if err != nil || version == nil || !authorityCutoverVersionAllowed(*version) {
 		return version, nil, false, errors.New("authority cutover requires the accepted goose boundary")
 	}
 	prior = version
@@ -313,7 +316,11 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, false, err
 	}
 	if ownershipPhase == cutoverOwnershipComplete {
-		if err := validateOwnerBootstrapDependencyACL(ctx, transaction); err != nil {
+		validateDependencyACL := validateOwnerBootstrapDependencyACL
+		if prior != nil && *prior < ownerBootstrapAuthorityMigrationVersion {
+			validateDependencyACL = validateLegacyOwnerBootstrapDependencyACL
+		}
+		if err := validateDependencyACL(ctx, transaction); err != nil {
 			return prior, nil, false, err
 		}
 	}
@@ -370,7 +377,8 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		ownershipPhase == cutoverOwnershipComplete {
 		v2033Owner = ownerRole
 	}
-	if err := validateV2033ImportParserAuthority(ctx, transaction, v2033Owner); err != nil {
+	legacyOwnerBootstrapACL := prior != nil && *prior < ownerBootstrapAuthorityMigrationVersion
+	if err := validateV2033ImportParserAuthorityForPhase(ctx, transaction, v2033Owner, legacyOwnerBootstrapACL); err != nil {
 		return prior, nil, false, err
 	}
 	if err := validateLegacyPrivilegeState(ctx, transaction, config.ApplicationRole, ownershipPhase != cutoverOwnershipLegacy); err != nil {
@@ -480,8 +488,12 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, authorityCommitMayHaveSucceeded(err), fmt.Errorf("%w: %w", errDatabaseOperation, err)
 	}
 	committed = true
-	finalValue := cutoverVersion
+	finalValue := *prior
 	return prior, &finalValue, true, nil
+}
+
+func authorityCutoverVersionAllowed(version int64) bool {
+	return version == cutoverVersion || version == ownerBootstrapAuthorityLegacyHead
 }
 
 func authorityCommitMayHaveSucceeded(err error) bool {
@@ -1108,7 +1120,20 @@ func loadCatalogMigrationSecuritySHA256(ctx context.Context, database catalogQue
 	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
-func validateV2033ImportParserAuthority(ctx context.Context, database catalogQuerier, wantOwner string) error {
+func validateV2033ImportParserAuthority(
+	ctx context.Context,
+	database catalogQuerier,
+	wantOwner string,
+) error {
+	return validateV2033ImportParserAuthorityForPhase(ctx, database, wantOwner, false)
+}
+
+func validateV2033ImportParserAuthorityForPhase(
+	ctx context.Context,
+	database catalogQuerier,
+	wantOwner string,
+	legacyOwnerBootstrapACL bool,
+) error {
 	wantACL := map[string][]aclState{
 		"stock_import_parse_run": {
 			{Grantee: runtimeRole, Privilege: "INSERT"},
@@ -1144,9 +1169,12 @@ func validateV2033ImportParserAuthority(ctx context.Context, database catalogQue
 	}
 	wantDependencyACL := []aclState(nil)
 	if wantOwner == ownerRole {
-		wantDependencyACL = []aclState{
-			{Grantee: ownerRole, Privilege: "INSERT"},
-			{Grantee: ownerRole, Privilege: "SELECT"},
+		wantDependencyACL = []aclState{{Grantee: ownerRole, Privilege: "SELECT"}}
+		if !legacyOwnerBootstrapACL {
+			wantDependencyACL = []aclState{
+				{Grantee: ownerRole, Privilege: "INSERT"},
+				{Grantee: ownerRole, Privilege: "SELECT"},
+			}
 		}
 	}
 	dependencyACL, err := loadRelationACL(ctx, database, "auth_actor_capability")
@@ -2265,7 +2293,7 @@ func validateOwnerBootstrapDependencyACL(
 	ctx context.Context,
 	database catalogQuerier,
 ) error {
-	expected := map[string][]aclState{
+	return validateOwnerBootstrapDependencyACLState(ctx, database, map[string][]aclState{
 		"auth_actor_identity": {
 			{Grantee: ownerRole, Privilege: "INSERT"},
 		},
@@ -2277,7 +2305,29 @@ func validateOwnerBootstrapDependencyACL(
 			{Grantee: ownerRole, Privilege: "INSERT"},
 			{Grantee: ownerRole, Privilege: "REFERENCES"},
 		},
-	}
+	})
+}
+
+func validateLegacyOwnerBootstrapDependencyACL(
+	ctx context.Context,
+	database catalogQuerier,
+) error {
+	return validateOwnerBootstrapDependencyACLState(ctx, database, map[string][]aclState{
+		"auth_actor_identity": nil,
+		"auth_actor_capability": {
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
+		"store": {
+			{Grantee: ownerRole, Privilege: "REFERENCES"},
+		},
+	})
+}
+
+func validateOwnerBootstrapDependencyACLState(
+	ctx context.Context,
+	database catalogQuerier,
+	expected map[string][]aclState,
+) error {
 	for relation, want := range expected {
 		acl, err := loadGranteeRelationACL(ctx, database, relation, ownerRole)
 		if err != nil {

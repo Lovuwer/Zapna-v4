@@ -26,6 +26,23 @@ func TestNewSCRAMVerifierDoesNotExposePlaintext(t *testing.T) {
 	}
 }
 
+func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		version int64
+		want    bool
+	}{
+		{cutoverVersion, true},
+		{ownerBootstrapAuthorityLegacyHead, true},
+		{cutoverVersion - 1, false},
+		{cutoverVersion + 1, false},
+		{ownerBootstrapAuthorityMigrationVersion, false},
+	} {
+		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
+			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
+		}
+	}
+}
+
 func TestValidateRelationOwnershipTransition(t *testing.T) {
 	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
 	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
