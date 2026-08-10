@@ -3965,6 +3965,9 @@ func loadFunctionInventory(ctx context.Context, database catalogQuerier, applica
 		if securityDefiner {
 			securityDefiners = append(securityDefiners, functionState{Identity: identity, Owner: owner, OwnerBypassRLS: ownerBypass})
 		}
+		if owner == ownerRole && !v2033Cutover && !isV2033CutoverFunctionName(identity) {
+			continue
+		}
 		normalizedOwner, normalizedACL := normalizeV2033FunctionOwner(
 			v2033Cutover,
 			owner,
