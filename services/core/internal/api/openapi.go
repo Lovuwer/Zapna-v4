@@ -3084,6 +3084,7 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2029UploadEnumModes(doc)
 	applyV2033ImportParserEnumModes(doc)
 	applyV2050OperatorImportEnumModes(doc)
+	applyAuthDeviceBindingEnumModes(doc)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/publish", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/catalog/listings/{listing_id}/snapshot", "post", "header", apiversioning.InternalAPIVersionHeader)
 	applyClosedEnumModeToOperationParameter(doc, "/v1/internal/uploads/{upload_id}/ready-for-parse", "get", "header", apiversioning.InternalAPIVersionHeader)
@@ -3096,6 +3097,33 @@ func BuildOpenAPIDocument(info buildinfo.Info) (map[string]any, error) {
 	applyV2024CatalogFixedScaleExamples(doc)
 	doc["x-zapna-problem-contracts"] = openAPIProblemContracts()
 	return doc, nil
+}
+
+func applyAuthDeviceBindingEnumModes(doc map[string]any) {
+	components, ok := doc["components"].(map[string]any)
+	if !ok {
+		return
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, schemaName := range []string{
+		"AuthDeviceBindingEnrollmentRequest",
+		"AuthDeviceBindingEnrollmentResponse",
+	} {
+		schema, ok := schemas[schemaName].(map[string]any)
+		if !ok {
+			continue
+		}
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if clientSurface, ok := properties["client_surface"].(map[string]any); ok {
+			clientSurface["x-zapna-enum-mode"] = "closed"
+		}
+	}
 }
 
 func openAPIProblemContracts() map[string]any {

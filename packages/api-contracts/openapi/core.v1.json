@@ -111,7 +111,8 @@
             "enum": [
               "operator_web"
             ],
-            "type": "string"
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "device_binding_id": {
             "format": "uuid",
@@ -145,7 +146,8 @@
             "enum": [
               "operator_web"
             ],
-            "type": "string"
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
           },
           "created_at": {
             "format": "date-time",
