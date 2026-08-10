@@ -1,13 +1,21 @@
 spec_id: V2-024
-title: V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
+title: V2-024: Phase 1 Multi-Supermarket Catalog, Listing, Price, And Stock Model
 status: Implemented foundation with Phase 1 compatibility amendment
-updated_at: 2026-07-19
+updated_at: 2026-08-03
 
-# V2-024: Phase 1 One-Store Catalog, Listing, Price, And Stock Model
+# V2-024: Phase 1 Multi-Supermarket Catalog, Listing, Price, And Stock Model
 
 ## Status
 
-This is the Phase 1 canonical catalog model for the one-supermarket pilot. It replaces the universal/global catalog platform scope with a focused one-store model while preserving `store_id` and `outlet_id` in every operational record.
+This is the Phase 1 canonical catalog model for multiple independent
+supermarket tenants, each with exactly one outlet. It preserves `store_id` and
+`outlet_id` in every operational record while reserving the platform master
+taxonomy for shared category identity.
+
+V2-074's detailed `onboarding_state` is separate. Its
+`draft|configured|activation_pending|rejected` states project to existing
+store/outlet `setup`; `active`, `paused`, and `closed` project one-to-one. No
+additional V2-024 status value is introduced.
 
 This spec defines the records that become authoritative only after V2-025 approved publish. It is not a full marketplace catalog or global dedup platform.
 
@@ -25,11 +33,15 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 
 ## Phase 1 Scope
 
-- Model one supermarket and one outlet explicitly.
+- Model each independent supermarket and its exactly one outlet explicitly.
 - Preserve `store_id` and `outlet_id` on product, category, listing, price, stock, and publish lineage records.
 - Store product identity, category, local listing, optional barcode/PLU,
   fixed-pack label/UOM, optional MRP for fresh produce, required selling price,
   active/hidden status, fixed-scale stock, and stock freshness.
+- Represent each independently sellable grocery choice, such as a distinct
+  pack size or flavour, as its own product/listing with its own stable ID,
+  barcode/SKU, price, and stock. Phase 1 does not add a generic option/variant
+  engine.
 - Store money as integer paise.
 - Preserve the implemented fixed-scale `N.NNN` quantity representation. Phase 1
   fixed-pack listings use only whole pack counts encoded as `N.000`; variable
@@ -84,12 +96,16 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 
 | Field | Notes |
 |---|---|
-| `category_id` | Store-scoped category id. |
-| `store_id`, `outlet_id` | Required scope. |
-| `parent_category_id` | Optional tree parent. |
+| `category_id` | Platform-owned stable master-category ID. |
+| `taxonomy_version` | Version bound to mapping and publication. |
+| `level` | Exactly `1` or `2`. |
+| `parent_category_id` | Absent at level one; exactly one level-one parent at level two. |
 | `display_name` | Customer-visible name. |
-| `sort_order` | Storefront ordering. |
-| `status` | `active` or `hidden`. |
+| `sort_order` | Platform-owned storefront ordering. |
+| `mapping_active` | Boolean; false categories remain visible but empty. |
+
+Stores reference these IDs from listings. They cannot create, delete, rename,
+reorder, or reactivate category definitions.
 
 ### `product`
 
@@ -113,7 +129,7 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 |---|---|
 | `listing_id` | Sellable item id. |
 | `store_id`, `outlet_id`, `product_id` | Required scope. |
-| `category_id` | Required for published listing. |
+| `category_id` | Required active master-category ID for a newly published listing. |
 | `mrp_paise` | Optional only for fresh produce; otherwise required when legally/commercially applicable. |
 | `selling_price_paise` | Required for published listing. |
 | `is_orderable` | Backend-owned orderability flag. |
@@ -138,6 +154,17 @@ Zapna published catalog and stock are the checkout authority for Phase 1. Pendin
 
 Records V2-025 apply decisions, before/after hashes, row counts, actor, and rollback/repair classification.
 
+### `catalog_substitution_relationship`
+
+V2-024 owns the operator-authored directed relationship between one original
+listing and one allowed substitute listing. Both listings must belong to the
+same tenant/store/outlet and active master category. Phase 1 equivalence is
+deliberately one-for-one: each unavailable original unit may consume one
+substitute unit. The row stores relationship ID, both listing IDs, active
+state, version, actor, reason, and timestamps. It contains no price, stock, or
+order state. V2-059 compares the current candidate price with the particular
+order's frozen original price. Deactivation preserves history.
+
 ## API Contract
 
 Read APIs may be used by customer, operator, picker, rider, and backend services.
@@ -149,12 +176,31 @@ idempotency, reason codes, capability checks, and audit.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/v1/catalog/categories` | `GET` | Customer/operator category list for current store/outlet. |
+| `/v1/catalog/categories` | `GET` | Canonical latest platform taxonomy snapshot for customer/operator reads, including inactive/empty categories. |
 | `/v1/catalog/listings` | `GET` | Published listing list with filters and search text. |
 | `/v1/catalog/listings/{listing_id}` | `GET` | Listing detail with price/MRP/availability. |
 | `/v1/internal/catalog/publish` | `POST` | V2-025 applies approved rows atomically. |
 | `/v1/internal/catalog/listings/{listing_id}/snapshot` | `POST` | Checkout/order service creates authoritative line snapshot. |
-| `/v1/operator/catalog/listings/{listing_id}/visibility` | `POST` | Operator hide/unhide/pause under capability checks. |
+| `/v1/operator/catalog/listings/{listing_id}/visibility` | `POST` | Operator hide/unhide/pause under `catalog.listing.override.write`. |
+| `/v1/operator/catalog/listings/{listing_id}/substitutes/{candidate_listing_id}` | `PUT` | Create, activate, or deactivate one directed same-store substitute relationship under `catalog.substitute_relationship.write`. |
+
+The substitution-relation mutation is a routine tenant merchandising action,
+not a V2-026 high-risk protected action: it cannot change price, stock, order
+state, payment, or customer preference, and V2-059 still requires customer
+opt-in plus server-side candidate validation at pick time. It therefore uses a
+current paired staff session rather than a fresh step-up challenge, but still
+requires the exact capability, server-loaded tenant/store/outlet ownership for
+both listings, `expected_version`, V2-004 idempotency, and an immutable audit
+event. Customer, picker, rider, cross-store, stale-version, and service-actor
+writes fail closed.
+
+The visibility mutation follows the same routine tenant-config boundary under
+`catalog.listing.override.write`: current paired staff session, server-loaded
+tenant/store/outlet/listing, `expected_version`, V2-004 idempotency, and audit
+are mandatory. It needs no fresh step-up because it changes only the reversible
+visibility overlay, never price, stock, payment, order history, or the canonical
+listing record. Missing capability, cross-scope, stale, service-actor, picker,
+rider, and customer writes fail closed.
 
 ### Stable Problem Codes
 
@@ -166,6 +212,9 @@ idempotency, reason codes, capability checks, and audit.
 - `catalog.stale_version`
 - `catalog.wrong_store_or_outlet`
 - `catalog.publish_not_approved`
+- `catalog.substitute_not_same_scope`
+- `catalog.substitute_not_equivalent`
+- `catalog.substitute_relationship_stale`
 - `catalog.feature_disabled`
 
 ## Roles And Capabilities
@@ -173,8 +222,8 @@ idempotency, reason codes, capability checks, and audit.
 | Actor | Capability |
 |---|---|
 | Customer | Read published visible catalog only. |
-| Owner | Approve publish, hide/unhide listings, pause ordering. |
-| Operator | Review catalog, hide listing, view stock state, request correction. |
+| Owner | Approve publish, hide/unhide listings, pause ordering, and manage same-store substitute relations with `catalog.substitute_relationship.write`. |
+| Operator | Review catalog, hide listing, view stock state, request correction, and manage same-store substitute relations only when granted `catalog.substitute_relationship.write`. |
 | Backend publish worker | Apply approved V2-025 import rows. |
 | Checkout/order service | Create line snapshots from published records. |
 | Picker/rider | Read order-linked listing snapshots, not mutate catalog. |
@@ -259,12 +308,15 @@ listing, price, or stock model.
   fixed-pack count `N` as `N.000`. V2-068 must reject fractional cart,
   commitment, release, and consumption quantities rather than changing the
   implemented V2-024 quantity type.
-- V2-025 remains the only owner allowed to import-publish an on-hand base,
-  source import reference, or other source facts.
+- V2-025 remains the only owner allowed to import-publish an on-hand base and
+  source import reference. An approved V2-057 physical count may publish a
+  later on-hand observation only through V2-068's canonical stock-account
+  command; neither V2-057 nor its UI writes this projection directly.
 - When the later V2-068 stock-account slice is implemented, its typed
   in-process domain command may update only
   `stock_snapshot.quantity_available`, derived `stock_state`, and the visible
-  stock `version` for order commitment, release, consumption, or V2-025 rebase.
+  stock `version` for order commitment, release, consumption, V2-025 rebase, or
+  a V2-057-approved physical observation.
 - That V2-068 write must participate in the same database transaction as its
   owning order/rebase command, preserve V2-025 source facts, use the shared
   deterministic listing lock order, and leave no partially updated projection.
@@ -303,7 +355,9 @@ V2-068 rejection of non-`.000` Phase 1 order quantities.
 
 ## Definition Of Done
 
-- Store, outlet, product, category, listing, price, stock, and publish ledger records exist with `store_id` and `outlet_id`.
+- Store, outlet, product, listing, price, stock, and publish ledger records
+  exist with `store_id` and `outlet_id`; platform master categories retain
+  stable IDs without becoming store-owned records.
 - Only V2-025 approved apply can import-publish product, price, stock-base, or
   source facts. After the narrow amendment is enabled, V2-068 may update only
   the current transactional quantity/state/version projection defined above;
@@ -312,3 +366,81 @@ V2-068 rejection of non-`.000` Phase 1 order quantities.
 - Checkout snapshots are created from published Zapna records only.
 - Money, MRP, quantity, duplicate identity, visibility, and tenant/outlet checks are enforced.
 - Pending imports, AI suggestions, source files, search projections, and client caches are non-authoritative.
+
+## V2-074 Multi-Supermarket And Master-Taxonomy Amendment
+
+This amendment supersedes earlier store-owned category-definition clauses.
+Existing store-scoped category records are compatibility projections only, not
+an authority.
+
+V2-024 now applies to multiple independent supermarket tenants, each with
+exactly one outlet. `store_id` identifies the supermarket within its tenant;
+all operational records remain tenant/store/outlet scoped and RLS-bound. A
+second outlet is rejected by the onboarding aggregate, not represented as a
+second catalog scope.
+
+Add a platform-owned `master_category` contract with stable ID, taxonomy
+version, level (`1` or `2`), parent ID for level two only, display name, sort
+order, and mapping-active state. The database must enforce no parent for level one,
+exactly one level-one parent for level two, no cycles, and no level greater than
+two. Stores reference active master IDs; they cannot create or mutate master
+categories. Customer navigation returns every master category, including
+inactive categories as empty entries; deactivation never erases the stable ID
+or removes the category from the app. New mappings/listings may reference only
+mapping-active IDs. V2-035 mapping runs bind a taxonomy snapshot; V2-025 approval
+revalidates the snapshot and rejects stale/inactive/unknown IDs.
+
+The platform owner may add, rename, reorder, or deactivate categories through
+protected `/v1/admin/catalog/taxonomy` routes or a private CLI that calls the
+same service. There is no platform-owner dashboard requirement. Categories are
+never physically deleted or removed from customer navigation. Every
+supermarket receives the same ordered taxonomy; categories with no currently
+published products render empty.
+
+The exact CLI identities are `cmd/catalog-taxonomy create-category` and
+`cmd/catalog-taxonomy update-category`. They use the same V2-026 registered
+create/update action, platform actor, target-bound single-use staff proof,
+expected taxonomy version, and V2-004 idempotency key as the HTTP route. They
+cannot use a service credential or direct SQL to bypass the protected command.
+
+The canonical snapshot is:
+
+```text
+taxonomy_version
+taxonomy_sha256
+categories[] {
+  category_id, level, parent_category_id?,
+  display_name, sort_order, mapping_active
+}
+```
+
+The route contract is:
+
+| Method | Route | Contract |
+| --- | --- | --- |
+| `GET` | `/v1/catalog/categories` | Latest complete customer-safe snapshot, including inactive/empty categories. |
+| `GET` | `/v1/admin/catalog/taxonomy` | Latest complete snapshot plus audit-safe management facts. |
+| `POST` | `/v1/admin/catalog/taxonomy/categories` | Add one level-one or level-two category using expected taxonomy version and idempotency. |
+| `PATCH` | `/v1/admin/catalog/taxonomy/categories/{category_id}` | Rename, reorder, activate, or deactivate; physical deletion is forbidden. |
+
+`/v1/catalog/categories` is the one public taxonomy read; it is not a
+store-scoped category authority or an alias backed by another model. Each
+successful admin command atomically creates the next immutable taxonomy
+version and returns its full snapshot/hash. V2-035 and V2-025 consume the same
+in-process `ReadTaxonomySnapshot(version)` contract; they do not maintain a
+copy. Unknown/stale expected version, invalid parent/level, duplicate ID/order,
+and conflicting idempotency fail without partial publication. Stable problems
+are `taxonomy.version_stale`, `taxonomy.category_not_found`,
+`taxonomy.invalid_parent`, `taxonomy.inactive_for_mapping`, and
+`taxonomy.idempotency_conflict`.
+
+The existing store-scoped category records may remain as compatibility aliases
+only while every published listing carries a valid master-category ID. A
+deactivated category retains historical listing references but publishes zero
+currently selectable products. No
+parallel global catalog or search authority is introduced. Implementation is
+pending V2-050 contract publication. E2E evidence must prove two stores
+share the same two-level version, empty/deactivated categories remain visible,
+cross-tenant reads are denied, and a failed taxonomy publish leaves no partial
+category/listing state. Audit, idempotency, forced RLS, version checks, and
+completion receipts remain mandatory.

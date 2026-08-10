@@ -1,13 +1,16 @@
 spec_id: V2-025
 title: V2-025: Phase 1 Validate, Preview, Approve, And Apply Publish Pipeline
-status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-13
+status: Multi-supermarket taxonomy amendment pending implementation
+updated_at: 2026-08-03
 
 # V2-025: Phase 1 Validate, Preview, Approve, And Apply Publish Pipeline
 
 ## Status
 
-This is the Phase 1 import-to-publish pipeline for the one-supermarket pilot. It replaces broad ingestion, moderation, enrichment, and global dedup scope with a deterministic validate/preview/approve/apply flow.
+This is the Phase 1 import-to-publish pipeline for independent supermarket
+tenants, each with exactly one outlet. It replaces broad ingestion, moderation,
+enrichment, and global dedup scope with a deterministic
+validate/preview/approve/apply flow.
 
 Implementation may start behind catalog/import-owned disabled guards after V2-029, V2-033, V2-035, V2-024, V2-004, V2-026, and V2-050 contracts are available.
 
@@ -165,13 +168,13 @@ All mutating APIs require `Idempotency-Key` and expected version when changing r
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/v1/catalog-import/runs` | `POST` | Create import run from a V2-033 parse run. |
-| `/v1/catalog-import/runs/{import_run_id}/validate` | `POST` | Run deterministic validation and preview. |
-| `/v1/catalog-import/runs/{import_run_id}/preview` | `GET` | Fetch preview summary and paged row decisions. |
-| `/v1/catalog-import/rows/{decision_id}` | `POST` | Accept, edit, reject, or hold a row. |
-| `/v1/catalog-import/runs/{import_run_id}/approve` | `POST` | Approve the current preview hash for apply. |
-| `/v1/catalog-import/runs/{import_run_id}/apply` | `POST` | Apply approved rows to V2-024. |
-| `/v1/catalog-import/runs/{import_run_id}/repair` | `POST` | Mark failed apply for forward repair or rollback-compatible recovery. |
+| `/v1/catalog-import/runs` | `POST` | Create import run from a V2-033 parse run under `catalog.import.run.create`. |
+| `/v1/catalog-import/runs/{import_run_id}/validate` | `POST` | Run deterministic validation and preview under `catalog.import.validate`. |
+| `/v1/catalog-import/runs/{import_run_id}/preview` | `GET` | Fetch scoped preview and row decisions under `catalog.import.run.read`. |
+| `/v1/catalog-import/rows/{decision_id}` | `POST` | Accept, edit, reject, or hold a row under `catalog.import.decision.write`. |
+| `/v1/catalog-import/runs/{import_run_id}/approve` | `POST` | Approve the current preview hash under protected `catalog.import.approve`. |
+| `/v1/catalog-import/runs/{import_run_id}/apply` | `POST` | Apply approved rows to V2-024 under protected `catalog.import.apply`. |
+| `/v1/catalog-import/runs/{import_run_id}/repair` | `POST` | Start controlled forward repair under protected `catalog.import.repair`. |
 
 ### Stable Problem Codes
 
@@ -199,6 +202,9 @@ All mutating APIs require `Idempotency-Key` and expected version when changing r
 | Publish worker | Apply approved rows to V2-024 in one transaction. |
 
 High-risk actions such as approving a preview, applying rows, or repairing failed apply require protected capability checks and audit.
+Routine create/validate/read/row-decision routes require the exact capability
+above, current paired staff session, server-loaded tenant/store/outlet/run
+ownership, expected version for mutations, V2-004 idempotency, and audit.
 
 ## Import Publish Guards
 
@@ -214,14 +220,20 @@ Import publish guards cannot bypass validation, human approval for structured
 row publication, tenant/outlet checks, idempotency, audit, or V2-024
 constraints. V2-066 image attachment is a separate post-listing media lane.
 
-Stock apply invokes the in-process V2-068 rebase domain command and locks the
-same account/V2-024 snapshot pairs as order commitment in ascending
-`listing_id` order. Apply never deletes commitments or consumption ledger rows.
-If imported on-hand minus active commitments and qualifying post-observation
-consumption is negative, apply clamps available-to-sell to zero, commits the
-account, V2-024 current projection, apply ledger, and recoverable
-overcommitment exception in the same database transaction. Existing paid or
-active orders are never silently cancelled by an import.
+V2-025 `catalogimport` owns the one import-apply transaction and orchestration.
+Inside that caller-owned transaction it locks V2-024 snapshot/V2-068 account
+pairs in ascending `listing_id`, builds V2-068 `orderroot.StockRebaseInput`,
+calls the pure `orderroot.DecideStockRebase(input, now)` function, and applies
+the returned `StockRebaseDecision` only through the generated transaction-bound
+V2-068 queries. No exported V2-068 service opens a transaction, no nested
+`WithTenant`/HTTP call exists, and V2-025 does not reimplement the arithmetic.
+
+Apply never deletes commitments or consumption ledger rows. If imported
+on-hand minus active commitments and qualifying post-observation consumption
+is negative, the pure decision clamps available-to-sell to zero, and
+`catalogimport` commits the account, V2-024 current projection, apply ledger,
+and recoverable overcommitment exception together. Existing paid or active
+orders are never silently cancelled by an import.
 
 ## State Machine
 
@@ -313,3 +325,23 @@ Implementation must record:
 - Forbidden or deferred specs considered: V2-048, live POS/ERP, automatic
   reconciliation, PhonePe, direct AI structured publish.
 - New foundation introduced: No.
+
+## V2-074 Multi-Supermarket And Taxonomy Snapshot Amendment
+
+Import runs are created for one independent supermarket tenant and its sole
+outlet. Owner/operator access is tenant-bound; platform activation is outside
+this spec and uses V2-074 `/v1/admin` actions. A parse, mapping, or import
+request cannot select another tenant by payload or header.
+
+Category mapping accepts only `mapping_active=true` master-category IDs from
+the immutable V2-024 snapshot recorded by V2-035 as `taxonomy_version` and
+`taxonomy_sha256`. Approval re-reads that exact V2-024 snapshot through the
+shared reader, compares it with the latest version, and rejects stale,
+inactive, unknown, or level-invalid IDs; the apply transaction binds the
+approved snapshot hash. Gemini/parser output remains proposal data and cannot
+publish directly. `substitution_allowed` is not an import field; it is a later
+V2-068 checkout choice governed by V2-059.
+
+Implementation is pending. Exact acceptance includes two-tenant RLS denial,
+idempotent replay/conflict, stale-snapshot rejection, atomic apply rollback,
+audit/trace IDs, and V2-050 OpenAPI/generated-client completion receipt.

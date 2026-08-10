@@ -2,8 +2,8 @@ spec_id: V2-070
 title: Phase 1 Customer Google Location Selection
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-070: Phase 1 Customer Google Location Selection
 
@@ -49,7 +49,7 @@ account-deletion policy.
 
 - Search/session/detail/reverse-geocode adapter tests.
 - Pin/address correction and explicit confirmation tests.
-- Serviceable/unserviceable/override-version UX tests.
+- Serviceable/unserviceable/configuration-version UX tests.
 - Pickup bypass and online-only tests.
 - Accessibility and PII-log-scrub tests.
 
@@ -66,3 +66,19 @@ account-deletion policy.
 - Forbidden/deferred: OSRM, route/ETA, live tracking, offline writes,
   multi-outlet, and V2-048.
 - New foundation introduced: No.
+
+## V2-074 Global Serviceability Amendment
+
+The confirmed address is global customer data, but serviceability is evaluated
+against the selected supermarket's sole outlet. Centers use WGS84 integer
+coordinates and integer meters. Eligibility is strict interior; a point on a
+radius edge or on a touching shared boundary is unserved. The server, not
+Google or the app, resolves the supermarket context and returns the immutable
+decision/configuration version.
+
+Implementation remains pending. E2E evidence must cover two non-overlapping
+outlets, overlap rejection, touching acceptance with boundary denial, strict
+interior acceptance, stale decision
+revalidation, provider outage without mutation, idempotency, RLS, redacted
+coordinates/addresses, and V2-050 completion-contract publication. No polygon,
+multi-outlet router, or customer UI store selector is introduced.

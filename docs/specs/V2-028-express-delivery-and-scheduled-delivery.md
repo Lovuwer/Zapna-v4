@@ -1,218 +1,213 @@
 spec_id: V2-028
-title: Phase 1 First-Party Delivery Claim And Completion
-status: Phase 1 reset contract
+title: Automatic First-Party Delivery Assignment And Completion
+status: Active Phase 1 contract pending implementation
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
-# V2-028: Phase 1 First-Party Delivery Claim And Completion
+# V2-028: Automatic First-Party Delivery Assignment And Completion
 
-## Status And Purpose
+## Purpose And Authority
 
-V2-028 owns first-party delivery tasks after an order is packed. Eligible
-packed tasks enter one outlet rider pool automatically; the first active rider
-whose atomic claim succeeds owns the task.
+V2-028 owns Zapna Core delivery tasks after an order is packed. It automatically
+assigns one or more compatible tasks to an eligible rider using Core-accepted
+V2-075 advice or deterministic Core fallback. Riders cannot claim arbitrary
+tasks, apps cannot call FleetOps, and operators do not manually choose riders.
 
-There is no operator assignment step, route optimizer, batching system, or 3PL
-adapter in the pilot.
+Core remains the sole delivery-state authority. V2-075 computes advisory
+assignment/grouping/route facts; V2-015 is the mobile adapter; V2-072 owns the
+privacy-safe tracking projection.
 
-## Phase 1 Scope
+## Scope
 
-- Automatically create or expose one rider-pool task when an eligible delivery
-  order is packed and its frozen timing permits release.
-- Show eligible tasks to active riders for the outlet.
-- Let the first valid claim win atomically.
-- Let the assigned rider open external Google Maps navigation, confirm store
-  pickup, start delivery, confirm COD collection when required, and mark
-  delivered or failed.
-- Reveal an alternate receiver phone only to the assigned rider after
-  supermarket pickup and until delivery/failure, with audited access and no
-  phone in logs/telemetry.
-- Require a controlled failure reason and return to the supermarket after a
-  failed delivery.
-- Expose backend-owned customer status without live rider mapping.
+- Idempotently release one delivery task for every eligible packed delivery
+  order at its frozen V2-071 release time.
+- Automatically assign/group tasks only within one tenant/supermarket/sole
+  outlet, compatible windows, rider capacity, and current worker availability.
+- Persist accepted assignment source, input task/rider versions, route revision,
+  stop order, and reason.
+- Let the assigned rider acknowledge, pick up, start delivery, record bounded
+  tracking/POD/COD, deliver, fail, and return.
+- Reveal bounded receiver contact only to the assigned rider after pickup and
+  purge it at terminal state.
+- Support encrypted offline mutation replay through V2-015.
+- Expose canonical operator/customer-safe projections from Core.
 
-## Out Of Scope
+No task can span supermarkets/outlets. No 3PL, manual dispatch, rider auction,
+offer/rejection market, wallet/payout, unrestricted background location,
+customer raw-coordinate map, surge price, or stock restoration authority is
+introduced.
 
-- Operator assignment/reassignment, offer ranking, rider rejection workflow,
-  route optimization, batching, sequencing, 3PL, background location, live
-  customer map, delivery OTP, photo/signature proof, tips, surge pricing,
-  express SLA, or multi-outlet dispatch.
-- Store pickup orders. V2-016 owns their picker handoff and completion.
-- Return stock restoration. An operator may restore only after confirming
-  returned goods are sellable.
-
-## Deep Module Boundary
-
-The `deliverytasks` module exposes one interface for pool reads, atomic claim,
-pickup/start/delivered/failed transitions, and safe operator recovery reads.
-Apps and HTTP handlers cannot mutate task repositories directly.
-
-V2-003 consumes typed delivery facts for customer order status. V2-071 supplies
-an immutable window snapshot and task release time but never changes delivery
-task state.
-
-## Dependencies
-
-- V2-003: order and customer-visible state.
-- V2-012: prepaid fact and refund state; no rider payment authority.
-- V2-014/V2-070: frozen serviceability/address pin and external Google Maps
-  navigation handoff.
-- V2-015: rider Android UI consuming this contract.
-- V2-016: packed/handoff readiness.
-- V2-026: rider/operator capabilities.
-- V2-050: generated `/v1` clients.
-- V2-067: receiver snapshot and bounded phone disclosure.
-- V2-071: immutable delivery-window and release-time snapshot.
-
-## Data Model And Invariants
+## Data And State
 
 | Record | Purpose |
-|---|---|
-| `delivery_task` | Order, outlet, address/receiver snapshot references, window snapshot, state, assigned rider, version, and timestamps. |
-| `delivery_task_event` | Append-only release, claim, pickup, delivery, failure, and recovery facts. |
-| `rider_availability` | Operator-created rider account's active/inactive outlet availability. |
-| `delivery_failure` | Controlled reason, safe note, return-required state, operator sellable disposition, and audit reference. |
-| `cash_custody_event` | COD amount in integer paise, collection method (`cash` or supermarket-owned QR), rider collection confirmation, operator deposit confirmation, actor, and timestamps. |
+| --- | --- |
+| `delivery_task` | Order/outlet/window/receiver references, state, version, assigned route/rider, release and terminal times. |
+| `delivery_destination_snapshot` | Core-owned encrypted address-version snapshot frozen from the accepted order: `address_version`, rider-safe `display_address`, `destination_lat_e7`, and `destination_lng_e7`. It is not sourced from FleetOps. |
+| `delivery_assignment` | Immutable accepted source (`fleetops_vroom` or `core_fallback`), input versions/hash, grouped tasks/rider/capacity, decision and route revisions. |
+| `delivery_task_event` | Append-only release/assignment/pickup/delivery/failure/return/recovery facts. |
+| `delivery_return_fact` | Immutable terminal return evidence: `return_fact_id`, tenant/outlet/order/task IDs, terminal task version/state, rider actor, request/correlation IDs, returned time, payload hash, and lines `{order_line_id, listing_id, picker_line_fact_id, picked_quantity, returned_quantity}`. |
+| `rider_availability` | Outlet-bound active state and bounded capacity facts owned by Core. |
+| `cash_custody_event` | Integer-paise COD collection and later operator handoff confirmation. |
+| `proof_of_delivery` | V2-029-owned task-bound private media receipt/hash/type/size/capture metadata plus V2-028-owned recipient confirmation and policy result. |
 
-Required invariants:
+```text
+packed_order -> unassigned -> assigned -> acknowledged -> picked_up
+-> out_for_delivery -> delivered
 
-- One delivery order has at most one active task.
-- Task creation/release is idempotent and occurs automatically from the packed
-  order fact.
-- Claim locks the task, rechecks `available`, outlet, rider role/active state,
-  release time, expected version, and then assigns exactly one rider.
-- Only the assigned rider can advance the task. Receiver contact additionally
-  requires `picked_up`.
-- Receiver contact access starts at `picked_up`, ends at
-  delivered/failed/cancelled, and every reveal is audited.
-- COD delivery cannot complete before the assigned rider confirms cash or
-  supermarket-owned-QR collection.
-- Operator deposit confirmation records custody only; it does not change
-  customer payment provider state or create Zapna money custody.
-- Failed delivery records return required. Stock remains unavailable until an
-  operator explicitly marks returned units sellable through the owning stock
-  recovery command.
+out_for_delivery -> failed_return_required -> returned
+unassigned|assigned -> cancelled_by_authoritative_order_fact
+```
 
-## HTTP Adapter Contract
+Assignment is a separate versioned fact; it cannot transition the commercial
+order. Terminal tasks never reactivate.
+
+## Assignment And Fallback
+
+Core supplies V2-075 a versioned eligible snapshot. On response it revalidates
+tenant/outlet, task/rider membership, availability, capacity, windows, task
+versions, duplicate stops, and route schema in one transaction.
+
+- Valid advice becomes one accepted assignment/route revision.
+- Stale, invalid, timed-out, or unavailable advice is rejected and audited.
+- V2-028 owns the one fallback comparator. It sorts eligible tasks ascending by
+  `(window_start, release_at, task_id)`, sorts eligible riders by available
+  capacity descending then `rider_id` ascending, and fills each selected rider
+  in that task order without crossing outlet or capacity boundaries.
+- Concurrent advice/fallback/retry produces one accepted revision for each input
+  version. Replaying the same decision is a no-op; conflicting content under the
+  same ID/hash is quarantined.
+- With no eligible rider, the task remains `unassigned`; the operator sees the
+  reason but cannot select a rider.
+
+## Commands And Routes
 
 | Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/rider/delivery-pool` | List outlet tasks currently eligible to claim. |
-| `POST` | `/v1/rider/delivery-tasks/{task_id}/claim` | Atomically claim an available task. Requires idempotency and expected version. |
-| `GET` | `/v1/rider/delivery-tasks/{task_id}` | Read assigned task and bounded receiver/navigation facts. |
+| --- | --- | --- |
+| `GET` | `/v1/rider/routes` | Read the authenticated rider's current accepted routes/tasks. |
+| `GET` | `/v1/rider/routes/{route_id}` | Read ordered stops, permitted actions, and the bounded Core destination projection described below. |
+| `POST` | `/v1/rider/routes/{route_id}/acknowledge` | Acknowledge an automatic assignment; cannot change it. |
 | `POST` | `/v1/rider/delivery-tasks/{task_id}/picked-up` | Confirm supermarket handoff. |
-| `POST` | `/v1/rider/delivery-tasks/{task_id}/start-delivery` | Move order to `out_for_delivery`. |
-| `POST` | `/v1/rider/delivery-tasks/{task_id}/cod-collected` | Record assigned-rider amount and `cash|store_qr` collection method. |
-| `POST` | `/v1/rider/delivery-tasks/{task_id}/delivered` | Confirm delivery; no OTP or media. |
-| `POST` | `/v1/rider/delivery-tasks/{task_id}/failed` | Record controlled reason and required store return. |
-| `GET` | `/v1/operator/delivery-tasks` | Read pool, active, failed, and return-required tasks. |
-| `POST` | `/v1/operator/delivery-tasks/{task_id}/deposit-confirmed` | Confirm rider COD deposit custody. |
-| `POST` | `/v1/operator/delivery-tasks/{task_id}/return-disposition` | Confirm whether returned goods are sellable; invokes owning stock recovery. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/start-delivery` | Start the assigned stop. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/cod-collected` | Record exact amount and `cash|store_qr`. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/tracking` | Submit a bounded V2-072 active-task sample. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/proof-upload` | Create a task-bound V2-029 signed delivery-proof upload request. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/proof` | Commit a clean V2-029 receipt plus V2-028-owned recipient confirmation. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/delivered` | Complete after POD/recipient and COD prerequisites. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/failed` | Record controlled failure and required return. |
+| `POST` | `/v1/rider/delivery-tasks/{task_id}/returned` | Confirm whole failed-order supermarket return and create one immutable return fact; no stock restore. |
+| `GET` | `/v1/operator/delivery-tasks` | Read bounded assignment/route/tracking/COD/failure/return projections under `operator.delivery_task.read`. |
+| `POST` | `/v1/operator/delivery-tasks/{task_id}/deposit-confirmed` | Confirm rider COD cash handoff custody only. |
+| `POST` | `/v1/operator/delivery-tasks/{task_id}/return-disposition` | After inspection, build and invoke V2-068 `ApplyReturnedStockDisposition`. |
 
-All mutations require `Idempotency-Key`, expected version, actor scope, and
-audited controlled reasons where applicable.
+Every mutation requires idempotency, its expected task/route/stock version,
+object predicate, and audited request/correlation IDs. Rider routes require the
+paired device plus `rider.delivery_task.execute`, bound to the assigned rider
+for that exact current task and route. These bounded operational facts do not
+require a fresh V2-026 step-up on every mobile tap: route acknowledgement,
+pickup, start, COD claim, tracking, POD receipt, delivery, failure, and return
+cannot reassign work, change the frozen COD amount, confirm cash custody,
+restore stock, or mutate a commercial order directly. They remain protected by
+the paired-device session, current assignment predicate, monotonic version,
+state-machine guard, V2-004 idempotency, and immutable audit. A stolen,
+unpaired, unassigned, stale, cross-task, cross-store, or replaying session fails
+closed. Recording `cod-collected` is only the rider's bounded collection fact;
+the later operator custody confirmation is the separate step-up-protected
+money action.
 
-## State Machine
+Operator routes
+require the current tenant/store/outlet-scoped operator capability:
+`operator.delivery_task.read` for the bounded list/read projection,
+`operator.cod_custody.confirm` for `deposit-confirmed` and
+`operator.return_disposition.write` for `return-disposition`. Neither operator
+capability permits rider transitions, and neither assigned-rider capability
+permits operator custody or stock-disposition actions. Both operator mutations
+are V2-026 registered protected actions with target-bound fresh staff proof.
 
-```text
-available
--> claimed
--> picked_up
--> out_for_delivery
--> delivered
-```
-
-Exception states:
-
-```text
-failed_return_required
-failed_returned
-cancelled
-```
-
-Rules:
-
-- A packed delivery order enters `available` automatically at its frozen task
-  release time. No operator approval is required.
-- Concurrent claims yield one winner. Losers receive the current task result and
-  refresh their pool.
-- Customer self-cancellation is impossible after the first picker line is
-  `Picked`, so a task reaching this module cannot be customer-cancelled.
-- `delivered` requires a simple confirmation modal. COD additionally requires
-  `cod-collected`; prepaid does not.
-- `failed` requires a reason and keeps prepaid refund operator-assisted.
-- Terminal states cannot return to active delivery states.
+At order acceptance, Core freezes the confirmed V2-067 address version and its
+V2-014-normalized destination pin into
+`delivery_destination_snapshot`; later profile/address edits cannot move that
+delivery. Before pickup, the assigned route projection exposes only stop order
+and a coarse area label. From `picked_up` until terminal state, only the current
+paired assigned rider may read
+`{address_version, display_address, destination_lat_e7,
+destination_lng_e7, task_version, route_revision}` and pass that Core-owned pin
+to an external navigation intent. It contains no provider payload, customer
+profile, neighboring store, or FleetOps data. Access is audited, encrypted at
+rest/in transit, omitted from logs/analytics/receipts, removed from mobile cache
+on terminal/logout, and purged from the active rider projection at terminal
+state; governed order evidence retains only the address-version reference.
 
 Stable problems include:
 
 ```text
-delivery_task.not_available
-delivery_task.claim_conflict
+delivery_task.not_assigned
 delivery_task.not_assigned_rider
-delivery_task.release_not_reached
-delivery_task.cod_collection_required
 delivery_task.version_conflict
-delivery_task.return_disposition_required
+delivery_task.release_not_reached
+delivery_task.route_revision_stale
+delivery_task.cod_collection_required
+delivery_task.pod_required
+delivery_task.return_required
 ```
 
-## Roles And Guards
+## COD, POD, Failure, And Privacy
 
-| Actor | Allowed behavior |
-|---|---|
-| Rider | Read pool, claim one eligible task, read own task, navigate, collect COD, deliver, or fail. |
-| Picker | Publish packed/handoff readiness; cannot assign a rider. |
-| Operator/owner | Read recovery board, confirm COD deposit, and record returned-goods disposition; cannot choose the winning rider. |
-| Customer | Read safe status on own order; cannot read rider location or workforce facts. |
+- COD delivery cannot complete before the assigned rider records the frozen
+  amount. Operator confirmation records later cash handoff only; no Zapna wallet
+  or payout ledger is created.
+- Delivery completion requires accepted recipient confirmation and POD policy.
+  POD media uses V2-029 signed upload and never passes through FleetOps.
+- Failed delivery records a controlled reason and store return requirement.
+  Prepaid refund remains V2-038/V2-012 policy/execution; returned stock stays
+  unavailable until an operator classifies every returned line as exactly
+  `restock_sellable` or `discard`. The HTTP request contains
+  `expected_task_version`, `expected_stock_versions`, and each
+  `order_line_id`/disposition only. Core derives immutable quantities and the
+  V2-028 `return_fact_id`, then invokes V2-068
+  `ApplyReturnedStockDisposition`; callers cannot write quantities or stock.
+- The returned command accepts only expected task version and controlled
+  handoff reason. Core builds `delivery_return_fact` from immutable picker line
+  facts: each `picked_quantity` is copied from its `picker_line_fact_id`, and
+  the whole-order failed-delivery path sets `returned_quantity` to that exact
+  picked quantity. Neither rider nor operator can submit a quantity. A missing,
+  damaged, or otherwise unsellable returned line is later classified
+  `discard`, so it never increases stock. The fact is append-only, unique per
+  task terminal return, tenant/outlet/order bound, and hash-verified before
+  V2-068 accepts it.
+- Receiver contact is available only from pickup to terminal state, is audited,
+  never logged, and is purged from mobile/cache projections afterwards.
 
-| Guard | Default | Effect |
-|---|---|---|
-| `delivery.phase1.enabled` | off | Enables task release and pool reads. |
-| `delivery.rider_claim.enabled` | off | Enables atomic first-party rider claims. |
-| `delivery.rider_status.enabled` | off | Enables pickup/delivered/failed actions. |
-| `delivery.cod_custody.enabled` | off | Enables COD collection/deposit facts. |
+## Failure And Replay
 
-Disabling new claims never hides accepted tasks, receiver privacy cleanup,
-audit, COD custody, or failed-return recovery.
+- FleetOps/VROOM outage uses deterministic fallback and never blocks delivery.
+- Navigation outage keeps the task active and preserves external-navigation
+  fallback.
+- Offline mobile actions are encrypted, ordered per task, idempotent, and halt
+  on version conflict for refresh.
+- Duplicate/out-of-order facts cannot repeat COD, POD, delivery, return, stock,
+  or order transitions.
+- Disabling new assignment never hides accepted tasks or blocks privacy cleanup,
+  COD handoff, failure/return, replay, or audit.
 
-## Failure Behavior
+## Exact Acceptance
 
-| Scenario | Required behavior |
-|---|---|
-| Two riders claim simultaneously. | Exactly one commits; no manual arbitration or duplicate assignment. |
-| No rider is available. | Task remains in the pool; operator sees the blocker but does not assign it. |
-| Rider loses network after a mutation. | No offline mutation is queued; online idempotent replay returns the committed result. |
-| Rider fails delivery. | COD remains unpaid unless collected; prepaid refund is operator-assisted; goods require store return and sellable confirmation. |
-| Receiver phone is requested after terminal state. | Deny and record no new disclosure. |
-| Google Maps is unavailable. | Task state remains authoritative; rider may retry external navigation without changing delivery state. |
+1. Three compatible tasks and two riders produce one deterministic grouped
+   assignment/route; cross-store/window/capacity candidates are rejected.
+2. Concurrent advice/fallback/replay accepts one current revision with no
+   duplicate assignment or task transition.
+3. No eligible rider leaves tasks unassigned and observable without manual
+   dispatch.
+4. FleetOps outage permits fallback pickup/delivery; restart/replay reconciles
+   without duplicates.
+5. POD/COD sequencing, exact paise, failure/return, no automatic stock restore,
+   and refund handoff pass.
+6. Assigned/unassigned/cross-tenant RLS and receiver privacy/terminal purge
+   probes fail closed.
+7. Offline rider replay, out-of-order receipt, and version-conflict halt pass.
+8. V2-050 OpenAPI/generated clients, retained-stack journey, device E2E,
+   observability receipt, and independent review are published.
 
-## Verification Evidence Required
-
-- Concurrent claim tests proving exactly one assigned rider.
-- RLS/object-predicate tests for active/inactive and assigned/unassigned riders.
-- Idempotency and expected-version tests for every mutation.
-- COD sequencing and integer-paise custody tests.
-- Receiver phone reveal, audit, terminal revocation, and log-scrubbing tests.
-- Packed-task automatic release and frozen timing tests.
-- Failed-return tests proving stock cannot restore before operator sellable
-  confirmation.
-- OpenAPI/generated-client and Android rider integration tests.
-
-## Definition Of Done
-
-- Eligible packed orders enter the first-party rider pool automatically.
-- The first valid rider claim wins atomically.
-- Assigned riders can complete delivery or record failure without OTP/media.
-- COD custody, receiver privacy, and return recovery are explicit.
-- No manual dispatch, optimizer, batching, 3PL, live map, or proof-of-delivery
-  subsystem is introduced.
-
-## Foundation Usage Evidence
-
-- Owning product/spec slice: V2-028 first-party delivery tasks.
-- Foundation owners: V2-004 runtime/RLS/idempotency, V2-026 capabilities,
-  V2-050 OpenAPI/generated clients, and V2-001 release evidence.
-- Existing V2-003/V2-015/V2-016/V2-071 seams are extended.
-- Forbidden/deferred: V2-048, manual dispatch, route optimization, batching,
-  3PL, live tracking, OTP/media proof, and multi-outlet.
-- New foundation introduced: No.
+Implementation remains pending. Final integration publishes the registered
+Spec Completion Contract; this specification alone is not a
+production-readiness approval.

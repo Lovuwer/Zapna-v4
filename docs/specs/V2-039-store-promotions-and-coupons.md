@@ -2,8 +2,8 @@ spec_id: V2-039
 title: Phase 1 Store Pricing Configuration; Promotions Deferred
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-039: Phase 1 Store Pricing Configuration; Promotions Deferred
 
@@ -38,7 +38,8 @@ should be implemented.
 
 ## Definition Of Done
 
-- The three launch values are operator-configurable and V2-068-owned at runtime.
+- The three launch values are V2-039-owned and operator-configurable; V2-068
+  snapshots/consumes them at runtime.
 - No promotion engine or launch UI is introduced.
 
 ## Foundation Usage Evidence
@@ -48,3 +49,17 @@ should be implemented.
 - Forbidden/deferred: V2-048, coupons, membership, bank offers, tips, handling,
   loyalty, referrals, wallet, and surge.
 - New foundation introduced: No.
+
+## V2-074 Tenant Configuration Amendment
+
+The three integer-paise facts are stored per independent supermarket tenant and
+its sole outlet. V2-074 activation requires a valid configuration version but
+does not add a promotion or coupon engine. Quotes remain V2-068-owned and carry
+the supermarket/configuration version used. Cross-tenant reads, writes, and
+configuration leakage are denied by V2-004 RLS and V2-026 capabilities.
+
+The V2-039 facts, persistence, reader, activation adapter, and review are merged
+on the audited baseline. Do not create another V2-039 product lane. V2-074 and
+V2-068 integration must consume that implementation and publish cross-tenant,
+version, pause/activation rollback, redacted audit/trace, and completion-contract
+evidence at their own boundaries.

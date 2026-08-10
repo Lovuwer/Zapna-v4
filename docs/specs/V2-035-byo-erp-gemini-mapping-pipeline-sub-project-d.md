@@ -1,13 +1,15 @@
 spec_id: V2-035
 title: V2-035: Phase 1 Gemini-Assisted Mapping Suggestions
-status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-04
+status: Multi-supermarket taxonomy amendment pending implementation
+updated_at: 2026-08-03
 
 # V2-035: Phase 1 Gemini-Assisted Mapping Suggestions
 
 ## Status
 
-This is the Phase 1 mapping-suggestion contract for the one-supermarket pilot. It narrows AI mapping to advisory suggestions over V2-033 staged stock-sheet samples.
+This is the Phase 1 mapping-suggestion contract for independent supermarket
+tenants, each with exactly one outlet. It narrows AI mapping to advisory
+suggestions over V2-033 staged stock-sheet samples.
 
 Gemini output is never source of truth. Operator/backend approval through V2-025 is the only path to publish catalog, price, or stock changes.
 
@@ -34,7 +36,6 @@ V2-035 stores suggestions, confidence, reasons, and review state. It does not ap
   templates. Fresh-produce MRP may be absent; selling price and fixed pack may
   not.
 - Suggest normalized display names, categories, UOM/pack extraction, and suspicious-row flags.
-- Run deterministic rules first; call Gemini only when the flag and provider boundary allow it.
 - Run deterministic rules first; call Gemini only when the mapping provider
   guard and provider boundary allow it.
 - Use structured JSON output and reject malformed, free-form, schema-drifted, prompt-injected, or unknown-field responses.
@@ -74,7 +75,7 @@ External docs checked on 2026-07-04:
 | `state` | State machine below. |
 | `input_snapshot_hash` | Hash of scrubbed sample input. |
 | `deterministic_rules_version` | Version used before AI. |
-| `provider_key` | `none`, `fake`, or approved Gemini provider key. |
+| `provider_kind` | `none`, `fake`, `gemini_api`, or `vertex_gemini`; never a credential value. |
 | `model_id` | Present only when Gemini is used. |
 | `response_schema_version` | Expected structured output schema. |
 | `created_by_actor_id` | Operator or backend worker. |
@@ -104,7 +105,7 @@ External docs checked on 2026-07-04:
 | `profile_version` | Incrementing version. |
 | `field_map_json` | Approved field-to-target mapping. |
 | `created_from_run_id` | Mapping run evidence. |
-| `approved_by_actor_id` | Human or backend approval owner. |
+| `approved_by_actor_id` | Authenticated human operator; backend validation is not approval. |
 | `state` | `candidate`, `approved`, `active`, `superseded`, `revoked`. |
 
 ## API Contract
@@ -113,13 +114,14 @@ All mutating APIs require `Idempotency-Key`.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/v1/mapping/runs` | `POST` | Create deterministic and optional Gemini mapping run for a parse run. |
-| `/v1/mapping/runs/{mapping_run_id}` | `GET` | Fetch run summary and state. |
-| `/v1/mapping/runs/{mapping_run_id}/suggestions` | `GET` | Page suggestions for operator review. |
-| `/v1/mapping/suggestions/{suggestion_id}/decision` | `POST` | Accept, edit, or reject one suggestion. |
-| `/v1/mapping/runs/{mapping_run_id}/profiles` | `POST` | Create approved candidate profile from reviewed suggestions. |
-| `/v1/mapping/profiles/{mapping_profile_id}/activate` | `POST` | Activate a reviewed profile for V2-025 validation. |
-| `/v1/internal/mapping/profiles/{mapping_profile_id}` | `GET` | V2-025 reads approved active profile. |
+| `/v1/mapping/runs` | `POST` | Create deterministic and optional Gemini mapping run under `mapping.run.create`. |
+| `/v1/mapping/runs/{mapping_run_id}` | `GET` | Fetch scoped run summary and state under `mapping.run.read`. |
+| `/v1/mapping/runs/{mapping_run_id}/suggestions` | `GET` | Page safe suggestions under `mapping.run.read`. |
+| `/v1/mapping/suggestions/{suggestion_id}/decision` | `POST` | Accept, edit, or reject one suggestion under `mapping.suggestion.review`. |
+| `/v1/mapping/runs/{mapping_run_id}/profiles` | `POST` | Create approved candidate profile under `mapping.profile.create`. |
+| `/v1/mapping/profiles/{mapping_profile_id}/activate` | `POST` | Activate a reviewed profile under the V2-026 `mapping_profile_activate` protected action and `mapping.profile.activate`. |
+| `/v1/mapping/profiles/{mapping_profile_id}/revoke` | `POST` | Revoke an active profile under the V2-026 `mapping_profile_revoke` protected action and `mapping.profile.revoke`. |
+| `/v1/internal/mapping/profiles/{mapping_profile_id}` | `GET` | V2-025 service identity reads approved active profile under `mapping.profile.read`. |
 
 ### Stable Problem Codes
 
@@ -142,6 +144,14 @@ All mutating APIs require `Idempotency-Key`.
 | Backend validator | Reject unsafe output and create deterministic warnings. |
 | AI mapping worker | Calls approved Gemini boundary only when enabled. |
 | Import publish worker | Reads active approved profile; never calls AI. |
+
+Every route uses server-loaded tenant/store/outlet/run/profile ownership,
+expected version for mutations, V2-004 idempotency, and immutable audit. The
+routine create/review/profile-candidate routes use a current paired staff
+session and their exact capabilities. Activate/revoke are the registered
+high-risk V2-026 actions with target-bound fresh staff proof. Cross-tenant,
+service-actor mutation, stale profile/snapshot, provider worker, and AI-direct
+activation fail closed.
 
 ## Mapping Guards
 
@@ -222,3 +232,28 @@ Implementation must record:
 - V2-025 consumes approved profiles without AI calls.
 - AI output cannot write catalog, price, stock, checkout, order, payment, or fulfillment records.
 - Mapping guards can stop new provider calls and activation without hiding existing review evidence or recovery paths.
+
+## V2-074 Versioned Master-Taxonomy Amendment
+
+Every mapping run records V2-024's `taxonomy_version` and `taxonomy_sha256`.
+Deterministic rules and Gemini receive only the `mapping_active=true`
+categories from that immutable two-level snapshot and may return only their
+canonical IDs; free-form category names are advisory text and cannot be
+accepted as IDs. The provider receives that active subset and scrubbed samples
+only, never tenant data outside the run.
+
+V2-025 approval revalidates the snapshot hash and current active IDs under the
+same tenant transaction. A changed, stale, inactive, unknown, or level-invalid
+category fails closed with `mapping.taxonomy_snapshot_stale`. No mapping path
+creates or mutates master categories. Implementation is pending; E2E evidence
+must include deterministic/Gemini output, stale-snapshot rejection, idempotency,
+RLS, prompt-injection rejection, PII-redacted observability, and V2-050 receipt.
+
+High-confidence suggestions may be bulk-selected for review, but one
+authenticated operator approval is still required before V2-025 apply. Provider
+credentials are obtained at execution time through the approved Google Cloud
+CLI/secret path (API key or Vertex ADC as supported by the implemented
+provider), never committed, printed, copied into evidence, or exposed to the
+dashboard. A contract-faithful fake proves repository behavior when credentials
+are unavailable; the real Gemini smoke remains an external/milestone gate and
+may report `EXTERNAL_E2E_BLOCKED` without reopening repository-complete code.

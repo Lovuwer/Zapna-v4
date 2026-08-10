@@ -1,13 +1,15 @@
 spec_id: V2-033
 title: V2-033: Phase 1 CSV/XLSX Parser And Staging Boundary
-status: Rewritten for one-supermarket Phase 1 reset
-updated_at: 2026-07-04
+status: Multi-supermarket import contract
+updated_at: 2026-08-03
 
 # V2-033: Phase 1 CSV/XLSX Parser And Staging Boundary
 
 ## Status
 
-This is the Phase 1 parser/staging contract for the one-supermarket pilot. It replaces the previous ERP connector and adapter-certification platform scope.
+This is the Phase 1 parser/staging contract for independent supermarket
+tenants, each with exactly one outlet. It replaces the previous ERP connector
+and adapter-certification platform scope.
 
 Implementation may start as a disabled parser/staging slice once V2-029 upload readiness and V2-004/V2-026/V2-050 foundations are available. It is not a live ERP, POS, adapter platform, or separate flag-platform rollout.
 
@@ -103,11 +105,12 @@ All mutating APIs require `Idempotency-Key`.
 
 | Route | Method | Purpose |
 |---|---|---|
-| `/v1/imports/parse-runs` | `POST` | Start parse for a ready V2-029 stock sheet. |
-| `/v1/imports/parse-runs/{parse_run_id}` | `GET` | Fetch safe parse summary. |
-| `/v1/imports/parse-runs/{parse_run_id}/rows` | `GET` | Page staged rows with safe raw-value access for authorized operator views. |
-| `/v1/internal/imports/parse-runs/{parse_run_id}/sample` | `GET` | Provide scrubbed samples to V2-035. |
-| `/v1/internal/imports/parse-runs/{parse_run_id}/handoff` | `GET` | Provide staged row refs and counts to V2-025. |
+| `/v1/imports/parse-runs` | `POST` | Start parse for a ready V2-029 sheet under `import.parser.run.create`. |
+| `/v1/imports/parse-runs/{parse_run_id}` | `GET` | Fetch safe scoped summary under `import.parser.run.read`. |
+| `/v1/imports/parse-runs/{parse_run_id}/rows` | `GET` | Page safe staged rows under `import.parser.row.read`; raw cell values require the additional `import.parser.row.raw.read`. |
+| `/v1/imports/parse-runs/{parse_run_id}/retry` | `POST` | Retry one retryable failed run under `import.parser.run.retry`. |
+| `/v1/internal/imports/parse-runs/{parse_run_id}/sample` | `GET` | Provide bounded scrubbed samples to the V2-035 service under `import.parser.sample.read`. |
+| `/v1/internal/imports/parse-runs/{parse_run_id}/handoff` | `GET` | Provide staged row refs/counts and safe validation values to the V2-025 service under `import.parser.handoff.read`. |
 
 ### Stable Problem Codes
 
@@ -125,11 +128,21 @@ All mutating APIs require `Idempotency-Key`.
 
 | Actor | Capability |
 |---|---|
-| Owner | Start parse and view results for the outlet. |
-| Operator | Start parse, view staged rows, retry failed parser run. |
-| Backend worker | Read upload bytes through V2-029 safe handle and write staging rows. |
-| Mapping service | Read scrubbed sample only. |
-| Import publish service | Read staged row references and safe values for validation. |
+| Owner | `import.parser.run.create`, `import.parser.run.read`, and safe `import.parser.row.read` for the current outlet. |
+| Operator | Owner capabilities plus `import.parser.run.retry`; raw cell review additionally requires `import.parser.row.raw.read`. |
+| Backend worker | `import.parser.worker.execute`; read bytes only through V2-029 safe handle and write only V2-033 staging rows. |
+| Mapping service | `import.parser.sample.read`; scrubbed bounded sample only. |
+| Import publish service | `import.parser.handoff.read`; staged references/counts and safe validation values only. |
+
+Interactive routes require a current paired staff session, server-loaded
+tenant/store/outlet/upload/run ownership, expected version and V2-004
+idempotency for create/retry, bounded pagination, and immutable audit. They are
+routine import operations and need no fresh step-up; raw-value access is a
+separate capability, field-level redacted, audited on every read, and default
+off. Internal handoffs require distinct least-privilege service identities,
+private transport, exact consumer purpose, and object predicates; service
+actors cannot call interactive create/retry/raw routes. Cross-scope, unsafe
+upload, stale version, non-retryable state, and capability mismatch fail closed.
 
 ## Parser Guards
 
@@ -191,3 +204,15 @@ Implementation must record:
 - V2-033 contains no live ERP/POS transport, local-agent, adapter-certification platform, or writeback behavior.
 - V2-035 and V2-025 can consume staged rows through versioned internal contracts.
 - Verification proves parser determinism, redaction, idempotency, tenant/outlet isolation, and safe disable behavior.
+
+## V2-074 Tenant Scope Amendment
+
+Each parse run belongs to one independent supermarket tenant and its exactly
+one outlet. The parser accepts an onboarding-issued tenant/outlet context and
+must reject mismatched payload, upload, or caller context before reading rows.
+It does not create tenants/outlets or activate supermarkets. Raw source data
+remains restricted and scrubbed before V2-035 receives a sample.
+
+Implementation remains pending. The required E2E receipt proves two tenants,
+cross-tenant RLS denial, idempotent retry, safe interruption with no partial
+handoff, redacted traces, and completion-contract publication through V2-050.

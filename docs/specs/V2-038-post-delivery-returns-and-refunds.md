@@ -2,8 +2,8 @@ spec_id: V2-038
 title: Phase 1 Narrow Refund Intents
 status: Phase 1 reset contract
 production_readiness: Not self-approved; requires payment review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
 # V2-038: Phase 1 Narrow Refund Intents
 
@@ -53,15 +53,12 @@ V2-012 alone executes Razorpay refunds.
 
 ## Operator-Assisted Case
 
-A prepaid failed delivery may create a scoped operator review item. The pilot
-does not automatically decide refund eligibility or stock restoration. Returned
-goods remain unavailable until operator sellable confirmation.
-
-## Deferred
-
-Post-delivery customer returns portal, exchanges, pickup/dropoff workflow,
-credit-note platform, return windows, condition grading, 3PL return logistics,
-wallet/store credit, and automatic failed-delivery refund policy.
+A prepaid failed delivery may create a scoped operator review item. Returned
+goods remain unavailable until operator sellable confirmation. This is the
+V2-028 failed-delivery return-to-supermarket path, not a customer
+post-delivery-return feature. Customer return requests, return windows,
+exchange, pickup/dropoff, wallet/store credit, and arbitrary refund entry remain
+out of scope.
 
 ## Deep Module Boundary
 
@@ -87,7 +84,8 @@ the accepted decision inside `orderroot`.
 
 - Only approved narrow reasons can reach V2-012.
 - Refund eligibility/amount and provider execution remain separate authorities.
-- No broad returns platform is introduced.
+- No broad returns platform, exchange, wallet/store credit, or automatic stock
+  restoration is introduced.
 
 ## Parallel Worktree Contract
 
@@ -104,6 +102,6 @@ the accepted decision inside `orderroot`.
 
 - Owning product/spec slice: V2-038 narrow refund intent policy.
 - Uses V2-003/V2-016 facts and V2-012 execution.
-- Forbidden/deferred: broad returns, 3PL, wallet/store credit, automatic failed
-  delivery refund, substitutions, and V2-048.
+- Forbidden/deferred: exchange, 3PL, wallet/store credit, automatic failed
+  delivery refund, arbitrary refund entry, and V2-048.
 - New foundation introduced: No.

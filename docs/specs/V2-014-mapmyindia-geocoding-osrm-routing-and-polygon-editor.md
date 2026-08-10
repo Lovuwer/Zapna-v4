@@ -1,103 +1,139 @@
 spec_id: V2-014
-title: Phase 1 Google Maps Provider And Zapna Serviceability
-status: Phase 1 reset contract
+title: Phase 1 Map Pin And Exclusive Radius Serviceability
+status: Active Phase 1 contract pending implementation
 production_readiness: Not self-approved; requires independent review
-updated_for: single-supermarket Phase 1 pilot
-updated_at: 2026-07-19
+updated_for: multi-supermarket Phase 1 fulfilment contract
+updated_at: 2026-08-03
 
-# V2-014: Phase 1 Google Maps Provider And Zapna Serviceability
+# V2-014: Phase 1 Map Pin And Exclusive Radius Serviceability
 
 ## Purpose And Authority
 
-Google Maps improves address UX through place search, map pin, reverse
-geocoding, and external rider navigation. Google suggestions never decide
-whether Zapna accepts an order.
+V2-014 owns one simple serviceability shape: a confirmed WGS84 center and
+positive radius in meters for each supermarket's sole outlet. Google Maps/
+Places provides 2D map, place-search, pin, and reverse-geocoding UX. Provider
+output is untrusted; Zapna's deterministic server decision alone decides whether
+a customer address can order.
 
-Zapna serviceability is the authority: one configurable outlet radius plus
-manual allow/deny overrides.
+There are no polygons, manual geographic overrides, H3 cells, or client-side
+serviceability decisions in this milestone.
 
-## Phase 1 Scope
+## Configuration And Activation
 
-- Server-mediated Google Places search/session details and reverse geocoding for
-  customer address entry.
-- Confirmed latitude/longitude pin plus structured customer-entered address.
-- Distance from the one outlet using deterministic server geospatial math.
-- Operator-configured delivery radius.
-- Audited manual allow/deny overrides with deny taking precedence.
-- Immutable serviceability decision id/version/reason attached to quote/order.
-- External Google Maps navigation intent for the assigned rider.
+The supermarket owner may configure:
 
-## Out Of Scope
+- confirmed `center_lat_e7` and `center_lng_e7`;
+- `radius_m`; and
+- a human-readable outlet address.
 
-- MapmyIndia/Mappls, OSRM, route optimization, ETA promises, distance-matrix
-  dispatch, polygons, H3, multi-outlet routing, client-side serviceability
-  decisions, live rider tracking, or address inferred without confirmation.
+The operator dashboard renders the center and circle on a 2D map and submits
+the versioned values through generated Core clients. V2-074 owns activation:
 
-## Deep Module Boundary
+- a new supermarket cannot become active until its radius is valid and does not
+  overlap any active supermarket;
+- actual overlap is `distance_between_centers < radius_a + radius_b`;
+- touching circles are allowed;
+- customer eligibility is strict interior, `distance_to_center < radius_m`, so
+  every radius edge and a touching shared point are unserved;
+- overlap validation and activation are serialized globally; and
+- an active radius edit becomes pending and requires platform reapproval.
 
-The `serviceability` module exposes place-provider adapters plus one
-`decide_delivery` command. Google responses are untrusted provider input;
-normalized coordinates/address candidates are validated before use.
+An accepted order retains its immutable serviceability configuration/decision
+snapshot. Reapproval affects only new contexts, carts, quotes, and orders.
 
-The provider API key/secret is server-restricted and never accepted from the
-client. Apps and Google cannot write serviceability decisions.
-
-## Decision Order
-
-```text
-manual deny override
--> manual allow override
--> configured radius check
--> deny
-```
-
-- Overrides are bounded, versioned, outlet-scoped, and audited.
-- Delivery requires a confirmed current pin and allowed decision.
-- Store pickup does not require delivery serviceability.
-- Quote/admission revalidates the decision version.
-
-## HTTP Contract
+## Routes
 
 | Method | Route | Purpose |
-|---|---|---|
-| `GET` | `/v1/customer/locations/search?q=&session_token=` | Server-mediated Google place suggestions. |
-| `GET` | `/v1/customer/locations/place/{place_id}?session_token=` | Safe place detail for pin confirmation. |
-| `POST` | `/v1/customer/locations/reverse-geocode` | Safe candidate address for a supplied pin. |
-| `POST` | `/v1/customer/serviceability/check` | Authoritative Zapna decision for confirmed pin/address version. |
-| `GET/POST` | `/v1/operator/serviceability/config` | Versioned radius configuration. |
-| `GET/POST` | `/v1/operator/serviceability/overrides` | Audited allow/deny overrides. |
+| --- | --- | --- |
+| `GET` | `/v1/customer/locations/search?q=&session_token=` | Server-mediated Google place suggestions under `location.geocode.self`. |
+| `GET` | `/v1/customer/locations/place/{place_id}?session_token=` | Safe place detail under `location.geocode.self`. |
+| `POST` | `/v1/customer/locations/reverse-geocode` | Safe address candidate under `location.geocode.self`. |
+| `POST` | `/v1/customer/serviceability/resolve` | Resolve zero or one active supermarket for the caller's confirmed address version under `location.serviceability.read`. |
+| `GET` | `/v1/owner/serviceability/config` | Read the owner's one-outlet radius/version/status under `location.zone.read`. |
+| `PUT` | `/v1/owner/serviceability/config` | Submit a versioned center/radius edit for activation/reapproval under `location.zone.write`. |
+| `GET` | `/v1/admin/onboarding/supermarkets/{store_id}` | Read the V2-074 activation/overlap preview under `platform.supermarket.read`. V2-074 owns this handler; V2-014 supplies readiness data. |
 
-## Privacy And Failure Rules
+The owner `PUT` request is exactly
+`{expected_version, structured_address, center_lat_e7, center_lng_e7,
+radius_m}`. Coordinates are bounded signed integers in WGS84 E7 units and
+`radius_m` is a positive integer. Success returns
+`{serviceability_config_version, status:"pending_activation"|"pending_reapproval",
+structured_address, center_lat_e7, center_lng_e7, radius_m}`. Unknown fields,
+coordinate aliases, stale versions, invalid coordinates, and non-positive
+radii fail without mutation. V2-074 does not expose a second serviceability
+writer.
 
-- Raw queries, addresses, coordinates, place payloads, and navigation URLs are
-  absent from logs, metrics, and behavioral analytics.
-- Store only confirmed customer address/pin and minimal provider provenance;
-  discard suggestion payloads under the retention policy.
-- Provider outage disables new search/reverse-geocode but never changes saved
-  addresses, accepted orders, or existing serviceability facts.
-- Customers may adjust the pin and structured address before confirming.
+The owner write requires a current paired tenant-owner session,
+`location.zone.write`, server-loaded ownership of the sole outlet,
+`expected_version`, V2-004 idempotency, and immutable audit. It is not a
+high-risk V2-026 step-up action because it only creates a pending proposal:
+it cannot activate serviceability or replace the currently active version.
+V2-074's separately protected platform activation/reapproval is the only
+promotion path. Customer, other-tenant, service-actor, unpaired, stale, and
+second-outlet writes fail closed.
+The owner GET requires the same paired membership and server-loaded sole-outlet
+predicate under `location.zone.read`; it returns only the caller's configured
+address/center/radius, active/pending versions, readiness status, and permitted
+next action. It is bounded, rate-limited, audited, and exposes no neighboring
+store, overlap distance/geometry, provider payload, or another tenant.
 
-## Verification Evidence Required
+Provider keys are server-restricted and never returned to clients. Public
+requests cannot choose tenant/supermarket/outlet IDs through raw headers.
+Customer geocode routes require a current customer session,
+`location.geocode.self`, bounded query/session-token ownership, rate limits,
+and redacted audit. Serviceability resolution additionally requires
+`location.serviceability.read` and a server-loaded V2-067 address version owned
+by that customer; callers cannot submit or choose a tenant/store/outlet.
 
-- Provider response validation, key restriction, timeout, quota, and redaction
-  tests.
-- Radius-boundary and allow/deny precedence tests.
-- Wrong-outlet/RLS and decision-version tests.
-- Pickup bypass and admission revalidation tests.
-- External Google Maps intent test without delivery-state mutation.
+## Resolver Contract
 
-## Definition Of Done
+The resolver uses only active, approved radius versions. It returns:
 
-- Google provides location UX; Zapna alone decides serviceability.
-- Radius plus manual overrides support the one outlet.
-- No MapmyIndia, OSRM, optimizer, live tracking, or multi-outlet router remains
-  active.
+- `serviceable: true|false`;
+- resolved `tenant_id`, `store_id`, and `outlet_id` only when serviceable;
+- address version, configuration version, decision ID, and controlled reason;
+- no neighboring store details, raw distance, or private configuration.
 
-## Foundation Usage Evidence
+Zero matches is a normal unserved result. More than one match is an invariant
+violation: fail closed, emit a high-severity operational signal, and admit no
+new order.
 
-- Owning product/spec slice: V2-014 serviceability/provider boundary.
-- Foundation owners: V2-004 runtime/RLS, V2-026 operator capability, V2-050
-  OpenAPI/generated clients.
-- Forbidden/deferred: MapmyIndia, OSRM, V2-048, polygons, route optimization,
-  live tracking, and multi-outlet.
-- New foundation introduced: No.
+## Security, Privacy, And Failure
+
+- Owner reads/writes are forced-RLS/object-predicate scoped. V2-074 platform
+  activation uses audited V2-026 protected `/v1/admin` capability.
+- Configuration writes require expected version and idempotency. Retry of the
+  same fingerprint returns the original result; conflict/stale version mutates
+  nothing.
+- Place queries, addresses, coordinates, provider payloads, and navigation URLs
+  are absent from logs/metrics/traces. Store only confirmed address/pin and
+  minimal provider provenance.
+- Google outage blocks new search/reverse-geocode but does not change saved
+  addresses, active radii, accepted orders, or existing decisions. A user may
+  retry; the server never guesses.
+- V2-075 owns private VROOM route advice and external-navigation fallback.
+  V2-014 owns no route optimizer or delivery-state mutation.
+
+## Exact Acceptance
+
+1. Two independent owners configure sole-outlet radii; cross-tenant reads/writes
+   fail.
+2. Actual overlap is rejected atomically; touching is accepted; both edges and
+   the touching point are unserved.
+3. Strict interior resolves exactly one active supermarket; outside resolves
+   zero; a synthetic two-match invariant fails closed.
+4. Active radius edits become pending, require reapproval, and affect only new
+   order contexts while existing orders retain their snapshot.
+5. Google response validation, timeout/quota/error, key restriction, session,
+   address confirmation, and PII-redaction tests pass.
+6. Idempotent replay/conflict, expected version, global activation concurrency,
+   RLS, and rollback tests pass.
+7. Generated clients, operator 2D radius interaction, customer resolver
+   contract, completion receipt, and independent review are published.
+
+Implementation dependencies are V2-004, V2-026, and V2-050. The reviewed
+configuration/geometry/resolver module publishes before V2-074 activation
+consumes it. V2-067/V2-068 later consume its resolver decisions; they are not
+dependencies of this authority. Generated route/runtime integration may bind
+those reviewed heads later without changing the serviceability rules. This
+spec creates no alternate tenant, map, routing, cart, or order authority.
