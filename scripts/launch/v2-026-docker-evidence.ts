@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const defaultRunID = () => `v2-026-docker-${new Date().toISOString().replace(/[^0-9TZ]/g, "").toLowerCase()}`;
+const dockerEvidenceTLSValidityDays = "14";
 
 const stackServices = [
   "postgres",
@@ -169,7 +170,7 @@ export function createV2026DockerEvidenceTLS(tlsDir) {
       "-keyout", caKey,
       "-out", caCertificate,
       "-subj", "/CN=Zapna V2-026 Disposable Test CA",
-      "-days", "1",
+      "-days", dockerEvidenceTLSValidityDays,
       "-addext", "basicConstraints=critical,CA:TRUE",
       "-addext", "keyUsage=critical,keyCertSign,cRLSign",
     ]);
@@ -187,7 +188,7 @@ export function createV2026DockerEvidenceTLS(tlsDir) {
       "-CAkey", caKey,
       "-CAcreateserial",
       "-out", serverCertificate,
-      "-days", "1",
+      "-days", dockerEvidenceTLSValidityDays,
       "-extfile", serverExtensions,
     ]);
     chmodSync(caKey, 0o600);

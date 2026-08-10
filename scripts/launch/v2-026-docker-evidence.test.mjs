@@ -175,6 +175,9 @@ test("V2-026 Docker evidence env emits Kratos-compatible cipher secrets and per-
     assert.equal(ca.ca, true);
     assert.equal(server.checkHost("core.internal"), "core.internal");
     assert.equal(server.verify(ca.publicKey), true);
+    const minimumRetainedHostLifetimeMs = 13 * 24 * 60 * 60 * 1000;
+    assert.ok(new Date(ca.validTo).getTime() - Date.now() >= minimumRetainedHostLifetimeMs);
+    assert.ok(new Date(server.validTo).getTime() - Date.now() >= minimumRetainedHostLifetimeMs);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
