@@ -873,7 +873,7 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if storeShell.OwnerActorID != completed.OwnerActorID ||
 		storeShell.TenantID != completed.TenantID ||
 		storeShell.StoreID != completed.StoreID ||
-		storeShell.Name != "Pilot supermarket" ||
+		storeShell.Name != "Verified Owner Pilot" ||
 		storeShell.Status != "setup" {
 		t.Fatalf("owner store shell = %#v", storeShell)
 	}
