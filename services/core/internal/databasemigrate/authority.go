@@ -308,8 +308,12 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 	if err != nil {
 		return prior, nil, false, err
 	}
-	if legacy.FunctionInventorySHA256 != acceptedFunctionInventorySHA256 {
-		return prior, nil, false, fmt.Errorf("accepted function inventory drifted: got %s", legacy.FunctionInventorySHA256)
+	if err := validateAuthorityFunctionInventoryPhase(
+		*prior,
+		legacy.FunctionInventorySHA256,
+		legacy.V2033PostCutoverFunctionCount,
+	); err != nil {
+		return prior, nil, false, err
 	}
 	ownershipPhase, err := validateCutoverOwners(legacy.Owners, config.ApplicationRole)
 	if err != nil {
@@ -496,6 +500,25 @@ func authorityCutoverVersionAllowed(version int64) bool {
 	return version == cutoverVersion || version == ownerBootstrapAuthorityLegacyHead
 }
 
+func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
+	if err := validateV2033FunctionInventorySHA256(observed, postCutoverFunctionCount); err != nil {
+		return err
+	}
+	switch version {
+	case cutoverVersion:
+		if postCutoverFunctionCount != 0 {
+			return errors.New("original authority boundary has post-cutover functions")
+		}
+	case ownerBootstrapAuthorityLegacyHead:
+		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
+			return errors.New("legacy owner-bootstrap head lacks exact post-cutover functions")
+		}
+	default:
+		return errors.New("authority cutover requires the accepted goose boundary")
+	}
+	return nil
+}
+
 func authorityCommitMayHaveSucceeded(err error) bool {
 	return err != nil && !errors.Is(err, sql.ErrTxDone)
 }
@@ -520,18 +543,19 @@ func classifyFailure(err error, committed bool, migration bool) string {
 }
 
 type cutoverPreflight struct {
-	FunctionInventorySHA256 string
-	UploadSecuritySHA256    string
-	CatalogSecuritySHA256   string
-	V2033SecuritySHA256     string
-	UnrelatedRelations      map[string]string
-	SecurityDefiners        []functionState
-	Owners                  map[string]string
-	Schemas                 []schemaAuthorityState
-	DefaultACL              []defaultACLState
-	EffectiveOwnerDefaults  []defaultACLState
-	V2033DependencySecurity v2033DependencySecurityState
-	V2026RegistryAuthority  v2026RegistryAuthorityState
+	FunctionInventorySHA256       string
+	V2033PostCutoverFunctionCount int
+	UploadSecuritySHA256          string
+	CatalogSecuritySHA256         string
+	V2033SecuritySHA256           string
+	UnrelatedRelations            map[string]string
+	SecurityDefiners              []functionState
+	Owners                        map[string]string
+	Schemas                       []schemaAuthorityState
+	DefaultACL                    []defaultACLState
+	EffectiveOwnerDefaults        []defaultACLState
+	V2033DependencySecurity       v2033DependencySecurityState
+	V2026RegistryAuthority        v2026RegistryAuthorityState
 }
 
 func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationRole string) (cutoverPreflight, error) {
@@ -600,6 +624,11 @@ func loadCutoverPreflight(ctx context.Context, transaction *sql.Tx, applicationR
 	result.SecurityDefiners, result.FunctionInventorySHA256, err = loadFunctionInventory(ctx, transaction, applicationRole)
 	if err != nil {
 		return result, err
+	}
+	for _, function := range result.SecurityDefiners {
+		if isV2033PostCutoverOwnerFunctionName(function.Identity) {
+			result.V2033PostCutoverFunctionCount++
+		}
 	}
 	result.UploadSecuritySHA256, err = loadManagedUploadSecuritySHA256(ctx, transaction)
 	if err != nil {

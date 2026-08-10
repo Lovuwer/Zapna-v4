@@ -43,6 +43,30 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 	}
 }
 
+func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
+	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
+	for _, test := range []struct {
+		name    string
+		version int64
+		hash    string
+		count   int
+		want    bool
+	}{
+		{"original boundary", cutoverVersion, acceptedFunctionInventorySHA256, 0, true},
+		{"legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
+		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
+		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := validateAuthorityFunctionInventoryPhase(test.version, test.hash, test.count)
+			if (err == nil) != test.want {
+				t.Fatalf("inventory phase validation error = %v, want accepted %t", err, test.want)
+			}
+		})
+	}
+}
+
 func TestValidateRelationOwnershipTransition(t *testing.T) {
 	before := []relationOwnershipState{{Namespace: "public", Identity: "public.legacy", Owner: "application"}}
 	if err := validateRelationOwnershipTransition(before, []relationOwnershipState{
@@ -859,10 +883,10 @@ func TestV2033PostCutoverFunctionInventoryPreservesTheOriginalHashPhase(t *testi
 		want  bool
 	}{
 		{"original inventory", acceptedFunctionInventorySHA256, 0, true},
-		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 5, true},
+		{"exact post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures), true},
 		{"post-cutover hash without identities", acceptedV2033PostCutoverFunctionInventorySHA256, 0, false},
-		{"original hash after post-cutover", acceptedFunctionInventorySHA256, 5, false},
-		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, 4, false},
+		{"original hash after post-cutover", acceptedFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures), false},
+		{"partial post-cutover inventory", acceptedV2033PostCutoverFunctionInventorySHA256, len(v2033PostCutoverOwnerFunctionSignatures) - 1, false},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			err := validateV2033FunctionInventorySHA256(testCase.hash, testCase.count)
