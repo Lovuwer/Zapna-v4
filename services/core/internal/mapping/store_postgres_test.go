@@ -368,6 +368,14 @@ func TestV2035PostgresMappingUpdateTimeAlwaysAdvances(t *testing.T) {
 	if got := nextMappingUpdateTime(candidate, previous); !got.Equal(candidate) {
 		t.Fatalf("fresh candidate changed: got %s want %s", got, candidate)
 	}
+	subMicrosecondCandidate := previous.Add(500 * time.Nanosecond)
+	if got := nextMappingUpdateTime(subMicrosecondCandidate, previous); !got.Equal(previous.Add(time.Microsecond)) {
+		t.Fatalf(
+			"sub-microsecond candidate does not survive PostgreSQL encoding: got %s want %s",
+			got,
+			previous.Add(time.Microsecond),
+		)
+	}
 }
 
 func TestV2035PostgresMappingSourceReferencesAreTyped(t *testing.T) {
