@@ -19,16 +19,57 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
+  v_context_action TEXT;
+  v_context_actor TEXT;
+  v_context_tenant UUID;
   v_previous_tenant TEXT;
   v_capability TEXT;
 BEGIN
-  IF p_actor_id IS NULL OR p_tenant_id IS NULL THEN
+  v_context_action := current_setting('app.platform_action', true);
+  v_context_actor := current_setting('app.actor_id', true);
+  v_context_tenant := NULLIF(current_setting('app.tenant_id', true), '')::uuid;
+
+  IF p_actor_id IS NULL
+     OR p_tenant_id IS NULL
+     OR NOT COALESCE(
+       (
+         (
+           v_context_tenant =
+             '00000000-0000-0000-0000-000000000000'::uuid
+           AND v_context_actor = 'service:owner-onboarding'
+           AND v_context_action = 'owner.signup.complete'
+         )
+         OR (
+           v_context_tenant = p_tenant_id
+           AND v_context_actor = p_actor_id::text
+         )
+       ),
+       false
+     ) THEN
     RAISE EXCEPTION 'initial owner capability grant binding invalid'
       USING ERRCODE = '42501';
   END IF;
 
   v_previous_tenant := current_setting('app.tenant_id', true);
   PERFORM set_config('app.tenant_id', p_tenant_id::text, true);
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.auth_actor_capability AS owner_grant
+    WHERE owner_grant.actor_id = p_actor_id
+      AND owner_grant.tenant_id = p_tenant_id
+      AND owner_grant.capability = 'operator.owner'
+      AND owner_grant.source = 'tenant_membership'
+      AND owner_grant.status = 'active'
+      AND owner_grant.case_id IS NULL
+      AND (
+        owner_grant.expires_at IS NULL
+        OR owner_grant.expires_at > statement_timestamp()
+      )
+  ) THEN
+    RAISE EXCEPTION 'initial owner capability grant authority denied'
+      USING ERRCODE = '42501';
+  END IF;
 
   FOREACH v_capability IN ARRAY ARRAY[
     'import.parser.parse.start',
@@ -148,6 +189,9 @@ $$;
 REVOKE ALL ON FUNCTION public.grant_initial_owner_operator_capabilities(
   UUID, UUID
 ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+GRANT EXECUTE ON FUNCTION public.grant_initial_owner_operator_capabilities(
+  UUID, UUID
+) TO zapna_core_runtime;
 REVOKE ALL ON FUNCTION public.owner_signup_commit(UUID, BYTEA, TEXT)
   FROM PUBLIC, zapna_core_runtime;
 REVOKE ALL ON FUNCTION public.owner_signup_commit_with_operator_access(
@@ -168,7 +212,7 @@ CREATE OR REPLACE FUNCTION public.owner_operator_device_bind(
 )
 RETURNS UUID
 LANGUAGE plpgsql
-SECURITY DEFINER
+SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
@@ -303,6 +347,9 @@ BEGIN
     REVOKE ALL ON FUNCTION public.owner_operator_device_bind(
       UUID, UUID, UUID, BYTEA, TEXT, TEXT
     ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.grant_initial_owner_operator_capabilities(
+      UUID, UUID
+    ) TO zapna_core_runtime;
     GRANT EXECUTE ON FUNCTION public.owner_signup_commit_with_operator_access(
       UUID, BYTEA, TEXT
     ) TO zapna_core_runtime;

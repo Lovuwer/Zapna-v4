@@ -584,6 +584,27 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	`, start.SignupAttemptID, "unscoped-owner-signup-reservation"); err == nil {
 		t.Fatal("unscoped runtime reserved owner bootstrap identifiers")
 	}
+	if _, err := pool.Exec(ctx, `
+		SELECT public.grant_initial_owner_operator_capabilities(
+			$1::uuid,
+			$2::uuid
+		)
+	`, completed.OwnerActorID, completed.TenantID); err == nil {
+		t.Fatal("unscoped runtime granted initial owner capabilities")
+	}
+
+	var deviceBindSecurityDefiner bool
+	if err := pool.QueryRow(ctx, `
+		SELECT routine.prosecdef
+		FROM pg_catalog.pg_proc AS routine
+		WHERE routine.oid =
+			'public.owner_operator_device_bind(uuid,uuid,uuid,bytea,text,text)'::regprocedure
+	`).Scan(&deviceBindSecurityDefiner); err != nil {
+		t.Fatal(err)
+	}
+	if deviceBindSecurityDefiner {
+		t.Fatal("device binding function retained migration-owner execution rights")
+	}
 
 	var unscopedClaims int
 	if err := pool.QueryRow(ctx, `
