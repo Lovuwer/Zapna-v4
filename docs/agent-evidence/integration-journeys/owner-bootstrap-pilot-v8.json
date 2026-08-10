@@ -1,0 +1,115 @@
+{
+  "schema_version": "integration-journey-receipt.v1",
+  "journey_id": "owner-bootstrap-pilot-v8",
+  "definition_id": "owner-bootstrap",
+  "definition_digest": "a75a2c8a643553766760090c2b9e1f5641a91601e4ba9dc0c9c157329fc55781",
+  "current_specs": [
+    "docs/specs/V2-013-operator-dashboard-base.md",
+    "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
+    "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
+    "docs/specs/V2-004-dedicated-migration-authority-amendment.md"
+  ],
+  "boundary_groups": [
+    "app:onboarding-wizard",
+    "package:api-client-ts",
+    "service:core",
+    "database:postgres"
+  ],
+  "base_sha": "1c3939724a048f199b4295a7fcdaf2e12f102852",
+  "candidate_sha": "30d6761233ef0a68a0220aebace2f8d8442357ff",
+  "fixture_ref": "pilot-owner-bootstrap-fixture-v1",
+  "verdict": "VERTICAL_SLICE_GREEN",
+  "preflight_evidence": [
+    "job-20260810T002355433Z-8246753c",
+    "source-archive-e99bfa46d229059755fd35436689f26b98d84dd42bed0e03bdd85f236e3e94ff",
+    "candidate-30d6761233ef0a68a0220aebace2f8d8442357ff"
+  ],
+  "stage_evidence": [
+    {
+      "stage_id": "invite-provisioned",
+      "identifiers": {
+        "invite_id": "b21b9fff-c4d7-4b81-8a9c-0a9bbc1a5fa5",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "state": "pending"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    },
+    {
+      "stage_id": "otp-started",
+      "identifiers": {
+        "invite_id": "b21b9fff-c4d7-4b81-8a9c-0a9bbc1a5fa5",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "e54ddf65-c8f1-4d01-8802-f32b3584d69d",
+        "otp_challenge_id": "proof-flow-owner-signup-complete",
+        "state": "otp_sent"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    },
+    {
+      "stage_id": "otp-verified",
+      "identifiers": {
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "e54ddf65-c8f1-4d01-8802-f32b3584d69d",
+        "otp_challenge_id": "proof-flow-owner-signup-complete",
+        "state": "otp_verified"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    },
+    {
+      "stage_id": "bootstrap-committed",
+      "identifiers": {
+        "invite_id": "b21b9fff-c4d7-4b81-8a9c-0a9bbc1a5fa5",
+        "phone_binding_ref": "478eed3d0b0767dcad61e210fc3a7534e39be20e6c3940ad4bb78268dbccc0f9",
+        "signup_attempt_id": "e54ddf65-c8f1-4d01-8802-f32b3584d69d",
+        "owner_actor_id": "56fd9012-7f1b-4b3f-93e5-c2438516497b",
+        "tenant_id": "4e9e85cb-9648-4dcc-a344-7c56101f78be",
+        "store_id": "875fb6f9-f1a4-41c2-9227-ba9310fdce92",
+        "idempotency_scope": "owner.signup.complete.v1",
+        "state": "bootstrapped"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    },
+    {
+      "stage_id": "session-context",
+      "identifiers": {
+        "owner_actor_id": "56fd9012-7f1b-4b3f-93e5-c2438516497b",
+        "tenant_id": "4e9e85cb-9648-4dcc-a344-7c56101f78be",
+        "store_id": "875fb6f9-f1a4-41c2-9227-ba9310fdce92",
+        "session_id": "zs_6a9f549b-755934ed-d69f531e-8a41e266",
+        "state": "active"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    },
+    {
+      "stage_id": "store-shell-read",
+      "identifiers": {
+        "owner_actor_id": "56fd9012-7f1b-4b3f-93e5-c2438516497b",
+        "tenant_id": "4e9e85cb-9648-4dcc-a344-7c56101f78be",
+        "store_id": "875fb6f9-f1a4-41c2-9227-ba9310fdce92",
+        "state": "setup"
+      },
+      "evidence": [
+        "job-20260810T002355433Z-8246753c"
+      ]
+    }
+  ],
+  "terminal_assertion": {
+    "owner_actor_id": "56fd9012-7f1b-4b3f-93e5-c2438516497b",
+    "tenant_id": "4e9e85cb-9648-4dcc-a344-7c56101f78be",
+    "store_id": "875fb6f9-f1a4-41c2-9227-ba9310fdce92"
+  },
+  "first_broken_edge": null,
+  "authority_gap": null,
+  "time_management": null,
+  "recorded_at": "2026-08-10T00:25:11.912Z"
+}
