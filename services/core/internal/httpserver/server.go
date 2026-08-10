@@ -977,6 +977,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	ownerStoreShellHandler := owneronboarding.NewStoreShellHTTPHandler(
 		options.OwnerStoreShellReader,
 		ownerStoreShellScopeFromRouteSecurity,
+		options.IdempotencyAuditWriter,
 		options.Now,
 	)
 	ownerStoreShellOptions := options

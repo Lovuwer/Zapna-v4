@@ -1501,9 +1501,11 @@ func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
 		Name:         "Pilot supermarket",
 		Status:       "setup",
 	}}
+	auditWriter := &audit.MemoryWriter{}
 	server := NewWithOptions(testBuildInfo(), Options{
-		Now:                   fixedHTTPTestNow,
-		OwnerStoreShellReader: reader,
+		Now:                    fixedHTTPTestNow,
+		OwnerStoreShellReader:  reader,
+		IdempotencyAuditWriter: auditWriter,
 	})
 	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
 	request.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000015")
@@ -1524,6 +1526,11 @@ func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
 	if !strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000014"`) ||
 		!strings.Contains(response.Body.String(), `"status":"setup"`) {
 		t.Fatalf("store shell response = %s", response.Body.String())
+	}
+	if len(auditWriter.Entries) != 1 ||
+		auditWriter.Entries[0].Action != "owner.store_shell.read" ||
+		auditWriter.Entries[0].TargetID != reader.result.StoreID {
+		t.Fatalf("store shell audit entries = %#v", auditWriter.Entries)
 	}
 }
 

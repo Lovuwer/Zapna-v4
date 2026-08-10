@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
+	"github.com/zapna/core/internal/audit"
 	coredb "github.com/zapna/core/internal/db"
 )
 
@@ -43,6 +44,7 @@ type StoreShellScopeResolver func(*http.Request) (StoreShellQuery, error)
 type StoreShellHTTPHandler struct {
 	reader       StoreShellReader
 	resolveScope StoreShellScopeResolver
+	auditWriter  audit.Writer
 	now          func() time.Time
 }
 
@@ -62,12 +64,18 @@ type storeShellEnvelope struct {
 func NewStoreShellHTTPHandler(
 	reader StoreShellReader,
 	resolveScope StoreShellScopeResolver,
+	auditWriter audit.Writer,
 	now func() time.Time,
 ) StoreShellHTTPHandler {
 	if now == nil {
 		now = time.Now
 	}
-	return StoreShellHTTPHandler{reader: reader, resolveScope: resolveScope, now: now}
+	return StoreShellHTTPHandler{
+		reader:       reader,
+		resolveScope: resolveScope,
+		auditWriter:  auditWriter,
+		now:          now,
+	}
 }
 
 func (h StoreShellHTTPHandler) Read(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +93,28 @@ func (h StoreShellHTTPHandler) Read(w http.ResponseWriter, r *http.Request) {
 	shell, err := h.reader.ReadStoreShell(r.Context(), query)
 	if err != nil {
 		writeStoreShellProblem(w, requestID, storeShellProblemCode(err))
+		return
+	}
+	if err := audit.RequiredWrite(r.Context(), h.auditWriter, audit.Entry{
+		TenantID:          shell.TenantID,
+		RequestID:         requestID,
+		ActorType:         "tenant_member",
+		ActorID:           shell.OwnerActorID,
+		Capability:        "operator.owner",
+		Action:            "owner.store_shell.read",
+		TargetType:        "supermarket_store",
+		TargetID:          shell.StoreID,
+		Decision:          "allow",
+		Reason:            "authenticated_owner_read",
+		RetentionClass:    audit.RetentionClassOperationalAudit,
+		CreatedAt:         h.now().UTC(),
+		OperationID:       "getInitialOwnerStoreShell",
+		HighRiskAbortable: true,
+		SafeDiff: map[string]any{
+			"store_status": shell.Status,
+		},
+	}); err != nil {
+		writeStoreShellProblem(w, requestID, "audit.write_unavailable")
 		return
 	}
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{

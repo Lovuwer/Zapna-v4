@@ -3,10 +3,13 @@ package owneronboarding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/zapna/core/internal/audit"
 )
 
 type recordingStoreShellReader struct {
@@ -32,6 +35,7 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 		Status:       "setup",
 	}}
 	now := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	auditWriter := &audit.MemoryWriter{}
 	handler := NewStoreShellHTTPHandler(
 		reader,
 		func(*http.Request) (StoreShellQuery, error) {
@@ -40,6 +44,7 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 				TenantID:     reader.result.TenantID,
 			}, nil
 		},
+		auditWriter,
 		func() time.Time { return now },
 	)
 	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
@@ -66,6 +71,18 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 		body.Data.Name != reader.result.Name ||
 		body.Data.Status != reader.result.Status {
 		t.Fatalf("body = %#v", body)
+	}
+	if len(auditWriter.Entries) != 1 {
+		t.Fatalf("audit entries = %#v", auditWriter.Entries)
+	}
+	entry := auditWriter.Entries[0]
+	if entry.Action != "owner.store_shell.read" ||
+		entry.TenantID != reader.result.TenantID ||
+		entry.ActorID != reader.result.OwnerActorID ||
+		entry.TargetID != reader.result.StoreID ||
+		entry.RequestID != "10000000-0000-4000-8000-000000000014" ||
+		entry.Decision != "allow" {
+		t.Fatalf("audit entry = %#v", entry)
 	}
 }
 
@@ -95,6 +112,7 @@ func TestStoreShellHTTPReadFailsClosed(t *testing.T) {
 						TenantID:     "10000000-0000-4000-8000-000000000012",
 					}, nil
 				},
+				&audit.MemoryWriter{},
 				time.Now,
 			)
 			response := httptest.NewRecorder()
@@ -112,5 +130,44 @@ func TestStoreShellHTTPReadFailsClosed(t *testing.T) {
 				t.Fatalf("problem code = %q", problem.Code)
 			}
 		})
+	}
+}
+
+func TestStoreShellHTTPReadFailsClosedWhenAuditUnavailable(t *testing.T) {
+	reader := &recordingStoreShellReader{result: StoreShell{
+		OwnerActorID: "10000000-0000-4000-8000-000000000011",
+		TenantID:     "10000000-0000-4000-8000-000000000012",
+		StoreID:      "10000000-0000-4000-8000-000000000013",
+		Name:         "Pilot supermarket",
+		Status:       "setup",
+	}}
+	handler := NewStoreShellHTTPHandler(
+		reader,
+		func(*http.Request) (StoreShellQuery, error) {
+			return StoreShellQuery{
+				OwnerActorID: reader.result.OwnerActorID,
+				TenantID:     reader.result.TenantID,
+			}, nil
+		},
+		&audit.MemoryWriter{Err: errors.New("audit store unavailable")},
+		time.Now,
+	)
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.Header.Set("X-Request-ID", "10000000-0000-4000-8000-000000000014")
+	response := httptest.NewRecorder()
+
+	handler.Read(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Code != "audit.write_unavailable" {
+		t.Fatalf("problem code = %q", problem.Code)
 	}
 }
