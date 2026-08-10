@@ -1377,6 +1377,11 @@ func TestAuthorityCutoverReattestsExactLegacyOwnerBootstrapHead(t *testing.T) {
 	); err != nil {
 		t.Fatalf("apply exact legacy owner-bootstrap head: %v", err)
 	}
+	execAuthorityAdmin(t, harness, `
+		REVOKE INSERT ON TABLE public.auth_actor_identity FROM zapna_core_owner;
+		REVOKE INSERT ON TABLE public.auth_actor_capability FROM zapna_core_owner;
+		REVOKE INSERT ON TABLE public.store FROM zapna_core_owner;
+	`)
 	config := harness.authorityConfig()
 	config.ReleaseID = "integration-authority-legacy-owner-bootstrap-head"
 	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
