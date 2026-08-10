@@ -1390,6 +1390,28 @@ func TestAuthorityCutoverReattestsExactLegacyOwnerBootstrapHead(t *testing.T) {
 	}
 }
 
+func TestAuthorityCutoverReattestsExactCurrentOwnerBootstrapHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		ownerBootstrapAuthorityCurrentHead,
+	); err != nil {
+		t.Fatalf("apply exact current owner-bootstrap head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-current-owner-bootstrap-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact current owner-bootstrap head: %v", err)
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
