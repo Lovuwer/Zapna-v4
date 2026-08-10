@@ -546,6 +546,17 @@ func baseProofVerifyRequest(challengeID string, nonce string) StepUpChallengeVer
 		ClientOperationID:  "op-step-up",
 		IdempotencyKey:     "idem-step-up-verify-001",
 		RawSessionEvidence: "Bearer kratos-session",
+		DeviceBindingProof: testDeviceBindingProofValue(testSessionDeviceID),
+	}
+}
+
+func TestStepUpChallengeRequestFromVerifyCarriesDeviceBindingProof(t *testing.T) {
+	request := baseProofVerifyRequest("aaaaaaaa-aaaa-4aaa-8aaa-000000000001", "AAAAAAAAAAAAAAAAAAAAAA")
+
+	converted := stepUpChallengeRequestFromVerify(request)
+
+	if converted.DeviceBindingProof != request.DeviceBindingProof {
+		t.Fatalf("device binding proof was not propagated")
 	}
 }
 

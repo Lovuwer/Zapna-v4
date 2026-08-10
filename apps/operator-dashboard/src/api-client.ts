@@ -223,7 +223,14 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readCurrentCommercialConfiguration = (input) => read(generated.GET("/v1/operator/commercial-configuration", { params: { header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.activateCommercialConfiguration = (input) => read(generated.POST("/v1/operator/commercial-configuration/activations", { params: { header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));
   client.createAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges", { params: { header: idempotencyHeaders(input.idempotencyKey) }, body: { action_key: input.actionKey, target_type: input.targetType, target_id: input.targetId, case_id: input.caseId, ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }), device_binding_proof: input.deviceBindingProof }, signal: input.signal }));
-  client.verifyAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges/{challenge_id}/verify", { params: { path: { challenge_id: input.challengeId }, header: idempotencyHeaders(input.idempotencyKey) }, body: { challenge_nonce: input.nonce, proof_method: input.proofMethod, proof_evidence_ref: input.proofEvidenceRef }, signal: input.signal }));
+  client.verifyAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges/{challenge_id}/verify", {
+    params: {
+      path: { challenge_id: input.challengeId },
+      header: idempotencyHeaders(input.idempotencyKey)
+    },
+    body: { challenge_nonce: input.nonce, proof_method: input.proofMethod, proof_evidence_ref: input.proofEvidenceRef },
+    signal: input.signal
+  }));
   return client as unknown as OperatorDashboardApiClient;
 }
 
@@ -249,7 +256,8 @@ function isAbortError(error: unknown): boolean {
 
 function requiresDeviceBindingHeader(request: Request): boolean {
   const path = new URL(request.url).pathname;
-  return !path.startsWith("/v1/auth/");
+  return !path.startsWith("/v1/auth/") ||
+    (path.startsWith("/v1/auth/step-up/challenges/") && path.endsWith("/verify"));
 }
 
 function uploadRequestSha256(value: string): string | null {

@@ -32,6 +32,7 @@ type StepUpChallengeVerifyRequest struct {
 	ClientOperationID   string `json:"-"`
 	IdempotencyKey      string `json:"-"`
 	RawSessionEvidence  string `json:"-"`
+	DeviceBindingProof  string `json:"-"`
 	WebSocketCredential bool   `json:"-"`
 }
 
@@ -770,6 +771,7 @@ func stepUpChallengeRequestFromVerify(request StepUpChallengeVerifyRequest) Step
 		ClientOperationID:  request.ClientOperationID,
 		IdempotencyKey:     request.IdempotencyKey,
 		RawSessionEvidence: request.RawSessionEvidence,
+		DeviceBindingProof: request.DeviceBindingProof,
 	}
 }
 
