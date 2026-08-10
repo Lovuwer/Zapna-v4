@@ -564,6 +564,29 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
 		t.Fatal(err)
 	}
+	var runtimeCanBackfill, migratorCanBackfill bool
+	if err := pool.QueryRow(ctx, `
+		SELECT
+			has_function_privilege(
+				'zapna_core_runtime',
+				'public.backfill_initial_owner_outlets_v2_074()',
+				'EXECUTE'
+			),
+			has_function_privilege(
+				'zapna_core_migrator',
+				'public.backfill_initial_owner_outlets_v2_074()',
+				'EXECUTE'
+			)
+	`).Scan(&runtimeCanBackfill, &migratorCanBackfill); err != nil {
+		t.Fatal(err)
+	}
+	if runtimeCanBackfill || migratorCanBackfill {
+		t.Fatalf(
+			"outlet backfill execute grants runtime=%t migrator=%t, want both false",
+			runtimeCanBackfill,
+			migratorCanBackfill,
+		)
+	}
 	upgradedBootstrap, err := store.CommitInitialOwnerBootstrap(
 		ctx,
 		completionStore.lastCommitRequest,

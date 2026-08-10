@@ -6,8 +6,17 @@
 CREATE UNIQUE INDEX outlet_one_per_store_idx
   ON public.outlet (tenant_id, store_id);
 
+-- The dedicated migrator deliberately cannot read tenant catalog tables.
+-- Execute this one-time upgrade through a locked owner function so FORCE RLS
+-- remains active and the migration never broadens the migrator's table ACLs.
 -- +goose StatementBegin
-DO $$
+CREATE OR REPLACE FUNCTION public.backfill_initial_owner_outlets_v2_074()
+RETURNS VOID
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
 DECLARE
   v_bootstrap RECORD;
 BEGIN
@@ -79,6 +88,29 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
+
+REVOKE ALL ON FUNCTION public.backfill_initial_owner_outlets_v2_074()
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF to_regrole('zapna_core_owner') IS NOT NULL THEN
+    ALTER FUNCTION public.backfill_initial_owner_outlets_v2_074()
+      OWNER TO zapna_core_owner;
+    REVOKE ALL ON FUNCTION public.backfill_initial_owner_outlets_v2_074()
+      FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.backfill_initial_owner_outlets_v2_074()
+      TO zapna_core_migrator;
+  END IF;
+END
+$$;
+-- +goose StatementEnd
+
+SELECT public.backfill_initial_owner_outlets_v2_074();
+
+REVOKE ALL ON FUNCTION public.backfill_initial_owner_outlets_v2_074()
+  FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION public.owner_signup_commit_with_operator_access(
