@@ -1,0 +1,116 @@
+package owneronboarding
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type recordingStoreShellReader struct {
+	query  StoreShellQuery
+	result StoreShell
+	err    error
+}
+
+func (r *recordingStoreShellReader) ReadStoreShell(
+	_ context.Context,
+	query StoreShellQuery,
+) (StoreShell, error) {
+	r.query = query
+	return r.result, r.err
+}
+
+func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
+	reader := &recordingStoreShellReader{result: StoreShell{
+		OwnerActorID: "10000000-0000-4000-8000-000000000011",
+		TenantID:     "10000000-0000-4000-8000-000000000012",
+		StoreID:      "10000000-0000-4000-8000-000000000013",
+		Name:         "Pilot supermarket",
+		Status:       "setup",
+	}}
+	now := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	handler := NewStoreShellHTTPHandler(
+		reader,
+		func(*http.Request) (StoreShellQuery, error) {
+			return StoreShellQuery{
+				OwnerActorID: reader.result.OwnerActorID,
+				TenantID:     reader.result.TenantID,
+			}, nil
+		},
+		func() time.Time { return now },
+	)
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.Header.Set("X-Request-ID", "10000000-0000-4000-8000-000000000014")
+	response := httptest.NewRecorder()
+
+	handler.Read(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if reader.query.OwnerActorID != reader.result.OwnerActorID ||
+		reader.query.TenantID != reader.result.TenantID ||
+		reader.query.RequestID != "10000000-0000-4000-8000-000000000014" {
+		t.Fatalf("query = %#v", reader.query)
+	}
+	var body storeShellEnvelope
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.OwnerActorID != reader.result.OwnerActorID ||
+		body.Data.TenantID != reader.result.TenantID ||
+		body.Data.StoreID != reader.result.StoreID ||
+		body.Data.Name != reader.result.Name ||
+		body.Data.Status != reader.result.Status {
+		t.Fatalf("body = %#v", body)
+	}
+}
+
+func TestStoreShellHTTPReadFailsClosed(t *testing.T) {
+	for name, test := range map[string]struct {
+		reader     *recordingStoreShellReader
+		wantStatus int
+		wantCode   string
+	}{
+		"not found": {
+			reader:     &recordingStoreShellReader{err: ErrStoreShellNotFound},
+			wantStatus: http.StatusNotFound,
+			wantCode:   "object.not_found",
+		},
+		"dependency unavailable": {
+			reader:     &recordingStoreShellReader{err: ErrStoreShellUnavailable},
+			wantStatus: http.StatusServiceUnavailable,
+			wantCode:   "system.dependency_unready",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler := NewStoreShellHTTPHandler(
+				test.reader,
+				func(*http.Request) (StoreShellQuery, error) {
+					return StoreShellQuery{
+						OwnerActorID: "10000000-0000-4000-8000-000000000011",
+						TenantID:     "10000000-0000-4000-8000-000000000012",
+					}, nil
+				},
+				time.Now,
+			)
+			response := httptest.NewRecorder()
+			handler.Read(response, httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil))
+			if response.Code != test.wantStatus {
+				t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+			}
+			var problem struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+				t.Fatal(err)
+			}
+			if problem.Code != test.wantCode {
+				t.Fatalf("problem code = %q", problem.Code)
+			}
+		})
+	}
+}

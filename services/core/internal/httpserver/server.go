@@ -57,6 +57,8 @@ type Options struct {
 	WebBuilds                                    map[string]apiversioning.WebBuildPolicy
 	StepUpJWKSProvider                           authstepup.StepUpJWKSProvider
 	OwnerSignupService                           owneronboarding.SignupAPI
+	OwnerStoreShellReader                        owneronboarding.StoreShellReader
+	OwnerStoreShellRouteSecurityResolver         RouteSecurityResolver
 	OTPService                                   authstepup.OTPAPI
 	SessionService                               authstepup.SessionAPI
 	DeviceBindingEnrollmentService               authstepup.DeviceBindingEnrollmentAPI
@@ -962,6 +964,40 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			),
 		),
 	)
+	ownerStoreShellRecord := routeRecords[routeKey(
+		http.MethodGet,
+		"/v1/owner/store-shell",
+	)]
+	registerRuntimeRouteControls(controlPlan, ownerStoreShellRecord,
+		runtimeControlEvidence(runtimeControlTenant, "authenticated_owner_tenant_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlObject, "owner_tenant_membership_and_capability"),
+		runtimeControlEvidence(runtimeControlAudit, "route_authorization_audit"),
+	)
+	ownerStoreShellHandler := owneronboarding.NewStoreShellHTTPHandler(
+		options.OwnerStoreShellReader,
+		ownerStoreShellScopeFromRouteSecurity,
+		options.Now,
+	)
+	ownerStoreShellOptions := options
+	if options.OwnerStoreShellRouteSecurityResolver != nil {
+		ownerStoreShellOptions.RouteSecurityResolver = options.OwnerStoreShellRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		ownerStoreShellOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	router.Get(
+		"/v1/owner/store-shell",
+		withRouteLifecycle(
+			ownerStoreShellRecord,
+			options,
+			withRouteSecurityControls(
+				ownerStoreShellRecord,
+				ownerStoreShellOptions,
+				routeLimiter,
+				ownerStoreShellHandler.Read,
+			),
+		),
+	)
 
 	otpHandler := authstepup.NewOTPHTTPHandler(options.OTPService, options.Now)
 	otpSendRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/otp/send")]
@@ -1518,6 +1554,24 @@ func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadSc
 			security.Actor.TenantID,
 			security.Object.TenantID,
 		},
+	}, nil
+}
+
+func ownerStoreShellScopeFromRouteSecurity(r *http.Request) (owneronboarding.StoreShellQuery, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return owneronboarding.StoreShellQuery{}, errors.New("tenant.required")
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	tenantID := strings.TrimSpace(security.Actor.TenantID)
+	ownerActorID := strings.TrimSpace(security.Actor.ID)
+	if tenantID == "" || ownerActorID == "" {
+		return owneronboarding.StoreShellQuery{}, errors.New("tenant.required")
+	}
+	return owneronboarding.StoreShellQuery{
+		TenantID:     tenantID,
+		OwnerActorID: ownerActorID,
+		RequestID:    requestID,
 	}, nil
 }
 

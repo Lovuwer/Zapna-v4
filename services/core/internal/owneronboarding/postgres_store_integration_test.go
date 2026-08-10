@@ -862,6 +862,29 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		completed.StoreID,
 		sessionContext.SessionID,
 	)
+	storeShell, err := store.ReadStoreShell(ctx, StoreShellQuery{
+		OwnerActorID: sessionContext.ActorID,
+		TenantID:     *sessionContext.TenantID,
+		RequestID:    "10000000-0000-4000-8000-000000000040",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storeShell.OwnerActorID != completed.OwnerActorID ||
+		storeShell.TenantID != completed.TenantID ||
+		storeShell.StoreID != completed.StoreID ||
+		storeShell.Name != "Pilot supermarket" ||
+		storeShell.Status != "setup" {
+		t.Fatalf("owner store shell = %#v", storeShell)
+	}
+	t.Logf(
+		"journey_stage=store-shell-read owner_actor_id=%s tenant_id=%s store_id=%s name=%q status=%s",
+		storeShell.OwnerActorID,
+		storeShell.TenantID,
+		storeShell.StoreID,
+		storeShell.Name,
+		storeShell.Status,
+	)
 	enrolledReplay, err := deviceService.EnrollDevice(ctx, deviceRequest)
 	if err != nil || !enrolledReplay.Replayed || enrolledReplay.DeviceBindingID != deviceID {
 		t.Fatalf("device enrollment replay=%#v err=%v", enrolledReplay, err)

@@ -580,6 +580,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		authStepUpJWKSRouteRecord(),
 		ownerSignupStartRouteRecord(),
 		ownerSignupCompleteRouteRecord(),
+		ownerStoreShellReadRouteRecord(),
 		authOTPSendRouteRecord(),
 		authOTPVerifyRouteRecord(),
 		authSessionContextRouteRecord(),
@@ -1370,6 +1371,50 @@ func ownerSignupCompleteRouteRecord() RouteRecord {
 	record.ForceUpgradeAllowed = true
 	record.KillSwitchAllowed = true
 	record.MobileImpactRequired = true
+	return normalizeRouteRecord(record)
+}
+
+func ownerStoreShellReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/owner/store-shell",
+		"getInitialOwnerStoreShell",
+		"operator.owner",
+		AuthClassBearer,
+		"tenant_member",
+		false,
+	)
+	record.ResponseSchema = "InitialOwnerStoreShellEnvelope"
+	record.Example = map[string]any{
+		"owner_actor_id": "10000000-0000-4000-8000-000000000011",
+		"tenant_id":      "10000000-0000-4000-8000-000000000012",
+		"store_id":       "10000000-0000-4000-8000-000000000013",
+		"name":           "Pilot supermarket",
+		"status":         "setup",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = "owner.store_shell.read"
+	record.ErrorCodes = []string{
+		"auth.identity_session_invalid",
+		"auth.identity_reauthentication_required",
+		"auth.identity_adapter_unavailable",
+		"auth.device_binding_failed",
+		"auth.capability_denied",
+		"object.not_found",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "onboarding"
+	record.PackageExportName = "getInitialOwnerStoreShell"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
 	return normalizeRouteRecord(record)
 }
 

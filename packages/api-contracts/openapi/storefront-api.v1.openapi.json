@@ -4389,6 +4389,64 @@
         ],
         "type": "object"
       },
+      "InitialOwnerStoreShellEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/InitialOwnerStoreShellEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/InitialOwnerStoreShellResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "InitialOwnerStoreShellResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "owner_actor_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "pattern": "^(setup|active|paused|closed)$",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "tenant_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner_actor_id",
+          "tenant_id",
+          "store_id",
+          "name",
+          "status"
+        ],
+        "type": "object"
+      },
       "ListEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -26138,6 +26196,296 @@
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
         "x-zapna-tenant-source": "none"
+      }
+    },
+    "/v1/owner/store-shell": {
+      "get": {
+        "operationId": "getInitialOwnerStoreShell",
+        "parameters": [
+          {
+            "description": "Current operator device-binding proof.",
+            "in": "header",
+            "name": "X-Device-Binding-Proof",
+            "required": true,
+            "schema": {
+              "description": "Current operator device-binding proof.",
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "name": "example",
+                    "owner_actor_id": "00000000-0000-4000-8000-000000000000",
+                    "status": "example",
+                    "store_id": "00000000-0000-4000-8000-000000000000",
+                    "tenant_id": "00000000-0000-4000-8000-000000000000"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/InitialOwnerStoreShellEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_reauthentication_required",
+                  "detail": "The current identity assurance is too old or too weak for this action.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Reauthentication required",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_reauthentication_required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "object.not_found",
+                  "detail": "The requested object was not found.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not found",
+                  "type": "https://api.zapna.invalid/problems/object.not_found"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_adapter_unavailable",
+                  "detail": "Identity verification is unavailable.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Identity adapter unavailable",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_adapter_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "getInitialOwnerStoreShell",
+        "tags": [
+          "onboarding"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "owner.store_shell.read",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "operator.owner"
+        ],
+        "x-zapna-capability": "operator.owner",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "auth.identity_session_invalid",
+          "auth.identity_reauthentication_required",
+          "auth.identity_adapter_unavailable",
+          "auth.device_binding_failed",
+          "auth.capability_denied",
+          "object.not_found",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "name": "Pilot supermarket",
+          "owner_actor_id": "10000000-0000-4000-8000-000000000011",
+          "status": "setup",
+          "store_id": "10000000-0000-4000-8000-000000000013",
+          "tenant_id": "10000000-0000-4000-8000-000000000012"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "onboarding",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "",
+        "x-zapna-idempotency-strategy": "",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/owner",
+        "x-zapna-object-auth": "operator_tenant_membership",
+        "x-zapna-package-export": "getInitialOwnerStoreShell",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.identity_adapter_context.session.60s.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
       }
     },
     "/v1/support/source-truth/diagnostics/{store_id}/{outlet_id}": {

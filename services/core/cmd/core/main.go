@@ -792,6 +792,8 @@ func productionHTTPOptionsWithRuntime(
 		CatalogReadPaginationCursorSecret:            config.CatalogReadCursorSecret,
 		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
 		OwnerSignupService:                           newProductionOwnerSignupService(config, ownerPool),
+		OwnerStoreShellReader:                        owneronboarding.NewPostgresStore(ownerPool),
+		OwnerStoreShellRouteSecurityResolver:         productionOwnerStoreShellRouteSecurityResolver(sessionService),
 		SessionService:                               sessionService,
 		DeviceBindingEnrollmentService:               deviceBindingEnrollmentService,
 		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
@@ -1015,6 +1017,65 @@ func productionOperatorImportRouteSecurityResolver(
 			Actor:       actor,
 			TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
 			Object:      object, AuthContext: context, ActorTenantIDs: []string{tenantID},
+		}, nil
+	}
+}
+
+func productionOwnerStoreShellRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          requestID,
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r),
+			Operation:          record.OperationID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actorID := strings.TrimSpace(context.ActorID)
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                string(context.ActorType),
+			TenantID:            tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		if context.ActorType != authstepup.ActorTypeTenantMember ||
+			tenantID == "" ||
+			actorID == "" ||
+			authz.RequireCapability(actor, record.Capability) != nil {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: authz.Object{
+				ID:           tenantID,
+				Type:         record.ObjectPredicate,
+				TenantID:     tenantID,
+				OwnerActorID: actorID,
+				Exists:       true,
+			},
+			AuthContext:    context,
+			ActorTenantIDs: []string{tenantID},
 		}, nil
 	}
 }

@@ -1493,6 +1493,40 @@ func TestServerOwnerSignupRouteUsesInviteBoundService(t *testing.T) {
 	}
 }
 
+func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
+	reader := &fakeOwnerStoreShellReader{result: owneronboarding.StoreShell{
+		OwnerActorID: "local-route-actor",
+		TenantID:     "00000000-0000-4000-8000-000000000004",
+		StoreID:      "10000000-0000-4000-8000-000000000014",
+		Name:         "Pilot supermarket",
+		Status:       "setup",
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                   fixedHTTPTestNow,
+		OwnerStoreShellReader: reader,
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000015")
+	request.Header.Set("Authorization", "Bearer current-owner-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if reader.query.OwnerActorID == "" ||
+		reader.query.TenantID != "00000000-0000-4000-8000-000000000004" ||
+		reader.query.RequestID != "10000000-0000-4000-8000-000000000015" {
+		t.Fatalf("store shell query = %#v", reader.query)
+	}
+	if !strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000014"`) ||
+		!strings.Contains(response.Body.String(), `"status":"setup"`) {
+		t.Fatalf("store shell response = %s", response.Body.String())
+	}
+}
+
 func TestServerAuthRoutesOTPFailClosedWithoutConfiguredService(t *testing.T) {
 	server := NewWithOptions(testBuildInfo(), Options{Now: fixedHTTPTestNow, IdempotencyStore: idempotency.NewMemoryStore()})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/send", strings.NewReader(`{"phone_e164":"+919876543210","purpose":"login","client_surface":"customer_app"}`))
@@ -3706,6 +3740,23 @@ type fakeOwnerSignupService struct {
 	completeResult owneronboarding.CompleteSignupResult
 	completeErr    error
 	completeLast   owneronboarding.CompleteSignupRequest
+}
+
+type fakeOwnerStoreShellReader struct {
+	query  owneronboarding.StoreShellQuery
+	result owneronboarding.StoreShell
+	err    error
+}
+
+func (s *fakeOwnerStoreShellReader) ReadStoreShell(
+	_ context.Context,
+	query owneronboarding.StoreShellQuery,
+) (owneronboarding.StoreShell, error) {
+	s.query = query
+	result := s.result
+	result.OwnerActorID = query.OwnerActorID
+	result.TenantID = query.TenantID
+	return result, s.err
 }
 
 func (s *fakeOwnerSignupService) CompleteSignup(

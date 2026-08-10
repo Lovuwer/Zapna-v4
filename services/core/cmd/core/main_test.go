@@ -513,6 +513,53 @@ func TestProductionCatalogVisibilityRouteBindsSessionToConfiguredOutletScope(t *
 	}
 }
 
+func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.T) {
+	const tenantID = "11111111-1111-4111-8111-111111111111"
+	const actorID = "44444444-4444-4444-8444-444444444444"
+	service := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{
+			Capabilities: []string{"operator.owner"},
+		},
+	}}}
+	resolver := productionOwnerStoreShellRouteSecurityResolver(service)
+	if resolver == nil {
+		t.Fatal("owner store shell resolver must use the configured session service")
+	}
+	record := routeRecordByOperationForTest(t, "getInitialOwnerStoreShell")
+	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
+	request.Header.Set("Authorization", "Bearer current-owner-session")
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:secret")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve owner store shell security: %v", err)
+	}
+	if service.request.Operation != "getInitialOwnerStoreShell" ||
+		service.request.DeviceBindingProof != "v1:device:secret" ||
+		service.request.RawSessionEvidence != "Bearer current-owner-session" {
+		t.Fatalf("route auth request = %#v", service.request)
+	}
+	if security.Actor.ID != actorID ||
+		security.Actor.TenantID != tenantID ||
+		security.Object.TenantID != tenantID ||
+		security.Object.OwnerActorID != actorID {
+		t.Fatalf("owner store shell security = %#v", security)
+	}
+
+	service.response.Context.Capabilities = authstepup.CapabilitySnapshot{}
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("missing owner capability error = %v", err)
+	}
+	service.response.Context.Capabilities.Capabilities = []string{"operator.owner"}
+	service.response.Context.ActorType = authstepup.ActorTypeCustomer
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("customer owner shell error = %v", err)
+	}
+}
+
 type visibilityRouteAuthSessionStub struct {
 	response authstepup.RouteAuthContextResponse
 	request  authstepup.RouteAuthContextRequest

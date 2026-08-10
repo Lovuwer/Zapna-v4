@@ -1,7 +1,7 @@
 {
   "schema_version": "openapi-client-manifest.v1",
   "source": "packages/api-contracts/openapi/storefront-api.v1.openapi.json",
-  "source_sha256": "sha256:5d7548f1689b430c0e73ff86afa45c5e713712d377ceae3ca10846d7fec550f3",
+  "source_sha256": "sha256:672f21d942937e9193db74f146c3f4e0021cc3d9b55668d6efdbdcbc2ebcab01",
   "generator": {
     "name": "openapi-typescript",
     "version": "7.8.0"
@@ -14,11 +14,11 @@
   "output_files": [
     {
       "path": "packages/api-client-ts/src/generated/core.ts",
-      "sha256": "sha256:44af0e3068946ebf9a0dcb43b8fb9f6d96af2abb567c7c3ae2d3b3d1c3a72095"
+      "sha256": "sha256:03d6ec5bd6da697939ae3d59aefb8ad706094b9083e67d06d9aae8b85e60e1f4"
     }
   ],
-  "operation_count": 67,
-  "compatibility_snapshot_sha256": "sha256:14d59e50d1641567a050e0fa19fcda944c91e8bdaf8e2b5e0e419bd5625bc49c",
+  "operation_count": 68,
+  "compatibility_snapshot_sha256": "sha256:5f32150dcfd6060b602f53e11c76ddad9fba5b965c15a65250b5a6ec68c93af8",
   "react_query_version": "5.80.7",
   "commit_sha_policy": "source_commit_or_release_candidate",
   "openapi_commit_sha_policy": "source_commit_or_release_candidate",

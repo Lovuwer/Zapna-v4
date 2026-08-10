@@ -984,6 +984,27 @@ type initialOwnerSignupCompleteOutput struct {
 	Body   InitialOwnerSignupCompleteEnvelope `nameHint:"InitialOwnerSignupCompleteEnvelope"`
 }
 
+type InitialOwnerStoreShellResponse struct {
+	OwnerActorID string `json:"owner_actor_id" format:"uuid"`
+	TenantID     string `json:"tenant_id" format:"uuid"`
+	StoreID      string `json:"store_id" format:"uuid"`
+	Name         string `json:"name" minLength:"1"`
+	Status       string `json:"status" pattern:"^(setup|active|paused|closed)$"`
+}
+
+type InitialOwnerStoreShellEnvelope struct {
+	Data InitialOwnerStoreShellResponse `json:"data"`
+	Meta ResponseMeta                   `json:"meta"`
+}
+
+type initialOwnerStoreShellInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type initialOwnerStoreShellOutput struct {
+	Body InitialOwnerStoreShellEnvelope `nameHint:"InitialOwnerStoreShellEnvelope"`
+}
+
 type OTPSendRequest struct {
 	PhoneE164         string `json:"phone_e164"`
 	Purpose           string `json:"purpose"`
@@ -2723,6 +2744,24 @@ func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
 						TenantID:        "10000000-0000-4000-8000-000000000012",
 						StoreID:         "10000000-0000-4000-8000-000000000013",
 						State:           "bootstrapped",
+					},
+					Meta: sampleResponseMeta(),
+				},
+			}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(ownerStoreShellReadRouteRecord(), "getInitialOwnerStoreShell"),
+		func(context.Context, *initialOwnerStoreShellInput) (*initialOwnerStoreShellOutput, error) {
+			return &initialOwnerStoreShellOutput{
+				Body: InitialOwnerStoreShellEnvelope{
+					Data: InitialOwnerStoreShellResponse{
+						OwnerActorID: "10000000-0000-4000-8000-000000000011",
+						TenantID:     "10000000-0000-4000-8000-000000000012",
+						StoreID:      "10000000-0000-4000-8000-000000000013",
+						Name:         "Pilot supermarket",
+						Status:       "setup",
 					},
 					Meta: sampleResponseMeta(),
 				},
