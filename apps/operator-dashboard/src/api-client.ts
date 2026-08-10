@@ -25,7 +25,7 @@ export type OperatorDashboardApiClient = Readonly<{
   enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
-  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
+  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
   finalizeUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   readUploadMetadata(input: { uploadId: string; scope?: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   cancelUpload(input: { uploadId: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
@@ -146,7 +146,6 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   }));
   client.createUpload = (input) => {
     if (input.kind === "fresh_produce_sheet") {
-      if (!input.scope) return Promise.resolve({ ok: false, error: { code: "scope_required", title: "A store and outlet scope is required.", retryable: false } });
       return read(generated.POST("/v1/uploads/fresh-produce-sheets", {
         params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
         body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
@@ -154,7 +153,7 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
       }));
     }
     return read(generated.POST("/v1/uploads/stock-sheets", {
-      params: { header: idempotencyHeaders(input.idempotencyKey) },
+      params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
       body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256: input.sha256 },
       signal: input.signal
     }));
