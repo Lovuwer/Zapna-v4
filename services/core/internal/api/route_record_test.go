@@ -883,6 +883,134 @@ func TestV2050CatalogRouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
 	}
 }
 
+func TestV2050OwnerOperatorRouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
+	migrationPath := filepath.Join("..", "..", "migrations", "202608100019_v2_050_owner_operator_route_registry.sql")
+	body, err := os.ReadFile(migrationPath)
+	if err != nil {
+		t.Fatalf("read V2-050 owner/operator route-registry migration: %v", err)
+	}
+	sql := string(body)
+	downIndex := strings.Index(sql, "-- +goose Down")
+	if downIndex == -1 {
+		t.Fatal("V2-050 owner/operator route-registry migration is missing Down marker")
+	}
+	for _, line := range strings.Split(sql[downIndex+len("-- +goose Down"):], "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "--") {
+			t.Fatalf("V2-050 owner/operator route-registry Down must retain evidence; found executable SQL %q", line)
+		}
+	}
+	for _, required := range []string{
+		"ON CONFLICT (route_pattern, method, api_major) DO NOTHING",
+		"RAISE EXCEPTION",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("V2-050 owner/operator route-registry migration missing guarded conflict contract %q", required)
+		}
+	}
+
+	type migrationRoute struct {
+		id, namespace, path, method, schema, status, auth string
+		apiMajor                                          int
+		idempotency, forceUpgrade, killSwitch             bool
+	}
+	tuplePattern := regexp.MustCompile(`(?is)\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(\d+)\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*(true|false)\s*,\s*'\{\}'::jsonb\s*,\s*'\{\}'::jsonb\s*\)`)
+	matches := tuplePattern.FindAllStringSubmatch(sql[:downIndex], -1)
+	if len(matches) != 5 {
+		t.Fatalf("V2-050 owner/operator route-registry tuple count = %d, want 5", len(matches))
+	}
+	byKey := make(map[string]migrationRoute, len(matches))
+	for _, match := range matches {
+		apiMajor, parseErr := strconv.Atoi(match[5])
+		if parseErr != nil {
+			t.Fatalf("parse API major %q: %v", match[5], parseErr)
+		}
+		idempotency, _ := strconv.ParseBool(match[9])
+		forceUpgrade, _ := strconv.ParseBool(match[10])
+		killSwitch, _ := strconv.ParseBool(match[11])
+		row := migrationRoute{
+			id: match[1], namespace: match[2], path: match[3], method: match[4],
+			apiMajor: apiMajor, schema: match[6], status: match[7], auth: match[8],
+			idempotency: idempotency, forceUpgrade: forceUpgrade, killSwitch: killSwitch,
+		}
+		key := row.method + " " + row.path
+		if _, exists := byKey[key]; exists {
+			t.Fatalf("duplicate V2-050 owner/operator route key %s", key)
+		}
+		byKey[key] = row
+	}
+
+	type expectedRoute struct {
+		id, namespace string
+	}
+	expected := map[string]expectedRoute{
+		"POST /v1/owner/signup/start": {
+			id: "00000000-0000-0000-0000-000000050326", namespace: "00000000-0000-0000-0000-000000050103",
+		},
+		"POST /v1/owner/signup/complete": {
+			id: "00000000-0000-0000-0000-000000050327", namespace: "00000000-0000-0000-0000-000000050103",
+		},
+		"GET /v1/owner/store-shell": {
+			id: "00000000-0000-0000-0000-000000050328", namespace: "00000000-0000-0000-0000-000000050103",
+		},
+		"GET /v1/operator/workspace": {
+			id: "00000000-0000-0000-0000-000000050329", namespace: "00000000-0000-0000-0000-000000050102",
+		},
+		"POST /v1/auth/session/device-bind": {
+			id: "00000000-0000-0000-0000-000000050330", namespace: "00000000-0000-0000-0000-000000050105",
+		},
+	}
+	runtimeCount := 0
+	for _, record := range RuntimeRouteRecords(testBuildInfo()) {
+		key := record.Method + " " + record.Path
+		expectedRecord, selected := expected[key]
+		if !selected {
+			continue
+		}
+		runtimeCount++
+		row, ok := byKey[key]
+		if !ok {
+			t.Fatalf("migration missing compiled route %s", key)
+		}
+		runtimeAuth := record.AuthClass
+		if runtimeAuth == AuthClassNone {
+			runtimeAuth = AuthClassPublic
+		}
+		if row.id != expectedRecord.id ||
+			row.namespace != expectedRecord.namespace ||
+			row.apiMajor != record.APIMajor ||
+			row.schema != record.SchemaVersion ||
+			row.status != record.LifecycleStatus ||
+			row.auth != runtimeAuth ||
+			row.idempotency != (record.IdempotencyScope != "") ||
+			row.forceUpgrade != record.ForceUpgradeAllowed ||
+			row.killSwitch != record.KillSwitchAllowed {
+			t.Fatalf("migration/runtime drift for %s: migration=%#v runtime=%#v", key, row, record)
+		}
+	}
+	if runtimeCount != len(expected) {
+		t.Fatalf("compiled owner/operator route count = %d, want %d", runtimeCount, len(expected))
+	}
+
+	allMigrations, err := filepath.Glob(filepath.Join("..", "..", "migrations", "*.sql"))
+	if err != nil {
+		t.Fatalf("glob migrations: %v", err)
+	}
+	for _, expectedRecord := range expected {
+		count := 0
+		for _, candidate := range allMigrations {
+			candidateBody, readErr := os.ReadFile(candidate)
+			if readErr != nil {
+				t.Fatalf("read migration %s: %v", candidate, readErr)
+			}
+			count += strings.Count(string(candidateBody), expectedRecord.id)
+		}
+		if count != 1 {
+			t.Fatalf("route ID %s appears %d times across migrations, want exactly once", expectedRecord.id, count)
+		}
+	}
+}
+
 func assertBefore(t *testing.T, order []string, first string, second string) {
 	t.Helper()
 	firstIndex := -1
