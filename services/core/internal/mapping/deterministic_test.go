@@ -1,6 +1,7 @@
 package mapping
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -80,6 +81,61 @@ func TestDeterministicSuggestionsStableAndKindBound(t *testing.T) {
 	}
 	if !foundFreshMRP {
 		t.Fatalf("fresh MRP suggestion missing kind-specific reason: %#v", fresh)
+	}
+}
+
+func TestDeterministicSuggestionsAcceptPilotStockSheetSampleShape(t *testing.T) {
+	rows := make([]importparser.ScrubbedSampleRow, 25)
+	for index := range rows {
+		rows[index] = importparser.ScrubbedSampleRow{
+			StagedRowRef: fmt.Sprintf("00000000-0000-4000-8000-%012d", index+1),
+			RowHash:      fmt.Sprintf("sha256:row-%d", index+1),
+			Headers: []importparser.SafeDownstreamValue{
+				{Name: "source_header", Value: "ITEMCODE"},
+				{Name: "source_header", Value: "ITEMNAME"},
+				{Name: "source_header", Value: "MRP"},
+				{Name: "source_header", Value: "NRPRICE"},
+				{Name: "source_header", Value: "UNIT"},
+				{Name: "source_header", Value: "GROUPCODE"},
+				{Name: "source_header", Value: "HSNCODE"},
+				{
+					Name:        "source_header",
+					RemovedCode: "empty_removed",
+					RemovedHash: fmt.Sprintf("sha256:empty-row-%d", index+1),
+				},
+			},
+			Candidates: []importparser.SafeDownstreamValue{
+				{Name: string(importparser.CandidateItemCode), Value: fmt.Sprintf("ITEM-%d", index+1)},
+				{Name: string(importparser.CandidateMRPPaise), Value: "10000"},
+				{Name: string(importparser.CandidateUnit), Value: "PCS"},
+			},
+		}
+	}
+	sample := importparser.ParseRunSample{
+		ParseRunID:        "00000000-0000-4000-8000-000000000035",
+		ImportKind:        importparser.ImportKindStockSheet,
+		SampleHash:        "sha256:sample",
+		InputSnapshotHash: "sha256:input",
+		Rows:              rows,
+	}
+	input, err := newDeterministicInput(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suggestions, err := DeterministicSuggestions(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]struct{}, len(suggestions))
+	for _, suggestion := range suggestions {
+		if err := ValidateSuggestion(suggestion); err != nil {
+			t.Fatalf("invalid suggestion %#v: %v", suggestion, err)
+		}
+		key := suggestionKey(ProviderNone, suggestion)
+		if _, duplicate := seen[key]; duplicate {
+			t.Fatalf("duplicate suggestion key for %#v", suggestion)
+		}
+		seen[key] = struct{}{}
 	}
 }
 
