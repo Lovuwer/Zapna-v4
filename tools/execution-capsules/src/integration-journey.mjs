@@ -79,6 +79,7 @@ const SAFE_IDENTIFIER_KEYS = new Set([
   "mapping_run_id",
   "membership_id",
   "otp_challenge_id",
+  "outlet_id",
   "owner_actor_id",
   "parse_run_id",
   "phone_binding_ref",

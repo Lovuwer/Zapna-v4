@@ -1,8 +1,9 @@
 {
   "schema_version": "integration-journey-definition.v1",
   "id": "owner-bootstrap",
-  "summary": "Prove that one deployment-provisioned invite becomes exactly one authenticated initial owner and supermarket store shell without public registration or manual database mutation.",
+  "summary": "Prove that one deployment-provisioned invite becomes exactly one authenticated initial owner, supermarket store shell, and sole outlet shell without public registration or manual database mutation.",
   "current_specs": [
+    "docs/specs/V2-074-invite-only-supermarket-onboarding-and-activation.md",
     "docs/specs/V2-013-operator-dashboard-base.md",
     "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
     "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
@@ -41,11 +42,12 @@
     }
   ],
   "entry_condition": "A clean one-store test environment and a deployment-owned sanitized bootstrap fixture are bound to the candidate; no owner, membership, store, or outlet exists for the fixture.",
-  "terminal_condition": "The invite is consumed exactly once, the authenticated session resolves the same owner and tenant, and the operator store-shell read returns the same server-issued store identifier.",
+  "terminal_condition": "The invite is consumed exactly once, the authenticated session resolves the same owner and tenant, exactly one setup-state outlet exists, and the operator store-shell read returns the same server-issued store and outlet identifiers.",
   "terminal_identifier_fields": [
     "owner_actor_id",
     "tenant_id",
-    "store_id"
+    "store_id",
+    "outlet_id"
   ],
   "identifier_bindings": [
     {
@@ -101,6 +103,13 @@
       "stages": [
         "bootstrap-committed",
         "session-context",
+        "store-shell-read"
+      ]
+    },
+    {
+      "field": "outlet_id",
+      "stages": [
+        "bootstrap-committed",
         "store-shell-read"
       ]
     }
@@ -176,7 +185,7 @@
       "id": "bootstrap-committed",
       "producer": {
         "module_id": "core.owner-onboarding",
-        "output": "atomically consumed invite plus initial owner identity, tenant membership, supermarket store shell, and owner capability grant"
+        "output": "atomically consumed invite plus initial owner identity, tenant membership, supermarket store shell, sole outlet shell, and owner capability grants"
       },
       "consumer": {
         "module_id": "database.postgres",
@@ -190,13 +199,14 @@
         "owner_actor_id",
         "tenant_id",
         "store_id",
+        "outlet_id",
         "idempotency_scope",
         "state"
       ],
       "required_state": "verified proof and pending invite are locked in the same transaction; no bootstrap records already exist",
       "auth_target_version_retry": "single idempotency scope; transaction replay returns the same identifiers; conflicting reuse fails closed",
-      "success_probe": "exactly one owner membership and setup-state store shell exist and the invite is durably consumed",
-      "stable_failure": "any owner, membership, capability, store, audit, or invite-consume failure rolls back everything"
+      "success_probe": "exactly one owner membership, setup-state store shell, and setup-state outlet shell exist and the invite is durably consumed",
+      "stable_failure": "any owner, membership, capability, store, outlet, audit, or invite-consume failure rolls back everything"
     },
     {
       "id": "session-context",
@@ -225,7 +235,7 @@
       "id": "store-shell-read",
       "producer": {
         "module_id": "core.owner-onboarding",
-        "output": "safe setup-state projection of the bootstrapped supermarket store shell"
+        "output": "safe setup-state projection of the bootstrapped supermarket store and sole outlet shells"
       },
       "consumer": {
         "module_id": "apps.onboarding-wizard",
@@ -236,12 +246,13 @@
         "owner_actor_id",
         "tenant_id",
         "store_id",
+        "outlet_id",
         "state"
       ],
-      "required_state": "authenticated owner membership owns the requested tenant/store shell",
+      "required_state": "authenticated owner membership owns the requested tenant/store and exactly one setup-state outlet shell",
       "auth_target_version_retry": "owner capability and exact object scope; safe repeatable read",
-      "success_probe": "the same server-issued owner, tenant, and store identifiers are returned with setup state",
-      "stable_failure": "unauthenticated, non-owner, missing store, or cross-tenant read is denied without existence leakage"
+      "success_probe": "the same server-issued owner, tenant, store, and outlet identifiers are returned with setup state",
+      "stable_failure": "unauthenticated, non-owner, missing store/outlet, duplicate outlet, or cross-tenant read is denied without existence leakage"
     }
   ]
 }

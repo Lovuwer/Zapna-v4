@@ -31,6 +31,7 @@ type StoreShell struct {
 	OwnerActorID string
 	TenantID     string
 	StoreID      string
+	OutletID     string
 	Name         string
 	Status       string
 }
@@ -52,6 +53,7 @@ type storeShellData struct {
 	OwnerActorID string `json:"owner_actor_id"`
 	TenantID     string `json:"tenant_id"`
 	StoreID      string `json:"store_id"`
+	OutletID     string `json:"outlet_id"`
 	Name         string `json:"name"`
 	Status       string `json:"status"`
 }
@@ -127,6 +129,7 @@ func (h StoreShellHTTPHandler) Read(w http.ResponseWriter, r *http.Request) {
 			OwnerActorID: shell.OwnerActorID,
 			TenantID:     shell.TenantID,
 			StoreID:      shell.StoreID,
+			OutletID:     shell.OutletID,
 			Name:         shell.Name,
 			Status:       shell.Status,
 		},
@@ -158,16 +161,22 @@ func (s *PostgresStore) ReadStoreShell(ctx context.Context, query StoreShellQuer
 	}, func(ctx context.Context, tx coredb.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT
-				store_id::text,
-				name,
-				status,
+				store.store_id::text,
+				outlet.outlet_id::text,
+				store.name,
+				store.status,
 				count(*) OVER ()
-			FROM public.store
-			WHERE tenant_id = $1::uuid
-			ORDER BY store_id
+			FROM public.store AS store
+			JOIN public.outlet AS outlet
+			  ON outlet.tenant_id = store.tenant_id
+			 AND outlet.store_id = store.store_id
+			 AND outlet.status = store.status
+			WHERE store.tenant_id = $1::uuid
+			ORDER BY store.store_id, outlet.outlet_id
 			LIMIT 1
 		`, shell.TenantID).Scan(
 			&shell.StoreID,
+			&shell.OutletID,
 			&shell.Name,
 			&shell.Status,
 			&storeCount,
@@ -178,6 +187,7 @@ func (s *PostgresStore) ReadStoreShell(ctx context.Context, query StoreShellQuer
 	}
 	if err != nil || storeCount != 1 ||
 		uuid.Validate(shell.StoreID) != nil ||
+		uuid.Validate(shell.OutletID) != nil ||
 		strings.TrimSpace(shell.Name) == "" ||
 		!validStoreShellStatus(shell.Status) {
 		return StoreShell{}, ErrStoreShellUnavailable

@@ -2388,6 +2388,8 @@ export interface components {
         InitialOwnerStoreShellResponse: {
             name: string;
             /** Format: uuid */
+            outlet_id: string;
+            /** Format: uuid */
             owner_actor_id: string;
             status: string;
             /** Format: uuid */
@@ -16829,6 +16831,7 @@ export interface operations {
                     /** @example {
                      *       "data": {
                      *         "name": "example",
+                     *         "outlet_id": "00000000-0000-4000-8000-000000000000",
                      *         "owner_actor_id": "00000000-0000-4000-8000-000000000000",
                      *         "status": "example",
                      *         "store_id": "00000000-0000-4000-8000-000000000000",

@@ -122,7 +122,14 @@ test("validates the invite-protected initial owner bootstrap journey", () => {
     "owner_actor_id",
     "tenant_id",
     "store_id",
+    "outlet_id",
   ]);
+  assert.equal(
+    ownerBootstrapDefinition.current_specs.includes(
+      "docs/specs/V2-074-invite-only-supermarket-onboarding-and-activation.md",
+    ),
+    true,
+  );
   assert.equal(JSON.stringify(ownerBootstrapDefinition).includes("\"specs/"), false);
 });
 

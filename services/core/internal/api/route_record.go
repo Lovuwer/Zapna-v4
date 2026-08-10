@@ -1389,6 +1389,7 @@ func ownerStoreShellReadRouteRecord() RouteRecord {
 		"owner_actor_id": "10000000-0000-4000-8000-000000000011",
 		"tenant_id":      "10000000-0000-4000-8000-000000000012",
 		"store_id":       "10000000-0000-4000-8000-000000000013",
+		"outlet_id":      "10000000-0000-4000-8000-000000000014",
 		"name":           "Pilot supermarket",
 		"status":         "setup",
 	}

@@ -4423,6 +4423,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "outlet_id": {
+            "format": "uuid",
+            "type": "string"
+          },
           "owner_actor_id": {
             "format": "uuid",
             "type": "string"
@@ -4444,6 +4448,7 @@
           "owner_actor_id",
           "tenant_id",
           "store_id",
+          "outlet_id",
           "name",
           "status"
         ],
@@ -26223,6 +26228,7 @@
                 "example": {
                   "data": {
                     "name": "example",
+                    "outlet_id": "00000000-0000-4000-8000-000000000000",
                     "owner_actor_id": "00000000-0000-4000-8000-000000000000",
                     "status": "example",
                     "store_id": "00000000-0000-4000-8000-000000000000",
@@ -26465,6 +26471,7 @@
         ],
         "x-zapna-example": {
           "name": "Pilot supermarket",
+          "outlet_id": "10000000-0000-4000-8000-000000000014",
           "owner_actor_id": "10000000-0000-4000-8000-000000000011",
           "status": "setup",
           "store_id": "10000000-0000-4000-8000-000000000013",

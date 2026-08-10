@@ -31,6 +31,7 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 		OwnerActorID: "10000000-0000-4000-8000-000000000011",
 		TenantID:     "10000000-0000-4000-8000-000000000012",
 		StoreID:      "10000000-0000-4000-8000-000000000013",
+		OutletID:     "10000000-0000-4000-8000-000000000014",
 		Name:         "Pilot supermarket",
 		Status:       "setup",
 	}}
@@ -68,6 +69,7 @@ func TestStoreShellHTTPReadUsesAuthenticatedScope(t *testing.T) {
 	if body.Data.OwnerActorID != reader.result.OwnerActorID ||
 		body.Data.TenantID != reader.result.TenantID ||
 		body.Data.StoreID != reader.result.StoreID ||
+		body.Data.OutletID != reader.result.OutletID ||
 		body.Data.Name != reader.result.Name ||
 		body.Data.Status != reader.result.Status {
 		t.Fatalf("body = %#v", body)
@@ -138,6 +140,7 @@ func TestStoreShellHTTPReadFailsClosedWhenAuditUnavailable(t *testing.T) {
 		OwnerActorID: "10000000-0000-4000-8000-000000000011",
 		TenantID:     "10000000-0000-4000-8000-000000000012",
 		StoreID:      "10000000-0000-4000-8000-000000000013",
+		OutletID:     "10000000-0000-4000-8000-000000000014",
 		Name:         "Pilot supermarket",
 		Status:       "setup",
 	}}

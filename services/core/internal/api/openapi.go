@@ -988,6 +988,7 @@ type InitialOwnerStoreShellResponse struct {
 	OwnerActorID string `json:"owner_actor_id" format:"uuid"`
 	TenantID     string `json:"tenant_id" format:"uuid"`
 	StoreID      string `json:"store_id" format:"uuid"`
+	OutletID     string `json:"outlet_id" format:"uuid"`
 	Name         string `json:"name" minLength:"1"`
 	Status       string `json:"status" pattern:"^(setup|active|paused|closed)$"`
 }
@@ -2760,6 +2761,7 @@ func registerOwnerOnboardingDocumentationRoutes(app huma.API) {
 						OwnerActorID: "10000000-0000-4000-8000-000000000011",
 						TenantID:     "10000000-0000-4000-8000-000000000012",
 						StoreID:      "10000000-0000-4000-8000-000000000013",
+						OutletID:     "10000000-0000-4000-8000-000000000014",
 						Name:         "Pilot supermarket",
 						Status:       "setup",
 					},

@@ -1498,6 +1498,7 @@ func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
 		OwnerActorID: "local-route-actor",
 		TenantID:     "00000000-0000-4000-8000-000000000004",
 		StoreID:      "10000000-0000-4000-8000-000000000014",
+		OutletID:     "10000000-0000-4000-8000-000000000015",
 		Name:         "Pilot supermarket",
 		Status:       "setup",
 	}}
@@ -1524,6 +1525,7 @@ func TestServerOwnerStoreShellUsesAuthenticatedRouteScope(t *testing.T) {
 		t.Fatalf("store shell query = %#v", reader.query)
 	}
 	if !strings.Contains(response.Body.String(), `"store_id":"10000000-0000-4000-8000-000000000014"`) ||
+		!strings.Contains(response.Body.String(), `"outlet_id":"10000000-0000-4000-8000-000000000015"`) ||
 		!strings.Contains(response.Body.String(), `"status":"setup"`) {
 		t.Fatalf("store shell response = %s", response.Body.String())
 	}

@@ -517,7 +517,7 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		t.Fatalf("completed result = %#v", completed)
 	}
 	t.Logf(
-		"journey_stage=bootstrap-committed invite_id=%s phone_binding_ref=%s signup_attempt_id=%s owner_actor_id=%s tenant_id=%s store_id=%s idempotency_scope=%s state=%s",
+		"component_stage=bootstrap-store-committed invite_id=%s phone_binding_ref=%s signup_attempt_id=%s owner_actor_id=%s tenant_id=%s store_id=%s idempotency_scope=%s state=%s",
 		invite.InvitationID,
 		invite.PhoneBindingRef,
 		completed.SignupAttemptID,
@@ -577,6 +577,59 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		upgradedBootstrap.State != SignupStateBootstrapped {
 		t.Fatalf("upgraded bootstrap replay = %#v, completed = %#v", upgradedBootstrap, completed)
 	}
+	var (
+		outletID     string
+		outletName   string
+		outletStatus string
+		outletCount  int
+	)
+	if err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  completed.TenantID,
+		RequestID: "10000000-0000-4000-8000-000000000041",
+		ActorID:   completed.OwnerActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT
+				min(outlet_id::text),
+				min(name),
+				min(status),
+				count(*)
+			FROM public.outlet
+			WHERE tenant_id = $1::uuid
+			  AND store_id = $2::uuid
+		`, completed.TenantID, completed.StoreID).Scan(
+			&outletID,
+			&outletName,
+			&outletStatus,
+			&outletCount,
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if uuid.Validate(outletID) != nil ||
+		outletName != "Verified Owner Pilot" ||
+		outletStatus != "setup" ||
+		outletCount != 1 {
+		t.Fatalf(
+			"owner outlet shell id=%q name=%q status=%q count=%d",
+			outletID,
+			outletName,
+			outletStatus,
+			outletCount,
+		)
+	}
+	t.Logf(
+		"journey_stage=bootstrap-committed invite_id=%s phone_binding_ref=%s signup_attempt_id=%s owner_actor_id=%s tenant_id=%s store_id=%s outlet_id=%s idempotency_scope=%s state=%s",
+		invite.InvitationID,
+		invite.PhoneBindingRef,
+		completed.SignupAttemptID,
+		completed.OwnerActorID,
+		completed.TenantID,
+		completed.StoreID,
+		outletID,
+		"owner.signup.complete.v1",
+		completed.State,
+	)
 
 	if _, err := pool.Exec(ctx, `
 		SELECT *
@@ -873,15 +926,17 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if storeShell.OwnerActorID != completed.OwnerActorID ||
 		storeShell.TenantID != completed.TenantID ||
 		storeShell.StoreID != completed.StoreID ||
+		storeShell.OutletID != outletID ||
 		storeShell.Name != "Verified Owner Pilot" ||
 		storeShell.Status != "setup" {
 		t.Fatalf("owner store shell = %#v", storeShell)
 	}
 	t.Logf(
-		"journey_stage=store-shell-read owner_actor_id=%s tenant_id=%s store_id=%s name=%q status=%s",
+		"journey_stage=store-shell-read owner_actor_id=%s tenant_id=%s store_id=%s outlet_id=%s name=%q status=%s",
 		storeShell.OwnerActorID,
 		storeShell.TenantID,
 		storeShell.StoreID,
+		storeShell.OutletID,
 		storeShell.Name,
 		storeShell.Status,
 	)
@@ -900,7 +955,7 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		}
 	}
 	t.Logf(
-		"journey_evidence invite_id=%s phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s owner_actor_id=%s tenant_id=%s store_id=%s state=%s",
+		"journey_evidence invite_id=%s phone_binding_ref=%s signup_attempt_id=%s otp_challenge_id=%s owner_actor_id=%s tenant_id=%s store_id=%s outlet_id=%s state=%s",
 		invite.InvitationID,
 		invite.PhoneBindingRef,
 		start.SignupAttemptID,
@@ -908,6 +963,7 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		completed.OwnerActorID,
 		completed.TenantID,
 		completed.StoreID,
+		outletID,
 		completed.State,
 	)
 }
