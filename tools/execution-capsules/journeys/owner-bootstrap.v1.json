@@ -228,7 +228,7 @@
         "owner_actor_id",
         "tenant_id",
         "store_id",
-        "status"
+        "state"
       ],
       "required_state": "authenticated owner membership owns the requested tenant/store shell",
       "auth_target_version_retry": "owner capability and exact object scope; safe repeatable read",
