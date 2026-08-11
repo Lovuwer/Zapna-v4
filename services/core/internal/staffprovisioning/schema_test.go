@@ -20,6 +20,7 @@ func TestStaffProvisioningMigrationIsPrivateIdempotentAndCapabilityExact(t *test
 		"CREATE TABLE public.phase1_staff_assignment",
 		"CREATE TABLE public.phase1_staff_provision_request",
 		"FORCE ROW LEVEL SECURITY",
+		"CREATE FUNCTION public.v2_013_phase1_staff_store_available",
 		"CREATE FUNCTION public.v2_013_phase1_staff_outlet_available",
 		"CREATE FUNCTION public.v2_013_provision_phase1_staff",
 		"service:pilot-staff-provisioning",
