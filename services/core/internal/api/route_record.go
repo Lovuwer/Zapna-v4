@@ -529,6 +529,20 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogCategoriesRouteRecord(),
 		catalogListingsRouteRecord(),
 		catalogListingDetailRouteRecord(),
+		customerCartReadRouteRecord(),
+		customerCartReplaceRouteRecord(),
+		customerAddressConfirmRouteRecord(),
+		customerLocationAutocompleteRouteRecord(),
+		customerLocationPlaceDetailsRouteRecord(),
+		customerLocationReverseGeocodeRouteRecord(),
+		operatorServiceabilityPolicyConfigureRouteRecord(),
+		orderAdmissionRouteRecord(),
+		orderListRouteRecord("customer"),
+		orderListRouteRecord("operator"),
+		orderListRouteRecord("picker"),
+		orderListRouteRecord("rider"),
+		fulfilmentActionRouteRecord("picker"),
+		fulfilmentActionRouteRecord("rider"),
 		catalogPublishRouteRecord(),
 		catalogSnapshotRouteRecord(),
 		catalogVisibilityRouteRecord(),
@@ -1058,6 +1072,405 @@ func catalogListingDetailRouteRecord() RouteRecord {
 	return normalizeRouteRecord(record)
 }
 
+func orderAdmissionRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/customer/orders", "admitCustomerOrder", "customer.order.admit", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CustomerOrderAdmissionRequest"
+	record.ResponseSchema = "CustomerOrderAdmissionEnvelope"
+	record.Example = map[string]any{
+		"order_id":           "44444444-4444-4444-8444-444444444444",
+		"order_number":       "ZP-444444444444",
+		"status":             "confirmed",
+		"subtotal_paise":     15000,
+		"delivery_fee_paise": 500,
+		"total_paise":        15500,
+		"cod_due_paise":      15500,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.order.admit.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "customer.order.admitted"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"order.quote_stale", "order.insufficient_stock", "order.window_unavailable",
+		"order.cart_changed", "order.catalog_changed",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-orders"
+	record.PackageExportName = "admitCustomerOrder"
+	return normalizeRouteRecord(record)
+}
+
+func orderListRouteRecord(surface string) RouteRecord {
+	var path string
+	var operationID string
+	var capability string
+	var actorRole string
+	switch surface {
+	case "customer":
+		path, operationID, capability, actorRole =
+			"/v1/customer/orders", "listCustomerOrders", "customer.order.read", "customer"
+	case "operator":
+		path, operationID, capability, actorRole =
+			"/v1/operator/orders", "listOperatorOrders", "operator.order.read", "tenant_member"
+	case "picker":
+		path, operationID, capability, actorRole =
+			"/v1/picker/tasks", "listPickerTasks", "picker.task.read", "tenant_member"
+	case "rider":
+		path, operationID, capability, actorRole =
+			"/v1/rider/delivery-tasks", "listRiderDeliveryTasks", "rider.delivery.read", "tenant_member"
+	default:
+		panic("unsupported order projection surface")
+	}
+	record := baseRouteRecord(
+		http.MethodGet, path, operationID, capability,
+		AuthClassBearer, actorRole, false,
+	)
+	record.RequestSchema = "OrderListRequest"
+	record.ResponseSchema = "OrderListEnvelope"
+	record.Example = orderProjectionRouteExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = surface + ".orders.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = surface + "-orders"
+	record.PackageExportName = operationID
+	record.Pagination = &PaginationMetadata{
+		CursorFields:   []string{"updated_at", "order_id"},
+		DefaultSort:    "updated_at DESC, order_id DESC",
+		DefaultLimit:   25,
+		MaxLimit:       100,
+		AllowedFilters: []string{"status"},
+	}
+	return normalizeRouteRecord(record)
+}
+
+func fulfilmentActionRouteRecord(surface string) RouteRecord {
+	var path string
+	var operationID string
+	var capability string
+	switch surface {
+	case "picker":
+		path, operationID, capability =
+			"/v1/picker/orders/{order_id}/actions",
+			"applyPickerOrderAction",
+			"picker.task.update"
+	case "rider":
+		path, operationID, capability =
+			"/v1/rider/orders/{order_id}/actions",
+			"applyRiderOrderAction",
+			"rider.delivery.update"
+	default:
+		panic("unsupported fulfilment action surface")
+	}
+	record := baseRouteRecord(
+		http.MethodPost, path, operationID, capability,
+		AuthClassBearer, "tenant_member", false,
+	)
+	record.RequestSchema = "FulfilmentActionRequest"
+	record.ResponseSchema = "FulfilmentActionEnvelope"
+	record.Example = orderProjectionRouteExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "order.fulfilment.action.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = surface + ".order.action"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid",
+		"idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large",
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"object.not_found", "order.lifecycle_invalid_transition",
+		"order.cod_mismatch", "order.cod_required",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = surface + "-orders"
+	record.PackageExportName = operationID
+	return normalizeRouteRecord(record)
+}
+
+func orderProjectionRouteExample() map[string]any {
+	return map[string]any{
+		"order_id":          "44444444-4444-4444-8444-444444444444",
+		"order_number":      "ZP-444444444444",
+		"status":            "picking",
+		"payment_method":    "cod",
+		"total_paise":       15500,
+		"cod_due_paise":     15500,
+		"picker_task_id":    "55555555-5555-4555-8555-555555555555",
+		"picker_task_state": "claimed",
+	}
+}
+
+func customerCartReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/customer/cart", "getCustomerCart", "customer.cart.read", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CustomerCartReadRequest"
+	record.ResponseSchema = "CustomerCartEnvelope"
+	record.Example = customerCartRouteExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.cart.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-cart"
+	record.PackageExportName = "getCustomerCart"
+	return normalizeRouteRecord(record)
+}
+
+func customerCartReplaceRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPut, "/v1/customer/cart", "replaceCustomerCart", "customer.cart.replace", AuthClassBearer, "customer", false)
+	record.RequestSchema = "CustomerCartReplaceRequest"
+	record.ResponseSchema = "CustomerCartEnvelope"
+	record.Example = customerCartRouteExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.cart.replace.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "customer.cart.replaced"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"cart.version_conflict", "cart.catalog_changed", "cart.stock_changed",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-cart"
+	record.PackageExportName = "replaceCustomerCart"
+	return normalizeRouteRecord(record)
+}
+
+func customerCartRouteExample() map[string]any {
+	return map[string]any{
+		"cart_id":        "55555555-5555-4555-8555-555555555555",
+		"version":        2,
+		"state":          "active",
+		"subtotal_paise": 19800,
+		"lines": []any{map[string]any{
+			"listing_id": "88888888-8888-4888-8888-888888888888",
+			"quantity":   2,
+		}},
+	}
+}
+
+func customerAddressConfirmRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/customer/addresses/confirm",
+		"confirmCustomerAddress",
+		"customer.address.write",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerAddressConfirmRequest"
+	record.ResponseSchema = "CustomerAddressConfirmEnvelope"
+	record.Example = map[string]any{
+		"address_id":             "20000000-0000-4000-8000-000000000001",
+		"address_version":        1,
+		"decision_id":            "20000000-0000-4000-8000-000000000002",
+		"serviceability_version": 1,
+		"store_id":               "20000000-0000-4000-8000-000000000003",
+		"outlet_id":              "20000000-0000-4000-8000-000000000004",
+		"serviceable":            true,
+		"reason":                 "within_radius",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.address.confirm.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "customer.address.confirmed"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid",
+		"idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large",
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"serviceability.policy_unready",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-addresses"
+	record.PackageExportName = "confirmCustomerAddress"
+	return normalizeRouteRecord(record)
+}
+
+func customerLocationAutocompleteRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/customer/locations/autocomplete",
+		"autocompleteCustomerLocation",
+		"customer.address.write",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerLocationAutocompleteRequest"
+	record.ResponseSchema = "CustomerLocationAutocompleteEnvelope"
+	record.Example = map[string]any{
+		"suggestions": []any{map[string]any{
+			"place_id":       "ChIJKanjikuzhyPilot",
+			"primary_text":   "Kanjikuzhy",
+			"secondary_text": "Kottayam, Kerala, India",
+			"full_text":      "Kanjikuzhy, Kottayam, Kerala, India",
+		}},
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.location.autocomplete.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.location.autocomplete.read"
+	record.ErrorCodes = customerLocationProviderErrorCodes()
+	record.GeneratedClientTag = "customer-locations"
+	record.PackageExportName = "autocompleteCustomerLocation"
+	return normalizeRouteRecord(record)
+}
+
+func customerLocationPlaceDetailsRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/customer/locations/place-details",
+		"getCustomerLocationPlaceDetails",
+		"customer.address.write",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerLocationPlaceDetailsRequest"
+	record.ResponseSchema = "CustomerLocationResolvedPlaceEnvelope"
+	record.Example = customerLocationResolvedPlaceExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.location.place_details.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.location.place_details.read"
+	record.ErrorCodes = customerLocationProviderErrorCodes()
+	record.GeneratedClientTag = "customer-locations"
+	record.PackageExportName = "getCustomerLocationPlaceDetails"
+	return normalizeRouteRecord(record)
+}
+
+func customerLocationReverseGeocodeRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/customer/locations/reverse-geocode",
+		"reverseGeocodeCustomerLocation",
+		"customer.address.write",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerLocationReverseGeocodeRequest"
+	record.ResponseSchema = "CustomerLocationResolvedPlaceEnvelope"
+	record.Example = customerLocationResolvedPlaceExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.location.reverse_geocode.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.location.reverse_geocode.read"
+	record.ErrorCodes = customerLocationProviderErrorCodes()
+	record.GeneratedClientTag = "customer-locations"
+	record.PackageExportName = "reverseGeocodeCustomerLocation"
+	return normalizeRouteRecord(record)
+}
+
+func customerLocationProviderErrorCodes() []string {
+	return []string{
+		"idempotency.key_missing", "idempotency.key_invalid",
+		"request.invalid_json", "request.body_too_large",
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"serviceability.location_provider_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+}
+
+func customerLocationResolvedPlaceExample() map[string]any {
+	return map[string]any{
+		"provider_place_id": "ChIJKanjikuzhyPilot",
+		"formatted_address": "Kanjikuzhy, Kottayam, Kerala 686004, India",
+		"address_line_1":    "Kanjikuzhy",
+		"address_line_2":    "",
+		"city":              "Kottayam",
+		"state":             "Kerala",
+		"postal_code":       "686004",
+		"latitude_e7":       95916000,
+		"longitude_e7":      765222000,
+	}
+}
+
+func operatorServiceabilityPolicyConfigureRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPut,
+		"/v1/operator/serviceability/policy",
+		"configureOutletServiceability",
+		"operator.owner",
+		AuthClassBearer,
+		"operator",
+		false,
+	)
+	record.RequestSchema = "OperatorServiceabilityPolicyConfigureRequest"
+	record.ResponseSchema = "OperatorServiceabilityPolicyEnvelope"
+	record.Example = map[string]any{
+		"store_id":               "20000000-0000-4000-8000-000000000003",
+		"outlet_id":              "20000000-0000-4000-8000-000000000004",
+		"version":                1,
+		"center_latitude_e7":     95940000,
+		"center_longitude_e7":    765238000,
+		"delivery_radius_meters": 5000,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "operator.serviceability.policy.configure.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "operator.serviceability.policy.configured"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid",
+		"idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large",
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"object.version_conflict", "serviceability.policy_unready",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-serviceability"
+	record.PackageExportName = "configureOutletServiceability"
+	return normalizeRouteRecord(record)
+}
+
 func catalogPublishRouteRecord() RouteRecord {
 	record := baseRouteRecord(http.MethodPost, "/v1/internal/catalog/publish", "publishCatalog", "catalog.publish.apply", AuthClassServiceToken, "internal", true)
 	record.RequestSchema = "CatalogPublishApplyRequest"
@@ -1557,17 +1970,17 @@ func authSessionContextRouteRecord() RouteRecord {
 }
 
 func authDeviceBindingEnrollRouteRecord() RouteRecord {
-	record := baseRouteRecord(http.MethodPost, "/v1/auth/session/device-bind", "enrollAuthDeviceBinding", "operator.owner", AuthClassBearer, "tenant_member", false)
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/session/device-bind", "enrollAuthDeviceBinding", authRouteMetadata(".session.device_binding.enroll"), AuthClassBearer, "customer_or_staff", false)
 	record.RequestSchema = "AuthDeviceBindingEnrollmentRequest"
 	record.ResponseSchema = "AuthDeviceBindingEnrollmentEnvelope"
 	record.Example = map[string]any{
 		"device_binding_id": "00000000-0000-4000-8000-000000000002",
-		"client_surface":    "operator_web",
+		"client_surface":    "customer_app",
 	}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TokenFreshness = "current_kratos_session"
-	record.TenantSource = TenantSourceJWTMembership
-	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.TenantSource = TenantSourceNone
+	record.ObjectPredicate = "none"
 	record.IdempotencyScope = authRouteMetadata(".session.device_binding.enroll.v1")
 	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
 	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
@@ -1587,7 +2000,7 @@ func authDeviceBindingEnrollRouteRecord() RouteRecord {
 	record.PackageExportName = "enrollAuthDeviceBinding"
 	record.ForceUpgradeAllowed = true
 	record.KillSwitchAllowed = true
-	record.MobileImpactRequired = false
+	record.MobileImpactRequired = true
 	return normalizeRouteRecord(record)
 }
 

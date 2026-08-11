@@ -1,0 +1,125 @@
+import type { ZapnaApiClient } from "@zapna/api-client-ts";
+import type { NativeSecureAuthStorage } from "@zapna/api-client-ts/native-secure-auth-storage";
+
+type CustomerSessionClient = Pick<ZapnaApiClient, "POST">;
+type CustomerSessionStorage = Pick<NativeSecureAuthStorage, "storeZapnaDeviceBindingProof">;
+
+export type CustomerSession = Readonly<{
+  actorId: string;
+  tenantId: string;
+  deviceBindingId: string;
+  expiresAt: string;
+}>;
+
+export type EstablishCustomerSessionOptions = Readonly<{
+  client: CustomerSessionClient;
+  storage: CustomerSessionStorage;
+  appVersion: string;
+  runtimeVersion: string;
+  randomUUID?: () => string;
+  randomBytes?: (size: number) => Uint8Array;
+  nowMs?: number;
+}>;
+
+export async function establishCustomerSession(
+  options: EstablishCustomerSessionOptions
+): Promise<CustomerSession> {
+  const randomUUID = options.randomUUID ?? secureRandomUUID;
+  const randomBytes = options.randomBytes ?? secureRandomBytes;
+  const deviceBindingId = randomUUID();
+  const deviceBindingSecret = base64Url(randomBytes(32));
+  const enrollment = await options.client.POST("/v1/auth/session/device-bind", {
+    params: { header: { "Idempotency-Key": randomUUID() } },
+    body: {
+      client_surface: "customer_app",
+      device_binding_id: deviceBindingId,
+      device_binding_secret: deviceBindingSecret,
+      app_version: options.appVersion,
+      runtime_version: options.runtimeVersion
+    }
+  });
+  const enrolled = enrollment.data?.data;
+  if (
+    enrollment.error !== undefined ||
+    enrolled?.client_surface !== "customer_app" ||
+    enrolled.device_binding_id !== deviceBindingId
+  ) {
+    throw unavailable();
+  }
+
+  const proof = `v1:${deviceBindingId}:${deviceBindingSecret}`;
+  const contextResult = await options.client.POST("/v1/auth/session/context", {
+    params: { header: { "Idempotency-Key": randomUUID() } },
+    body: {
+      client_surface: "customer_app",
+      device_binding_proof: proof
+    }
+  });
+  const context = contextResult.data?.data;
+  if (
+    contextResult.error !== undefined ||
+    !validCustomerContext(context, deviceBindingId, options.nowMs ?? Date.now())
+  ) {
+    throw unavailable();
+  }
+
+  await options.storage.storeZapnaDeviceBindingProof(proof);
+  return Object.freeze({
+    actorId: context.actor_id,
+    tenantId: context.tenant_id,
+    deviceBindingId: context.device_binding_id,
+    expiresAt: context.expires_at
+  });
+}
+
+function validCustomerContext(
+  context: unknown,
+  deviceBindingId: string,
+  nowMs: number
+): context is {
+  actor_id: string;
+  actor_type: "customer";
+  capabilities: string[];
+  device_binding_id: string;
+  expires_at: string;
+  tenant_id: string;
+} {
+  if (typeof context !== "object" || context === null || Array.isArray(context)) return false;
+  const candidate = context as Record<string, unknown>;
+  const expiresAt = typeof candidate.expires_at === "string"
+    ? Date.parse(candidate.expires_at)
+    : Number.NaN;
+  return candidate.actor_type === "customer" &&
+    typeof candidate.actor_id === "string" &&
+    candidate.actor_id.trim() !== "" &&
+    typeof candidate.tenant_id === "string" &&
+    candidate.tenant_id.trim() !== "" &&
+    candidate.device_binding_id === deviceBindingId &&
+    Number.isFinite(expiresAt) &&
+    expiresAt > nowMs &&
+    Array.isArray(candidate.capabilities) &&
+    candidate.capabilities.includes("auth.session.context");
+}
+
+function secureRandomUUID(): string {
+  if (!globalThis.crypto?.randomUUID) throw unavailable();
+  return globalThis.crypto.randomUUID();
+}
+
+function secureRandomBytes(size: number): Uint8Array {
+  if (!globalThis.crypto?.getRandomValues) throw unavailable();
+  return globalThis.crypto.getRandomValues(new Uint8Array(size));
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return globalThis.btoa(binary)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+function unavailable(): Error {
+  return new Error("customer_session_unavailable");
+}

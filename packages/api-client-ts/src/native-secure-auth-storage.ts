@@ -29,6 +29,8 @@ export type NativeSecureAuthStorage = {
   getKratosNativeSessionToken(): Promise<string | null>;
   storeKratosNativeSessionToken(token: string): Promise<void>;
   storeZapnaDeviceSecret(secret: string): Promise<void>;
+  getZapnaDeviceBindingProof(): Promise<string | null>;
+  storeZapnaDeviceBindingProof(proof: string): Promise<void>;
   clearAuthSession(): Promise<void>;
 };
 
@@ -120,6 +122,7 @@ export function createNativeSecureAuthStorage(adapter: NativeSecureAuthStorageAd
   const prefix = `zapna.${options.surface}`;
   const sessionTokenKey = `${prefix}.kratos_native_session_token`;
   const deviceSecretKey = `${prefix}.device_secret`;
+  const deviceBindingProofKey = `${prefix}.device_binding_proof`;
   return {
     getKratosNativeSessionToken: () => adapter.getItemAsync(sessionTokenKey),
     async storeKratosNativeSessionToken(token: string) {
@@ -128,10 +131,15 @@ export function createNativeSecureAuthStorage(adapter: NativeSecureAuthStorageAd
     async storeZapnaDeviceSecret(secret: string) {
       await adapter.setItemAsync(deviceSecretKey, secret, deviceSecretSecureOptions);
     },
+    getZapnaDeviceBindingProof: () => adapter.getItemAsync(deviceBindingProofKey),
+    async storeZapnaDeviceBindingProof(proof: string) {
+      await adapter.setItemAsync(deviceBindingProofKey, proof, deviceSecretSecureOptions);
+    },
     async clearAuthSession() {
       await Promise.all([
         adapter.deleteItemAsync(sessionTokenKey),
-        adapter.deleteItemAsync(deviceSecretKey)
+        adapter.deleteItemAsync(deviceSecretKey),
+        adapter.deleteItemAsync(deviceBindingProofKey)
       ]);
     }
   };

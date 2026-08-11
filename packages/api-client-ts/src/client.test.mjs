@@ -258,6 +258,29 @@ test("generated client strips stale bearer state when the current session is abs
   assert.equal(authorization, null);
 });
 
+test("generated client reads the device binding proof for every protected request", async () => {
+  const proofs = [];
+  let proof = "v1:device:first-secret";
+  const client = createZapnaApiClient({
+    baseUrl: "https://api.zapna.invalid",
+    headers: { "X-Device-Binding-Proof": "stale-proof" },
+    deviceBindingProof: async () => proof,
+    fetch: async request => {
+      proofs.push(request.headers.get("X-Device-Binding-Proof"));
+      return new Response("{}", { status: 200 });
+    }
+  });
+
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+  proof = "v1:device:rotated-secret";
+  await client.GET(["", "v1", "_meta", "routes"].join("/"));
+
+  assert.deepEqual(proofs, [
+    "v1:device:first-secret",
+    "v1:device:rotated-secret"
+  ]);
+});
+
 test("generated client propagates request cancellation", async () => {
   const controller = new AbortController();
   let observedSignal;

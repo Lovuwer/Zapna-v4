@@ -26,11 +26,230 @@ import (
 	coredb "github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/observability"
+	"github.com/zapna/core/internal/orderroot"
 	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/serviceability"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 )
+
+func TestServerOrderAdmissionUsesAuthorizedCustomerContextAndProductIdempotency(t *testing.T) {
+	service := &serverAdmissionStub{
+		result: orderroot.AdmissionResult{
+			OrderID:          "44444444-4444-4444-8444-444444444444",
+			OrderNumber:      "ZP-444444444444",
+			Status:           "confirmed",
+			SubtotalPaise:    15000,
+			DeliveryFeePaise: 500,
+			TotalPaise:       15500,
+			CODDuePaise:      15500,
+		},
+	}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:           api.EnvironmentProduction,
+		OrderAdmissionService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID:           "22222222-2222-4222-8222-222222222222",
+					Type:         "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(
+		`{"quote_id":"33333333-3333-4333-8333-333333333333"}`,
+	))
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Idempotency-Key", "customer-order-admission-0001")
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if service.calls != 1 ||
+		service.authorization.TenantID != "11111111-1111-4111-8111-111111111111" ||
+		service.authorization.ActorID != "22222222-2222-4222-8222-222222222222" ||
+		service.authorization.ActorType != "customer" ||
+		service.authorization.Capability != "customer.order.admit" {
+		t.Fatalf("authorization = %#v", service.authorization)
+	}
+}
+
+func TestServerCustomerCartRoutesUseTrustedScopeHeadersAndService(t *testing.T) {
+	service := &serverCartStub{snapshot: orderroot.CartSnapshot{
+		CartID: "55555555-5555-4555-8555-555555555555", Version: 1,
+		State: "active", Lines: []orderroot.CartLineSnapshot{}, SubtotalPaise: 0,
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:         api.EnvironmentProduction,
+		CustomerCartService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{TenantID: "11111111-1111-4111-8111-111111111111", Exists: true},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/customer/cart", nil)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.readCalls != 1 ||
+		service.authorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.authorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.authorization.Capability != "customer.cart.read" {
+		t.Fatalf("status/body/calls/auth = %d %s %d %#v", recorder.Code, recorder.Body.String(), service.readCalls, service.authorization)
+	}
+}
+
+func TestServerCustomerLocationAutocompleteUsesProtectedProviderRoute(t *testing.T) {
+	provider := &serverLocationProviderStub{
+		suggestions: []serviceability.PlaceSuggestion{{
+			PlaceID: "ChIJpilot", PrimaryText: "Kanjikuzhy",
+			SecondaryText: "Kottayam, Kerala, India",
+			FullText:      "Kanjikuzhy, Kottayam, Kerala, India",
+		}},
+	}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:              api.EnvironmentProduction,
+		CustomerLocationProvider: provider,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/customer/locations/autocomplete",
+		strings.NewReader(`{
+		  "query":"Kanjikuzhy",
+		  "session_token":"33333333-3333-4333-8333-333333333333"
+		}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Idempotency-Key", "customer-location-query-0001")
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || provider.autocompleteCalls != 1 ||
+		provider.autocomplete.Query != "Kanjikuzhy" {
+		t.Fatalf(
+			"status/body/calls/input = %d %s %d %#v",
+			recorder.Code, recorder.Body.String(),
+			provider.autocompleteCalls, provider.autocomplete,
+		)
+	}
+}
+
+type serverAdmissionStub struct {
+	calls         int
+	authorization orderroot.AdmissionAuthorization
+	result        orderroot.AdmissionResult
+}
+
+type serverCartStub struct {
+	readCalls     int
+	authorization orderroot.CartAuthorization
+	snapshot      orderroot.CartSnapshot
+}
+
+type serverLocationProviderStub struct {
+	autocompleteCalls int
+	autocomplete      serviceability.AutocompleteRequest
+	suggestions       []serviceability.PlaceSuggestion
+	resolved          serviceability.ResolvedPlace
+}
+
+func (stub *serverLocationProviderStub) Autocomplete(
+	_ context.Context,
+	request serviceability.AutocompleteRequest,
+) ([]serviceability.PlaceSuggestion, error) {
+	stub.autocompleteCalls++
+	stub.autocomplete = request
+	return stub.suggestions, nil
+}
+
+func (stub *serverLocationProviderStub) PlaceDetails(
+	context.Context,
+	serviceability.PlaceDetailsRequest,
+) (serviceability.ResolvedPlace, error) {
+	return stub.resolved, nil
+}
+
+func (stub *serverLocationProviderStub) ReverseGeocode(
+	context.Context,
+	serviceability.ReverseGeocodeRequest,
+) (serviceability.ResolvedPlace, error) {
+	return stub.resolved, nil
+}
+
+func (stub *serverCartStub) Read(
+	_ context.Context,
+	authorization orderroot.CartAuthorization,
+	_ string,
+) (orderroot.CartSnapshot, error) {
+	stub.readCalls++
+	stub.authorization = authorization
+	return stub.snapshot, nil
+}
+
+func (stub *serverCartStub) Replace(
+	context.Context,
+	orderroot.CartAuthorization,
+	orderroot.CartReplaceCommand,
+) (orderroot.CartSnapshot, error) {
+	return stub.snapshot, nil
+}
+
+func (stub *serverAdmissionStub) Admit(
+	_ context.Context,
+	authorization orderroot.AdmissionAuthorization,
+	_ orderroot.AdmissionCommand,
+) (orderroot.AdmissionResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	return stub.result, nil
+}
 
 func testBuildInfo() buildinfo.Info {
 	return buildinfo.Info{

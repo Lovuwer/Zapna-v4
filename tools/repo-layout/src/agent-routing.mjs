@@ -124,7 +124,7 @@ export function buildTaskRouting(input, policy) {
     intent,
     mode,
     capabilities,
-    candidates,
+    directCandidates,
     input?.current_spec_paths,
     policy.skill_rules,
   );

@@ -2,19 +2,21 @@
 
 # Zapna Module Capability Catalog
 
-Catalog digest: `80012bcc9bb8f47ff0f6b282d704230c3c54a1ce918792579056ba27616c3035`
+Catalog digest: `75bb4e210963658fcfc5dc80becdc2e60ae69476f5d2ec775b39bf440b4d0ccb`
 
 `docs/specs/` is the current product-spec authority. Root `specs/` is legacy and excluded.
 
 | Module | Owner | Capabilities | Public entry points | Authority |
 | --- | --- | --- | --- | --- |
 | `core.api` | Backend | `api.route-registration` | `services/core/internal/api/route_record.go#RegisterRoute` | `docs/plans/V2-050/V2-050-00-plan-index.md` |
-| `core.auth-step-up` | Backend/Auth | `notification.transactional-otp` | `services/core/internal/authstepup/otp_handlers.go#SendOTP` | `docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
+| `core.auth-step-up` | Backend/Auth | `notification.transactional-otp`<br>`auth.identity-session`<br>`auth.capability-context` | `services/core/internal/authstepup/otp_handlers.go#SendOTP`<br>`services/core/internal/authstepup/session_handlers.go#SessionContext`<br>`services/core/internal/authstepup/adapter_context_store.go#ValidateAdapterContext` | `docs/specs/V2-026-identity-session-and-capability-foundation.md`<br>`docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
 | `core.catalog-import` | Backend/Catalog | `catalog.import-workflow`<br>`catalog.import-approval`<br>`catalog.import-publish` | `services/core/internal/catalogimport/service.go#NewService` | `docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md`<br>`docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md` |
 | `core.db` | Backend/Data | `data.tenant-transaction`<br>`data.rls-context` | `services/core/internal/db/tenant_context.go#WithTenant` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.idempotency` | Backend | `request.idempotency` | `services/core/internal/idempotency/postgres_store.go#NewPostgresStore` | `docs/specs/V2-004-dedicated-migration-authority-amendment.md` |
 | `core.observability` | Backend/SRE | `privacy.pii-log-scrubbing` | `services/core/internal/observability/logging.go#ScrubLogFields` | `docs/architecture/agent-context-and-capability-reuse.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
+| `core.order-root` | Backend/Commerce | `commerce.order-admission` | `services/core/internal/orderroot/admission.go#NewAdmissionService` | `docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md`<br>`docs/specs/V2-003-reservation-saga.md` |
 | `core.owner-onboarding` | Backend/Identity | `onboarding.initial-owner-bootstrap` | `services/core/internal/owneronboarding/service.go#NewService`<br>`services/core/internal/owneronboarding/service.go#NewSignupService`<br>`services/core/internal/owneronboarding/service.go#NewSignupCompletionService`<br>`services/core/internal/owneronboarding/store_shell.go#NewStoreShellHTTPHandler` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md` |
+| `core.serviceability` | Backend/Commerce | `customer.address-serviceability`<br>`customer.google-location`<br>`operator.serviceability-policy` | `services/core/internal/serviceability/service.go#ConfirmAddress`<br>`services/core/internal/serviceability/service.go#ConfigurePolicy`<br>`services/core/internal/serviceability/google_provider.go#NewGoogleLocationProvider` | `docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md`<br>`docs/specs/V2-067-customer-context-profile-and-addresses.md`<br>`docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md` |
 | `core.store-payments` | Backend/Payments | `payment.razorpay` | `services/core/internal/storepayments/razorpay_http.go#NewRazorpayHTTPClient` | `docs/specs/V2-012-razorpay-full-integration.md` |
 | `core.uploads` | Backend/Storage | `storage.upload`<br>`storage.upload-safety` | `services/core/internal/uploads/store.go#NewUploadService` | `docs/specs/V2-029-upload-service.md` |
 | `packages.api-client-ts` | Backend/Web/Mobile | `api.generated-client` | `packages/api-client-ts/src/index.ts#createZapnaApiClient` | `docs/plans/V2-050/V2-050-00-plan-index.md` |

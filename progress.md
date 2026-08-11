@@ -1,4 +1,333 @@
-# V2-033 Parser Staging Progress
+# Zapna Phase 1 End-To-End Mission Progress
+
+Last updated: 2026-08-11 23:37 IST
+Update cadence: append a fresh evidence-based checkpoint at least once per
+hour while implementation is active.
+
+## Current Candidate And Journey
+
+- Repository HEAD: `dfb575e4b239efc0417aeae822ad39d93ce8d288`
+- Branch: `main`
+- The worktree contains reviewed but uncommitted Phase 1 scope and customer
+  adoption-contract changes. HEAD is therefore not yet a deployable binding
+  for those changes.
+- Current import journey:
+  `operator-import-scope-pilot-v6`
+- Current import verdict: `STALLED` at `mapping-profile`; the journey exhausted
+  its two repair attempts and cannot be retried or repaired until an
+  intervention changes that stopped condition.
+- Historical owner-bootstrap journey:
+  `owner-bootstrap-pilot-v14` reached `VERTICAL_SLICE_GREEN` at
+  `cc7781d5e2b431a56d7fd1f35bbf7a4d5e189022`, but is stale for current HEAD and
+  must not be presented as current-candidate proof.
+
+## Requirement Status
+
+| Journey requirement | Status | Current evidence |
+|---|---|---|
+| Invite pilot supermarket | PARTIAL | Historical green receipt exists; current candidate proof is stale. |
+| Configure store/outlet | PARTIAL | Historical bootstrap/store-shell stages passed; current candidate proof is stale. |
+| Upload real workbook | COMPONENT_COMPLETE | Import v6 completed `upload` on current HEAD. |
+| Scan workbook | COMPONENT_COMPLETE | Import v6 completed `scan` on current HEAD. |
+| Parse and stage | COMPONENT_COMPLETE | Import v6 completed `parse-stage` on current HEAD. |
+| Start mapping run | COMPONENT_COMPLETE | Import v6 completed `mapping-run` on current HEAD. |
+| Create server mapping profile | BLOCKED_EDGE | First unresolved edge; sanitized product failure owned by `core.auth-step-up`. |
+| Review, approve, and publish | NOT_PROVEN | Ordered stages have not executed on the current candidate. |
+| Attach safe product images | NOT_PROVEN | No current-candidate journey evidence. |
+| Customer-visible catalogue | NOT_PROVEN | Donor screen source is now adopted into the canonical app, but its real catalog contract is not wired or journey-proven. |
+| Customer OTP/address/browse/PDP/cart | PARTIAL | All 28 donor routes are accounted for. Active OTP UI now uses native Kratos code registration/login, creates a server-owned Zapna customer/device binding, resolves session context, and stores its proof in OS-backed secure storage. Focused tests and typechecks pass. PostgreSQL OTP/session proof is stopped after two repairs at the exact `auth_actor_identity` read-ACL seam; Android proof remains pending. Persisted server-cart replace/read is cloud-proven on candidate `638a37a0ae7958f3fcef65c3216173eca91f3b8b`; donor cart wiring now consumes that generated client. The new address/serviceability component is locally green, but its cloud migration proof is stopped at cross-owner V2-026 trigger authority after candidates `3d2b1f5b1c8512ed6d40b9e48783fc491f183cfc` and `e1022823893e134723460252c96cb1c33cb702cc`; Google provider, browse/PDP, and cross-app proof remain incomplete. |
+| COD admission/operator/picker/rider/customer status | COMPONENT_COMPLETE | Immutable candidate `a9168cb3865078deba9631390ebdf1781c826f47` passed the real-PostgreSQL atomic-admission integration. Protected customer order-admission and cart HTTP/OpenAPI/generated-client boundaries now pass focused local tests. Donor checkout, checkout preview/address/window contracts, operator/picker/rider propagation, and cross-app proof remain incomplete. |
+
+## First Broken Edge
+
+```text
+stage: mapping-profile
+failure class: product
+owner: core.auth-step-up
+failure fingerprint: 3b74e03250367d3cff9b22c8503294d8e0ad992f32f0a8c43966c24cd7bd12bb
+narrow repair recorded by journey:
+  Diagnose the proof-verification audit transaction using sanitized fields,
+  repair only that audit seam, and resume the same profile.
+stop reason: repair_attempt_limit
+```
+
+The stopped journey forbids another retry, reset, repair, or replacement plan
+for this edge. Work may continue only on an independent part of the mission
+until the stopped condition changes.
+
+## Current Independent Work
+
+The native customer-session database seam is stopped after the second repair:
+the customer binding function reaches `auth_actor_identity` but its dedicated
+owner has INSERT and intentionally lacks SELECT. The independent V2-014
+migration proof is also stopped: after removing a cross-owner identity FK, the
+rerun reached a second authority conflict while installing a trigger on
+V2-026-owned `auth_device_binding`. Do not attempt another privilege patch or
+cloud rerun for either stopped edge without a concrete database-authority
+intervention. Continue the independent server-mediated Google address
+transport and donor-client wiring. Deferred donor features remain preserved
+but hidden.
+
+## Hourly Log
+
+### 2026-08-10 19:51 IST
+
+- Inspected current HEAD, dirty worktree, existing journey receipts, and the
+  donor adoption contract.
+- Confirmed import v6 has current-candidate evidence through `mapping-run`.
+- Confirmed the exact first broken edge is stopped at `mapping-profile`; no
+  retry was attempted.
+- Confirmed owner bootstrap is historically green but stale for current HEAD.
+- Selected customer-app adoption as the next independent, high-leverage work
+  while the import edge is stopped.
+
+### 2026-08-10 21:54 IST
+
+- Imported the donor `app`, `src`, visual assets, and styling into
+  `apps/customer-app` without importing its fixture server.
+- Preserved Reorder, Wishlist, and notification-permission source outside the
+  Expo route tree because those features are deferred for Phase 1.
+- Added an exact 28-route adoption manifest and regressions; all four route
+  accounting/hidden-route tests pass.
+- Replaced the old null root with the donor route tree, retained the canonical
+  runtime bootstrap, removed fake seeded-order hydration, and made guest skip
+  insufficient for authenticated access.
+- Installed the Expo SDK 56 dependency graph. The first compiler run exposed
+  an obsolete local `react-native` declaration shim and a duplicate navigation
+  package; both were removed. The workspace dependency relink for that repair
+  is still running, so no build-complete claim is made.
+
+### 2026-08-11 19:17 IST
+
+- Localized the donor presentation, address, order, and offer contracts inside
+  `apps/customer-app`; the donor fixture server was not imported.
+- Confirmed from the generated current OpenAPI that the real customer surface
+  presently exposes catalog category/listing/detail reads, but the required
+  serviceability, address, server-cart, window, order-admission, fulfilment,
+  and final-status operations are still missing boundaries.
+- Verified the official pinned `react-native@0.85.3` artifact contains the
+  legacy declaration surface omitted by the damaged isolated install. A fresh
+  workspace-local dependency store rebuild is running; no compiler or runtime
+  success is claimed until it completes and the focused checks pass.
+- The operator-import journey remains stopped at the same recorded
+  `mapping-profile` edge. No prohibited retry or replacement journey was
+  attempted.
+
+### 2026-08-11 19:28 IST
+
+- Rebuilt the isolated Expo dependency runtime from a fresh workspace-local
+  package store and restored the complete official React Native 0.85.3
+  package. This removed false compiler failures caused by truncated package
+  declarations.
+- Modernized the adopted source for SDK 56 without changing the design:
+  Reanimated style boundaries now use their real animated type, deprecated
+  absolute-fill aliases were replaced, and obsolete StatusBar background
+  props were removed.
+- `apps/customer-app` now passes strict TypeScript, all four donor-route
+  adoption/deferred-route tests, and `git diff --check`.
+- Android export advanced through 2,422 Metro modules. Two bounded repairs
+  fixed the missing NativeWind runtime dependency and app-local TypeScript
+  import specifiers. The next recorded edge is Metro resolving the generated
+  workspace API client's Node-style `.js` source specifiers. The build seam has
+  reached its two-repair stop, so no third rebuild/repair is attempted without
+  a concrete packaging intervention.
+- Generated-contract inspection confirms the pilot still lacks real customer
+  address/serviceability/cart/window/order/fulfilment operations. The next
+  independent implementation work is the existing OTP/session client seam;
+  no screen is marked connected merely because it compiles.
+
+### 2026-08-11 20:02 IST
+
+- Replaced the active customer guest/fake-OTP path with native Kratos code
+  registration/login backed by the existing MSG91 courier. Successful native
+  registration now creates a Kratos session, and the app stores only the
+  returned opaque token in secure device storage.
+- Added an idempotent V2-026 customer device-bootstrap branch to the existing
+  `/v1/auth/session/device-bind` boundary. It derives the customer actor from
+  the authenticated Kratos identity and uses only the server-configured pilot
+  tenant; clients cannot submit actor or tenant authority.
+- Added migration `202608110020`: it admits customer bootstrap only when one
+  active pilot tenant exists, persists only identity/device digests, creates
+  the minimal exact session-context grant, and binds one customer Android
+  device transactionally with audit and idempotency completion.
+- Focused auth, route-contract, generated-client, customer TypeScript, and API
+  drift checks pass. The PostgreSQL integration test compiles but has not yet
+  run on the authority-test worker, so customer OTP/session remains PARTIAL,
+  not journey-complete.
+- The operator-import journey remains stopped at the same `mapping-profile`
+  edge. No retry or repair was attempted.
+
+### 2026-08-11 20:28 IST
+
+- Ran the owner-bootstrap plus customer-device integration against the real
+  authority-test PostgreSQL fixture on immutable candidates. Owner, store, and
+  outlet bootstrap passed on the same database.
+- The first customer run exposed a forbidden `store` SELECT inside the new
+  security-definer function. The repair now proves the server-configured tenant
+  through the existing owner-bootstrap authority instead of broadening table
+  privileges.
+- The next run exposed the exact RLS composition seam: bootstrap evidence uses
+  the platform sentinel while the outlet uses tenant scope. The second and final
+  repair separates those checks and restores customer scope before mutation.
+  Immutable candidate `cdb710ad1bbdac7275eb3f242a4da3d8dfe04166` is running
+  as durable job `job-20260811T145814356Z-d9fbc4b8`.
+- Wired the adopted customer app so successful Kratos OTP verification must
+  enroll a server-derived `customer_app` device and resolve a real Zapna
+  session before local sign-in succeeds. The proof is written only after
+  successful context validation and is kept in OS-backed secure storage.
+- New customer bootstrap/storage regressions pass 7/7; native phone-code tests,
+  customer TypeScript, and generated-client TypeScript pass. No Android or
+  vertical-completion claim is made yet.
+- Final durable job `job-20260811T145814356Z-d9fbc4b8` proved the RLS-split
+  pilot-scope repair, then failed at the next exact boundary with SQLSTATE
+  `42501`: the security-definer owner can insert but cannot read
+  `auth_actor_identity`. The customer-session PostgreSQL edge is now stopped
+  at its two-repair limit; no third repair or retry is allowed.
+
+### 2026-08-11 20:41 IST
+
+- Selected persistent atomic COD admission as the next independent critical
+  path while the import and customer-session edges remain stopped.
+- `repo:context` classified the work protected/high-risk and required a full
+  capsule. `.codex-local/order-admission/capsule.json` now passes
+  `pnpm repo:spec-ready V2-068`.
+- Added a failing-first schema contract and the initial expand-only
+  `202608110021_v2_068_cod_order_admission.sql` implementation covering the
+  server cart, immutable checkout quote, canonical order and line snapshots,
+  stock commitments, immutable status events, tenant RLS, least-privilege
+  runtime grants, exact paise arithmetic, and COD-only scope.
+- No runtime admission, API, app, picker, rider, or vertical completion claim
+  is made from this schema work. The immediate next proof is the focused
+  `orderroot` schema test, followed by one atomic transaction with shared
+  V2-004 idempotency.
+
+### 2026-08-11 21:09 IST
+
+- Completed the V2-068 persisted admission schema and transaction service:
+  canonical cart/quote/order/line/commitment/event facts, immutable snapshots,
+  deterministic mutable-row locks, exact integer-paise COD, shared V2-004
+  idempotency, stock-account and customer projection updates, one capacity
+  booking, and required audit all commit or roll back together.
+- Local `orderroot` tests pass, including exact replay, key mismatch, rollback,
+  schema/ACL shape, and the single atomic repository call.
+- Repaired one stale cloud fixture credential/endpoint pairing before product
+  execution. Candidate `e1a4e68d...` then exposed the missing bounded
+  fulfilment-window setup grants. Candidate `a6b66c29...` applied that repair;
+  a fixture timestamp type bug was corrected without changing production
+  semantics.
+- A sanitized diagnostic localized the remaining runtime `42501` to the atomic
+  function's lock/write set. The final bounded repair locks only mutable stock
+  rows and grants update only to the stock snapshot projection.
+- Immutable candidate
+  `a9168cb3865078deba9631390ebdf1781c826f47` passed durable cloud job
+  `job-20260811T153830756Z-f2f08ee0`. The test proves exactly one order,
+  line, commitment, status event, and window booking; stock moved from 5 to 3,
+  booked capacity from 0 to 1, the cart became ordered, exact retry returned
+  the original order, and mismatched reuse was rejected.
+- This is `COMPONENT_COMPLETE`, not vertical completion. The next unproven
+  seam is generated customer cart/checkout/order HTTP contracts and donor UI
+  wiring; operator, picker, rider, and final customer status are still pending.
+
+### 2026-08-11 21:38 IST
+
+- Added the catalogued `core.order-root` capability and generated module
+  catalog entry for V2-068 order admission.
+- Exposed protected generated customer order-admission and cart read/replace
+  contracts through Core. The production route resolver requires a real
+  customer session, device proof, and exact leaf capabilities; it does not
+  trust request-supplied actor or tenant authority.
+- Added the real persisted cart service and
+  `202608110022_v2_068_customer_cart_replace.sql`. It validates active
+  store/outlet, current published/orderable/image-ready catalog facts, stock,
+  exact cart version, product-owned idempotency, and audit before atomically
+  replacing the cart.
+- The first cloud candidate exposed a Goose function-body parsing boundary.
+  After the single repair, immutable candidate
+  `638a37a0ae7958f3fcef65c3216173eca91f3b8b` passed durable job
+  `job-20260811T160140430Z-cc52569a`. The proof replaced quantity 2 with 3,
+  advanced cart version 1 to 2, read the authoritative joined
+  image/catalog/stock snapshot, and returned the original result on exact
+  replay.
+- Focused orderroot/API/httpserver/Core tests, generated-client drift, and
+  catalog validation pass. This remains `COMPONENT_COMPLETE`; the immediate
+  seam is the donor cart adapter and COD checkout contract, with no Android or
+  cross-app completion claim.
+
+### 2026-08-11 22:15 IST
+
+- Replaced the donor cart fixture transport with the generated Core cart
+  client. The existing cart UI now consumes server-issued store/outlet scope,
+  authoritative listing/stock snapshots, server-authored INR strings, and
+  persisted cart versions. It stays visibly unavailable until a real
+  serviceability decision supplies that scope.
+- Added per-request device-binding proof forwarding to the shared generated
+  client and retained the proof only in the native secure-auth boundary.
+- Added the new catalogued `core.serviceability` boundary: authenticated owner
+  radius configuration for the sole database-derived pilot outlet, persisted
+  customer addresses, deterministic server-side radius decisions, generated
+  customer/operator contracts, product-owned idempotency, RLS, and audit.
+- Focused serviceability/API/httpserver/Core tests pass. API generation, lint,
+  and drift pass after adding closed-enum declarations for the new
+  serviceability reason and the previously added cart state.
+- A broader HTTP test exposed that `PUT /v1/customer/cart` bypassed listener
+  isolation because the listener wrapper lacked an explicit `Put` method.
+  The repair is regression-green and the full HTTP server package now passes.
+- The repository-wide database gate still reports eight inherited V2-004,
+  V2-029, V2-033, and V2-035 contract-drift failures unrelated to the new
+  V2-014 migration. No global pass is claimed. The immediate serviceability
+  proof is real PostgreSQL migration/runtime evidence, followed by replacing
+  the donor fixture geocoder with server-mediated Google Places/Geocoding.
+
+### 2026-08-11 22:58 IST
+
+- Ran the V2-014 policy configuration test on real PostgreSQL using immutable
+  candidate `3d2b1f5b1c8512ed6d40b9e48783fc491f183cfc` and durable job
+  `job-20260811T165441228Z-b0642392`. Goose reached the new migration and
+  failed because its dedicated owner lacked cross-owner `REFERENCES` authority
+  on V2-026 `auth_actor_identity`.
+- Removed that nonessential cross-owner foreign key while retaining
+  authenticated-session ownership, actor-bound RLS, and a static regression
+  forbidding the authority dependency. Focused serviceability tests and diff
+  checks remained green.
+- The one rebuilt candidate
+  `e1022823893e134723460252c96cb1c33cb702cc` ran as durable job
+  `job-20260811T165654226Z-f6824c08`. It progressed past the original failure,
+  then stopped at a second cross-owner authority seam while installing the
+  customer-capability trigger on V2-026 `auth_device_binding`.
+- Per the anti-loop limit, V2-014 database authority is now a stopped edge; no
+  third privilege patch or cloud rerun will be attempted without a structural
+  authority intervention. Work continues on the independent Google
+  Places/Geocoding transport and donor address-client seam. No serviceability
+  database or vertical-green claim is made.
+
+### 2026-08-11 23:37 IST
+
+- Added the persisted Phase 1 fulfilment path on top of the atomic COD order:
+  one server-issued picking task, exact picker claim/line/pack transitions,
+  one server-issued delivery task, rider claim/pickup/COD/deliver transitions,
+  immutable order events, stock settlement, and one shared persisted order
+  projection for customer, operator, picker, and rider.
+- Added and registered generated-client routes for customer/operator order
+  reads, picker/rider work queues, and idempotent action commands. Focused
+  `api`, `httpserver`, and `orderroot` tests pass. `pnpm api:lint` now passes
+  2,401/2,401 checks after the active route-root registry was aligned with the
+  already accepted picker/rider namespaces.
+- Picker and rider device enrollment now accepts only an active tenant member
+  holding the exact surface read capability. Owner/operator, picker, rider,
+  and customer device paths remain distinct; focused auth and capability tests
+  pass.
+- Replaced the stopped V2-014 cross-owner auth-table trigger with an explicit
+  customer capability-grant function invoked in the same customer device
+  transaction. This removes the forbidden trigger authority rather than
+  broadening privileges. The migration layout and focused serviceability/auth
+  regressions pass; no third cloud run has been made yet.
+- The new database migrations remain local/component evidence only. A fresh
+  candidate-bound PostgreSQL deployment and cross-app journey are still
+  required before any vertical completion claim.
+
+---
+
+# Historical V2-033 Parser Staging Progress
 
 ## Non-Negotiable Maintainability Direction
 

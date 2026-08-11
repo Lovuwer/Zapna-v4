@@ -266,6 +266,170 @@ test("returns routed agent-context.v2 while preserving v1 programmatic callers",
   assert.equal("task_lane" in legacy, false);
 });
 
+test("routes multi-capability modules with capability-specific context", async () => {
+  const subject = await loadSubject();
+  const root = await fixture("capability-specific-context");
+  await writeFile(
+    join(root, "packages", "api-client", "src", "session.ts"),
+    "export function sessionContext() {}\n",
+  );
+  await writeFile(
+    join(root, "packages", "api-client", "src", "capability.ts"),
+    "export function capabilityContext() {}\n",
+  );
+  await writeFile(
+    join(root, "packages", "api-client", "src", "session.test.ts"),
+    "sessionContext();\n",
+  );
+  await writeFile(
+    join(root, "packages", "api-client", "src", "capability.test.ts"),
+    "capabilityContext();\n",
+  );
+  await writeManifest(root, apiClientManifest({
+    summary: "OTP transport, Kratos identity sessions, and exact capability context.",
+    aliases: ["OTP", "Kratos session", "capability snapshot"],
+    capabilities: [
+      {
+        id: "notification.transactional-otp",
+        scope: "OTP authentication proof",
+        ownership: "exclusive",
+        public_entry_points: [
+          {
+            path: "packages/api-client/src/index.ts",
+            symbol: "createClient",
+          },
+        ],
+        preferred_example: {
+          path: "packages/api-client/src/client.test.ts",
+          symbol: "createClient",
+        },
+        focused_checks: ["node --test packages/api-client/src/client.test.ts"],
+      },
+      {
+        id: "auth.identity-session",
+        scope: "Kratos session evidence and actor binding",
+        ownership: "exclusive",
+        public_entry_points: [
+          {
+            path: "packages/api-client/src/session.ts",
+            symbol: "sessionContext",
+          },
+        ],
+        preferred_example: {
+          path: "packages/api-client/src/session.test.ts",
+          symbol: "sessionContext",
+        },
+        focused_checks: ["node --test packages/api-client/src/session.test.ts"],
+      },
+      {
+        id: "auth.capability-context",
+        scope: "exact leaf capability snapshot resolution",
+        ownership: "exclusive",
+        public_entry_points: [
+          {
+            path: "packages/api-client/src/capability.ts",
+            symbol: "capabilityContext",
+          },
+        ],
+        preferred_example: {
+          path: "packages/api-client/src/capability.test.ts",
+          symbol: "capabilityContext",
+        },
+        focused_checks: ["node --test packages/api-client/src/capability.test.ts"],
+      },
+    ],
+    public_entry_points: [
+      {
+        path: "packages/api-client/src/index.ts",
+        symbol: "createClient",
+      },
+      {
+        path: "packages/api-client/src/session.ts",
+        symbol: "sessionContext",
+      },
+      {
+        path: "packages/api-client/src/capability.ts",
+        symbol: "capabilityContext",
+      },
+    ],
+  }));
+  const routingPolicy = await loadAgentRoutingPolicy(repositoryRoot);
+
+  const context = await subject.buildAgentContext(root, {
+    intent: "change Kratos session context and exact leaf capability snapshot resolution",
+    mode: "plan",
+    path: "packages/api-client/src/session.ts",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+
+  assert.deepEqual(
+    context.candidates[0].capability_ids,
+    ["auth.identity-session", "auth.capability-context"],
+  );
+  assert.equal(
+    context.candidates[0].capability_ids.includes("notification.transactional-otp"),
+    false,
+  );
+  assert.equal(
+    context.required_skills.includes("zapna-india-otp-dlt"),
+    false,
+  );
+  assert.equal(context.journey_requirement, "none");
+  assert.deepEqual(
+    context.candidates[0].focused_checks,
+    [
+      "node --test packages/api-client/src/session.test.ts",
+      "node --test packages/api-client/src/capability.test.ts",
+    ],
+  );
+  assert.equal(
+    context.candidates[0].preferred_example.path,
+    "packages/api-client/src/session.test.ts",
+  );
+
+  const otpContext = await subject.buildAgentContext(root, {
+    intent: "change OTP authentication proof",
+    mode: "plan",
+    path: "packages/api-client/src/index.ts",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+
+  assert.deepEqual(
+    otpContext.candidates[0].capability_ids,
+    ["notification.transactional-otp"],
+  );
+  assert.deepEqual(
+    otpContext.candidates[0].focused_checks,
+    ["node --test packages/api-client/src/client.test.ts"],
+  );
+
+  const pathContext = await subject.buildAgentContext(root, {
+    intent: "fix malformed JSON handling",
+    mode: "plan",
+    path: "packages/api-client/src/session.ts",
+    repoSha: "f".repeat(40),
+  }, {
+    routingPolicy,
+  });
+
+  assert.deepEqual(
+    pathContext.candidates[0].capability_ids,
+    ["auth.identity-session"],
+  );
+  assert.equal(
+    pathContext.required_skills.includes("zapna-india-otp-dlt"),
+    false,
+  );
+  assert.deepEqual(
+    pathContext.candidates[0].focused_checks,
+    ["node --test packages/api-client/src/session.test.ts"],
+  );
+});
+
 test("requires a candidate-bound journey for vertical work and exposes its first action", async () => {
   const subject = await loadSubject();
   const root = await fixture("context-journey");
@@ -299,6 +463,12 @@ test("requires a candidate-bound journey for vertical work and exposes its first
     entry_condition: "A test client and deterministic fixture are available.",
     terminal_condition: "The consumer reads the server-issued result.",
     terminal_identifier_fields: ["product_ref"],
+    identifier_bindings: [
+      {
+        field: "request_id",
+        stages: ["request", "response"],
+      },
+    ],
     stages: [
       {
         id: "request",
@@ -316,7 +486,7 @@ test("requires a candidate-bound journey for vertical work and exposes its first
         producer: { module_id: "test.server", output: "response" },
         consumer: { module_id: "test.consumer", input: "response" },
         transport: "generated response decoder",
-        identifier_fields: ["product_ref"],
+        identifier_fields: ["request_id", "product_ref"],
         required_state: "request accepted",
         auth_target_version_retry: "response version explicit",
         success_probe: "consumer reads result",

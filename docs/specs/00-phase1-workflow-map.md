@@ -1,149 +1,143 @@
 # Phase 1 Workflow And Authority Map
 
-- **Status:** Accepted specification routing; implementation remains governed by
-  each owning specification and focused verification.
-- **Updated:** 2026-08-10
-- **Canonical specifications:** `docs/specs`
+- **Status:** Accepted Phase 1 scope authority.
+- **Updated:** 2026-08-10.
+- **Canonical specifications:** `docs/specs`.
+- **Pilot boundary:** one invite-only supermarket, one owner-bound store, and
+  exactly one outlet.
 
-## Product Boundary
+## Precedence
 
-Phase 1 supports multiple independent supermarket tenants. Each supermarket has
-exactly one owner-bound store/outlet. Chains, multiple outlets under one
-supermarket, cross-supermarket worker pools, cross-store carts, and overlapping
-active service areas remain outside this milestone.
+This document is the current Phase 1 scope override. A `Phase 1 Pilot
+Disposition` in an owning specification has the same current authority. When
+older text in that file describes a broader Phase 1, the disposition and this
+map win. The broader text is retained only as future implementation reference.
 
-Zapna owns every commerce authority and every user-facing application. A private
-FleetOps/VROOM subsystem may compute assignments, grouped routes, and tracking
-projections, but it cannot become an authority for customers, identity,
-catalog, stock, orders, payments, delivery state, or application APIs.
+Root `specs/` remains legacy and excluded. Already-working implementation may
+remain in place, but it does not make a deferred capability a launch dependency
+and must not be expanded until an accepted future scope reopens it.
 
-## End-To-End Workflow
+## Product Outcome
 
-```mermaid
-flowchart TD
-  REG["Invited owner bootstraps supermarket"] --> ACT["Zapna activates one outlet and exclusive radius"]
-  ACT --> UP["Upload ordinary or fresh-produce workbook"]
-  UP --> PARSE["Scan, parse, and immutably stage rows"]
-  PARSE --> MAP["Deterministic/Gemini mapping against current taxonomy"]
-  MAP --> REVIEW["Operator reviews, validates, and approves"]
-  REVIEW --> PUB["Atomic publish to Zapna catalog and stock"]
-  PUB --> DISC["Customer address resolves zero or one supermarket"]
-  DISC --> CART["One saved cart for the resolved supermarket"]
-  CART --> ORDER["Atomic COD order, stock commitment, and capacity booking"]
-  ORDER --> PICK["Picker claims, scans, resolves, packs, and hands off"]
-  PICK --> LOG["Core releases a versioned logistics command"]
-  LOG --> FLEET["Private FleetOps assignment, grouping, and VROOM route"]
-  FLEET --> ACCEPT["Core validates and accepts versioned logistics facts"]
-  ACCEPT --> RIDE["Rider follows route, tracks, records POD/COD, failure or return"]
-  RIDE --> OPS["Operator dashboard observes canonical Core state"]
+Phase 1 is complete only when one real supermarket can:
+
+```text
+receive an invitation and create its owner account
+-> configure one outlet and one service radius
+-> upload a real CSV/XLSX workbook
+-> deterministically or manually map its columns and rows
+-> approve and atomically publish image-ready products, prices, and stock
+-> expose those products through the full donor-derived customer application
+-> accept one atomic COD delivery order
+-> let a picker claim, resolve, and pack it
+-> let a rider claim, navigate, collect COD, and deliver it
+-> show the same canonical state to customer, picker, rider, and operator
 ```
 
-The same retained hosted stack must prove this workflow through public/generated
-clients and persisted side effects. Direct database fixture handoffs between
-implemented slices are not integration evidence.
+No dashboard-only, fixture-only, API-only, or manual database handoff proves
+this outcome.
 
-## Canonical Authority Rules
+## Current Authority Rules
 
-- V2-074 owns supermarket onboarding, the one-outlet invariant, activation
-  lifecycle, and serialization of exclusive service-area activation.
-- V2-014 owns serviceability geometry and decisions. An address is eligible only
-  inside a radius. Two active radii may touch but must not overlap; the exact
-  shared boundary is unserved.
-- V2-024 owns published listings, prices, stock reads, and the platform master
-  taxonomy. The taxonomy has exactly two levels and stable IDs. Inactive
-  categories remain visible as empty navigation entries but cannot receive new
-  mappings or listings.
-- V2-029/V2-033 own upload, scan, parse, immutable import kind, staging, and raw
-  evidence. They never publish catalog or stock.
-- V2-035 produces advisory mappings only. Gemini receives the current active
-  taxonomy snapshot and may return only IDs from it.
-- V2-025 alone validates, approves, revalidates the taxonomy snapshot, and
-  atomically applies an import to V2-024.
-- V2-067 owns global customer profile/address facts and resolution context.
-  V2-068 owns one saved cart per `(customer, supermarket)` and atomic order
-  admission. Switching address selects another saved cart; it never copies or
-  mixes lines.
-- V2-003 owns lifecycle decisions. V2-016 owns picker commands/facts. V2-028
-  owns delivery tasks. V2-015 owns the rider adapter. V2-013 is an operator
-  adapter. None is a second order authority.
-- V2-059 owns substitution permission and catalog-approved candidate bounds.
-  `substitution_allowed` is chosen at checkout. No live customer approval is
-  required during picking.
-- Picker-recorded `picked_weight_g` is a positive integer fulfillment fact only in this
-  milestone. It has no tolerance engine and does not reprice, refund, or mutate
-  the payment amount.
-- V2-012 alone performs Razorpay I/O. COD is the usable milestone path:
-  `CollectCOD -> ConfirmCashHandover`. There is no rider wallet, payout, or
-  accounting ledger.
-- V2-075 owns the private FleetOps boundary. Core publishes durable versioned
-  commands and accepts only scoped, idempotent, current-version facts. Apps and
-  dashboards never call FleetOps.
-- FleetOps outage never blocks fulfillment. Core retains the last accepted
-  route, falls back to deterministic stop ordering and external navigation, and
-  safely replays queued actions/facts after recovery.
-- V2-004, V2-026, and V2-050 remain the transaction/RLS/idempotency, auth/
-  capability, and route/OpenAPI/generated-client foundations respectively.
+- V2-074 owns invite-only bootstrap for the single pilot supermarket. Initial
+  owner eligibility remains deployment-provisioned; public supermarket signup
+  remains forbidden.
+- V2-014 owns one confirmed center/radius and the server-side serviceability
+  decision. Multi-supermarket overlap, touching-boundary, global activation
+  serialization, and active-radius reapproval are future scope.
+- V2-029/V2-033 own safe upload and deterministic CSV/XLSX parsing. Existing
+  malware scanning, type/size validation, checksums, metadata removal, and
+  parser safety remain enabled.
+- V2-035 owns deterministic and operator-authored mapping for Phase 1. Gemini is
+  optional implemented code only and is not a launch dependency.
+- V2-025 alone validates, approves, and atomically publishes to V2-024. A
+  product without one ready safe primary image remains hidden and not orderable.
+- V2-067 owns customer identity and confirmed addresses. V2-068 owns the one
+  active pilot cart, quote, atomic COD order, stock commitments, and one
+  delivery-window booking.
+- V2-003 owns the legal order lifecycle. V2-016 owns online picker commands.
+  V2-028 owns the simple delivery task and atomic rider claim. V2-015 owns the
+  online rider adapter. V2-013 remains a thin operator adapter.
+- V2-039 supplies integer-paise minimum and delivery-fee configuration. V2-040
+  supplies a minimal supermarket-issued completed-order invoice.
+- V2-004, V2-026, and V2-050 remain the existing transaction/RLS/idempotency,
+  auth/capability, and OpenAPI/generated-client foundations. Phase 1 does not
+  expand those foundations merely to support deferred capabilities.
+- The `specs/...` value recorded inside the hash-accepted V2-004 amendment is
+  historical provenance for its legacy base document, not current product
+  authority. The acceptance JSON and implemented safeguards are retained
+  unchanged; ordinary Phase 1 work must not reopen that foundation.
 
-## Active Specification Roles
+## Customer Application Contract
 
-| Area | Owner | Active contract |
-| --- | --- | --- |
-| Foundations | V2-001/V2-004/V2-026/V2-050 | Workspace/release, Core/RLS/idempotency, auth/capabilities, route/client lifecycle. |
-| Onboarding | V2-074 | Invite-only owner bootstrap and setup, one outlet, platform activation, pause/close. |
-| Serviceability | V2-014/V2-070 | Google map/address UX and Zapna-owned exclusive radius decisions. |
-| Import | V2-029/V2-033/V2-035/V2-025 | Upload/parse/map/review/apply with immutable provenance. |
-| Catalog/stock | V2-024/V2-057 | Global taxonomy, listings, stock authority, bounded physical count adjustments. |
-| Customer/cart | V2-010/V2-067/V2-068 | Global identity/address, resolved supermarket context, saved per-store carts. |
-| Commercial/order | V2-003/V2-039/V2-068/V2-071 | Lifecycle, facts, atomic order/stock/capacity admission. |
-| Picking | V2-016/V2-059 | Scan, weight record, shortage, bounded substitution, pack/handoff, offline replay. |
-| Delivery | V2-028/V2-075/V2-015/V2-072 | Task, private assignment/route, rider app, privacy-safe tracking/POD/COD. |
-| Exceptions/refunds | V2-038 | Unavailable lines, failed delivery/return, refund eligibility and handoff. |
-| Operator | V2-013 | Canonical projections and protected commands; no independent domain state. |
-| Milestone integration | retained-stack guide | One Core/Postgres/River stack, private FleetOps, cross-app golden receipt. |
+The complete intentional design and interaction language in
+`C:\Users\Joel\Downloads\UI designs V2\zapna` is required source material for
+the canonical `apps/customer-app`.
 
-## Selective Open-Source Reuse
+Every donor screen, component, state, and interaction must be inventoried.
+Anything that implements an active Phase 1 capability must be migrated and
+connected to generated clients and canonical backend state; it may not be
+replaced by a blank shell, generic redesign, or fixture-backed imitation.
+Donor surfaces whose product capability is explicitly deferred are preserved
+for later reuse but remain hidden until their real backend behavior exists.
+There are no fake buttons or mock terminal flows.
 
-- Port only allowlisted behavior, UI interaction patterns, tests, and narrow
-  algorithms from the pinned Navigator, Enatega, InvenTree, and OCA sources.
-- Maintain a separate local `zapna-fleetops` adaptation for the V2-075 private
-  subsystem.
-- Reject upstream IAM, customers, catalogs, stock, orders, payments, public
-  dashboards, GraphQL/storage assumptions, and wholesale application imports.
-- Expo picker/rider code uses official Expo modules and Zapna generated clients.
+## Active Phase 1 Capabilities
+
+| Area | Current Phase 1 capability |
+| --- | --- |
+| Onboarding | One deployment invitation, owner MSG91 OTP, one tenant/store/outlet shell, private activation, pause. |
+| Staff | Individual owner/operator/picker/rider identities; initial staff may be provisioned through a private pilot command. |
+| Import | Real ordinary or fresh-produce CSV/XLSX upload, safe parse/stage, deterministic/manual mapping, review, atomic publish. |
+| Catalog | One-outlet products/listings, integer-paise prices, fixed-pack stock, stable categories, one safe primary image gate. |
+| Customer | Full donor-derived active UI, OTP, address, serviceability, browse/search/PDP, cart, COD checkout, order detail/status. |
+| Scheduling | One or a small configured set of delivery windows with atomic capacity consumption. |
+| Picking | Online atomic self-claim, `Picked`/`Unavailable`, pack, delivery handoff. |
+| Delivery | Online atomic rider self-claim, external Google navigation, pickup, COD collected, delivered or failed. |
+| Operator | Import control room, essential configuration, canonical order/picker/rider/exception projections. |
+| Safety | Tenant isolation, PII/secret scrubbing, integer paise, critical idempotency, atomic stock/order/window, focused audit. |
+
+## Explicitly Deferred
+
+These capabilities are not launch blockers and must not receive new
+implementation work until a future accepted scope reopens them:
+
+- a second supermarket fixture, customer store switching, cross-store carts,
+  service-radius overlap/touching rules, and shared taxonomy-version proving;
+- public supermarket registration, platform-admin onboarding UI, reject/
+  resubmit/close workflow, and self-service staff-management product;
+- Razorpay, prepaid expiry, provider webhooks, automatic provider refunds,
+  pickup, and pay-at-pickup;
+- V2-057 physical stock counts and adjustment review;
+- V2-059 substitutions and substitution relationships;
+- enforced picker barcode evidence, picked weight, and automatic repricing;
+- encrypted picker/rider offline queues and conflict-replay protocols;
+- V2-072 customer rider tracking;
+- delivery POD media, COD deposit/cash-custody confirmation, and automated
+  returned-stock disposition;
+- V2-075 FleetOps/VROOM, multi-delivery grouping, route optimization, and its
+  command/fact bridge;
+- Gemini as a required mapper, autonomous image generation/regeneration, and
+  AI evaluation/governance platforms;
+- configurable storefront banners/rails/related products, personalization,
+  ratings, wishlist, membership, coupons, voice, and notifications;
+- advanced storage-provider certification, shared media caching, and new
+  migration/auth/versioning infrastructure beyond what already works;
+- live POS/ERP/Tally, reconciliation, writeback, multi-outlet, chains, 3PL,
+  wallet, payout, settlement, and finance-close systems.
 
 ## Integration And Completion
 
-Implementation proceeds in bounded changes with disjoint paths, migrations, and
-contract ownership. Shared OpenAPI, generated clients, central runtime wiring,
-retained-stack composition, and final golden verification are serialized.
+Component tests establish only component completion. Phase 1 needs one
+candidate-bound retained-stack receipt:
 
-Each finished spec publishes a registered, hash-valid Spec Completion Contract
-so dependants can reuse exact interfaces, source heads, authority decisions,
-receipts, and known external blockers without rediscovery.
-
-Required milestone receipts are:
-
-- `OPERATOR_IMPORT_DASHBOARD_E2E_VERIFIED`
-- `PICKER_ANDROID_E2E_VERIFIED`
-- `RIDER_ANDROID_E2E_VERIFIED`
-- `OPERATOR_WEB_E2E_VERIFIED`
 - `CROSS_APP_JOURNEY_VERIFIED`
-- retained-stack result `VERIFIED`
 
-Repository-complete source may still be `RELEASE_BLOCKED` or
-`EXTERNAL_E2E_BLOCKED`. No individual feature test or plan-only change can
-claim the overall milestone complete or production ready.
+The receipt must prove the ordered product outcome above through public/
+generated clients and persisted side effects. Existing focused import, picker,
+rider, or operator receipts may be retained as supporting evidence, but missing
+secondary receipts cannot block the one golden journey.
 
-## Still Outside This Milestone
-
-- Multiple outlets per supermarket, chains, shared worker pools, and
-  overlapping service areas.
-- Customer-app visual design or implementation beyond required backend/client
-  contracts.
-- A platform-owner main dashboard UI; protected activation/taxonomy APIs and a
-  private CLI are sufficient.
-- Live POS/ERP/Tally writeback, Odoo/InvenTree runtime, Enatega backend,
-  Fleetbase public consoles/IAM, 3PL, rider wallet/payout, loyalty, tips,
-  promotions, automatic refunds from weight, and automatic financial
-  reconciliation.
-- Production deployment, app-store publication, and legal/licensing approval.
+Independent review remains required for the final meaningful diff and for
+auth, tenant, order/stock, and money boundaries. It is not repeated per
+ordinary screen, adapter, or already-proven stage.

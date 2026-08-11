@@ -43,8 +43,10 @@ import (
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/jobs"
 	"github.com/zapna/core/internal/mapping"
+	"github.com/zapna/core/internal/orderroot"
 	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/serviceability"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/transporttls"
@@ -66,6 +68,8 @@ type runtimeConfig struct {
 	Environment                            string
 	Listener                               string
 	Readiness                              api.ReadinessChecker
+	GoogleMapsAPIKey                       string
+	GoogleMapsTimeout                      time.Duration
 	MobileKillSwitch                       mobileKillSwitchConfig
 	ReadHeaderTimeout                      time.Duration
 	ReadTimeout                            time.Duration
@@ -382,6 +386,8 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		InternalTLSRequiredClientSAN:           strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_INTERNAL_TLS_REQUIRED_CLIENT_SAN", "")),
 		Environment:                            stringFromEnv(lookup, "ZAPNA_CORE_ENVIRONMENT", api.EnvironmentLocal),
 		Listener:                               stringFromEnv(lookup, "ZAPNA_CORE_LISTENER", api.ListenerPublic),
+		GoogleMapsAPIKey:                       strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_GOOGLE_MAPS_API_KEY", "")), // #nosec G101 -- secret value comes from runtime environment.
+		GoogleMapsTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_GOOGLE_MAPS_TIMEOUT", 5*time.Second),
 		ReadHeaderTimeout:                      durationFromEnv(lookup, "ZAPNA_CORE_READ_HEADER_TIMEOUT", 5*time.Second),
 		ReadTimeout:                            durationFromEnv(lookup, "ZAPNA_CORE_READ_TIMEOUT", 15*time.Second),
 		WriteTimeout:                           durationFromEnv(lookup, "ZAPNA_CORE_WRITE_TIMEOUT", 15*time.Second),
@@ -761,6 +767,19 @@ func productionHTTPOptionsWithRuntime(
 		CatalogVisibilityDataSource:                  catalogVisibilityDataSource,
 		CatalogVisibilityRouteSecurityResolver:       productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
 		CatalogGuardSnapshot:                         catalogGuardSnapshotFromConfig(config),
+		OrderAdmissionService:                        newProductionOrderAdmissionService(ownerPool),
+		OrderAdmissionRouteSecurityResolver:          productionCustomerOrderRouteSecurityResolver(sessionService),
+		CustomerCartService:                          newProductionCustomerCartService(ownerPool),
+		CustomerCartRouteSecurityResolver:            productionCustomerCartRouteSecurityResolver(sessionService),
+		FulfilmentService:                            newProductionFulfilmentService(ownerPool),
+		FulfilmentRouteSecurityResolver:              productionFulfilmentRouteSecurityResolver(sessionService),
+		OrderReadService:                             newProductionOrderReadService(ownerPool),
+		OrderReadRouteSecurityResolver:               productionFulfilmentRouteSecurityResolver(sessionService),
+		CustomerAddressService:                       newProductionCustomerAddressService(ownerPool),
+		CustomerAddressRouteSecurityResolver:         productionCustomerAddressRouteSecurityResolver(sessionService),
+		CustomerLocationProvider:                     newProductionGoogleLocationProvider(config),
+		OperatorServiceabilityPolicyService:          newProductionCustomerAddressService(ownerPool),
+		OperatorServiceabilityPolicySecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService),
 		UploadCreator:                                uploadRuntime.creator,
 		UploadFinalizer:                              uploadRuntime.finalizer,
 		UploadAccess:                                 uploadRuntime.access,
@@ -800,6 +819,215 @@ func productionHTTPOptionsWithRuntime(
 		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
 		IdempotencyStore:                             newProductionIdempotencyStore(config),
 		IdempotencyAuditWriter:                       newProductionAuditWriter(config),
+	}
+}
+
+func newProductionOrderAdmissionService(pool *pgxpool.Pool) orderroot.AdmissionAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewAdmissionService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresAdmissionRepository(),
+	)
+}
+
+func productionCustomerOrderRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_order_admission")
+}
+
+func newProductionCustomerCartService(pool *pgxpool.Pool) orderroot.CartAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewCartService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresCartRepository(),
+	)
+}
+
+func productionCustomerCartRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_cart")
+}
+
+func newProductionFulfilmentService(pool *pgxpool.Pool) orderroot.FulfilmentAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewFulfilmentService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresFulfilmentRepository(),
+	)
+}
+
+func newProductionOrderReadService(pool *pgxpool.Pool) orderroot.OrderReadAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewOrderReadService(
+		pool,
+		orderroot.NewPostgresOrderReadRepository(),
+	)
+}
+
+func productionFulfilmentRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		surface := ""
+		clientSurface := ""
+		switch {
+		case strings.HasPrefix(record.Path, "/v1/customer/"):
+			return productionCustomerCommerceRouteSecurityResolver(
+				sessionService, "customer_order_read",
+			)(r, record)
+		case strings.HasPrefix(record.Path, "/v1/operator/"):
+			surface, clientSurface = "operator", authstepup.OperatorWebClientSurface
+		case strings.HasPrefix(record.Path, "/v1/picker/"):
+			surface, clientSurface = "picker", "picker_app"
+		case strings.HasPrefix(record.Path, "/v1/rider/"):
+			surface, clientSurface = "rider", "rider_app"
+		default:
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		response, err := authenticator.RouteAuthContext(
+			r.Context(),
+			authstepup.RouteAuthContextRequest{
+				Method: r.Method, Path: record.Path, RawQuery: r.URL.RawQuery,
+				RequestID:          catalogReadRequestID(r),
+				CorrelationID:      r.Header.Get("X-Correlation-ID"),
+				ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+				RawSessionEvidence: catalogReadSessionEvidence(r),
+				DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+				ClientSurface:      clientSurface,
+				Operation:          "order_fulfilment_" + surface,
+			},
+		)
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(
+				authstepup.SessionProblemFromError(err).Code,
+			)
+		}
+		authContext := response.Context
+		tenantID := strings.TrimSpace(authContext.TenantID)
+		actorID := strings.TrimSpace(authContext.ActorID)
+		if authContext.ActorType != authstepup.ActorTypeTenantMember ||
+			tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID: actorID, Type: surface, TenantID: tenantID,
+			Capabilities:        append([]string(nil), authContext.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID,
+			},
+			Object: authz.Object{
+				ID: "pilot-order-fulfilment", Type: "commerce_order",
+				TenantID: tenantID, Exists: true,
+			},
+			AuthContext: authContext,
+		}, nil
+	}
+}
+
+func newProductionCustomerAddressService(pool *pgxpool.Pool) *serviceability.Service {
+	if pool == nil {
+		return nil
+	}
+	return serviceability.NewService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		serviceability.NewPostgresRepository(),
+	)
+}
+
+func newProductionGoogleLocationProvider(config runtimeConfig) serviceability.LocationProvider {
+	if strings.TrimSpace(config.GoogleMapsAPIKey) == "" {
+		return nil
+	}
+	provider, err := serviceability.NewGoogleLocationProvider(
+		serviceability.GoogleLocationProviderConfig{
+			APIKey: config.GoogleMapsAPIKey, Timeout: config.GoogleMapsTimeout,
+		},
+	)
+	if err != nil {
+		return nil
+	}
+	return provider
+}
+
+func productionCustomerAddressRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_address")
+}
+
+func productionCustomerCommerceRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+	operation string,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	if !ok || authenticator == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          catalogReadRequestID(r),
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      authstepup.CustomerAppClientSurface,
+			Operation:          operation,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		authContext := response.Context
+		tenantID := strings.TrimSpace(authContext.TenantID)
+		actorID := strings.TrimSpace(authContext.ActorID)
+		if authContext.ActorType != authstepup.ActorTypeCustomer || tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		actor := authz.Actor{
+			ID:                  actorID,
+			Type:                string(authContext.ActorType),
+			TenantID:            tenantID,
+			Capabilities:        append([]string(nil), authContext.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object: authz.Object{
+				ID:       "customer-order-admission",
+				Type:     "commerce_order",
+				TenantID: tenantID,
+				Exists:   true,
+			},
+			AuthContext: authContext,
+		}, nil
 	}
 }
 
@@ -1697,6 +1925,7 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		ReferenceHasher:     hasher,
 		SecurityEventWriter: postgresAudit,
 		IdempotencyStore:    idempotencyStore,
+		CustomerTenantID:    strings.TrimSpace(config.CatalogReadTenantID),
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
 	return &authstepup.SessionService{

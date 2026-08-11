@@ -64,6 +64,7 @@ test("V2-026 real-operator fixture config enables native TOTP and tenant session
 
   assert.match(template, /totp:\s*\n\s+config:\s*\n\s+issuer:\s+Zapna Docker Evidence\s*\n\s+enabled:\s+true/);
   assert.match(template, /code:\s*\n\s+passwordless_enabled:\s+true[\s\S]*lifespan:\s+10m/);
+  assert.match(template, /registration:\s*\n\s+ui_url:[^\n]+\n\s+after:\s*\n\s+code:\s*\n\s+hooks:\s*\n\s+- hook:\s+session/);
   assert.match(template, /channels:\s*\n\s+- id:\s+sms\s*\n\s+type:\s+http[\s\S]*__MSG91_BASE_URL__\/api\/v5\/otp/);
   assert.match(template, /value:\s*"__MSG91_AUTH_KEY__"/);
   assert.match(template, /cookie:\s*\n\s+-\s+"__KRATOS_COOKIE_SECRET__"/);

@@ -62,6 +62,20 @@ const (
 	CapabilityUploadQuarantineResolve     = "upload.quarantine_resolve"
 	CapabilityUploadVariantOriginActivate = "upload.variant_origin.activate"
 	CapabilityUploadBackup                = "upload.backup"
+
+	CapabilityCustomerOrderRead       = "customer.order.read"
+	CapabilityOperatorOrderRead       = "operator.order.read"
+	CapabilityPickerTaskRead          = "picker.task.read"
+	CapabilityPickerTaskClaim         = "picker.task.claim"
+	CapabilityPickerTaskUpdate        = "picker.task.update"
+	CapabilityPickerTaskPack          = "picker.task.pack"
+	CapabilityRiderDeliveryRead       = "rider.delivery.read"
+	CapabilityRiderDeliveryClaim      = "rider.delivery.claim"
+	CapabilityRiderDeliveryUpdate     = "rider.delivery.update"
+	CapabilityRiderDeliveryPickup     = "rider.delivery.pickup"
+	CapabilityRiderDeliveryCODCollect = "rider.delivery.cod.collect"
+	CapabilityRiderDeliveryDeliver    = "rider.delivery.deliver"
+	CapabilityRiderDeliveryFail       = "rider.delivery.fail"
 )
 
 type ImportControlRoomCapabilitySubject string
@@ -255,6 +269,54 @@ var uploadCapabilityProvisioningMatrix = [...]UploadCapabilityProvision{
 	},
 }
 
+type FulfilmentCapabilitySubject string
+
+const (
+	FulfilmentSubjectOwnerTenantAssignment    FulfilmentCapabilitySubject = "owner_tenant_assignment"
+	FulfilmentSubjectOperatorTenantAssignment FulfilmentCapabilitySubject = "operator_tenant_assignment"
+	FulfilmentSubjectPickerTenantAssignment   FulfilmentCapabilitySubject = "picker_tenant_assignment"
+	FulfilmentSubjectRiderTenantAssignment    FulfilmentCapabilitySubject = "rider_tenant_assignment"
+)
+
+// FulfilmentCapabilityProvision is provisioning input only. Runtime access
+// continues to require the exact capability from the current tenant snapshot.
+type FulfilmentCapabilityProvision struct {
+	Subject      FulfilmentCapabilitySubject
+	Capabilities []string
+}
+
+var fulfilmentCapabilityProvisioningMatrix = [...]FulfilmentCapabilityProvision{
+	{
+		Subject:      FulfilmentSubjectOwnerTenantAssignment,
+		Capabilities: []string{CapabilityOperatorOrderRead},
+	},
+	{
+		Subject:      FulfilmentSubjectOperatorTenantAssignment,
+		Capabilities: []string{CapabilityOperatorOrderRead},
+	},
+	{
+		Subject: FulfilmentSubjectPickerTenantAssignment,
+		Capabilities: []string{
+			CapabilityPickerTaskRead,
+			CapabilityPickerTaskClaim,
+			CapabilityPickerTaskUpdate,
+			CapabilityPickerTaskPack,
+		},
+	},
+	{
+		Subject: FulfilmentSubjectRiderTenantAssignment,
+		Capabilities: []string{
+			CapabilityRiderDeliveryRead,
+			CapabilityRiderDeliveryClaim,
+			CapabilityRiderDeliveryUpdate,
+			CapabilityRiderDeliveryPickup,
+			CapabilityRiderDeliveryCODCollect,
+			CapabilityRiderDeliveryDeliver,
+			CapabilityRiderDeliveryFail,
+		},
+	},
+}
+
 func APIVersioningCapabilities() []string {
 	return []string{
 		CapabilityAPIVersioningRead,
@@ -309,6 +371,17 @@ func UploadCapabilities() []string {
 func UploadCapabilityProvisioningMatrix() []UploadCapabilityProvision {
 	matrix := make([]UploadCapabilityProvision, len(uploadCapabilityProvisioningMatrix))
 	for index, provision := range uploadCapabilityProvisioningMatrix {
+		matrix[index] = provision
+		matrix[index].Capabilities = append([]string(nil), provision.Capabilities...)
+	}
+	return matrix
+}
+
+// FulfilmentCapabilityProvisioningMatrix returns a deep copy of the Phase 1
+// operator, picker, and rider leaf-capability contract.
+func FulfilmentCapabilityProvisioningMatrix() []FulfilmentCapabilityProvision {
+	matrix := make([]FulfilmentCapabilityProvision, len(fulfilmentCapabilityProvisioningMatrix))
+	for index, provision := range fulfilmentCapabilityProvisioningMatrix {
 		matrix[index] = provision
 		matrix[index].Capabilities = append([]string(nil), provision.Capabilities...)
 	}

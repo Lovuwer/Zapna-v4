@@ -1,0 +1,357 @@
+package orderroot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAdmissionHTTPHandlerUsesTrustedScopeAndReturnsServerOrder(t *testing.T) {
+	service := &admissionHTTPStub{
+		result: AdmissionResult{
+			OrderID:          admissionTestOrderID,
+			OrderNumber:      "ZP-444444444444",
+			Status:           "confirmed",
+			SubtotalPaise:    15000,
+			DeliveryFeePaise: 500,
+			TotalPaise:       15500,
+			CODDuePaise:      15500,
+		},
+	}
+	handler := NewHTTPHandler(HTTPConfig{
+		Admission: service,
+		ScopeResolver: func(*http.Request, string) (AdmissionAuthorization, error) {
+			return admissionTestAuthorization(), nil
+		},
+		Now: func() time.Time {
+			return time.Date(2026, 8, 11, 16, 0, 0, 0, time.UTC)
+		},
+	})
+	request := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(
+		`{"quote_id":"33333333-3333-4333-8333-333333333333"}`,
+	))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Idempotency-Key", "customer-order-admission-0001")
+	request.Header.Set("X-Request-ID", admissionTestRequest)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if service.calls != 1 ||
+		service.authorization != admissionTestAuthorization() ||
+		service.command.QuoteID != admissionTestQuoteID ||
+		service.command.IdempotencyKey != "customer-order-admission-0001" ||
+		service.command.RequestID != admissionTestRequest {
+		t.Fatalf("service call = %#v / %#v", service.authorization, service.command)
+	}
+	var envelope struct {
+		Data AdmissionResult `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if envelope.Data.OrderID != admissionTestOrderID || envelope.Data.TotalPaise != 15500 {
+		t.Fatalf("response = %#v", envelope.Data)
+	}
+}
+
+func TestAdmissionHTTPHandlerMapsProtectedFailuresWithoutLeakingInternals(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		serviceErr error
+		wantStatus int
+		wantCode   string
+	}{
+		{name: "quote stale", serviceErr: ErrAdmissionQuoteStale, wantStatus: http.StatusConflict, wantCode: "order.quote_stale"},
+		{name: "stock", serviceErr: ErrAdmissionInsufficientStock, wantStatus: http.StatusConflict, wantCode: "order.insufficient_stock"},
+		{name: "window", serviceErr: ErrAdmissionWindowUnavailable, wantStatus: http.StatusConflict, wantCode: "order.window_unavailable"},
+		{name: "key reuse", serviceErr: ErrAdmissionKeyReuse, wantStatus: http.StatusConflict, wantCode: "idempotency.key_reuse"},
+		{name: "unauthorized", serviceErr: ErrAdmissionUnauthorized, wantStatus: http.StatusForbidden, wantCode: "auth.capability_denied"},
+		{name: "unavailable", serviceErr: errors.New("database password=secret"), wantStatus: http.StatusServiceUnavailable, wantCode: "system.dependency_unready"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			handler := NewHTTPHandler(HTTPConfig{
+				Admission: &admissionHTTPStub{err: testCase.serviceErr},
+				ScopeResolver: func(*http.Request, string) (AdmissionAuthorization, error) {
+					return admissionTestAuthorization(), nil
+				},
+			})
+			request := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(
+				`{"quote_id":"33333333-3333-4333-8333-333333333333"}`,
+			))
+			request.Header.Set("Idempotency-Key", "customer-order-admission-0001")
+			request.Header.Set("X-Request-ID", admissionTestRequest)
+			recorder := httptest.NewRecorder()
+
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != testCase.wantStatus {
+				t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+			}
+			if !strings.Contains(recorder.Body.String(), `"`+testCase.wantCode+`"`) {
+				t.Fatalf("body = %s, want code %q", recorder.Body.String(), testCase.wantCode)
+			}
+			if strings.Contains(recorder.Body.String(), "password") || strings.Contains(recorder.Body.String(), "secret") {
+				t.Fatalf("response leaked internal error: %s", recorder.Body.String())
+			}
+		})
+	}
+}
+
+func TestAdmissionHTTPHandlerRejectsMalformedOrTrailingJSON(t *testing.T) {
+	service := &admissionHTTPStub{}
+	handler := NewHTTPHandler(HTTPConfig{
+		Admission: service,
+		ScopeResolver: func(*http.Request, string) (AdmissionAuthorization, error) {
+			return admissionTestAuthorization(), nil
+		},
+	})
+	for _, body := range []string{
+		`{"quote_id":`,
+		`{"quote_id":"33333333-3333-4333-8333-333333333333"} {}`,
+		`{"quote_id":"33333333-3333-4333-8333-333333333333","extra":true}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/v1/customer/orders", strings.NewReader(body))
+		request.Header.Set("Idempotency-Key", "customer-order-admission-0001")
+		request.Header.Set("X-Request-ID", admissionTestRequest)
+		recorder := httptest.NewRecorder()
+
+		handler.ServeHTTP(recorder, request)
+
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("body=%q status=%d response=%s", body, recorder.Code, recorder.Body.String())
+		}
+	}
+	if service.calls != 0 {
+		t.Fatalf("service calls = %d", service.calls)
+	}
+}
+
+func TestCartHTTPReadAndReplaceUseServerSnapshot(t *testing.T) {
+	service := &cartHTTPStub{snapshot: cartTestSnapshot(2)}
+	handler := NewHTTPHandler(HTTPConfig{
+		Cart: service,
+		CartScopeResolver: func(_ *http.Request, capability string) (CartAuthorization, error) {
+			return CartAuthorization{
+				TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+				ActorType: "customer", Capability: capability,
+				StoreID:  "66666666-6666-4666-8666-666666666666",
+				OutletID: "77777777-7777-4777-8777-777777777777",
+			}, nil
+		},
+	})
+
+	read := httptest.NewRequest(http.MethodGet, "/v1/customer/cart", nil)
+	read.Header.Set("X-Request-ID", admissionTestRequest)
+	readRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(readRecorder, read)
+	if readRecorder.Code != http.StatusOK || service.readCalls != 1 ||
+		!strings.Contains(readRecorder.Body.String(), `"subtotal_paise":19800`) {
+		t.Fatalf("read status/body/calls = %d %s %d", readRecorder.Code, readRecorder.Body.String(), service.readCalls)
+	}
+
+	replace := httptest.NewRequest(http.MethodPut, "/v1/customer/cart", strings.NewReader(
+		`{"expected_version":1,"lines":[{"listing_id":"88888888-8888-4888-8888-888888888888","quantity":2}]}`,
+	))
+	replace.Header.Set("Idempotency-Key", "customer-cart-replace-0001")
+	replace.Header.Set("X-Request-ID", admissionTestRequest)
+	replaceRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(replaceRecorder, replace)
+	if replaceRecorder.Code != http.StatusOK || service.replaceCalls != 1 ||
+		service.command.ExpectedVersion != 1 ||
+		service.command.Lines[0].ListingID != "88888888-8888-4888-8888-888888888888" {
+		t.Fatalf("replace status/body/calls/command = %d %s %d %#v", replaceRecorder.Code, replaceRecorder.Body.String(), service.replaceCalls, service.command)
+	}
+}
+
+func TestCartHTTPReadReturnsTruthfulEmptyStateWithoutInventingCartIdentity(t *testing.T) {
+	service := &cartHTTPStub{snapshot: CartSnapshot{
+		State: "empty",
+		Lines: []CartLineSnapshot{},
+	}}
+	handler := NewHTTPHandler(HTTPConfig{
+		Cart: service,
+		CartScopeResolver: func(_ *http.Request, capability string) (CartAuthorization, error) {
+			return CartAuthorization{
+				TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+				ActorType: "customer", Capability: capability,
+				StoreID:  "66666666-6666-4666-8666-666666666666",
+				OutletID: "77777777-7777-4777-8777-777777777777",
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(http.MethodGet, "/v1/customer/cart", nil)
+	request.Header.Set("X-Request-ID", admissionTestRequest)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), `"cart_id"`) ||
+		!strings.Contains(recorder.Body.String(), `"state":"empty"`) ||
+		!strings.Contains(recorder.Body.String(), `"version":0`) {
+		t.Fatalf("empty cart response = %s", recorder.Body.String())
+	}
+}
+
+func TestFulfilmentHTTPUsesOnePersistedProjectionAndActionSurface(t *testing.T) {
+	mutation := &fulfilmentHTTPStub{result: FulfilmentResult{
+		OrderID: admissionTestOrderID, OrderNumber: "ZP-444444444444",
+		Status: "picking", CODDuePaise: 15500, TaskState: "claimed", Version: 2,
+	}}
+	read := &orderReadHTTPStub{results: []OrderProjection{{
+		OrderID: admissionTestOrderID, OrderNumber: "ZP-444444444444",
+		Status: "picking", PickerTaskID: "99999999-9999-4999-8999-999999999999",
+		PickerTaskState: "claimed",
+	}}}
+	handler := NewHTTPHandler(HTTPConfig{
+		Fulfilment: mutation,
+		FulfilmentScopeResolver: func(_ *http.Request, capability string) (FulfilmentAuthorization, error) {
+			return FulfilmentAuthorization{
+				TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+				ActorType: "picker", Capability: capability,
+			}, nil
+		},
+		OrderRead: read,
+		OrderReadScopeResolver: func(_ *http.Request, capability string) (OrderReadAuthorization, error) {
+			return OrderReadAuthorization{
+				TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+				ActorType: "picker", Capability: capability,
+			}, nil
+		},
+	})
+
+	queue := httptest.NewRequest(http.MethodGet, "/v1/picker/tasks", nil)
+	queue.Header.Set("X-Request-ID", admissionTestRequest)
+	queueRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(queueRecorder, queue)
+	if queueRecorder.Code != http.StatusOK ||
+		!strings.Contains(queueRecorder.Body.String(), `"picker_task_id":"99999999-9999-4999-8999-999999999999"`) ||
+		read.authorization.Capability != "picker.task.read" {
+		t.Fatalf("queue status/body/auth = %d %s %#v", queueRecorder.Code, queueRecorder.Body.String(), read.authorization)
+	}
+
+	claim := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/picker/orders/"+admissionTestOrderID+"/actions",
+		strings.NewReader(`{"action":"picker_claim"}`),
+	)
+	claim.Header.Set("Idempotency-Key", "picker-claim-order-0001")
+	claim.Header.Set("X-Request-ID", admissionTestRequest)
+	claimRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(claimRecorder, claim)
+	if claimRecorder.Code != http.StatusOK ||
+		mutation.authorization.Capability != "picker.task.claim" ||
+		mutation.command.Action != ActionPickerClaim ||
+		mutation.command.OrderID != admissionTestOrderID {
+		t.Fatalf("claim status/body/call = %d %s %#v %#v", claimRecorder.Code, claimRecorder.Body.String(), mutation.authorization, mutation.command)
+	}
+}
+
+func TestFulfilmentHTTPRejectsCrossSurfaceActionBeforeAuthorization(t *testing.T) {
+	mutation := &fulfilmentHTTPStub{}
+	resolverCalls := 0
+	handler := NewHTTPHandler(HTTPConfig{
+		Fulfilment: mutation,
+		FulfilmentScopeResolver: func(_ *http.Request, capability string) (FulfilmentAuthorization, error) {
+			resolverCalls++
+			return FulfilmentAuthorization{Capability: capability}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/picker/orders/"+admissionTestOrderID+"/actions",
+		strings.NewReader(`{"action":"rider_claim"}`),
+	)
+	request.Header.Set("Idempotency-Key", "cross-surface-action-0001")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusBadRequest || resolverCalls != 0 || mutation.calls != 0 {
+		t.Fatalf("status/resolver/mutation = %d/%d/%d body=%s", recorder.Code, resolverCalls, mutation.calls, recorder.Body.String())
+	}
+}
+
+type admissionHTTPStub struct {
+	calls         int
+	authorization AdmissionAuthorization
+	command       AdmissionCommand
+	result        AdmissionResult
+	err           error
+}
+
+type cartHTTPStub struct {
+	readCalls    int
+	replaceCalls int
+	command      CartReplaceCommand
+	snapshot     CartSnapshot
+}
+
+type fulfilmentHTTPStub struct {
+	calls         int
+	authorization FulfilmentAuthorization
+	command       FulfilmentCommand
+	result        FulfilmentResult
+	err           error
+}
+
+func (stub *fulfilmentHTTPStub) Apply(
+	_ context.Context,
+	authorization FulfilmentAuthorization,
+	command FulfilmentCommand,
+) (FulfilmentResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	stub.command = command
+	return stub.result, stub.err
+}
+
+type orderReadHTTPStub struct {
+	authorization OrderReadAuthorization
+	results       []OrderProjection
+	err           error
+}
+
+func (stub *orderReadHTTPStub) List(
+	_ context.Context,
+	authorization OrderReadAuthorization,
+	_ string,
+) ([]OrderProjection, error) {
+	stub.authorization = authorization
+	return stub.results, stub.err
+}
+
+func (stub *cartHTTPStub) Read(context.Context, CartAuthorization, string) (CartSnapshot, error) {
+	stub.readCalls++
+	return stub.snapshot, nil
+}
+
+func (stub *cartHTTPStub) Replace(
+	_ context.Context,
+	_ CartAuthorization,
+	command CartReplaceCommand,
+) (CartSnapshot, error) {
+	stub.replaceCalls++
+	stub.command = command
+	return stub.snapshot, nil
+}
+
+func (stub *admissionHTTPStub) Admit(
+	_ context.Context,
+	authorization AdmissionAuthorization,
+	command AdmissionCommand,
+) (AdmissionResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	stub.command = command
+	return stub.result, stub.err
+}

@@ -34,9 +34,11 @@ import (
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/mapping"
 	"github.com/zapna/core/internal/observability"
+	"github.com/zapna/core/internal/orderroot"
 	"github.com/zapna/core/internal/owneronboarding"
 	"github.com/zapna/core/internal/pagination"
 	"github.com/zapna/core/internal/ratelimit"
+	"github.com/zapna/core/internal/serviceability"
 	"github.com/zapna/core/internal/sourcetruth"
 	"github.com/zapna/core/internal/tenantscope"
 	"github.com/zapna/core/internal/uploads"
@@ -83,6 +85,19 @@ type Options struct {
 	CatalogVisibilityDataSource                  catalog.VisibilityDataSource
 	CatalogVisibilityRouteSecurityResolver       RouteSecurityResolver
 	CatalogGuardSnapshot                         catalog.CatalogGuardSnapshot
+	OrderAdmissionService                        orderroot.AdmissionAPI
+	OrderAdmissionRouteSecurityResolver          RouteSecurityResolver
+	CustomerCartService                          orderroot.CartAPI
+	CustomerCartRouteSecurityResolver            RouteSecurityResolver
+	FulfilmentService                            orderroot.FulfilmentAPI
+	FulfilmentRouteSecurityResolver              RouteSecurityResolver
+	OrderReadService                             orderroot.OrderReadAPI
+	OrderReadRouteSecurityResolver               RouteSecurityResolver
+	CustomerAddressService                       serviceability.ConfirmAPI
+	CustomerAddressRouteSecurityResolver         RouteSecurityResolver
+	CustomerLocationProvider                     serviceability.LocationProvider
+	OperatorServiceabilityPolicyService          serviceability.PolicyConfigurationAPI
+	OperatorServiceabilityPolicySecurityResolver RouteSecurityResolver
 	UploadCreator                                *uploads.UploadService
 	UploadFinalizer                              *uploads.UploadFinalizer
 	UploadAccess                                 *uploads.UploadAccessService
@@ -334,6 +349,9 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		securedHandler := withRouteSecurityControls(record, catalogRouteOptions, routeLimiter, catalogRuntimeHandler)
 		router.Get(catalogRoute.path, withRouteLifecycle(record, options, securedHandler))
 	}
+
+	registerOrderRootRoutes(router, routeRecords, options, routeLimiter, controlPlan)
+	registerCustomerAddressRoutes(router, routeRecords, options, routeLimiter, controlPlan)
 
 	catalogPublishRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/publish")]
 	registerRuntimeRouteControls(controlPlan, catalogPublishRecord,
@@ -1059,10 +1077,9 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	deviceEnrollmentHandler := authstepup.NewDeviceBindingEnrollmentHTTPHandler(options.DeviceBindingEnrollmentService)
 	deviceEnrollmentRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/session/device-bind")]
 	registerRuntimeRouteControls(controlPlan, deviceEnrollmentRecord,
-		runtimeControlEvidence(runtimeControlTenant, "authenticated_owner_tenant_context"),
+		runtimeControlEvidence(runtimeControlTenant, "handler_resolved_kratos_and_server_owned_scope"),
 		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
 		runtimeControlEvidence(runtimeControlIdempotency, "handler_required_key_and_durable_store"),
-		runtimeControlEvidence(runtimeControlObject, "owner_tenant_membership_and_capability"),
 		runtimeControlEvidence(runtimeControlAudit, "transactional_auth_security_event"),
 	)
 	router.Post("/v1/auth/session/device-bind", withRouteLifecycle(deviceEnrollmentRecord, options, withRouteSecurityControls(deviceEnrollmentRecord, options, routeLimiter, deviceEnrollmentHandler.Enroll)))
@@ -1344,6 +1361,334 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 		}
 	}
 	registerOperatorImportRoute(router, confirmationRecord, options, options.PublishedConfirmationRouteSecurityResolver, limiter, controlPlan, false, combinedListener, confirmationHandler)
+}
+
+func registerOrderRootRoutes(
+	router chi.Router,
+	routeRecords map[string]api.RouteRecord,
+	options Options,
+	limiter *ratelimit.Limiter,
+	controlPlan runtimeRouteControlPlan,
+) {
+	handler := orderroot.NewHTTPHandler(orderroot.HTTPConfig{
+		Admission:               options.OrderAdmissionService,
+		ScopeResolver:           orderAdmissionScopeFromRouteSecurity,
+		Cart:                    options.CustomerCartService,
+		CartScopeResolver:       cartScopeFromRouteSecurity,
+		Fulfilment:              options.FulfilmentService,
+		FulfilmentScopeResolver: fulfilmentScopeFromRouteSecurity,
+		OrderRead:               options.OrderReadService,
+		OrderReadScopeResolver:  orderReadScopeFromRouteSecurity,
+		Now:                     options.Now,
+	})
+	for _, route := range []struct {
+		method   string
+		path     string
+		resolver RouteSecurityResolver
+	}{
+		{method: http.MethodGet, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
+		{method: http.MethodPut, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
+		{method: http.MethodPost, path: "/v1/customer/orders", resolver: options.OrderAdmissionRouteSecurityResolver},
+		{method: http.MethodGet, path: "/v1/customer/orders", resolver: options.OrderReadRouteSecurityResolver},
+		{method: http.MethodGet, path: "/v1/operator/orders", resolver: options.OrderReadRouteSecurityResolver},
+		{method: http.MethodGet, path: "/v1/picker/tasks", resolver: options.OrderReadRouteSecurityResolver},
+		{method: http.MethodGet, path: "/v1/rider/delivery-tasks", resolver: options.OrderReadRouteSecurityResolver},
+		{method: http.MethodPost, path: "/v1/picker/orders/{order_id}/actions", resolver: options.FulfilmentRouteSecurityResolver},
+		{method: http.MethodPost, path: "/v1/rider/orders/{order_id}/actions", resolver: options.FulfilmentRouteSecurityResolver},
+	} {
+		record := routeRecords[routeKey(route.method, route.path)]
+		if strings.TrimSpace(record.Path) == "" {
+			panic("customer commerce runtime route record missing")
+		}
+		evidence := []runtimeRouteControlEvidence{
+			runtimeControlEvidence(runtimeControlTenant, record.TenantSource),
+			runtimeControlEvidence(runtimeControlRateLimit, record.RateLimitPolicyKey),
+			runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+		}
+		if runtimeRouteRequiresIdempotency(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, "orderroot_product_transaction"))
+		}
+		registerRuntimeRouteControls(controlPlan, record, evidence...)
+		routeOptions := options
+		if route.resolver != nil {
+			routeOptions.RouteSecurityResolver = route.resolver
+		}
+		secured := withProductTransactionalRouteSecurityControls(record, routeOptions, limiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			handler.ServeHTTP(w, r)
+		})
+		registered := withRouteLifecycle(record, options, secured)
+		switch record.Method {
+		case http.MethodGet:
+			router.Get(record.Path, registered)
+		case http.MethodPut:
+			router.Put(record.Path, registered)
+		case http.MethodPost:
+			router.Post(record.Path, registered)
+		default:
+			panic("customer commerce route method unsupported")
+		}
+	}
+}
+
+func registerCustomerAddressRoutes(
+	router chi.Router,
+	routeRecords map[string]api.RouteRecord,
+	options Options,
+	limiter *ratelimit.Limiter,
+	controlPlan runtimeRouteControlPlan,
+) {
+	const path = "/v1/customer/addresses/confirm"
+	record := routeRecords[routeKey(http.MethodPost, path)]
+	if strings.TrimSpace(record.Path) == "" {
+		panic("customer address runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, record,
+		runtimeControlEvidence(runtimeControlTenant, record.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, record.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+		runtimeControlEvidence(runtimeControlIdempotency, "serviceability_product_transaction"),
+	)
+	handler := serviceability.NewHTTPHandler(
+		options.CustomerAddressService,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	routeOptions := options
+	if options.CustomerAddressRouteSecurityResolver != nil {
+		routeOptions.RouteSecurityResolver = options.CustomerAddressRouteSecurityResolver
+	}
+	secured := withProductTransactionalRouteSecurityControls(record, routeOptions, limiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		handler.ServeHTTP(w, r)
+	})
+	router.Post(path, withRouteLifecycle(record, options, secured))
+
+	locationHandler := serviceability.NewLocationHTTPHandler(
+		options.CustomerLocationProvider,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	for _, locationPath := range []string{
+		"/v1/customer/locations/autocomplete",
+		"/v1/customer/locations/place-details",
+		"/v1/customer/locations/reverse-geocode",
+	} {
+		locationRecord := routeRecords[routeKey(http.MethodPost, locationPath)]
+		if strings.TrimSpace(locationRecord.Path) == "" {
+			panic("customer location runtime route record missing")
+		}
+		registerRuntimeRouteControls(controlPlan, locationRecord,
+			runtimeControlEvidence(runtimeControlTenant, locationRecord.TenantSource),
+			runtimeControlEvidence(runtimeControlRateLimit, locationRecord.RateLimitPolicyKey),
+			runtimeControlEvidence(runtimeControlAudit, locationRecord.AuditEvent),
+			runtimeControlEvidence(runtimeControlIdempotency, "request_key_required_no_provider_response_persistence"),
+		)
+		locationOptions := options
+		if options.CustomerAddressRouteSecurityResolver != nil {
+			locationOptions.RouteSecurityResolver = options.CustomerAddressRouteSecurityResolver
+		}
+		locationSecured := withRouteSecurityControls(
+			locationRecord,
+			locationOptions,
+			limiter,
+			func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+				locationHandler.ServeHTTP(w, r)
+			},
+		)
+		router.Post(
+			locationPath,
+			withRouteLifecycle(locationRecord, options, locationSecured),
+		)
+	}
+
+	const policyPath = "/v1/operator/serviceability/policy"
+	policyRecord := routeRecords[routeKey(http.MethodPut, policyPath)]
+	if strings.TrimSpace(policyRecord.Path) == "" {
+		panic("operator serviceability policy runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, policyRecord,
+		runtimeControlEvidence(runtimeControlTenant, policyRecord.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, policyRecord.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlAudit, policyRecord.AuditEvent),
+		runtimeControlEvidence(runtimeControlIdempotency, "serviceability_product_transaction"),
+	)
+	policyHandler := serviceability.NewPolicyHTTPHandler(
+		options.OperatorServiceabilityPolicyService,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	policyOptions := options
+	if options.OperatorServiceabilityPolicySecurityResolver != nil {
+		policyOptions.RouteSecurityResolver = options.OperatorServiceabilityPolicySecurityResolver
+	}
+	policySecured := withProductTransactionalRouteSecurityControls(
+		policyRecord,
+		policyOptions,
+		limiter,
+		func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			policyHandler.ServeHTTP(w, r)
+		},
+	)
+	router.Put(policyPath, withRouteLifecycle(policyRecord, options, policySecured))
+}
+
+// Product-transactional mutations own idempotency inside the same database
+// transaction as their business facts. The HTTP layer still enforces tenant,
+// capability, object and rate controls, but must not add a second replay store.
+func withProductTransactionalRouteSecurityControls(
+	record api.RouteRecord,
+	options Options,
+	limiter *ratelimit.Limiter,
+	next http.HandlerFunc,
+) http.HandlerFunc {
+	handler := next
+	if runtimeRouteRequiresObjectAuthorization(record) {
+		handler = withRouteObjectAuthorization(record, options, handler)
+	}
+	if runtimeRouteRequiresRateLimit(record) {
+		handler = withRouteRateLimit(record, options, limiter, func(r *http.Request) string {
+			policy, ok := routeRateLimitPolicy(record, options)
+			if !ok {
+				return clientIP(r.RemoteAddr) + ":" + record.Method + ":" + record.Path
+			}
+			return routeRateLimitBucketKey(policy, record, r)
+		}, handler)
+	}
+	if runtimeRouteRequiresAuthorization(record) {
+		handler = withRouteTenantAuthorization(record, options, handler)
+	}
+	return handler
+}
+
+func orderAdmissionScopeFromRouteSecurity(r *http.Request, capability string) (orderroot.AdmissionAuthorization, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return orderroot.AdmissionAuthorization{}, errors.New("tenant.required")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" || !security.Actor.HasCapability(capability) {
+		return orderroot.AdmissionAuthorization{}, errors.New("auth.capability_denied")
+	}
+	return orderroot.AdmissionAuthorization{
+		TenantID:   tenantID,
+		ActorID:    actorID,
+		ActorType:  actorType,
+		Capability: capability,
+	}, nil
+}
+
+func cartScopeFromRouteSecurity(r *http.Request, capability string) (orderroot.CartAuthorization, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return orderroot.CartAuthorization{}, errors.New("tenant.required")
+	}
+	storeID, err := catalogReadScopeValue(r, catalog.StoreIDHeader, "store_id")
+	if err != nil {
+		return orderroot.CartAuthorization{}, err
+	}
+	outletID, err := catalogReadScopeValue(r, catalog.OutletIDHeader, "outlet_id")
+	if err != nil {
+		return orderroot.CartAuthorization{}, err
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" ||
+		storeID == "" || outletID == "" || !security.Actor.HasCapability(capability) {
+		return orderroot.CartAuthorization{}, errors.New("auth.capability_denied")
+	}
+	return orderroot.CartAuthorization{
+		TenantID: tenantID, ActorID: actorID, ActorType: actorType,
+		Capability: capability, StoreID: storeID, OutletID: outletID,
+	}, nil
+}
+
+func fulfilmentScopeFromRouteSecurity(
+	r *http.Request,
+	capability string,
+) (orderroot.FulfilmentAuthorization, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return orderroot.FulfilmentAuthorization{}, errors.New("tenant.required")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" ||
+		!security.Actor.HasCapability(capability) {
+		return orderroot.FulfilmentAuthorization{}, errors.New("auth.capability_denied")
+	}
+	return orderroot.FulfilmentAuthorization{
+		TenantID: tenantID, ActorID: actorID,
+		ActorType: actorType, Capability: capability,
+	}, nil
+}
+
+func orderReadScopeFromRouteSecurity(
+	r *http.Request,
+	capability string,
+) (orderroot.OrderReadAuthorization, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return orderroot.OrderReadAuthorization{}, errors.New("tenant.required")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" ||
+		!security.Actor.HasCapability(capability) {
+		return orderroot.OrderReadAuthorization{}, errors.New("auth.capability_denied")
+	}
+	return orderroot.OrderReadAuthorization{
+		TenantID: tenantID, ActorID: actorID,
+		ActorType: actorType, Capability: capability,
+	}, nil
+}
+
+func serviceabilityScopeFromRouteSecurity(
+	r *http.Request,
+	capability string,
+) (serviceability.Authorization, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return serviceability.Authorization{}, errors.New("tenant.required")
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" ||
+		!security.Actor.HasCapability(capability) {
+		return serviceability.Authorization{}, errors.New("auth.capability_denied")
+	}
+	return serviceability.Authorization{
+		TenantID: tenantID, ActorID: actorID,
+		ActorType: actorType, Capability: capability,
+	}, nil
 }
 
 func registerOperatorImportRoute(router chi.Router, record api.RouteRecord, options Options, resolver RouteSecurityResolver, limiter *ratelimit.Limiter, controlPlan runtimeRouteControlPlan, internal bool, combinedListener bool, handler http.HandlerFunc) {

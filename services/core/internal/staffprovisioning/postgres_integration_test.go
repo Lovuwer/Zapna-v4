@@ -1,0 +1,262 @@
+//go:build integration
+
+package staffprovisioning
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
+)
+
+func TestPhase1StaffProvisioningPersistsExactCapabilitiesAndReplays(t *testing.T) {
+	pool := openStaffProvisioningIntegrationDatabase(t)
+	ctx := context.Background()
+	tenantID := uuid.NewString()
+	storeID := uuid.NewString()
+	outletID := uuid.NewString()
+	seedStaffProvisioningOutlet(t, ctx, pool, tenantID, storeID, outletID)
+
+	store := NewPostgresStore(pool, audit.NewPostgresWriter(pool))
+	mutation := integrationStaffMutation(tenantID, storeID, outletID, RolePicker)
+	result, err := store.Provision(ctx, mutation)
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if result.ActorID != mutation.ActorID || result.Replayed {
+		t.Fatalf("first result = %#v", result)
+	}
+
+	wantCapabilities := []string{
+		"picker.task.claim",
+		"picker.task.pack",
+		"picker.task.read",
+		"picker.task.update",
+	}
+	gotCapabilities := readStaffCapabilities(
+		t, ctx, pool, tenantID, mutation.ActorID,
+	)
+	if !equalStrings(gotCapabilities, wantCapabilities) {
+		t.Fatalf("capabilities = %v, want %v", gotCapabilities, wantCapabilities)
+	}
+
+	mutation.RequestID = uuid.NewString()
+	replayed, err := store.Provision(ctx, mutation)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replayed.ActorID != mutation.ActorID || !replayed.Replayed {
+		t.Fatalf("replay result = %#v", replayed)
+	}
+
+	conflict := mutation
+	conflict.RequestID = uuid.NewString()
+	conflict.RequestHash = bytes.Repeat([]byte{0x7a}, 32)
+	if _, err := store.Provision(ctx, conflict); !errors.Is(err, ErrConflict) {
+		t.Fatalf("mismatched replay error = %v", err)
+	}
+}
+
+func TestPhase1StaffProvisioningRejectsUnknownOutletAndAuditFailureRollsBack(t *testing.T) {
+	pool := openStaffProvisioningIntegrationDatabase(t)
+	ctx := context.Background()
+	tenantID := uuid.NewString()
+	storeID := uuid.NewString()
+	outletID := uuid.NewString()
+	seedStaffProvisioningOutlet(t, ctx, pool, tenantID, storeID, outletID)
+
+	unknownOutlet := integrationStaffMutation(
+		tenantID, storeID, uuid.NewString(), RoleRider,
+	)
+	store := NewPostgresStore(pool, audit.NewPostgresWriter(pool))
+	if _, err := store.Provision(ctx, unknownOutlet); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("unknown outlet error = %v", err)
+	}
+	assertStaffIdentityCount(t, ctx, pool, tenantID, unknownOutlet.ActorID, 0)
+
+	auditFailure := integrationStaffMutation(
+		tenantID, storeID, outletID, RoleRider,
+	)
+	store = NewPostgresStore(pool, failingStaffAuditWriter{})
+	if _, err := store.Provision(ctx, auditFailure); !errors.Is(err, audit.ErrAuditStoreUnavailable) {
+		t.Fatalf("audit failure error = %v", err)
+	}
+	assertStaffIdentityCount(t, ctx, pool, tenantID, auditFailure.ActorID, 0)
+}
+
+func openStaffProvisioningIntegrationDatabase(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		context.Background(),
+		migrationDirectory,
+		"phase1-staff",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+	return pool
+}
+
+func seedStaffProvisioningOutlet(
+	t *testing.T,
+	ctx context.Context,
+	pool any,
+	tenantID string,
+	storeID string,
+	outletID string,
+) {
+	t.Helper()
+	err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  tenantID,
+		RequestID: uuid.NewString(),
+		ActorID:   "service:phase1-staff-integration-seed",
+	}, func(ctx context.Context, tx db.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO public.store (tenant_id, store_id, name, status)
+			VALUES ($1::uuid, $2::uuid, 'Phase 1 staff integration store', 'active')
+		`, tenantID, storeID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO public.outlet (
+			  tenant_id, store_id, outlet_id, name, status
+			) VALUES (
+			  $1::uuid, $2::uuid, $3::uuid,
+			  'Phase 1 staff integration outlet', 'active'
+			)
+		`, tenantID, storeID, outletID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func integrationStaffMutation(
+	tenantID string,
+	storeID string,
+	outletID string,
+	role Role,
+) Mutation {
+	return Mutation{
+		ActorID:              uuid.NewString(),
+		TenantID:             tenantID,
+		StoreID:              storeID,
+		OutletID:             outletID,
+		Role:                 role,
+		KratosIdentityDigest: bytes.Repeat([]byte{0x41}, 32),
+		PhoneHMAC:            bytes.Repeat([]byte{0x42}, 32),
+		IdempotencyKeyHash:   bytes.Repeat([]byte{0x43}, 32),
+		RequestHash:          bytes.Repeat([]byte{0x44}, 32),
+		RequestID:            uuid.NewString(),
+	}
+}
+
+func readStaffCapabilities(
+	t *testing.T,
+	ctx context.Context,
+	pool any,
+	tenantID string,
+	actorID string,
+) []string {
+	t.Helper()
+	var capabilities []string
+	err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  tenantID,
+		RequestID: uuid.NewString(),
+		ActorID:   "service:phase1-staff-integration-read",
+	}, func(ctx context.Context, tx db.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT capability
+			FROM public.auth_actor_capability
+			WHERE actor_id = $1::uuid
+			  AND tenant_id = $2::uuid
+			  AND status = 'active'
+		`, actorID, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var capability string
+			if err := rows.Scan(&capability); err != nil {
+				return err
+			}
+			capabilities = append(capabilities, capability)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(capabilities)
+	return capabilities
+}
+
+func assertStaffIdentityCount(
+	t *testing.T,
+	ctx context.Context,
+	pool any,
+	tenantID string,
+	actorID string,
+	want int,
+) {
+	t.Helper()
+	var count int
+	err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  tenantID,
+		RequestID: uuid.NewString(),
+		ActorID:   "service:phase1-staff-integration-read",
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.auth_actor_identity
+			WHERE actor_id = $1::uuid
+		`, actorID).Scan(&count)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != want {
+		t.Fatalf("identity count = %d, want %d", count, want)
+	}
+}
+
+func equalStrings(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+type failingStaffAuditWriter struct{}
+
+func (failingStaffAuditWriter) WriteAuditTx(
+	context.Context,
+	db.Tx,
+	audit.Entry,
+) error {
+	return audit.ErrAuditStoreUnavailable
+}

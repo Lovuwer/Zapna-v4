@@ -1,8 +1,8 @@
 import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
-import appConfig from "../app.config.js";
-import { appMetadata } from "./app-metadata.js";
-import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
+import appConfig from "../app.config";
+import { appMetadata } from "./app-metadata";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage";
 
 export type CustomerAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -20,7 +20,7 @@ export interface CustomerAppRuntime {
 
 type CustomerLifecycleGlobal = {
   __ZAPNA_MOBILE_RUNTIME__?: Record<string, Partial<ZapnaMobileRuntimeConfig>>;
-  __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
+  __ZAPNA_MOBILE_POLICY__?: Record<string, CustomerAppRuntime>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
   __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
@@ -77,7 +77,8 @@ export async function bootstrapCustomerAppRuntime(runtime: ZapnaMobileRuntimeCon
   const authStorage = await createExpoSecureAuthStorage({ surface: "customer-app" });
   const appRuntime = createCustomerAppRuntime({
     ...runtime,
-    authToken: authStorage.getKratosNativeSessionToken
+    authToken: authStorage.getKratosNativeSessionToken,
+    deviceBindingProof: authStorage.getZapnaDeviceBindingProof
   });
   await appRuntime.policy.refresh("cold_start");
   installCustomerAppLifecycleHandlers(appRuntime);
@@ -186,6 +187,14 @@ export function disposeCustomerAppLifecycleHandlers(): void {
   if (target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__) {
     target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__.customer = [];
   }
+}
+
+export function getCustomerAppApiClient(): ZapnaApiClient {
+  const runtime = (globalThis as CustomerLifecycleGlobal).__ZAPNA_MOBILE_POLICY__?.customer;
+  if (!runtime) {
+    throw new Error("customer_api_runtime_unavailable");
+  }
+  return runtime.client;
 }
 
 function publishCustomerRuntimeConfig(runtime: ZapnaMobileRuntimeConfig): void {

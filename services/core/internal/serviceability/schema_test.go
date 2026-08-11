@@ -1,0 +1,46 @@
+package serviceability
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestServiceabilityMigrationKeepsScopeServerDerivedAndPIITenantScoped(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations",
+		"202608110023_v2_014_customer_address_serviceability.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"ALTER TABLE public.customer_address FORCE ROW LEVEL SECURITY",
+		"ALTER TABLE public.customer_serviceability_decision FORCE ROW LEVEL SECURITY",
+		"CREATE FUNCTION public.v2_014_configure_outlet_delivery_policy",
+		"CREATE FUNCTION public.v2_014_confirm_customer_address",
+		"CREATE FUNCTION public.v2_014_grant_customer_phase1_capabilities",
+		"selected_store.tenant_id = p_tenant_id",
+		"p_customer_actor_id::TEXT IS DISTINCT FROM",
+		"v_context_actor IS DISTINCT FROM p_actor_id::text",
+		"REVOKE ALL ON TABLE public.outlet_delivery_policy",
+		"REVOKE ALL ON FUNCTION public.v2_014_confirm_customer_address",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("migration missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"GRANT ALL",
+		"REFERENCES public.auth_actor_identity",
+		"FROM public.auth_actor_identity",
+		"CREATE TRIGGER v2_014_customer_phase1_capabilities",
+		"GRANT EXECUTE ON FUNCTION public.v2_014_confirm_customer_address(\n  UUID, UUID, UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT,\n  INTEGER, INTEGER, UUID, UUID, BIGINT, BIGINT, BOOLEAN, TIMESTAMPTZ\n) TO PUBLIC",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("migration contains forbidden authority %q", forbidden)
+		}
+	}
+}

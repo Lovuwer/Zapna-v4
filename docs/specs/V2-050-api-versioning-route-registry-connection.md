@@ -1,51 +1,23 @@
-# V2-050 — API Versioning Route Registry Connection
+spec_id: V2-050
+title: Phase 1 API Contracts And Generated Clients
+status: Active foundation; expansion frozen
+production_readiness: Required by every active client surface
+updated_at: 2026-08-10
 
-Status: active Phase 1 foundation amendment.
+# V2-050: Phase 1 API Contracts And Generated Clients
 
-## Scope
+All active external routes use the existing `/v1` registry, OpenAPI contracts,
+and generated `packages/api-client-ts` clients. Customer, operator, picker, and
+rider apps do not create duplicate handwritten commerce transports. Route
+authentication, capabilities, tenant derivation, idempotency, and error shapes
+remain server-owned.
 
-V2-050 owns the database-backed projection of every compiled Core HTTP route
-that participates in fail-closed startup reconciliation. Product
-specifications own route behavior; V2-050 records their accepted route
-metadata without changing that behavior.
+Phase 1 work adds only routes needed by the accepted single-supermarket
+journey. Contract generation and drift validation remain required whenever a
+route changes.
 
-For the current catalog implementation, V2-050 must register exactly:
-
-- `GET /v1/catalog/categories`;
-- `GET /v1/catalog/listings`;
-- `GET /v1/catalog/listings/{listing_id}`;
-- `POST /v1/operator/catalog/listings/{listing_id}/visibility`.
-
-The registry projection must match `api.RuntimeRouteRecords` for namespace,
-API major, schema version, lifecycle, auth class, idempotency requirement,
-force-upgrade policy, and kill-switch policy. Missing, extra, duplicate, or
-drifted rows fail startup reconciliation.
-
-## Ownership and safety
-
-- V2-024 remains the catalog behavior and data owner.
-- V2-050 may add only forward, expand-only registry rows for these existing
-  routes.
-- The `/v1/catalog` rows use the existing catalog namespace. The visibility
-  row uses the existing operator namespace.
-- This amendment creates no route, handler, OpenAPI operation, generated
-  client member, capability, product persistence, feature flag, or release
-  approval.
-- It does not enable V2-024 public catalog reads, operator visibility,
-  ordering, legacy HTTP cutover, or production rollout.
-- V2-048 is not a dependency.
-
-## Acceptance
-
-- One forward-only migration adds the four exact rows with unique IDs.
-- A focused contract test proves registry/runtime parity.
-- A database-backed integration test applies the clean chain through
-  `integrationdb.OpenMigratedHead`, then reconciles the real compiled Core and
-  OpenAPI inventories against that migrated registry with zero mismatches.
-- Any pre-existing conflicting route key or route-version ID fails migration
-  instead of being overwritten.
-- The migration also applies through the existing V2-029 disposable migrator
-  authority before its integrated host is relaunched.
-- Core startup reconciliation passes without warning mode or bypass.
-- Independent review finds no valid P0-P2 scope, security, migration, or
-  reconciliation defect.
+Additional API version families, compatibility gateways, feature/kill-switch
+platforms, client-lifecycle telemetry, consumer registries, schema federation,
+deprecation automation, and generalized connection policy are deferred.
+Existing route/client safety must not be weakened, but it should not be
+expanded unless it unblocks the real vertical flow.

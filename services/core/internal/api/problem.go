@@ -132,6 +132,8 @@ func ProblemCodeSpecs() []ProblemCodeSpec {
 		importParserProblemCodeSpecs(),
 		operatorImportProblemCodeSpecs(),
 		ownerOnboardingProblemCodeSpecs(),
+		orderRootProblemCodeSpecs(),
+		serviceabilityProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
 }
@@ -145,8 +147,33 @@ func ProblemEnvelopeCodeSpecs() []ProblemCodeSpec {
 		importParserProblemCodeSpecs(),
 		operatorImportProblemCodeSpecs(),
 		ownerOnboardingProblemCodeSpecs(),
+		orderRootProblemCodeSpecs(),
+		serviceabilityProblemCodeSpecs(),
 		V2026AuthProblemCodeSpecs(),
 	)
+}
+
+func orderRootProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "cart.version_conflict", Title: "Cart changed", Status: 409, Retryable: true, Detail: "The cart version no longer matches."},
+		{Code: "cart.catalog_changed", Title: "Product unavailable", Status: 409, Detail: "A selected product is no longer customer-visible or orderable."},
+		{Code: "cart.stock_changed", Title: "Stock changed", Status: 409, Detail: "A selected quantity is no longer available."},
+		{Code: "order.quote_stale", Title: "Checkout quote changed", Status: 409, Retryable: true, Detail: "The checkout quote is stale and must be refreshed."},
+		{Code: "order.insufficient_stock", Title: "Stock changed", Status: 409, Detail: "One or more cart lines no longer have enough stock."},
+		{Code: "order.window_unavailable", Title: "Delivery window unavailable", Status: 409, Retryable: true, Detail: "The selected delivery window is no longer available."},
+		{Code: "order.cart_changed", Title: "Cart changed", Status: 409, Retryable: true, Detail: "The cart changed after checkout preview."},
+		{Code: "order.catalog_changed", Title: "Product changed", Status: 409, Retryable: true, Detail: "A product, price, image, or orderability fact changed after checkout preview."},
+		{Code: "order.lifecycle_invalid_transition", Title: "Order state changed", Status: 409, Retryable: true, Detail: "The requested fulfilment action is no longer legal for this order state."},
+		{Code: "order.cod_mismatch", Title: "COD amount mismatch", Status: 409, Detail: "The collected cash amount must exactly match the current COD due."},
+		{Code: "order.cod_required", Title: "COD collection required", Status: 409, Detail: "Exact COD collection must be recorded before delivery."},
+	}
+}
+
+func serviceabilityProblemCodeSpecs() []ProblemCodeSpec {
+	return []ProblemCodeSpec{
+		{Code: "serviceability.policy_unready", Title: "Delivery area unavailable", Status: 503, Retryable: true, Detail: "The pilot outlet delivery area is not configured."},
+		{Code: "serviceability.location_provider_unavailable", Title: "Location search unavailable", Status: 503, Retryable: true, Detail: "Google-assisted location search is temporarily unavailable."},
+	}
 }
 
 func ownerOnboardingProblemCodeSpecs() []ProblemCodeSpec {

@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./auth-step-up-actions": "./src/auth-step-up-actions.js",
+    "./native-phone-code-auth": "./src/native-phone-code-auth.ts",
     "./native-secure-auth-storage": "./src/native-secure-auth-storage.js"
   },
   "scripts": {

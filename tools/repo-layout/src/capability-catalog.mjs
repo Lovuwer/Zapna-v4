@@ -104,7 +104,8 @@ export async function buildAgentContext(root, query, options = {}) {
     .filter((candidate) => candidate.score >= MIN_CANDIDATE_SCORE)
     .filter((candidate) => candidateMatchesPathScope(candidate, query.path))
     .sort(compareCandidates);
-  const candidates = scored.slice(0, 3).map(toContextCandidate);
+  const candidates = scored.slice(0, 3).map((candidate) =>
+    toContextCandidate(candidate, query));
   const warnings = [];
 
   if (candidates.length === 0) warnings.push("no_match");
@@ -617,6 +618,95 @@ async function validateModule(root, module) {
       }
       requiredString(capability?.scope, "capabilities[].scope", manifestPath, errors);
       requiredEnum(capability?.ownership, OWNERSHIP_MODES, "capabilities[].ownership", manifestPath, errors);
+      if (capability?.public_entry_points !== undefined) {
+        if (!Array.isArray(capability.public_entry_points)
+          || capability.public_entry_points.length === 0) {
+          errors.push(issue(
+            "CATALOG_CAPABILITY_ENTRY_POINTS_MISSING",
+            `capability ${capability?.id ?? "unknown"} public_entry_points must contain at least one item`,
+            manifestPath,
+          ));
+        } else {
+          for (const entry of capability.public_entry_points) {
+            await validateSymbolPath(
+              root,
+              entry,
+              `capability ${capability.id} public entry point`,
+              manifestPath,
+              errors,
+            );
+          }
+        }
+      }
+      if (capability?.preferred_example !== undefined) {
+        await validateSymbolPath(
+          root,
+          capability.preferred_example,
+          `capability ${capability.id} preferred example`,
+          manifestPath,
+          errors,
+        );
+      }
+      if (capability?.focused_checks !== undefined) {
+        stringArray(
+          capability.focused_checks,
+          `capability ${capability.id} focused_checks`,
+          manifestPath,
+          errors,
+          { nonEmpty: true },
+        );
+        for (const command of array(capability.focused_checks)) {
+          await validateFocusedCheck(root, module, command, manifestPath, errors);
+        }
+      }
+      if (capability?.authority !== undefined) {
+        if (!Array.isArray(capability.authority) || capability.authority.length === 0) {
+          errors.push(issue(
+            "CATALOG_CAPABILITY_AUTHORITY_MISSING",
+            `capability ${capability?.id ?? "unknown"} authority must contain at least one item`,
+            manifestPath,
+          ));
+        } else {
+          for (const authority of capability.authority) {
+            requiredString(
+              authority?.path,
+              `capability ${capability.id} authority[].path`,
+              manifestPath,
+              errors,
+            );
+            requiredEnum(
+              authority?.kind,
+              AUTHORITY_KINDS,
+              `capability ${capability.id} authority[].kind`,
+              manifestPath,
+              errors,
+            );
+            const path = normalizeRepoPath(authority?.path);
+            if (path === "specs" || path.startsWith("specs/")) {
+              errors.push(issue(
+                "CATALOG_LEGACY_AUTHORITY",
+                `legacy specification cannot be current authority: ${path}`,
+                manifestPath,
+              ));
+              continue;
+            }
+            if (authority?.kind === "current-spec" && !path.startsWith("docs/specs/")) {
+              errors.push(issue(
+                "CATALOG_CURRENT_SPEC_PATH",
+                `current-spec authority must be under docs/specs: ${path}`,
+                manifestPath,
+              ));
+            }
+            if (isSafeRepoPath(path) && !(await exists(join(root, ...path.split("/"))))) {
+              errors.push(issue(
+                "CATALOG_AUTHORITY_NOT_FOUND",
+                `authority path does not exist: ${path}`,
+                manifestPath,
+              ));
+            }
+          }
+        }
+      }
     }
   }
 
@@ -774,6 +864,7 @@ function scoreModule(module, query) {
   const tokens = tokenize(intent);
   let score = 0;
   const reasons = [];
+  const matchedCapabilityIDs = new Set();
   const add = (points, reason) => {
     score += points;
     if (reason && !reasons.includes(reason)) reasons.push(reason);
@@ -787,9 +878,17 @@ function scoreModule(module, query) {
   }
 
   for (const capability of module.capabilities) {
-    if (phraseMatches(intent, capability.id)) add(100, `capability ${capability.id}`);
+    if (phraseMatches(intent, capability.id)) {
+      add(100, `capability ${capability.id}`);
+      matchedCapabilityIDs.add(capability.id);
+    }
+    const idOverlap = tokenOverlap(tokens, tokenize(capability.id));
+    const scopeOverlap = tokenOverlap(tokens, tokenize(capability.scope));
     const overlap = tokenOverlap(tokens, tokenize(`${capability.id} ${capability.scope}`));
-    if (overlap > 0) add(overlap * 18, `capability terms for ${capability.id}`);
+    if (idOverlap > 0 || scopeOverlap >= 2) {
+      add(overlap * 18, `capability terms for ${capability.id}`);
+      matchedCapabilityIDs.add(capability.id);
+    }
   }
   for (const alias of module.aliases) {
     if (phraseMatches(intent, alias)) add(75, `alias "${alias}"`);
@@ -816,6 +915,7 @@ function scoreModule(module, query) {
     module,
     score,
     reasons,
+    matchedCapabilityIDs: [...matchedCapabilityIDs],
   };
 }
 
@@ -826,24 +926,90 @@ function compareCandidates(left, right) {
 function candidateMatchesPathScope(candidate, queryPath) {
   if (!queryPath) return true;
   const normalizedQueryPath = normalizeRepoPath(queryPath);
+  const modulePath = normalizeRepoPath(candidate.module.path);
+  if (normalizedQueryPath === modulePath
+    || normalizedQueryPath.startsWith(`${modulePath}/`)) {
+    return true;
+  }
+  const nonSpecificationReasons = candidate.reasons.filter((reason) =>
+    !reason.startsWith("specification "));
+  if (nonSpecificationReasons.length === 0) return false;
   const queryRoot = normalizedQueryPath.split("/")[0];
-  const moduleRoot = normalizeRepoPath(candidate.module.path).split("/")[0];
-  return queryRoot === moduleRoot || candidate.reasons.some(isDirectMatchReason);
+  const moduleRoot = modulePath.split("/")[0];
+  return queryRoot === moduleRoot
+    || nonSpecificationReasons.some(isDirectMatchReason);
 }
 
-function toContextCandidate(candidate) {
+function uniqueSymbolPaths(values) {
+  const seen = new Set();
+  return values.filter((value) => {
+    const key = `${normalizeRepoPath(value?.path)}#${value?.symbol ?? ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function toContextCandidate(candidate, query) {
+  const queryPath = normalizeRepoPath(query.path);
+  const pathMatchedCapabilities = queryPath
+    ? candidate.module.capabilities.filter((capability) =>
+      array(capability.public_entry_points).some((entry) =>
+        normalizeRepoPath(entry.path) === queryPath))
+    : [];
+  const matchedCapabilities = candidate.matchedCapabilityIDs.length > 0
+    ? candidate.module.capabilities.filter((capability) =>
+      candidate.matchedCapabilityIDs.includes(capability.id))
+    : pathMatchedCapabilities.length > 0
+      ? pathMatchedCapabilities
+      : candidate.module.capabilities;
+  const capabilityEntryPoints = uniqueSymbolPaths(
+    matchedCapabilities.flatMap((capability) => array(capability.public_entry_points)),
+  );
+  const pathEntryPoints = queryPath
+    ? candidate.module.public_entry_points.filter((entry) =>
+      normalizeRepoPath(entry.path) === queryPath)
+    : [];
+  const publicEntryPoints = capabilityEntryPoints.length > 0
+    ? capabilityEntryPoints
+    : pathEntryPoints.length > 0
+      ? pathEntryPoints
+      : candidate.module.public_entry_points;
+  const preferredExample = matchedCapabilities
+    .map((capability) => capability.preferred_example)
+    .find(Boolean)
+    ?? candidate.module.preferred_example;
+  const capabilityChecks = [
+    ...new Set(
+      matchedCapabilities.flatMap((capability) => array(capability.focused_checks)),
+    ),
+  ];
+  const capabilityAuthority = [
+    ...new Map(
+      matchedCapabilities
+        .flatMap((capability) => array(capability.authority))
+        .map((authority) => [
+          `${normalizeRepoPath(authority.path)}#${authority.kind}`,
+          authority,
+        ]),
+    ).values(),
+  ];
   return {
     module_id: candidate.module.id,
     path: candidate.module.path,
     owner: candidate.module.owner,
     summary: candidate.module.summary,
-    capability_ids: candidate.module.capabilities.map((capability) => capability.id),
+    capability_ids: matchedCapabilities.map((capability) => capability.id),
     confidence: candidate.score >= 100 ? "high" : candidate.score >= 40 ? "medium" : "low",
     match_reasons: candidate.reasons.slice(0, 5),
-    public_entry_points: candidate.module.public_entry_points,
-    preferred_example: candidate.module.preferred_example,
-    authority: candidate.module.authority,
-    focused_checks: candidate.module.focused_checks,
+    public_entry_points: publicEntryPoints,
+    preferred_example: preferredExample,
+    authority: capabilityAuthority.length > 0
+      ? capabilityAuthority
+      : candidate.module.authority,
+    focused_checks: capabilityChecks.length > 0
+      ? capabilityChecks
+      : candidate.module.focused_checks,
   };
 }
 

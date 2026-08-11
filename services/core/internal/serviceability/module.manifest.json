@@ -1,0 +1,148 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.serviceability",
+  "path": "services/core/internal/serviceability",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Commerce",
+  "summary": "Server-mediated Google location selection, single-outlet radius configuration, persisted customer addresses, and server-authoritative serviceability decisions.",
+  "aliases": [
+    "customer address",
+    "delivery radius",
+    "serviceability",
+    "map pin",
+    "outlet center",
+    "Google Places",
+    "reverse geocode"
+  ],
+  "capabilities": [
+    {
+      "id": "customer.address-serviceability",
+      "scope": "confirmed customer address persistence and server-side radius decision",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/serviceability/service.go",
+          "symbol": "ConfirmAddress"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/serviceability/http_test.go",
+        "symbol": "TestConfirmAddressHTTPUsesAuthenticatedScopeAndReturnsServerScope"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-067-customer-context-profile-and-addresses.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/serviceability"
+      ]
+    },
+    {
+      "id": "customer.google-location",
+      "scope": "server-mediated India-only Google Places autocomplete, place details, and reverse geocoding",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/serviceability/google_provider.go",
+          "symbol": "NewGoogleLocationProvider"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/serviceability/google_provider_test.go",
+        "symbol": "TestGoogleLocationProviderPlaceDetailsReturnsEditableIndianAddress"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/serviceability -run '^(TestGoogleLocationProvider|TestLocationHTTPHandler)'"
+      ]
+    },
+    {
+      "id": "operator.serviceability-policy",
+      "scope": "authenticated configuration of the sole pilot outlet center and delivery radius",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/serviceability/service.go",
+          "symbol": "ConfigurePolicy"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/serviceability/http_test.go",
+        "symbol": "TestConfigurePolicyHTTPDerivesScopeAndReturnsServerOutlet"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-013-operator-dashboard-base.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/serviceability"
+      ]
+    }
+  ],
+  "does_not_own": [
+    "catalog publication",
+    "delivery route optimization",
+    "order admission"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/serviceability/service.go",
+      "symbol": "ConfirmAddress"
+    },
+    {
+      "path": "services/core/internal/serviceability/service.go",
+      "symbol": "ConfigurePolicy"
+    },
+    {
+      "path": "services/core/internal/serviceability/google_provider.go",
+      "symbol": "NewGoogleLocationProvider"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/serviceability/http_test.go",
+    "symbol": "TestConfirmAddressHTTPUsesAuthenticatedScopeAndReturnsServerScope"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-067-customer-context-profile-and-addresses.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/serviceability"
+  ]
+}

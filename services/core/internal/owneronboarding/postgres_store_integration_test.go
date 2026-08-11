@@ -380,6 +380,14 @@ func TestInitialOwnerInvitationUpgradeFromApplied013RepairsAuthority(t *testing.
 	}
 }
 
+type customerDeviceEnrollmentEvidenceResolver struct {
+	resolved authstepup.ResolvedSessionEvidence
+}
+
+func (r customerDeviceEnrollmentEvidenceResolver) ResolveSessionEvidence(context.Context, authstepup.SessionEvidenceRequest) (authstepup.ResolvedSessionEvidence, error) {
+	return r.resolved, nil
+}
+
 func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
 		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
@@ -652,6 +660,138 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		outletID,
 		"owner.signup.complete.v1",
 		completed.State,
+	)
+
+	customerNow := time.Now().UTC().Truncate(time.Second)
+	customerHasher, err := authstepup.NewReferenceHasher(
+		[]byte("customer-bootstrap-test-hmac-key!"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerStore := authstepup.NewPostgresAdapterContextStore(pool)
+	customerEnrollment := &authstepup.DeviceBindingEnrollmentService{
+		EvidenceResolver: customerDeviceEnrollmentEvidenceResolver{
+			resolved: authstepup.ResolvedSessionEvidence{
+				Evidence: authstepup.KratosEvidence{
+					KratosIdentityID:   "kratos-customer-integration-identity",
+					RawKratosSessionID: "kratos-customer-integration-session",
+					AssuranceLevel:     authstepup.AssuranceLevel1,
+					AuthTime:           customerNow.Add(-time.Minute),
+					AuthenticatedAt:    customerNow.Add(-time.Minute),
+					ExpiresAt:          customerNow.Add(time.Hour),
+					ActiveMethods:      []authstepup.ProofMethod{authstepup.ProofMethodOTP},
+					IdentityState:      authstepup.IdentityStateActive,
+					SessionState:       authstepup.SessionStateActive,
+				},
+			},
+		},
+		Store:               customerStore,
+		ReferenceHasher:     customerHasher,
+		SecurityEventWriter: audit.NewPostgresWriter(pool),
+		IdempotencyStore:    idempotency.NewPostgresStore(pool),
+		CustomerTenantID:    completed.TenantID,
+		Now:                 func() time.Time { return customerNow },
+		NewEventID: func() string {
+			return "10000000-0000-4000-8000-000000000042"
+		},
+	}
+	customerSecret := base64.RawURLEncoding.EncodeToString(
+		bytes.Repeat([]byte{0x62}, sha256.Size),
+	)
+	customerRequest := authstepup.DeviceBindingEnrollmentRequest{
+		ClientSurface:       authstepup.CustomerAppClientSurface,
+		DeviceBindingID:     "10000000-0000-4000-8000-000000000043",
+		DeviceBindingSecret: customerSecret,
+		AppVersion:          "customer-app-integration",
+		RuntimeVersion:      "expo-android",
+		RawSessionEvidence:  "opaque-native-session",
+		RequestID:           "10000000-0000-4000-8000-000000000044",
+		Method:              "POST",
+		Path:                "/v1/auth/session/device-bind",
+		IdempotencyKey:      "customer-device-bootstrap-integration-1",
+	}
+	customerRequest.Body, err = json.Marshal(customerRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerResponse, err := customerEnrollment.EnrollDevice(ctx, customerRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if customerResponse.ClientSurface != authstepup.CustomerAppClientSurface ||
+		customerResponse.DeviceBindingID != customerRequest.DeviceBindingID {
+		t.Fatalf("customer enrollment response = %#v", customerResponse)
+	}
+	customerIdentityDigest, err := customerHasher.KratosIdentityDigest(
+		"kratos-customer-integration-identity",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerActor, customerActorDecision, err := customerStore.LookupActiveActorByKratosIdentityHash(
+		ctx,
+		customerIdentityDigest,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !customerActorDecision.Allowed ||
+		customerActor.ActorType != authstepup.ActorTypeCustomer {
+		t.Fatalf(
+			"customer actor/decision = %#v/%#v",
+			customerActor,
+			customerActorDecision,
+		)
+	}
+	customerCapabilities, err := customerStore.CurrentCapabilitySnapshot(
+		ctx,
+		customerActor,
+		completed.TenantID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !customerCapabilities.RequireExactCapability("auth.session.context").Allowed {
+		t.Fatalf("customer capability snapshot = %#v", customerCapabilities)
+	}
+	customerSecretDigest, err := customerHasher.DeviceBindingSecretDigest(
+		customerRequest.DeviceBindingID,
+		customerSecret,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	customerDevice, customerDeviceDecision, err := customerStore.LookupActiveDevice(
+		ctx,
+		customerActor,
+		completed.TenantID,
+		authstepup.DeviceBindingProof{
+			DeviceBindingID: customerRequest.DeviceBindingID,
+			SecretHash:      customerSecretDigest,
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !customerDeviceDecision.Allowed ||
+		customerDevice.DeviceBindingID != customerRequest.DeviceBindingID {
+		t.Fatalf(
+			"customer device/decision = %#v/%#v",
+			customerDevice,
+			customerDeviceDecision,
+		)
+	}
+	customerReplay, err := customerEnrollment.EnrollDevice(ctx, customerRequest)
+	if err != nil || !customerReplay.Replayed {
+		t.Fatalf("customer enrollment replay = %#v, err=%v", customerReplay, err)
+	}
+	t.Logf(
+		"component_stage=customer-session-bound tenant_id=%s actor_id=%s device_binding_id=%s client_surface=%s",
+		completed.TenantID,
+		customerActor.ActorID,
+		customerDevice.DeviceBindingID,
+		customerResponse.ClientSurface,
 	)
 
 	if _, err := pool.Exec(ctx, `

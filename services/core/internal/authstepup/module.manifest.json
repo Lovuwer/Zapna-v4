@@ -5,30 +5,115 @@
   "kind": "service-module",
   "status": "active",
   "owner": "Backend/Auth",
-  "summary": "Authentication proof, protected-action step-up, India phone normalization, OTP delivery decisions, and support recovery.",
+  "summary": "Authentication proof, Kratos session and actor resolution, exact tenant capability context, trusted-device proof, protected-action step-up, India phone normalization, and OTP delivery decisions.",
   "aliases": [
     "OTP",
     "send OTP",
     "MSG91",
     "step up",
-    "phone authentication"
+    "phone authentication",
+    "session context",
+    "Kratos session",
+    "device binding",
+    "capability snapshot"
   ],
   "capabilities": [
     {
       "id": "notification.transactional-otp",
       "scope": "authentication and protected-action proofs",
-      "ownership": "exclusive"
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/authstepup/otp_handlers.go",
+          "symbol": "SendOTP"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/authstepup/otp_handlers_test.go",
+        "symbol": "TestOTPSendChecksRateLimitAndRiskBeforeAccountLookup"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/authstepup -run '^TestOTPSendChecksRateLimitAndRiskBeforeAccountLookup$'"
+      ]
+    },
+    {
+      "id": "auth.identity-session",
+      "scope": "Kratos session evidence, Zapna actor binding, rotation and revocation",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/authstepup/session_handlers.go",
+          "symbol": "SessionContext"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/authstepup/session_handlers_test.go",
+        "symbol": "TestSessionContextReturnsSafeZapnaPublicContext"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/authstepup -run '^TestSessionContext'"
+      ]
+    },
+    {
+      "id": "auth.capability-context",
+      "scope": "tenant membership, exact leaf capability snapshots, device proof and step-up",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/authstepup/adapter_context_store.go",
+          "symbol": "ValidateAdapterContext"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/authstepup/authorizer_test.go",
+        "symbol": "TestAuthorizerRequiresExactCapabilityNotDisplayRole"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/authstepup -run '^(TestAuthorizerRequiresExactCapabilityNotDisplayRole|TestDeviceBindingEnrollment)'"
+      ]
     }
   ],
   "does_not_own": [
     "marketing notifications",
     "push notification platform",
-    "general-purpose messaging"
+    "general-purpose messaging",
+    "initial owner eligibility and invitation authority",
+    "product route authorization policy"
   ],
   "public_entry_points": [
     {
       "path": "services/core/internal/authstepup/otp_handlers.go",
       "symbol": "SendOTP"
+    },
+    {
+      "path": "services/core/internal/authstepup/session_handlers.go",
+      "symbol": "SessionContext"
+    },
+    {
+      "path": "services/core/internal/authstepup/adapter_context_store.go",
+      "symbol": "ValidateAdapterContext"
     }
   ],
   "preferred_example": {
@@ -36,6 +121,10 @@
     "symbol": "TestOTPSendChecksRateLimitAndRiskBeforeAccountLookup"
   },
   "authority": [
+    {
+      "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+      "kind": "current-spec"
+    },
     {
       "path": "docs/specs/V2-011-notifications-module-msg91-twilio-fcm-mailgun.md",
       "kind": "current-spec"

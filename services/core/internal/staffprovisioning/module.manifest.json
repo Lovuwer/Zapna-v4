@@ -1,0 +1,75 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.staff-provisioning",
+  "path": "services/core/internal/staffprovisioning",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Identity",
+  "summary": "Private audited provisioning of the fixed Phase 1 operator, picker, and rider identities for one pilot outlet.",
+  "aliases": [
+    "pilot staff command",
+    "picker account provisioning",
+    "rider account provisioning",
+    "operator account provisioning"
+  ],
+  "capabilities": [
+    {
+      "id": "staff.phase1-provisioning",
+      "scope": "private one-outlet operator, picker, and rider identity plus exact capability creation",
+      "ownership": "exclusive",
+      "public_entry_points": [
+        {
+          "path": "services/core/internal/staffprovisioning/service.go",
+          "symbol": "NewService"
+        }
+      ],
+      "preferred_example": {
+        "path": "services/core/internal/staffprovisioning/service_test.go",
+        "symbol": "TestStaffProvisioningCreatesInactiveIdentityCommitsSafeBindingThenActivates"
+      },
+      "authority": [
+        {
+          "path": "docs/specs/V2-013-operator-dashboard-base.md",
+          "kind": "current-spec"
+        },
+        {
+          "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+          "kind": "current-spec"
+        }
+      ],
+      "focused_checks": [
+        "go -C services/core test ./internal/staffprovisioning"
+      ]
+    }
+  ],
+  "does_not_own": [
+    "initial owner invitation",
+    "public supermarket registration",
+    "staff CRUD UI",
+    "runtime authorization inference",
+    "picker or rider task state"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/staffprovisioning/service.go",
+      "symbol": "NewService"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/staffprovisioning/service_test.go",
+    "symbol": "TestStaffProvisioningCreatesInactiveIdentityCommitsSafeBindingThenActivates"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-013-operator-dashboard-base.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/staffprovisioning"
+  ]
+}

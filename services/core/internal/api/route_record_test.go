@@ -763,6 +763,22 @@ func TestSessionContextRouteRequiresV2004IdempotencyScope(t *testing.T) {
 	}
 }
 
+func TestDeviceBindingEnrollmentDerivesCustomerOrOwnerAuthorityInsideHandler(t *testing.T) {
+	record := authDeviceBindingEnrollRouteRecord()
+	if record.TenantSource != TenantSourceNone ||
+		record.ObjectPredicate != "none" ||
+		record.AuthAudience != "customer_or_staff" ||
+		record.Capability != "auth.session.device_binding.enroll" {
+		t.Fatalf("device enrollment route authority = %#v", record)
+	}
+	if !record.MobileImpactRequired {
+		t.Fatal("customer device enrollment must remain a mobile-impact contract")
+	}
+	if err := ValidateRouteRecord(record); err != nil {
+		t.Fatalf("device enrollment route metadata must validate: %v", err)
+	}
+}
+
 func TestV2050CatalogRouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
 	const migrationName = "202608030050_v2_050_catalog_route_registry.sql"
 	migrationPath := filepath.Join("..", "..", "migrations", migrationName)

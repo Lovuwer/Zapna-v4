@@ -12,15 +12,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/zapna/core/internal/audit"
+	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/db"
 	"github.com/zapna/core/internal/idempotency"
 )
 
 const (
 	OperatorWebClientSurface                       = "operator_web"
+	CustomerAppClientSurface                       = "customer_app"
+	PickerAppClientSurface                         = "picker_app"
+	RiderAppClientSurface                          = "rider_app"
 	CapabilityInitialOperatorOwner                 = "operator.owner"
 	DefaultDeviceBindingEnrollmentIdempotencyScope = "auth.session.device_binding.enroll.v1"
 )
+
+var customerActorNamespace = uuid.MustParse("5e5154c9-f1e0-4b0f-b6f5-3417026b2c2b")
 
 type DeviceBindingEnrollmentAPI interface {
 	EnrollDevice(context.Context, DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error)
@@ -61,10 +67,25 @@ type DeviceBindingEnrollmentMutation struct {
 	Completion      AdapterContextIdempotencyCompletion
 }
 
+type CustomerDeviceBindingEnrollmentMutation struct {
+	Actor                ActorBinding
+	TenantID             string
+	KratosIdentityDigest []byte
+	DeviceBindingID      string
+	SecretDigest         []byte
+	ClientSurface        string
+	AppVersion           string
+	RuntimeVersion       string
+	RequestID            string
+	Event                audit.SecurityEvent
+	Completion           AdapterContextIdempotencyCompletion
+}
+
 type DeviceBindingEnrollmentStore interface {
 	LookupActiveActorByKratosIdentityHash(context.Context, []byte) (ActorBinding, AuthorizationDecision, error)
 	CurrentCapabilitySnapshot(context.Context, ActorBinding, string) (CapabilitySnapshot, error)
 	CreateDeviceBinding(context.Context, audit.SecurityEventTxWriter, DeviceBindingEnrollmentMutation) error
+	CreateCustomerDeviceBinding(context.Context, audit.SecurityEventTxWriter, CustomerDeviceBindingEnrollmentMutation) error
 }
 
 type DeviceBindingEnrollmentService struct {
@@ -73,6 +94,7 @@ type DeviceBindingEnrollmentService struct {
 	ReferenceHasher     ReferenceHasher
 	SecurityEventWriter audit.SecurityEventTxWriter
 	IdempotencyStore    idempotency.Store
+	CustomerTenantID    string
 	Now                 func() time.Time
 	NewEventID          func() string
 }
@@ -86,7 +108,8 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	}
 	deviceBindingID := strings.TrimSpace(request.DeviceBindingID)
 	secret := strings.TrimSpace(request.DeviceBindingSecret)
-	if strings.TrimSpace(request.ClientSurface) != OperatorWebClientSurface ||
+	clientSurface := strings.TrimSpace(request.ClientSurface)
+	if !validDeviceBindingClientSurface(clientSurface) ||
 		!validEnrollmentBindingID(deviceBindingID) ||
 		!validEnrollmentSecret(secret) ||
 		!safeEnrollmentVersion(request.AppVersion) ||
@@ -95,7 +118,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	}
 	resolved, err := s.EvidenceResolver.ResolveSessionEvidence(ctx, SessionEvidenceRequest{
 		RawSessionEvidence: request.RawSessionEvidence,
-		ClientSurface:      OperatorWebClientSurface,
+		ClientSurface:      clientSurface,
 		RequestID:          request.RequestID,
 		Operation:          "device_binding_enroll",
 	})
@@ -110,27 +133,44 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	if !decision.Allowed {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem(sessionProblemCodeFromDecision(decision), errors.New("device enrollment session denied"))
 	}
-	tenantID := strings.TrimSpace(resolved.TenantID)
-	if tenantID == "" {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment tenant missing"))
-	}
 	identityDigest, err := s.ReferenceHasher.KratosIdentityDigest(resolved.Evidence.KratosIdentityID)
 	if err != nil {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
 	}
-	actor, actorDecision, err := s.Store.LookupActiveActorByKratosIdentityHash(ctx, identityDigest)
-	if err != nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
-	}
-	if !actorDecision.Allowed || actor.ActorType != ActorTypeTenantMember {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment actor denied"))
-	}
-	capabilities, err := s.Store.CurrentCapabilitySnapshot(ctx, actor, tenantID)
-	if err != nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
-	}
-	if !capabilities.RequireExactCapability(CapabilityInitialOperatorOwner).Allowed {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment capability denied"))
+	tenantID := strings.TrimSpace(resolved.TenantID)
+	var actor ActorBinding
+	switch clientSurface {
+	case OperatorWebClientSurface, PickerAppClientSurface, RiderAppClientSurface:
+		if tenantID == "" {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment tenant missing"))
+		}
+		var actorDecision AuthorizationDecision
+		actor, actorDecision, err = s.Store.LookupActiveActorByKratosIdentityHash(ctx, identityDigest)
+		if err != nil {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+		}
+		if !actorDecision.Allowed || actor.ActorType != ActorTypeTenantMember {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment actor denied"))
+		}
+		capabilities, capabilityErr := s.Store.CurrentCapabilitySnapshot(ctx, actor, tenantID)
+		if capabilityErr != nil {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, capabilityErr)
+		}
+		if !surfaceCapabilityAllowed(capabilities, clientSurface) {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("device enrollment capability denied"))
+		}
+	case CustomerAppClientSurface:
+		tenantID = strings.TrimSpace(s.CustomerTenantID)
+		if _, tenantErr := uuid.Parse(tenantID); tenantErr != nil {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("customer pilot tenant unavailable"))
+		}
+		if resolvedTenantID := strings.TrimSpace(resolved.TenantID); resolvedTenantID != "" && resolvedTenantID != tenantID {
+			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("customer tenant context mismatch"))
+		}
+		actor = ActorBinding{
+			ActorID:   uuid.NewSHA1(customerActorNamespace, identityDigest).String(),
+			ActorType: ActorTypeCustomer,
+		}
 	}
 	if s.IdempotencyStore == nil {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment idempotency unavailable"))
@@ -191,7 +231,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 
 	response := DeviceBindingEnrollmentResponse{
 		DeviceBindingID: deviceBindingID,
-		ClientSurface:   OperatorWebClientSurface,
+		ClientSurface:   clientSurface,
 		CreatedAt:       createdAt,
 	}
 	responseBody, err := json.Marshal(response)
@@ -220,7 +260,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 			"identity_state":                 safeIdentityState(resolved.Evidence.IdentityState),
 			"session_state":                  safeSessionState(resolved.Evidence.SessionState),
 			"operation":                      "device_binding_enrollment",
-			"client_surface":                 OperatorWebClientSurface,
+			"client_surface":                 clientSurface,
 			"app_version":                    strings.TrimSpace(request.AppVersion),
 			"runtime_version":                strings.TrimSpace(request.RuntimeVersion),
 		},
@@ -229,24 +269,41 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	if err != nil {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem("auth.audit_unavailable", err)
 	}
-	err = s.Store.CreateDeviceBinding(ctx, s.SecurityEventWriter, DeviceBindingEnrollmentMutation{
-		Actor:           actor,
-		TenantID:        tenantID,
-		DeviceBindingID: deviceBindingID,
-		SecretDigest:    secretDigest,
-		ClientSurface:   OperatorWebClientSurface,
-		AppVersion:      strings.TrimSpace(request.AppVersion),
-		RuntimeVersion:  strings.TrimSpace(request.RuntimeVersion),
-		RequestID:       request.RequestID,
-		Event:           event,
-		Completion: AdapterContextIdempotencyCompletion{
-			TenantID: tenantID,
-			Scope:    DefaultDeviceBindingEnrollmentIdempotencyScope,
-			Key:      request.IdempotencyKey,
-			Status:   http.StatusCreated,
-			Body:     responseBody,
-		},
-	})
+	completion := AdapterContextIdempotencyCompletion{
+		TenantID: tenantID,
+		Scope:    DefaultDeviceBindingEnrollmentIdempotencyScope,
+		Key:      request.IdempotencyKey,
+		Status:   http.StatusCreated,
+		Body:     responseBody,
+	}
+	if clientSurface == CustomerAppClientSurface {
+		err = s.Store.CreateCustomerDeviceBinding(ctx, s.SecurityEventWriter, CustomerDeviceBindingEnrollmentMutation{
+			Actor:                actor,
+			TenantID:             tenantID,
+			KratosIdentityDigest: identityDigest,
+			DeviceBindingID:      deviceBindingID,
+			SecretDigest:         secretDigest,
+			ClientSurface:        clientSurface,
+			AppVersion:           strings.TrimSpace(request.AppVersion),
+			RuntimeVersion:       strings.TrimSpace(request.RuntimeVersion),
+			RequestID:            request.RequestID,
+			Event:                event,
+			Completion:           completion,
+		})
+	} else {
+		err = s.Store.CreateDeviceBinding(ctx, s.SecurityEventWriter, DeviceBindingEnrollmentMutation{
+			Actor:           actor,
+			TenantID:        tenantID,
+			DeviceBindingID: deviceBindingID,
+			SecretDigest:    secretDigest,
+			ClientSurface:   clientSurface,
+			AppVersion:      strings.TrimSpace(request.AppVersion),
+			RuntimeVersion:  strings.TrimSpace(request.RuntimeVersion),
+			RequestID:       request.RequestID,
+			Event:           event,
+			Completion:      completion,
+		})
+	}
 	if err != nil {
 		if errors.Is(err, audit.ErrAuditWriteFailed) {
 			return DeviceBindingEnrollmentResponse{}, SessionProblem("auth.audit_unavailable", err)
@@ -254,6 +311,30 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
 	}
 	return response, nil
+}
+
+func validDeviceBindingClientSurface(surface string) bool {
+	switch surface {
+	case OperatorWebClientSurface, CustomerAppClientSurface, PickerAppClientSurface, RiderAppClientSurface:
+		return true
+	default:
+		return false
+	}
+}
+
+func surfaceCapabilityAllowed(capabilities CapabilitySnapshot, surface string) bool {
+	switch surface {
+	case OperatorWebClientSurface:
+		return capabilities.RequireExactCapability(CapabilityInitialOperatorOwner).Allowed ||
+			capabilities.RequireExactCapability(authz.CapabilityCommercialConfigurationRead).Allowed ||
+			capabilities.RequireExactCapability(authz.CapabilityOperatorOrderRead).Allowed
+	case PickerAppClientSurface:
+		return capabilities.RequireExactCapability(authz.CapabilityPickerTaskRead).Allowed
+	case RiderAppClientSurface:
+		return capabilities.RequireExactCapability(authz.CapabilityRiderDeliveryRead).Allowed
+	default:
+		return false
+	}
 }
 
 func (s *DeviceBindingEnrollmentService) now() time.Time {
@@ -301,13 +382,49 @@ func (s *PostgresAdapterContextStore) CreateDeviceBinding(ctx context.Context, w
 		return RequireAdapterContextMutationSecurityEventTx(ctx, writer, tx, mutation.Event, func(ctx context.Context, tx db.Tx) error {
 			var enrolledID string
 			err := tx.QueryRow(ctx, `
-				SELECT public.owner_operator_device_bind($1::uuid, $2::uuid, $3::uuid, $4::bytea, $5::text, $6::text)
-			`, mutation.Actor.ActorID, mutation.TenantID, mutation.DeviceBindingID, mutation.SecretDigest, mutation.AppVersion, mutation.RuntimeVersion).Scan(&enrolledID)
+				SELECT public.tenant_member_device_bind($1::uuid, $2::uuid, $3::uuid, $4::bytea, $5::text, $6::text, $7::text)
+			`, mutation.Actor.ActorID, mutation.TenantID, mutation.DeviceBindingID, mutation.SecretDigest, mutation.ClientSurface, mutation.AppVersion, mutation.RuntimeVersion).Scan(&enrolledID)
 			if err != nil {
 				return err
 			}
 			if enrolledID != mutation.DeviceBindingID {
 				return fmt.Errorf("device binding enrollment mismatch")
+			}
+			return completeAdapterContextIdempotencyTx(ctx, tx, mutation.Completion)
+		})
+	})
+}
+
+func (s *PostgresAdapterContextStore) CreateCustomerDeviceBinding(ctx context.Context, writer audit.SecurityEventTxWriter, mutation CustomerDeviceBindingEnrollmentMutation) error {
+	if s == nil || s.DB == nil || mutation.Actor.ActorType != ActorTypeCustomer {
+		return ErrAdapterContextStoreUnavailable
+	}
+	return s.withContext(adapterContextContext(ctx, mutation.RequestID), mutation.Actor, mutation.TenantID, func(ctx context.Context, tx db.Tx) error {
+		return RequireAdapterContextMutationSecurityEventTx(ctx, writer, tx, mutation.Event, func(ctx context.Context, tx db.Tx) error {
+			var enrolledActorID string
+			var enrolledDeviceID string
+			err := tx.QueryRow(ctx, `
+				SELECT actor_id::text, device_binding_id::text
+				FROM public.customer_app_device_bind($1::uuid, $2::uuid, $3::bytea, $4::uuid, $5::bytea, $6::text, $7::text)
+			`,
+				mutation.Actor.ActorID,
+				mutation.TenantID,
+				mutation.KratosIdentityDigest,
+				mutation.DeviceBindingID,
+				mutation.SecretDigest,
+				mutation.AppVersion,
+				mutation.RuntimeVersion,
+			).Scan(&enrolledActorID, &enrolledDeviceID)
+			if err != nil {
+				return err
+			}
+			if enrolledActorID != mutation.Actor.ActorID || enrolledDeviceID != mutation.DeviceBindingID {
+				return fmt.Errorf("customer device binding enrollment mismatch")
+			}
+			if _, err := tx.Exec(ctx, `
+				SELECT public.v2_014_grant_customer_phase1_capabilities($1::uuid, $2::uuid)
+			`, mutation.Actor.ActorID, mutation.TenantID); err != nil {
+				return err
 			}
 			return completeAdapterContextIdempotencyTx(ctx, tx, mutation.Completion)
 		})
