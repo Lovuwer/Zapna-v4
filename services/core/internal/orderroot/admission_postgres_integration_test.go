@@ -107,10 +107,11 @@ func TestPostgresCODAdmissionCommitsOrderStockWindowAndReplayAtomically(t *testi
 func TestPostgresCheckoutPreviewListsCurrentWindowsAndCreatesImmutableQuote(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	pool, cleanup, err := integrationdb.OpenMigratedHead(
+	fixture, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
 		ctx,
 		filepath.Join("..", "..", "migrations"),
 		"v2068-checkout-preview",
+		202608110025,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +121,7 @@ func TestPostgresCheckoutPreviewListsCurrentWindowsAndCreatesImmutableQuote(t *t
 			t.Errorf("cleanup: %v", cleanupErr)
 		}
 	}()
+	pool := fixture.Runtime
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	seedAdmissionIntegrationFixture(t, ctx, pool, now)
