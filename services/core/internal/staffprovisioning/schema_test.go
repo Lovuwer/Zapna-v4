@@ -20,6 +20,7 @@ func TestStaffProvisioningMigrationIsPrivateIdempotentAndCapabilityExact(t *test
 		"CREATE TABLE public.phase1_staff_assignment",
 		"CREATE TABLE public.phase1_staff_provision_request",
 		"FORCE ROW LEVEL SECURITY",
+		"CREATE FUNCTION public.v2_013_phase1_staff_outlet_available",
 		"CREATE FUNCTION public.v2_013_provision_phase1_staff",
 		"service:pilot-staff-provisioning",
 		"staff.provision.phase1",
@@ -45,6 +46,8 @@ func TestStaffProvisioningMigrationIsPrivateIdempotentAndCapabilityExact(t *test
 		"phone_e164",
 		"display_name",
 		"GRANT INSERT ON TABLE public.phase1_staff_assignment TO zapna_core_runtime",
+		"GRANT SELECT ON public.store",
+		"GRANT SELECT ON TABLE public.store",
 		"GRANT ALL",
 		"CREATE TRIGGER",
 	} {

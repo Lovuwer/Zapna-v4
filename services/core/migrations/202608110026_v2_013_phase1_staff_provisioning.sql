@@ -82,6 +82,38 @@ REVOKE ALL ON TABLE public.phase1_staff_assignment
 REVOKE ALL ON TABLE public.phase1_staff_provision_request
   FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
 
+-- The catalog owner is deliberately separate from the protected auth owner.
+-- This boolean helper preserves that boundary: it can read only the
+-- tenant-scoped store/outlet pair and exposes no row data or mutation.
+CREATE FUNCTION public.v2_013_phase1_staff_outlet_available(
+  p_tenant_id UUID,
+  p_store_id UUID,
+  p_outlet_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.store AS supermarket
+    JOIN public.outlet AS outlet
+      ON outlet.tenant_id = supermarket.tenant_id
+     AND outlet.store_id = supermarket.store_id
+    WHERE supermarket.tenant_id = p_tenant_id
+      AND supermarket.store_id = p_store_id
+      AND supermarket.status IN ('setup', 'active')
+      AND outlet.outlet_id = p_outlet_id
+      AND outlet.status IN ('setup', 'active')
+  )
+$$;
+
+REVOKE ALL ON FUNCTION public.v2_013_phase1_staff_outlet_available(
+  UUID, UUID, UUID
+) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+
 -- +goose StatementBegin
 CREATE FUNCTION public.v2_013_provision_phase1_staff(
   p_tenant_id UUID,
@@ -176,17 +208,10 @@ BEGIN
   v_previous_tenant := current_setting('app.tenant_id', true);
   PERFORM set_config('app.tenant_id', p_tenant_id::TEXT, true);
 
-  IF NOT EXISTS (
-    SELECT 1
-    FROM public.store AS supermarket
-    JOIN public.outlet AS outlet
-      ON outlet.tenant_id = supermarket.tenant_id
-     AND outlet.store_id = supermarket.store_id
-    WHERE supermarket.tenant_id = p_tenant_id
-      AND supermarket.store_id = p_store_id
-      AND supermarket.status IN ('setup', 'active')
-      AND outlet.outlet_id = p_outlet_id
-      AND outlet.status IN ('setup', 'active')
+  IF NOT public.v2_013_phase1_staff_outlet_available(
+    p_tenant_id,
+    p_store_id,
+    p_outlet_id
   ) THEN
     RAISE EXCEPTION 'phase1 staff outlet unavailable'
       USING ERRCODE = 'P0002';
@@ -314,8 +339,33 @@ GRANT EXECUTE ON FUNCTION public.v2_013_provision_phase1_staff(
 
 -- +goose StatementBegin
 DO $$
+DECLARE
+  v_store_owner TEXT;
+  v_outlet_owner TEXT;
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
+    SELECT pg_catalog.pg_get_userbyid(relation.relowner)
+    INTO v_store_owner
+    FROM pg_catalog.pg_class AS relation
+    WHERE relation.oid = 'public.store'::pg_catalog.regclass;
+    SELECT pg_catalog.pg_get_userbyid(relation.relowner)
+    INTO v_outlet_owner
+    FROM pg_catalog.pg_class AS relation
+    WHERE relation.oid = 'public.outlet'::pg_catalog.regclass;
+    IF v_store_owner IS NULL
+       OR v_store_owner IS DISTINCT FROM v_outlet_owner THEN
+      RAISE EXCEPTION 'phase1 staff catalog authority mismatch';
+    END IF;
+    EXECUTE pg_catalog.format(
+      'ALTER FUNCTION public.v2_013_phase1_staff_outlet_available(UUID, UUID, UUID) OWNER TO %I',
+      v_store_owner
+    );
+    REVOKE ALL ON FUNCTION public.v2_013_phase1_staff_outlet_available(
+      UUID, UUID, UUID
+    ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
+    GRANT EXECUTE ON FUNCTION public.v2_013_phase1_staff_outlet_available(
+      UUID, UUID, UUID
+    ) TO zapna_core_owner;
     ALTER FUNCTION public.v2_013_provision_phase1_staff(
       UUID, UUID, UUID, UUID, BYTEA, BYTEA, TEXT, BYTEA, BYTEA
     ) OWNER TO zapna_core_owner;
