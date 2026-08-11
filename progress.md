@@ -1,6 +1,6 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 00:25 IST
+Last updated: 2026-08-12 01:12 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
@@ -9,7 +9,7 @@ hour while implementation is active.
 - Repository HEAD: `dfb575e4b239efc0417aeae822ad39d93ce8d288`
 - Branch: `main`
 - Latest immutable Phase 1 candidate:
-  `08ad397a93aad2b6875e241606b5500447edca07`.
+  `9030030e76619ac846500fef3b51fcd779994ce5`.
 - The worktree contains reviewed but uncommitted Phase 1 scope and customer
   adoption-contract changes. HEAD is therefore not yet a deployable binding
   for those changes.
@@ -74,7 +74,41 @@ availability helpers to dynamically discovered per-fixture relation owners
 without a deliberate database-authority redesign. Continue an independent
 operator/picker/rider application seam while retaining this exact evidence.
 
+The picker application is now a real Expo surface rather than a null shell:
+it performs Kratos phone-code authentication, enrolls a secure picker device,
+loads server-owned tasks, and sends idempotent claim, picked/unavailable, and
+pack actions through generated clients. Focused tests, strict TypeScript, API
+lint, Metro resolver tests, and Android JS export pass on candidate
+`9030030e76619ac846500fef3b51fcd779994ce5`.
+
+The candidate-bound `phase1-picker-app-pilot-v1` journey is stopped at
+`picker-app-launch` after its second repair attempt. The first native APK build
+installed the required Android SDK artifacts but then failed all three CMake
+consumers (`expo-updates`, `react-native-screens`, and
+`react-native-worklets`) with Ninja `build.ninja still dirty after 100 tries`.
+No APK was produced, so Agent Device launch has not been claimed. Further
+picker packaging repair is forbidden until a deliberate native-build
+intervention changes that condition.
+
 ## Hourly Log
+
+### 2026-08-12 01:12 IST
+
+- Implemented the Phase 1 picker app against the real Kratos/session/device
+  and fulfillment contracts; no fixture task list or fake action success was
+  introduced.
+- Added the reusable Metro TypeScript-ESM resolver used by both picker and
+  customer apps. Picker Android export now bundles 1,238 modules successfully.
+- Rebound and preflighted the picker journey on immutable candidate
+  `9030030e76619ac846500fef3b51fcd779994ce5`.
+- Booted `zapna_pixel` and attached an Agent Device session successfully.
+- The first installable Android build did not produce an APK: three native
+  CMake modules exhausted Ninja manifest regeneration. The exact failure is
+  recorded as the current picker launch edge and the journey is `STALLED`
+  under `repair_attempt_limit`; no blind Gradle retry was made.
+- The main cross-app journey remains incomplete. Import mapping, staff database
+  authority, and picker native packaging are independently stopped with exact
+  evidence rather than being reported as finished.
 
 ### 2026-08-12 00:25 IST
 

@@ -68,7 +68,8 @@ test("rider app production auth storage binds to Expo SecureStore", async () => 
   assert.deepEqual(reads, ["zapna.rider-app.kratos_native_session_token"]);
   assert.deepEqual(deletes, [
     "zapna.rider-app.kratos_native_session_token",
-    "zapna.rider-app.device_secret"
+    "zapna.rider-app.device_secret",
+    "zapna.rider-app.device_binding_proof"
   ]);
 });
 
@@ -90,7 +91,8 @@ test("rider app reads and deletes its current session", async () => {
   await storage.clearAuthSession();
   assert.deepEqual(deletes, [
     "zapna.rider-app.kratos_native_session_token",
-    "zapna.rider-app.device_secret"
+    "zapna.rider-app.device_secret",
+    "zapna.rider-app.device_binding_proof"
   ]);
 });
 
