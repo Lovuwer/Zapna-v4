@@ -9,7 +9,7 @@ hour while implementation is active.
 - Repository HEAD: `dfb575e4b239efc0417aeae822ad39d93ce8d288`
 - Branch: `main`
 - Latest immutable Phase 1 candidate:
-  `9030030e76619ac846500fef3b51fcd779994ce5`.
+  `b168bbf8b8f28724d2e5e170bae415056c8d4269`.
 - The worktree contains reviewed but uncommitted Phase 1 scope and customer
   adoption-contract changes. HEAD is therefore not yet a deployable binding
   for those changes.
@@ -90,6 +90,16 @@ No APK was produced, so Agent Device launch has not been claimed. Further
 picker packaging repair is forbidden until a deliberate native-build
 intervention changes that condition.
 
+The rider app is component-complete on source candidate
+`b168bbf8b8f28724d2e5e170bae415056c8d4269`: it authenticates through Kratos,
+enrolls the exact rider device/capability context, reads real delivery tasks,
+and submits claim, pickup, out-for-delivery, exact COD, delivered, and
+allowlisted failure actions. After pickup it exposes only the server-returned
+safe address fields to Google Maps. Twelve focused tests, strict TypeScript,
+the shared Metro resolver tests, and the 1,238-module Android export pass.
+This is `COMPONENT_COMPLETE`; live rider identity and same-order proof remain
+blocked by the retained staff authority seam and are not claimed.
+
 ## Hourly Log
 
 ### 2026-08-12 01:12 IST
@@ -109,6 +119,11 @@ intervention changes that condition.
 - The main cross-app journey remains incomplete. Import mapping, staff database
   authority, and picker native packaging are independently stopped with exact
   evidence rather than being reported as finished.
+- Completed the independent rider application surface on immutable candidate
+  `b168bbf8b8f28724d2e5e170bae415056c8d4269`. The UI consumes only real
+  generated-client delivery projections/actions, opens Google Maps from the
+  post-pickup server address, and passes 12 tests, strict TypeScript, and a
+  1,238-module Android export. No live delivery completion is claimed.
 
 ### 2026-08-12 00:25 IST
 
