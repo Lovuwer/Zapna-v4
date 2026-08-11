@@ -7,6 +7,12 @@ export type OperatorRuntimeConfig = Readonly<{
   production: boolean;
 }>;
 
+export type OperatorApiRuntimeConfig = Readonly<{
+  apiOrigin: string;
+  authMode: OperatorAuthMode;
+  production: boolean;
+}>;
+
 export type OperatorLoginRuntimeConfig = Readonly<{
   authMode: "cookie";
   kratosPublicOrigin: string;
@@ -42,6 +48,13 @@ export function parseOperatorRuntimeConfig(input: RuntimeInput = readDeploymentI
   const authMode = parseAuthMode(input.authMode);
   const uploadStorageOrigins = parseStorageOrigins(input.uploadStorageOrigins, production);
   return Object.freeze({ apiOrigin, authMode, uploadStorageOrigins, production });
+}
+
+export function parseOperatorApiRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorApiRuntimeConfig {
+  const production = input.production === true || input.production === "true";
+  const apiOrigin = parseCanonicalOrigin(input.apiOrigin, { production, field: "api_origin" });
+  const authMode = parseAuthMode(input.authMode);
+  return Object.freeze({ apiOrigin, authMode, production });
 }
 
 export function parseOperatorLoginRuntimeConfig(input: RuntimeInput = readDeploymentInput()): OperatorLoginRuntimeConfig {

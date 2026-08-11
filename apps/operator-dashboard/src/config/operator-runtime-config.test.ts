@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   OperatorRuntimeConfigError,
+  parseOperatorApiRuntimeConfig,
   parseOperatorLoginRuntimeConfig,
   parseOperatorRuntimeConfig
 } from "./operator-runtime-config";
@@ -10,6 +11,18 @@ describe("operator runtime configuration", () => {
     const config = parseOperatorRuntimeConfig({ apiOrigin: "https://api.example.test/", authMode: "cookie", uploadStorageOrigins: ["https://storage.example.test/"], production: true });
     expect(config.apiOrigin).toBe("https://api.example.test");
     expect([...config.uploadStorageOrigins]).toEqual(["https://storage.example.test"]);
+  });
+
+  it("does not make read-only operator surfaces depend on upload storage configuration", () => {
+    expect(parseOperatorApiRuntimeConfig({
+      apiOrigin: "https://api.example.test/",
+      authMode: "cookie",
+      production: true
+    })).toEqual({
+      apiOrigin: "https://api.example.test",
+      authMode: "cookie",
+      production: true
+    });
   });
 
   it("rejects production HTTP and malformed storage entries", () => {

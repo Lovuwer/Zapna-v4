@@ -25,6 +25,7 @@ export type OperatorDashboardApiClient = Readonly<{
   enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
+  listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
   finalizeUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   readUploadMetadata(input: { uploadId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
@@ -142,6 +143,9 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     // The generated signature models the required wire header. The guarded
     // fetch boundary above replaces this sentinel with a fresh transient proof.
     params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
+    signal: input.signal
+  }));
+  client.listOperatorOrders = (input) => read(generated.GET("/v1/operator/orders", {
     signal: input.signal
   }));
   client.createUpload = (input) => {

@@ -1,12 +1,32 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OperatorNavigation } from "./operator-navigation";
 
+const { usePathname } = vi.hoisted(() => ({
+  usePathname: vi.fn(() => "/operator/imports")
+}));
+vi.mock("next/navigation", () => ({ usePathname }));
+
 describe("operator navigation", () => {
-  it("links only to the bounded import-control-room route", () => {
+  afterEach(cleanup);
+
+  beforeEach(() => {
+    usePathname.mockReturnValue("/operator/imports");
+  });
+
+  it("links to the import control room and persisted order board", () => {
     render(<OperatorNavigation />);
-    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getAllByRole("link")).toHaveLength(2);
     expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("href")).toBe("/operator/imports");
+    expect(screen.getByRole("link", { name: /Orders/ }).getAttribute("href")).toBe("/operator/orders");
+    expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("marks the current order route instead of hard-coding imports", () => {
+    usePathname.mockReturnValue("/operator/orders");
+    render(<OperatorNavigation />);
+    expect(screen.getByRole("link", { name: /Orders/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("aria-current")).toBeNull();
   });
 });

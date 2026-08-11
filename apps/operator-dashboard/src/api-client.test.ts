@@ -83,6 +83,56 @@ describe("operator generated client boundary", () => {
     expect(requests[0].credentials).toBe("include");
   });
 
+  it("reads persisted operator orders through the protected generated route", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: [{
+            order_id: "55555555-5555-4555-8555-555555555555",
+            order_number: "ZPN-1001",
+            payment_method: "cod",
+            status: "packed",
+            lines: [{
+              listing_id: "66666666-6666-4666-8666-666666666666",
+              product_id: "77777777-7777-4777-8777-777777777777",
+              order_line_id: "88888888-8888-4888-8888-888888888888",
+              approved_name: "Toor dal",
+              quantity: 2,
+              state: "picked",
+              unit_price_paise: 15900,
+              line_total_paise: 31800,
+              pack_snapshot: {}
+            }],
+            subtotal_paise: 31800,
+            delivery_fee_paise: 2500,
+            total_paise: 34300,
+            cod_due_paise: 34300,
+            cod_collected_paise: 0,
+            picker_task_state: "packed",
+            delivery_task_state: "available",
+            window_snapshot: {},
+            updated_at: "2026-08-12T00:00:00Z",
+            version: 7
+          }],
+          meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    const result = await client.listOperatorOrders({});
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data[0]?.order_id).toBe("55555555-5555-4555-8555-555555555555");
+    expect(new URL(requests[0].url).pathname).toBe("/v1/operator/orders");
+    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(requests[0].credentials).toBe("include");
+  });
+
   it("acquires and sends a device-binding proof for step-up verification", async () => {
     const requests: Request[] = [];
     let proofCalls = 0;
