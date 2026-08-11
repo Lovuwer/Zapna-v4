@@ -110,7 +110,9 @@
           "client_surface": {
             "enum": [
               "operator_web",
-              "customer_app"
+              "customer_app",
+              "picker_app",
+              "rider_app"
             ],
             "type": "string",
             "x-zapna-enum-mode": "closed"
@@ -146,7 +148,9 @@
           "client_surface": {
             "enum": [
               "operator_web",
-              "customer_app"
+              "customer_app",
+              "picker_app",
+              "rider_app"
             ],
             "type": "string",
             "x-zapna-enum-mode": "closed"

@@ -1,0 +1,14 @@
+{"_e":"root:init","_t":1786475635813,"format":"v0-jsonl","version":"56.1.16"}
+{"_e":"env:mode","_t":1786475643218,"nodeEnv":"production","babelEnv":"production","mode":"production"}
+{"_e":"env:load","_t":1786475643268,"mode":"production","files":[],"env":{}}
+{"_e":"devserver:start","_t":1786475643790,"mode":"production","web":true,"baseUrl":"","asyncRoutes":false,"routerRoot":"../..\\..\\app","serverComponents":false,"serverActions":false,"serverRendering":false,"apiRoutes":false,"exporting":true}
+{"_e":"metro:config","_t":1786475660727,"serverRoot":"../..\\..\\..\\..","projectRoot":"../..\\..","exporting":true,"flags":{"autolinkingModuleResolution":true,"serverActions":false,"serverComponents":false,"reactCompiler":true,"optimizeGraph":false,"treeshaking":false,"logbox":false}}
+{"_e":"metro:instantiate","_t":1786475665932,"atlas":false,"workers":10,"host":null,"port":null}
+{"_e":"metro:bundling:started","_t":1786475666616,"id":"1","platform":"android","environment":null,"entry":"node_modules\\.pnpm\\expo-router@56.2.11_bd65e63854c628139ebb161f93db390d\\node_modules\\expo-router\\entry.js"}
+{"_e":"root:init","_t":1786475761621,"format":"v0-jsonl","version":"56.1.16"}
+{"_e":"env:mode","_t":1786475762335,"nodeEnv":"production","babelEnv":"production","mode":"production"}
+{"_e":"env:load","_t":1786475762340,"mode":"production","files":[],"env":{}}
+{"_e":"devserver:start","_t":1786475762419,"mode":"production","web":true,"baseUrl":"","asyncRoutes":false,"routerRoot":"../..\\..\\app","serverComponents":false,"serverActions":false,"serverRendering":false,"apiRoutes":false,"exporting":true}
+{"_e":"metro:config","_t":1786475763896,"serverRoot":"../..\\..\\..\\..","projectRoot":"../..\\..","exporting":true,"flags":{"autolinkingModuleResolution":true,"serverActions":false,"serverComponents":false,"reactCompiler":true,"optimizeGraph":false,"treeshaking":false,"logbox":false}}
+{"_e":"metro:instantiate","_t":1786475764308,"atlas":false,"workers":10,"host":null,"port":null}
+{"_e":"metro:bundling:started","_t":1786475764449,"id":"1","platform":"android","environment":null,"entry":"node_modules\\.pnpm\\expo-router@56.2.11_bd65e63854c628139ebb161f93db390d\\node_modules\\expo-router\\entry.js"}

@@ -68,7 +68,8 @@ test("picker app production auth storage binds to Expo SecureStore", async () =>
   assert.deepEqual(reads, ["zapna.picker-app.kratos_native_session_token"]);
   assert.deepEqual(deletes, [
     "zapna.picker-app.kratos_native_session_token",
-    "zapna.picker-app.device_secret"
+    "zapna.picker-app.device_secret",
+    "zapna.picker-app.device_binding_proof"
   ]);
 });
 
@@ -90,7 +91,8 @@ test("picker app reads and deletes its current session", async () => {
   await storage.clearAuthSession();
   assert.deepEqual(deletes, [
     "zapna.picker-app.kratos_native_session_token",
-    "zapna.picker-app.device_secret"
+    "zapna.picker-app.device_secret",
+    "zapna.picker-app.device_binding_proof"
   ]);
 });
 

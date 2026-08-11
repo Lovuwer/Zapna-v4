@@ -1,7 +1,7 @@
 import * as ExpoApplication from "expo-application";
 import * as ExpoUpdates from "expo-updates";
 import { mobileNativeRuntimeMetadataFromExpoModules, resolveMobileAppMetadata, type ZapnaMobileAppMetadata, type ZapnaMobileUpdateChannel } from "@zapna/api-client-ts";
-import appConfig from "../app.config.js";
+import appConfig from "../app.config";
 
 const release = appConfig.expo.extra.zapna.mobileRelease;
 const resolvedMetadata = resolveMobileAppMetadata({

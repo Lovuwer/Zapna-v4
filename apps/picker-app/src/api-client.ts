@@ -1,8 +1,8 @@
 import { ZapnaMobileVersionPolicyController, createZapnaApiClient, logoutZapnaSession, mobileHeadersFromMetadata, mobileRuntimeConfigFromGlobal, versionPolicyQueryFromMetadata, type ZapnaApiClient, type ZapnaApiClientOptions, type ZapnaMobilePlatform, type ZapnaMobileRuntimeConfig, type ZapnaMobileVersionPolicyState } from "@zapna/api-client-ts";
 import { AppState, Linking, Platform } from "react-native";
-import appConfig from "../app.config.js";
-import { appMetadata } from "./app-metadata.js";
-import { createExpoSecureAuthStorage } from "./security/secure-auth-storage.js";
+import appConfig from "../app.config";
+import { appMetadata } from "./app-metadata";
+import { createExpoSecureAuthStorage } from "./security/secure-auth-storage";
 
 export type PickerAppApiClientOptions = Omit<ZapnaApiClientOptions, "mobileHeaders"> & {
   platform: ZapnaMobilePlatform;
@@ -77,7 +77,8 @@ export async function bootstrapPickerAppRuntime(runtime: ZapnaMobileRuntimeConfi
   const authStorage = await createExpoSecureAuthStorage({ surface: "picker-app" });
   const appRuntime = createPickerAppRuntime({
     ...runtime,
-    authToken: authStorage.getKratosNativeSessionToken
+    authToken: authStorage.getKratosNativeSessionToken,
+    deviceBindingProof: authStorage.getZapnaDeviceBindingProof
   });
   await appRuntime.policy.refresh("cold_start");
   installPickerAppLifecycleHandlers(appRuntime);

@@ -1,6 +1,6 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-11 23:37 IST
+Last updated: 2026-08-12 00:25 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
@@ -8,6 +8,8 @@ hour while implementation is active.
 
 - Repository HEAD: `dfb575e4b239efc0417aeae822ad39d93ce8d288`
 - Branch: `main`
+- Latest immutable Phase 1 candidate:
+  `08ad397a93aad2b6875e241606b5500447edca07`.
 - The worktree contains reviewed but uncommitted Phase 1 scope and customer
   adoption-contract changes. HEAD is therefore not yet a deployable binding
   for those changes.
@@ -57,18 +59,43 @@ until the stopped condition changes.
 
 ## Current Independent Work
 
-The native customer-session database seam is stopped after the second repair:
-the customer binding function reaches `auth_actor_identity` but its dedicated
-owner has INSERT and intentionally lacks SELECT. The independent V2-014
-migration proof is also stopped: after removing a cross-owner identity FK, the
-rerun reached a second authority conflict while installing a trigger on
-V2-026-owned `auth_device_binding`. Do not attempt another privilege patch or
-cloud rerun for either stopped edge without a concrete database-authority
-intervention. Continue the independent server-mediated Google address
-transport and donor-client wiring. Deferred donor features remain preserved
-but hidden.
+Phase 1 picker/rider staff provisioning is component-complete around the
+database authority seam: the real Kratos adapter, private sanitized command,
+exact capability provisioning, replay protection, rollback tests, and focused
+Go tests pass. Migrations `020` through `025` now apply on the real PostgreSQL
+authority fixture, proving the prior V2-014 trigger defect is removed.
+
+The first live staff-provisioning query remains stopped after two candidate
+repairs. Candidate `08ad397a93aad2b6875e241606b5500447edca07` fails migration
+`026` because the migration role cannot transfer the two narrow catalog
+availability helpers to dynamically discovered per-fixture relation owners
+(`must be able to SET ROLE`, SQLSTATE `42501`; cloud job
+`job-20260811T185400297Z-dcc9fd7e`). Do not attempt another privilege patch
+without a deliberate database-authority redesign. Continue an independent
+operator/picker/rider application seam while retaining this exact evidence.
 
 ## Hourly Log
+
+### 2026-08-12 00:25 IST
+
+- Added the real Kratos staff identity adapter and private Phase 1 staff
+  provisioning command. Sensitive phone/name/secret inputs are environment
+  only; command output is sanitized.
+- Added real-PostgreSQL integration coverage for exact picker/rider capability
+  grants, exact replay versus mismatch, unknown outlet rejection, and audit
+  rollback. Focused package and command tests pass.
+- Built and remotely exercised immutable candidates through
+  `08ad397a93aad2b6875e241606b5500447edca07`.
+- Confirmed migrations `020` through `025` apply on the retained PostgreSQL 16
+  authority fixture. The former V2-014 cross-owner trigger failure is no
+  longer present.
+- Recorded the staff database authority seam as stopped after its second
+  product repair. The latest exact failure is the migration role's inability
+  to assume dynamically discovered catalog relation-owner roles; no further
+  blind ACL repair will be attempted.
+- Next independent work: wire one real operator/picker/rider application edge
+  against the existing fulfillment APIs so progress continues without
+  disturbing the stopped database authority seam.
 
 ### 2026-08-10 19:51 IST
 

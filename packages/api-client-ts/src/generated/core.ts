@@ -1380,7 +1380,7 @@ export interface components {
             readonly $schema?: string;
             app_version: string;
             /** @enum {string} */
-            client_surface: "operator_web" | "customer_app";
+            client_surface: "operator_web" | "customer_app" | "picker_app" | "rider_app";
             /** Format: uuid */
             device_binding_id: string;
             /** @description Device-generated 256-bit base64url secret. Never log or persist the raw value server-side. */
@@ -1389,7 +1389,7 @@ export interface components {
         };
         AuthDeviceBindingEnrollmentResponse: {
             /** @enum {string} */
-            client_surface: "operator_web" | "customer_app";
+            client_surface: "operator_web" | "customer_app" | "picker_app" | "rider_app";
             /** Format: date-time */
             created_at: string;
             /** Format: uuid */
