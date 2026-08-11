@@ -104,6 +104,117 @@ func TestPostgresCODAdmissionCommitsOrderStockWindowAndReplayAtomically(t *testi
 	assertAdmissionIntegrationFacts(t, ctx, pool, first.OrderID)
 }
 
+func TestPostgresCheckoutPreviewListsCurrentWindowsAndCreatesImmutableQuote(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		filepath.Join("..", "..", "migrations"),
+		"v2068-checkout-preview",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cleanupErr := cleanup(context.Background()); cleanupErr != nil {
+			t.Errorf("cleanup: %v", cleanupErr)
+		}
+	}()
+
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	seedAdmissionIntegrationFixture(t, ctx, pool, now)
+	service := NewCheckoutService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		NewPostgresCheckoutRepository(),
+	)
+	service.now = func() time.Time { return now }
+	service.newUUID = func() (string, error) {
+		return "90ababab-abab-4bab-8bab-abababababab", nil
+	}
+	authorization := CheckoutAuthorization{
+		TenantID: admissionIntegrationTenant, ActorID: admissionIntegrationActor,
+		ActorType: "customer", Capability: checkoutPreviewCapability,
+		StoreID: admissionIntegrationStore, OutletID: admissionIntegrationOutlet,
+	}
+
+	windows, err := service.ListWindows(ctx, authorization, CheckoutWindowsQuery{
+		AddressID: "90000000-0000-4000-8000-000000000006", AddressVersion: 1,
+		RequestID: "90acacac-acac-4cac-8cac-acacacacacac",
+	})
+	if err != nil {
+		t.Fatalf("list checkout windows: %v", err)
+	}
+	if len(windows.Windows) != 1 ||
+		windows.Windows[0].SlotID != admissionIntegrationSlot ||
+		windows.Windows[0].Version != 1 {
+		t.Fatalf("windows = %#v", windows)
+	}
+
+	command := CheckoutPreviewCommand{
+		AddressID: "90000000-0000-4000-8000-000000000006", AddressVersion: 1,
+		WindowSlotID: admissionIntegrationSlot, WindowSlotVersion: 1,
+		PaymentMethod: "cod", IdempotencyKey: "customer-checkout-preview-int-0001",
+		RequestID: "90adadad-adad-4dad-8dad-adadadadadad",
+	}
+	first, err := service.Preview(ctx, authorization, command)
+	if err != nil {
+		t.Fatalf("preview checkout: %v", err)
+	}
+	if first.Replayed ||
+		first.QuoteID != "90ababab-abab-4bab-8bab-abababababab" ||
+		first.CartID != admissionIntegrationCart ||
+		first.CartVersion != 1 ||
+		first.SubtotalPaise != 20000 ||
+		first.DeliveryFeePaise != 500 ||
+		first.TotalPaise != 20500 ||
+		first.PaymentMethod != "cod" ||
+		!first.ExpiresAt.Equal(now.Add(checkoutQuoteTTL)) {
+		t.Fatalf("first quote = %#v", first)
+	}
+	command.RequestID = "90aeaeae-aeae-4eae-8eae-aeaeaeaeaeae"
+	replay, err := service.Preview(ctx, authorization, command)
+	if err != nil {
+		t.Fatalf("replay checkout: %v", err)
+	}
+	if !replay.Replayed || replay.QuoteID != first.QuoteID ||
+		replay.TotalPaise != first.TotalPaise {
+		t.Fatalf("replay = %#v first=%#v", replay, first)
+	}
+
+	var quoteCount int
+	var addressLabel string
+	var lineCount int
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  admissionIntegrationTenant,
+		RequestID: "90afafaf-afaf-4faf-8faf-afafafafafaf",
+		ActorID:   admissionIntegrationActor,
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*), max(address_snapshot->>'label'),
+			       max(jsonb_array_length(lines_snapshot))
+			FROM public.checkout_quote
+			WHERE tenant_id=$1::uuid AND quote_id=$2::uuid
+		`, admissionIntegrationTenant, first.QuoteID).Scan(
+			&quoteCount, &addressLabel, &lineCount,
+		)
+	})
+	if err != nil {
+		t.Fatalf("read persisted quote: %v", err)
+	}
+	if quoteCount != 1 || addressLabel != "Pilot address" || lineCount != 1 {
+		t.Fatalf("persisted quote count/label/lines = %d/%q/%d", quoteCount, addressLabel, lineCount)
+	}
+
+	if _, err := service.ListWindows(ctx, authorization, CheckoutWindowsQuery{
+		AddressID: "90000000-0000-4000-8000-000000000006", AddressVersion: 2,
+		RequestID: "90b0b0b0-b0b0-40b0-80b0-b0b0b0b0b0b0",
+	}); !errors.Is(err, ErrCheckoutAddressStale) {
+		t.Fatalf("stale address error = %v", err)
+	}
+}
+
 func TestPostgresCartReplacePersistsAuthoritativeCatalogSnapshotAndReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -137,9 +248,9 @@ func TestPostgresCartReplacePersistsAuthoritativeCatalogSnapshotAndReplay(t *tes
 	}
 	command := CartReplaceCommand{
 		ExpectedVersion: 1,
-		Lines: []CartLineRequest{{ListingID: admissionIntegrationList, Quantity: 3}},
-		IdempotencyKey: "customer-cart-replace-int-0001",
-		RequestID: "91bbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		Lines:           []CartLineRequest{{ListingID: admissionIntegrationList, Quantity: 3}},
+		IdempotencyKey:  "customer-cart-replace-int-0001",
+		RequestID:       "91bbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 	}
 	first, err := service.Replace(ctx, authorization, command)
 	if err != nil {
@@ -163,9 +274,9 @@ func TestPostgresCartReplacePersistsAuthoritativeCatalogSnapshotAndReplay(t *tes
 	var quantity int32
 	var version int64
 	err = db.WithTenant(ctx, pool, db.TenantContext{
-		TenantID: admissionIntegrationTenant,
+		TenantID:  admissionIntegrationTenant,
 		RequestID: "91dddddd-dddd-4ddd-8ddd-dddddddddddd",
-		ActorID: admissionIntegrationActor,
+		ActorID:   admissionIntegrationActor,
 	}, func(ctx context.Context, tx db.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT line.quantity, cart.version
@@ -326,6 +437,53 @@ func seedAdmissionIntegrationFixture(
 				args: []any{
 					admissionIntegrationTenant, admissionIntegrationStore,
 					admissionIntegrationOutlet, admissionIntegrationActor,
+				},
+			},
+			{
+				sql: `INSERT INTO public.outlet_delivery_policy (
+						tenant_id,store_id,outlet_id,version,
+						center_latitude_e7,center_longitude_e7,
+						delivery_radius_meters,state,configured_by_actor_id,configured_at
+					) VALUES (
+						$1::uuid,$2::uuid,$3::uuid,1,
+						129716000,775946000,5000,'active',$4,$5
+					)`,
+				args: []any{
+					admissionIntegrationTenant, admissionIntegrationStore,
+					admissionIntegrationOutlet, admissionIntegrationActor, now,
+				},
+			},
+			{
+				sql: `INSERT INTO public.customer_address (
+						tenant_id,address_id,customer_actor_id,version,label,
+						address_line_1,city,state_name,postal_code,
+						latitude_e7,longitude_e7,selected,confirmed_at
+					) VALUES (
+						$1::uuid,$2::uuid,$3::uuid,1,'Pilot address',
+						'1 Pilot Road','Bengaluru','Karnataka','560001',
+						129716000,775946000,true,$4
+					)`,
+				args: []any{
+					admissionIntegrationTenant,
+					"90000000-0000-4000-8000-000000000006",
+					admissionIntegrationActor, now,
+				},
+			},
+			{
+				sql: `INSERT INTO public.customer_serviceability_decision (
+						tenant_id,decision_id,customer_actor_id,address_id,
+						address_version,store_id,outlet_id,serviceability_version,
+						serviceable,reason,distance_meters,decided_at
+					) VALUES (
+						$1::uuid,$2::uuid,$3::uuid,$4::uuid,1,$5::uuid,$6::uuid,
+						1,true,'within_radius',1200,$7
+					)`,
+				args: []any{
+					admissionIntegrationTenant,
+					"90000000-0000-4000-8000-000000000007",
+					admissionIntegrationActor,
+					"90000000-0000-4000-8000-000000000006",
+					admissionIntegrationStore, admissionIntegrationOutlet, now,
 				},
 			},
 			{

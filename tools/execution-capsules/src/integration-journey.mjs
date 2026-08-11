@@ -68,8 +68,11 @@ const PREFLIGHT_FIELDS = [
   "supervisor_health",
 ];
 const SAFE_IDENTIFIER_KEYS = new Set([
+  "address_id",
   "available_stock",
+  "cart_id",
   "correlation_id",
+  "customer_actor_id",
   "decision_id",
   "device_binding_id",
   "idempotency_scope",
@@ -88,6 +91,7 @@ const SAFE_IDENTIFIER_KEYS = new Set([
   "phone_binding_ref",
   "price_paise",
   "product_ref",
+  "quote_id",
   "request_id",
   "rider_actor_id",
   "session_id",
@@ -97,6 +101,7 @@ const SAFE_IDENTIFIER_KEYS = new Set([
   "tenant_id",
   "upload_id",
   "version",
+  "window_slot_id",
 ]);
 const EVIDENCE_ONLY_PREFIXES = [
   "docs/agent-evidence/integration-journeys/",
