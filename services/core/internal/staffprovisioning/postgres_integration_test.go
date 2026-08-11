@@ -30,7 +30,11 @@ func TestPhase1StaffProvisioningPersistsExactCapabilitiesAndReplays(t *testing.T
 	mutation := integrationStaffMutation(tenantID, storeID, outletID, RolePicker)
 	result, err := store.Provision(ctx, mutation)
 	if err != nil {
-		t.Fatalf("Provision: %v", err)
+		t.Fatalf(
+			"Provision: %v; function_probe=%v",
+			err,
+			probeStaffProvisioningFunction(ctx, pool, mutation),
+		)
 	}
 	if result.ActorID != mutation.ActorID || result.Replayed {
 		t.Fatalf("first result = %#v", result)
@@ -79,7 +83,11 @@ func TestPhase1StaffProvisioningRejectsUnknownOutletAndAuditFailureRollsBack(t *
 	)
 	store := NewPostgresStore(pool, audit.NewPostgresWriter(pool))
 	if _, err := store.Provision(ctx, unknownOutlet); !errors.Is(err, ErrInvalidRequest) {
-		t.Fatalf("unknown outlet error = %v", err)
+		t.Fatalf(
+			"unknown outlet error = %v; function_probe=%v",
+			err,
+			probeStaffProvisioningFunction(ctx, pool, unknownOutlet),
+		)
 	}
 	assertStaffIdentityCount(t, ctx, pool, tenantID, unknownOutlet.ActorID, 0)
 
@@ -249,6 +257,48 @@ func equalStrings(left []string, right []string) bool {
 		}
 	}
 	return true
+}
+
+var errStaffProbeRollback = errors.New("staff provisioning probe rollback")
+
+func probeStaffProvisioningFunction(
+	ctx context.Context,
+	pool any,
+	mutation Mutation,
+) error {
+	err := db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    pilotStaffProvisioningAction,
+		RequestID: mutation.RequestID,
+		ActorID:   pilotStaffProvisioningActor,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var actorID string
+		var replayed bool
+		if err := tx.QueryRow(ctx, `
+			SELECT staff_actor_id::text, replayed
+			FROM public.v2_013_provision_phase1_staff(
+			  $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+			  $5::bytea, $6::bytea, $7::text, $8::bytea, $9::bytea
+			)
+		`,
+			mutation.TenantID,
+			mutation.StoreID,
+			mutation.OutletID,
+			mutation.ActorID,
+			mutation.KratosIdentityDigest,
+			mutation.PhoneHMAC,
+			string(mutation.Role),
+			mutation.IdempotencyKeyHash,
+			mutation.RequestHash,
+		).Scan(&actorID, &replayed); err != nil {
+			return err
+		}
+		return errStaffProbeRollback
+	})
+	if errors.Is(err, errStaffProbeRollback) {
+		return nil
+	}
+	return err
 }
 
 type failingStaffAuditWriter struct{}
