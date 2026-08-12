@@ -1299,3 +1299,36 @@ Exact evidence and blocker classifications are recorded under
 - Exact next action: consume that lifecycle receipt, prove Kratos/Core/storage
   health and same-origin endpoints, complete candidate preflight bindings, then
   advance directly into invite provisioning on the same candidate and state.
+
+## 23:23 IST Checkpoint
+
+- The first lifecycle retry reached the final full-stack start after OpenBao,
+  storage bootstrap, and policy application all passed. A bounded diagnostic
+  reproduction proved the failure was worker control-plane exhaustion—not
+  Zapna product code: Docker had no default subnet left for the new auth
+  network.
+- The failed diagnostic project was removed through its exact repository-owned
+  cleanup command. No unrelated containers, networks, volumes, or images were
+  pruned, and the cloud worker remains `RUNNING`.
+- Synthetic verification networks now receive deterministic, path-bound `/28`
+  ranges. The production Compose topology is unchanged. Caller-selected IPAM
+  is rejected, and the complete synthetic harness suite is 24/24 green.
+- Journey classification now treats the synthetic lifecycle scripts and test
+  Compose file as verification-only. Runtime-input digests prove Core source,
+  migrations, generated clients, and production deployment inputs are
+  byte-identical to candidate `f034213ca2690f735cc3f05c951e99245a714ce9`.
+- A second controller weakness was repaired: a timed-out preflight evidence
+  stop can resume only with an explicit control-only correction, a
+  byte-identical runtime descendant, and a durable proof that no candidate
+  containers, volumes, networks, secret root, or product state exists. The
+  controller suite is 22/22 green.
+- Durable empty-state proof
+  `job-20260812T174825703Z-af940114` passed, and the journey resumed without a
+  candidate rebind, product repair, or manufactured green evidence.
+- Verification descendant `3fada4b11cada76a04860e8b2d7c1ff58924a7af`
+  was extracted on the worker while retaining the immutable Core artifact
+  `sha256:f41ed6dd8ca2565b2c99fa7319802d58ecd0a6749644ca2428f45282930e3a01`.
+- The corrected full synthetic candidate lifecycle is now running as durable
+  job `job-20260812T175248282Z-b3af4a96`. Exact next action: consume its
+  receipt, retain the healthy candidate stack, bind real provider
+  configuration without exposing secrets, and complete candidate preflight.
