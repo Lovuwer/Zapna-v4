@@ -160,9 +160,9 @@ candidate-runtime boundary and does not inherit historical success claims.
   PE-TM/DLT registration, and creating the OTP template requires the approved
   DLT template ID. These values cannot be inferred or fabricated.
 - The existing AuthKey page is additionally protected by mobile verification.
-  The approved pilot number is entered, but the final verification action has
-  not been submitted because it sends an OTP and requires action-time user
-  confirmation.
+  Chrome now has the approved pilot number entered at the real `Mobile
+  Verification` prompt. MSG91 requires its hCaptcha to be completed by the
+  human account owner before `Send OTP` can proceed; no OTP has been sent.
 - Therefore the first golden-journey edge remains `candidate-runtime`, but its
   missing evidence is narrowed to MSG91 KYC/DLT sender/template completion and
   AuthKey retrieval. Google provider configuration is no longer missing.
