@@ -1,15 +1,15 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 18:20 IST
+Last updated: 2026-08-12 18:50 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Current checked-in base:
-  `b53bc19c6c6709e6bd29ad604b780370813a0890`
+- Current checked-in candidate:
+  `b0660b37d29844fdf934fa6efd223df8a63a879b`
 - Branch: `main`
-- Latest immutable Phase 1 source candidate:
+- Prior retained-stack candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
 - The repository now has one executable 16-stage candidate-bound definition:
   `phase1-pilot-golden.v1.json`. It covers runtime binding through the same
@@ -26,12 +26,13 @@ hour while implementation is active.
   migration authority evidence. That run remains immutable historical evidence
   for the now-superseded direct-SendOTP/DLT blocker.
 - Fresh journey `phase1-pilot-golden-v3` is active at `candidate-runtime` on
-  checked-in base `b53bc19c6c6709e6bd29ad604b780370813a0890`. The Google
+  checked-in candidate `b0660b37d29844fdf934fa6efd223df8a63a879b`. The Google
   server key and MSG91 AuthKey exist in Secret Manager, the default unbranded
   MSG91 OTP Widget is subscribed and web/server requests are enabled, and one
   real provider send was accepted. The widget transport and forward migration
-  are currently uncommitted and remain `COMPONENT_COMPLETE` pending PostgreSQL,
-  candidate, provider-verify, and independent review evidence.
+  are committed and the authority-PostgreSQL upgrade/round-trip gate is green.
+  The full retained candidate runtime, provider verify, and independent review
+  evidence remain pending, so the journey is not green.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -258,6 +259,30 @@ candidate-runtime boundary and does not inherit historical success claims.
   the app. Focused MSG91, owner-onboarding, and runtime-configuration tests
   pass locally. Real PostgreSQL upgrade proof and the live verify receipt are
   still pending, so this edge is not green.
+
+## 18:50 IST Checkpoint
+
+- Committed the default MSG91 Widget transport as candidate `f3f519b5`, then
+  reproduced one real PostgreSQL defect in migration 027: PostgreSQL rejects a
+  `{1,256}` repetition bound. The repair separates the 256-character length
+  constraint from the allowed-character regex and is committed in candidate
+  `b0660b37`.
+- Cloud jobs first proved two fixture failures without changing product code:
+  vanilla PostgreSQL did not enforce the repository's sibling-database
+  connection boundary, and a retained shared fixture contained multiple active
+  application roles. A final-postmaster diagnostic then removed a transient
+  init-server readiness race.
+- Durable cloud job `job-20260812T131701232Z-1fed31a0` passed on immutable
+  candidate `b0660b37`. It upgraded a clean accepted authority fixture from
+  migration 026 through 027, persisted the private opaque widget request
+  reference and its digest, and read the same constrained value through the
+  runtime store. One test passed; no product state, phone, OTP, provider
+  payload, or credential was recorded.
+- Focused MSG91 client, owner-onboarding binding, runtime configuration,
+  documentation, and capability-catalog checks remain green. This establishes
+  the provider adapter as component-complete only. Candidate-runtime still
+  requires the full retained stack and a real send/verify receipt before the
+  golden journey can advance.
 
 ## Current Independent Work
 
