@@ -1,12 +1,12 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 14:12 IST
+Last updated: 2026-08-12 15:45 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `e29c446804fc0d2d6a8945318735e709e033ae42`
+- Repository HEAD: `f63d3657f6813a80034915f68654d1d181157e25`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
@@ -22,9 +22,10 @@ hour while implementation is active.
   authority command passes on a clean database, and the candidate image exposes
   readable migrations to its non-root runtime. No pilot product state has been
   written. Its clean candidate database is at head 026 with pre- and post-
-  migration authority evidence. The current first edge is externally blocked:
-  no real MSG91 or Google credential exists in local environment, retained
-  provider files, or the configured GCP Secret Manager project.
+  migration authority evidence. The current first edge is externally blocked.
+  The restricted Google Places/Geocoding server key now exists in GCP Secret
+  Manager, but MSG91 has no configured Sender ID or OTP template and still
+  requires its KYC/DLT authority plus AuthKey mobile verification.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -143,6 +144,43 @@ candidate-runtime boundary and does not inherit historical success claims.
   key; local environment and retained provider files contain no MSG91 or Google
   provider credential. Real provider credentials and approved pilot phone
   numbers are required to start Kratos/Core and continue the same candidate.
+
+## 15:45 IST Checkpoint
+
+- Enabled Google Places API (New) and Geocoding API in the configured billing
+  project. Created a dedicated server key restricted to exactly those two APIs
+  and stored it as Secret Manager secret
+  `zapna-phase1-google-server-key`. The first CLI-created value was revoked
+  immediately because the CLI unexpectedly rendered it; it is not used.
+- Browser inspection of the logged-in MSG91 account proved the remaining
+  external dependency precisely: the SendOTP template table has no records,
+  the Sender ID selector has no configured sender, and the account still shows
+  an incomplete KYC banner. Creating an Indian sender requires a truthful
+  PE-TM/DLT registration, and creating the OTP template requires the approved
+  DLT template ID. These values cannot be inferred or fabricated.
+- The existing AuthKey page is additionally protected by mobile verification.
+  The approved pilot number is entered, but the final verification action has
+  not been submitted because it sends an OTP and requires action-time user
+  confirmation.
+- Therefore the first golden-journey edge remains `candidate-runtime`, but its
+  missing evidence is narrowed to MSG91 KYC/DLT sender/template completion and
+  AuthKey retrieval. Google provider configuration is no longer missing.
+- Independently audited the canonical customer address journey while that edge
+  is stopped. The active map route already uses `react-native-maps`, the
+  server-mediated Google autocomplete/place-details/reverse-geocode contract,
+  and server-authoritative address/serviceability confirmation; the donor SVG
+  and fake geocoder have no active route import. Closed the remaining build
+  seam by binding `GOOGLE_MAPS_ANDROID_API_KEY` only to Expo's standalone
+  Android Maps configuration, never runtime `extra`. The config regression,
+  three customer-location transport tests, strict TypeScript, Expo SDK 54
+  adoption test, and the 13-check Expo gate pass. Expo Go remains keyless as
+  supported by SDK 54.
+- Agent Device then opened the SDK 54 project on `zapna pixel` at the adopted
+  map route and verified the native accessibility surface `Google Map` plus
+  the donor `Go back`, address-search, and current-location controls. This is
+  bounded component proof only: the real reverse-geocoded place card cannot
+  resolve until the stopped MSG91-backed runtime is available, so no address
+  journey or serviceability success is claimed.
 
 ## Current Independent Work
 

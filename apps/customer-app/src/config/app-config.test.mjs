@@ -23,6 +23,25 @@ test("customer app binds API and Kratos origins from the candidate environment",
   }
 });
 
+test("customer standalone builds bind the Android Maps key without exposing it in runtime extra", async () => {
+  const previousMapsKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY;
+  process.env.GOOGLE_MAPS_ANDROID_API_KEY = "phase1-maps-key-fixture";
+
+  try {
+    const imported = await import(`../../app.config.ts?maps=${Date.now()}`);
+    assert.equal(
+      imported.default.expo.android.config.googleMaps.apiKey,
+      "phase1-maps-key-fixture"
+    );
+    assert.doesNotMatch(
+      JSON.stringify(imported.default.expo.extra),
+      /phase1-maps-key-fixture/
+    );
+  } finally {
+    restore("GOOGLE_MAPS_ANDROID_API_KEY", previousMapsKey);
+  }
+});
+
 function restore(name, value) {
   if (value === undefined) {
     delete process.env[name];

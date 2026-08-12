@@ -9,6 +9,7 @@ declare const process: {
 
 const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "development");
 const easBuild = Boolean(process.env?.EAS_BUILD_PROFILE);
+const googleMapsAndroidAPIKey = process.env?.GOOGLE_MAPS_ANDROID_API_KEY?.trim() ?? "";
 
 export default {
   expo: {
@@ -36,7 +37,16 @@ export default {
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION"
       ],
-      package: "com.zapna.customer"
+      package: "com.zapna.customer",
+      ...(googleMapsAndroidAPIKey
+        ? {
+            config: {
+              googleMaps: {
+                apiKey: googleMapsAndroidAPIKey
+              }
+            }
+          }
+        : {})
     },
     plugins: [
       "expo-router",
