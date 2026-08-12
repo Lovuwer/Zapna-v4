@@ -269,6 +269,15 @@ const rules: Rule[] = [
     evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "auth", ["kratos", "core", "variant-cache"]),
   },
   {
+    id: "network.provider_egress_membership",
+    evaluate: ({ model, services, serviceNames }) => {
+      const egress = objectAt(model, "networks", "egress");
+      const invalidDefinition = egress === undefined || egress.internal === true;
+      const invalidMembers = exactNetworkMembershipFailures(services, serviceNames, "egress", ["kratos", "core"]);
+      return invalidDefinition ? [...new Set(["egress", ...invalidMembers])] : invalidMembers;
+    },
+  },
+  {
     id: "core_test.openbao_forbidden",
     evaluate: ({ services }) => ["openbao", "seaweed"].some((target) => hasDirectServiceReference(services["core-test"], target)) ? ["core-test"] : [],
   },

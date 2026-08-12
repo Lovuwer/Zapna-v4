@@ -739,6 +739,7 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.deepEqual(signingKey, { ...publicKeys[0], d: signingKey.d });
     assert.match(signingKey.d, /^[A-Za-z0-9_-]{43}$/);
     assert.match(readFileSync(join(root, "kratos_msg91_template_id"), "utf8"), /^synthetic-[A-Za-z0-9._-]+\n$/);
+    assert.equal(readFileSync(join(root, "kratos_cipher_secret"), "utf8").trim().length, 32);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
@@ -1271,6 +1272,21 @@ test("fixture validation rejects non-regular entries, symlink aliases, and certi
     cpSync(template, mismatch, { recursive: true });
     writeFileSync(join(mismatch, "seaweed_tls_key.pem"), readFileSync(join(mismatch, "openbao_tls_key.pem")));
     assert.throws(() => synthetic.validateSyntheticFixtureRoot(mismatch, repoRoot, false));
+
+    const kratosMismatch = join(parent, "kratos-mismatch");
+    cpSync(template, kratosMismatch, { recursive: true });
+    writeFileSync(join(kratosMismatch, "kratos_tls_key.pem"), readFileSync(join(kratosMismatch, "openbao_tls_key.pem")));
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(kratosMismatch, repoRoot, false));
+
+    const malformedStepUp = join(parent, "malformed-step-up");
+    cpSync(template, malformedStepUp, { recursive: true });
+    writeFileSync(join(malformedStepUp, "core_step_up_signing_key.json"), '{"kid":"synthetic-invalid"}\n');
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(malformedStepUp, repoRoot, false));
+
+    const oversizedCipher = join(parent, "oversized-cipher");
+    cpSync(template, oversizedCipher, { recursive: true });
+    writeFileSync(join(oversizedCipher, "kratos_cipher_secret"), `${"SYNTHETIC_".padEnd(48, "x")}\n`);
+    assert.throws(() => synthetic.validateSyntheticFixtureRoot(oversizedCipher, repoRoot, false));
 
     for (const [name, filename, value] of [
       ["candidate", "candidate_sha", "invalid\n"],

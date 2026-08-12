@@ -60,7 +60,7 @@ function validComposeModel() {
       depends_on: { postgres: { condition: "service_healthy" } },
     },
     kratos: {
-      ...productionService("example/kratos", ["auth", "data"]),
+      ...productionService("example/kratos", ["auth", "data", "egress"]),
       image: uploadRCImages.kratos,
       entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
       command: ["serve"],
@@ -157,7 +157,7 @@ function validComposeModel() {
       expose: ["8080", "8443"],
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
-      networks: ["auth", "data", "storage-client", "variant-origin"],
+      networks: ["auth", "data", "egress", "storage-client", "variant-origin"],
       secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token", "core_google_maps_api_key", "core_auth_reference_hmac_secret", "core_step_up_jwks_public_keys", "core_step_up_signing_key", "msg91_auth_key", "core_kratos_admin_bearer_token"],
       restart: "unless-stopped",
       depends_on: {
@@ -232,7 +232,7 @@ function validComposeModel() {
     services,
     secrets: Object.fromEntries(Object.keys(uploadRCDeploymentSecretEnvironment).map((name) => [name, { file: activeComposePath }])),
     volumes: {},
-    networks: { auth: { internal: true }, data: { internal: true }, "migration-control": { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
+    networks: { auth: { internal: true }, data: { internal: true }, egress: { internal: false }, "migration-control": { internal: true }, "storage-client": { internal: true }, "storage-origin": { internal: true }, kms: { internal: true }, "storage-bootstrap": { internal: true }, edge: {}, "variant-origin": { internal: true } },
   };
 }
 
@@ -276,11 +276,36 @@ test("release candidate provides one isolated pinned no-cache variant origin gat
   }
   assert.equal(compose.networks["variant-origin"].internal, true);
   assert.ok(Object.hasOwn(compose.networks, "edge"));
-  assert.deepEqual(new Set(compose.services.core.networks), new Set(["auth", "data", "storage-client", "variant-origin"]));
+  assert.deepEqual(new Set(compose.services.core.networks), new Set(["auth", "data", "egress", "storage-client", "variant-origin"]));
   for (const name of ["postgres", "clamd", "seaweed", "storage-ingress", "openbao"]) {
     const networks = Array.isArray(compose.services[name].networks) ? compose.services[name].networks : Object.keys(compose.services[name].networks ?? {});
     assert.ok(!networks.includes("edge") && !networks.includes("variant-origin"), `${name} is isolated from the variant origin boundary`);
   }
+});
+
+test("provider callers receive outbound-only network reachability without publishing provider ports", async () => {
+  const compose = parse(await readFile(activeComposePath, "utf8"));
+  assert.equal(compose.networks.egress?.internal, false);
+  assert.deepEqual(new Set(compose.services.kratos.networks), new Set(["auth", "data", "egress"]));
+  assert.deepEqual(new Set(compose.services.core.networks), new Set(["auth", "data", "egress", "storage-client", "variant-origin"]));
+  for (const name of ["core", "kratos"]) {
+    assert.equal(compose.services[name].ports, undefined, `${name} remains private while using outbound provider APIs`);
+  }
+  for (const name of Object.keys(compose.services)) {
+    const shouldJoin = name === "core" || name === "kratos";
+    const networks = Array.isArray(compose.services[name].networks)
+      ? compose.services[name].networks
+      : Object.keys(compose.services[name].networks ?? {});
+    assert.equal(networks.includes("egress"), shouldJoin, `${name} egress membership`);
+  }
+});
+
+test("Kratos database connect authority is isolated from PUBLIC", async () => {
+  const source = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/postgres/init/01-create-test-role.sh"), "utf8");
+  assert.match(source, /REVOKE CONNECT, TEMPORARY ON DATABASE zapna_kratos FROM PUBLIC;/);
+  assert.match(source, /GRANT CONNECT, TEMPORARY ON DATABASE zapna_kratos TO zapna_kratos;/);
+  const launcher = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/kratos/run-kratos.sh"), "utf8");
+  assert.match(launcher, /cipher_secret=\$\(read_secret kratos_cipher_secret 32 32\)/);
 });
 
 test("clean RC startup migrates then seeds through a verification-only product workflow before core", async () => {
@@ -508,7 +533,7 @@ test("active release-candidate Compose runs core with unexposed public and priva
   assert.deepEqual(core.command, []);
   assert.equal(core.ports, undefined, "core listeners must not be host-published");
   assert.deepEqual((core.expose ?? []).map(String).sort(), ["8080", "8443"]);
-  assert.deepEqual(core.networks, ["data", "storage-client", "variant-origin", "auth"]);
+  assert.deepEqual(core.networks, ["data", "storage-client", "variant-origin", "auth", "egress"]);
   assert.equal(core.environment?.ZAPNA_CORE_PUBLIC_LISTEN_ADDR, ":8080");
   assert.equal(core.environment?.ZAPNA_CORE_INTERNAL_LISTEN_ADDR, ":8443");
   assert.equal(core.environment?.ZAPNA_CORE_ENVIRONMENT, "staging");

@@ -17,7 +17,7 @@ read_secret() {
 
 database_password=$(read_secret kratos_database_password 32 128)
 cookie_secret=$(read_secret kratos_cookie_secret 32 128)
-cipher_secret=$(read_secret kratos_cipher_secret 32 128)
+cipher_secret=$(read_secret kratos_cipher_secret 32 32)
 msg91_auth_key=$(read_secret msg91_auth_key 16 512)
 msg91_template_id=$(read_secret kratos_msg91_template_id 4 256)
 

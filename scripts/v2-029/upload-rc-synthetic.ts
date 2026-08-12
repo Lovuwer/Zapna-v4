@@ -105,7 +105,7 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     writeSecret(root, "upload_s3_credentials", `[default]\naws_access_key_id=${syntheticAccessKey()}\naws_secret_access_key=${syntheticSecret(64)}\n`);
     writeSecret(root, "upload_provider_environment", "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n");
     writeSecret(root, "kratos_cookie_secret", `${syntheticSecret(48)}\n`);
-    writeSecret(root, "kratos_cipher_secret", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "kratos_cipher_secret", `${syntheticSecret(32)}\n`);
     writeSecret(root, "msg91_auth_key", `${syntheticSecret(48)}\n`);
     writeSecret(root, "kratos_msg91_template_id", "synthetic-template\n");
     writeSecret(root, "core_google_maps_api_key", `${syntheticSecret(48)}\n`);
@@ -468,21 +468,43 @@ function validateSyntheticFixture(
   validateSyntheticKeyring(keyring);
   const postgresPassword = readFileSync(join(canonical, "postgres_password"), "utf8");
   const postgresAppPassword = readFileSync(join(canonical, "postgres_app_password"), "utf8");
+  const kratosDatabasePassword = readFileSync(join(canonical, "kratos_database_password"), "utf8");
   const postgresMigratorPassword = readFileSync(join(canonical, "postgres_migrator_password"), "utf8");
   const migrationEvidenceHashSalt = readFileSync(join(canonical, "migration_evidence_hash_salt"), "utf8");
   validateSyntheticFileSecret(postgresPassword, "synthetic Postgres secret");
   validateSyntheticFileSecret(postgresAppPassword, "synthetic Postgres app secret");
+  validateSyntheticFileSecret(kratosDatabasePassword, "synthetic Kratos database secret");
   validateSyntheticFileSecret(postgresMigratorPassword, "synthetic Postgres migrator secret");
-  if (new Set([postgresPassword, postgresAppPassword, postgresMigratorPassword, migrationEvidenceHashSalt]).size !== 4) throw new Error("synthetic migration secrets are not distinct");
+  if (new Set([postgresPassword, postgresAppPassword, kratosDatabasePassword, postgresMigratorPassword, migrationEvidenceHashSalt]).size !== 5) throw new Error("synthetic migration secrets are not distinct");
   if (!/^[a-f0-9]{40}\n$/.test(readFileSync(join(canonical, "candidate_sha"), "utf8"))) throw new Error("synthetic candidate SHA is invalid");
   if (!/^synthetic-[a-f0-9]{32}\n$/.test(readFileSync(join(canonical, "release_id"), "utf8"))) throw new Error("synthetic release id is invalid");
   validateSyntheticFileSecret(migrationEvidenceHashSalt, "synthetic migration evidence hash salt");
   validateSyntheticFileSecret(readFileSync(join(canonical, "upload_variant_origin_token"), "utf8"), "synthetic variant-origin token");
+  for (const [filename, label] of [
+    ["kratos_cookie_secret", "Kratos cookie"],
+    ["kratos_cipher_secret", "Kratos cipher"],
+    ["msg91_auth_key", "MSG91"],
+    ["core_google_maps_api_key", "Google Maps"],
+    ["core_auth_reference_hmac_secret", "auth-reference HMAC"],
+    ["core_kratos_admin_bearer_token", "Kratos admin bearer"],
+  ] as const) {
+    validateSyntheticFileSecret(readFileSync(join(canonical, filename), "utf8"), `synthetic ${label} secret`);
+  }
+  if (readFileSync(join(canonical, "kratos_cipher_secret"), "utf8").trim().length !== 32) {
+    throw new Error("synthetic Kratos cipher secret is invalid");
+  }
+  if (!/^synthetic-[A-Za-z0-9._-]{4,255}\n$/.test(readFileSync(join(canonical, "kratos_msg91_template_id"), "utf8"))) {
+    throw new Error("synthetic MSG91 template id is invalid");
+  }
+  validateSyntheticStepUpKeys(
+    parseJSONFile(join(canonical, "core_step_up_jwks_public_keys.json")),
+    parseJSONFile(join(canonical, "core_step_up_signing_key.json")),
+  );
   validateSyntheticS3Credentials(readFileSync(join(canonical, "upload_s3_credentials"), "utf8"));
   if (readFileSync(join(canonical, "upload_provider_environment"), "utf8") !== exactSyntheticProviderEnvironment) throw new Error("synthetic provider environment is invalid");
   const ca = new X509Certificate(readFileSync(join(canonical, "internal_ca_cert.pem")));
   if (!ca.ca || ca.subject !== syntheticCASubject || ca.issuer !== syntheticCASubject || !ca.verify(ca.publicKey)) throw new Error("synthetic certificate authority is invalid");
-  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "zapna-variant-origin.internal"], ["nginx_public", "images.example.test"], ["nginx_origin_client", "nginx-origin.internal"]]) {
+  for (const [name, host] of [["seaweed", "seaweed"], ["storage_ingress", "storage-ingress"], ["openbao", "openbao"], ["core_internal", "zapna-variant-origin.internal"], ["nginx_public", "images.example.test"], ["nginx_origin_client", "nginx-origin.internal"], ["kratos", "kratos"]]) {
     const certificate = new X509Certificate(readFileSync(join(canonical, `${name}_tls_cert.pem`)));
     const privateKey = createPrivateKey(readFileSync(join(canonical, `${name}_tls_key.pem`)));
     if (!certificate.subject.includes("O=SYNTHETIC TEST ONLY") || !certificate.checkHost(host) || !certificate.verify(ca.publicKey) || !certificate.checkPrivateKey(privateKey)) throw new Error("synthetic service certificate is invalid");
@@ -503,6 +525,26 @@ function validateSyntheticFixture(
   return authority === undefined
     ? { root: canonical, instanceID, fixtureAuthoritySHA256 }
     : { root: canonical, instanceID, fixtureAuthoritySHA256, authority };
+}
+
+function validateSyntheticStepUpKeys(publicValue: unknown, privateValue: unknown): void {
+  if (!Array.isArray(publicValue) || publicValue.length !== 1 || !isObject(publicValue[0]) ||
+    !exactKeys(publicValue[0], ["kid", "publish_at", "x"])) {
+    throw new Error("synthetic step-up public key is invalid");
+  }
+  if (!isObject(privateValue) || !exactKeys(privateValue, ["d", "kid", "publish_at", "x"])) {
+    throw new Error("synthetic step-up private key is invalid");
+  }
+  const publicKey = publicValue[0];
+  for (const value of [publicKey.kid, publicKey.x, privateValue.d]) {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(value)) {
+      throw new Error("synthetic step-up key material is invalid");
+    }
+  }
+  if (privateValue.kid !== publicKey.kid || privateValue.x !== publicKey.x ||
+    privateValue.publish_at !== publicKey.publish_at || publicKey.publish_at !== "2026-01-01T00:00:00Z") {
+    throw new Error("synthetic step-up key pair is inconsistent");
+  }
 }
 
 export function exactSyntheticComposePaths(options: SyntheticStackOptions): [string, string] {

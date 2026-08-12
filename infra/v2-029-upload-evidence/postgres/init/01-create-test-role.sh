@@ -34,7 +34,9 @@ kratos_password=$(read_bounded_file_secret /run/secrets/kratos_database_password
     "\\endif" \
     "GRANT zapna_core_runtime TO zapna_v2029_test WITH ADMIN FALSE, INHERIT TRUE, SET FALSE;" \
     "SELECT 'CREATE DATABASE zapna_v2029_test OWNER zapna_v2029_test' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'zapna_v2029_test') \\gexec" \
-    "SELECT 'CREATE DATABASE zapna_kratos OWNER zapna_kratos' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'zapna_kratos') \\gexec"
+    "SELECT 'CREATE DATABASE zapna_kratos OWNER zapna_kratos' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'zapna_kratos') \\gexec" \
+    "REVOKE CONNECT, TEMPORARY ON DATABASE zapna_kratos FROM PUBLIC;" \
+    "GRANT CONNECT, TEMPORARY ON DATABASE zapna_kratos TO zapna_kratos;"
 } | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB"
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname zapna_v2029_test \

@@ -150,6 +150,7 @@ services:
     networks:
       - data
       - auth
+      - egress
     restart: unless-stopped
 
   openbao:
@@ -673,6 +674,7 @@ services:
       - storage-client
       - variant-origin
       - auth
+      - egress
     restart: unless-stopped
 
   upload-rollback-drill:
@@ -992,3 +994,5 @@ networks:
     internal: true
   auth:
     internal: true
+  egress:
+    internal: false
