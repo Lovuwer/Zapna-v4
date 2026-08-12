@@ -1358,3 +1358,33 @@ Exact evidence and blocker classifications are recorded under
 - Exact next action: consume the review and cleanup receipts, rebind the
   journey to the approved successor, build once, rerun the corrected candidate
   lifecycle, and resume candidate preflight from the first unproven check.
+
+## 00:22 IST Checkpoint
+
+- Independent bounded review approved the catalog-cursor repair with no P0-P2
+  findings. The journey is now bound to successor
+  `a8a7a8e6408578e5cdeb3d1733af29af517f2ed8` and runtime-input digest
+  `aecc557dd3f06dd381f38127a5ef5efbef28e29dac73b5b51548fb88cd34984e`.
+- Durable source extraction passed. Disk exhaustion stranded the original
+  build receipt after BuildKit created the image, but exact unreferenced image
+  cleanup freed space and a separate candidate-bound receipt proved the image
+  runnable as
+  `sha256:228bfd38e1ff339e4f09696b108fc1a772bb83b837e871fec1e2791ea631622d`.
+  No broad prune or worker shutdown occurred.
+- The corrected full candidate stack then passed all 21 synthetic lifecycle
+  phases in durable job `job-20260812T184310623Z-313220d7`. Eight services are
+  healthy: PostgreSQL, Kratos, OpenBao, Seaweed, storage ingress, ClamAV, Core,
+  and variant cache. The running Core container uses the exact successor image.
+- Source, artifact, generated-client, migration, configuration, TLS, and
+  supervisor bindings are now recorded for candidate-runtime preflight. The
+  source-snapshot check is complete.
+- The next artifact check exposed a verification-harness defect rather than a
+  product failure: the customer SDK 54 gate treated the Android-restricted
+  Google Maps build-key identifier as a leaked server secret and ignored the
+  real Expo Router login hook in `app/_layout.tsx`.
+- The narrow harness repair is implemented with a failing-first regression.
+  Its full test file is 7/7 green, customer validation is 26/26 green, and the
+  all-app V2-050 gate is 68/68 green. Independent bounded review is underway.
+- Exact next action: consume that review, commit and rebind the verification
+  descendant, build candidate-bound Android exports, finish migration/provider/
+  service/endpoint checks, and advance directly to invited-owner bootstrap.
