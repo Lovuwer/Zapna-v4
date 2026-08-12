@@ -773,6 +773,13 @@ function syntheticFailureDiagnostic(
   result: SyntheticCommandResult,
 ): SyntheticFailureDiagnostic {
   const stderr = result.stderr ?? "";
+  if (step.phase_id === "synthetic.kratos_migration_completed") {
+    return {
+      phase_id: step.phase_id,
+      stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
+      classification: classifyKratosMigrationFailure(stderr),
+    };
+  }
   const cacheCandidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(stderr)?.[1];
   if (cacheCandidateStage !== undefined) {
     return {
@@ -819,6 +826,21 @@ function syntheticFailureDiagnostic(
     stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
     classification: service === undefined ? reason : `service:${service}:${reason}`,
   };
+}
+
+function classifyKratosMigrationFailure(stderr: string): string {
+  if (/kratos_(?:database_password|cookie_secret|cipher_secret) secret is invalid/i.test(stderr)) {
+    return "kratos-secret-invalid";
+  }
+  if (/permission denied|operation not permitted/i.test(stderr)) return "kratos-permission-denied";
+  if (/connection refused|could not connect|dial tcp|no such host|i\/o timeout/i.test(stderr)) {
+    return "kratos-database-connect-failed";
+  }
+  if (/failed to parse|failed to decode|unmarshal|invalid configuration|yaml/i.test(stderr)) {
+    return "kratos-configuration-invalid";
+  }
+  if (/migrat|database|sqlstate|postgres/i.test(stderr)) return "kratos-migration-failed";
+  return "kratos-migration-unclassified";
 }
 
 function enrichSyntheticFailureDiagnostic(
