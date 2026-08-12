@@ -1,6 +1,6 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 16:05 IST
+Last updated: 2026-08-12 17:45 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
@@ -202,6 +202,33 @@ candidate-runtime boundary and does not inherit historical success claims.
 - This deliberately replaces the historical stopped native-APK packaging path
   only for Expo Go launch evidence. It does not replace the candidate-bound
   picker/rider fulfilment stages of the golden cross-app journey.
+
+## 17:45 IST Checkpoint
+
+- The MSG91 account-owner mobile verification is complete and the existing
+  active AuthKey was recovered. Its raw value was never written to the
+  repository, logs, or progress evidence. It is stored as enabled version 1 of
+  GCP Secret Manager secret `zapna-phase1-msg91-auth-key`, and the sensitive
+  clipboard value was replaced.
+- The logged-in MSG91 account still has zero SendOTP templates and zero Sender
+  IDs. Its real creation flow requires an Indian destination, an approved
+  Sender ID/header, truthful confirmation that the PE-TM chain is registered
+  on the DLT portal, an approved DLT Template ID, and matching OTP content.
+  These legal/provider authorities cannot be inferred or fabricated.
+- Core deliberately requires the complete MSG91 base URL/AuthKey/template-ID
+  triplet when owner signup is enabled. The AuthKey was therefore not injected
+  alone into a candidate runtime: a partial binding would make startup fail
+  without making OTP functional.
+- The Chrome tab is left at MSG91's `Add Sender ID Details` prompt for the
+  account owner. The current golden journey remains externally blocked at
+  `candidate-runtime` until PE-TM/DLT registration, Sender ID, and SendOTP
+  template approval exist.
+- A bounded downstream audit also confirmed why donor checkout cannot yet be
+  called complete: the persisted checkout-window/quote service exists in
+  `orderroot`, and `admitCustomerOrder` exists in the generated contract, but
+  the quote/window service is not exposed through current OpenAPI. No parallel
+  route or out-of-order repair was introduced while the golden journey is
+  stopped.
 
 ## Current Independent Work
 
