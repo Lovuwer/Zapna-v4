@@ -14,17 +14,17 @@ export interface PolicySheetHandle {
 
 const COPY: Record<PolicyKind, { title: string; body: string[] }> = {
   privacy: {
-    title: 'Privacy policy',
+    title: 'Pilot privacy notice',
     body: [
-      'This is a demo build. Nothing you do here leaves the device: there is no account, no server and no analytics, and every address, order and payment on these screens is a local fixture.',
-      'A shipping build would explain here what is collected, why, how long it is kept and how to have it deleted.',
+      'Zapna uses your phone number, profile, saved addresses, cart and order details to authenticate you, check delivery serviceability, fulfil orders, provide support and meet legal obligations.',
+      'Your supermarket and its authorised picker receive the order details needed to prepare it. The assigned rider receives only the delivery and contact details needed to complete that delivery. You can request account deletion from your profile.',
     ],
   },
   terms: {
-    title: 'Terms of use',
+    title: 'Pilot terms of use',
     body: [
-      'This is a demo build. The catalogue, prices, delivery estimates and offers are fictional, no order can be placed and no money can change hands.',
-      'A shipping build would set out here the terms of sale, delivery and returns, and the limits of liability.',
+      'Product availability, current price, delivery fee, delivery window and the cash-on-delivery amount are confirmed by Zapna at checkout. An order is accepted only after stock and delivery capacity are committed.',
+      'Items the supermarket cannot supply are not delivered and the final amount due is reconciled. Order cancellation and refund eligibility follow the current order status shown in the app.',
     ],
   },
 };
