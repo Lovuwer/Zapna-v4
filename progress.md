@@ -1,26 +1,27 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 13:07 IST
+Last updated: 2026-08-12 13:54 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `4d48e43a08abf9b4279a01fc4a32636a418b7792`
+- Repository HEAD: `6ce88fb3286971d2a63167cbaa1048e030b75e31`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `4d48e43a08abf9b4279a01fc4a32636a418b7792`.
+  `6ce88fb3286971d2a63167cbaa1048e030b75e31`.
 - The repository now has one executable 16-stage candidate-bound definition:
   `phase1-pilot-golden.v1.json`. It covers runtime binding through the same
   customer's final delivered status and retains every server-issued identity.
-- The golden journey is active as `phase1-pilot-golden-v1`, bound to the latest
-  candidate, and remains at its first stage, `candidate-runtime`. The exact
-  candidate Core image builds successfully. The retained synthetic database is
-  not reusable: it is missing the accepted owner-to-migrator membership and the
-  authority command correctly refuses to repair that privilege drift in place.
-  No pilot product state has been written. A clean isolated replacement is
-  being established through the repository baseline, authority, and migration
-  commands before Core/Kratos start.
+- Golden journey `phase1-pilot-golden-v1` stopped at `candidate-runtime` with a
+  recorded migration-authority gap and remains immutable historical evidence.
+  That authority gap is now resolved on candidate
+  `6ce88fb3286971d2a63167cbaa1048e030b75e31`: migration 026 applies after the
+  accepted authority cutover, exact head-026 relation inventory is bound, the
+  authority command passes on a clean database, and the candidate image exposes
+  readable migrations to its non-root runtime. No pilot product state has been
+  written. The next action is a fresh golden journey on this candidate and a
+  clean candidate runtime.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -101,6 +102,26 @@ candidate-runtime boundary and does not inherit historical success claims.
   init attempt failed before schema/product state because remote source and app
   secret files were mode `0600`. The next action is the content-bound
   deployment-material retry, then official baseline → authority → migration.
+
+## 13:54 IST Checkpoint
+
+- Closed the recorded `database.migration-authority` gap without granting
+  manual privileges or mutating the retained drifted database. Migration 026 no
+  longer asks the migrator to assume the application-owned `store` relation;
+  its outlet lookup uses the existing store/outlet foreign-key boundary.
+- Bound authority head `202608110026` to exact clean-database relation digest
+  `287bd5c15bbdd076ac34faf0f1676593873d44acc72640002f292820a0943108`.
+  Candidate-bound authority job `job-20260812T080009731Z-f6284db9` passed.
+- Added a focused staged upgrade regression from migration 025 through 026.
+  Cloud job `job-20260812T082301281Z-e8618279` passed against a disposable
+  PostgreSQL authority cluster with the repository connection-boundary HBA.
+- Made the candidate image own Core source/migrations as uid/gid 1000, and
+  added a blocking security-gate regression. Candidate image
+  `zapna/phase1-core:6ce88fb3` built successfully; non-root migration
+  readability job `job-20260812T081018448Z-6f57e51c` passed.
+- Historical golden v1 remains stopped. A fresh golden journey must now bind
+  immutable candidate `6ce88fb3286971d2a63167cbaa1048e030b75e31` before any
+  product stage resumes.
 
 ## Current Independent Work
 
