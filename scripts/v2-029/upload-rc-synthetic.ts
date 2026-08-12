@@ -813,6 +813,8 @@ function parseSyntheticServiceStatus(output: string): Pick<
 }
 
 function classifySyntheticServiceLog(output: string): string {
+  const candidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(output)?.[1];
+  if (candidateStage !== undefined) return `cache-candidate-${candidateStage.toLowerCase()}`;
   if (/permission denied/i.test(output)) return "permission-denied";
   if (/connection refused|could not connect|dial tcp/i.test(output)) return "dependency-connect-failed";
   if (/certificate|tls|x509/i.test(output)) return "tls-failed";
