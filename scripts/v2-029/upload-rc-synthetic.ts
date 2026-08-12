@@ -40,6 +40,7 @@ import {
 
 const forge = createRequire(import.meta.url)("node-forge");
 const maximumSyntheticFixtureBytes = 64 * 1024;
+const maximumSyntheticCommandBytes = 4 * 1024 * 1024;
 const exactSyntheticProviderEnvironment = "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n";
 const syntheticCASubject = "CN=SYNTHETIC Zapna V2-029 Test CA\nO=SYNTHETIC TEST ONLY";
 
@@ -74,6 +75,8 @@ type SyntheticStackDependencies = {
 type SyntheticCommandResult = FixedCommandResult & {
   stderr?: string;
   stderrSHA256?: string;
+  commandOutputSHA256?: string;
+  failureClassification?: string;
 };
 
 type SyntheticFailureDiagnostic = {
@@ -714,18 +717,25 @@ function spawnSyntheticFixedCommand(command: FixedCommand, timeout?: number): Sy
     encoding: "utf8",
     input: command.input,
     env: command.environment,
-    maxBuffer: maximumSyntheticFixtureBytes,
+    maxBuffer: maximumSyntheticCommandBytes,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     timeout,
   });
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
+  const commandOutput = `${stdout}${stderr}`;
+  const exitCode = result.status ?? 1;
   return {
-    exitCode: result.status ?? 1,
-    stdout: stdout.length <= maximumSyntheticFixtureBytes ? stdout : "",
-    stderr: stderr.length <= maximumSyntheticFixtureBytes ? stderr : "",
+    exitCode,
+    stdout: Buffer.byteLength(stdout, "utf8") <= maximumSyntheticFixtureBytes ? stdout : "",
+    stderr: Buffer.byteLength(stderr, "utf8") <= maximumSyntheticFixtureBytes ? stderr : "",
     stderrSHA256: createHash("sha256").update(stderr, "utf8").digest("hex"),
+    commandOutputSHA256: createHash("sha256").update(commandOutput, "utf8").digest("hex"),
+    failureClassification:
+      command.phase_id === "synthetic.kratos_migration_completed" && exitCode !== 0
+        ? classifyKratosMigrationFailure(commandOutput)
+        : undefined,
   };
 }
 
@@ -779,8 +789,8 @@ function syntheticFailureDiagnostic(
     return {
       phase_id: step.phase_id,
       stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
-      command_output_sha256: createHash("sha256").update(output, "utf8").digest("hex"),
-      classification: classifyKratosMigrationFailure(output),
+      command_output_sha256: result.commandOutputSHA256 ?? createHash("sha256").update(output, "utf8").digest("hex"),
+      classification: result.failureClassification ?? classifyKratosMigrationFailure(output),
     };
   }
   const cacheCandidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(stderr)?.[1];
