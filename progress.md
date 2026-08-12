@@ -1,27 +1,30 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 13:54 IST
+Last updated: 2026-08-12 14:12 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `6ce88fb3286971d2a63167cbaa1048e030b75e31`
+- Repository HEAD: `e29c446804fc0d2d6a8945318735e709e033ae42`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `6ce88fb3286971d2a63167cbaa1048e030b75e31`.
+  `e29c446804fc0d2d6a8945318735e709e033ae42`.
 - The repository now has one executable 16-stage candidate-bound definition:
   `phase1-pilot-golden.v1.json`. It covers runtime binding through the same
   customer's final delivered status and retains every server-issued identity.
 - Golden journey `phase1-pilot-golden-v1` stopped at `candidate-runtime` with a
   recorded migration-authority gap and remains immutable historical evidence.
-  That authority gap is now resolved on candidate
-  `6ce88fb3286971d2a63167cbaa1048e030b75e31`: migration 026 applies after the
+  That authority gap is now resolved. Fresh journey
+  `phase1-pilot-golden-v2` is bound to candidate
+  `e29c446804fc0d2d6a8945318735e709e033ae42`: migration 026 applies after the
   accepted authority cutover, exact head-026 relation inventory is bound, the
   authority command passes on a clean database, and the candidate image exposes
   readable migrations to its non-root runtime. No pilot product state has been
-  written. The next action is a fresh golden journey on this candidate and a
-  clean candidate runtime.
+  written. Its clean candidate database is at head 026 with pre- and post-
+  migration authority evidence. The current first edge is externally blocked:
+  no real MSG91 or Google credential exists in local environment, retained
+  provider files, or the configured GCP Secret Manager project.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -122,6 +125,24 @@ candidate-runtime boundary and does not inherit historical success claims.
 - Historical golden v1 remains stopped. A fresh golden journey must now bind
   immutable candidate `6ce88fb3286971d2a63167cbaa1048e030b75e31` before any
   product stage resumes.
+
+## 14:12 IST Checkpoint
+
+- Started fresh candidate-bound journey `phase1-pilot-golden-v2`; historical
+  v1 remains untouched. The real workbook reference, byte size, and SHA-256 are
+  retained, and no pilot product row has been written.
+- Candidate `e29c446804fc0d2d6a8945318735e709e033ae42` makes the migration
+  launcher's content-bound migration directory deterministic. Its focused
+  custody regression passes.
+- Clean runtime job `job-20260812T083826732Z-6eb4ec45` prepared the legacy
+  baseline, established migration authority, migrated through
+  `202608110026`, and re-attested the exact current head on the same untouched
+  candidate database.
+- Candidate runtime is now `EXTERNAL_BLOCKED` before product actions. The
+  configured GCP project exposes only the unrelated operator-import platform
+  key; local environment and retained provider files contain no MSG91 or Google
+  provider credential. Real provider credentials and approved pilot phone
+  numbers are required to start Kratos/Core and continue the same candidate.
 
 ## Current Independent Work
 
