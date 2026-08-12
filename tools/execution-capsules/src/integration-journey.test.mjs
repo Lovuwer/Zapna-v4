@@ -316,6 +316,37 @@ test("stops at the first broken edge and requires one regression-bound candidate
   assert.equal(journey.repair_batches[0].broken_edge.stage_id, "upload");
 });
 
+test("rebinds an incomplete preflight without manufacturing a broken edge or repair attempt", () => {
+  let journey = newJourney();
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "c".repeat(40),
+    runtime_input_digest: "d".repeat(64),
+    regression: "provider configuration preflight passed",
+    checkpoint_evidence: "worker-job:provider-config-probe",
+  }, { now: journey.updated_at });
+  assert.equal(journey.candidate.repo_sha, "c".repeat(40));
+  assert.equal(journey.candidate.runtime_input_digest, "d".repeat(64));
+  assert.equal(journey.candidate.repair_batch, 0);
+  assert.deepEqual(journey.repair_batches, []);
+  assert.equal(journey.preflight_rebindings.length, 1);
+  assert.equal(journey.preflight_rebindings[0].previous_candidate_sha, "b".repeat(40));
+  assert.equal(journey.preflight_rebindings[0].candidate_sha, "c".repeat(40));
+  assert.equal(journey.first_broken_edge, null);
+  assert.equal(journey.preflight.complete, false);
+  assert.deepEqual(validateIntegrationJourney(journey), []);
+
+  const completed = preflight(journey);
+  assert.throws(
+    () => rebindJourneyCandidate(completed, {
+      candidate_sha: "e".repeat(40),
+      runtime_input_digest: "f".repeat(64),
+      regression: "late replacement",
+      checkpoint_evidence: "worker-job:late",
+    }, { now: completed.updated_at }),
+    /active BLOCKED_EDGE or an incomplete untouched preflight/i,
+  );
+});
+
 test("records ordered resumable checks with candidate artifact and exact next command", () => {
   const checkedDefinition = structuredClone(definition);
   checkedDefinition.stages[0].checks = [

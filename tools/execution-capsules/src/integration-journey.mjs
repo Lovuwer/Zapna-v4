@@ -363,6 +363,7 @@ export function createIntegrationJourney(definition, input, options = {}) {
     current_check_id: firstStageCheckID(definition.stages[0]),
     first_broken_edge: null,
     repair_batches: [],
+    preflight_rebindings: [],
     verification_corrections: [],
     time_policy: structuredClone(DEFAULT_JOURNEY_TIME_POLICY),
     edge_control: createEdgeControl(definition.stages[0].id, now),
@@ -465,6 +466,7 @@ export function validateIntegrationJourney(journey) {
   }
   validateVerificationCorrections(issues, journey);
   validateRepairBatchArchives(issues, journey);
+  validatePreflightRebindings(issues, journey);
   if (!VERDICTS.has(journey?.verdict)) issues.push("verdict is invalid");
   if (journey?.authority_gap !== null) {
     requireSafeText(issues, journey.authority_gap?.missing_rule, "authority_gap.missing_rule");
@@ -634,8 +636,13 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   const now = options.now ?? new Date().toISOString();
   const effective = applyJourneyTimePolicy(journey, { now });
   assertMutableJourney(effective);
-  if (!effective.first_broken_edge) {
-    throw new Error("candidate rebind requires an active BLOCKED_EDGE");
+  const preflightReplacement = !effective.first_broken_edge
+    && effective.preflight?.complete === false
+    && array(effective.stage_results).length === 0
+    && array(effective.check_results).length === 0
+    && effective.verdict === "COMPONENT_COMPLETE";
+  if (!effective.first_broken_edge && !preflightReplacement) {
+    throw new Error("candidate rebind requires an active BLOCKED_EDGE or an incomplete untouched preflight");
   }
   assertSha(input?.candidate_sha, "candidate_sha");
   if (input.candidate_sha === effective.candidate.repo_sha) {
@@ -644,6 +651,27 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   assertSafeText(input?.regression, "regression");
   assertSafeText(input?.checkpoint_evidence, "checkpoint_evidence");
   const next = structuredClone(effective);
+  if (preflightReplacement) {
+    next.preflight_rebindings ??= [];
+    next.preflight_rebindings.push({
+      previous_candidate_sha: next.candidate.repo_sha,
+      previous_runtime_input_digest: next.candidate.runtime_input_digest,
+      candidate_sha: input.candidate_sha,
+      runtime_input_digest: input.runtime_input_digest ?? null,
+      regression: input.regression,
+      checkpoint_evidence: input.checkpoint_evidence,
+      rebound_at: now,
+    });
+    next.candidate.repo_sha = input.candidate_sha;
+    next.candidate.working_repo_sha = input.candidate_sha;
+    next.candidate.runtime_input_digest = input.runtime_input_digest ?? null;
+    next.current_stage_id = next.stages[0].id;
+    next.current_check_id = firstStageCheckID(next.stages[0]);
+    next.edge_control = createEdgeControlFromLedger(next, next.current_stage_id, now);
+    next.preflight = emptyCandidatePreflight(input.candidate_sha);
+    next.updated_at = now;
+    return validated(next);
+  }
   next.edge_control ??= createEdgeControl(next.current_stage_id, now);
   const policy = journeyTimePolicy(next);
   const failureFingerprint = next.first_broken_edge.failure_fingerprint;
@@ -673,18 +701,7 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   next.current_stage_id = next.stages[0].id;
   next.current_check_id = firstStageCheckID(next.stages[0]);
   next.edge_control = createEdgeControlFromLedger(next, next.current_stage_id, now);
-  next.preflight = {
-    source_sha: input.candidate_sha,
-    artifact_digest: null,
-    generated_client_digest: null,
-    migration_head: null,
-    configuration_digest: null,
-    tls_endpoint: null,
-    tls_valid_until: null,
-    supervisor_health: null,
-    evidence: [],
-    complete: false,
-  };
+  next.preflight = emptyCandidatePreflight(input.candidate_sha);
   next.first_broken_edge = null;
   next.verdict = "COMPONENT_COMPLETE";
   next.updated_at = now;
@@ -2015,6 +2032,25 @@ function validateRepairBatchArchives(issues, journey) {
   }
 }
 
+function validatePreflightRebindings(issues, journey) {
+  for (const [index, rebind] of array(journey?.preflight_rebindings).entries()) {
+    const name = `preflight_rebindings[${index}]`;
+    assertShaIssue(issues, rebind?.previous_candidate_sha, `${name}.previous_candidate_sha`);
+    assertShaIssue(issues, rebind?.candidate_sha, `${name}.candidate_sha`);
+    for (const [field, value] of [
+      ["previous_runtime_input_digest", rebind?.previous_runtime_input_digest],
+      ["runtime_input_digest", rebind?.runtime_input_digest],
+    ]) {
+      if (value !== null && value !== undefined && !/^[0-9a-f]{64}$/.test(value)) {
+        issues.push(`${name}.${field} is invalid`);
+      }
+    }
+    requireSafeText(issues, rebind?.regression, `${name}.regression`);
+    requireSafeText(issues, rebind?.checkpoint_evidence, `${name}.checkpoint_evidence`);
+    validateTimestamp(issues, rebind?.rebound_at, `${name}.rebound_at`);
+  }
+}
+
 function validateVerificationCorrections(issues, journey) {
   const counts = new Map();
   for (const [index, correction] of array(journey?.verification_corrections).entries()) {
@@ -2064,6 +2100,21 @@ function validateVerificationCorrections(issues, journey) {
       issues.push(`verification corrections for ${fingerprint} exceed the configured limit`);
     }
   }
+}
+
+function emptyCandidatePreflight(candidateSha) {
+  return {
+    source_sha: candidateSha,
+    artifact_digest: null,
+    generated_client_digest: null,
+    migration_head: null,
+    configuration_digest: null,
+    tls_endpoint: null,
+    tls_valid_until: null,
+    supervisor_health: null,
+    evidence: [],
+    complete: false,
+  };
 }
 
 function journeyStateCheckpointDigest(journey) {
