@@ -217,7 +217,7 @@ func (s *PostgresStore) PrepareSignupAttempt(
 			storedOTPExpiresAt *time.Time
 			storedDigest       []byte
 		)
-		if err := tx.QueryRow(ctx, `
+		replayErr := tx.QueryRow(ctx, `
 			SELECT
 				attempt.signup_attempt_id,
 				attempt.invitation_id,
@@ -242,6 +242,7 @@ func (s *PostgresStore) PrepareSignupAttempt(
 			LEFT JOIN public.initial_owner_signup_otp_start AS otp_start
 			  ON otp_start.signup_attempt_id = attempt.signup_attempt_id
 			WHERE attempt.idempotency_key_hash = $1
+			  AND attempt.expires_at > $4
 			  AND NOT EXISTS (
 				SELECT 1
 				FROM public.initial_owner_bootstrap AS bootstrap
@@ -251,6 +252,7 @@ func (s *PostgresStore) PrepareSignupAttempt(
 			request.Attempt.IdempotencyKeyHash[:],
 			SignupStatePrepared,
 			SignupStateOTPSent,
+			request.Attempt.CreatedAt,
 		).Scan(
 			&attempt.ID,
 			&attempt.InvitationID,
@@ -263,11 +265,124 @@ func (s *PostgresStore) PrepareSignupAttempt(
 			&attempt.ExpiresAt,
 			&storedOTPExpiresAt,
 			&storedDigest,
-		); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+		)
+		if errors.Is(replayErr, pgx.ErrNoRows) {
+			replayErr = tx.QueryRow(ctx, `
+				WITH eligible AS (
+					SELECT
+						attempt.signup_attempt_id,
+						attempt.idempotency_key_hash AS prior_idempotency_key_hash,
+						LEAST(
+							invite.expires_at,
+							statement_timestamp() + INTERVAL '5 minutes'
+						) AS recovered_expires_at
+					FROM public.initial_owner_signup_attempt AS attempt
+					JOIN public.initial_owner_invitation AS invite
+					  ON invite.invitation_id = attempt.invitation_id
+					WHERE invite.invitation_digest = $1
+					  AND invite.owner_phone_hmac = $2
+					  AND invite.state = $3
+					  AND invite.expires_at > statement_timestamp()
+					  AND attempt.expires_at <= statement_timestamp()
+					  AND attempt.idempotency_key_hash <> $4
+					  AND NOT EXISTS (
+						SELECT 1
+						FROM public.initial_owner_signup_otp_start AS otp_start
+						WHERE otp_start.signup_attempt_id =
+						  attempt.signup_attempt_id
+					  )
+					  AND NOT EXISTS (
+						SELECT 1
+						FROM public.initial_owner_bootstrap AS bootstrap
+						WHERE bootstrap.signup_attempt_id =
+						  attempt.signup_attempt_id
+					  )
+					FOR UPDATE OF attempt
+				),
+				rearmed AS (
+					UPDATE public.initial_owner_signup_attempt AS attempt
+					SET idempotency_key_hash = $4,
+					    created_request_id = $5,
+					    created_at = statement_timestamp(),
+					    expires_at = eligible.recovered_expires_at
+					FROM eligible
+					WHERE attempt.signup_attempt_id =
+					  eligible.signup_attempt_id
+					RETURNING
+						attempt.signup_attempt_id,
+						attempt.invitation_id,
+						attempt.owner_phone_hmac,
+						attempt.idempotency_key_hash,
+						attempt.state,
+						attempt.version,
+						attempt.created_at,
+						attempt.expires_at,
+						eligible.prior_idempotency_key_hash
+				),
+				recovery_receipt AS (
+					INSERT INTO public.initial_owner_signup_otp_recovery (
+						recovery_id,
+						signup_attempt_id,
+						prior_idempotency_key_hash,
+						new_idempotency_key_hash,
+						request_id,
+						reason,
+						recovered_at
+					)
+					SELECT
+						gen_random_uuid(),
+						rearmed.signup_attempt_id,
+						rearmed.prior_idempotency_key_hash,
+						rearmed.idempotency_key_hash,
+						$5,
+						'expired_unstarted_dispatch',
+						statement_timestamp()
+					FROM rearmed
+					RETURNING signup_attempt_id
+				)
+				SELECT
+					rearmed.signup_attempt_id,
+					rearmed.invitation_id,
+					rearmed.owner_phone_hmac,
+					rearmed.idempotency_key_hash,
+					NULL::bytea,
+					rearmed.state,
+					rearmed.version,
+					rearmed.created_at,
+					rearmed.expires_at,
+					NULL::timestamptz,
+					invite.invitation_digest
+				FROM rearmed
+				JOIN recovery_receipt
+				  ON recovery_receipt.signup_attempt_id =
+				    rearmed.signup_attempt_id
+				JOIN public.initial_owner_invitation AS invite
+				  ON invite.invitation_id = rearmed.invitation_id
+			`,
+				request.InvitationDigest[:],
+				request.Attempt.PhoneHMAC[:],
+				request.ExpectedInviteState,
+				request.Attempt.IdempotencyKeyHash[:],
+				request.RequestID,
+			).Scan(
+				&attempt.ID,
+				&attempt.InvitationID,
+				&storedPhone,
+				&storedIdempotency,
+				&storedProof,
+				&attempt.State,
+				&attempt.Version,
+				&attempt.CreatedAt,
+				&attempt.ExpiresAt,
+				&storedOTPExpiresAt,
+				&storedDigest,
+			)
+		}
+		if replayErr != nil {
+			if errors.Is(replayErr, pgx.ErrNoRows) {
 				return ErrInviteUnavailable
 			}
-			return err
+			return replayErr
 		}
 		if len(storedPhone) != 32 ||
 			len(storedIdempotency) != 32 ||

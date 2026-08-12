@@ -100,7 +100,7 @@ func (s *InitialOwnerOTP) SendOTP(
 	if err != nil || len(phoneHMAC) != sha256.Size {
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 	}
-	proofFlowRef := s.proofFlowRef(attemptID)
+	proofFlowRef := s.proofFlowRef(attemptID, request.IdempotencyKey)
 	proofFlowHash, err := s.refHasher.ProofFlowRefDigest(proofFlowRef)
 	if err != nil || len(proofFlowHash) != sha256.Size {
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
@@ -266,11 +266,16 @@ func (s *InitialOwnerOTP) VerifyOTP(
 	)
 }
 
-func (s *InitialOwnerOTP) proofFlowRef(attemptID uuid.UUID) string {
+func (s *InitialOwnerOTP) proofFlowRef(
+	attemptID uuid.UUID,
+	idempotencyKey string,
+) string {
 	mac := hmac.New(sha256.New, s.flowKey)
-	_, _ = mac.Write([]byte("owner-signup-proof-flow-v1"))
+	_, _ = mac.Write([]byte("owner-signup-proof-flow-v2"))
 	_, _ = mac.Write([]byte{0})
 	_, _ = mac.Write([]byte(attemptID.String()))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(strings.TrimSpace(idempotencyKey)))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 

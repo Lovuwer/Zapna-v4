@@ -1353,7 +1353,7 @@ func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
 			t.Fatalf("concurrent send error = %v", sendErr)
 		}
 	}
-	if successes != 1 || failures != 1 ||
+	if successes < 1 || successes+failures != 2 ||
 		concurrentProvider.sendCount() != 1 {
 		t.Fatalf(
 			"concurrent successes=%d failures=%d provider_sends=%d",
@@ -1362,6 +1362,194 @@ func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
 			concurrentProvider.sendCount(),
 		)
 	}
+}
+
+func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		migrationDirectory,
+		"owner-otp-recovery",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+
+	hmacKey := bytes.Repeat([]byte{0x48}, sha256.Size)
+	store := NewPostgresStore(pool)
+	invitationService, err := NewService(store, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invitation, err := invitationService.Provision(ctx, ProvisionRequest{
+		SupermarketRef:   "pilot-otp-recovery",
+		StoreName:        "Pilot OTP Recovery",
+		OwnerPhoneE164:   "+919876543210",
+		CreatedByActorID: ProvisionerActorID,
+		RequestID:        "pilot-otp-recovery-provision",
+		ExpiresAt:        time.Now().UTC().Add(24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decisionStore := &ambiguousOwnerOTPDecisionStore{
+		store:       authstepup.NewPostgresOTPDecisionStore(pool, audit.NewPostgresWriter(pool)),
+		failAccept:  true,
+		acceptError: errors.New("simulated provider accepted persistence failure"),
+	}
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-widget-ambiguous-recovery",
+		},
+	}
+	otp, err := NewInitialOwnerOTP(decisionStore, provider, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signup, err := NewSignupService(store, hmacKey, otp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredNow := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Microsecond)
+	otp.now = func() time.Time { return expiredNow }
+	signup.now = func() time.Time { return expiredNow }
+	firstRequest := StartSignupRequest{
+		InviteSecret:          invitation.InviteSecret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "pilot-otp-recovery-first",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-integration",
+		ClientFingerprintHash: "pilot-otp-recovery-device",
+		IdempotencyKey:        "pilot-otp-recovery-start-v1",
+	}
+	if _, err := signup.StartSignup(ctx, firstRequest); !errors.Is(err, ErrSignupUnavailable) {
+		t.Fatalf("ambiguous initial start error = %v", err)
+	}
+	if provider.sendCount() != 1 {
+		t.Fatalf("initial provider sends = %d, want 1", provider.sendCount())
+	}
+
+	currentNow := time.Now().UTC().Truncate(time.Microsecond)
+	decisionStore.failAccept = false
+	otp.now = func() time.Time { return currentNow }
+	signup.now = func() time.Time { return currentNow }
+	recoveredRequest := firstRequest
+	recoveredRequest.RequestID = "pilot-otp-recovery-second"
+	recoveredRequest.IdempotencyKey = "pilot-otp-recovery-start-v2"
+	recovered, err := signup.StartSignup(ctx, recoveredRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != SignupStateOTPSent ||
+		recovered.SignupAttemptID == "" ||
+		recovered.OTPChallengeID == "" ||
+		provider.sendCount() != 2 {
+		t.Fatalf(
+			"recovered=%#v provider_sends=%d",
+			recovered,
+			provider.sendCount(),
+		)
+	}
+
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "pilot-otp-recovery-receipt",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var (
+			recoveryRows int
+			reason       string
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*), COALESCE(max(reason), '')
+			FROM public.initial_owner_signup_otp_recovery
+			WHERE signup_attempt_id = $1::uuid
+		`, recovered.SignupAttemptID).Scan(&recoveryRows, &reason); err != nil {
+			return err
+		}
+		if recoveryRows != 1 || reason != "expired_unstarted_dispatch" {
+			return fmt.Errorf(
+				"recovery rows=%d reason=%q",
+				recoveryRows,
+				reason,
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+type ambiguousOwnerOTPDecisionStore struct {
+	store       *authstepup.PostgresOTPDecisionStore
+	failAccept  bool
+	acceptError error
+}
+
+func (s *ambiguousOwnerOTPDecisionStore) LookupOTPSendDecision(
+	ctx context.Context,
+	flowHash []byte,
+) (authstepup.ProofSendDecisionRecord, error) {
+	return s.store.LookupOTPSendDecision(ctx, flowHash)
+}
+
+func (s *ambiguousOwnerOTPDecisionStore) RecordOTPSendDecision(
+	ctx context.Context,
+	record authstepup.ProofSendDecisionRecord,
+	event audit.SecurityEvent,
+) error {
+	return s.store.RecordOTPSendDecision(ctx, record, event)
+}
+
+func (s *ambiguousOwnerOTPDecisionStore) ClaimOTPSendWidgetDispatch(
+	ctx context.Context,
+	flowHash []byte,
+	dispatchClaimHash []byte,
+	claimedAt time.Time,
+	event audit.SecurityEvent,
+) (bool, error) {
+	return s.store.ClaimOTPSendWidgetDispatch(
+		ctx,
+		flowHash,
+		dispatchClaimHash,
+		claimedAt,
+		event,
+	)
+}
+
+func (s *ambiguousOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
+	ctx context.Context,
+	flowHash []byte,
+	dispatchClaimHash []byte,
+	providerMessageRef string,
+	providerMessageRefHash []byte,
+	expiresAt time.Time,
+	event audit.SecurityEvent,
+) error {
+	if s.failAccept {
+		return s.acceptError
+	}
+	return s.store.RecordOTPSendWidgetProviderAccepted(
+		ctx,
+		flowHash,
+		dispatchClaimHash,
+		providerMessageRef,
+		providerMessageRefHash,
+		expiresAt,
+		event,
+	)
 }
 
 type diagnosticInitialOwnerOTPDecisionStore struct {

@@ -32,6 +32,20 @@ COMMENT ON COLUMN public.auth_proof_send_decision.provider_dispatch_claimed_at I
   'Durable instant at which one worker obtained the right to attempt the provider send.';
 
 -- +goose Down
+DO $msg91_dispatch_claim_rollback_guard$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.auth_proof_send_decision
+    WHERE provider_dispatch_claim_ref_hash IS NOT NULL
+       OR provider_dispatch_claimed_at IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION
+      'cannot roll back MSG91 single-dispatch guard while durable claims exist';
+  END IF;
+END
+$msg91_dispatch_claim_rollback_guard$;
+
 DROP INDEX IF EXISTS public.auth_proof_send_decision_initial_owner_flow_uniq;
 ALTER TABLE public.auth_proof_send_decision
   DROP CONSTRAINT IF EXISTS auth_proof_send_decision_dispatch_claim_check;
