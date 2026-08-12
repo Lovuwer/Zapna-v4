@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -19,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -158,6 +161,7 @@ type runtimeConfig struct {
 	KratosPublicURL                        string
 	KratosAdminURL                         string
 	KratosAdminBearerToken                 string
+	KratosTLSCAFile                        string
 	UploadS3Region                         string
 	UploadS3Bucket                         string
 	UploadS3KMSKeyID                       string
@@ -371,6 +375,11 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
+	var err error
+	lookup, err = resolveRuntimeFileSecrets(lookup)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
 	uploadSyntheticRuntime, err := uploadSyntheticRuntimeFromEnv(lookup)
 	if err != nil {
 		return runtimeConfig{}, err
@@ -512,6 +521,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		KratosPublicURL:                        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
 		KratosAdminURL:                         stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_URL", ""),
 		KratosAdminBearerToken:                 stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN", ""),
+		KratosTLSCAFile:                        strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_TLS_CA_FILE", "")),
 	}
 	config.UploadS3ProviderConfigRequested = uploadS3ProviderEnvironmentRequested(lookup)
 	if uploadS3ForbiddenEnvironmentRequested(lookup) {
@@ -1062,13 +1072,18 @@ func newProductionOwnerSignupService(
 		log.Printf("V2-013 owner signup OTP service unavailable")
 		return nil
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-013 owner signup identity provider unavailable")
+		return nil
+	}
 	identityProvisioner, err := owneronboarding.NewKratosIdentityProvisioner(
 		owneronboarding.KratosIdentityConfig{
 			AdminURL:   config.KratosAdminURL,
 			AdminToken: config.KratosAdminBearerToken,
 			SchemaID:   config.OwnerSignupKratosSchemaID,
 			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
-			Client:     &http.Client{Timeout: 5 * time.Second},
+			Client:     kratosHTTPClient,
 		},
 	)
 	if err != nil {
@@ -1828,6 +1843,12 @@ func newProductionSupportRecoveryService(config runtimeConfig) authstepup.Suppor
 		log.Printf("V2-026 support recovery proof verifier unavailable: %v", err)
 		return nil
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 support recovery HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
 	proofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
 	proofVerifier.ReferenceHasher = hasher
 	twoPerson := authstepup.NewPostgresTwoPersonApprovalStore(pool, postgresAudit)
@@ -1839,7 +1860,7 @@ func newProductionSupportRecoveryService(config runtimeConfig) authstepup.Suppor
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
 		IdempotencyStore: idempotencyStore,
 		Authorizer:       productionStepUpCapabilitySource{DB: pool},
 		RateLimiter: authstepup.RateLimitSupportRecoveryEvaluator{Evaluator: authstepup.RateLimitEvaluator{
@@ -1883,6 +1904,12 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		log.Printf("V2-026 auth session proof verifier unavailable: %v", err)
 		return nil
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 auth session HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
 	store := authstepup.NewPostgresAdapterContextStore(pool)
 	localSessions := authstepup.NewPostgresLocalSessionStore(pool)
 	productionTargets := productionStepUpTargetSource{DB: pool}
@@ -1916,7 +1943,6 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 	})
 	postgresAudit := audit.NewPostgresWriter(pool)
 	idempotencyStore := idempotency.NewPostgresStore(pool)
-	kratosHTTPClient := &http.Client{Timeout: 5 * time.Second}
 	stepUpProofVerifier := authstepup.NewPostgresStepUpProofVerifier(pool, tokenVerifier, postgresAudit)
 	stepUpProofVerifier.ReferenceHasher = hasher
 	protectedRouteGuard := &authstepup.ProtectedRouteGuard{
@@ -2029,6 +2055,12 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		}
 	}
 	challengeStore := authstepup.NewPostgresStepUpChallengeStore(pool, postgresAudit)
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 auth step-up HTTPS client unavailable")
+		pool.Close()
+		return nil
+	}
 	return &authstepup.StepUpChallengeService{
 		AdapterContext: &authstepup.AdapterContextService{
 			Store:               store,
@@ -2037,7 +2069,7 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
 		IdempotencyStore: idempotencyStore,
 		Registry:         store.Store,
 		TargetLoader:     &targetLoader,
@@ -4212,18 +4244,52 @@ func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 	}); err != nil {
 		return errors.New("MSG91 owner-signup OTP configuration is invalid")
 	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		return errors.New("Kratos owner-signup HTTPS configuration is invalid")
+	}
 	if _, err := owneronboarding.NewKratosIdentityProvisioner(
 		owneronboarding.KratosIdentityConfig{
 			AdminURL:   config.KratosAdminURL,
 			AdminToken: config.KratosAdminBearerToken,
 			SchemaID:   config.OwnerSignupKratosSchemaID,
 			PhoneTrait: config.OwnerSignupKratosPhoneTrait,
-			Client:     &http.Client{Timeout: 5 * time.Second},
+			Client:     kratosHTTPClient,
 		},
 	); err != nil {
 		return errors.New("Kratos owner-signup identity configuration is invalid")
 	}
 	return nil
+}
+
+func newKratosRuntimeHTTPClient(config runtimeConfig) (*http.Client, error) {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("default HTTP transport unavailable")
+	}
+	cloned := transport.Clone()
+	cloned.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile := strings.TrimSpace(config.KratosTLSCAFile); caFile != "" {
+		certificate, err := readBoundedRegularFile(caFile, 1024*1024)
+		if err != nil {
+			return nil, errors.New("Kratos TLS CA file unavailable")
+		}
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil {
+			roots = x509.NewCertPool()
+		}
+		if !roots.AppendCertsFromPEM(certificate) {
+			return nil, errors.New("Kratos TLS CA file invalid")
+		}
+		cloned.TLSClientConfig.RootCAs = roots
+	}
+	return &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: cloned,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}, nil
 }
 
 func validateRuntimeOperatorImportConfig(config runtimeConfig) error {
@@ -4444,6 +4510,79 @@ func validateRuntimeStepUpTokenConfig(config runtimeConfig) error {
 func sha256Hex(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
+}
+
+const maximumRuntimeFileSecretBytes = 64 * 1024
+
+var runtimeFileSecretKeys = map[string]struct{}{
+	"ZAPNA_CORE_GOOGLE_MAPS_API_KEY":                   {},
+	"ZAPNA_CORE_ADMIN_CONTEXT_HMAC_SECRET":             {},
+	"ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET":            {},
+	"ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET": {},
+	"ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_API_KEY":       {},
+	"ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON":         {},
+	"ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON":              {},
+	"ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET":            {},
+	"ZAPNA_CORE_MSG91_OTP_AUTH_KEY":                    {},
+	"ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN":             {},
+}
+
+func resolveRuntimeFileSecrets(lookup envLookup) (envLookup, error) {
+	resolved := make(map[string]string, len(runtimeFileSecretKeys))
+	for key := range runtimeFileSecretKeys {
+		direct, directConfigured := lookup(key)
+		filePath, fileConfigured := lookup(key + "_FILE")
+		directConfigured = directConfigured && strings.TrimSpace(direct) != ""
+		filePath = strings.TrimSpace(filePath)
+		fileConfigured = fileConfigured && filePath != ""
+		if directConfigured && fileConfigured {
+			return nil, fmt.Errorf("%s and %s_FILE are mutually exclusive", key, key)
+		}
+		if !fileConfigured {
+			continue
+		}
+		value, err := readBoundedRegularFile(filePath, maximumRuntimeFileSecretBytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s_FILE is unavailable or invalid", key)
+		}
+		value = bytes.TrimSuffix(value, []byte("\n"))
+		value = bytes.TrimSuffix(value, []byte("\r"))
+		if len(bytes.TrimSpace(value)) == 0 || bytes.IndexByte(value, 0) >= 0 {
+			return nil, fmt.Errorf("%s_FILE is empty or invalid", key)
+		}
+		resolved[key] = string(value)
+	}
+	return func(key string) (string, bool) {
+		if value, ok := resolved[key]; ok {
+			return value, true
+		}
+		return lookup(key)
+	}, nil
+}
+
+func readBoundedRegularFile(path string, maximumBytes int64) ([]byte, error) {
+	if !filepath.IsAbs(path) || maximumBytes <= 0 {
+		return nil, errors.New("absolute bounded file path required")
+	}
+	before, err := os.Lstat(path)
+	if err != nil || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 ||
+		before.Size() < 1 || before.Size() > maximumBytes {
+		return nil, errors.New("regular bounded file required")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	value, err := io.ReadAll(io.LimitReader(file, maximumBytes+1))
+	if err != nil || int64(len(value)) > maximumBytes {
+		return nil, errors.New("bounded file read failed")
+	}
+	after, err := file.Stat()
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
+		return nil, errors.New("file identity changed")
+	}
+	return value, nil
 }
 
 func stringFromEnv(lookup envLookup, key string, fallback string) string {

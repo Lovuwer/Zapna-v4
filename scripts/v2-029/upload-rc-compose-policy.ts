@@ -11,9 +11,12 @@ import {
 import { uploadRCSeaweedPatchedImage } from "./upload-rc-seaweed-patch.ts";
 
 const forbiddenServices = new Set(["minio", "minio-setup", "kes"]);
-const privateAdminServices = new Set(["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core"]);
+const privateAdminServices = new Set(["postgres", "kratos-migrate", "kratos", "openbao", "seaweed", "storage-ingress", "clamd", "database-migrate", "upload-cache-candidate", "core"]);
 const digestReference = /:[^/@]+@sha256:[a-f0-9]{64}$/;
 const sensitiveEnvironmentKey = /(PASSWORD|SECRET|TOKEN|CREDENTIAL|ACCESS_KEY|PRIVATE_KEY|KMS_KEY|KEYRING|SHAMIR|UNSEAL|RECOVERY_(?:KEY|SHARE)|ROOT_TOKEN|MASTER_KEY)/i;
+const nonSecretEnvironmentKeys = new Set([
+  "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER",
+]);
 
 type ComposeObject = Record<string, unknown>;
 type ComposeService = Record<string, unknown>;
@@ -164,6 +167,10 @@ const rules: Rule[] = [
     evaluate: ({ services }) => corePrerequisiteContractIsExact(services) ? [] : ["database-migrate", "upload-cache-candidate", "core"],
   },
   {
+    id: "provider.configuration_contract",
+    evaluate: ({ services }) => providerConfigurationContractIsExact(services) ? [] : ["kratos-migrate", "kratos", "core"],
+  },
+  {
     id: "variant_cache.service_contract",
     evaluate: ({ services }) => variantCacheServiceContractIsExact(services["variant-cache"], services.core) ? [] : ["variant-cache"],
   },
@@ -224,11 +231,11 @@ const rules: Rule[] = [
   },
   {
     id: "network.internal_required",
-    evaluate: ({ model }) => ["data", "storage-client", "storage-origin", "kms", "storage-bootstrap", "variant-origin"].filter((name) => objectAt(model, "networks", name)?.internal !== true),
+    evaluate: ({ model }) => ["data", "storage-client", "storage-origin", "kms", "storage-bootstrap", "variant-origin", "auth"].filter((name) => objectAt(model, "networks", name)?.internal !== true),
   },
   {
     id: "network.data_membership",
-    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test", "upload-rollback-drill"]),
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "data", ["postgres", "kratos-migrate", "kratos", "clamd", "database-migrate", "upload-cache-candidate", "core", "core-test", "upload-rollback-drill"]),
   },
   {
     id: "network.storage_client_membership",
@@ -256,6 +263,10 @@ const rules: Rule[] = [
   {
     id: "network.storage_bootstrap_membership",
     evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "storage-bootstrap", ["seaweed-bootstrap", "storage-provision"]),
+  },
+  {
+    id: "network.auth_membership",
+    evaluate: ({ services, serviceNames }) => exactNetworkMembershipFailures(services, serviceNames, "auth", ["kratos", "core", "variant-cache"]),
   },
   {
     id: "core_test.openbao_forbidden",
@@ -328,6 +339,7 @@ function environmentEntries(value: unknown): [string, unknown][] {
 
 function hasLiteralSecretEnvironment(value: unknown): boolean {
   return environmentEntries(value).some(([name, environmentValue]) => {
+    if (nonSecretEnvironmentKeys.has(name.toUpperCase())) return false;
     if (!sensitiveEnvironmentKey.test(name) || environmentValue === undefined || environmentValue === null || environmentValue === "") return false;
     return !(name.toUpperCase().endsWith("_FILE") && typeof environmentValue === "string" && environmentValue.startsWith("/run/secrets/"));
   });
@@ -368,8 +380,47 @@ function corePrerequisiteContractIsExact(services: Record<string, ComposeService
     dependencyCondition(candidateDependencies, "database-migrate") === "service_completed_successfully" &&
     dependencyCondition(candidateDependencies, "storage-ingress") === "service_healthy" &&
     dependencyCondition(coreDependencies, "database-migrate") === "service_completed_successfully" &&
+    dependencyCondition(coreDependencies, "kratos") === "service_healthy" &&
     dependencyCondition(coreDependencies, "upload-cache-candidate") === "service_completed_successfully" &&
     objectAt(coreDependencies, "upload-cache-candidate")?.required === false;
+}
+
+function providerConfigurationContractIsExact(services: Record<string, ComposeService>): boolean {
+  const migration = services["kratos-migrate"];
+  const kratos = services.kratos;
+  const core = services.core;
+  if (!migration || !kratos || !core ||
+    migration.image !== uploadRCImages.kratos || kratos.image !== uploadRCImages.kratos ||
+    migration.restart !== "no" || kratos.restart !== "unless-stopped") {
+    return false;
+  }
+  const coreEnvironment = new Map(environmentEntries(core.environment));
+  const requiredCoreEnvironment = new Map<string, string>([
+    ["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE", "/run/secrets/core_google_maps_api_key"],
+    ["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE", "/run/secrets/core_auth_reference_hmac_secret"],
+    ["ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE", "/run/secrets/core_step_up_jwks_public_keys"],
+    ["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE", "/run/secrets/core_step_up_signing_key"],
+    ["ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE", "/run/secrets/msg91_auth_key"],
+    ["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE", "/run/secrets/core_kratos_admin_bearer_token"],
+    ["ZAPNA_CORE_KRATOS_TLS_CA_FILE", "/run/secrets/internal_ca_cert"],
+    ["ZAPNA_CORE_KRATOS_PUBLIC_URL", "https://kratos:4433"],
+    ["ZAPNA_CORE_KRATOS_ADMIN_URL", "https://kratos:4434"],
+    ["ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "true"],
+  ]);
+  if ([...requiredCoreEnvironment].some(([key, value]) => coreEnvironment.get(key) !== value)) {
+    return false;
+  }
+  const forbiddenDirectSecrets = [
+    "ZAPNA_CORE_GOOGLE_MAPS_API_KEY",
+    "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET",
+    "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON",
+    "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON",
+    "ZAPNA_CORE_MSG91_OTP_AUTH_KEY",
+    "ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN",
+  ];
+  return forbiddenDirectSecrets.every((key) => !coreEnvironment.has(key)) &&
+    JSON.stringify(migration.entrypoint) === JSON.stringify(["/bin/sh", "/opt/zapna/run-kratos.sh"]) &&
+    JSON.stringify(kratos.entrypoint) === JSON.stringify(["/bin/sh", "/opt/zapna/run-kratos.sh"]);
 }
 
 function dependencyCondition(dependencies: ComposeObject | undefined, name: string): unknown {

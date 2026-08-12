@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,6 +51,122 @@ func TestNewHTTPServerSetsTimeouts(t *testing.T) {
 	}
 	if server.IdleTimeout == 0 {
 		t.Fatalf("IdleTimeout must be set")
+	}
+}
+
+func TestRuntimeConfigLoadsAllowlistedFileSecrets(t *testing.T) {
+	env := readyProductionEnv()
+	temporary := t.TempDir()
+	writeSecret := func(name string, value string) string {
+		t.Helper()
+		path := filepath.Join(temporary, name)
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+
+	jwks := env[stepUpJWKSPublicKeysEnv]
+	signingKey := env[stepUpSigningKeyEnv]
+	delete(env, stepUpJWKSPublicKeysEnv)
+	delete(env, stepUpSigningKeyEnv)
+	env[stepUpJWKSPublicKeysEnv+"_FILE"] = writeSecret("step-up-jwks.json", jwks)
+	env[stepUpSigningKeyEnv+"_FILE"] = writeSecret("step-up-signing.json", signingKey)
+	env["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = writeSecret("google-maps", "google-provider-key")
+	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE"] = writeSecret("auth-reference", strings.Repeat("h", 32))
+	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE"] = writeSecret("kratos-admin", "kratos-admin-token")
+
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatalf("load runtime config: %v", err)
+	}
+	if config.GoogleMapsAPIKey != "google-provider-key" ||
+		config.AuthReferenceHMACSecret != strings.Repeat("h", 32) ||
+		config.KratosAdminBearerToken != "kratos-admin-token" ||
+		config.StepUpJWKSProvider == nil || !config.StepUpSigningKeyConfigured {
+		t.Fatal("allowlisted file-backed runtime configuration was not loaded")
+	}
+
+	t.Run("rejects direct and file-backed ambiguity", func(t *testing.T) {
+		ambiguous := readyProductionEnv()
+		ambiguous["ZAPNA_CORE_GOOGLE_MAPS_API_KEY"] = "direct-provider-key"
+		ambiguous["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = writeSecret("ambiguous-google-maps", "file-provider-key")
+		_, err := loadRuntimeConfig(nil, ambiguous.lookup)
+		if err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+			t.Fatalf("load runtime config error = %v, want mutually exclusive", err)
+		}
+		if strings.Contains(err.Error(), "direct-provider-key") || strings.Contains(err.Error(), "file-provider-key") {
+			t.Fatal("runtime configuration error leaked secret material")
+		}
+	})
+
+	t.Run("rejects relative paths", func(t *testing.T) {
+		relative := readyProductionEnv()
+		relative["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = "relative-secret"
+		if _, err := loadRuntimeConfig(nil, relative.lookup); err == nil ||
+			!strings.Contains(err.Error(), "unavailable or invalid") {
+			t.Fatalf("load runtime config error = %v, want invalid file", err)
+		}
+	})
+}
+
+func TestKratosRuntimeHTTPClientPinsCAAndRejectsRedirects(t *testing.T) {
+	targetCalls := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetCalls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+
+	client, err := newKratosRuntimeHTTPClient(runtimeConfig{})
+	if err != nil {
+		t.Fatalf("new runtime client: %v", err)
+	}
+	response, err := client.Get(redirect.URL)
+	if err != nil {
+		t.Fatalf("redirect request: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusTemporaryRedirect || targetCalls != 0 {
+		t.Fatalf("redirect status/calls = %d/%d, want 307/0", response.StatusCode, targetCalls)
+	}
+
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer tlsServer.Close()
+	caFile := filepath.Join(t.TempDir(), "kratos-ca.pem")
+	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsServer.Certificate().Raw})
+	if err := os.WriteFile(caFile, certificate, 0o600); err != nil {
+		t.Fatalf("write CA: %v", err)
+	}
+	client, err = newKratosRuntimeHTTPClient(runtimeConfig{KratosTLSCAFile: caFile})
+	if err != nil {
+		t.Fatalf("new pinned runtime client: %v", err)
+	}
+	response, err = client.Get(tlsServer.URL)
+	if err != nil {
+		t.Fatalf("pinned TLS request: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("TLS status = %d, want 204", response.StatusCode)
+	}
+
+	invalidCA := filepath.Join(t.TempDir(), "invalid-ca.pem")
+	if err := os.WriteFile(invalidCA, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatalf("write invalid CA: %v", err)
+	}
+	if _, err := newKratosRuntimeHTTPClient(runtimeConfig{KratosTLSCAFile: invalidCA}); err == nil ||
+		strings.Contains(err.Error(), invalidCA) {
+		t.Fatalf("invalid CA error = %v, want sanitized failure", err)
 	}
 }
 

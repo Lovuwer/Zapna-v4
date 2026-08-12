@@ -210,6 +210,10 @@ function namedResourcesOwned(model: ComposeObject, projectName: string): boolean
 function cleanupSafeBaseModel(model: ComposeObject, repoRoot: string): boolean {
   if (!isObject(model.services) || !isObject(model.volumes)) return false;
   const trustedBindRoot = resolve(repoRoot, "infra", "v2-029-upload-evidence");
+  const trustedSharedBindFiles = new Set([
+    resolve(repoRoot, "infra", "v2-026-docker-evidence", "kratos", "identity.schema.json"),
+    resolve(repoRoot, "infra", "v2-026-docker-evidence", "kratos", "msg91-login-code.template.jsonnet"),
+  ]);
   for (const service of Object.values(model.services)) {
     if (!isObject(service) || service.container_name !== undefined || service.pre_stop !== undefined || service.post_start !== undefined ||
       service.volumes_from !== undefined || !commandShapeIsSafe(service.command) || !commandShapeIsSafe(service.entrypoint)) return false;
@@ -219,7 +223,7 @@ function cleanupSafeBaseModel(model: ComposeObject, repoRoot: string): boolean {
       if (!isObject(mount) || typeof mount.source !== "string" || typeof mount.target !== "string") return false;
       if (mount.type === "bind") {
         if (!exactObjectKeys(mount, ["type", "source", "target", "read_only", "bind"]) || mount.read_only !== true || !isObject(mount.bind) ||
-          !pathIsWithin(trustedBindRoot, mount.source)) return false;
+          (!pathIsWithin(trustedBindRoot, mount.source) && !trustedSharedBindFiles.has(resolve(mount.source)))) return false;
       } else if (mount.type === "volume") {
         if (!exactObjectKeys(mount, ["type", "source", "target", "volume"]) || !isObject(mount.volume) || !isObject(model.volumes[mount.source])) return false;
       } else {

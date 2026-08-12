@@ -19,6 +19,7 @@ export const uploadRCSyntheticSecretFiles = {
   upload_storage_ref_keyring: "upload_storage_ref_keyring.json",
   postgres_password: "postgres_password",
   postgres_app_password: "postgres_app_password",
+  kratos_database_password: "kratos_database_password",
   postgres_migrator_password: "postgres_migrator_password",
   candidate_sha: "candidate_sha",
   release_id: "release_id",
@@ -28,6 +29,17 @@ export const uploadRCSyntheticSecretFiles = {
   nginx_public_tls_key: "nginx_public_tls_key.pem",
   nginx_origin_client_cert: "nginx_origin_client_tls_cert.pem",
   nginx_origin_client_key: "nginx_origin_client_tls_key.pem",
+  kratos_cookie_secret: "kratos_cookie_secret",
+  kratos_cipher_secret: "kratos_cipher_secret",
+  msg91_auth_key: "msg91_auth_key",
+  kratos_msg91_template_id: "kratos_msg91_template_id",
+  kratos_tls_cert: "kratos_tls_cert.pem",
+  kratos_tls_key: "kratos_tls_key.pem",
+  core_google_maps_api_key: "core_google_maps_api_key",
+  core_auth_reference_hmac_secret: "core_auth_reference_hmac_secret",
+  core_step_up_jwks_public_keys: "core_step_up_jwks_public_keys.json",
+  core_step_up_signing_key: "core_step_up_signing_key.json",
+  core_kratos_admin_bearer_token: "core_kratos_admin_bearer_token",
 } as const;
 
 export const uploadRCSyntheticGeneratedFiles = [

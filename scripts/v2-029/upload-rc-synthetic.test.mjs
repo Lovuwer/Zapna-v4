@@ -14,10 +14,22 @@ const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compos
 
 const generatedFixtureFiles = [
   "candidate_sha",
+  "core_auth_reference_hmac_secret",
+  "core_google_maps_api_key",
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",
+  "core_kratos_admin_bearer_token",
+  "core_step_up_jwks_public_keys.json",
+  "core_step_up_signing_key.json",
   "internal_ca_cert.pem",
+  "kratos_cipher_secret",
+  "kratos_cookie_secret",
+  "kratos_database_password",
+  "kratos_msg91_template_id",
+  "kratos_tls_cert.pem",
+  "kratos_tls_key.pem",
   "migration_evidence_hash_salt",
+  "msg91_auth_key",
   "nginx_origin_client_tls_cert.pem",
   "nginx_origin_client_tls_key.pem",
   "nginx_public_tls_cert.pem",
@@ -715,17 +727,23 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.equal(keyring.decrypt_only.length, 1);
     assert.match(keyring.decrypt_only[0].id, /^synthetic-/);
     assert.match(readFileSync(join(root, "upload_s3_credentials"), "utf8"), /aws_access_key_id=SYNTHETIC[A-Z0-9]+/);
-    const migrationSecrets = ["postgres_password", "postgres_app_password", "postgres_migrator_password", "migration_evidence_hash_salt"]
+    const migrationSecrets = ["postgres_password", "postgres_app_password", "kratos_database_password", "postgres_migrator_password", "migration_evidence_hash_salt"]
       .map((name) => readFileSync(join(root, name), "utf8"));
     assert.equal(new Set(migrationSecrets).size, migrationSecrets.length);
     for (const value of migrationSecrets) assert.match(value, /^SYNTHETIC_[A-Za-z0-9._-]+\n$/);
     assert.match(readFileSync(join(root, "candidate_sha"), "utf8"), /^[a-f0-9]{40}\n$/);
     assert.match(readFileSync(join(root, "release_id"), "utf8"), /^synthetic-[a-f0-9]{32}\n$/);
+    const publicKeys = JSON.parse(readFileSync(join(root, "core_step_up_jwks_public_keys.json"), "utf8"));
+    const signingKey = JSON.parse(readFileSync(join(root, "core_step_up_signing_key.json"), "utf8"));
+    assert.equal(publicKeys.length, 1);
+    assert.deepEqual(signingKey, { ...publicKeys[0], d: signingKey.d });
+    assert.match(signingKey.d, /^[A-Za-z0-9_-]{43}$/);
+    assert.match(readFileSync(join(root, "kratos_msg91_template_id"), "utf8"), /^synthetic-[A-Za-z0-9._-]+\n$/);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
 
     const ca = new X509Certificate(readFileSync(join(root, "internal_ca_cert.pem")));
     assert.equal(ca.ca, true);
-    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client"]) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client", "kratos"]) {
       const filename = `${service}_tls_cert.pem`;
       const keyFilename = `${service}_tls_key.pem`;
       const certificate = new X509Certificate(readFileSync(join(root, filename)));
@@ -875,7 +893,7 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     ]);
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
     assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
+      "--wait", "openbao", "postgres", "kratos-migrate", "kratos", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
     ], "the isolated lifecycle must leave the complete variant-origin runtime running");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {

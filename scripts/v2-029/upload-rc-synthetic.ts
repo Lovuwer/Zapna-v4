@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, randomBytes, X509Certificate } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -90,12 +90,13 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     if (process.platform !== "win32") chmodSync(root, 0o700);
     const pki = (dependencies.generatePKI ?? generateSyntheticPKI)();
     writeSecret(root, "internal_ca_cert.pem", pki.caCertificate);
-    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client"] as const) {
+    for (const service of ["seaweed", "storage_ingress", "openbao", "core_internal", "nginx_public", "nginx_origin_client", "kratos"] as const) {
       writeSecret(root, `${service}_tls_cert.pem`, pki.services[service].certificate);
       writeSecret(root, `${service}_tls_key.pem`, pki.services[service].privateKey);
     }
     writeSecret(root, "postgres_password", `${syntheticSecret(48)}\n`);
     writeSecret(root, "postgres_app_password", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "kratos_database_password", `${syntheticSecret(48)}\n`);
     writeSecret(root, "postgres_migrator_password", `${syntheticSecret(48)}\n`);
     writeSecret(root, "candidate_sha", `${randomBytes(20).toString("hex")}\n`);
     writeSecret(root, "release_id", `synthetic-${randomBytes(16).toString("hex")}\n`);
@@ -103,6 +104,26 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     writeSecret(root, "upload_variant_origin_token", `${syntheticSecret(48)}\n`);
     writeSecret(root, "upload_s3_credentials", `[default]\naws_access_key_id=${syntheticAccessKey()}\naws_secret_access_key=${syntheticSecret(64)}\n`);
     writeSecret(root, "upload_provider_environment", "ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\nZAPNA_TEST_S3_KMS_KEY_ID=zapna-v2-029-upload\n");
+    writeSecret(root, "kratos_cookie_secret", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "kratos_cipher_secret", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "msg91_auth_key", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "kratos_msg91_template_id", "synthetic-template\n");
+    writeSecret(root, "core_google_maps_api_key", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "core_auth_reference_hmac_secret", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "core_kratos_admin_bearer_token", `${syntheticSecret(48)}\n`);
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const publicJWK = publicKey.export({ format: "jwk" });
+    const privateJWK = privateKey.export({ format: "jwk" });
+    if (typeof publicJWK.x !== "string" || typeof privateJWK.d !== "string") {
+      throw new Error("synthetic step-up key generation failed");
+    }
+    const stepUpKey = {
+      kid: `synthetic-${randomBytes(8).toString("hex")}`,
+      x: publicJWK.x,
+      publish_at: "2026-01-01T00:00:00Z",
+    };
+    writeSecret(root, "core_step_up_jwks_public_keys.json", jsonLine([stepUpKey]));
+    writeSecret(root, "core_step_up_signing_key.json", jsonLine({ ...stepUpKey, d: privateJWK.d }));
     writeSecret(root, "upload_storage_ref_keyring.json", jsonLine({
       schema_version: "v2-029.storage-reference-keyring.v1",
       synthetic: true,
@@ -714,6 +735,7 @@ function generateSyntheticPKI() {
     ["core_internal", "zapna-variant-origin.internal", true, false],
     ["nginx_public", "images.example.test", true, false],
     ["nginx_origin_client", "nginx-origin.internal", false, true],
+    ["kratos", "kratos", true, false],
   ];
   for (const [name, host, serverAuth, clientAuth] of identities) {
     const keys = forge.pki.rsa.generateKeyPair(2048);
