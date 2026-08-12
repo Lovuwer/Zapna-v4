@@ -271,6 +271,8 @@ export const testUpPhases = [
   "synthetic.storage_policy_applied",
   "synthetic.storage_bootstrap_stopped",
   "synthetic.storage_bootstrap_removed",
+  "synthetic.stack_prerequisites_started",
+  "synthetic.cache_candidate_seeded",
   "synthetic.stack_started",
   "synthetic.seaweed_runtime_container_recorded",
   "synthetic.seaweed_runtime_image_verified",

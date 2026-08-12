@@ -294,7 +294,25 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     runComposeRequired("synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]);
     runComposeRequired("synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]);
     runComposeRequired("synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]);
-    runComposeRequired("synthetic.stack_started", ["verification"], ["up", "-d", "--wait", "openbao", ...uploadRCSyntheticStartStackServices]);
+    const cacheCandidateIndex = uploadRCSyntheticStartStackServices.indexOf("upload-cache-candidate");
+    if (cacheCandidateIndex <= 0 || cacheCandidateIndex >= uploadRCSyntheticStartStackServices.length - 1) {
+      throw new Error("synthetic cache candidate ordering is invalid");
+    }
+    runComposeRequired(
+      "synthetic.stack_prerequisites_started",
+      ["verification"],
+      ["up", "-d", "--wait", "openbao", ...uploadRCSyntheticStartStackServices.slice(0, cacheCandidateIndex)],
+    );
+    runComposeRequired(
+      "synthetic.cache_candidate_seeded",
+      ["verification"],
+      ["run", "--no-deps", "--rm", "upload-cache-candidate"],
+    );
+    runComposeRequired(
+      "synthetic.stack_started",
+      ["verification"],
+      ["up", "--no-deps", "-d", "--wait", ...uploadRCSyntheticStartStackServices.slice(cacheCandidateIndex + 1)],
+    );
     const runtimeContainerID = runComposeVerified(
       "synthetic.seaweed_runtime_container_recorded",
       [],
@@ -723,6 +741,14 @@ function syntheticFailureDiagnostic(
   result: SyntheticCommandResult,
 ): SyntheticFailureDiagnostic {
   const stderr = result.stderr ?? "";
+  const cacheCandidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(stderr)?.[1];
+  if (cacheCandidateStage !== undefined) {
+    return {
+      phase_id: step.phase_id,
+      stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
+      classification: `cache-candidate-${cacheCandidateStage.toLowerCase()}`,
+    };
+  }
   const storageBootstrapCode = /^storage bootstrap failed: (setup|bucket_contract|head_bucket|create_bucket|delete_bucket_policy|put_bucket_acl|put_bucket_versioning|put_bucket_lifecycle|verify_bucket_acl|verify_bucket_versioning|verify_bucket_lifecycle)\s*$/im.exec(stderr)?.[1];
   if (storageBootstrapCode !== undefined) {
     return {

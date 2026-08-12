@@ -920,16 +920,26 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
+      "synthetic.stack_prerequisites_started",
+      "synthetic.cache_candidate_seeded",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
       "synthetic.seaweed_runtime_labels_verified",
       "synthetic.seaweed_runtime_binary_verified",
     ]);
+    const prerequisiteStart = calls.find((call) => call.phase_id === "synthetic.stack_prerequisites_started");
+    assert.deepEqual(prerequisiteStart.argv.slice(prerequisiteStart.argv.indexOf("--wait")), [
+      "--wait", "openbao", "postgres", "kratos-migrate", "kratos", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate",
+    ], "the isolated lifecycle must make every cache-candidate dependency ready first");
+    const candidateSeed = calls.find((call) => call.phase_id === "synthetic.cache_candidate_seeded");
+    assert.deepEqual(candidateSeed.argv.slice(candidateSeed.argv.indexOf("run")), [
+      "run", "--no-deps", "--rm", "upload-cache-candidate",
+    ], "the successful one-shot candidate must be judged by its exit code instead of container health");
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
-    assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "kratos-migrate", "kratos", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate", "upload-cache-candidate", "core", "variant-cache",
-    ], "the isolated lifecycle must leave the complete variant-origin runtime running");
+    assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "core", "variant-cache",
+    ], "the isolated lifecycle must leave the complete variant-origin runtime running without restarting the one-shot candidate");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
         assert.deepEqual(command.argv, ["image", "inspect", "--format", seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedPatch.uploadRCSeaweedPatchedImage]);
@@ -1359,23 +1369,11 @@ test("test-up classifies the cache candidate allowlisted failure stage without r
         if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
           return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
         }
-        if (command.phase_id === "synthetic.stack_started") {
+        if (command.phase_id === "synthetic.cache_candidate_seeded") {
           return {
             exitCode: 1,
             stdout: "",
-            stderr: "dependency failed to start: service upload-cache-candidate didn't complete successfully",
-          };
-        }
-        if (command.phase_id === "synthetic.failure_service_status") {
-          return {
-            exitCode: 0,
-            stdout: JSON.stringify([{ State: "exited", ExitCode: 1 }]),
-          };
-        }
-        if (command.phase_id === "synthetic.failure_service_logs") {
-          return {
-            exitCode: 0,
-            stdout: "cache candidate failed stage=create\n",
+            stderr: "cache candidate failed stage=create\n",
           };
         }
         return { exitCode: 0, stdout: "" };
@@ -1393,9 +1391,9 @@ test("test-up classifies the cache candidate allowlisted failure stage without r
     });
 
     assert.equal(report.ok, false);
-    assert.equal(report.failure_diagnostic?.classification, "service:upload-cache-candidate:exited");
-    assert.equal(report.failure_diagnostic?.service_log_classification, "cache-candidate-create");
-    assert.match(report.failure_diagnostic?.service_log_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(report.failure_diagnostic?.classification, "cache-candidate-create");
+    assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(report.failure_diagnostic?.service_log_classification, undefined);
     assert.equal(JSON.stringify(report).includes("cache candidate failed"), false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
@@ -1481,6 +1479,8 @@ test("test-up removes the exact marked root after every startup or provisioning 
     "synthetic.storage_policy_applied",
     "synthetic.storage_bootstrap_stopped",
     "synthetic.storage_bootstrap_removed",
+    "synthetic.stack_prerequisites_started",
+    "synthetic.cache_candidate_seeded",
     "synthetic.stack_started",
   ];
   const authoritySentinels = ["synthetic-unseal-share-rollback", "synthetic-root-token-rollback", "SYNTHETIC_runtime_token_rollback"];
@@ -1729,6 +1729,8 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
+      "synthetic.stack_prerequisites_started",
+      "synthetic.cache_candidate_seeded",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
