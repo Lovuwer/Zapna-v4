@@ -1,0 +1,716 @@
+{
+  "schema_version": "integration-journey-definition.v1",
+  "id": "phase1-pilot-golden",
+  "summary": "Proves one retained candidate can onboard the invited pilot supermarket, publish one real workbook product with a safe image, and carry one COD order through customer, operator, picker, rider, and final customer status without fixtures or manual database handoffs.",
+  "current_specs": [
+    "docs/specs/00-phase1-workflow-map.md",
+    "docs/specs/V2-003-reservation-saga.md",
+    "docs/specs/V2-010-customer-expo-app-foundation.md",
+    "docs/specs/V2-013-operator-dashboard-base.md",
+    "docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md",
+    "docs/specs/V2-015-rider-expo-app-location-assignment-otp-and-battery-safe-delivery.md",
+    "docs/specs/V2-016-picker-expo-app-device-pairing-picking-substitution-and-handoff.md",
+    "docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md",
+    "docs/specs/V2-024-universal-catalog-data-model.md",
+    "docs/specs/V2-025-catalog-ingestion-moderation-and-dedup.md",
+    "docs/specs/V2-026-identity-session-and-capability-foundation.md",
+    "docs/specs/V2-028-express-delivery-and-scheduled-delivery.md",
+    "docs/specs/V2-029-upload-service.md",
+    "docs/specs/V2-033-erpconnector-interface-tally-read-only-adapter-byo-erp-sub-project-b.md",
+    "docs/specs/V2-035-byo-erp-gemini-mapping-pipeline-sub-project-d.md",
+    "docs/specs/V2-066-product-image-sourcing-and-autonomous-regeneration.md",
+    "docs/specs/V2-067-customer-context-profile-and-addresses.md",
+    "docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md",
+    "docs/specs/V2-069-rich-storefront-product-experience.md",
+    "docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md",
+    "docs/specs/V2-071-scheduled-delivery-windows-and-capacity.md",
+    "docs/specs/V2-074-invite-only-supermarket-onboarding-and-activation.md"
+  ],
+  "boundary_groups": [
+    "app:onboarding-wizard",
+    "app:operator-dashboard",
+    "app:customer-app",
+    "app:picker-app",
+    "app:rider-app",
+    "api:contracts",
+    "api:generated-client",
+    "core:authstepup",
+    "core:catalog",
+    "core:catalogimport",
+    "core:db",
+    "core:httpserver",
+    "core:importparser",
+    "core:mapping",
+    "core:orderroot",
+    "core:owneronboarding",
+    "core:serviceability",
+    "core:uploads",
+    "runtime:agent-device",
+    "runtime:google",
+    "runtime:kratos",
+    "runtime:msg91",
+    "runtime:retained-stack"
+  ],
+  "capabilities": [
+    {
+      "id": "onboarding.initial-owner-bootstrap",
+      "module_id": "core.owner-onboarding"
+    },
+    {
+      "id": "auth.identity-session",
+      "module_id": "core.auth-step-up"
+    },
+    {
+      "id": "storage.upload",
+      "module_id": "core.uploads"
+    },
+    {
+      "id": "catalog.import-workflow",
+      "module_id": "core.catalog-import"
+    },
+    {
+      "id": "catalog.import-publish",
+      "module_id": "core.catalog-import"
+    },
+    {
+      "id": "data.tenant-transaction",
+      "module_id": "core.db"
+    },
+    {
+      "id": "commerce.order-admission",
+      "module_id": "core.order-root"
+    },
+    {
+      "id": "request.idempotency",
+      "module_id": "core.idempotency"
+    },
+    {
+      "id": "api.generated-client",
+      "module_id": "packages.api-client-ts"
+    }
+  ],
+  "entry_condition": "The exact repository candidate is available to a reset retained pilot stack, the real pilot workbook and approved image inputs are referenced without raw PII, and no stage may substitute fixture state or manual database mutation.",
+  "terminal_condition": "After refresh and relaunch, the customer app reads the same server-issued delivered COD order, product, listing, price, final stock, tenant, store, outlet, picker, and rider identifiers produced by the preceding retained-stack stages.",
+  "terminal_identifier_fields": [
+    "tenant_id",
+    "store_id",
+    "outlet_id",
+    "customer_actor_id",
+    "picker_actor_id",
+    "rider_actor_id",
+    "product_ref",
+    "listing_id",
+    "price_paise",
+    "available_stock",
+    "order_id",
+    "state"
+  ],
+  "identifier_bindings": [
+    {
+      "field": "owner_actor_id",
+      "stages": [
+        "owner-bootstrap",
+        "store-outlet-configuration"
+      ]
+    },
+    {
+      "field": "tenant_id",
+      "stages": [
+        "owner-bootstrap",
+        "store-outlet-configuration",
+        "staff-provisioning",
+        "workbook-upload-scan",
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-session",
+        "customer-address",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "operator-order-observation",
+        "picker-fulfilment",
+        "rider-delivery",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "store_id",
+      "stages": [
+        "owner-bootstrap",
+        "store-outlet-configuration",
+        "image-catalog-visibility",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "outlet_id",
+      "stages": [
+        "owner-bootstrap",
+        "store-outlet-configuration",
+        "staff-provisioning",
+        "workbook-upload-scan",
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-session",
+        "customer-address",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "operator-order-observation",
+        "picker-fulfilment",
+        "rider-delivery",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "picker_actor_id",
+      "stages": [
+        "staff-provisioning",
+        "picker-fulfilment",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "rider_actor_id",
+      "stages": [
+        "staff-provisioning",
+        "rider-delivery",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "upload_id",
+      "stages": [
+        "workbook-upload-scan",
+        "catalog-parse-map"
+      ]
+    },
+    {
+      "field": "parse_run_id",
+      "stages": [
+        "catalog-parse-map",
+        "catalog-review-publish"
+      ]
+    },
+    {
+      "field": "mapping_run_id",
+      "stages": [
+        "catalog-parse-map",
+        "catalog-review-publish"
+      ]
+    },
+    {
+      "field": "mapping_profile_id",
+      "stages": [
+        "catalog-parse-map",
+        "catalog-review-publish"
+      ]
+    },
+    {
+      "field": "import_run_id",
+      "stages": [
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility"
+      ]
+    },
+    {
+      "field": "product_ref",
+      "stages": [
+        "workbook-upload-scan",
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "listing_id",
+      "stages": [
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "price_paise",
+      "stages": [
+        "workbook-upload-scan",
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "rider-delivery",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "available_stock",
+      "stages": [
+        "workbook-upload-scan",
+        "catalog-parse-map",
+        "catalog-review-publish",
+        "image-catalog-visibility",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "picker-fulfilment",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "customer_actor_id",
+      "stages": [
+        "customer-session",
+        "customer-address",
+        "customer-browse-cart",
+        "cod-order-admission",
+        "customer-final-status"
+      ]
+    },
+    {
+      "field": "address_id",
+      "stages": [
+        "customer-address",
+        "customer-browse-cart",
+        "cod-order-admission"
+      ]
+    },
+    {
+      "field": "cart_id",
+      "stages": [
+        "customer-browse-cart",
+        "cod-order-admission"
+      ]
+    },
+    {
+      "field": "order_id",
+      "stages": [
+        "cod-order-admission",
+        "operator-order-observation",
+        "picker-fulfilment",
+        "rider-delivery",
+        "customer-final-status"
+      ]
+    }
+  ],
+  "stages": [
+    {
+      "id": "candidate-runtime",
+      "producer": {
+        "module_id": "repository.candidate",
+        "output": "exact source, migrations, generated clients, mobile configuration, and retained-stack artifacts"
+      },
+      "consumer": {
+        "module_id": "runtime.retained-stack",
+        "input": "one reset runtime bound to the same candidate and reachable by browser and Android emulator"
+      },
+      "transport": "candidate snapshot, deterministic build, migration runner, retained services, and candidate-bound preflight",
+      "identifier_fields": [
+        "version",
+        "state"
+      ],
+      "required_state": "Core, PostgreSQL, Kratos, MSG91, upload storage, scanner, operator host, Google configuration, and mobile endpoints are healthy and bound to the candidate",
+      "auth_target_version_retry": "source SHA, artifact digest, migration head, client digest, configuration digest, TLS endpoint, and supervisor health are recorded before product actions",
+      "success_probe": "public health, Kratos readiness, operator host, and emulator endpoints answer from the exact candidate with persisted storage reset through supported commands",
+      "stable_failure": "build, migration, endpoint, certificate, provider, process, or fixture failure is attributable before any product state changes"
+    },
+    {
+      "id": "owner-bootstrap",
+      "producer": {
+        "module_id": "apps.onboarding-wizard",
+        "output": "single-use invited owner OTP completion"
+      },
+      "consumer": {
+        "module_id": "core.owner-onboarding",
+        "input": "atomic owner identity, tenant, store, outlet, membership, and exact owner capabilities"
+      },
+      "transport": "private invite provisioning plus generated owner signup and session clients",
+      "identifier_fields": [
+        "invite_id",
+        "owner_actor_id",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "state"
+      ],
+      "required_state": "one deployment-provisioned invitation is pending for the approved pilot phone and supermarket record",
+      "auth_target_version_retry": "invite digest, phone binding, OTP proof, idempotency identity, and bootstrap transaction remain server bound",
+      "success_probe": "the invite is consumed exactly once and the owner session reads the same tenant, store, and sole outlet",
+      "stable_failure": "invalid, expired, reused, mismatched, or partially committed bootstrap fails without a public signup path"
+    },
+    {
+      "id": "store-outlet-configuration",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "owner-authenticated pilot store and outlet configuration"
+      },
+      "consumer": {
+        "module_id": "core.owner-onboarding",
+        "input": "canonical store, outlet, commercial, serviceability, and delivery-window facts"
+      },
+      "transport": "generated operator workspace, store settings, serviceability, commercial configuration, and window clients",
+      "identifier_fields": [
+        "owner_actor_id",
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "version",
+        "state"
+      ],
+      "required_state": "the authenticated owner resolves exactly one setup-state store and outlet",
+      "auth_target_version_retry": "actor, tenant, store, outlet, expected versions, fresh step-up, and integer-paise configuration are server bound",
+      "success_probe": "refresh returns the same configured outlet address, radius, hours or windows, minimum, and delivery fee from Core",
+      "stable_failure": "wrong owner, tenant, version, stale step-up, invalid radius, or invalid money fails without partial configuration"
+    },
+    {
+      "id": "staff-provisioning",
+      "producer": {
+        "module_id": "deployment.staff-provisioning",
+        "output": "individual operator, picker, and rider identities for the pilot outlet"
+      },
+      "consumer": {
+        "module_id": "core.auth-step-up",
+        "input": "active tenant membership and exact role capability snapshots"
+      },
+      "transport": "private audited staff-provisioning command and Kratos identity adapter",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "rider_actor_id",
+        "state"
+      ],
+      "required_state": "the owner, pilot tenant, and outlet exist and the three deployment-supplied staff phones are approved",
+      "auth_target_version_retry": "phone binding, role, outlet assignment, Kratos identity, capability leaves, and idempotency identity remain server bound",
+      "success_probe": "operator, picker, and rider each authenticate and resolve only their own active pilot capability context",
+      "stable_failure": "duplicate phone, wrong role, inactive assignment, cross-tenant scope, or identity-provider failure rolls back safely"
+    },
+    {
+      "id": "workbook-upload-scan",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "real pilot stock workbook transferred under a server-issued upload"
+      },
+      "consumer": {
+        "module_id": "core.uploads",
+        "input": "private upload, metadata, scanner result, and ready stock-sheet reference"
+      },
+      "transport": "generated upload request, storage transfer, finalize, and readiness clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "upload_id",
+        "product_ref",
+        "price_paise",
+        "available_stock",
+        "state"
+      ],
+      "required_state": "the real workbook is readable, supported, formula-safe, and bound to the configured pilot outlet",
+      "auth_target_version_retry": "tenant, outlet, upload kind, digest, size, metadata, scanner state, and finalize idempotency are server bound",
+      "success_probe": "the exact upload becomes scan-clean and ready while retaining the workbook product, integer-paise price, and real stock evidence",
+      "stable_failure": "unsafe content, unsupported workbook, digest mismatch, scanner failure, or expired upload is explicit and creates no import"
+    },
+    {
+      "id": "catalog-parse-map",
+      "producer": {
+        "module_id": "core.import-parser",
+        "output": "immutable typed staged rows and deterministic mapping run"
+      },
+      "consumer": {
+        "module_id": "core.mapping",
+        "input": "operator-reviewed server mapping profile for the same real workbook product"
+      },
+      "transport": "generated parse-run, staged-row, mapping-run, suggestion, and mapping-profile clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "upload_id",
+        "parse_run_id",
+        "mapping_run_id",
+        "mapping_profile_id",
+        "import_run_id",
+        "product_ref",
+        "price_paise",
+        "available_stock",
+        "state"
+      ],
+      "required_state": "the scan-clean upload is unmodified and the operator session has the exact import and mapping capabilities",
+      "auth_target_version_retry": "upload, parse run, mapping run, server-issued profile, source evidence, and target version remain distinct and bound",
+      "success_probe": "the product, price, and stock appear in typed staged rows with a server-issued profile accepted for the import run",
+      "stable_failure": "parse rejection, missing column, ambiguous mapping, stale target, or capability denial is explicit and publishes nothing"
+    },
+    {
+      "id": "catalog-review-publish",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "operator row decisions, validation preview, and protected approval"
+      },
+      "consumer": {
+        "module_id": "core.catalog-import",
+        "input": "one atomic apply into canonical product, listing, price, and stock state"
+      },
+      "transport": "generated import decision, validation, preview, approval, apply, and published-confirmation clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "parse_run_id",
+        "mapping_run_id",
+        "mapping_profile_id",
+        "import_run_id",
+        "product_ref",
+        "listing_id",
+        "price_paise",
+        "available_stock",
+        "state"
+      ],
+      "required_state": "all staged rows have explicit decisions and validation has no blocking issue",
+      "auth_target_version_retry": "actor, resource, profile, decision set, preview digest, stock observation, fresh step-up, and idempotency key are server bound",
+      "success_probe": "one apply ledger publishes the exact product, listing, price, and stock while image-pending state remains hidden",
+      "stable_failure": "stale decision, validation error, preview mismatch, stock conflict, or duplicate-key mismatch commits nothing"
+    },
+    {
+      "id": "image-catalog-visibility",
+      "producer": {
+        "module_id": "apps.operator-dashboard",
+        "output": "safe approved primary image attached to the imported listing"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "customer catalogue projection for the same orderable product"
+      },
+      "transport": "generated product-image upload, safety readiness, listing attachment, catalogue list, search, and detail clients",
+      "identifier_fields": [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "upload_id",
+        "import_run_id",
+        "product_ref",
+        "listing_id",
+        "price_paise",
+        "available_stock",
+        "state"
+      ],
+      "required_state": "the published listing has active publication intent but remains hidden until a clean processed primary image is attached",
+      "auth_target_version_retry": "image digest, upload kind, scanner state, listing version, publication intent, and attachment idempotency remain server bound",
+      "success_probe": "customer list, search, and PDP return the same product, safe image, exact price, available stock, and orderable state",
+      "stable_failure": "missing, unsafe, unprocessed, stale, or mismatched image keeps the listing hidden and nonorderable"
+    },
+    {
+      "id": "customer-session",
+      "producer": {
+        "module_id": "apps.customer-app",
+        "output": "real customer phone OTP session and secure device proof on zapna_pixel"
+      },
+      "consumer": {
+        "module_id": "core.auth-step-up",
+        "input": "active customer actor and exact customer capability context"
+      },
+      "transport": "Kratos native phone-code flow plus generated customer device-bind and session-context clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "customer_actor_id",
+        "device_binding_id",
+        "session_id",
+        "state"
+      ],
+      "required_state": "Expo Go runs the candidate donor UI and the approved pilot customer phone can receive MSG91 OTP",
+      "auth_target_version_retry": "phone, OTP purpose, Kratos flow, session token, customer registration, surface, and device proof remain server bound",
+      "success_probe": "Agent Device completes OTP and the app resolves the server-issued customer actor without guest or fake login fallback",
+      "stable_failure": "invalid OTP, provider outage, missing customer registration, wrong surface, or proof mismatch fails closed with a recoverable UI"
+    },
+    {
+      "id": "customer-address",
+      "producer": {
+        "module_id": "apps.customer-app",
+        "output": "Google-assisted confirmed address and selected delivery pin"
+      },
+      "consumer": {
+        "module_id": "core.serviceability",
+        "input": "persisted customer address and authoritative pilot-outlet serviceability decision"
+      },
+      "transport": "server-mediated Google place and reverse-geocode clients plus customer address and serviceability clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "customer_actor_id",
+        "address_id",
+        "version",
+        "state"
+      ],
+      "required_state": "the customer session is active and the pilot outlet has a configured service radius",
+      "auth_target_version_retry": "customer, place reference, confirmed coordinates, address version, outlet policy, and serviceability version remain server bound",
+      "success_probe": "the saved selected address survives relaunch and Core returns serviceable for the configured outlet",
+      "stable_failure": "provider error, unconfirmed pin, stale address, outside radius, or wrong customer fails without manufacturing serviceability"
+    },
+    {
+      "id": "customer-browse-cart",
+      "producer": {
+        "module_id": "core.catalog",
+        "output": "current customer list, search, PDP, price, stock, and orderability"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "donor browse, search, PDP, and persisted server-cart interactions"
+      },
+      "transport": "generated catalogue, search, detail, cart replace, reconcile, and read clients",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "customer_actor_id",
+        "address_id",
+        "product_ref",
+        "listing_id",
+        "price_paise",
+        "available_stock",
+        "cart_id",
+        "version",
+        "state"
+      ],
+      "required_state": "the same imaged listing is customer-visible and the selected address is serviceable",
+      "auth_target_version_retry": "customer, outlet, listing version, current price, stock, orderability, cart version, and desired line quantity remain server bound",
+      "success_probe": "Agent Device finds the product through browse and search, opens its PDP, adds it, and reads the same non-empty cart after refresh",
+      "stable_failure": "hidden listing, stale product, insufficient stock, cart conflict, or transport failure is visible and never falls back to fixture commerce"
+    },
+    {
+      "id": "cod-order-admission",
+      "producer": {
+        "module_id": "apps.customer-app",
+        "output": "selected server delivery window, immutable COD quote, and explicit place-order intent"
+      },
+      "consumer": {
+        "module_id": "core.order-root",
+        "input": "atomic order, line stock commitments, and capacity booking"
+      },
+      "transport": "generated delivery-window, checkout-preview, and admit-order clients from the donor checkout screen",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "customer_actor_id",
+        "address_id",
+        "product_ref",
+        "listing_id",
+        "price_paise",
+        "available_stock",
+        "cart_id",
+        "window_slot_id",
+        "quote_id",
+        "order_id",
+        "state"
+      ],
+      "required_state": "the current cart, serviceable address, future window, price, stock, capacity, and fixed COD method are valid",
+      "auth_target_version_retry": "quote payload, all authoritative versions, integer-paise totals, and stable idempotency key remain server bound",
+      "success_probe": "one server order is returned, persisted, and readable after refresh while stock and capacity commit in the same transaction",
+      "stable_failure": "quote, catalogue, stock, address, window, capacity, or key mismatch changes no order, stock, or capacity state"
+    },
+    {
+      "id": "operator-order-observation",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "canonical admitted COD order projection"
+      },
+      "consumer": {
+        "module_id": "apps.operator-dashboard",
+        "input": "read-only order board showing the same order and fulfilment state"
+      },
+      "transport": "generated protected operator order-list client",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "order_id",
+        "state"
+      ],
+      "required_state": "the operator identity has the exact order-read capability for the same pilot tenant and outlet",
+      "auth_target_version_retry": "operator session, device proof, tenant, outlet, order identifier, and projection version remain server bound",
+      "success_probe": "the operator dashboard shows the exact customer order, lines, COD total, address snapshot, and admitted state after refresh",
+      "stable_failure": "wrong tenant, missing capability, stale session, or absent order fails closed without dashboard-local order state"
+    },
+    {
+      "id": "picker-fulfilment",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "server-issued picking task for the admitted order"
+      },
+      "consumer": {
+        "module_id": "apps.picker-app",
+        "input": "Android claim, picked or unavailable line outcomes, and pack actions"
+      },
+      "transport": "generated picker task and idempotent action clients exercised through Agent Device",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "picker_actor_id",
+        "product_ref",
+        "available_stock",
+        "order_id",
+        "version",
+        "state"
+      ],
+      "required_state": "the picker session is active for the same outlet and the admitted order is available for self-claim",
+      "auth_target_version_retry": "picker, device proof, task, line, expected version, outcome, idempotency key, and stock settlement remain server bound",
+      "success_probe": "Agent Device claims the exact order, records every line picked or unavailable, packs at least one picked line, and observes persisted packed state",
+      "stable_failure": "wrong picker, outlet, version, line, duplicate-key mismatch, or invalid transition fails without partial or double settlement"
+    },
+    {
+      "id": "rider-delivery",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "server-issued delivery task for the packed order"
+      },
+      "consumer": {
+        "module_id": "apps.rider-app",
+        "input": "Android claim, pickup, Google navigation, exact COD collection, and delivered action"
+      },
+      "transport": "generated rider task and idempotent action clients exercised through Agent Device",
+      "identifier_fields": [
+        "tenant_id",
+        "outlet_id",
+        "rider_actor_id",
+        "price_paise",
+        "order_id",
+        "version",
+        "state"
+      ],
+      "required_state": "the rider session is active for the same outlet and the packed order is available for first-valid self-claim",
+      "auth_target_version_retry": "rider, device proof, task, expected version, external navigation address, exact integer-paise COD, and idempotency key remain server bound",
+      "success_probe": "Agent Device claims the same order, records pickup, opens Google navigation, records exact COD, and persists delivered state",
+      "stable_failure": "wrong rider, outlet, state, version, COD amount, duplicate-key mismatch, or navigation boundary failure is explicit and safe"
+    },
+    {
+      "id": "customer-final-status",
+      "producer": {
+        "module_id": "core.order-root",
+        "output": "delivered canonical order and final stock projection"
+      },
+      "consumer": {
+        "module_id": "apps.customer-app",
+        "input": "real final order status after refresh and relaunch"
+      },
+      "transport": "generated customer order projection and donor order-status UI exercised through Agent Device",
+      "identifier_fields": [
+        "tenant_id",
+        "store_id",
+        "outlet_id",
+        "customer_actor_id",
+        "picker_actor_id",
+        "rider_actor_id",
+        "product_ref",
+        "listing_id",
+        "price_paise",
+        "available_stock",
+        "order_id",
+        "state"
+      ],
+      "required_state": "the rider has delivered the same persisted order and every preceding identifier remains bound to the candidate",
+      "auth_target_version_retry": "customer session, order identifier, status version, line settlements, COD facts, and final stock remain server authored",
+      "success_probe": "after app refresh and relaunch, the customer sees the exact delivered order and final stock matches the same picked or unavailable line outcomes",
+      "stable_failure": "missing, unauthorized, stale, locally timed, demo, or mismatched final status fails without a completion claim"
+    }
+  ]
+}

@@ -52,6 +52,43 @@ const ownerBootstrapDefinition = JSON.parse(await readFile(
   "utf8",
 ));
 
+test("the Phase 1 golden journey is one ordered candidate-bound cross-app receipt", async () => {
+  const goldenDefinition = JSON.parse(await readFile(
+    join(
+      repositoryRoot,
+      "tools",
+      "execution-capsules",
+      "journeys",
+      "phase1-pilot-golden.v1.json",
+    ),
+    "utf8",
+  ));
+
+  assert.deepEqual(validateJourneyDefinition(goldenDefinition), []);
+  assert.equal(goldenDefinition.id, "phase1-pilot-golden");
+  assert.deepEqual(
+    goldenDefinition.stages.map((stage) => stage.id),
+    [
+      "candidate-runtime",
+      "owner-bootstrap",
+      "store-outlet-configuration",
+      "staff-provisioning",
+      "workbook-upload-scan",
+      "catalog-parse-map",
+      "catalog-review-publish",
+      "image-catalog-visibility",
+      "customer-session",
+      "customer-address",
+      "customer-browse-cart",
+      "cod-order-admission",
+      "operator-order-observation",
+      "picker-fulfilment",
+      "rider-delivery",
+      "customer-final-status",
+    ],
+  );
+});
+
 function newJourney() {
   return createIntegrationJourney(definition, {
     journey_id: "operator-import-test",
