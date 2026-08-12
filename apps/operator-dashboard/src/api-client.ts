@@ -53,6 +53,7 @@ export type OperatorDashboardApiClient = Readonly<{
   readPublishedImportConfirmation(input: { importRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogPublishedImportConfirmationResponse"]>>;
   readCurrentCommercialConfiguration(input: { scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CommercialConfigurationCurrentResponse"]>>;
   activateCommercialConfiguration(input: { body: components["schemas"]["ActivateCommercialConfigurationRequest"]; scope: OperatorScope; idempotencyKey: string; proof: ServerIssuedStepUpProof; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CommercialConfigurationActivationResponse"]>>;
+  configureOutletServiceability(input: { body: components["schemas"]["OperatorServiceabilityPolicyConfigureRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorServiceabilityPolicyResponse"]>>;
   createAuthStepUpChallenge(input: { actionKey: string; targetType: string; targetId: string; caseId: string | null; expectedVersion?: number; deviceBindingProof: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthStepUpChallengeCreateResponse"]>>;
   verifyAuthStepUpChallenge(input: { challengeId: string; nonce: string; proofMethod: string; proofEvidenceRef: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthStepUpChallengeVerifyResponse"]>>;
 }>;
@@ -226,6 +227,11 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readPublishedImportConfirmation = (input) => read(generated.GET("/v1/operator/imports/{import_run_id}/published-confirmation", { params: { path: { import_run_id: input.importRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.readCurrentCommercialConfiguration = (input) => read(generated.GET("/v1/operator/commercial-configuration", { params: { header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.activateCommercialConfiguration = (input) => read(generated.POST("/v1/operator/commercial-configuration/activations", { params: { header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));
+  client.configureOutletServiceability = (input) => read(generated.PUT("/v1/operator/serviceability/policy", {
+    params: { header: idempotencyHeaders(input.idempotencyKey) },
+    body: input.body,
+    signal: input.signal
+  }));
   client.createAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges", { params: { header: idempotencyHeaders(input.idempotencyKey) }, body: { action_key: input.actionKey, target_type: input.targetType, target_id: input.targetId, case_id: input.caseId, ...(input.expectedVersion === undefined ? {} : { expected_version: input.expectedVersion }), device_binding_proof: input.deviceBindingProof }, signal: input.signal }));
   client.verifyAuthStepUpChallenge = (input) => read(generated.POST("/v1/auth/step-up/challenges/{challenge_id}/verify", {
     params: {

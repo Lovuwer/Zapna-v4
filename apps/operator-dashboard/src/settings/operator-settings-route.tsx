@@ -1,0 +1,436 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import type { components } from "@zapna/api-client-ts";
+import {
+  createOperatorDashboardApiClient,
+  type OperatorDashboardApiClient,
+  type OperatorScope
+} from "../api-client";
+import { canUseCapability } from "../auth/operator-access";
+import { ensureOperatorDeviceBindingProof } from "../auth/operator-device-binding";
+import { readOperatorAuthToken } from "../auth/operator-auth-token";
+import {
+  bootstrapOperatorSession,
+  newIdempotencyKey,
+  type BootstrapResult,
+  type DeviceBindingProofSource,
+  type OperatorSession
+} from "../auth/operator-session-bootstrap";
+import {
+  obtainOperatorStepUpProof,
+  type StepUpProofEvidenceSource
+} from "../auth/operator-step-up-coordinator";
+import {
+  parseOperatorApiRuntimeConfig,
+  type OperatorApiRuntimeConfig
+} from "../config/operator-runtime-config";
+
+type RuntimeInput = Readonly<{
+  apiOrigin?: unknown;
+  authMode?: unknown;
+  production?: unknown;
+}>;
+type Workspace = components["schemas"]["OperatorWorkspaceResponse"];
+type CommercialConfiguration = components["schemas"]["CommercialConfigurationCurrentResponse"];
+
+export type OperatorSettingsHostCallbacks = Readonly<{
+  deviceBindingProofSource?: DeviceBindingProofSource;
+  stepUpProofEvidenceSource?: StepUpProofEvidenceSource;
+}>;
+
+type SettingsState =
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "error"; message: string; retryable: boolean }>
+  | Readonly<{
+      kind: "ready";
+      commercial: CommercialConfiguration;
+      scope: OperatorScope;
+      session: OperatorSession;
+      workspace: Workspace;
+    }>;
+
+export function OperatorSettingsRoute({
+  runtimeInput,
+  hostCallbacks: injectedHostCallbacks
+}: {
+  runtimeInput: RuntimeInput;
+  hostCallbacks?: OperatorSettingsHostCallbacks;
+}) {
+  const [attempt, setAttempt] = useState(0);
+  const [runtime] = useState<OperatorApiRuntimeConfig | null>(() => {
+    try {
+      return parseOperatorApiRuntimeConfig(runtimeInput);
+    } catch {
+      return null;
+    }
+  });
+  const [bootstrap, setBootstrap] = useState<BootstrapResult | null>(null);
+  const [state, setState] = useState<SettingsState>({ kind: "loading" });
+  const hostCallbacks = useMemo(
+    () => injectedHostCallbacks ?? readHostCallbacks(),
+    [injectedHostCallbacks]
+  );
+  const transport = useMemo(() => {
+    if (!runtime) return null;
+    let api: ReturnType<typeof createOperatorDashboardApiClient>;
+    const proofSource = hostCallbacks.deviceBindingProofSource ?? (
+      runtime.authMode === "cookie"
+        ? (signal?: AbortSignal) => ensureOperatorDeviceBindingProof(api, runtime.apiOrigin, signal)
+        : missingDeviceBindingProofSource
+    );
+    api = createOperatorDashboardApiClient({
+      baseUrl: runtime.apiOrigin,
+      authMode: runtime.authMode,
+      authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
+      deviceBindingProof: proofSource
+    });
+    return { api, proofSource };
+  }, [hostCallbacks.deviceBindingProofSource, runtime]);
+
+  useEffect(() => {
+    if (!transport) return;
+    const lifecycle = new AbortController();
+    setBootstrap(null);
+    setState({ kind: "loading" });
+    void bootstrapOperatorSession(transport.api, transport.proofSource, {
+      requiredCapabilities: ["commercial.configuration.read"],
+      signal: lifecycle.signal
+    }).then(async (result) => {
+      if (lifecycle.signal.aborted) return;
+      setBootstrap(result);
+      if (!result.ok) return;
+      const workspaceResult = await transport.api.readOperatorWorkspace({
+        signal: lifecycle.signal
+      });
+      if (lifecycle.signal.aborted) return;
+      if (!workspaceResult.ok) {
+        setState({
+          kind: "error",
+          message: workspaceResult.error.title,
+          retryable: workspaceResult.error.retryable
+        });
+        return;
+      }
+      const workspace = workspaceResult.data;
+      if (
+        workspace.actor_id !== result.session.facts.actorId ||
+        workspace.tenant_id !== result.session.facts.tenantId ||
+        !canonicalUUID(workspace.store_id) ||
+        !canonicalUUID(workspace.outlet_id)
+      ) {
+        setState({ kind: "error", message: "The authenticated workspace scope is invalid.", retryable: false });
+        return;
+      }
+      const scope = { storeId: workspace.store_id, outletId: workspace.outlet_id };
+      const commercialResult = await transport.api.readCurrentCommercialConfiguration({
+        scope,
+        signal: lifecycle.signal
+      });
+      if (lifecycle.signal.aborted) return;
+      if (!commercialResult.ok) {
+        setState({
+          kind: "error",
+          message: commercialResult.error.title,
+          retryable: commercialResult.error.retryable
+        });
+        return;
+      }
+      setState({
+        kind: "ready",
+        commercial: commercialResult.data,
+        scope,
+        session: result.session,
+        workspace
+      });
+    }).catch((error) => {
+      if (!lifecycle.signal.aborted && !isAbortError(error)) {
+        setState({ kind: "error", message: "The operator settings service is unavailable.", retryable: true });
+      }
+    });
+    return () => lifecycle.abort();
+  }, [attempt, transport]);
+
+  if (!runtime) {
+    return <SettingsBoundary
+      heading="Settings configuration is unavailable."
+      copy="The deployment has not provided a valid operator API origin and authentication mode."
+    />;
+  }
+  if (!bootstrap || state.kind === "loading") {
+    return <SettingsBoundary
+      heading="Confirming protected workspace"
+      copy="Device binding, tenant membership, and settings-read capability are checked before store state is requested."
+      loading
+    />;
+  }
+  if (!bootstrap.ok) {
+    return <SettingsBoundary
+      heading="Operator settings are unavailable."
+      copy={bootstrap.failure.code === "capability_denied"
+        ? "This identity cannot read the pilot store configuration."
+        : "The protected operator session could not be confirmed."}
+      onRetry={bootstrap.failure.retryable ? () => setAttempt((value) => value + 1) : undefined}
+    />;
+  }
+  if (state.kind === "error") {
+    return <SettingsBoundary
+      heading="Store configuration could not be loaded."
+      copy={state.message}
+      onRetry={state.retryable ? () => setAttempt((value) => value + 1) : undefined}
+    />;
+  }
+  if (!transport) {
+    return <SettingsBoundary
+      heading="Settings transport is unavailable."
+      copy="The generated client could not be composed."
+    />;
+  }
+  return <OperatorSettingsView
+    api={transport.api}
+    initialCommercial={state.commercial}
+    scope={state.scope}
+    session={state.session}
+    stepUpEvidenceSource={hostCallbacks.stepUpProofEvidenceSource}
+    workspace={state.workspace}
+  />;
+}
+
+export function OperatorSettingsView({
+  api,
+  initialCommercial,
+  scope,
+  session,
+  stepUpEvidenceSource,
+  workspace
+}: {
+  api: OperatorDashboardApiClient;
+  initialCommercial: CommercialConfiguration;
+  scope: OperatorScope;
+  session: OperatorSession;
+  stepUpEvidenceSource?: StepUpProofEvidenceSource;
+  workspace: Workspace;
+}) {
+  const [commercial, setCommercial] = useState(initialCommercial);
+  const [serviceabilityVersion, setServiceabilityVersion] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"commercial" | "serviceability" | null>(null);
+  const canConfigureServiceability = canUseCapability(session.access, "operator.owner");
+  const canActivateCommercial = canUseCapability(session.access, "commercial.configuration.activate");
+
+  async function submitServiceability(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canConfigureServiceability || busy) return;
+    const form = new FormData(event.currentTarget);
+    const latitude = parseCoordinateE7(form.get("latitude"), -90, 90);
+    const longitude = parseCoordinateE7(form.get("longitude"), -180, 180);
+    const radius = parseInteger(form.get("radius"), 100, 100_000);
+    const version = parseInteger(form.get("version"), 0, Number.MAX_SAFE_INTEGER);
+    if (latitude === null || longitude === null || radius === null || version === null) {
+      setFailure("Enter valid coordinates, a radius from 100 to 100,000 metres, and the current policy version.");
+      return;
+    }
+    setBusy("serviceability");
+    setFailure(null);
+    setNotice(null);
+    const result = await api.configureOutletServiceability({
+      body: {
+        center_latitude_e7: latitude,
+        center_longitude_e7: longitude,
+        delivery_radius_meters: radius,
+        expected_version: version
+      },
+      idempotencyKey: newIdempotencyKey()
+    });
+    setBusy(null);
+    if (!result.ok) {
+      setFailure(result.error.title);
+      return;
+    }
+    if (result.data.store_id !== scope.storeId || result.data.outlet_id !== scope.outletId) {
+      setFailure("The server returned a different outlet scope. No local success was recorded.");
+      return;
+    }
+    setServiceabilityVersion(result.data.version);
+    setNotice(`Delivery radius saved at policy version ${result.data.version}.`);
+  }
+
+  async function submitCommercial(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canActivateCommercial || !stepUpEvidenceSource || busy) return;
+    const form = new FormData(event.currentTarget);
+    const minimum = parseRupeesToPaise(form.get("minimum"));
+    const deliveryFee = parseRupeesToPaise(form.get("deliveryFee"));
+    const freeThreshold = parseRupeesToPaise(form.get("freeThreshold"));
+    if (minimum === null || deliveryFee === null || freeThreshold === null) {
+      setFailure("Use non-negative INR amounts with no more than two decimal places.");
+      return;
+    }
+    setBusy("commercial");
+    setFailure(null);
+    setNotice(null);
+    const proof = await obtainOperatorStepUpProof(session, stepUpEvidenceSource, {
+      actionKey: "commercial_configuration_activate",
+      targetType: "commercial_configuration",
+      targetId: commercialConfigurationTargetID(scope),
+      expectedVersion: commercial.version
+    });
+    if (!proof) {
+      setBusy(null);
+      setFailure("Fresh step-up verification was not completed. Pricing was not changed.");
+      return;
+    }
+    const result = await api.activateCommercialConfiguration({
+      body: {
+        delivery_fee_paise: deliveryFee,
+        expected_version: commercial.version,
+        free_delivery_subtotal_threshold_paise: freeThreshold,
+        minimum_order_subtotal_paise: minimum
+      },
+      scope,
+      idempotencyKey: newIdempotencyKey(),
+      proof
+    });
+    setBusy(null);
+    if (!result.ok) {
+      setFailure(result.error.title);
+      return;
+    }
+    setCommercial({ configured: true, ...result.data });
+    setNotice(`Checkout pricing activated at version ${result.data.version}.`);
+  }
+
+  return <section className="settings-page">
+    <header className="page-header">
+      <div>
+        <p className="eyebrow">Pilot supermarket setup</p>
+        <h1>Store settings</h1>
+        <p>Configure the one server-owned workspace used by catalogue, checkout, and fulfilment.</p>
+      </div>
+      <div className="header-meta"><strong>{workspace.name}</strong><br />{workspace.status}</div>
+    </header>
+    {(notice || failure) && <div className="state-banner" data-tone={failure ? "failure" : "success"} role={failure ? "alert" : "status"}>
+      <div><strong>{failure ? "Configuration not changed" : "Server confirmed"}</strong><span>{failure ?? notice}</span></div>
+    </div>}
+    <div className="settings-grid">
+      <article className="settings-card">
+        <p className="eyebrow">Authenticated workspace</p>
+        <h2>{workspace.name}</h2>
+        <dl className="evidence-list">
+          <div><dt>Store</dt><dd>{workspace.store_id}</dd></div>
+          <div><dt>Outlet</dt><dd>{workspace.outlet_id}</dd></div>
+          <div><dt>Status</dt><dd>{workspace.status}</dd></div>
+        </dl>
+      </article>
+      <form className="settings-card settings-form" onSubmit={submitServiceability}>
+        <div>
+          <p className="eyebrow">Delivery boundary</p>
+          <h2>Serviceability radius</h2>
+          <p>Use the confirmed outlet pin. Customers remain unserviceable until this policy is accepted by Core.</p>
+        </div>
+        <label>Latitude<input name="latitude" inputMode="decimal" placeholder="9.5940000" required /></label>
+        <label>Longitude<input name="longitude" inputMode="decimal" placeholder="76.5238000" required /></label>
+        <label>Radius in metres<input name="radius" inputMode="numeric" defaultValue="5000" required /></label>
+        <label>Current policy version<input name="version" inputMode="numeric" value={serviceabilityVersion} onChange={(event) => setServiceabilityVersion(Number(event.target.value))} required /></label>
+        <button className="action-button" type="submit" disabled={!canConfigureServiceability || busy !== null}>
+          {busy === "serviceability" ? "Saving radius…" : "Save delivery radius"}
+        </button>
+        {!canConfigureServiceability && <p className="error-note">Only the pilot owner can change the outlet radius.</p>}
+      </form>
+      <form className="settings-card settings-form" onSubmit={submitCommercial}>
+        <div>
+          <p className="eyebrow">Checkout policy</p>
+          <h2>Order pricing</h2>
+          <p>Amounts are entered in INR and sent to Core as exact integer paise.</p>
+        </div>
+        <label>Minimum order (INR)<input name="minimum" inputMode="decimal" defaultValue={formatPaiseInput(commercial.minimum_order_subtotal_paise)} required /></label>
+        <label>Delivery fee (INR)<input name="deliveryFee" inputMode="decimal" defaultValue={formatPaiseInput(commercial.delivery_fee_paise)} required /></label>
+        <label>Free delivery from (INR)<input name="freeThreshold" inputMode="decimal" defaultValue={formatPaiseInput(commercial.free_delivery_subtotal_threshold_paise)} required /></label>
+        <p className="settings-version">Server version {commercial.version}</p>
+        <button className="action-button" type="submit" disabled={!canActivateCommercial || !stepUpEvidenceSource || busy !== null}>
+          {busy === "commercial" ? "Verifying and activating…" : "Activate checkout pricing"}
+        </button>
+        {!canActivateCommercial && <p className="error-note">This identity cannot activate checkout pricing.</p>}
+        {canActivateCommercial && !stepUpEvidenceSource && <p className="error-note">Fresh staff step-up is unavailable in this host. Pricing remains read-only.</p>}
+      </form>
+    </div>
+  </section>;
+}
+
+export function parseRupeesToPaise(input: FormDataEntryValue | null): number | null {
+  if (typeof input !== "string" || !/^(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.test(input.trim())) return null;
+  const [rupees, fraction = ""] = input.trim().split(".");
+  const paise = Number(rupees) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(paise) ? paise : null;
+}
+
+export function parseCoordinateE7(input: FormDataEntryValue | null, minimum: number, maximum: number): number | null {
+  if (typeof input !== "string" || !/^-?\d+(?:\.\d{1,7})?$/.test(input.trim())) return null;
+  const value = Number(input);
+  const scaled = Math.round(value * 10_000_000);
+  return Number.isSafeInteger(scaled) && value >= minimum && value <= maximum ? scaled : null;
+}
+
+function parseInteger(input: FormDataEntryValue | null, minimum: number, maximum: number): number | null {
+  if (typeof input !== "string" || !/^(0|[1-9]\d*)$/.test(input.trim())) return null;
+  const value = Number(input);
+  return Number.isSafeInteger(value) && value >= minimum && value <= maximum ? value : null;
+}
+
+function commercialConfigurationTargetID(scope: OperatorScope): string {
+  return `commercial-configuration-v1:${scope.storeId}:${scope.outletId}`;
+}
+
+function formatPaiseInput(value?: number): string {
+  return ((value ?? 0) / 100).toFixed(2);
+}
+
+function canonicalUUID(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+function SettingsBoundary({
+  heading,
+  copy,
+  loading = false,
+  onRetry
+}: {
+  heading: string;
+  copy: string;
+  loading?: boolean;
+  onRetry?: () => void;
+}) {
+  return <section className="boundary-message" role={loading ? undefined : "alert"} aria-live={loading ? "polite" : undefined}>
+    <p className="eyebrow">Operator settings</p>
+    <h1>{heading}</h1>
+    <p>{copy}</p>
+    {loading && <div className="loading-line" />}
+    {onRetry && <button type="button" onClick={onRetry}>Retry settings</button>}
+  </section>;
+}
+
+function readHostCallbacks(): OperatorSettingsHostCallbacks {
+  const host = (globalThis as { __ZAPNA_OPERATOR_SETTINGS_HOST__?: unknown }).__ZAPNA_OPERATOR_SETTINGS_HOST__;
+  if (!isRecord(host)) return {};
+  return {
+    ...(typeof host.deviceBindingProofSource === "function"
+      ? { deviceBindingProofSource: host.deviceBindingProofSource as DeviceBindingProofSource }
+      : {}),
+    ...(typeof host.stepUpProofEvidenceSource === "function"
+      ? { stepUpProofEvidenceSource: host.stepUpProofEvidenceSource as StepUpProofEvidenceSource }
+      : {})
+  };
+}
+
+async function missingDeviceBindingProofSource(): Promise<string> {
+  throw new Error("device_binding_proof_source_missing");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}

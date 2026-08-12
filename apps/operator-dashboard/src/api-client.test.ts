@@ -420,4 +420,53 @@ describe("operator generated client boundary", () => {
       device_binding_proof: "opaque-device-proof"
     });
   });
+
+  it("configures serviceability through the generated protected route", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: {
+            center_latitude_e7: 95940000,
+            center_longitude_e7: 765238000,
+            delivery_radius_meters: 5000,
+            outlet_id: "20000000-0000-4000-8000-000000000004",
+            store_id: "20000000-0000-4000-8000-000000000003",
+            version: 1
+          },
+          meta: {
+            api_version: "v1",
+            request_id: "request-1",
+            served_at: new Date().toISOString()
+          }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.configureOutletServiceability({
+      body: {
+        center_latitude_e7: 95940000,
+        center_longitude_e7: 765238000,
+        delivery_radius_meters: 5000,
+        expected_version: 0
+      },
+      idempotencyKey: "serviceability-policy-1"
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].method).toBe("PUT");
+    expect(new URL(requests[0].url).pathname).toBe("/v1/operator/serviceability/policy");
+    expect(requests[0].headers.get("Idempotency-Key")).toBe("serviceability-policy-1");
+    expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(await requests[0].clone().json()).toEqual({
+      center_latitude_e7: 95940000,
+      center_longitude_e7: 765238000,
+      delivery_radius_meters: 5000,
+      expected_version: 0
+    });
+  });
 });

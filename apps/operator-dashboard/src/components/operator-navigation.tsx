@@ -5,7 +5,8 @@ import { usePathname } from "next/navigation";
 
 const links = [
   { href: "/operator/imports", label: "Imports", marker: "01" },
-  { href: "/operator/orders", label: "Orders", marker: "02" }
+  { href: "/operator/orders", label: "Orders", marker: "02" },
+  { href: "/operator/settings", label: "Settings", marker: "03" }
 ] as const;
 
 export function OperatorNavigation() {

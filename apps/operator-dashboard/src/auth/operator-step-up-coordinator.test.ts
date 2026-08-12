@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createOperatorStepUpCoordinator } from "./operator-step-up-coordinator";
+import {
+  createOperatorStepUpCoordinator,
+  obtainOperatorStepUpProof
+} from "./operator-step-up-coordinator";
 
 const sessionFacts = {
   actorId: "actor-1",
@@ -82,5 +85,50 @@ describe("operator step-up coordinator", () => {
     });
     await expect(coordinator({ actionKey: "catalog_import_apply", targetType: "catalog_import_run", targetId: "import-1", expectedVersion: 17, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
     expect(current.verifyStepUpChallenge).not.toHaveBeenCalled();
+  });
+
+  it("permits the server-owned zero version for initial commercial activation only", async () => {
+    const current = session({
+      createStepUpChallenge: vi.fn(async () => ({
+        ok: true as const,
+        status: 201,
+        data: {
+          actionKey: "commercial_configuration_activate",
+          challengeId: "challenge-1",
+          expiresInSeconds: 120,
+          nonce: "nonce-1",
+          requiredProofMethods: ["totp"]
+        }
+      })),
+      verifyStepUpChallenge: vi.fn(async () => ({
+        ok: true as const,
+        status: 200,
+        data: {
+          action_key: "commercial_configuration_activate",
+          expires_in_seconds: 90,
+          step_up_token: "opaque-step-up-token",
+          token_claims: {
+            aud: "step_up",
+            capability: "commercial.configuration.activate",
+            target_hash: "v1:target-hash",
+            nonce_hash: "v1:nonce-hash"
+          }
+        }
+      }))
+    });
+    const result = await obtainOperatorStepUpProof(
+      current,
+      async () => ({ proofMethod: "totp", proofEvidenceRef: "opaque-proof-evidence" }),
+      {
+        actionKey: "commercial_configuration_activate",
+        targetType: "commercial_configuration",
+        targetId: "commercial-configuration-v1:store-1:outlet-1",
+        expectedVersion: 0
+      }
+    );
+    expect(result).toMatchObject({
+      action: "commercial_configuration_activate",
+      expectedVersion: 0
+    });
   });
 });
