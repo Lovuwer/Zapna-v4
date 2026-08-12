@@ -1,6 +1,6 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 20:19 IST
+Last updated: 2026-08-12 21:06 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
@@ -1205,3 +1205,30 @@ Exact evidence and blocker classifications are recorded under
 - V2-004 owns production database-role provisioning; V2-026 owns capability/audit semantics; V2-050 owns route/OpenAPI/generated-client lifecycle.
 - Keep commits scoped and record exact commands, exit codes, summaries, and artifact paths.
 - Never mark production ready from slice-local verification.
+
+## 21:06 IST Checkpoint
+
+- The anti-loop journey tooling is complete and independently approved. The
+  active successor is `phase1-pilot-golden-v6`, bound to immutable candidate
+  `b16dbc966b0b74ec7803b678c1bc153fafb081de` and runtime-input digest
+  `b226f9874be12b6efb4671c38eefd4d77b0c2db584a4efe35323d0d2a6d88332`.
+- Exact candidate archive SHA-256:
+  `5BDE579FC303D8B9914CE490CD8E28097E4611D54CC5057077A61F41D4943FD4`.
+  Exact Core image digest:
+  `sha256:3503d745e94a79d7d69ce661faf8d27fbe4ad904f118dac68855779464fb78e3`.
+- Durable cloud job `job-20260812T152902225Z-cc6b3818` passed the repository
+  migration head through `202608120029`, the MSG91 provider-reference upgrade,
+  and ambiguous-dispatch recovery. The repaired expiry path now uses one
+  captured clock, and independent critical rereview found no remaining P0-P2.
+- Candidate-runtime checks now green: source snapshot, artifact build, and
+  migration authority. The first unproven edge is provider configuration,
+  followed by retained-service health and real client endpoints.
+- Historical TLS/supervisor placeholders are not being accepted as evidence.
+  The current work is composing existing V2-026 Kratos and V2-029
+  storage/scanner infrastructure around the exact candidate image, with
+  redacted MSG91 and Google-secret presence checks. The cloud worker remains
+  running and will stay warm through the mission.
+- Exact resume point: finish the redacted provider probe; retain one healthy
+  candidate runtime; then prove the operator/browser/mobile endpoints before
+  advancing to the invite-provisioned stage. No product state has yet been
+  written for this successor journey.
