@@ -110,6 +110,7 @@ async function record(root, args) {
       working_repo_sha: currentSha,
       binding,
       control_only: args.includes("--control-only"),
+      initialize_empty_state_checkpoint: args.includes("--initialize-empty-state-checkpoint"),
       state_evidence: requiredFlag(args, "--state-evidence"),
       state_checkpoint_digest: requiredFlag(args, "--state-checkpoint-digest"),
       resume_command: requiredFlag(args, "--resume-command"),

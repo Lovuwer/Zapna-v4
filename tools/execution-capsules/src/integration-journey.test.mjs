@@ -673,6 +673,81 @@ test("verification continuation refuses product and runtime-affecting correction
   );
 });
 
+test("initializes a proven empty checkpoint only for a timed-out preflight evidence stop", () => {
+  let journey = newJourney();
+  journey = applyJourneyTimePolicy(journey, { now: "2026-08-09T00:46:00.000Z" });
+  assert.equal(journey.verdict, "STALLED");
+  assert.equal(journey.first_broken_edge.failure_class, "evidence");
+  assert.equal(journey.first_broken_edge.state_checkpoint_digest, undefined);
+  const runtimeDigest = "9".repeat(64);
+  assert.throws(
+    () => continueJourneyVerificationDescendant(journey, {
+      working_repo_sha: "c".repeat(40),
+      binding: {
+        current: true,
+        classification: "verification_only",
+        runtime_input_digest: runtimeDigest,
+        candidate_runtime_input_digest: runtimeDigest,
+        changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+      },
+      control_only: true,
+      state_evidence: "candidate-project-absent-readback",
+      state_checkpoint_digest: "8".repeat(64),
+      evidence: ["worker-empty-state-receipt"],
+      resume_command: "resume candidate runtime source snapshot",
+    }),
+    /unchanged durable state/i,
+  );
+  journey = continueJourneyVerificationDescendant(journey, {
+    working_repo_sha: "c".repeat(40),
+    binding: {
+      current: true,
+      classification: "verification_only",
+      runtime_input_digest: runtimeDigest,
+      candidate_runtime_input_digest: runtimeDigest,
+      changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+    },
+    control_only: true,
+    initialize_empty_state_checkpoint: true,
+    state_evidence: "candidate-project-absent-readback",
+    state_checkpoint_digest: "8".repeat(64),
+    evidence: ["worker-empty-state-receipt"],
+    resume_command: "resume candidate runtime source snapshot",
+  }, { now: "2026-08-09T00:47:00.000Z" });
+  assert.equal(journey.verdict, "COMPONENT_COMPLETE");
+  assert.equal(journey.first_broken_edge, null);
+  assert.equal(
+    journey.verification_corrections.at(-1).prior_state_checkpoint_digest,
+    "8".repeat(64),
+  );
+
+  let blocked = preflight(newJourney());
+  blocked = recordJourneyStage(
+    blocked,
+    blockedStage(blocked, "evidence", "receipt-parser-failed"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  assert.throws(
+    () => continueJourneyVerificationDescendant(blocked, {
+      working_repo_sha: "c".repeat(40),
+      binding: {
+        current: true,
+        classification: "verification_only",
+        runtime_input_digest: runtimeDigest,
+        candidate_runtime_input_digest: runtimeDigest,
+        changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+      },
+      control_only: true,
+      initialize_empty_state_checkpoint: true,
+      state_evidence: "candidate-project-absent-readback",
+      state_checkpoint_digest: "7".repeat(64),
+      evidence: ["worker-empty-state-receipt"],
+      resume_command: "resume candidate runtime source snapshot",
+    }),
+    /unchanged durable state/i,
+  );
+});
+
 test("budgets repairs per distinct failure fingerprint and one reset per attempt", () => {
   let journey = preflight(newJourney());
   const candidateShas = ["c".repeat(40), "d".repeat(40)];

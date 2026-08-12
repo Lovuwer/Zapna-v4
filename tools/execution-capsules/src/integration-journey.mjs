@@ -743,8 +743,20 @@ export function continueJourneyVerificationDescendant(journey, input, options = 
   if (!/^[0-9a-f]{64}$/.test(input?.state_checkpoint_digest ?? "")) {
     throw new Error("a freshly verified state_checkpoint_digest is required");
   }
-  if (!edge.state_checkpoint_digest
-    || input.state_checkpoint_digest !== edge.state_checkpoint_digest) {
+  const mayInitializeEmptyPreflightCheckpoint =
+    edge.state_checkpoint_digest == null
+    && input?.initialize_empty_state_checkpoint === true
+    && input?.control_only === true
+    && edge.failure_class === "evidence"
+    && effective.edge_control?.stop_reason === "no_new_evidence_limit"
+    && effective.preflight?.complete === false
+    && array(effective.stage_results).length === 0
+    && array(effective.check_results).length === 0;
+  const priorStateCheckpointDigest = mayInitializeEmptyPreflightCheckpoint
+    ? input.state_checkpoint_digest
+    : edge.state_checkpoint_digest;
+  if (!priorStateCheckpointDigest
+    || input.state_checkpoint_digest !== priorStateCheckpointDigest) {
     throw new Error(
       "verification continuation requires the unchanged durable state/identifier checkpoint",
     );
@@ -768,7 +780,7 @@ export function continueJourneyVerificationDescendant(journey, input, options = 
     runtime_input_digest: binding.runtime_input_digest,
     changed_paths: [...binding.changed_paths],
     journal_checkpoint_digest: journeyStateCheckpointDigest(next),
-    prior_state_checkpoint_digest: edge.state_checkpoint_digest,
+    prior_state_checkpoint_digest: priorStateCheckpointDigest,
     state_checkpoint_digest: input.state_checkpoint_digest,
     state_evidence: input.state_evidence,
     evidence,
