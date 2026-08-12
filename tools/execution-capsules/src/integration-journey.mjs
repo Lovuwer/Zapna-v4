@@ -123,6 +123,9 @@ const VERIFICATION_ONLY_PREFIXES = [
   ".github/",
   "tools/",
 ];
+const VERIFICATION_ONLY_PATHS = [
+  /^scripts\/v2-029\/upload-rc-synthetic(?:-[^/]+)?\.ts$/,
+];
 const TEST_PATH = /(^|\/)(?:__tests__|fixtures|testdata|tests?)(?:\/|$)|(?:^|\/)[^/]+(?:\.test|\.spec)\.[^/]+$|_test\.go$/;
 const RUNTIME_AUTHORITY_PREFIXES = [
   "docs/architecture/",
@@ -144,6 +147,7 @@ export function classifyJourneyDescendantPath(path) {
     return "evidence_only";
   }
   if (TEST_PATH.test(normalized)
+    || VERIFICATION_ONLY_PATHS.some((pattern) => pattern.test(normalized))
     || VERIFICATION_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
     return "verification_only";
   }

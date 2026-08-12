@@ -166,6 +166,18 @@ test("classifies deployable, verification, and evidence descendants mechanically
     classifyJourneyDescendantPath("tools/affected-change-matrix/src/lib.mjs"),
     "verification_only",
   );
+  assert.equal(
+    classifyJourneyDescendantPath("scripts/v2-029/upload-rc-synthetic.ts"),
+    "verification_only",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("scripts/v2-029/upload-rc-synthetic-compose.ts"),
+    "verification_only",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("scripts/v2-029/upload-rc-seaweed-patch.ts"),
+    "runtime_affecting",
+  );
   assert.equal(classifyJourneyDescendantPath("progress.md"), "evidence_only");
   assert.equal(
     classifyJourneyDescendantPath("docs/agent-evidence/integration-journeys/green.json"),
