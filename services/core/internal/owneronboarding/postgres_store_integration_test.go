@@ -1402,7 +1402,10 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	}
 
 	decisionStore := &ambiguousOwnerOTPDecisionStore{
-		store:       authstepup.NewPostgresOTPDecisionStore(pool, audit.NewPostgresWriter(pool)),
+		store: &diagnosticInitialOwnerOTPDecisionStore{
+			t:     t,
+			store: authstepup.NewPostgresOTPDecisionStore(pool, audit.NewPostgresWriter(pool)),
+		},
 		failAccept:  true,
 		acceptError: errors.New("simulated provider accepted persistence failure"),
 	}
@@ -1493,7 +1496,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 }
 
 type ambiguousOwnerOTPDecisionStore struct {
-	store       *authstepup.PostgresOTPDecisionStore
+	store       InitialOwnerOTPDecisionStore
 	failAccept  bool
 	acceptError error
 }
