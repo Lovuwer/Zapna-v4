@@ -35,25 +35,25 @@ describe("operator runtime configuration", () => {
     expect(() => parseOperatorRuntimeConfig({ apiOrigin: "https://api.example.test", authMode: "cookie", uploadStorageOrigins: ["https://storage.example.test/", "https://storage.example.test"], production: true })).toThrow("upload_storage_origin_duplicate");
   });
 
-  it("accepts an exact HTTPS Kratos origin only for browser-cookie login", () => {
+  it("accepts an exact HTTPS Core origin only for browser-cookie login", () => {
     expect(parseOperatorLoginRuntimeConfig({
       authMode: "cookie",
-      kratosPublicOrigin: "https://identity.example.test/",
+      apiOrigin: "https://api.example.test/",
       production: true
     })).toEqual({
       authMode: "cookie",
-      kratosPublicOrigin: "https://identity.example.test",
+      apiOrigin: "https://api.example.test",
       production: true
     });
     expect(() => parseOperatorLoginRuntimeConfig({
       authMode: "bearer",
-      kratosPublicOrigin: "https://identity.example.test",
+      apiOrigin: "https://api.example.test",
       production: true
     })).toThrow("login_auth_mode_requires_cookie");
     expect(() => parseOperatorLoginRuntimeConfig({
       authMode: "cookie",
-      kratosPublicOrigin: "http://identity.example.test",
+      apiOrigin: "http://api.example.test",
       production: true
-    })).toThrow("kratos_public_origin_must_use_https");
+    })).toThrow("api_origin_must_use_https");
   });
 });

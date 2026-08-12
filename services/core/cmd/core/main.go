@@ -227,6 +227,11 @@ type configuredReadinessChecker struct {
 	lookup      envLookup
 }
 
+type runtimeDependencyReadinessChecker struct {
+	base     api.ReadinessChecker
+	failures map[string]string
+}
+
 var requiredReadinessDependencies = []readinessDependencyConfig{
 	{Name: api.DependencyPostgres, Env: "ZAPNA_CORE_READINESS_POSTGRES"},
 	{Name: api.DependencyRedis, Env: "ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER"},
@@ -288,6 +293,9 @@ func run(ctx context.Context, args []string, lookup envLookup) error {
 		return errors.New("private listener TLS configuration unavailable")
 	}
 	sessionService := newProductionSessionService(config)
+	if config.OwnerSignupEnabled && sessionService == nil {
+		return errors.New("V2-026 OTP login session runtime unavailable")
+	}
 	uploadRuntime, err := buildProductionUploadRuntime(config, sessionService)
 	if err != nil {
 		return err
@@ -573,6 +581,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 	if err := validateRuntimeStepUpTokenConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
+	if err := validateRuntimeOTPLoginConfig(config); err != nil {
+		return runtimeConfig{}, err
+	}
 	if err := validateRuntimeCatalogReadConfig(config); err != nil {
 		return runtimeConfig{}, err
 	}
@@ -755,10 +766,26 @@ func productionHTTPOptionsWithRuntime(
 	if ownerPool == nil {
 		ownerPool = uploadRuntime.operatorPool
 	}
+	otpService := newProductionOTPService(
+		config,
+		ownerPool,
+		deviceBindingEnrollmentService,
+	)
+	readiness := config.Readiness
+	if otpService == nil {
+		readiness = runtimeDependencyReadinessChecker{
+			base: readiness,
+			failures: map[string]string{
+				api.DependencyAuthOTPProofProvider:   "runtime service unavailable",
+				api.DependencyAuthOTPAccountResolver: "runtime service unavailable",
+				api.DependencyAuthOTPDecisionStore:   "runtime service unavailable",
+			},
+		}
+	}
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
-		Readiness:                  config.Readiness,
+		Readiness:                  readiness,
 		MobileKillSwitch:           mobileKillSwitchEvaluator(config.MobileKillSwitch),
 		CompatibilityStateResolver: newProductionCompatibilityStateResolver(config),
 		CompatibilityTelemetry:     config.CompatibilityTelemetry,
@@ -825,6 +852,7 @@ func productionHTTPOptionsWithRuntime(
 		OwnerSignupService:                           newProductionOwnerSignupService(config, ownerPool),
 		OwnerStoreShellReader:                        owneronboarding.NewPostgresStore(ownerPool),
 		OwnerStoreShellRouteSecurityResolver:         productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		OTPService:                                   otpService,
 		SessionService:                               sessionService,
 		DeviceBindingEnrollmentService:               deviceBindingEnrollmentService,
 		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
@@ -1102,6 +1130,91 @@ func newProductionOwnerSignupService(
 		return nil
 	}
 	return service
+}
+
+func newProductionOTPService(
+	config runtimeConfig,
+	pool *pgxpool.Pool,
+	deviceEnrollment authstepup.DeviceBindingEnrollmentAPI,
+) authstepup.OTPAPI {
+	if pool == nil || deviceEnrollment == nil ||
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
+		strings.TrimSpace(config.CatalogReadTenantID) == "" {
+		return nil
+	}
+	msg91, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
+		BaseURL:  config.MSG91OTPBaseURL,
+		AuthKey:  config.MSG91OTPAuthKey,
+		WidgetID: config.MSG91OTPWidgetID,
+	})
+	if err != nil {
+		log.Printf("V2-026 OTP provider unavailable")
+		return nil
+	}
+	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
+	if err != nil {
+		log.Printf("V2-026 OTP reference authority unavailable")
+		return nil
+	}
+	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 OTP identity provider unavailable")
+		return nil
+	}
+	sessionIssuer, err := authstepup.NewKratosWidgetSessionIssuer(authstepup.KratosWidgetSessionConfig{
+		PublicURL:  config.KratosPublicURL,
+		AdminURL:   config.KratosAdminURL,
+		AdminToken: config.KratosAdminBearerToken,
+		SchemaID:   config.OwnerSignupKratosSchemaID,
+		PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+		HTTPClient: kratosHTTPClient,
+	})
+	if err != nil {
+		log.Printf("V2-026 OTP session issuer unavailable")
+		return nil
+	}
+	postgresAudit := audit.NewPostgresWriter(pool)
+	runtimeStore := authstepup.PostgresOTPLoginRuntimeStore{
+		DB:               pool,
+		CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+	}
+	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
+	phoneHasher := authstepup.NewPhoneHasher([]byte(config.AuthReferenceHMACSecret))
+	provider := &authstepup.MSG91WidgetLoginProvider{
+		MSG91:            msg91,
+		PhoneHasher:      phoneHasher,
+		ReferenceHasher:  hasher,
+		AccountResolver:  runtimeStore,
+		SessionIssuer:    sessionIssuer,
+		DeviceEnrollment: deviceEnrollment,
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL: config.KratosPublicURL,
+			Client:    kratosHTTPClient,
+		},
+		CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+	}
+	return &authstepup.OTPService{
+		PhoneNormalizer: authstepup.NewIndiaPhoneNormalizer(),
+		PhoneHasher:     phoneHasher,
+		ReferenceHasher: hasher,
+		RateLimiter: authstepup.OTPRateLimitEvaluator{
+			Evaluator: authstepup.RateLimitEvaluator{
+				Redis:             rateStore,
+				Fallback:          rateStore,
+				PrimaryIsFallback: true,
+				Peppers:           newProductionAuthPepperProvider(config.AuthReferenceHMACSecret),
+			},
+		},
+		RiskStore:           runtimeStore,
+		AccountResolver:     runtimeStore,
+		ProofProvider:       provider,
+		DecisionStore:       authstepup.NewPostgresOTPDecisionStore(pool, postgresAudit),
+		SecurityEventWriter: postgresAudit,
+		SMSDispatchGate: authstepup.IndiaSMSDispatchGate{
+			Allowed:  true,
+			WidgetID: strings.TrimSpace(config.MSG91OTPWidgetID),
+		},
+	}
 }
 
 func buildProductionParseRunStarter(beginner coredb.Beginner, readiness importparser.UploadReadinessReader, enqueuer importparser.ParseRunEnqueuer, parserVersion string) (*importparser.ParseRunStarter, error) {
@@ -3819,6 +3932,22 @@ func (c configuredReadinessChecker) Check(context.Context) []api.DependencyStatu
 	return statuses
 }
 
+func (c runtimeDependencyReadinessChecker) Check(ctx context.Context) []api.DependencyStatus {
+	if c.base == nil {
+		return nil
+	}
+	statuses := c.base.Check(ctx)
+	for index := range statuses {
+		detail, failed := c.failures[statuses[index].Name]
+		if !failed {
+			continue
+		}
+		statuses[index].Ready = false
+		statuses[index].Detail = detail
+	}
+	return statuses
+}
+
 const (
 	stepUpJWKSPublicKeysEnv = "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON"
 	stepUpSigningKeyEnv     = "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON"
@@ -4258,6 +4387,34 @@ func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 		},
 	); err != nil {
 		return errors.New("Kratos owner-signup identity configuration is invalid")
+	}
+	return nil
+}
+
+func validateRuntimeOTPLoginConfig(config runtimeConfig) error {
+	if !config.OwnerSignupEnabled {
+		return nil
+	}
+	tenantID := strings.TrimSpace(config.CatalogReadTenantID)
+	if !api.IsUUID(tenantID) || tenantID == coredb.PlatformTenantID {
+		return errors.New("ZAPNA_CORE_CATALOG_READ_TENANT_ID must identify the pilot tenant when OTP login is enabled")
+	}
+	if !catalogReadSessionAuthConfigured(config) {
+		return errors.New("V2-026 session authority configuration is required when OTP login is enabled")
+	}
+	client, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		return errors.New("Kratos OTP login HTTPS configuration is invalid")
+	}
+	if _, err := authstepup.NewKratosWidgetSessionIssuer(authstepup.KratosWidgetSessionConfig{
+		PublicURL:  config.KratosPublicURL,
+		AdminURL:   config.KratosAdminURL,
+		AdminToken: config.KratosAdminBearerToken,
+		SchemaID:   config.OwnerSignupKratosSchemaID,
+		PhoneTrait: config.OwnerSignupKratosPhoneTrait,
+		HTTPClient: client,
+	}); err != nil {
+		return errors.New("Kratos OTP login session configuration is invalid")
 	}
 	return nil
 }

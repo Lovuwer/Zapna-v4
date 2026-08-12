@@ -33,11 +33,24 @@ export type EstablishRiderSessionOptions = Readonly<{
   randomUUID?: () => string;
   randomBytes?: (size: number) => Uint8Array;
   nowMs?: number;
+  preEnrolledDeviceBindingProof?: string;
+  identityContext?: unknown;
 }>;
 
 export async function establishRiderSession(
   options: EstablishRiderSessionOptions,
 ): Promise<RiderSession> {
+  const preEnrolledDeviceBindingID = preEnrolledBindingID(options);
+  if (preEnrolledDeviceBindingID !== null) {
+    if (!validRiderContext(
+      options.identityContext,
+      preEnrolledDeviceBindingID,
+      options.nowMs ?? Date.now(),
+    )) {
+      throw unavailable();
+    }
+    return riderSessionFromContext(options.identityContext);
+  }
   const randomUUID = options.randomUUID ?? secureRandomUUID;
   const deviceBindingId = randomUUID();
   const deviceBindingSecret = base64Url(
@@ -74,6 +87,18 @@ export async function establishRiderSession(
   );
   await options.storage.storeZapnaDeviceBindingProof(proof);
   return session;
+}
+
+function preEnrolledBindingID(options: EstablishRiderSessionOptions): string | null {
+  if (options.preEnrolledDeviceBindingProof === undefined && options.identityContext === undefined) {
+    return null;
+  }
+  if (typeof options.preEnrolledDeviceBindingProof !== "string" || options.identityContext === undefined) {
+    throw unavailable();
+  }
+  const deviceBindingID = bindingIDFromProof(options.preEnrolledDeviceBindingProof);
+  if (deviceBindingID === null) throw unavailable();
+  return deviceBindingID;
 }
 
 export async function restoreRiderSession(options: Readonly<{
@@ -118,6 +143,17 @@ async function requestRiderContext(
   ) {
     throw unavailable();
   }
+  return riderSessionFromContext(context);
+}
+
+function riderSessionFromContext(context: {
+  actor_id: string;
+  actor_type: "tenant_member";
+  capabilities: string[];
+  device_binding_id: string;
+  expires_at: string;
+  tenant_id: string;
+}): RiderSession {
   return Object.freeze({
     actorId: context.actor_id,
     tenantId: context.tenant_id,

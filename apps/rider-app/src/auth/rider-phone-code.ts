@@ -27,8 +27,10 @@ export type RiderPhoneCodeResult =
 let activeFlow: ZapnaNativePhoneCodeFlow | null = null;
 
 export async function startRiderPhoneCode(phone: string): Promise<void> {
+  const client = createRiderPhoneCodeClient();
   activeFlow = await startZapnaNativePhoneCode({
-    kratosPublicOrigin: appConfig.expo.extra.zapna.kratosPublicOrigin,
+    client,
+    clientSurface: 'rider_app',
     phoneE164: phone,
   });
 }
@@ -43,32 +45,30 @@ export async function verifyRiderPhoneCode(
       message: "Verification is unavailable. Try again.",
     };
   }
+  let storage: Awaited<ReturnType<typeof createExpoSecureAuthStorage>> | null = null;
   try {
+    const client = createRiderPhoneCodeClient();
     const verified = await completeZapnaNativePhoneCode({
-      kratosPublicOrigin: appConfig.expo.extra.zapna.kratosPublicOrigin,
+      client,
+      clientSurface: 'rider_app',
+      appVersion: appMetadata.nativeVersion,
+      runtimeVersion: appMetadata.runtimeVersion,
       flow,
       code,
     });
-    const storage = await createExpoSecureAuthStorage({
+    storage = await createExpoSecureAuthStorage({
       surface: "rider-app",
     });
     await storage.storeKratosNativeSessionToken(verified.sessionToken);
-    if (Platform.OS !== "android" && Platform.OS !== "ios") {
-      await storage.clearAuthSession();
-      throw new Error("rider_session_unavailable");
-    }
-    const client = createRiderAppApiClient({
-      baseUrl: appConfig.expo.extra.zapna.apiBaseUrl,
-      platform: Platform.OS,
-      authToken: storage.getKratosNativeSessionToken,
-      deviceBindingProof: storage.getZapnaDeviceBindingProof,
-    });
+    await storage.storeZapnaDeviceBindingProof(verified.deviceBindingProof);
     try {
       const session = await establishRiderSession({
         client,
         storage,
         appVersion: appMetadata.nativeVersion,
         runtimeVersion: appMetadata.runtimeVersion,
+        preEnrolledDeviceBindingProof: verified.deviceBindingProof,
+        identityContext: verified.identityContext,
       });
       activeFlow = null;
       return { status: "success", session };
@@ -86,6 +86,7 @@ export async function verifyRiderPhoneCode(
         message: "That verification code is not valid. Try again.",
       };
     }
+    await storage?.clearAuthSession();
     return {
       status: "error",
       message: "Verification is unavailable. Try again.",
@@ -99,4 +100,19 @@ export async function resendRiderPhoneCode(phone: string): Promise<void> {
 
 export function clearRiderPhoneCodeFlow(): void {
   activeFlow = null;
+}
+
+function createRiderPhoneCodeClient() {
+  const platform = nativePlatform();
+  if (platform === null) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", false);
+  }
+  return createRiderAppApiClient({
+    baseUrl: appConfig.expo.extra.zapna.apiBaseUrl,
+    platform,
+  });
+}
+
+function nativePlatform(): "android" | "ios" | null {
+  return Platform.OS === "android" || Platform.OS === "ios" ? Platform.OS : null;
 }

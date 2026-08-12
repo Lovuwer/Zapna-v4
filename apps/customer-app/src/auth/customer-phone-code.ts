@@ -22,8 +22,10 @@ export type CustomerPhoneCodeResult =
 let activeFlow: ZapnaNativePhoneCodeFlow | null = null;
 
 export async function startCustomerPhoneCode(phone: string): Promise<void> {
+  const client = createCustomerPhoneCodeClient();
   activeFlow = await startZapnaNativePhoneCode({
-    kratosPublicOrigin: appConfig.expo.extra.zapna.kratosPublicOrigin,
+    client,
+    clientSurface: 'customer_app',
     phoneE164: phone,
   });
 }
@@ -33,32 +35,30 @@ export async function verifyCustomerPhoneCode(code: string): Promise<CustomerPho
   if (flow === null) {
     return { status: 'error', message: 'Verification is unavailable. Try again.' };
   }
+  let storage: Awaited<ReturnType<typeof createExpoSecureAuthStorage>> | null = null;
   try {
+    const client = createCustomerPhoneCodeClient();
     const verified = await completeZapnaNativePhoneCode({
-      kratosPublicOrigin: appConfig.expo.extra.zapna.kratosPublicOrigin,
+      client,
+      clientSurface: 'customer_app',
+      appVersion: appMetadata.nativeVersion,
+      runtimeVersion: appMetadata.runtimeVersion,
       flow,
       code,
     });
-    const storage = await createExpoSecureAuthStorage({ surface: 'customer-app' });
+    storage = await createExpoSecureAuthStorage({ surface: 'customer-app' });
     await storage.storeKratosNativeSessionToken(verified.sessionToken);
-    if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-      await storage.clearAuthSession();
-      throw new Error('customer_session_unavailable');
-    }
-    const client = createCustomerAppApiClient({
-      baseUrl: appConfig.expo.extra.zapna.apiBaseUrl,
-      platform: Platform.OS,
-      authToken: storage.getKratosNativeSessionToken
-    });
+    await storage.storeZapnaDeviceBindingProof(verified.deviceBindingProof);
     try {
       await establishCustomerSession({
         client,
         storage,
         appVersion: appMetadata.nativeVersion,
-        runtimeVersion: appMetadata.runtimeVersion
+        runtimeVersion: appMetadata.runtimeVersion,
+        preEnrolledDeviceBindingProof: verified.deviceBindingProof,
+        identityContext: verified.identityContext
       });
     } catch {
-      await storage.clearAuthSession();
       throw new Error('customer_session_unavailable');
     }
     activeFlow = null;
@@ -70,6 +70,7 @@ export async function verifyCustomerPhoneCode(code: string): Promise<CustomerPho
     ) {
       return { status: 'error', message: 'That verification code is not valid. Try again.' };
     }
+    await storage?.clearAuthSession();
     return { status: 'error', message: 'Verification is unavailable. Try again.' };
   }
 }
@@ -80,4 +81,19 @@ export async function resendCustomerPhoneCode(phone: string): Promise<void> {
 
 export function clearCustomerPhoneCodeFlow(): void {
   activeFlow = null;
+}
+
+function createCustomerPhoneCodeClient() {
+  const platform = nativePlatform();
+  if (platform === null) {
+    throw new ZapnaNativePhoneCodeError('provider_unavailable', false);
+  }
+  return createCustomerAppApiClient({
+    baseUrl: appConfig.expo.extra.zapna.apiBaseUrl,
+    platform,
+  });
+}
+
+function nativePlatform(): 'android' | 'ios' | null {
+  return Platform.OS === 'android' || Platform.OS === 'ios' ? Platform.OS : null;
 }

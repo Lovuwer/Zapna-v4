@@ -5,9 +5,11 @@ import (
 	"crypto/hmac"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
@@ -17,6 +19,8 @@ var (
 	ErrOTPDecisionStoreUnavailable = errors.New("otp decision store unavailable")
 	ErrOTPSendDecisionNotFound     = errors.New("otp send decision not found")
 )
+
+var otpIdempotencyReferencePattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 type PostgresOTPDecisionStore struct {
 	DB                  db.Beginner
@@ -45,10 +49,11 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 		var actorID sql.NullString
 		var providerMessageRef sql.NullString
 		var providerMessageRefHash []byte
+		var clientSurface sql.NullString
 		row := tx.QueryRow(ctx, `
 			SELECT id::text, kratos_flow_ref_hash, tenant_id::text, actor_id::text,
 			       phone_hmac, purpose, channel, status, provider_message_ref,
-			       provider_message_ref_hash,
+			       provider_message_ref_hash, client_surface, register_if_missing,
 			       risk_decision_id::text, created_at, expires_at
 			FROM auth_proof_send_decision
 			WHERE kratos_flow_ref_hash = $1
@@ -66,6 +71,8 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 			&record.Status,
 			&providerMessageRef,
 			&providerMessageRefHash,
+			&clientSurface,
+			&record.RegisterIfMissing,
 			&record.RiskDecisionID,
 			&record.CreatedAt,
 			&record.ExpiresAt,
@@ -80,11 +87,60 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 		record.ActorID = actorID.String
 		record.ProviderMessageRef = providerMessageRef.String
 		record.ProviderMessageRefHash = append([]byte(nil), providerMessageRefHash...)
+		record.ClientSurface = clientSurface.String
 		return nil
 	})
 	if err != nil {
 		return ProofSendDecisionRecord{}, err
 	}
+	return record, nil
+}
+
+func (s *PostgresOTPDecisionStore) LookupOTPVerifiedHandoff(
+	ctx context.Context,
+	flowHash []byte,
+) (OTPVerifiedHandoffRecord, error) {
+	if s == nil || s.DB == nil {
+		return OTPVerifiedHandoffRecord{}, ErrOTPDecisionStoreUnavailable
+	}
+	if err := validateRequiredDigest("proof_flow_ref_hash", flowHash); err != nil {
+		return OTPVerifiedHandoffRecord{}, err
+	}
+	var record OTPVerifiedHandoffRecord
+	err := db.WithPlatformGlobal(ctx, s.DB, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    "auth.otp.verified_handoff.read",
+		RequestID: "otp-verified-handoff-read",
+		ActorID:   "service:auth-otp-decision-store",
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT COALESCE(tenant_id::text, ''), purpose, actor_id::text,
+			       actor_type, session_id, device_binding_id::text,
+			       assurance_level, risk_level, verify_idempotency_key_hash,
+			       verified_at, expires_at
+			FROM auth_otp_verified_handoff
+			WHERE proof_flow_ref_hash = $1
+		`, flowHash).Scan(
+			&record.TenantID,
+			&record.Purpose,
+			&record.ActorID,
+			&record.ActorType,
+			&record.SessionID,
+			&record.DeviceBindingID,
+			&record.AssuranceLevel,
+			&record.RiskLevel,
+			&record.IdempotencyKeyHash,
+			&record.VerifiedAt,
+			&record.ExpiresAt,
+		)
+	})
+	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+		return OTPVerifiedHandoffRecord{}, ErrOTPSendDecisionNotFound
+	}
+	if err != nil {
+		return OTPVerifiedHandoffRecord{}, err
+	}
+	record.TenantID = strings.TrimSpace(record.TenantID)
 	return record, nil
 }
 
@@ -100,7 +156,7 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendDecision(ctx context.Context, re
 			recordAuthAuditWriteFailureFromContext(ctx, event.EventName)
 			return otpProblem("auth.audit_unavailable", 0, err)
 		}
-		return db.New(tx).CreateProofSendDecision(ctx, db.CreateProofSendDecisionParams{
+		if err := db.New(tx).CreateProofSendDecision(ctx, db.CreateProofSendDecisionParams{
 			ID:                     record.ID,
 			KratosFlowRefHash:      record.KratosFlowRefHash,
 			TenantID:               sql.NullString{String: record.TenantID, Valid: record.TenantID != ""},
@@ -113,7 +169,25 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendDecision(ctx context.Context, re
 			RiskDecisionID:         record.RiskDecisionID,
 			CreatedAt:              record.CreatedAt,
 			ExpiresAt:              record.ExpiresAt,
-		})
+		}); err != nil {
+			return err
+		}
+		if strings.TrimSpace(record.ClientSurface) == "" {
+			return nil
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE auth_proof_send_decision
+			SET client_surface = $2,
+			    register_if_missing = $3
+			WHERE id = $1::uuid
+		`, record.ID, strings.TrimSpace(record.ClientSurface), record.RegisterIfMissing)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrOTPDecisionStoreUnavailable
+		}
+		return nil
 	}
 	if record.TenantID != "" {
 		return db.WithTenant(ctx, s.DB, db.TenantContext{
@@ -314,7 +388,7 @@ func (s *PostgresOTPDecisionStore) ClaimOTPSendWidgetDispatch(
 				SET provider_dispatch_claim_ref_hash = $2,
 				    provider_dispatch_claimed_at = $3
 				WHERE kratos_flow_ref_hash = $1
-				  AND purpose = 'initial_owner_signup'
+				  AND purpose IN ('login', 'initial_owner_signup')
 				  AND status = 'queued'
 				  AND provider_dispatch_claim_ref_hash IS NULL
 				  AND provider_dispatch_claimed_at IS NULL
@@ -341,6 +415,66 @@ func (s *PostgresOTPDecisionStore) ClaimOTPSendWidgetDispatch(
 		},
 	)
 	return claimed, err
+}
+
+func (s *PostgresOTPDecisionStore) BindOTPSendDecisionActor(
+	ctx context.Context,
+	flowHash []byte,
+	actorID string,
+	actorType ActorType,
+	tenantID string,
+	event audit.SecurityEvent,
+) error {
+	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
+		return ErrOTPDecisionStoreUnavailable
+	}
+	if err := validateRequiredDigest("kratos_flow_ref_hash", flowHash); err != nil {
+		return err
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(actorID)); err != nil {
+		return ErrOTPDecisionStoreUnavailable
+	}
+	if _, err := uuid.Parse(strings.TrimSpace(tenantID)); err != nil {
+		return ErrOTPDecisionStoreUnavailable
+	}
+	switch actorType {
+	case ActorTypeCustomer, ActorTypeTenantMember:
+	default:
+		return ErrOTPDecisionStoreUnavailable
+	}
+	return db.WithPlatformGlobal(ctx, s.DB, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    "auth.otp.actor_binding.write",
+		RequestID: event.RequestID,
+		ActorID:   "service:auth-otp-decision-store",
+	}, func(ctx context.Context, tx db.Tx) error {
+		if err := audit.RequiredSecurityEventWriteTx(ctx, s.SecurityEventWriter, tx, event); err != nil {
+			return otpProblem("auth.audit_unavailable", 0, err)
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE auth_proof_send_decision AS decision
+			SET actor_id = $2::uuid,
+			    tenant_id = $3::uuid
+			WHERE decision.kratos_flow_ref_hash = $1
+			  AND decision.status = 'sent'
+			  AND (decision.actor_id IS NULL OR decision.actor_id = $2::uuid)
+			  AND (decision.tenant_id IS NULL OR decision.tenant_id = $3::uuid)
+			  AND EXISTS (
+			    SELECT 1
+			    FROM auth_actor_identity AS identity
+			    WHERE identity.actor_id = $2::uuid
+			      AND identity.actor_type = $4
+			      AND identity.status = 'active'
+			  )
+		`, flowHash, strings.TrimSpace(actorID), strings.TrimSpace(tenantID), string(actorType))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrOTPSendDecisionNotFound
+		}
+		return nil
+	})
 }
 
 func (s *PostgresOTPDecisionStore) RecordOTPSendProviderUnavailable(ctx context.Context, flowHash []byte, event audit.SecurityEvent) error {
@@ -426,7 +560,15 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 			SELECT status
 			FROM auth_proof_send_decision
 			WHERE kratos_flow_ref_hash = $1
-			  AND actor_id = $2::uuid
+			  AND (
+			    actor_id = $2::uuid
+			    OR (
+			      actor_id IS NULL
+			      AND register_if_missing = TRUE
+			      AND purpose = 'login'
+			      AND client_surface IN ('customer_app', 'customer_web')
+			    )
+			  )
 			  AND (
 			    ($3::uuid IS NULL AND tenant_id IS NULL)
 			    OR tenant_id = $3::uuid
@@ -438,6 +580,44 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 			}
 			return err
 		}
+		if currentStatus == string(ProofSendStatusFlowCompleted) {
+			tag, err := tx.Exec(ctx, `
+				UPDATE auth_otp_verified_handoff
+				SET session_id = $4,
+				    assurance_level = $6,
+				    risk_level = $7,
+				    verified_at = $8,
+				    expires_at = $9
+				WHERE proof_flow_ref_hash = $1
+				  AND purpose = $2
+				  AND actor_id = $3::uuid
+				  AND device_binding_id = $5::uuid
+				  AND verify_idempotency_key_hash = $11
+				  AND (
+				    ($10::uuid IS NULL AND tenant_id IS NULL)
+				    OR tenant_id = $10::uuid
+				  )
+			`,
+				handoff.ProofFlowRefHash,
+				string(handoff.Purpose),
+				handoff.ActorID,
+				handoff.SessionID,
+				handoff.DeviceBindingID,
+				string(handoff.AssuranceLevel),
+				handoff.RiskLevel,
+				handoff.VerifiedAt,
+				handoff.ExpiresAt,
+				sql.NullString{String: handoff.TenantID, Valid: handoff.TenantID != ""},
+				handoff.IdempotencyKeyHash,
+			)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrOTPSendDecisionNotFound
+			}
+			return nil
+		}
 		if err := ValidateStateTransition(StateMachineProofSendDecision, currentStatus, string(ProofSendStatusFlowCompleted), StateTransitionGuardData{}); err != nil {
 			return err
 		}
@@ -445,10 +625,19 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 		err := tx.QueryRow(ctx, `
 			WITH completed AS (
 				UPDATE auth_proof_send_decision
-				SET status = 'flow_completed'
+				SET status = 'flow_completed',
+				    actor_id = COALESCE(actor_id, $3::uuid)
 				WHERE kratos_flow_ref_hash = $1
 				  AND status = $12
-				  AND actor_id = $3::uuid
+				  AND (
+				    actor_id = $3::uuid
+				    OR (
+				      actor_id IS NULL
+				      AND register_if_missing = TRUE
+				      AND purpose = 'login'
+				      AND client_surface IN ('customer_app', 'customer_web')
+				    )
+				  )
 				  AND (
 				    ($11::uuid IS NULL AND tenant_id IS NULL)
 				    OR tenant_id = $11::uuid
@@ -466,6 +655,7 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 				device_binding_id,
 				assurance_level,
 				risk_level,
+				verify_idempotency_key_hash,
 				verified_at,
 				expires_at
 			)
@@ -480,6 +670,7 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 				$6::uuid,
 				$7,
 				$8,
+				$13,
 				$9,
 				$10
 			FROM completed
@@ -497,6 +688,7 @@ func (s *PostgresOTPDecisionStore) RecordOTPVerifiedHandoff(ctx context.Context,
 			handoff.ExpiresAt,
 			sql.NullString{String: handoff.TenantID, Valid: handoff.TenantID != ""},
 			currentStatus,
+			handoff.IdempotencyKeyHash,
 		).Scan(&proofSendDecisionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrOTPSendDecisionNotFound
@@ -540,6 +732,9 @@ func validateOTPVerifiedHandoff(handoff OTPVerifiedHandoff) error {
 	}
 	if !validAuthSecurityRiskLevel(handoff.RiskLevel) {
 		return errors.New("OTP verified handoff risk level is invalid")
+	}
+	if !otpIdempotencyReferencePattern.MatchString(handoff.IdempotencyKeyHash) {
+		return errors.New("OTP verified handoff idempotency reference is invalid")
 	}
 	if handoff.VerifiedAt.IsZero() || handoff.ExpiresAt.IsZero() || !handoff.ExpiresAt.After(handoff.VerifiedAt) {
 		return errors.New("OTP verified handoff expiry is invalid")

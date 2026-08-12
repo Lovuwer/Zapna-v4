@@ -26,7 +26,6 @@ const generatedFixtureFiles = [
   "kratos_cipher_secret",
   "kratos_cookie_secret",
   "kratos_database_password",
-  "kratos_msg91_template_id",
   "kratos_tls_cert.pem",
   "kratos_tls_key.pem",
   "migration_evidence_hash_salt",
@@ -774,7 +773,6 @@ test("generate-test-secrets creates bounded SAN-correct SYNTHETIC fixtures with 
     assert.equal(publicKeys.length, 1);
     assert.deepEqual(signingKey, { ...publicKeys[0], d: signingKey.d });
     assert.match(signingKey.d, /^[A-Za-z0-9_-]{43}$/);
-    assert.match(readFileSync(join(root, "kratos_msg91_template_id"), "utf8"), /^synthetic-[A-Za-z0-9._-]+\n$/);
     assert.equal(readFileSync(join(root, "kratos_cipher_secret"), "utf8").trim().length, 32);
     assert.equal(readdirSync(root).includes("openbao_transit_token"), false);
 

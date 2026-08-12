@@ -6094,20 +6094,36 @@
             "readOnly": true,
             "type": "string"
           },
+          "app_version": {
+            "type": "string"
+          },
+          "client_surface": {
+            "type": "string"
+          },
           "device_binding_proof": {
             "type": "string"
           },
           "otp_code": {
             "type": "string"
           },
+          "phone_e164": {
+            "type": "string"
+          },
           "proof_flow_ref": {
+            "type": "string"
+          },
+          "runtime_version": {
             "type": "string"
           }
         },
         "required": [
           "proof_flow_ref",
+          "phone_e164",
           "otp_code",
-          "device_binding_proof"
+          "device_binding_proof",
+          "client_surface",
+          "app_version",
+          "runtime_version"
         ],
         "type": "object"
       },
@@ -14579,9 +14595,13 @@
           "content": {
             "application/json": {
               "example": {
+                "app_version": "example",
+                "client_surface": "example",
                 "device_binding_proof": "example",
                 "otp_code": "redacted_otp_code",
-                "proof_flow_ref": "example"
+                "phone_e164": "redacted_phone_e164",
+                "proof_flow_ref": "example",
+                "runtime_version": "example"
               },
               "schema": {
                 "$ref": "#/components/schemas/OTPVerifyRequest"
@@ -14889,7 +14909,7 @@
         "x-zapna-generated-client-tag": "auth",
         "x-zapna-hidden": false,
         "x-zapna-idempotency-scope": "auth.otp.verify.v1",
-        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-idempotency-strategy": "resource_refresh",
         "x-zapna-internal": false,
         "x-zapna-kill-switch-allowed": false,
         "x-zapna-migration-doc-url": "",

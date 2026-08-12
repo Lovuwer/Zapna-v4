@@ -55,7 +55,7 @@ function validComposeModel() {
       image: uploadRCImages.kratos,
       entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
       command: ["migrate"],
-      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "msg91_auth_key", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key"],
+      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key"],
       restart: "no",
       depends_on: { postgres: { condition: "service_healthy" } },
     },
@@ -64,7 +64,7 @@ function validComposeModel() {
       image: uploadRCImages.kratos,
       entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
       command: ["serve"],
-      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "msg91_auth_key", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
+      secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
       depends_on: { "kratos-migrate": { condition: "service_completed_successfully" } },
     },
     openbao: {
@@ -515,7 +515,6 @@ test("deployment secret environment contract stays canonical and shared", () => 
     kratos_cookie_secret: "ZAPNA_V2_029_KRATOS_COOKIE_SECRET_FILE",
     kratos_cipher_secret: "ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE",
     msg91_auth_key: "ZAPNA_V2_029_MSG91_AUTH_KEY_FILE",
-    kratos_msg91_template_id: "ZAPNA_V2_029_KRATOS_MSG91_TEMPLATE_ID_FILE",
     kratos_tls_cert: "ZAPNA_V2_029_KRATOS_TLS_CERT_FILE",
     kratos_tls_key: "ZAPNA_V2_029_KRATOS_TLS_KEY_FILE",
     core_google_maps_api_key: "ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE",
@@ -753,6 +752,25 @@ test("production provider configuration is file-backed and same-origin", async (
   assert.ok(compose.secrets.core_catalog_read_cursor_secret);
   assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY, undefined);
   assert.equal(compose.services.core.environment.ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET, undefined);
+  for (const dependency of [
+    "POSTGRES",
+    "REDIS_RATE_LIMITER",
+    "MIGRATION_VERSION",
+    "AUDIT_SINK",
+    "WORKER",
+    "AUTH_OTP_PROOF_PROVIDER",
+    "AUTH_OTP_ACCOUNT_RESOLVER",
+    "AUTH_OTP_DECISION_STORE",
+    "AUTH_SESSION_SERVICE",
+    "AUTH_KRATOS_PUBLIC",
+    "AUTH_KRATOS_ADMIN",
+    "AUTH_REFERENCE_HASHER",
+    "AUTH_STEP_UP_TOKEN_ISSUER",
+    "AUTH_STEP_UP_JWKS",
+    "AUTH_STEP_UP_SIGNING_KEY",
+  ]) {
+    assert.equal(compose.services.core.environment[`ZAPNA_CORE_READINESS_${dependency}`], "ready");
+  }
   assert.match(nginx, /location \^~ \/self-service\//);
   assert.match(nginx, /proxy_pass https:\/\/zapna_kratos_public/);
 });
@@ -784,8 +802,8 @@ test("every service mount exactly matches its executable file-secret consumers",
     "database-baseline": ["postgres_app_password"],
     "database-authority": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "postgres_password", "release_id"],
     "database-migrate": ["candidate_sha", "migration_evidence_hash_salt", "postgres_migrator_password", "release_id"],
-    "kratos-migrate": ["kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key", "msg91_auth_key"],
-    kratos: ["internal_ca_cert", "kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key", "msg91_auth_key"],
+    "kratos-migrate": ["kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_tls_cert", "kratos_tls_key"],
+    kratos: ["internal_ca_cert", "kratos_cipher_secret", "kratos_cookie_secret", "kratos_database_password", "kratos_tls_cert", "kratos_tls_key"],
   };
   assert.deepEqual(Object.keys(uploadRCServiceSecretMounts).sort(), Object.keys(associatedSources).sort());
   for (const [serviceName, files] of Object.entries(associatedSources)) {

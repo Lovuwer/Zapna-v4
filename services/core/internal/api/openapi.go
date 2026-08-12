@@ -1445,8 +1445,12 @@ type OTPSendResponse struct {
 
 type OTPVerifyRequest struct {
 	ProofFlowRef       string `json:"proof_flow_ref"`
+	PhoneE164          string `json:"phone_e164"`
 	OTPCode            string `json:"otp_code"`
 	DeviceBindingProof string `json:"device_binding_proof"`
+	ClientSurface      string `json:"client_surface"`
+	AppVersion         string `json:"app_version"`
+	RuntimeVersion     string `json:"runtime_version"`
 }
 
 type OTPIdentityContext struct {

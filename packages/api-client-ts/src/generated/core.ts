@@ -3340,9 +3340,13 @@ export interface components {
              * @description A URL to the JSON Schema for this object.
              */
             readonly $schema?: string;
+            app_version: string;
+            client_surface: string;
             device_binding_proof: string;
             otp_code: string;
+            phone_e164: string;
             proof_flow_ref: string;
+            runtime_version: string;
         };
         OTPVerifyResponse: {
             identity_context: components["schemas"]["OTPIdentityContext"];
@@ -8408,9 +8412,13 @@ export interface operations {
         requestBody: {
             content: {
                 /** @example {
+                 *       "app_version": "example",
+                 *       "client_surface": "example",
                  *       "device_binding_proof": "example",
                  *       "otp_code": "redacted_otp_code",
-                 *       "proof_flow_ref": "example"
+                 *       "phone_e164": "redacted_phone_e164",
+                 *       "proof_flow_ref": "example",
+                 *       "runtime_version": "example"
                  *     } */
                 "application/json": components["schemas"]["OTPVerifyRequest"];
             };

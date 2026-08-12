@@ -1559,7 +1559,7 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 			ExpiresInSeconds:  300,
 			RetryAfterSeconds: 30,
 		},
-		verifyResult: authstepup.OTPVerifyResponse{IdentityContext: authstepup.OTPIdentityContext{
+		verifyResult: authstepup.OTPVerifyResponse{SessionToken: "opaque-native-session-token", IdentityContext: authstepup.OTPIdentityContext{
 			ActorID:        "11111111-1111-4111-8111-111111111111",
 			ActorType:      authstepup.ActorTypeCustomer,
 			AssuranceLevel: authstepup.AssuranceLevel1,
@@ -1593,7 +1593,7 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 		t.Fatalf("service send request missing propagated facts: %#v", service.lastSend)
 	}
 
-	verify := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	verify := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	verify.Header.Set(api.RequestIDHeader, requestID)
 	verify.Header.Set(idempotency.Header, "verify-idem-key-a")
 	verify.Header.Set("Authorization", "Bearer current-session-proof")
@@ -1605,6 +1605,11 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 	}
 	if !strings.Contains(verifyResponse.Body.String(), `"identity_context"`) || strings.Contains(verifyResponse.Body.String(), "123456") {
 		t.Fatalf("OTP verify response shape/privacy = %s", verifyResponse.Body.String())
+	}
+	if verifyResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-native-session-token" ||
+		strings.Contains(verifyResponse.Body.String(), "opaque-native-session-token") ||
+		verifyResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("OTP native session response was not header-only/no-store")
 	}
 	if service.lastVerify.RequestID != requestID || service.lastVerify.CurrentSessionEvidence == "" {
 		t.Fatalf("service verify request missing request ID: %#v", service.lastVerify)
@@ -1619,6 +1624,89 @@ func TestServerAuthRoutesOTPPropagateRequestIDAndUseConfiguredService(t *testing
 		lastLog["actor_id_hash"] == "none" ||
 		lastLog["actor_type"] != "customer" {
 		t.Fatalf("protected route log missing hashed actor/tenant fields: %#v", lastLog)
+	}
+}
+
+func TestServerAuthOTPVerifyUsesHttpOnlyCookieForOperatorSession(t *testing.T) {
+	now := fixedHTTPTestNow()
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{
+		SessionToken: "opaque-operator-session-token",
+		TenantID:     "33333333-3333-4333-8333-333333333333",
+		IdentityContext: authstepup.OTPIdentityContext{
+			ActorID:        "11111111-1111-4111-8111-111111111111",
+			ActorType:      authstepup.ActorTypeTenantMember,
+			AssuranceLevel: authstepup.AssuranceLevel1,
+			RiskLevel:      "low",
+			ExpiresAt:      now.Add(10 * time.Minute),
+		},
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                    func() time.Time { return now },
+		OTPService:             service,
+		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/otp/verify",
+		strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"operator_web","app_version":"1.0.0","runtime_version":"1.0.0"}`),
+	)
+	request.Header.Set(idempotency.Header, "operator-verify-key")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("operator OTP verify status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if response.Header().Get(authstepup.NativeSessionHeader) != "" ||
+		strings.Contains(response.Body.String(), "opaque-operator-session-token") {
+		t.Fatalf("operator session token escaped cookie-only transport")
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 ||
+		cookies[0].Name != "zapna_kratos_session" ||
+		cookies[0].Value != "opaque-operator-session-token" ||
+		!cookies[0].HttpOnly ||
+		!cookies[0].Secure ||
+		cookies[0].SameSite != http.SameSiteLaxMode {
+		t.Fatalf("operator session cookie = %#v", cookies)
+	}
+}
+
+func TestServerAuthOTPVerifyAllowsNonSecureCookieOnlyForLocalLoopback(t *testing.T) {
+	now := fixedHTTPTestNow()
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{
+		SessionToken: "opaque-operator-session-token",
+		IdentityContext: authstepup.OTPIdentityContext{
+			ActorID:        "11111111-1111-4111-8111-111111111111",
+			ActorType:      authstepup.ActorTypeTenantMember,
+			AssuranceLevel: authstepup.AssuranceLevel1,
+			RiskLevel:      "low",
+			ExpiresAt:      now.Add(10 * time.Minute),
+		},
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentLocal,
+		Now:         func() time.Time { return now },
+		OTPService:  service,
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"http://localhost:3000/v1/auth/otp/verify",
+		strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"operator_web","app_version":"1.0.0","runtime_version":"1.0.0"}`),
+	)
+	request.Header.Set(idempotency.Header, "operator-local-verify-key")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("local operator OTP verify status = %d: %s", response.Code, response.Body.String())
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Secure {
+		t.Fatalf("local loopback cookie = %#v, want non-Secure development cookie", cookies)
 	}
 }
 
@@ -1895,9 +1983,9 @@ func TestServerAuthRoutesOTPReplayAndKeyReuseUseIdempotencyStore(t *testing.T) {
 	assertProblem(t, reuseResponse, http.StatusConflict, "idempotency.key_reuse")
 }
 
-func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) {
+func TestServerAuthRoutesOTPVerifyResourceRefreshReturnsFreshNativeSessionOnExactRetry(t *testing.T) {
 	now := fixedHTTPTestNow()
-	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{IdentityContext: authstepup.OTPIdentityContext{
+	service := &fakeHTTPOTPService{verifyResult: authstepup.OTPVerifyResponse{SessionToken: "opaque-first-response-session", IdentityContext: authstepup.OTPIdentityContext{
 		ActorID:        "11111111-1111-4111-8111-111111111111",
 		ActorType:      authstepup.ActorTypeCustomer,
 		AssuranceLevel: authstepup.AssuranceLevel1,
@@ -1910,7 +1998,7 @@ func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) 
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`
+	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`
 	first := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
 	first.Header.Set(idempotency.Header, "verify-replay-key")
 	first.Header.Set("Authorization", "Bearer current-session-proof-a")
@@ -1920,23 +2008,25 @@ func TestServerAuthRoutesOTPVerifyIdempotencyBindsSessionEvidence(t *testing.T) 
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("first OTP verify status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
 	}
+	if firstResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-first-response-session" {
+		t.Fatalf("first OTP verify did not return native session header")
+	}
 
-	replayMissingSession := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
-	replayMissingSession.Header.Set(idempotency.Header, "verify-replay-key")
-	replayMissingSession.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
-	replayMissingResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayMissingResponse, replayMissingSession)
-	assertProblem(t, replayMissingResponse, http.StatusConflict, "idempotency.key_reuse")
-
-	replayDifferentSession := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
-	replayDifferentSession.Header.Set(idempotency.Header, "verify-replay-key")
-	replayDifferentSession.Header.Set("Authorization", "Bearer current-session-proof-b")
-	replayDifferentSession.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
-	replayDifferentResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayDifferentResponse, replayDifferentSession)
-	assertProblem(t, replayDifferentResponse, http.StatusConflict, "idempotency.key_reuse")
-	if service.verifyCalls != 1 {
-		t.Fatalf("OTP verify service calls = %d, want only original verification", service.verifyCalls)
+	exactRetry := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
+	exactRetry.Header.Set(idempotency.Header, "verify-replay-key")
+	exactRetry.Header.Set("Authorization", "Bearer current-session-proof-a")
+	exactRetry.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "300")
+	exactRetryResponse := httptest.NewRecorder()
+	server.ServeHTTP(exactRetryResponse, exactRetry)
+	if exactRetryResponse.Code != http.StatusOK ||
+		exactRetryResponse.Header().Get(authstepup.NativeSessionHeader) != "opaque-first-response-session" {
+		t.Fatalf("exact retry status/session = %d/%q: %s", exactRetryResponse.Code, exactRetryResponse.Header().Get(authstepup.NativeSessionHeader), exactRetryResponse.Body.String())
+	}
+	if exactRetryResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "" {
+		t.Fatalf("resource refresh incorrectly replayed a stored response")
+	}
+	if service.verifyCalls != 2 {
+		t.Fatalf("OTP verify service calls = %d, want a fresh session on retry", service.verifyCalls)
 	}
 }
 
@@ -1954,7 +2044,7 @@ func TestAuthOTPVerifyRateLimitUsesCommittedServerWindowWithoutClientTTL(t *test
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	request.Header.Set(idempotency.Header, "verify-missing-ttl-key")
 	request.Header.Set("Authorization", "Bearer current-session-proof")
 	response := httptest.NewRecorder()
@@ -1986,7 +2076,7 @@ func TestAuthOTPVerifyRateLimitUsesProofFlowBucket(t *testing.T) {
 	})
 	var limited *httptest.ResponseRecorder
 	for i := 0; i <= 5; i++ {
-		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 		request.Header.Set(idempotency.Header, "verify-proof-flow-key-"+strconv.Itoa(i))
 		request.Header.Set("Authorization", "Bearer current-session-proof")
 		request.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "120")
@@ -2004,7 +2094,7 @@ func TestAuthOTPVerifyRateLimitUsesProofFlowBucket(t *testing.T) {
 		t.Fatalf("OTP verify service calls = %d, want exactly 5 before proof-flow bucket denial", service.verifyCalls)
 	}
 
-	differentFlow := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"different-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`))
+	differentFlow := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(`{"proof_flow_ref":"different-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`))
 	differentFlow.Header.Set(idempotency.Header, "verify-proof-flow-key-different")
 	differentFlow.Header.Set("Authorization", "Bearer current-session-proof")
 	differentFlow.Header.Set("X-Zapna-Proof-Flow-TTL-Seconds", "120")
@@ -2030,7 +2120,7 @@ func TestAuthOTPVerifyRateLimitIgnoresClientSpoofedTTL(t *testing.T) {
 		IdempotencyStore:       idempotency.NewMemoryStoreWithClock(func() time.Time { return now }),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
-	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof"}`
+	body := `{"proof_flow_ref":"opaque-kratos-flow-ref","otp_code":"123456","device_binding_proof":"opaque-client-proof","client_surface":"customer_app","app_version":"1.0.0","runtime_version":"1.0.0"}`
 	for i := 0; i < 5; i++ {
 		request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/verify", strings.NewReader(body))
 		request.Header.Set(idempotency.Header, "verify-spoofed-ttl-key-"+strconv.Itoa(i))

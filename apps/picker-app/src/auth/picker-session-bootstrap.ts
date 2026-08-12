@@ -30,11 +30,24 @@ export type EstablishPickerSessionOptions = Readonly<{
   randomUUID?: () => string;
   randomBytes?: (size: number) => Uint8Array;
   nowMs?: number;
+  preEnrolledDeviceBindingProof?: string;
+  identityContext?: unknown;
 }>;
 
 export async function establishPickerSession(
   options: EstablishPickerSessionOptions,
 ): Promise<PickerSession> {
+  const preEnrolledDeviceBindingID = preEnrolledBindingID(options);
+  if (preEnrolledDeviceBindingID !== null) {
+    if (!validPickerContext(
+      options.identityContext,
+      preEnrolledDeviceBindingID,
+      options.nowMs ?? Date.now(),
+    )) {
+      throw unavailable();
+    }
+    return pickerSessionFromContext(options.identityContext);
+  }
   const randomUUID = options.randomUUID ?? secureRandomUUID;
   const deviceBindingId = randomUUID();
   const deviceBindingSecret = base64Url(
@@ -71,6 +84,18 @@ export async function establishPickerSession(
   );
   await options.storage.storeZapnaDeviceBindingProof(proof);
   return session;
+}
+
+function preEnrolledBindingID(options: EstablishPickerSessionOptions): string | null {
+  if (options.preEnrolledDeviceBindingProof === undefined && options.identityContext === undefined) {
+    return null;
+  }
+  if (typeof options.preEnrolledDeviceBindingProof !== "string" || options.identityContext === undefined) {
+    throw unavailable();
+  }
+  const deviceBindingID = bindingIDFromProof(options.preEnrolledDeviceBindingProof);
+  if (deviceBindingID === null) throw unavailable();
+  return deviceBindingID;
 }
 
 export async function restorePickerSession(options: Readonly<{
@@ -115,6 +140,17 @@ async function requestPickerContext(
   ) {
     throw unavailable();
   }
+  return pickerSessionFromContext(context);
+}
+
+function pickerSessionFromContext(context: {
+  actor_id: string;
+  actor_type: "tenant_member";
+  capabilities: string[];
+  device_binding_id: string;
+  expires_at: string;
+  tenant_id: string;
+}): PickerSession {
   return Object.freeze({
     actorId: context.actor_id,
     tenantId: context.tenant_id,

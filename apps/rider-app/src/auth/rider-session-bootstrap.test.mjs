@@ -133,3 +133,29 @@ test("rejects a context missing one rider leaf", async () => {
     /rider_session_unavailable/,
   );
 });
+
+test("uses the verified rider context without enrolling a second device", async () => {
+  let calls = 0;
+  let stored = 0;
+  const session = await establishRiderSession({
+    client: {
+      async POST() {
+        calls += 1;
+        throw new Error("duplicate_device_bind");
+      },
+    },
+    storage: {
+      async storeZapnaDeviceBindingProof() {
+        stored += 1;
+      },
+    },
+    appVersion: "1.0.0",
+    runtimeVersion: "1.0.0",
+    preEnrolledDeviceBindingProof: `v1:${UUIDS[0]}:abcdefghijklmnop`,
+    identityContext: CONTEXT,
+    nowMs: Date.parse("2026-08-12T00:00:00.000Z"),
+  });
+  assert.equal(session.deviceBindingId, UUIDS[0]);
+  assert.equal(calls, 0);
+  assert.equal(stored, 0);
+});

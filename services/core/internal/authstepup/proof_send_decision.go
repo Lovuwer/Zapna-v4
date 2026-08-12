@@ -1,6 +1,9 @@
 package authstepup
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 type ProofPurpose string
 
@@ -70,6 +73,7 @@ type ProofSendGateDecision struct {
 
 type IndiaSMSDispatchGate struct {
 	Allowed       bool
+	WidgetID      string
 	DLTTemplateID string
 	SenderID      string
 }
@@ -142,7 +146,14 @@ func EvaluateProofSendPolicy(request ProofSendRequest, health ProviderHealth) Pr
 }
 
 func (g IndiaSMSDispatchGate) ready() bool {
-	return g.Allowed && g.DLTTemplateID != "" && g.SenderID != ""
+	if !g.Allowed {
+		return false
+	}
+	if strings.TrimSpace(g.WidgetID) != "" {
+		return true
+	}
+	return strings.TrimSpace(g.DLTTemplateID) != "" &&
+		strings.TrimSpace(g.SenderID) != ""
 }
 
 func safeProviderErrorClass(errorClass ProviderErrorClass) ProviderErrorClass {
@@ -164,6 +175,8 @@ type ProofSendDecisionInput struct {
 	Channel                ProofChannel
 	Status                 ProofSendStatus
 	ProviderMessageRefHash []byte
+	ClientSurface          string
+	RegisterIfMissing      bool
 	RiskDecisionID         string
 	CreatedAt              time.Time
 	ExpiresAt              time.Time
@@ -180,6 +193,8 @@ type ProofSendDecisionRecord struct {
 	Status                 ProofSendStatus
 	ProviderMessageRef     string
 	ProviderMessageRefHash []byte
+	ClientSurface          string
+	RegisterIfMissing      bool
 	RiskDecisionID         string
 	CreatedAt              time.Time
 	ExpiresAt              time.Time
@@ -209,6 +224,8 @@ func NewProofSendDecisionRecord(input ProofSendDecisionInput) (ProofSendDecision
 		Channel:                input.Channel,
 		Status:                 input.Status,
 		ProviderMessageRefHash: append([]byte(nil), input.ProviderMessageRefHash...),
+		ClientSurface:          strings.TrimSpace(input.ClientSurface),
+		RegisterIfMissing:      input.RegisterIfMissing,
 		RiskDecisionID:         input.RiskDecisionID,
 		CreatedAt:              input.CreatedAt.UTC(),
 		ExpiresAt:              input.ExpiresAt.UTC(),

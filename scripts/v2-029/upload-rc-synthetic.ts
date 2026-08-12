@@ -107,7 +107,6 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     writeSecret(root, "kratos_cookie_secret", `${syntheticSecret(48)}\n`);
     writeSecret(root, "kratos_cipher_secret", `${syntheticSecret(32)}\n`);
     writeSecret(root, "msg91_auth_key", `${syntheticSecret(48)}\n`);
-    writeSecret(root, "kratos_msg91_template_id", "synthetic-template\n");
     writeSecret(root, "core_google_maps_api_key", `${syntheticSecret(48)}\n`);
     writeSecret(root, "core_catalog_read_cursor_secret", `${syntheticSecret(48)}\n`);
     writeSecret(root, "core_auth_reference_hmac_secret", `${syntheticSecret(48)}\n`);
@@ -494,9 +493,6 @@ function validateSyntheticFixture(
   }
   if (readFileSync(join(canonical, "kratos_cipher_secret"), "utf8").trim().length !== 32) {
     throw new Error("synthetic Kratos cipher secret is invalid");
-  }
-  if (!/^synthetic-[A-Za-z0-9._-]{4,255}\n$/.test(readFileSync(join(canonical, "kratos_msg91_template_id"), "utf8"))) {
-    throw new Error("synthetic MSG91 template id is invalid");
   }
   validateSyntheticStepUpKeys(
     parseJSONFile(join(canonical, "core_step_up_jwks_public_keys.json")),

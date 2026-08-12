@@ -28,6 +28,10 @@ const (
 
 var customerActorNamespace = uuid.MustParse("5e5154c9-f1e0-4b0f-b6f5-3417026b2c2b")
 
+func CustomerActorIDFromIdentityDigest(identityDigest []byte) string {
+	return uuid.NewSHA1(customerActorNamespace, identityDigest).String()
+}
+
 type DeviceBindingEnrollmentAPI interface {
 	EnrollDevice(context.Context, DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error)
 }
@@ -168,7 +172,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("customer tenant context mismatch"))
 		}
 		actor = ActorBinding{
-			ActorID:   uuid.NewSHA1(customerActorNamespace, identityDigest).String(),
+			ActorID:   CustomerActorIDFromIdentityDigest(identityDigest),
 			ActorType: ActorTypeCustomer,
 		}
 	}

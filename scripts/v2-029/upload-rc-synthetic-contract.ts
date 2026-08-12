@@ -32,7 +32,6 @@ export const uploadRCSyntheticSecretFiles = {
   kratos_cookie_secret: "kratos_cookie_secret",
   kratos_cipher_secret: "kratos_cipher_secret",
   msg91_auth_key: "msg91_auth_key",
-  kratos_msg91_template_id: "kratos_msg91_template_id",
   kratos_tls_cert: "kratos_tls_cert.pem",
   kratos_tls_key: "kratos_tls_key.pem",
   core_google_maps_api_key: "core_google_maps_api_key",

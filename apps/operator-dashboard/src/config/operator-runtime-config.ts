@@ -15,7 +15,7 @@ export type OperatorApiRuntimeConfig = Readonly<{
 
 export type OperatorLoginRuntimeConfig = Readonly<{
   authMode: "cookie";
-  kratosPublicOrigin: string;
+  apiOrigin: string;
   production: boolean;
 }>;
 
@@ -63,11 +63,11 @@ export function parseOperatorLoginRuntimeConfig(input: RuntimeInput = readDeploy
   if (authMode !== "cookie") {
     throw new OperatorRuntimeConfigError("login_auth_mode_requires_cookie");
   }
-  const kratosPublicOrigin = parseCanonicalOrigin(input.kratosPublicOrigin, {
+  const apiOrigin = parseCanonicalOrigin(input.apiOrigin, {
     production,
-    field: "kratos_public_origin"
+    field: "api_origin"
   });
-  return Object.freeze({ authMode, kratosPublicOrigin, production });
+  return Object.freeze({ authMode, apiOrigin, production });
 }
 
 export function parseCanonicalOrigin(value: unknown, options: { production: boolean; field?: string }): string {

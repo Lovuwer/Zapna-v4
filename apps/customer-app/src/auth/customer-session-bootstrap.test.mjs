@@ -132,3 +132,37 @@ test("customer session bootstrap never stores a proof when context validation fa
   }), /customer_session_unavailable/);
   assert.equal(stored, false);
 });
+
+test("customer session bootstrap accepts the verified Core context without another device-bind call", async () => {
+  let calls = 0;
+  let stored = 0;
+  const deviceBindingID = "10000000-0000-4000-8000-000000000021";
+  const session = await establishCustomerSession({
+    client: {
+      async POST() {
+        calls += 1;
+        throw new Error("duplicate_device_bind");
+      },
+    },
+    storage: {
+      async storeZapnaDeviceBindingProof() {
+        stored += 1;
+      },
+    },
+    appVersion: "0.0.0",
+    runtimeVersion: "expo-android",
+    preEnrolledDeviceBindingProof: `v1:${deviceBindingID}:abcdefghijklmnop`,
+    identityContext: {
+      actor_id: "10000000-0000-4000-8000-000000000022",
+      actor_type: "customer",
+      tenant_id: "10000000-0000-4000-8000-000000000023",
+      device_binding_id: deviceBindingID,
+      expires_at: "2027-08-11T15:00:00Z",
+      capabilities: ["auth.session.context"],
+    },
+    nowMs: Date.parse("2027-08-11T14:00:00Z"),
+  });
+  assert.equal(session.deviceBindingId, deviceBindingID);
+  assert.equal(calls, 0);
+  assert.equal(stored, 0);
+});

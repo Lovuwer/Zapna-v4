@@ -9,6 +9,23 @@ type RuntimeBinding = Readonly<{
 
 let runtimeBinding: RuntimeBinding | null = null;
 
+/**
+ * Retain the exact proof enrolled by the verified OTP flow. It is deliberately
+ * process-memory only: browser storage would turn a bounded device proof into
+ * a durable credential.
+ */
+export function retainOperatorDeviceBindingProof(apiOrigin: string, proof: string): void {
+  const match = /^v1:([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):([A-Za-z0-9_-]{43})$/i.exec(
+    proof
+  );
+  if (!match) throw new Error("device_binding_proof_invalid");
+  runtimeBinding = Object.freeze({
+    apiOrigin,
+    deviceBindingId: match[1]!,
+    proof
+  });
+}
+
 export async function ensureOperatorDeviceBindingProof(
   api: OperatorDashboardApiClient,
   apiOrigin: string,

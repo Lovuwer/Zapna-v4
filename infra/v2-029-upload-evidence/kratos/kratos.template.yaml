@@ -22,10 +22,12 @@ serve:
 
 selfservice:
   methods:
+    password:
+      enabled: true
     code:
       passwordless_enabled: true
       mfa_enabled: false
-      enabled: true
+      enabled: false
       config:
         lifespan: 10m
         missing_credential_fallback_enabled: false
@@ -56,25 +58,6 @@ identity:
   schemas:
     - id: zapna-docker-evidence
       url: file:///etc/kratos/identity.schema.json
-
-courier:
-  smtp:
-    connection_uri: smtps://unused:unused@mail.invalid:465/
-  channels:
-    - id: sms
-      type: http
-      request_config:
-        url: https://api.msg91.com/api/v5/otp
-        method: POST
-        headers:
-          Content-Type: application/x-www-form-urlencoded
-        body: file:///run/kratos/msg91-login-code.jsonnet
-        auth:
-          type: api_key
-          config:
-            name: authkey
-            value: "__MSG91_AUTH_KEY__"
-            in: header
 
 secrets:
   cookie:

@@ -50,7 +50,6 @@ export const uploadRCDeploymentSecretEnvironment = {
   kratos_cookie_secret: "ZAPNA_V2_029_KRATOS_COOKIE_SECRET_FILE",
   kratos_cipher_secret: "ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE",
   msg91_auth_key: "ZAPNA_V2_029_MSG91_AUTH_KEY_FILE",
-  kratos_msg91_template_id: "ZAPNA_V2_029_KRATOS_MSG91_TEMPLATE_ID_FILE",
   kratos_tls_cert: "ZAPNA_V2_029_KRATOS_TLS_CERT_FILE",
   kratos_tls_key: "ZAPNA_V2_029_KRATOS_TLS_KEY_FILE",
   core_google_maps_api_key: "ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE",
@@ -82,8 +81,8 @@ export const uploadRCProductionServices = ["postgres", "kratos", "openbao", "sea
 
 export const uploadRCServiceSecretMounts: Readonly<Record<string, readonly UploadRCDeploymentSecretName[]>> = {
   postgres: ["postgres_password", "postgres_app_password", "kratos_database_password"],
-  "kratos-migrate": ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "msg91_auth_key", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key"],
-  kratos: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "msg91_auth_key", "kratos_msg91_template_id", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
+  "kratos-migrate": ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key"],
+  kratos: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
   openbao: ["internal_ca_cert", "openbao_tls_cert", "openbao_tls_key"],
   seaweed: ["internal_ca_cert", "openbao_transit_token", "upload_s3_credentials", "upload_provider_environment", "seaweed_tls_cert", "seaweed_tls_key"],
   "seaweed-bootstrap": ["internal_ca_cert", "seaweed_tls_cert", "seaweed_tls_key"],

@@ -1983,6 +1983,7 @@ func authOTPVerifyRouteRecord() RouteRecord {
 	record.Example = map[string]any{"identity_context": map[string]any{"assurance_level": "aal1"}}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.IdempotencyScope = authRouteMetadata(".otp.verify.v1")
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
 	record.RateLimitPolicyKey = authRouteMetadata(".proof_verify_handoff.flow_ttl.v1")
 	record.AuditEvent = authRouteMetadata(".otp.verified")
 	record.ErrorCodes = []string{

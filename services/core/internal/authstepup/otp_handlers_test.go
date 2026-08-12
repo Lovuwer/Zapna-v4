@@ -440,13 +440,9 @@ func TestOTPVerifyUsesKratosProofHandoffWithoutLocalOTPAuthority(t *testing.T) {
 	provider := service.ProofProvider.(*fakeOTPProofProvider)
 	provider.verifyResult = verifiedOTPProviderResult(now)
 
-	result, err := service.VerifyOTP(context.Background(), OTPVerifyRequest{
-		ProofFlowRef:       "kratos-flow-abc",
-		OTPCode:            "000000",
-		DeviceBindingProof: "opaque-client-device-proof",
-		RequestID:          "33333333-3333-4333-8333-333333333333",
-		IdempotencyKey:     "otp-verify-key-1",
-	})
+	request := validOTPVerifyRequest()
+	request.OTPCode = "000000"
+	result, err := service.VerifyOTP(context.Background(), request)
 	if err != nil {
 		t.Fatalf("VerifyOTP error = %v", err)
 	}
@@ -485,7 +481,6 @@ func TestOTPVerifyRejectsNonVerifiableSendDecisionBeforeProvider(t *testing.T) {
 		{ProofSendStatusRiskDenied, "auth.otp_risk_denied"},
 		{ProofSendStatusProviderUnavailable, "auth.identity_adapter_unavailable"},
 		{ProofSendStatusExpired, "auth.otp_expired"},
-		{ProofSendStatusFlowCompleted, "auth.otp_invalid"},
 		{ProofSendStatusQueued, "auth.identity_adapter_unavailable"},
 	} {
 		t.Run(string(tc.status), func(t *testing.T) {
@@ -503,6 +498,33 @@ func TestOTPVerifyRejectsNonVerifiableSendDecisionBeforeProvider(t *testing.T) {
 				t.Fatalf("verified handoffs = %d, want 0", store.verifiedHandoffs)
 			}
 		})
+	}
+}
+
+func TestOTPVerifyRefreshesCompletedFlowThroughProvider(t *testing.T) {
+	now := otpTestNow()
+	service := testOTPService(t, now, nil)
+	store := service.DecisionStore.(*fakeOTPDecisionStore)
+	store.lookupRecord.Status = ProofSendStatusFlowCompleted
+	store.lookupRecord.ExpiresAt = now.Add(-time.Minute)
+	service.ProofProvider.(*fakeOTPProofProvider).verifyResult = verifiedOTPProviderResult(now)
+
+	if _, err := service.VerifyOTP(context.Background(), validOTPVerifyRequest()); err != nil {
+		t.Fatalf("VerifyOTP error = %v", err)
+	}
+	if service.ProofProvider.(*fakeOTPProofProvider).verifyCalls != 0 ||
+		service.ProofProvider.(*fakeOTPProofProvider).refreshCalls != 1 {
+		t.Fatalf(
+			"provider verification/refresh calls = %d/%d, want 0/1",
+			service.ProofProvider.(*fakeOTPProofProvider).verifyCalls,
+			service.ProofProvider.(*fakeOTPProofProvider).refreshCalls,
+		)
+	}
+	if store.verifiedHandoffs != 1 {
+		t.Fatalf("verified handoffs = %d, want 1", store.verifiedHandoffs)
+	}
+	if service.RateLimiter.(*fakeOTPRateLimiter).tracker.index("rate_limit_verify") >= 0 {
+		t.Fatal("committed refresh consumed another OTP verification attempt")
 	}
 }
 
@@ -803,8 +825,12 @@ func validOTPSendRequest() OTPSendRequest {
 func validOTPVerifyRequest() OTPVerifyRequest {
 	return OTPVerifyRequest{
 		ProofFlowRef:       "kratos-flow-abc",
+		PhoneE164:          "+919876543210",
 		OTPCode:            "123456",
-		DeviceBindingProof: "opaque-client-device-proof",
+		DeviceBindingProof: "v1:22222222-2222-4222-8222-222222222222:abcdefghijklmnopqrstuvwxyzABCDEFGH",
+		ClientSurface:      "customer_app",
+		AppVersion:         "1.0.0",
+		RuntimeVersion:     "1.0.0",
 		RequestID:          "33333333-3333-4333-8333-333333333333",
 		IdempotencyKey:     "otp-verify-key-1",
 	}
@@ -817,6 +843,7 @@ func verifiedOTPProviderResult(now time.Time) OTPProviderVerifyResult {
 		ProofFlowTTL:    5 * time.Minute,
 		SessionID:       "zs_11111111-22222222-33333333-44444444",
 		DeviceBindingID: "22222222-2222-4222-8222-222222222222",
+		SessionToken:    "ory_st_test_session_token_123456",
 		IdentityContext: OTPIdentityContext{
 			ActorID:        "11111111-1111-4111-8111-111111111111",
 			ActorType:      ActorTypeCustomer,
@@ -1012,15 +1039,17 @@ func (f *fakeOTPDeviceRiskChecker) EvaluateOTPDeviceRisk(context.Context, OTPDev
 }
 
 type fakeOTPProofProvider struct {
-	tracker      *otpOrderTracker
-	health       ProviderHealth
-	sendResult   OTPProviderSendResult
-	verifyResult OTPProviderVerifyResult
-	sendCalls    int
-	verifyCalls  int
-	lastSend     OTPProviderSendRequest
-	lastVerify   OTPProviderVerifyRequest
-	err          error
+	tracker       *otpOrderTracker
+	health        ProviderHealth
+	sendResult    OTPProviderSendResult
+	verifyResult  OTPProviderVerifyResult
+	refreshResult OTPProviderVerifyResult
+	sendCalls     int
+	verifyCalls   int
+	refreshCalls  int
+	lastSend      OTPProviderSendRequest
+	lastVerify    OTPProviderVerifyRequest
+	err           error
 }
 
 func (f *fakeOTPProofProvider) OTPProviderHealth(context.Context) ProviderHealth {
@@ -1039,6 +1068,15 @@ func (f *fakeOTPProofProvider) VerifyOTPFlow(_ context.Context, request OTPProvi
 	f.tracker.add("provider_verify")
 	f.verifyCalls++
 	f.lastVerify = request
+	return f.verifyResult, f.err
+}
+
+func (f *fakeOTPProofProvider) RefreshVerifiedOTPFlow(_ context.Context, _ OTPProviderRefreshRequest) (OTPProviderVerifyResult, error) {
+	f.tracker.add("provider_refresh")
+	f.refreshCalls++
+	if f.refreshResult.Status != "" {
+		return f.refreshResult, f.err
+	}
 	return f.verifyResult, f.err
 }
 
@@ -1074,7 +1112,29 @@ func (f *fakeOTPDecisionStore) LookupOTPSendDecision(context.Context, []byte) (P
 	if record.ExpiresAt.IsZero() {
 		record.ExpiresAt = otpTestNow().Add(5 * time.Minute)
 	}
+	if record.ClientSurface == "" {
+		record.ClientSurface = "customer_app"
+	}
 	return record, nil
+}
+
+func (f *fakeOTPDecisionStore) LookupOTPVerifiedHandoff(context.Context, []byte) (OTPVerifiedHandoffRecord, error) {
+	if f.err != nil {
+		return OTPVerifiedHandoffRecord{}, f.err
+	}
+	return OTPVerifiedHandoffRecord{
+		TenantID:           f.lookupRecord.TenantID,
+		Purpose:            ProofPurposeLogin,
+		ActorID:            firstNonEmpty(f.lookupRecord.ActorID, "11111111-1111-4111-8111-111111111111"),
+		ActorType:          ActorTypeCustomer,
+		SessionID:          "zs_11111111-22222222-33333333-44444444",
+		DeviceBindingID:    "22222222-2222-4222-8222-222222222222",
+		AssuranceLevel:     AssuranceLevel1,
+		RiskLevel:          "low",
+		IdempotencyKeyHash: safeIdempotencyKeyHash("otp-verify-key-1"),
+		VerifiedAt:         otpTestNow(),
+		ExpiresAt:          otpTestNow().Add(10 * time.Minute),
+	}, nil
 }
 
 func (f *fakeOTPDecisionStore) RecordOTPSendDecision(ctx context.Context, record ProofSendDecisionRecord, event audit.SecurityEvent) error {

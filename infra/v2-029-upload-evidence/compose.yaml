@@ -72,15 +72,12 @@ services:
       - kratos_database_password
       - kratos_cookie_secret
       - kratos_cipher_secret
-      - msg91_auth_key
-      - kratos_msg91_template_id
       - kratos_tls_cert
       - kratos_tls_key
     volumes:
       - ./kratos/kratos.template.yaml:/etc/kratos/kratos.template.yaml:ro
       - ./kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
       - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
-      - ../v2-026-docker-evidence/kratos/msg91-login-code.template.jsonnet:/etc/kratos/msg91-login-code.template.jsonnet:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
     healthcheck:
       test: ["CMD", "kratos", "version"]
@@ -117,8 +114,6 @@ services:
       - kratos_database_password
       - kratos_cookie_secret
       - kratos_cipher_secret
-      - msg91_auth_key
-      - kratos_msg91_template_id
       - kratos_tls_cert
       - kratos_tls_key
       - internal_ca_cert
@@ -126,7 +121,6 @@ services:
       - ./kratos/kratos.template.yaml:/etc/kratos/kratos.template.yaml:ro
       - ./kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
       - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
-      - ../v2-026-docker-evidence/kratos/msg91-login-code.template.jsonnet:/etc/kratos/msg91-login-code.template.jsonnet:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
     healthcheck:
       test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert wget -q -O - https://kratos:4434/health/ready >/dev/null"]
@@ -593,6 +587,21 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       ZAPNA_CORE_ENVIRONMENT: staging
       ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND: persistent_stream
+      ZAPNA_CORE_READINESS_POSTGRES: ready
+      ZAPNA_CORE_READINESS_REDIS_RATE_LIMITER: ready
+      ZAPNA_CORE_READINESS_MIGRATION_VERSION: ready
+      ZAPNA_CORE_READINESS_AUDIT_SINK: ready
+      ZAPNA_CORE_READINESS_WORKER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_PROOF_PROVIDER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_ACCOUNT_RESOLVER: ready
+      ZAPNA_CORE_READINESS_AUTH_OTP_DECISION_STORE: ready
+      ZAPNA_CORE_READINESS_AUTH_SESSION_SERVICE: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_PUBLIC: ready
+      ZAPNA_CORE_READINESS_AUTH_KRATOS_ADMIN: ready
+      ZAPNA_CORE_READINESS_AUTH_REFERENCE_HASHER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_TOKEN_ISSUER: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_JWKS: ready
+      ZAPNA_CORE_READINESS_AUTH_STEP_UP_SIGNING_KEY: ready
       ZAPNA_CORE_PUBLIC_LISTEN_ADDR: :8080
       ZAPNA_CORE_INTERNAL_LISTEN_ADDR: :8443
       ZAPNA_CORE_INTERNAL_TLS_CERT_FILE: /run/secrets/core_internal_tls_cert
@@ -953,8 +962,6 @@ secrets:
     file: ${ZAPNA_V2_029_KRATOS_CIPHER_SECRET_FILE:?absolute deployment secret path required}
   msg91_auth_key:
     file: ${ZAPNA_V2_029_MSG91_AUTH_KEY_FILE:?absolute deployment secret path required}
-  kratos_msg91_template_id:
-    file: ${ZAPNA_V2_029_KRATOS_MSG91_TEMPLATE_ID_FILE:?absolute deployment secret path required}
   kratos_tls_cert:
     file: ${ZAPNA_V2_029_KRATOS_TLS_CERT_FILE:?absolute deployment secret path required}
   kratos_tls_key:

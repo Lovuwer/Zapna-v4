@@ -151,6 +151,38 @@ func TestMSG91OTPClientVerifiesOTPAndClassifiesSafeFailures(t *testing.T) {
 	}
 }
 
+func TestMSG91OTPClientReturnsProviderAttestedNormalizedPhone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v5/widget/verifyOtp":
+			_, _ = w.Write([]byte(`{"type":"success","access-token":"header.payload.signature-0123456789"}`))
+		case "/api/v5/widget/verifyAccessToken":
+			_, _ = w.Write([]byte(`{"type":"success","message":"919876543210"}`))
+		default:
+			t.Fatalf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewMSG91OTPClient(MSG91OTPConfig{
+		BaseURL:    server.URL,
+		AuthKey:    strings.Repeat("a", 24),
+		WidgetID:   "widget-owner",
+		HTTPClient: server.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, err := client.VerifyOTPIdentity(context.Background(), "msg91-request-013", "123456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if phone.E164 != "+919876543210" || phone.Region != "IN" {
+		t.Fatalf("verified phone = %#v", phone)
+	}
+}
+
 func TestMSG91OTPClientRejectsUnsafeConfigurationAndInputs(t *testing.T) {
 	if _, err := NewMSG91OTPClient(MSG91OTPConfig{
 		AuthKey:  "short",

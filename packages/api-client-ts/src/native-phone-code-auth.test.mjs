@@ -2,157 +2,272 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  ZapnaNativePhoneCodeError,
+  completeZapnaBrowserPhoneCode,
   completeZapnaNativePhoneCode,
-  startZapnaNativePhoneCode
+  startZapnaNativePhoneCode,
 } from "./native-phone-code-auth.ts";
 
-const origin = "https://identity.zapna.test";
 const phone = "+919876543210";
-const registrationFlow = {
-  id: "11111111-1111-4111-8111-111111111111",
-  type: "api",
-  active: "code",
-  expires_at: "2027-08-11T14:30:00Z",
-  ui: {
-    nodes: [{
-      attributes: { name: "code", type: "text" }
-    }]
-  }
-};
-const loginFlow = {
-  ...registrationFlow,
-  id: "44444444-4444-4444-8444-444444444444"
-};
+const nowMs = Date.parse("2027-08-11T14:30:00Z");
+const deviceBindingID = "11111111-1111-4111-8111-111111111111";
 
-test("native customer registration sends one Kratos code and returns only a native session token", async () => {
-  const requests = [];
-  const fetch = async (input) => {
-    const request = input instanceof Request ? input : new Request(input);
-    requests.push(request);
-    if (requests.length === 1) {
-      return json({ ...registrationFlow, active: undefined }, 200);
-    }
-    if (requests.length === 2) {
-      return json(registrationFlow, 400);
-    }
-    return json({
-      identity: { id: "22222222-2222-4222-8222-222222222222" },
-      session: { id: "33333333-3333-4333-8333-333333333333", active: true },
-      session_token: "ory-native-session-token"
-    }, 200);
+test("native phone code uses the Core OTP contract and returns the exact device proof for storage", async () => {
+  const calls = [];
+  const client = {
+    async POST(path, request) {
+      calls.push({ path, request });
+      if (path === "/v1/auth/otp/send") {
+        return {
+          data: {
+            data: {
+              delivery_hint: "sent",
+              expires_in_seconds: 300,
+              proof_flow_ref: "core-proof-flow-1",
+              retry_after_seconds: 30,
+            },
+          },
+        };
+      }
+      return {
+        data: {
+          data: {
+            identity_context: {
+              actor_id: "22222222-2222-4222-8222-222222222222",
+              actor_type: "customer",
+              tenant_id: "33333333-3333-4333-8333-333333333333",
+              device_binding_id: deviceBindingID,
+              expires_at: "2027-08-11T15:30:00Z",
+              capabilities: ["auth.session.context"],
+            },
+          },
+        },
+        response: new Response(null, {
+          status: 200,
+          headers: { "X-Zapna-Native-Session": "core-native-session-token-1234" },
+        }),
+      };
+    },
   };
 
   const flow = await startZapnaNativePhoneCode({
-    kratosPublicOrigin: origin,
+    client,
+    clientSurface: "customer_app",
     phoneE164: "98765 43210",
-    fetch
+    nowMs,
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(42),
   });
+  const proof = `v1:${deviceBindingID}:${"KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio"}`;
   assert.deepEqual(flow, {
-    flowId: registrationFlow.id,
+    flowId: "core-proof-flow-1",
     kind: "registration",
     phoneE164: phone,
-    expiresAt: registrationFlow.expires_at
+    expiresAt: "2027-08-11T14:35:00.000Z",
+    verificationIdempotencyKey: deviceBindingID,
+    deviceBindingProof: proof,
   });
-  assert.equal(new URL(requests[0].url).pathname, "/self-service/registration/api");
-  assert.equal(new URL(requests[1].url).pathname, "/self-service/registration");
-  assert.equal(new URL(requests[1].url).search, `?flow=${registrationFlow.id}`);
-  assert.deepEqual(await requests[1].clone().json(), {
-    method: "code",
-    traits: { phone }
+  assert.deepEqual(calls[0], {
+    path: "/v1/auth/otp/send",
+    request: {
+      body: {
+        client_surface: "customer_app",
+        phone_e164: phone,
+        purpose: "login",
+        register_if_missing: true,
+      },
+      params: { header: { "Idempotency-Key": deviceBindingID } },
+      signal: undefined,
+    },
   });
 
   const verified = await completeZapnaNativePhoneCode({
-    kratosPublicOrigin: origin,
+    client,
+    clientSurface: "customer_app",
+    appVersion: "1.2.3",
+    runtimeVersion: "customer-1.2.3",
     flow,
     code: "246810",
-    fetch
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(42),
   });
-  assert.deepEqual(verified, { sessionToken: "ory-native-session-token" });
-  assert.deepEqual(await requests[2].clone().json(), {
-    method: "code",
-    code: "246810",
-    traits: { phone }
+  assert.equal(verified.sessionToken, "core-native-session-token-1234");
+  assert.equal(verified.deviceBindingProof, proof);
+  assert.deepEqual(calls[1], {
+    path: "/v1/auth/otp/verify",
+    request: {
+      body: {
+        proof_flow_ref: "core-proof-flow-1",
+        phone_e164: phone,
+        otp_code: "246810",
+        device_binding_proof: proof,
+        client_surface: "customer_app",
+        app_version: "1.2.3",
+        runtime_version: "customer-1.2.3",
+      },
+      params: { header: { "Idempotency-Key": deviceBindingID } },
+      signal: undefined,
+    },
   });
-  assert.ok(requests.every((request) => request.redirect === "error"));
-  assert.ok(requests.every((request) => request.credentials === "omit"));
+  assert.equal(verified.identityContext.device_binding_id, deviceBindingID);
 });
 
-test("native customer start falls back to code login without exposing account existence", async () => {
-  const requests = [];
-  const fetch = async (input) => {
-    const request = input instanceof Request ? input : new Request(input);
-    requests.push(request);
-    switch (requests.length) {
-      case 1:
-        return json({ ...registrationFlow, active: undefined }, 200);
-      case 2:
-        return json({
-          ...registrationFlow,
-          active: "profile",
-          ui: { nodes: [], messages: [{ id: 4000007, type: "error" }] }
-        }, 400);
-      case 3:
-        return json({ ...loginFlow, active: undefined }, 200);
-      default:
-        return json(loginFlow, 400);
-    }
+test("native staff OTPs never ask Core to register an account and preserve invalid-code failures", async () => {
+  const calls = [];
+  const client = {
+    async POST(path, request) {
+      calls.push({ path, request });
+      if (path === "/v1/auth/otp/send") {
+        return {
+          data: {
+            data: {
+              expires_in_seconds: 300,
+              proof_flow_ref: "core-proof-flow-2",
+            },
+          },
+        };
+      }
+      return {
+        error: { code: "auth.otp_invalid" },
+        response: new Response(null, { status: 400 }),
+      };
+    },
   };
-
   const flow = await startZapnaNativePhoneCode({
-    kratosPublicOrigin: origin,
+    client,
+    clientSurface: "picker_app",
     phoneE164: phone,
-    fetch
+    nowMs,
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(7),
   });
-  assert.deepEqual(flow, {
-    flowId: loginFlow.id,
-    kind: "login",
-    phoneE164: phone,
-    expiresAt: loginFlow.expires_at
-  });
-  assert.deepEqual(requests.map((request) => new URL(request.url).pathname), [
-    "/self-service/registration/api",
-    "/self-service/registration",
-    "/self-service/login/api",
-    "/self-service/login"
-  ]);
-  assert.deepEqual(await requests[3].clone().json(), {
-    method: "code",
-    identifier: phone
-  });
-});
-
-test("native phone code permits only the Android emulator loopback alias over HTTP", async () => {
-  const requests = [];
-  const fetch = async (input) => {
-    const request = input instanceof Request ? input : new Request(input);
-    requests.push(request);
-    return requests.length === 1
-      ? json({ ...registrationFlow, active: undefined }, 200)
-      : json(registrationFlow, 400);
-  };
-
-  const flow = await startZapnaNativePhoneCode({
-    kratosPublicOrigin: "http://10.0.2.2:4433",
-    phoneE164: phone,
-    fetch
-  });
-
-  assert.equal(flow.flowId, registrationFlow.id);
-  assert.ok(requests.every((request) => new URL(request.url).origin === "http://10.0.2.2:4433"));
+  assert.equal(calls[0].request.body.register_if_missing, false);
 
   await assert.rejects(
-    startZapnaNativePhoneCode({
-      kratosPublicOrigin: "http://192.168.1.20:4433",
-      phoneE164: phone,
-      fetch
+    completeZapnaNativePhoneCode({
+      client,
+      clientSurface: "picker_app",
+      appVersion: "1.2.3",
+      runtimeVersion: "picker-1.2.3",
+      flow,
+      code: "246810",
+      randomUUID: () => deviceBindingID,
+      randomBytes: (size) => new Uint8Array(size).fill(7),
     }),
-    (error) => error?.code === "provider_unavailable"
+    (error) => error instanceof ZapnaNativePhoneCodeError && error.code === "invalid_code",
   );
 });
 
-function json(value, status) {
-  return new Response(JSON.stringify(value), {
-    status,
-    headers: { "content-type": "application/json" }
+test("native phone code rejects a verify response without the bearer header", async () => {
+  const client = {
+    async POST(path) {
+      if (path === "/v1/auth/otp/send") {
+        return { data: { data: { expires_in_seconds: 300, proof_flow_ref: "core-proof-flow-3" } } };
+      }
+      return {
+        data: { data: { identity_context: { actor_id: "actor" } } },
+        response: new Response(null, { status: 200 }),
+      };
+    },
+  };
+  const flow = await startZapnaNativePhoneCode({
+    client,
+    clientSurface: "rider_app",
+    phoneE164: phone,
+    nowMs,
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(7),
   });
-}
+  await assert.rejects(
+    completeZapnaNativePhoneCode({
+      client,
+      clientSurface: "rider_app",
+      appVersion: "1.2.3",
+      runtimeVersion: "rider-1.2.3",
+      flow,
+      code: "246810",
+      randomUUID: () => deviceBindingID,
+      randomBytes: (size) => new Uint8Array(size).fill(7),
+    }),
+    (error) => error instanceof ZapnaNativePhoneCodeError && error.code === "provider_unavailable",
+  );
+});
+
+test("browser phone code relies on the HttpOnly cookie and returns only the enrolled proof", async () => {
+  const client = {
+    async POST(path) {
+      if (path === "/v1/auth/otp/send") {
+        return { data: { data: { expires_in_seconds: 300, proof_flow_ref: "core-proof-flow-browser" } } };
+      }
+      return {
+        data: { data: { identity_context: { actor_type: "tenant_member" } } },
+        response: new Response(null, { status: 200 }),
+      };
+    },
+  };
+  const flow = await startZapnaNativePhoneCode({
+    client,
+    clientSurface: "operator_web",
+    phoneE164: phone,
+    nowMs,
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(9),
+  });
+  const verified = await completeZapnaBrowserPhoneCode({
+    client,
+    clientSurface: "operator_web",
+    appVersion: "operator-dashboard-0.0.0",
+    runtimeVersion: "browser",
+    flow,
+    code: "246810",
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(9),
+  });
+  assert.match(verified.deviceBindingProof, /^v1:/);
+  assert.deepEqual(verified.identityContext, { actor_type: "tenant_member" });
+  assert.equal("sessionToken" in verified, false);
+});
+
+test("lost verify responses retry with the exact same phone proof and idempotency key", async () => {
+  const verifyRequests = [];
+  const client = {
+    async POST(path, request) {
+      if (path === "/v1/auth/otp/send") {
+        return { data: { data: { expires_in_seconds: 300, proof_flow_ref: "core-proof-flow-retry" } } };
+      }
+      verifyRequests.push(request);
+      if (verifyRequests.length === 1) {
+        throw new TypeError("simulated response loss");
+      }
+      return {
+        data: { data: { identity_context: { actor_type: "customer" } } },
+        response: new Response(null, {
+          status: 200,
+          headers: { "X-Zapna-Native-Session": "replacement-session-token-1234" },
+        }),
+      };
+    },
+  };
+  const flow = await startZapnaNativePhoneCode({
+    client,
+    clientSurface: "customer_app",
+    phoneE164: phone,
+    nowMs,
+    randomUUID: () => deviceBindingID,
+    randomBytes: (size) => new Uint8Array(size).fill(5),
+  });
+  const completion = {
+    client,
+    clientSurface: "customer_app",
+    appVersion: "1.2.3",
+    runtimeVersion: "customer-1.2.3",
+    flow,
+    code: "246810",
+  };
+  await assert.rejects(completeZapnaNativePhoneCode(completion), TypeError);
+  const recovered = await completeZapnaNativePhoneCode(completion);
+
+  assert.equal(recovered.sessionToken, "replacement-session-token-1234");
+  assert.equal(verifyRequests.length, 2);
+  assert.deepEqual(verifyRequests[1], verifyRequests[0]);
+});

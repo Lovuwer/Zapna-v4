@@ -131,16 +131,36 @@ func (c *MSG91OTPClient) VerifyOTP(
 	phoneE164 string,
 	otpCode string,
 ) error {
+	verifiedPhone, err := c.VerifyOTPIdentity(ctx, providerRequestID, otpCode)
+	if err != nil {
+		return err
+	}
+	expected, err := c.normalizer.Normalize(phoneE164)
+	if err != nil {
+		return ErrMSG91Request
+	}
+	if verifiedPhone.E164 != expected.E164 {
+		return ErrMSG91OTPInvalid
+	}
+	return nil
+}
+
+// VerifyOTPIdentity verifies the provider proof and returns only the
+// provider-attested normalized phone. Callers compare its keyed digest with
+// the durable send decision; raw phone and provider tokens are never stored.
+func (c *MSG91OTPClient) VerifyOTPIdentity(
+	ctx context.Context,
+	providerRequestID string,
+	otpCode string,
+) (NormalizedPhone, error) {
 	if c == nil || c.baseURL == nil || c.httpClient == nil {
-		return ErrMSG91Unavailable
+		return NormalizedPhone{}, ErrMSG91Unavailable
 	}
 	providerRequestID = strings.TrimSpace(providerRequestID)
 	otpCode = strings.TrimSpace(otpCode)
-	phone, err := c.normalizer.Normalize(phoneE164)
 	if !msg91TokenPattern.MatchString(providerRequestID) ||
-		err != nil ||
 		!msg91OTPCodePattern.MatchString(otpCode) {
-		return ErrMSG91Request
+		return NormalizedPhone{}, ErrMSG91Request
 	}
 	endpoint := c.endpoint("/api/v5/widget/verifyOtp")
 	payload := map[string]string{
@@ -151,14 +171,14 @@ func (c *MSG91OTPClient) VerifyOTP(
 
 	response, err := c.do(ctx, endpoint, payload)
 	if err != nil {
-		return err
+		return NormalizedPhone{}, err
 	}
 	if !strings.EqualFold(strings.TrimSpace(response.Type), "success") {
-		return classifyMSG91Failure(response.Message)
+		return NormalizedPhone{}, classifyMSG91Failure(response.Message)
 	}
 	accessToken := strings.TrimSpace(response.AccessToken)
 	if !safeMSG91AccessToken(accessToken) {
-		return ErrMSG91Unavailable
+		return NormalizedPhone{}, ErrMSG91Unavailable
 	}
 	verified, err := c.do(
 		ctx,
@@ -166,15 +186,16 @@ func (c *MSG91OTPClient) VerifyOTP(
 		map[string]string{"access-token": accessToken},
 	)
 	if err != nil {
-		return err
+		return NormalizedPhone{}, err
 	}
 	if !strings.EqualFold(strings.TrimSpace(verified.Type), "success") {
-		return classifyMSG91Failure(verified.Message)
+		return NormalizedPhone{}, classifyMSG91Failure(verified.Message)
 	}
-	if strings.TrimSpace(verified.Message) != strings.TrimPrefix(phone.E164, "+") {
-		return ErrMSG91OTPInvalid
+	phone, err := c.normalizer.Normalize("+" + strings.TrimSpace(verified.Message))
+	if err != nil {
+		return NormalizedPhone{}, ErrMSG91OTPInvalid
 	}
-	return nil
+	return phone, nil
 }
 
 func (c *MSG91OTPClient) do(

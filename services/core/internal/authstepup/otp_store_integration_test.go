@@ -4,15 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
 func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
-	ctx, pool := authStoreIntegrationPool(t)
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		filepath.Join("..", "..", "migrations"),
+		"widget-otp-handoff",
+	)
+	if err != nil {
+		t.Fatalf("allocate widget OTP database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(context.Background()); err != nil {
+			t.Errorf("clean widget OTP database: %v", err)
+		}
+	})
 	runID := time.Now().UTC().UnixNano()
 	now := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
 	actorID := integrationUUID(runID, 150)
@@ -28,11 +43,12 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		ID:                integrationUUID(runID, 152),
 		KratosFlowRefHash: proofFlowRefHash,
 		TenantID:          storeTestTenantA,
-		ActorID:           actorID,
 		PhoneHMAC:         testDigest(fmt.Sprintf("phone-hmac-%d", runID)),
 		Purpose:           ProofPurposeLogin,
 		Channel:           ProofChannelSMS,
 		Status:            ProofSendStatusQueued,
+		ClientSurface:     CustomerAppClientSurface,
+		RegisterIfMissing: true,
 		RiskDecisionID:    integrationUUID(runID, 153),
 		CreatedAt:         now,
 		ExpiresAt:         now.Add(5 * time.Minute),
@@ -60,20 +76,35 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		t.Fatalf("otpStoreIntegrationVerifyEvent: %v", err)
 	}
 	handoff := OTPVerifiedHandoff{
-		ProofFlowRefHash: proofFlowRefHash,
-		TenantID:         storeTestTenantA,
-		Purpose:          ProofPurposeLogin,
-		ActorID:          actorID,
-		ActorType:        ActorTypeCustomer,
-		SessionID:        sessionID,
-		DeviceBindingID:  deviceID,
-		AssuranceLevel:   AssuranceLevel1,
-		RiskLevel:        "low",
-		VerifiedAt:       now.Add(time.Minute),
-		ExpiresAt:        now.Add(6 * time.Minute),
+		ProofFlowRefHash:   proofFlowRefHash,
+		TenantID:           storeTestTenantA,
+		Purpose:            ProofPurposeLogin,
+		ActorID:            actorID,
+		ActorType:          ActorTypeCustomer,
+		SessionID:          sessionID,
+		DeviceBindingID:    deviceID,
+		AssuranceLevel:     AssuranceLevel1,
+		RiskLevel:          "low",
+		IdempotencyKeyHash: audit.SafeIdempotencyReference("otp-verify-integration"),
+		VerifiedAt:         now.Add(time.Minute),
+		ExpiresAt:          now.Add(6 * time.Minute),
 	}
 	if err := store.RecordOTPVerifiedHandoff(ctx, handoff, verifyEvent); err != nil {
 		t.Fatalf("RecordOTPVerifiedHandoff: %v", err)
+	}
+	replayEvent := verifyEvent
+	replayEvent.EventID = integrationUUID(runID, 160)
+	replayEvent.RequestID = integrationUUID(runID, 161)
+	if err := store.RecordOTPVerifiedHandoff(ctx, handoff, replayEvent); err != nil {
+		t.Fatalf("RecordOTPVerifiedHandoff exact replay: %v", err)
+	}
+	mismatchedHandoff := handoff
+	mismatchedHandoff.IdempotencyKeyHash = audit.SafeIdempotencyReference("otp-verify-mismatch")
+	mismatchEvent := verifyEvent
+	mismatchEvent.EventID = integrationUUID(runID, 162)
+	mismatchEvent.RequestID = integrationUUID(runID, 163)
+	if err := store.RecordOTPVerifiedHandoff(ctx, mismatchedHandoff, mismatchEvent); !errors.Is(err, ErrOTPSendDecisionNotFound) {
+		t.Fatalf("RecordOTPVerifiedHandoff mismatch error = %v, want %v", err, ErrOTPSendDecisionNotFound)
 	}
 
 	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
@@ -86,13 +117,15 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		var sessionRef string
 		var handoffTenantID string
 		var tenantID string
+		var decisionActorID string
 		var status string
 		var eventRows int
+		var verifyIdempotencyKeyHash string
 		if err := tx.QueryRow(ctx, `
-			SELECT actor_type, session_id, COALESCE(tenant_id::text, '')
+			SELECT actor_type, session_id, COALESCE(tenant_id::text, ''), verify_idempotency_key_hash
 			FROM auth_otp_verified_handoff
 			WHERE proof_flow_ref_hash = $1
-		`, proofFlowRefHash).Scan(&actorType, &sessionRef, &handoffTenantID); err != nil {
+		`, proofFlowRefHash).Scan(&actorType, &sessionRef, &handoffTenantID, &verifyIdempotencyKeyHash); err != nil {
 			return err
 		}
 		if actorType != string(ActorTypeCustomer) || sessionRef != sessionID {
@@ -101,11 +134,14 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		if handoffTenantID != storeTestTenantA {
 			return fmt.Errorf("verified handoff tenant = %q, want %q", handoffTenantID, storeTestTenantA)
 		}
+		if verifyIdempotencyKeyHash != handoff.IdempotencyKeyHash {
+			return fmt.Errorf("verified handoff idempotency hash = %q, want %q", verifyIdempotencyKeyHash, handoff.IdempotencyKeyHash)
+		}
 		if err := tx.QueryRow(ctx, `
-			SELECT status, COALESCE(tenant_id::text, '')
+			SELECT status, COALESCE(tenant_id::text, ''), COALESCE(actor_id::text, '')
 			FROM auth_proof_send_decision
 			WHERE kratos_flow_ref_hash = $1
-		`, proofFlowRefHash).Scan(&status, &tenantID); err != nil {
+		`, proofFlowRefHash).Scan(&status, &tenantID, &decisionActorID); err != nil {
 			return err
 		}
 		if status != string(ProofSendStatusFlowCompleted) {
@@ -113,6 +149,9 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		}
 		if tenantID != storeTestTenantA {
 			return fmt.Errorf("proof send decision tenant = %q, want %q", tenantID, storeTestTenantA)
+		}
+		if decisionActorID != actorID {
+			return fmt.Errorf("proof send decision actor = %q, want verified actor %q", decisionActorID, actorID)
 		}
 		if err := tx.QueryRow(ctx, `
 			SELECT count(*)
@@ -124,6 +163,17 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		}
 		if eventRows != 1 {
 			return fmt.Errorf("verified audit rows = %d, want 1", eventRows)
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM auth_security_event
+			WHERE event_id IN ($1, $2)
+			  AND event_name = $3
+		`, replayEvent.EventID, mismatchEvent.EventID, string(EventAuthOTPVerified)).Scan(&eventRows); err != nil {
+			return err
+		}
+		if eventRows != 1 {
+			return fmt.Errorf("verified replay/mismatch audit rows = %d, want exact replay only", eventRows)
 		}
 		return nil
 	})

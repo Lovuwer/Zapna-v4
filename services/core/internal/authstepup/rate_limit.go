@@ -114,10 +114,11 @@ type RateLimitSQLStore interface {
 }
 
 type RateLimitEvaluator struct {
-	Redis    RateLimitCounterStore
-	Fallback RateLimitCounterStore
-	Peppers  PepperProvider
-	Now      func() time.Time
+	Redis             RateLimitCounterStore
+	Fallback          RateLimitCounterStore
+	PrimaryIsFallback bool
+	Peppers           PepperProvider
+	Now               func() time.Time
 }
 
 type RateLimitDecision struct {
@@ -263,7 +264,7 @@ func (e RateLimitEvaluator) Evaluate(ctx context.Context, bucketIDs []RateLimitB
 			}
 		} else if bucket.RedisUnavailable == rateLimitRedisPostgresFallback {
 			recordRateLimitPostgresFallbackState(bucket.ID, input, false)
-			if result.Allowed {
+			if result.Allowed && !e.PrimaryIsFallback {
 				auditResult, auditErr := incrementRateLimitStore(ctx, e.Fallback, computed.Value, bucket, window, now)
 				if auditErr != nil {
 					decision = denyRateLimitDecision(decision, bucket, now, time.Time{}, true)

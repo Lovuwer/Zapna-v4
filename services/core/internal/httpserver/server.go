@@ -1126,7 +1126,11 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		),
 	)
 
-	otpHandler := authstepup.NewOTPHTTPHandler(options.OTPService, options.Now)
+	otpHandler := authstepup.NewOTPHTTPHandler(
+		options.OTPService,
+		options.Now,
+		options.Environment == api.EnvironmentLocal || options.Environment == api.EnvironmentCI,
+	)
 	otpSendRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/otp/send")]
 	registerRuntimeRouteControls(controlPlan, otpSendRecord,
 		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),

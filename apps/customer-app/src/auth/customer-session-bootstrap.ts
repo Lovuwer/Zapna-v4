@@ -19,11 +19,24 @@ export type EstablishCustomerSessionOptions = Readonly<{
   randomUUID?: () => string;
   randomBytes?: (size: number) => Uint8Array;
   nowMs?: number;
+  preEnrolledDeviceBindingProof?: string;
+  identityContext?: unknown;
 }>;
 
 export async function establishCustomerSession(
   options: EstablishCustomerSessionOptions
 ): Promise<CustomerSession> {
+  const preEnrolledDeviceBindingID = preEnrolledBindingID(options);
+  if (preEnrolledDeviceBindingID !== null) {
+    if (!validCustomerContext(
+      options.identityContext,
+      preEnrolledDeviceBindingID,
+      options.nowMs ?? Date.now()
+    )) {
+      throw unavailable();
+    }
+    return customerSessionFromContext(options.identityContext);
+  }
   const randomUUID = options.randomUUID ?? secureRandomUUID;
   const randomBytes = options.randomBytes ?? secureRandomBytes;
   const deviceBindingId = randomUUID();
@@ -64,6 +77,29 @@ export async function establishCustomerSession(
   }
 
   await options.storage.storeZapnaDeviceBindingProof(proof);
+  return customerSessionFromContext(context);
+}
+
+function preEnrolledBindingID(options: EstablishCustomerSessionOptions): string | null {
+  if (options.preEnrolledDeviceBindingProof === undefined && options.identityContext === undefined) {
+    return null;
+  }
+  if (typeof options.preEnrolledDeviceBindingProof !== "string" || options.identityContext === undefined) {
+    throw unavailable();
+  }
+  const match = /^v1:([0-9a-f-]{36}):[A-Za-z0-9_-]{16,}$/i.exec(options.preEnrolledDeviceBindingProof);
+  if (match === null) throw unavailable();
+  return match[1];
+}
+
+function customerSessionFromContext(context: {
+  actor_id: string;
+  actor_type: "customer";
+  capabilities: string[];
+  device_binding_id: string;
+  expires_at: string;
+  tenant_id: string;
+}): CustomerSession {
   return Object.freeze({
     actorId: context.actor_id,
     tenantId: context.tenant_id,

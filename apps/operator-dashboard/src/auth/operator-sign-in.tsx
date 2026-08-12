@@ -3,20 +3,24 @@
 import React, { useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
-  completeKratosCodeLogin,
-  KratosCodeLoginError,
-  startKratosCodeLogin,
-  type KratosCodeLoginFlow
-} from "./kratos-code-login";
+  completeZapnaBrowserPhoneCode,
+  startZapnaNativePhoneCode,
+  ZapnaNativePhoneCodeError,
+  type ZapnaNativePhoneCodeFlow
+} from "@zapna/api-client-ts";
 import {
   parseOperatorLoginRuntimeConfig,
   type OperatorLoginRuntimeConfig
 } from "../config/operator-runtime-config";
-import { clearOperatorDeviceBindingProof } from "./operator-device-binding";
+import { createOperatorDashboardApiClient } from "../api-client";
+import {
+  clearOperatorDeviceBindingProof,
+  retainOperatorDeviceBindingProof
+} from "./operator-device-binding";
 
 type RuntimeInput = Readonly<{
+  apiOrigin?: unknown;
   authMode?: unknown;
-  kratosPublicOrigin?: unknown;
   production?: unknown;
 }>;
 
@@ -31,7 +35,7 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
   });
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
-  const [flow, setFlow] = useState<KratosCodeLoginFlow | null>(null);
+  const [flow, setFlow] = useState<ZapnaNativePhoneCodeFlow | null>(null);
   const [status, setStatus] = useState<"idle" | "sending" | "verifying">("idle");
   const [message, setMessage] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -52,9 +56,14 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
     setStatus("sending");
     setMessage(null);
     try {
-      const nextFlow = await startKratosCodeLogin({
-        kratosPublicOrigin: runtime.kratosPublicOrigin,
-        ownerPhone: phone,
+      clearOperatorDeviceBindingProof();
+      const nextFlow = await startZapnaNativePhoneCode({
+        client: createOperatorDashboardApiClient({
+          baseUrl: runtime.apiOrigin,
+          authMode: "cookie"
+        }).generated,
+        clientSurface: "operator_web",
+        phoneE164: phone,
         signal: abort.signal
       });
       if (operation === operationRef.current) {
@@ -80,14 +89,20 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
     setStatus("verifying");
     setMessage(null);
     try {
-      await completeKratosCodeLogin({
-        kratosPublicOrigin: runtime.kratosPublicOrigin,
+      const verified = await completeZapnaBrowserPhoneCode({
+        client: createOperatorDashboardApiClient({
+          baseUrl: runtime.apiOrigin,
+          authMode: "cookie"
+        }).generated,
+        clientSurface: "operator_web",
+        appVersion: "operator-dashboard-0.0.0",
+        runtimeVersion: "browser",
         flow,
         code,
         signal: abort.signal
       });
       if (operation === operationRef.current) {
-        clearOperatorDeviceBindingProof();
+        retainOperatorDeviceBindingProof(runtime.apiOrigin, verified.deviceBindingProof);
         router.replace("/operator/imports");
       }
     } catch (error) {
@@ -103,7 +118,7 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
     return <section className="boundary-message" role="alert">
       <p className="eyebrow">Operator sign in</p>
       <h1>Sign-in configuration is unavailable.</h1>
-      <p>The deployment must provide a same-origin Kratos HTTPS route and cookie authentication mode.</p>
+      <p>The deployment must provide a same-origin Core HTTPS route and cookie authentication mode.</p>
     </section>;
   }
 
@@ -164,10 +179,13 @@ export function OperatorSignIn({ runtimeInput }: { runtimeInput: RuntimeInput })
 }
 
 function loginMessage(error: unknown, fallback: string): string {
-  if (error instanceof KratosCodeLoginError && error.code === "invalid_input") {
+  if (error instanceof ZapnaNativePhoneCodeError && error.code === "invalid_input") {
     return "Enter a valid Indian mobile number or 6-digit code.";
   }
-  if (error instanceof KratosCodeLoginError && error.code === "invalid_code") {
+  if (
+    error instanceof ZapnaNativePhoneCodeError &&
+    (error.code === "invalid_code" || error.code === "expired")
+  ) {
     return "That code is invalid or expired. Request a new code and try again.";
   }
   return fallback;

@@ -1,14 +1,29 @@
-const MAXIMUM_KRATOS_RESPONSE_CHARACTERS = 256 * 1024;
+import type { ZapnaApiClient } from "./client.js";
+
+export type ZapnaNativePhoneCodeSurface =
+  | "customer_app"
+  | "picker_app"
+  | "rider_app"
+  | "operator_web";
 
 export type ZapnaNativePhoneCodeFlow = Readonly<{
   flowId: string;
   kind: "login" | "registration";
   phoneE164: string;
   expiresAt: string;
+  verificationIdempotencyKey: string;
+  deviceBindingProof: string;
 }>;
 
 export type ZapnaNativePhoneCodeSession = Readonly<{
   sessionToken: string;
+  deviceBindingProof: string;
+  identityContext: Readonly<Record<string, unknown>>;
+}>;
+
+export type ZapnaBrowserPhoneCodeSession = Readonly<{
+  deviceBindingProof: string;
+  identityContext: Readonly<Record<string, unknown>>;
 }>;
 
 export type ZapnaNativePhoneCodeErrorCode =
@@ -29,140 +44,194 @@ export class ZapnaNativePhoneCodeError extends Error {
   }
 }
 
+type NativePhoneCodeClient = Pick<ZapnaApiClient, "POST">;
+
+type OTPTransport = {
+  POST(
+    path: "/v1/auth/otp/send",
+    request: Readonly<{
+      body: {
+        client_surface: ZapnaNativePhoneCodeSurface;
+        phone_e164: string;
+        purpose: "login";
+        register_if_missing: boolean;
+      };
+      params: { header: { "Idempotency-Key": string } };
+      signal?: AbortSignal;
+    }>,
+  ): Promise<unknown>;
+  POST(
+    path: "/v1/auth/otp/verify",
+    request: Readonly<{
+      body: {
+        proof_flow_ref: string;
+        phone_e164: string;
+        otp_code: string;
+        device_binding_proof: string;
+        client_surface: ZapnaNativePhoneCodeSurface;
+        app_version: string;
+        runtime_version: string;
+      };
+      params: { header: { "Idempotency-Key": string } };
+      signal?: AbortSignal;
+    }>,
+  ): Promise<unknown>;
+};
+
+/**
+ * Sends a login OTP through Core. The temporary transport shape keeps this
+ * adapter compatible with the active Core rollout until its generated client
+ * declaration contains the newly accepted native verify request fields.
+ */
 export async function startZapnaNativePhoneCode(input: {
-  kratosPublicOrigin: string;
+  client: NativePhoneCodeClient;
+  clientSurface: ZapnaNativePhoneCodeSurface;
   phoneE164: string;
-  fetch?: typeof globalThis.fetch;
+  nowMs?: number;
+  randomUUID?: () => string;
+  randomBytes?: (size: number) => Uint8Array;
   signal?: AbortSignal;
 }): Promise<ZapnaNativePhoneCodeFlow> {
   const phoneE164 = normalizeIndiaPhone(input.phoneE164);
-  const origin = exactKratosOrigin(input.kratosPublicOrigin);
-  const fetchImpl = input.fetch ?? globalThis.fetch;
-
-  const initial = await requestJSON(
-    fetchImpl,
-    new Request(`${origin}/self-service/registration/api`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      credentials: "omit",
-      redirect: "error",
-      signal: input.signal
-    }),
-    [200]
-  );
-  const flowId = parseFlowID(initial);
-  const pending = await requestJSON(
-    fetchImpl,
-    new Request(`${origin}/self-service/registration?flow=${encodeURIComponent(flowId)}`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json"
-      },
-      credentials: "omit",
-      redirect: "error",
-      signal: input.signal,
-      body: JSON.stringify({
-        method: "code",
-        traits: { phone: phoneE164 }
-      })
-    }),
-    [400]
-  );
-  const registration = tryParsePendingFlow(
-    pending,
-    "registration",
-    phoneE164
-  );
-  if (registration !== null) return registration;
-
-  const loginInitial = await requestJSON(
-    fetchImpl,
-    new Request(`${origin}/self-service/login/api`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      credentials: "omit",
-      redirect: "error",
-      signal: input.signal
-    }),
-    [200]
-  );
-  const loginFlowId = parseFlowID(loginInitial);
-  const loginPending = await requestJSON(
-    fetchImpl,
-    new Request(`${origin}/self-service/login?flow=${encodeURIComponent(loginFlowId)}`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json"
-      },
-      credentials: "omit",
-      redirect: "error",
-      signal: input.signal,
-      body: JSON.stringify({
-        method: "code",
-        identifier: phoneE164
-      })
-    }),
-    [400]
-  );
-  return parsePendingFlow(loginPending, "login", phoneE164);
-}
-
-export async function completeZapnaNativePhoneCode(input: {
-  kratosPublicOrigin: string;
-  flow: ZapnaNativePhoneCodeFlow;
-  code: string;
-  fetch?: typeof globalThis.fetch;
-  signal?: AbortSignal;
-}): Promise<ZapnaNativePhoneCodeSession> {
-  const origin = exactKratosOrigin(input.kratosPublicOrigin);
-  const flow = validateFlow(input.flow);
-  const code = input.code.trim();
-  if (!/^\d{6}$/.test(code)) {
-    throw new ZapnaNativePhoneCodeError("invalid_input", false);
-  }
-  const body = flow.kind === "registration"
-    ? { method: "code", code, traits: { phone: flow.phoneE164 } }
-    : { method: "code", code, identifier: flow.phoneE164 };
-  const path = flow.kind === "registration"
-    ? "/self-service/registration"
-    : "/self-service/login";
-  let result: unknown;
-  try {
-    result = await requestJSON(
-      input.fetch ?? globalThis.fetch,
-      new Request(`${origin}${path}?flow=${encodeURIComponent(flow.flowId)}`, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json"
-        },
-        credentials: "omit",
-        redirect: "error",
-        signal: input.signal,
-        body: JSON.stringify(body)
-      }),
-      [200]
-    );
-  } catch (error) {
-    if (error instanceof KratosStatusError && error.status === 400) {
-      throw new ZapnaNativePhoneCodeError("invalid_code", false);
-    }
-    if (error instanceof KratosStatusError && error.status === 410) {
-      throw new ZapnaNativePhoneCodeError("expired", false);
-    }
-    throw publicProviderError(error);
-  }
+  const randomUUID = input.randomUUID ?? secureRandomUUID;
+  const sendIdempotencyKey = randomUUID();
+  const verificationIdempotencyKey = randomUUID();
+  const proofSecret = (input.randomBytes ?? secureRandomBytes)(32);
   if (
-    !isRecord(result) ||
-    !safeSessionToken(result.session_token) ||
-    !isRecord(result.session) ||
-    result.session.active !== true
+    !safeUUID(sendIdempotencyKey) ||
+    !safeUUID(verificationIdempotencyKey) ||
+    !(proofSecret instanceof Uint8Array) ||
+    proofSecret.length !== 32
   ) {
     throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
   }
-  return { sessionToken: result.session_token };
+  const deviceBindingProof =
+    `v1:${verificationIdempotencyKey}:${base64Url(proofSecret)}`;
+  const result = await asOTPTransport(input.client).POST("/v1/auth/otp/send", {
+    body: {
+      client_surface: input.clientSurface,
+      phone_e164: phoneE164,
+      purpose: "login",
+      register_if_missing: input.clientSurface === "customer_app",
+    },
+    params: { header: { "Idempotency-Key": sendIdempotencyKey } },
+    signal: input.signal,
+  });
+  const data = successfulData(result);
+  if (
+    data === null ||
+    !safeFlowRef(data.proof_flow_ref) ||
+    !validExpiresInSeconds(data.expires_in_seconds)
+  ) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  }
+  return {
+    flowId: data.proof_flow_ref,
+    kind: input.clientSurface === "customer_app" ? "registration" : "login",
+    phoneE164,
+    expiresAt: new Date((input.nowMs ?? Date.now()) + data.expires_in_seconds * 1_000).toISOString(),
+    verificationIdempotencyKey,
+    deviceBindingProof,
+  };
+}
+
+/**
+ * Verifies an OTP with Core and creates the one-time device proof consumed by
+ * the verified-provider flow. The proof is returned verbatim for OS-backed
+ * secure storage and must not be regenerated by session bootstrap.
+ */
+export async function completeZapnaNativePhoneCode(input: {
+  client: NativePhoneCodeClient;
+  clientSurface: ZapnaNativePhoneCodeSurface;
+  appVersion: string;
+  runtimeVersion: string;
+  flow: ZapnaNativePhoneCodeFlow;
+  code: string;
+  randomUUID?: () => string;
+  randomBytes?: (size: number) => Uint8Array;
+  signal?: AbortSignal;
+}): Promise<ZapnaNativePhoneCodeSession> {
+  const verified = await verifyZapnaPhoneCode(input);
+  const sessionToken = nativeSessionToken(verified.result);
+  if (!safeSessionToken(sessionToken)) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  }
+  return {
+    sessionToken,
+    deviceBindingProof: verified.deviceBindingProof,
+    identityContext: verified.identityContext,
+  };
+}
+
+/**
+ * Verifies a browser OTP without exposing a bearer token to JavaScript.
+ * Core establishes the Kratos session through an HttpOnly cookie while this
+ * return value carries only the transient device proof used by protected
+ * operator requests.
+ */
+export async function completeZapnaBrowserPhoneCode(input: {
+  client: NativePhoneCodeClient;
+  clientSurface: "operator_web";
+  appVersion: string;
+  runtimeVersion: string;
+  flow: ZapnaNativePhoneCodeFlow;
+  code: string;
+  randomUUID?: () => string;
+  randomBytes?: (size: number) => Uint8Array;
+  signal?: AbortSignal;
+}): Promise<ZapnaBrowserPhoneCodeSession> {
+  const verified = await verifyZapnaPhoneCode(input);
+  return {
+    deviceBindingProof: verified.deviceBindingProof,
+    identityContext: verified.identityContext,
+  };
+}
+
+async function verifyZapnaPhoneCode(input: {
+  client: NativePhoneCodeClient;
+  clientSurface: ZapnaNativePhoneCodeSurface;
+  appVersion: string;
+  runtimeVersion: string;
+  flow: ZapnaNativePhoneCodeFlow;
+  code: string;
+  randomUUID?: () => string;
+  randomBytes?: (size: number) => Uint8Array;
+  signal?: AbortSignal;
+}): Promise<{
+  result: unknown;
+  deviceBindingProof: string;
+  identityContext: Readonly<Record<string, unknown>>;
+}> {
+  const flow = validateFlow(input.flow);
+  const code = input.code.trim();
+  if (!/^\d{6}$/.test(code) || !safeVersion(input.appVersion) || !safeVersion(input.runtimeVersion)) {
+    throw new ZapnaNativePhoneCodeError("invalid_input", false);
+  }
+  const result = await asOTPTransport(input.client).POST("/v1/auth/otp/verify", {
+    body: {
+      proof_flow_ref: flow.flowId,
+      phone_e164: flow.phoneE164,
+      otp_code: code,
+      device_binding_proof: flow.deviceBindingProof,
+      client_surface: input.clientSurface,
+      app_version: input.appVersion,
+      runtime_version: input.runtimeVersion,
+    },
+    params: { header: { "Idempotency-Key": flow.verificationIdempotencyKey } },
+    signal: input.signal,
+  });
+  const data = successfulData(result);
+  if (data === null) {
+    throw verifyError(result);
+  }
+  if (!isRecord(data.identity_context)) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  }
+  return {
+    result,
+    deviceBindingProof: flow.deviceBindingProof,
+    identityContext: Object.freeze({ ...data.identity_context }),
+  };
 }
 
 export function normalizeIndiaPhone(input: string): string {
@@ -177,137 +246,67 @@ export function normalizeIndiaPhone(input: string): string {
   return `+91${digits}`;
 }
 
-async function requestJSON(
-  fetchImpl: typeof globalThis.fetch,
-  request: Request,
-  acceptedStatuses: readonly number[]
-): Promise<unknown> {
-  let response: Response;
-  try {
-    response = await fetchImpl(request);
-  } catch (error) {
-    if (isAbortError(error)) throw error;
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
-  }
-  if (!acceptedStatuses.includes(response.status)) {
-    throw new KratosStatusError(response.status);
-  }
-  const declaredLength = Number(response.headers.get("content-length"));
-  if (
-    Number.isFinite(declaredLength) &&
-    declaredLength > MAXIMUM_KRATOS_RESPONSE_CHARACTERS
-  ) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
-  }
-  const text = await response.text();
-  if (text.length > MAXIMUM_KRATOS_RESPONSE_CHARACTERS) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
-  }
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
-  }
+function asOTPTransport(client: NativePhoneCodeClient): OTPTransport {
+  return client as unknown as OTPTransport;
 }
 
-function parsePendingFlow(
-  input: unknown,
-  kind: ZapnaNativePhoneCodeFlow["kind"],
-  phoneE164: string
-): ZapnaNativePhoneCodeFlow {
-  if (
-    !isRecord(input) ||
-    input.type !== "api" ||
-    input.active !== "code" ||
-    !safeFlowID(input.id) ||
-    !validFutureTimestamp(input.expires_at) ||
-    !flowHasCodeInput(input)
-  ) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+function successfulData(result: unknown): Record<string, unknown> | null {
+  if (!isRecord(result) || result.error !== undefined || !isRecord(result.data)) {
+    return null;
   }
-  return {
-    flowId: input.id,
-    kind,
-    phoneE164,
-    expiresAt: input.expires_at
-  };
+  return isRecord(result.data.data) ? result.data.data : null;
 }
 
-function tryParsePendingFlow(
-  input: unknown,
-  kind: ZapnaNativePhoneCodeFlow["kind"],
-  phoneE164: string
-): ZapnaNativePhoneCodeFlow | null {
-  try {
-    return parsePendingFlow(input, kind, phoneE164);
-  } catch (error) {
-    if (error instanceof ZapnaNativePhoneCodeError) return null;
-    throw error;
-  }
+function verifyError(result: unknown): ZapnaNativePhoneCodeError {
+  const status = responseStatus(result);
+  if (status === 400) return new ZapnaNativePhoneCodeError("invalid_code", false);
+  if (status === 410) return new ZapnaNativePhoneCodeError("expired", false);
+  return new ZapnaNativePhoneCodeError("provider_unavailable", true);
 }
 
-function parseFlowID(input: unknown): string {
-  if (!isRecord(input) || input.type !== "api" || !safeFlowID(input.id)) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
-  }
-  return input.id;
+function responseStatus(result: unknown): number | null {
+  if (!isRecord(result) || !isRecord(result.response)) return null;
+  return typeof result.response.status === "number" ? result.response.status : null;
+}
+
+function nativeSessionToken(result: unknown): string | null {
+  if (!isRecord(result) || !isRecord(result.response)) return null;
+  const headers = result.response.headers;
+  if (!isRecord(headers) || typeof headers.get !== "function") return null;
+  const token = headers.get("X-Zapna-Native-Session");
+  return typeof token === "string" ? token : null;
 }
 
 function validateFlow(input: ZapnaNativePhoneCodeFlow): ZapnaNativePhoneCodeFlow {
   const phoneE164 = normalizeIndiaPhone(input.phoneE164);
   if (
-    !safeFlowID(input.flowId) ||
+    !safeFlowRef(input.flowId) ||
     (input.kind !== "login" && input.kind !== "registration") ||
-    !validFutureTimestamp(input.expiresAt)
+    !validFutureTimestamp(input.expiresAt) ||
+    !safeUUID(input.verificationIdempotencyKey) ||
+    !safeDeviceBindingProof(input.deviceBindingProof, input.verificationIdempotencyKey)
   ) {
     throw new ZapnaNativePhoneCodeError("invalid_input", false);
   }
   return { ...input, phoneE164 };
 }
 
-function flowHasCodeInput(input: Record<string, unknown>): boolean {
-  if (!isRecord(input.ui) || !Array.isArray(input.ui.nodes)) return false;
-  return input.ui.nodes.some((node) =>
-    isRecord(node) &&
-    isRecord(node.attributes) &&
-    node.attributes.name === "code"
-  );
-}
-
-function exactKratosOrigin(value: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", false);
-  }
-  const localHTTP =
-    parsed.protocol === "http:" &&
-    (
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "10.0.2.2"
-    ) &&
-    parsed.port !== "";
-  if (
-    parsed.origin === "null" ||
-    parsed.username ||
-    parsed.password ||
-    parsed.pathname !== "/" ||
-    parsed.search ||
-    parsed.hash ||
-    (parsed.protocol !== "https:" && !localHTTP)
-  ) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", false);
-  }
-  return parsed.origin;
-}
-
-function safeFlowID(value: unknown): value is string {
+function safeDeviceBindingProof(value: string, bindingID: string): boolean {
+  const [version, candidateID, secret, extra] = value.split(":");
   return (
-    typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+    extra === undefined &&
+    version === "v1" &&
+    candidateID === bindingID &&
+    /^[A-Za-z0-9_-]{43}$/.test(secret ?? "")
   );
+}
+
+function safeFlowRef(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= 512 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function validExpiresInSeconds(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 86_400;
 }
 
 function safeSessionToken(value: unknown): value is string {
@@ -319,6 +318,10 @@ function safeSessionToken(value: unknown): value is string {
   );
 }
 
+function safeVersion(value: string): boolean {
+  return value.trim() !== "" && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 function validFutureTimestamp(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -327,25 +330,33 @@ function validFutureTimestamp(value: unknown): value is string {
   );
 }
 
-function publicProviderError(error: unknown): Error {
-  if (isAbortError(error)) return error as Error;
-  if (error instanceof ZapnaNativePhoneCodeError) return error;
-  return new ZapnaNativePhoneCodeError("provider_unavailable", true);
+function safeUUID(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
+function secureRandomUUID(): string {
+  if (!globalThis.crypto?.randomUUID) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  }
+  return globalThis.crypto.randomUUID();
+}
+
+function secureRandomBytes(size: number): Uint8Array {
+  if (!globalThis.crypto?.getRandomValues) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  }
+  return globalThis.crypto.getRandomValues(new Uint8Array(size));
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return globalThis.btoa(binary)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-class KratosStatusError extends Error {
-  readonly status: number;
-
-  constructor(status: number) {
-    super("kratos_response_status");
-    this.status = status;
-  }
 }

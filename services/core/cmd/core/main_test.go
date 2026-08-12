@@ -1737,6 +1737,26 @@ func TestProductionReadinessFailsClosedWhenOTPPipelineNotWired(t *testing.T) {
 	}
 }
 
+func TestRuntimeReadinessOverridesConfiguredOTPGreenWhenServiceConstructionFails(t *testing.T) {
+	checker := runtimeDependencyReadinessChecker{
+		base: api.NewStaticReadinessChecker(
+			api.DependencyStatus{Name: api.DependencyAuthOTPProofProvider, Ready: true},
+			api.DependencyStatus{Name: api.DependencyAuthOTPAccountResolver, Ready: true},
+			api.DependencyStatus{Name: api.DependencyAuthOTPDecisionStore, Ready: true},
+		),
+		failures: map[string]string{
+			api.DependencyAuthOTPProofProvider:   "runtime service unavailable",
+			api.DependencyAuthOTPAccountResolver: "runtime service unavailable",
+			api.DependencyAuthOTPDecisionStore:   "runtime service unavailable",
+		},
+	}
+	for _, status := range checker.Check(context.Background()) {
+		if status.Ready || status.Detail != "runtime service unavailable" {
+			t.Fatalf("runtime readiness status = %#v, want fail-closed runtime override", status)
+		}
+	}
+}
+
 func TestProductionReadinessFailsClosedWhenAuthSessionPipelineNotWired(t *testing.T) {
 	env := readyProductionEnv()
 	env["ZAPNA_CORE_ADMIN_BEARER_TOKEN_SHA256"] = sha256Hex("admin-token")
@@ -2211,8 +2231,10 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 	env["ZAPNA_CORE_MSG91_OTP_AUTH_KEY"] = strings.Repeat("a", 24)
 	env["ZAPNA_CORE_MSG91_OTP_WIDGET_ID"] = "owner-signup-widget"
 	env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
+	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
 	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
 	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = "33333333-3333-4333-8333-333333333333"
 	config, err := loadRuntimeConfig(
 		[]string{"--environment=production", "--listener=public", "--addr=:0"},
 		env.lookup,

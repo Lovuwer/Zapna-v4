@@ -247,6 +247,35 @@ func TestRedisHealthyPostgresFallbackBucketsMirrorCountersForRedisOutage(t *test
 	}, 1)
 }
 
+func TestSharedPrimaryAndFallbackCounterIsIncrementedOnlyOnce(t *testing.T) {
+	now := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)
+	shared := &rateLimitStaticStore{
+		result: RateLimitCounterResult{
+			Allowed:   true,
+			Remaining: 2,
+			ResetAt:   now.Add(10 * time.Minute),
+		},
+	}
+	evaluator := RateLimitEvaluator{
+		Redis:             shared,
+		Fallback:          shared,
+		PrimaryIsFallback: true,
+		Peppers:           rateLimitTestPepperProvider(),
+		Now:               func() time.Time { return now },
+	}
+	decision, err := evaluator.Evaluate(
+		context.Background(),
+		[]RateLimitBucketID{BucketOTPSendPhonePurpose10m},
+		validRateLimitInputForBucket(BucketOTPSendPhonePurpose10m),
+	)
+	if err != nil || !decision.Allowed {
+		t.Fatalf("Evaluate decision=%#v err=%v", decision, err)
+	}
+	if shared.calls != 1 {
+		t.Fatalf("shared primary/fallback calls = %d, want 1", shared.calls)
+	}
+}
+
 func TestRedisHealthyClearsPostgresFallbackGauge(t *testing.T) {
 	observability.ResetAuthRuntimeTelemetryForTest()
 	now := time.Date(2026, 6, 29, 12, 0, 0, 0, time.UTC)

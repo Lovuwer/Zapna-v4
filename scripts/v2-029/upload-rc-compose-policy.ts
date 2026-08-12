@@ -349,6 +349,7 @@ function environmentEntries(value: unknown): [string, unknown][] {
 function hasLiteralSecretEnvironment(value: unknown): boolean {
   return environmentEntries(value).some(([name, environmentValue]) => {
     if (nonSecretEnvironmentKeys.has(name.toUpperCase())) return false;
+    if (name.startsWith("ZAPNA_CORE_READINESS_")) return false;
     if (!sensitiveEnvironmentKey.test(name) || environmentValue === undefined || environmentValue === null || environmentValue === "") return false;
     return !(name.toUpperCase().endsWith("_FILE") && typeof environmentValue === "string" && environmentValue.startsWith("/run/secrets/"));
   });
