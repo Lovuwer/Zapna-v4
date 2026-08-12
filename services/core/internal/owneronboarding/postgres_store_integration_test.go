@@ -1429,7 +1429,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 		InviteSecret:          invitation.InviteSecret,
 		OwnerPhoneE164:        "+919876543210",
 		ClientSurface:         "owner_portal",
-		RequestID:             "pilot-otp-recovery-first",
+		RequestID:             "3f79b589-5abc-4fc1-8d68-a0b9b6cd7751",
 		RemoteAddr:            "127.0.0.1:4321",
 		UserAgent:             "owner-portal-integration",
 		ClientFingerprintHash: "pilot-otp-recovery-device",
@@ -1447,7 +1447,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	otp.now = func() time.Time { return currentNow }
 	signup.now = func() time.Time { return currentNow }
 	recoveredRequest := firstRequest
-	recoveredRequest.RequestID = "pilot-otp-recovery-second"
+	recoveredRequest.RequestID = "a0bcbe93-ac93-48d1-8a36-f1f3f89aaecb"
 	recoveredRequest.IdempotencyKey = "pilot-owner-recovery-start-v2"
 	recovered, err := signup.StartSignup(ctx, recoveredRequest)
 	if err != nil {
