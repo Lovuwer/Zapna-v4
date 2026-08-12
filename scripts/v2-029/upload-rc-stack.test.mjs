@@ -332,6 +332,10 @@ test("migration authority credentials, HBA, and dependency custody are exact", a
   assert.doesNotMatch(initSource, /postgres_migrator_password|migrator_password/);
   assert.match(initSource, /zapna_v2029_test LOGIN NOSUPERUSER[\s\S]*INHERIT NOBYPASSRLS/);
   assert.match(launcherSource, /mode=\$\{1:-migrate\}/);
+  assert.match(
+    launcherSource,
+    /ZAPNA_CORE_MIGRATIONS_DIR=\$\{ZAPNA_CORE_MIGRATIONS_DIR:-\/workspace\/services\/core\/migrations\}/,
+  );
   assert.match(launcherSource, /ZAPNA_DATABASE_ADMIN_URL/);
   assert.match(launcherSource, /ZAPNA_MIGRATOR_DATABASE_URL/);
   assert.match(dockerfile, /core-db-authority/);
