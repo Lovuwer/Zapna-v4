@@ -2085,7 +2085,7 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 
 	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = "owner-signup-reference-hmac-secret-32-bytes"
 	env["ZAPNA_CORE_MSG91_OTP_AUTH_KEY"] = strings.Repeat("a", 24)
-	env["ZAPNA_CORE_MSG91_OTP_TEMPLATE_ID"] = "owner-signup-template"
+	env["ZAPNA_CORE_MSG91_OTP_WIDGET_ID"] = "owner-signup-widget"
 	env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
 	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
 	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
@@ -2098,7 +2098,7 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 	}
 	if !config.OwnerSignupEnabled ||
 		config.MSG91OTPAuthKey != strings.Repeat("a", 24) ||
-		config.MSG91OTPTemplateID != "owner-signup-template" {
+		config.MSG91OTPWidgetID != "owner-signup-widget" {
 		t.Fatalf("owner signup config = %#v", config)
 	}
 

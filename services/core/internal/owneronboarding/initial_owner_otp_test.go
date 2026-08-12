@@ -38,9 +38,10 @@ func (s *recordingOwnerOTPDecisionStore) RecordOTPSendDecision(
 	return nil
 }
 
-func (s *recordingOwnerOTPDecisionStore) RecordOTPSendProviderAccepted(
+func (s *recordingOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	_ context.Context,
 	flowHash []byte,
+	providerMessageRef string,
 	providerMessageRefHash []byte,
 	expiresAt time.Time,
 	event audit.SecurityEvent,
@@ -49,6 +50,7 @@ func (s *recordingOwnerOTPDecisionStore) RecordOTPSendProviderAccepted(
 		return errors.New("proof flow mismatch")
 	}
 	s.record.Status = authstepup.ProofSendStatusSent
+	s.record.ProviderMessageRef = providerMessageRef
 	s.record.ProviderMessageRefHash = append([]byte(nil), providerMessageRefHash...)
 	s.record.ExpiresAt = expiresAt
 	s.events = append(s.events, event)
@@ -74,10 +76,11 @@ func (p *recordingMSG91OwnerProvider) SendOTP(
 
 func (p *recordingMSG91OwnerProvider) VerifyOTP(
 	_ context.Context,
-	phoneE164 string,
+	providerRequestID string,
+	_ string,
 	code string,
 ) error {
-	p.verifications = append(p.verifications, [2]string{phoneE164, code})
+	p.verifications = append(p.verifications, [2]string{providerRequestID, code})
 	return p.verifyErr
 }
 
@@ -134,21 +137,57 @@ func TestInitialOwnerOTPStartsOneDurableMSG91ChallengeAndReplaysWithoutResend(t 
 	}
 }
 
-func TestInitialOwnerOTPVerificationDelegatesOnlyTheEphemeralPhoneAndCode(t *testing.T) {
-	provider := &recordingMSG91OwnerProvider{}
+func TestInitialOwnerOTPVerificationUsesTheBoundOpaqueProviderRequest(t *testing.T) {
+	store := &recordingOwnerOTPDecisionStore{}
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-request-owner-013",
+		},
+	}
 	service, err := NewInitialOwnerOTP(
-		&recordingOwnerOTPDecisionStore{},
+		store,
 		provider,
 		bytes.Repeat([]byte{0x44}, 32),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.VerifyOTP(context.Background(), "+919876543210", "123456"); err != nil {
+	now := time.Date(2026, 8, 12, 10, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	sent, err := service.SendOTP(context.Background(), authstepup.OTPSendRequest{
+		PhoneE164:         "+919876543210",
+		Purpose:           authstepup.ProofPurposeInitialOwnerSignup,
+		TenantHint:        "10000000-0000-4000-8000-000000000041",
+		RegisterIfMissing: true,
+		ClientSurface:     "owner_portal",
+		RequestID:         "10000000-0000-4000-8000-000000000042",
+		RemoteAddr:        "127.0.0.1:4321",
+		IdempotencyKey:    "owner-otp-send-idempotency",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.VerifyOTP(
+		context.Background(),
+		sent.ProofFlowRef,
+		"+919876543210",
+		"123456",
+	); err != nil {
 		t.Fatal(err)
 	}
 	if len(provider.verifications) != 1 ||
-		provider.verifications[0] != [2]string{"+919876543210", "123456"} {
+		provider.verifications[0] != [2]string{
+			"msg91-request-owner-013",
+			"123456",
+		} {
 		t.Fatalf("provider verification = %#v", provider.verifications)
+	}
+	if err := service.VerifyOTP(
+		context.Background(),
+		sent.ProofFlowRef,
+		"+919876543211",
+		"123456",
+	); !errors.Is(err, authstepup.ErrMSG91Unavailable) {
+		t.Fatalf("mismatched phone error = %v", err)
 	}
 }

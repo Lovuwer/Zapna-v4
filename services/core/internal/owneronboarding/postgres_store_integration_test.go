@@ -1224,6 +1224,82 @@ func (s *diagnosticOwnerSignupCompletionStore) CommitInitialOwnerBootstrap(
 	return bootstrap, err
 }
 
+func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fixture, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
+		ctx,
+		migrationDirectory,
+		"msg91-widget-provider-reference",
+		202608110026,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	hmacKey := bytes.Repeat([]byte{0x47}, sha256.Size)
+	store := authstepup.NewPostgresOTPDecisionStore(
+		fixture.Runtime,
+		audit.NewPostgresWriter(fixture.Runtime),
+	)
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-widget-upgrade-reference",
+		},
+	}
+	otp, err := NewInitialOwnerOTP(store, provider, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 12, 13, 0, 0, 0, time.UTC)
+	otp.now = func() time.Time { return now }
+	response, err := otp.SendOTP(ctx, authstepup.OTPSendRequest{
+		PhoneE164:         "+919876543210",
+		Purpose:           authstepup.ProofPurposeInitialOwnerSignup,
+		TenantHint:        "10000000-0000-4000-8000-000000000047",
+		RegisterIfMissing: true,
+		ClientSurface:     "owner_portal",
+		RequestID:         "10000000-0000-4000-8000-000000000048",
+		RemoteAddr:        "127.0.0.1:4321",
+		IdempotencyKey:    "msg91-widget-upgrade-send-v1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	referenceHasher, err := authstepup.NewReferenceHasher(hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofFlowHash, err := referenceHasher.ProofFlowRefDigest(response.ProofFlowRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := store.LookupOTPSendDecision(ctx, proofFlowHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Status != authstepup.ProofSendStatusSent ||
+		record.ProviderMessageRef != "msg91-widget-upgrade-reference" ||
+		len(record.ProviderMessageRefHash) != sha256.Size {
+		t.Fatalf(
+			"widget decision status=%q provider_ref_present=%t provider_hash_bytes=%d",
+			record.Status,
+			record.ProviderMessageRef != "",
+			len(record.ProviderMessageRefHash),
+		)
+	}
+}
+
 type durableIntegrationOTPStarter struct {
 	t             *testing.T
 	store         *authstepup.PostgresOTPDecisionStore

@@ -186,7 +186,7 @@ type OTPStarter interface {
 }
 
 type OTPVerifier interface {
-	VerifyOTP(context.Context, string, string) error
+	VerifyOTP(context.Context, string, string, string) error
 }
 
 type InitialOwnerIdentity struct {
@@ -651,7 +651,12 @@ func (s *Service) VerifySignupOTP(
 			State:           SignupStateOTPVerified,
 		}, nil
 	}
-	err = s.otpVerifier.VerifyOTP(ctx, phone.E164, request.OTPCode)
+	err = s.otpVerifier.VerifyOTP(
+		ctx,
+		request.OTPChallengeID,
+		phone.E164,
+		request.OTPCode,
+	)
 	if err != nil {
 		reasonCode := ""
 		publicErr := ErrSignupUnavailable

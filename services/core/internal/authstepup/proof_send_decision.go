@@ -178,6 +178,7 @@ type ProofSendDecisionRecord struct {
 	Purpose                ProofPurpose
 	Channel                ProofChannel
 	Status                 ProofSendStatus
+	ProviderMessageRef     string
 	ProviderMessageRefHash []byte
 	RiskDecisionID         string
 	CreatedAt              time.Time

@@ -1,13 +1,13 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 17:45 IST
+Last updated: 2026-08-12 18:20 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Latest completed implementation commit:
-  `dd1d908230d8197913a89510547be1c0464296b7`
+- Current checked-in base:
+  `b53bc19c6c6709e6bd29ad604b780370813a0890`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
@@ -17,16 +17,21 @@ hour while implementation is active.
 - Golden journey `phase1-pilot-golden-v1` stopped at `candidate-runtime` with a
   recorded migration-authority gap and remains immutable historical evidence.
   That authority gap is now resolved. Fresh journey
-  `phase1-pilot-golden-v2` is bound to candidate
+  `phase1-pilot-golden-v2` was bound to candidate
   `e29c446804fc0d2d6a8945318735e709e033ae42`: migration 026 applies after the
   accepted authority cutover, exact head-026 relation inventory is bound, the
   authority command passes on a clean database, and the candidate image exposes
   readable migrations to its non-root runtime. No pilot product state has been
   written. Its clean candidate database is at head 026 with pre- and post-
-  migration authority evidence. The current first edge is externally blocked.
-  The restricted Google Places/Geocoding server key now exists in GCP Secret
-  Manager, but MSG91 has no configured Sender ID or OTP template and still
-  requires its KYC/DLT authority plus AuthKey mobile verification.
+  migration authority evidence. That run remains immutable historical evidence
+  for the now-superseded direct-SendOTP/DLT blocker.
+- Fresh journey `phase1-pilot-golden-v3` is active at `candidate-runtime` on
+  checked-in base `b53bc19c6c6709e6bd29ad604b780370813a0890`. The Google
+  server key and MSG91 AuthKey exist in Secret Manager, the default unbranded
+  MSG91 OTP Widget is subscribed and web/server requests are enabled, and one
+  real provider send was accepted. The widget transport and forward migration
+  are currently uncommitted and remain `COMPONENT_COMPLETE` pending PostgreSQL,
+  candidate, provider-verify, and independent review evidence.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -229,6 +234,30 @@ candidate-runtime boundary and does not inherit historical success claims.
   the quote/window service is not exposed through current OpenAPI. No parallel
   route or out-of-order repair was introduced while the golden journey is
   stopped.
+
+## 18:20 IST Checkpoint
+
+- The MSG91 OTP Widget free plan is subscribed. The Phase 1 widget remains
+  default and unbranded: India-only, SMS-only, six digits, two resends after
+  30 seconds, no demo bypass, no provider-side user lookup, no webhook, no
+  invisible OTP, and no captcha. Its integration mode is now web/server rather
+  than mobile-SDK-only because Zapna preserves its own native OTP UI and Core
+  owns the provider call.
+- One real provider send to the approved pilot phone succeeded and returned an
+  opaque request reference. No phone, OTP, AuthKey, provider payload, or raw
+  reference is present in repository evidence.
+- Started fresh journey `phase1-pilot-golden-v3` at `candidate-runtime`. The
+  prior v2 journey remains immutable and is not reused as current proof.
+- The in-progress Core repair replaces the direct template-ID SendOTP contract
+  with MSG91 Widget send, OTP verification, access-token verification, and an
+  exact normalized-phone match. The existing native OTP screen and public
+  owner-signup contract are unchanged.
+- A forward migration adds only the private opaque widget `reqId` required for
+  provider verification; its digest remains alongside it, and the raw reference
+  is constrained, tenant/platform scoped, never logged, and never returned to
+  the app. Focused MSG91, owner-onboarding, and runtime-configuration tests
+  pass locally. Real PostgreSQL upgrade proof and the live verify receipt are
+  still pending, so this edge is not green.
 
 ## Current Independent Work
 

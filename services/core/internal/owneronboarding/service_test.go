@@ -160,9 +160,10 @@ type recordingOTPStarter struct {
 }
 
 type recordingOTPVerifier struct {
-	phones []string
-	codes  []string
-	err    error
+	challenges []string
+	phones     []string
+	codes      []string
+	err        error
 }
 
 type recordingIdentityProvisioner struct {
@@ -192,9 +193,11 @@ func (p *recordingIdentityProvisioner) ActivateInitialOwnerIdentity(
 
 func (v *recordingOTPVerifier) VerifyOTP(
 	_ context.Context,
+	challenge string,
 	phoneE164 string,
 	code string,
 ) error {
+	v.challenges = append(v.challenges, challenge)
 	v.phones = append(v.phones, phoneE164)
 	v.codes = append(v.codes, code)
 	return v.err
@@ -643,9 +646,16 @@ func TestVerifySignupOTPRequiresBoundAttemptAndPersistsOnlyDigests(t *testing.T)
 		result.State != SignupStateOTPVerified {
 		t.Fatalf("verification result = %#v", result)
 	}
-	if len(verifier.phones) != 1 || verifier.phones[0] != "+919876543210" ||
+	if len(verifier.challenges) != 1 ||
+		verifier.challenges[0] != request.OTPChallengeID ||
+		len(verifier.phones) != 1 || verifier.phones[0] != "+919876543210" ||
 		len(verifier.codes) != 1 || verifier.codes[0] != request.OTPCode {
-		t.Fatalf("provider inputs phones=%v codes=%v", verifier.phones, verifier.codes)
+		t.Fatalf(
+			"provider inputs challenges=%v phones=%v codes=%v",
+			verifier.challenges,
+			verifier.phones,
+			verifier.codes,
+		)
 	}
 	if len(store.prepareVerificationRequests) != 1 || len(store.verifiedRequests) != 1 {
 		t.Fatalf(

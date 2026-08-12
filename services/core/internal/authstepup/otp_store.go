@@ -42,10 +42,12 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 	}, func(ctx context.Context, tx db.Tx) error {
 		var tenantID sql.NullString
 		var actorID sql.NullString
+		var providerMessageRef sql.NullString
 		var providerMessageRefHash []byte
 		row := tx.QueryRow(ctx, `
 			SELECT id::text, kratos_flow_ref_hash, tenant_id::text, actor_id::text,
-			       phone_hmac, purpose, channel, status, provider_message_ref_hash,
+			       phone_hmac, purpose, channel, status, provider_message_ref,
+			       provider_message_ref_hash,
 			       risk_decision_id::text, created_at, expires_at
 			FROM auth_proof_send_decision
 			WHERE kratos_flow_ref_hash = $1
@@ -61,6 +63,7 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 			&record.Purpose,
 			&record.Channel,
 			&record.Status,
+			&providerMessageRef,
 			&providerMessageRefHash,
 			&record.RiskDecisionID,
 			&record.CreatedAt,
@@ -74,6 +77,7 @@ func (s *PostgresOTPDecisionStore) LookupOTPSendDecision(ctx context.Context, fl
 		}
 		record.TenantID = tenantID.String
 		record.ActorID = actorID.String
+		record.ProviderMessageRef = providerMessageRef.String
 		record.ProviderMessageRefHash = append([]byte(nil), providerMessageRefHash...)
 		return nil
 	})
@@ -126,6 +130,46 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendDecision(ctx context.Context, re
 }
 
 func (s *PostgresOTPDecisionStore) RecordOTPSendProviderAccepted(ctx context.Context, flowHash []byte, providerMessageRefHash []byte, expiresAt time.Time, event audit.SecurityEvent) error {
+	return s.recordOTPSendProviderAccepted(
+		ctx,
+		flowHash,
+		"",
+		providerMessageRefHash,
+		expiresAt,
+		event,
+	)
+}
+
+func (s *PostgresOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
+	ctx context.Context,
+	flowHash []byte,
+	providerMessageRef string,
+	providerMessageRefHash []byte,
+	expiresAt time.Time,
+	event audit.SecurityEvent,
+) error {
+	providerMessageRef = strings.TrimSpace(providerMessageRef)
+	if !msg91TokenPattern.MatchString(providerMessageRef) {
+		return ErrMSG91Request
+	}
+	return s.recordOTPSendProviderAccepted(
+		ctx,
+		flowHash,
+		providerMessageRef,
+		providerMessageRefHash,
+		expiresAt,
+		event,
+	)
+}
+
+func (s *PostgresOTPDecisionStore) recordOTPSendProviderAccepted(
+	ctx context.Context,
+	flowHash []byte,
+	providerMessageRef string,
+	providerMessageRefHash []byte,
+	expiresAt time.Time,
+	event audit.SecurityEvent,
+) error {
 	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
 		return ErrOTPDecisionStoreUnavailable
 	}
@@ -161,11 +205,18 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendProviderAccepted(ctx context.Con
 		tag, err := tx.Exec(ctx, `
 			UPDATE auth_proof_send_decision
 			SET status = 'sent',
-			    provider_message_ref_hash = $2,
-			    expires_at = $3
+			    provider_message_ref = NULLIF($2, ''),
+			    provider_message_ref_hash = $3,
+			    expires_at = $4
 			WHERE kratos_flow_ref_hash = $1
-			  AND status = $4
-		`, flowHash, nullableBytes(providerMessageRefHash), expiresAt, currentStatus)
+			  AND status = $5
+		`,
+			flowHash,
+			providerMessageRef,
+			nullableBytes(providerMessageRefHash),
+			expiresAt,
+			currentStatus,
+		)
 		if err != nil {
 			return err
 		}

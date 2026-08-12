@@ -152,7 +152,7 @@ type runtimeConfig struct {
 	OwnerSignupEnabled                     bool
 	MSG91OTPBaseURL                        string
 	MSG91OTPAuthKey                        string
-	MSG91OTPTemplateID                     string
+	MSG91OTPWidgetID                       string
 	OwnerSignupKratosSchemaID              string
 	OwnerSignupKratosPhoneTrait            string
 	KratosPublicURL                        string
@@ -506,7 +506,7 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		OwnerSignupEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "")),
 		MSG91OTPBaseURL:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_BASE_URL", ""),
 		MSG91OTPAuthKey:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_AUTH_KEY", ""), // #nosec G101 -- secret value comes from runtime environment.
-		MSG91OTPTemplateID:                     stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_TEMPLATE_ID", ""),
+		MSG91OTPWidgetID:                       stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_WIDGET_ID", ""),
 		OwnerSignupKratosSchemaID:              stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID", ""),
 		OwnerSignupKratosPhoneTrait:            stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_KRATOS_PHONE_TRAIT", "phone"),
 		KratosPublicURL:                        stringFromEnv(lookup, "ZAPNA_CORE_KRATOS_PUBLIC_URL", ""),
@@ -1041,9 +1041,9 @@ func newProductionOwnerSignupService(
 		return nil
 	}
 	provider, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
-		BaseURL:    config.MSG91OTPBaseURL,
-		AuthKey:    config.MSG91OTPAuthKey,
-		TemplateID: config.MSG91OTPTemplateID,
+		BaseURL:  config.MSG91OTPBaseURL,
+		AuthKey:  config.MSG91OTPAuthKey,
+		WidgetID: config.MSG91OTPWidgetID,
 	})
 	if err != nil {
 		log.Printf("V2-013 owner signup OTP provider unavailable")
@@ -4192,7 +4192,7 @@ func validateRuntimeConfig(config runtimeConfig) error {
 func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 	if !config.OwnerSignupEnabled {
 		if strings.TrimSpace(config.MSG91OTPAuthKey) != "" ||
-			strings.TrimSpace(config.MSG91OTPTemplateID) != "" ||
+			strings.TrimSpace(config.MSG91OTPWidgetID) != "" ||
 			strings.TrimSpace(config.MSG91OTPBaseURL) != "" ||
 			strings.TrimSpace(config.OwnerSignupKratosSchemaID) != "" {
 			return errors.New("MSG91 owner-signup configuration requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
@@ -4206,9 +4206,9 @@ func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 		return errors.New("ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET must contain at least 32 bytes when owner signup is enabled")
 	}
 	if _, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
-		BaseURL:    config.MSG91OTPBaseURL,
-		AuthKey:    config.MSG91OTPAuthKey,
-		TemplateID: config.MSG91OTPTemplateID,
+		BaseURL:  config.MSG91OTPBaseURL,
+		AuthKey:  config.MSG91OTPAuthKey,
+		WidgetID: config.MSG91OTPWidgetID,
 	}); err != nil {
 		return errors.New("MSG91 owner-signup OTP configuration is invalid")
 	}

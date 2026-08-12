@@ -1,6 +1,7 @@
 package authstepup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	defaultMSG91BaseURL = "https://control.msg91.com"
+	defaultMSG91BaseURL = "https://api.msg91.com"
 	maxMSG91BodyBytes   = 16 * 1024
 )
 
@@ -31,7 +32,7 @@ var (
 type MSG91OTPConfig struct {
 	BaseURL    string
 	AuthKey    string
-	TemplateID string
+	WidgetID   string
 	HTTPClient *http.Client
 }
 
@@ -42,15 +43,16 @@ type MSG91SendResult struct {
 type MSG91OTPClient struct {
 	baseURL    *url.URL
 	authKey    string
-	templateID string
+	widgetID   string
 	httpClient *http.Client
 	normalizer IndiaPhoneNormalizer
 }
 
 type msg91OTPResponse struct {
-	Type      string `json:"type"`
-	Message   string `json:"message"`
-	RequestID string `json:"request_id"`
+	Type        string `json:"type"`
+	Message     string `json:"message"`
+	RequestID   string `json:"request_id"`
+	AccessToken string `json:"access-token"`
 }
 
 func NewMSG91OTPClient(config MSG91OTPConfig) (*MSG91OTPClient, error) {
@@ -63,10 +65,13 @@ func NewMSG91OTPClient(config MSG91OTPConfig) (*MSG91OTPClient, error) {
 		parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, ErrMSG91Configuration
 	}
+	if parsed.Scheme != "https" && !isLoopbackMSG91Host(parsed.Hostname()) {
+		return nil, ErrMSG91Configuration
+	}
 	authKey := strings.TrimSpace(config.AuthKey)
-	templateID := strings.TrimSpace(config.TemplateID)
+	widgetID := strings.TrimSpace(config.WidgetID)
 	if len(authKey) < 16 || len(authKey) > 512 ||
-		!safeMSG91ConfigurationValue(templateID, 256) {
+		!safeMSG91ConfigurationValue(widgetID, 256) {
 		return nil, ErrMSG91Configuration
 	}
 	httpClient := config.HTTPClient
@@ -76,7 +81,7 @@ func NewMSG91OTPClient(config MSG91OTPConfig) (*MSG91OTPClient, error) {
 	return &MSG91OTPClient{
 		baseURL:    parsed,
 		authKey:    authKey,
-		templateID: templateID,
+		widgetID:   widgetID,
 		httpClient: httpClient,
 		normalizer: NewIndiaPhoneNormalizer(),
 	}, nil
@@ -90,13 +95,13 @@ func (c *MSG91OTPClient) SendOTP(ctx context.Context, phoneE164 string) (MSG91Se
 	if err != nil {
 		return MSG91SendResult{}, ErrMSG91Request
 	}
-	endpoint := c.endpoint("/api/v5/otp")
-	query := endpoint.Query()
-	query.Set("template_id", c.templateID)
-	query.Set("mobile", strings.TrimPrefix(phone.E164, "+"))
-	endpoint.RawQuery = query.Encode()
+	endpoint := c.endpoint("/api/v5/widget/sendOtp")
+	payload := map[string]string{
+		"widgetId":   c.widgetID,
+		"identifier": strings.TrimPrefix(phone.E164, "+"),
+	}
 
-	response, err := c.do(ctx, http.MethodPost, endpoint)
+	response, err := c.do(ctx, endpoint, payload)
 	if err != nil {
 		return MSG91SendResult{}, err
 	}
@@ -104,43 +109,87 @@ func (c *MSG91OTPClient) SendOTP(ctx context.Context, phoneE164 string) (MSG91Se
 		return MSG91SendResult{}, classifyMSG91Failure(response.Message)
 	}
 	providerRequestID := strings.TrimSpace(response.RequestID)
+	if providerRequestID == "" {
+		providerRequestID = strings.TrimSpace(response.Message)
+	}
 	if !msg91TokenPattern.MatchString(providerRequestID) {
 		return MSG91SendResult{}, ErrMSG91Unavailable
 	}
 	return MSG91SendResult{ProviderRequestID: providerRequestID}, nil
 }
 
-func (c *MSG91OTPClient) VerifyOTP(ctx context.Context, phoneE164 string, otpCode string) error {
+func (c *MSG91OTPClient) VerifyOTP(
+	ctx context.Context,
+	providerRequestID string,
+	phoneE164 string,
+	otpCode string,
+) error {
 	if c == nil || c.baseURL == nil || c.httpClient == nil {
 		return ErrMSG91Unavailable
 	}
-	phone, err := c.normalizer.Normalize(phoneE164)
+	providerRequestID = strings.TrimSpace(providerRequestID)
 	otpCode = strings.TrimSpace(otpCode)
-	if err != nil || !msg91OTPCodePattern.MatchString(otpCode) {
+	phone, err := c.normalizer.Normalize(phoneE164)
+	if !msg91TokenPattern.MatchString(providerRequestID) ||
+		err != nil ||
+		!msg91OTPCodePattern.MatchString(otpCode) {
 		return ErrMSG91Request
 	}
-	endpoint := c.endpoint("/api/v5/otp/verify")
-	query := endpoint.Query()
-	query.Set("otp", otpCode)
-	query.Set("mobile", strings.TrimPrefix(phone.E164, "+"))
-	endpoint.RawQuery = query.Encode()
+	endpoint := c.endpoint("/api/v5/widget/verifyOtp")
+	payload := map[string]string{
+		"widgetId": c.widgetID,
+		"reqId":    providerRequestID,
+		"otp":      otpCode,
+	}
 
-	response, err := c.do(ctx, http.MethodGet, endpoint)
+	response, err := c.do(ctx, endpoint, payload)
 	if err != nil {
 		return err
 	}
 	if !strings.EqualFold(strings.TrimSpace(response.Type), "success") {
 		return classifyMSG91Failure(response.Message)
 	}
+	accessToken := strings.TrimSpace(response.AccessToken)
+	if !safeMSG91AccessToken(accessToken) {
+		return ErrMSG91Unavailable
+	}
+	verified, err := c.do(
+		ctx,
+		c.endpoint("/api/v5/widget/verifyAccessToken"),
+		map[string]string{"access-token": accessToken},
+	)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(strings.TrimSpace(verified.Type), "success") {
+		return classifyMSG91Failure(verified.Message)
+	}
+	if strings.TrimSpace(verified.Message) != strings.TrimPrefix(phone.E164, "+") {
+		return ErrMSG91OTPInvalid
+	}
 	return nil
 }
 
-func (c *MSG91OTPClient) do(ctx context.Context, method string, endpoint url.URL) (msg91OTPResponse, error) {
-	request, err := http.NewRequestWithContext(ctx, method, endpoint.String(), nil)
+func (c *MSG91OTPClient) do(
+	ctx context.Context,
+	endpoint url.URL,
+	payload map[string]string,
+) (msg91OTPResponse, error) {
+	requestBody, err := json.Marshal(payload)
+	if err != nil {
+		return msg91OTPResponse{}, ErrMSG91Unavailable
+	}
+	request, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		endpoint.String(),
+		bytes.NewReader(requestBody),
+	)
 	if err != nil {
 		return msg91OTPResponse{}, ErrMSG91Unavailable
 	}
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("authkey", c.authKey)
 	response, err := c.httpClient.Do(request)
 	if err != nil {
@@ -187,4 +236,26 @@ func classifyMSG91Failure(message string) error {
 func safeMSG91ConfigurationValue(value string, maximum int) bool {
 	value = strings.TrimSpace(value)
 	return value != "" && len(value) <= maximum && !strings.ContainsAny(value, "\r\n\t")
+}
+
+func safeMSG91AccessToken(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) < 32 || len(value) > 4096 {
+		return false
+	}
+	for _, character := range value {
+		if character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '-' || character == '_' || character == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isLoopbackMSG91Host(host string) bool {
+	host = strings.TrimSpace(strings.ToLower(host))
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

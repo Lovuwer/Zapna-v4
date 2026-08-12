@@ -18,12 +18,19 @@ import (
 type InitialOwnerOTPDecisionStore interface {
 	LookupOTPSendDecision(context.Context, []byte) (authstepup.ProofSendDecisionRecord, error)
 	RecordOTPSendDecision(context.Context, authstepup.ProofSendDecisionRecord, audit.SecurityEvent) error
-	RecordOTPSendProviderAccepted(context.Context, []byte, []byte, time.Time, audit.SecurityEvent) error
+	RecordOTPSendWidgetProviderAccepted(
+		context.Context,
+		[]byte,
+		string,
+		[]byte,
+		time.Time,
+		audit.SecurityEvent,
+	) error
 }
 
 type InitialOwnerOTPProvider interface {
 	SendOTP(context.Context, string) (authstepup.MSG91SendResult, error)
-	VerifyOTP(context.Context, string, string) error
+	VerifyOTP(context.Context, string, string, string) error
 }
 
 type InitialOwnerOTP struct {
@@ -102,6 +109,9 @@ func (s *InitialOwnerOTP) SendOTP(
 			return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 		}
 		if record.Status == authstepup.ProofSendStatusSent {
+			if !safeOpaqueReference(record.ProviderMessageRef) {
+				return authstepup.OTPSendResponse{}, ErrSignupUnavailable
+			}
 			return ownerOTPSendResponse(proofFlowRef, now, record.ExpiresAt), nil
 		}
 		if record.Status != authstepup.ProofSendStatusQueued {
@@ -161,9 +171,10 @@ func (s *InitialOwnerOTP) SendOTP(
 	if err != nil {
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 	}
-	if err := s.decisionStore.RecordOTPSendProviderAccepted(
+	if err := s.decisionStore.RecordOTPSendWidgetProviderAccepted(
 		ctx,
 		proofFlowHash,
+		providerResult.ProviderRequestID,
 		providerRefHash[:],
 		expiresAt,
 		acceptedEvent,
@@ -175,13 +186,46 @@ func (s *InitialOwnerOTP) SendOTP(
 
 func (s *InitialOwnerOTP) VerifyOTP(
 	ctx context.Context,
+	proofFlowRef string,
 	phoneE164 string,
 	code string,
 ) error {
-	if s == nil || s.provider == nil {
+	if s == nil || s.decisionStore == nil || s.provider == nil || s.now == nil {
 		return authstepup.ErrMSG91Unavailable
 	}
-	return s.provider.VerifyOTP(ctx, phoneE164, code)
+	phone, err := s.normalizer.Normalize(phoneE164)
+	if err != nil {
+		return authstepup.ErrMSG91Request
+	}
+	phoneHMAC, err := s.phoneHasher.HMAC(phone)
+	if err != nil || len(phoneHMAC) != sha256.Size {
+		return authstepup.ErrMSG91Unavailable
+	}
+	proofFlowHash, err := s.refHasher.ProofFlowRefDigest(
+		strings.TrimSpace(proofFlowRef),
+	)
+	if err != nil || len(proofFlowHash) != sha256.Size {
+		return authstepup.ErrMSG91Request
+	}
+	record, err := s.decisionStore.LookupOTPSendDecision(ctx, proofFlowHash)
+	if err != nil {
+		return authstepup.ErrMSG91Unavailable
+	}
+	now := s.now().UTC().Truncate(time.Microsecond)
+	if !equalDigest(record.KratosFlowRefHash, proofFlowHash) ||
+		!equalDigest(record.PhoneHMAC, phoneHMAC) ||
+		record.Purpose != authstepup.ProofPurposeInitialOwnerSignup ||
+		record.Status != authstepup.ProofSendStatusSent ||
+		!record.ExpiresAt.After(now) ||
+		!safeOpaqueReference(record.ProviderMessageRef) {
+		return authstepup.ErrMSG91Unavailable
+	}
+	return s.provider.VerifyOTP(
+		ctx,
+		record.ProviderMessageRef,
+		phone.E164,
+		code,
+	)
 }
 
 func (s *InitialOwnerOTP) proofFlowRef(attemptID uuid.UUID) string {
