@@ -1263,3 +1263,39 @@ Exact evidence and blocker classifications are recorded under
 - Exact next action: commit one successor candidate, run the bounded independent
   high-risk edge review, build that source once on the retained worker, validate
   the pinned Kratos configuration there, and resume provider configuration.
+
+## 22:49 IST Checkpoint
+
+- Coordinator implementation continued on candidate runtime; no broad planning
+  or review loop replaced delivery work.
+- Immutable successor `f034213ca2690f735cc3f05c951e99245a714ce9` is now
+  bound to runtime-input digest
+  `7c318e9386dac31f356269b4d31d1093d9eb5df25b7340c408af2d172da30063`.
+  Its exact source archive is
+  `a7baa5c38da64d6f3f2fd8c9825b86b4d41860ce8ab742fb7cb28eb3f3466609`.
+- Durable source extraction and Core build passed. The exact candidate Core
+  image is
+  `sha256:f41ed6dd8ca2565b2c99fa7319802d58ecd0a6749644ca2428f45282930e3a01`.
+- A bounded evidence worker and a pinned-Ory runtime probe found two real
+  provider-composition blockers before deployment: Core/Kratos had no external
+  provider egress, and the generated Kratos cipher secret exceeded Ory v1.3.1's
+  32-character maximum. Both are repaired with focused regressions.
+- Provider callers now have an outbound-only network while remaining
+  unexposed. Kratos database access is revoked from `PUBLIC`; synthetic Kratos
+  TLS/key/secret authority is validated rather than inventory-only.
+- The exact pinned Ory process now accepts and starts with the candidate
+  configuration (`job-20260812T164202112Z-8d2d65f9`). The full Compose policy
+  suite is 93/93 green; focused synthetic fixture regressions are green.
+- The journey controller now supports an audited preflight candidate
+  replacement without fabricating a broken edge or consuming a repair attempt;
+  its full focused suite is 21/21 green.
+- The first full candidate-stack attempt passed Compose/source/Seaweed
+  authority and exposed a worker snapshot permission issue at OpenBao startup.
+  The source snapshot was safely made container-readable; no product state or
+  candidate bytes changed.
+- The corrected candidate lifecycle is currently active in the durable worker
+  job `job-20260812T171213586Z-4b0c031d`, compiling the pinned Seaweed patch.
+  The worker remains `RUNNING`; it has not been stopped or torn down.
+- Exact next action: consume that lifecycle receipt, prove Kratos/Core/storage
+  health and same-origin endpoints, complete candidate preflight bindings, then
+  advance directly into invite provisioning on the same candidate and state.
