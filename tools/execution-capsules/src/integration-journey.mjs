@@ -124,6 +124,7 @@ const VERIFICATION_ONLY_PREFIXES = [
   "tools/",
 ];
 const VERIFICATION_ONLY_PATHS = [
+  /^scripts\/repo\/db-gate\.ts$/,
   /^scripts\/repo\/expo-gate\.ts$/,
   /^scripts\/v2-029\/upload-rc-synthetic(?:-[^/]+)?\.ts$/,
 ];
