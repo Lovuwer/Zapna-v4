@@ -723,6 +723,14 @@ function syntheticFailureDiagnostic(
   result: SyntheticCommandResult,
 ): SyntheticFailureDiagnostic {
   const stderr = result.stderr ?? "";
+  const storageBootstrapCode = /^storage bootstrap failed: (setup|bucket_contract|head_bucket|create_bucket|delete_bucket_policy|put_bucket_acl|put_bucket_versioning|put_bucket_lifecycle|verify_bucket_acl|verify_bucket_versioning|verify_bucket_lifecycle)\s*$/im.exec(stderr)?.[1];
+  if (storageBootstrapCode !== undefined) {
+    return {
+      phase_id: step.phase_id,
+      stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
+      classification: `storage-bootstrap-${storageBootstrapCode.replaceAll("_", "-").toLowerCase()}`,
+    };
+  }
   const expectedServices = [
     "upload-cache-candidate",
     "database-authority",

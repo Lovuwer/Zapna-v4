@@ -1402,6 +1402,71 @@ test("test-up classifies the cache candidate allowlisted failure stage without r
   }
 });
 
+test("test-up classifies the storage bootstrap allowlisted failure code without retaining stderr", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-storage-bootstrap-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const secretSentinel = "sensitive-provider-detail-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.storage_policy_applied") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: `storage bootstrap failed: put_bucket_versioning\n${secretSentinel}\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "storage-bootstrap-put-bucket-versioning");
+    assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes("storage bootstrap failed"), false);
+    assert.equal(JSON.stringify(report).includes(secretSentinel), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("test-up removes the exact marked root after every startup or provisioning failure without retaining authority", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const parent = mkdtempSync(join(tmpdir(), "v2-029-rollback-red-"));
