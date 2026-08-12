@@ -328,6 +328,37 @@ test("stops at the first broken edge and requires one regression-bound candidate
   assert.equal(journey.repair_batches[0].broken_edge.stage_id, "upload");
 });
 
+test("records a first-stage preflight failure without manufacturing complete preflight evidence", () => {
+  const initial = newJourney();
+  const first = initial.stages[0];
+  assert.equal(initial.preflight.complete, false);
+  assert.throws(
+    () => recordJourneyStage(initial, {
+      stage_id: first.id,
+      status: "passed",
+      evidence: ["worker-job:unproven-preflight"],
+      identifiers: identifiers(first),
+    }, { now: initial.updated_at }),
+    /candidate preflight must be complete/i,
+  );
+
+  const blocked = recordJourneyStage(initial, {
+    stage_id: first.id,
+    status: "blocked",
+    evidence: ["worker-job:preflight-startup-failure"],
+    failure_class: "contract",
+    expected: "candidate runtime starts with every required file-backed secret",
+    observed: "candidate runtime rejects one missing file-backed secret",
+    owner: "runtime.retained-stack",
+    narrow_repair: "bind the existing secret through the deployment contract",
+  }, { now: initial.updated_at });
+
+  assert.equal(blocked.preflight.complete, false);
+  assert.equal(blocked.verdict, "BLOCKED_EDGE");
+  assert.equal(blocked.first_broken_edge?.stage_id, first.id);
+  assert.deepEqual(validateIntegrationJourney(blocked), []);
+});
+
 test("rebinds an incomplete preflight without manufacturing a broken edge or repair attempt", () => {
   let journey = newJourney();
   journey = rebindJourneyCandidate(journey, {

@@ -534,7 +534,7 @@ export function recordJourneyStage(journey, input, options = {}) {
       `BLOCKED_EDGE ${effective.first_broken_edge.stage_id} must be repaired and rebound before recording another stage`,
     );
   }
-  if (!effective.preflight?.complete) {
+  if (!effective.preflight?.complete && input?.status !== "blocked") {
     throw new Error("candidate preflight must be complete before stage evidence is recorded");
   }
   const expectedStage = nextUnpassedStage(effective);
@@ -1908,11 +1908,16 @@ function validateJourneyStateCoherence(issues, journey) {
       }
     }
   } else if (journey?.verdict === "BLOCKED_EDGE") {
-    if (!journey?.preflight?.complete
+    const initialPreflightFailure = !journey?.preflight?.complete
+      && results.length === 0
+      && next?.id === stages[0]?.id;
+    if ((!journey?.preflight?.complete && !initialPreflightFailure)
       || !journey?.first_broken_edge
       || !next
       || (journey?.edge_control !== undefined && journey.edge_control?.state !== "blocked")) {
-      issues.push("BLOCKED_EDGE requires complete preflight and the first incomplete edge");
+      issues.push(
+        "BLOCKED_EDGE requires complete preflight or a failure at the initial preflight stage, plus the first incomplete edge",
+      );
     }
   } else if (journey?.verdict === "INTEGRATION_READY") {
     if (!journey?.preflight?.complete
