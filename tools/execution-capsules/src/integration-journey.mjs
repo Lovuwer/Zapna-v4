@@ -777,6 +777,8 @@ export function continueJourneyVerificationDescendant(journey, input, options = 
     sequence: prior.length + 1,
     failure_fingerprint: edge.failure_fingerprint,
     failure_class: edge.failure_class,
+    failure_recorded_at: edge.recorded_at,
+    control_only: input?.control_only === true,
     previous_working_repo_sha: next.candidate.working_repo_sha ?? next.candidate.repo_sha,
     working_repo_sha: input.working_repo_sha,
     runtime_input_digest: binding.runtime_input_digest,
@@ -1521,9 +1523,25 @@ function validateRepairLedger(issues, journey) {
       issues.push(`repair_batches active edge attempt ${index + 1} lost its failure fingerprint`);
     }
   }
-  const duplicate = journey.edge_control.failure_fingerprints.some((failure, index, values) =>
-    values.findIndex((item) => item.fingerprint === failure.fingerprint) !== index);
-  if (duplicate && !STOPPED_VERDICTS.has(journey.verdict)) {
+  const failuresByFingerprint = new Map();
+  for (const failure of journey.edge_control.failure_fingerprints) {
+    const recorded = failuresByFingerprint.get(failure.fingerprint) ?? [];
+    recorded.push(failure);
+    failuresByFingerprint.set(failure.fingerprint, recorded);
+  }
+  const unresolvedDuplicate = [...failuresByFingerprint.entries()].some(
+    ([fingerprint, failures]) => {
+      if (failures.length < 2) return false;
+      const latestFailure = failures.at(-1);
+      return !array(journey?.verification_corrections).some((correction) =>
+        correction?.failure_fingerprint === fingerprint
+        && correction?.failure_class === latestFailure?.failure_class
+        && correction?.failure_recorded_at === latestFailure?.recorded_at
+        && (correction?.failure_class !== "infrastructure" || correction?.control_only === true)
+        && Date.parse(correction?.continued_at) > Date.parse(latestFailure?.recorded_at));
+    },
+  );
+  if (unresolvedDuplicate && !STOPPED_VERDICTS.has(journey.verdict)) {
     issues.push("a repeated failure fingerprint requires a stopped journey");
   }
   const activeFingerprint = journey?.first_broken_edge?.failure_fingerprint;
@@ -2076,6 +2094,12 @@ function validatePreflightRebindings(issues, journey) {
 
 function validateVerificationCorrections(issues, journey) {
   const counts = new Map();
+  const failuresByFingerprint = new Map();
+  for (const failure of array(journey?.edge_control?.failure_fingerprints)) {
+    const recorded = failuresByFingerprint.get(failure?.fingerprint) ?? [];
+    recorded.push(failure);
+    failuresByFingerprint.set(failure?.fingerprint, recorded);
+  }
   for (const [index, correction] of array(journey?.verification_corrections).entries()) {
     const name = `verification_corrections[${index}]`;
     if (!/^[0-9a-f]{64}$/.test(correction?.failure_fingerprint ?? "")) {
@@ -2083,6 +2107,33 @@ function validateVerificationCorrections(issues, journey) {
     }
     if (!["fixture", "evidence", "infrastructure"].includes(correction?.failure_class)) {
       issues.push(`${name}.failure_class is not eligible for verification continuation`);
+    }
+    const matchedFailures = failuresByFingerprint.get(correction?.failure_fingerprint) ?? [];
+    const matchedFailure = correction?.failure_recorded_at
+      ? matchedFailures.find((failure) =>
+          failure?.recorded_at === correction.failure_recorded_at)
+      : matchedFailures.findLast((failure) =>
+          failure?.failure_class === correction?.failure_class
+          && Date.parse(failure?.recorded_at) < Date.parse(correction?.continued_at));
+    if (!matchedFailure) {
+      issues.push(`${name} does not match a recorded failure`);
+    } else {
+      if (matchedFailure.failure_class !== correction?.failure_class) {
+        issues.push(`${name}.failure_class does not match its recorded failure`);
+      }
+      if (Date.parse(correction?.continued_at)
+        <= Date.parse(correction?.failure_recorded_at)) {
+        issues.push(`${name}.continued_at must follow its matched failure`);
+      }
+    }
+    if (correction?.failure_class === "infrastructure" && correction?.control_only !== true) {
+      issues.push(`${name} infrastructure continuation requires control_only`);
+    } else if (correction?.control_only !== undefined
+      && typeof correction.control_only !== "boolean") {
+      issues.push(`${name}.control_only must be boolean`);
+    }
+    if (correction?.failure_recorded_at !== undefined) {
+      validateTimestamp(issues, correction.failure_recorded_at, `${name}.failure_recorded_at`);
     }
     const expected = (counts.get(correction?.failure_fingerprint) ?? 0) + 1;
     counts.set(correction?.failure_fingerprint, expected);

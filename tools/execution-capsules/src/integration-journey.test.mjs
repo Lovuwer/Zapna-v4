@@ -686,6 +686,171 @@ test("continues a bounded fixture correction without rebinding byte-identical ru
   assert.equal(validateIntegrationJourney(journey).length, 0);
 });
 
+test("continues after an external intervention resolves a repeated evidence stop", () => {
+  let journey = preflight(newJourney());
+  const failure = blockedStage(journey, "evidence", "storage-policy-process-never-started");
+  const runtimeDigest = "9".repeat(64);
+  const continuation = (workingRepoSha, evidence, now) =>
+    continueJourneyVerificationDescendant(journey, {
+      working_repo_sha: workingRepoSha,
+      binding: {
+        current: true,
+        classification: "verification_only",
+        runtime_input_digest: runtimeDigest,
+        candidate_runtime_input_digest: runtimeDigest,
+        changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+      },
+      control_only: true,
+      state_evidence: "empty-pilot-state-readback-v1",
+      state_checkpoint_digest: "8".repeat(64),
+      evidence: [evidence],
+      resume_command: "resume candidate runtime source snapshot",
+    }, { now });
+
+  journey = recordJourneyStage(journey, failure, {
+    now: "2026-08-09T00:02:00.000Z",
+  });
+  journey = continuation(
+    "c".repeat(40),
+    "allowlisted-storage-diagnostic",
+    "2026-08-09T00:03:00.000Z",
+  );
+  journey = recordJourneyStage(journey, failure, {
+    now: "2026-08-09T00:04:00.000Z",
+  });
+  assert.equal(journey.verdict, "STALLED");
+  assert.equal(journey.edge_control.stop_reason, "same_failure_fingerprint_twice");
+  const forgedWithoutLaterIntervention = structuredClone(journey);
+  forgedWithoutLaterIntervention.verdict = "INTEGRATION_READY";
+  forgedWithoutLaterIntervention.first_broken_edge = null;
+  forgedWithoutLaterIntervention.edge_control.state = "active";
+  forgedWithoutLaterIntervention.edge_control.stop_reason = null;
+  forgedWithoutLaterIntervention.edge_control.stopped_at = null;
+  assert.equal(
+    validateIntegrationJourney(forgedWithoutLaterIntervention).some((issue) =>
+      issue.includes("repeated failure fingerprint")),
+    true,
+  );
+  forgedWithoutLaterIntervention.verification_corrections[0].continued_at =
+    "2026-08-09T00:05:01+14:00";
+  assert.equal(
+    validateIntegrationJourney(forgedWithoutLaterIntervention).some((issue) =>
+      issue.includes("must follow its matched failure")),
+    true,
+  );
+
+  journey = continuation(
+    "d".repeat(40),
+    "docker-disk-recovered-and-candidate-images-pretagged",
+    "2026-08-09T00:05:00.000Z",
+  );
+
+  assert.equal(journey.verdict, "INTEGRATION_READY");
+  assert.equal(journey.first_broken_edge, null);
+  assert.equal(journey.verification_corrections.length, 2);
+  assert.equal(journey.verification_corrections[1].control_only, true);
+  assert.equal(
+    journey.verification_corrections[1].failure_recorded_at,
+    "2026-08-09T00:04:00.000Z",
+  );
+  assert.equal(journey.edge_control.state, "active");
+  assert.equal(validateIntegrationJourney(journey).length, 0);
+  const forgedEarlierFailureBinding = structuredClone(journey);
+  forgedEarlierFailureBinding.verification_corrections[1].failure_recorded_at =
+    "2026-08-09T00:02:00.000Z";
+  assert.equal(
+    validateIntegrationJourney(forgedEarlierFailureBinding).some((issue) =>
+      issue.includes("repeated failure fingerprint")),
+    true,
+  );
+});
+
+test("rejects forged verification corrections for product and uncontrolled infrastructure failures", () => {
+  let product = preflight(newJourney());
+  const productFailure = blockedStage(product, "product", "provider-contract-is-broken");
+  product = recordJourneyStage(product, productFailure, {
+    now: "2026-08-09T00:02:00.000Z",
+  });
+  const productFingerprint = product.first_broken_edge.failure_fingerprint;
+  product.edge_control.failure_fingerprints.push({
+    fingerprint: productFingerprint,
+    failure_class: "product",
+    recorded_at: "2026-08-09T00:03:00.000Z",
+  });
+  product.first_broken_edge.recorded_at = "2026-08-09T00:03:00.000Z";
+  product.verdict = "STALLED";
+  product.edge_control.state = "stalled";
+  product.edge_control.stop_reason = "same_failure_fingerprint_twice";
+  product.edge_control.stopped_at = "2026-08-09T00:03:00.000Z";
+  product.updated_at = "2026-08-09T00:03:00.000Z";
+  const forgedProduct = structuredClone(product);
+  forgedProduct.verification_corrections.push({
+    sequence: 1,
+    failure_fingerprint: productFingerprint,
+    failure_class: "fixture",
+    failure_recorded_at: "2026-08-09T00:03:00.000Z",
+    control_only: false,
+    previous_working_repo_sha: "b".repeat(40),
+    working_repo_sha: "c".repeat(40),
+    runtime_input_digest: "9".repeat(64),
+    changed_paths: ["tools/execution-capsules/src/integration-journey.test.mjs"],
+    journal_checkpoint_digest: "7".repeat(64),
+    prior_state_checkpoint_digest: "8".repeat(64),
+    state_checkpoint_digest: "8".repeat(64),
+    state_evidence: "unchanged-pilot-state",
+    evidence: ["forged-product-continuation"],
+    resume_command: "resume candidate runtime source snapshot",
+    continued_at: "2026-08-09T00:04:00.000Z",
+  });
+  forgedProduct.verdict = "INTEGRATION_READY";
+  forgedProduct.first_broken_edge = null;
+  forgedProduct.edge_control.state = "active";
+  forgedProduct.edge_control.stop_reason = null;
+  forgedProduct.edge_control.stopped_at = null;
+  assert.equal(
+    validateIntegrationJourney(forgedProduct).some((issue) =>
+      issue.includes("failure_class does not match")),
+    true,
+  );
+
+  let infrastructure = preflight(newJourney());
+  infrastructure = recordJourneyStage(
+    infrastructure,
+    blockedStage(infrastructure, "infrastructure", "supervisor-child-is-dead"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  const forgedInfrastructure = structuredClone(infrastructure);
+  const infrastructureFingerprint = infrastructure.first_broken_edge.failure_fingerprint;
+  forgedInfrastructure.verification_corrections.push({
+    sequence: 1,
+    failure_fingerprint: infrastructureFingerprint,
+    failure_class: "infrastructure",
+    failure_recorded_at: "2026-08-09T00:02:00.000Z",
+    control_only: false,
+    previous_working_repo_sha: "b".repeat(40),
+    working_repo_sha: "c".repeat(40),
+    runtime_input_digest: "9".repeat(64),
+    changed_paths: ["tools/execution-capsules/src/integration-journey.test.mjs"],
+    journal_checkpoint_digest: "7".repeat(64),
+    prior_state_checkpoint_digest: "8".repeat(64),
+    state_checkpoint_digest: "8".repeat(64),
+    state_evidence: "unchanged-pilot-state",
+    evidence: ["forged-infrastructure-continuation"],
+    resume_command: "resume candidate runtime source snapshot",
+    continued_at: "2026-08-09T00:03:00.000Z",
+  });
+  forgedInfrastructure.verdict = "INTEGRATION_READY";
+  forgedInfrastructure.first_broken_edge = null;
+  forgedInfrastructure.edge_control.state = "active";
+  forgedInfrastructure.edge_control.stop_reason = null;
+  forgedInfrastructure.edge_control.stopped_at = null;
+  assert.equal(
+    validateIntegrationJourney(forgedInfrastructure).some((issue) =>
+      issue.includes("requires control_only")),
+    true,
+  );
+});
+
 test("verification continuation refuses product and runtime-affecting corrections", () => {
   let journey = preflight(newJourney());
   journey = recordJourneyStage(
