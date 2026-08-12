@@ -1,5 +1,6 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import process from "node:process";
 import { createRequire } from "node:module";
@@ -19,7 +20,7 @@ import {
 import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, syntheticNetworkSubnetEnvironment, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
 import { executeOpenBaoProvision } from "./upload-rc-operator.ts";
-import { type FixedCommand, type FixedCommandResult, runFixedCommand, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
+import { type FixedCommand, type FixedCommandResult, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
 import { operatorReport, type OperatorPhase, type OperatorReport, writeOperatorReportFile } from "./upload-rc-report.ts";
 import { parseAttendedOpenBaoInput } from "./upload-rc-secrets.ts";
 import {
@@ -63,14 +64,25 @@ export type SyntheticRuntimeContext = {
 };
 
 type SyntheticStackDependencies = {
-  run: (command: FixedCommand) => FixedCommandResult;
+  run: (command: FixedCommand) => SyntheticCommandResult;
   provisionOpenBao: typeof executeOpenBaoProvision;
   removeRoot: (path: string) => void;
   verifyComposeOverride: (baseComposePath: string, testComposePath: string, syntheticRoot: string) => SyntheticOverrideReport;
 };
 
+type SyntheticCommandResult = FixedCommandResult & {
+  stderr?: string;
+  stderrSHA256?: string;
+};
+
+type SyntheticFailureDiagnostic = {
+  phase_id: string;
+  stderr_sha256: string;
+  classification: string;
+};
+
 const defaultSyntheticStackDependencies: SyntheticStackDependencies = {
-  run: runFixedCommand,
+  run: runSyntheticFixedCommand,
   provisionOpenBao: executeOpenBaoProvision,
   removeRoot: (path) => rmSync(path, { recursive: true }),
   verifyComposeOverride: renderSyntheticComposeOverride,
@@ -203,11 +215,15 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     options.repoRoot,
     (path) => callback(syntheticComposeTarget(options, canonicalRoot, [path])),
   );
+  let failureDiagnostic: SyntheticFailureDiagnostic | undefined;
   const runComposeRequired = (phaseID: string, profiles: readonly string[], tail: string[]): FixedCommandResult =>
     withMergedAuthority((target) => runRequired(
       active.run,
       phases,
       syntheticComposeCommand(target, environment, phaseID, profiles, tail),
+      (step, result) => {
+        failureDiagnostic = syntheticFailureDiagnostic(step, result);
+      },
     ));
   const runComposeVerified = <T>(
     phaseID: string,
@@ -342,7 +358,14 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     phases.push(resultPhase("synthetic.rollback_stack_stopped", stopped.exitCode));
     const removed = stopped.exitCode === 0 && removeValidatedFixtureRoot(canonicalRoot, options.repoRoot, active.removeRoot);
     phases.push({ phase_id: "synthetic.rollback_secrets_removed", ok: removed, exit_code: removed ? 0 : 1 });
-    const report = syntheticOperatorReport("test-up", phases, syntheticInstanceID);
+    const report = syntheticOperatorReport(
+      "test-up",
+      phases,
+      syntheticInstanceID,
+      undefined,
+      undefined,
+      failureDiagnostic,
+    );
     writeOperatorReportFile(reportTarget.path, report);
     return report;
   }
@@ -582,19 +605,46 @@ export function syntheticComposeCommand(target: ComposeTarget, environment: Node
   };
 }
 
-function runRequired(run: SyntheticStackDependencies["run"], phases: OperatorPhase[], step: FixedCommand): FixedCommandResult {
+function runRequired(
+  run: SyntheticStackDependencies["run"],
+  phases: OperatorPhase[],
+  step: FixedCommand,
+  onFailure?: (step: FixedCommand, result: SyntheticCommandResult) => void,
+): SyntheticCommandResult {
   const result = safeRun(run, step);
   phases.push(resultPhase(step.phase_id, result.exitCode));
-  if (result.exitCode !== 0) throw new Error("synthetic phase failed");
+  if (result.exitCode !== 0) {
+    onFailure?.(step, result);
+    throw new Error("synthetic phase failed");
+  }
   return result;
 }
 
-function safeRun(run: SyntheticStackDependencies["run"], step: FixedCommand): FixedCommandResult {
+function safeRun(run: SyntheticStackDependencies["run"], step: FixedCommand): SyntheticCommandResult {
   try {
     return run(step);
   } catch {
     return { exitCode: 1, stdout: "" };
   }
+}
+
+export function runSyntheticFixedCommand(command: FixedCommand): SyntheticCommandResult {
+  const result = spawnSync(command.executable, command.argv, {
+    encoding: "utf8",
+    input: command.input,
+    env: command.environment,
+    maxBuffer: maximumSyntheticFixtureBytes,
+    shell: false,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const stdout = result.stdout ?? "";
+  const stderr = result.stderr ?? "";
+  return {
+    exitCode: result.status ?? 1,
+    stdout: stdout.length <= maximumSyntheticFixtureBytes ? stdout : "",
+    stderr: stderr.length <= maximumSyntheticFixtureBytes ? stderr : "",
+    stderrSHA256: createHash("sha256").update(stderr, "utf8").digest("hex"),
+  };
 }
 
 function runVerifiedPhase<T>(run: SyntheticStackDependencies["run"], phases: OperatorPhase[], step: FixedCommand, verify: (stdout: string) => T): T {
@@ -620,16 +670,57 @@ function syntheticOperatorReport(
   syntheticInstanceID: string | undefined,
   seaweedRuntimeProof?: SeaweedRuntimeProof,
   syntheticAuthorityProof?: SyntheticAuthorityProof,
+  failureDiagnostic?: SyntheticFailureDiagnostic,
 ): OperatorReport & {
   seaweed_runtime_proof?: SeaweedRuntimeProof;
   synthetic_authority_proof?: SyntheticAuthorityProof;
+  failure_diagnostic?: SyntheticFailureDiagnostic;
 } {
   const report = operatorReport(command, phases, syntheticInstanceID === undefined ? {} : { syntheticInstanceID });
-  if (seaweedRuntimeProof === undefined || syntheticAuthorityProof === undefined) return report;
+  if (seaweedRuntimeProof === undefined || syntheticAuthorityProof === undefined) {
+    return failureDiagnostic === undefined ? report : { ...report, failure_diagnostic: failureDiagnostic };
+  }
   return {
     ...report,
     seaweed_runtime_proof: requireSeaweedRuntimeProof(seaweedRuntimeProof),
     synthetic_authority_proof: requireSyntheticAuthorityProof(syntheticAuthorityProof),
+  };
+}
+
+function syntheticFailureDiagnostic(
+  step: FixedCommand,
+  result: SyntheticCommandResult,
+): SyntheticFailureDiagnostic {
+  const stderr = result.stderr ?? "";
+  const expectedServices = [
+    "upload-cache-candidate",
+    "database-authority",
+    "database-baseline",
+    "database-migrate",
+    "storage-ingress",
+    "kratos-migrate",
+    "variant-cache",
+    "openbao",
+    "postgres",
+    "kratos",
+    "seaweed",
+    "clamd",
+    "core",
+  ];
+  const service = expectedServices.find((name) =>
+    new RegExp(`(?:service\\s+["']?${name}["']?|container\\s+[^\\s]*${name}[^\\s]*)`, "i").test(stderr)
+  );
+  const reason = /unhealthy/i.test(stderr)
+    ? "unhealthy"
+    : /(?:exited|didn['’]?t complete successfully)/i.test(stderr)
+      ? "exited"
+      : /dependency failed to start/i.test(stderr)
+        ? "dependency-start-failed"
+        : "command-failed";
+  return {
+    phase_id: step.phase_id,
+    stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
+    classification: service === undefined ? reason : `service:${service}:${reason}`,
   };
 }
 

@@ -1195,7 +1195,12 @@ test("test-up retains validated retry authority when rollback stack teardown fai
           return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
         }
         if (command.phase_id === "synthetic.openbao_started") {
-          return { exitCode: 17, stdout: `startup failure ${secretSentinel} ${secretsRoot}` };
+          return {
+            exitCode: 17,
+            stdout: `startup failure ${secretSentinel} ${secretsRoot}`,
+            stderr: `dependency failed to start: container candidate-openbao-1 is unhealthy ${secretSentinel}`,
+            stderrSHA256: "a".repeat(64),
+          };
         }
         if (command.phase_id === "synthetic.rollback_stack_stopped") {
           return { exitCode: 29, stdout: `rollback failure ${secretSentinel} ${repoRoot}` };
@@ -1224,6 +1229,11 @@ test("test-up retains validated retry authority when rollback stack teardown fai
     ]);
     assert.equal(existsSync(secretsRoot), true);
     assert.equal(synthetic.validateSyntheticFixtureRoot(secretsRoot, repoRoot, false), secretsRoot);
+    assert.deepEqual(report.failure_diagnostic, {
+      phase_id: "synthetic.openbao_started",
+      stderr_sha256: "a".repeat(64),
+      classification: "service:openbao:unhealthy",
+    });
 
     const retained = readFileSync(reportPath, "utf8");
     for (const forbidden of [secretSentinel, secretsRoot, repoRoot, compose, testCompose, "startup failure", "rollback failure"]) {
@@ -1232,6 +1242,19 @@ test("test-up retains validated retry authority when rollback stack teardown fai
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test("fixed command runner captures bounded stderr separately from stdout", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const result = synthetic.runSyntheticFixedCommand({
+    phase_id: "synthetic.diagnostic.test",
+    executable: process.execPath,
+    argv: ["-e", "process.stdout.write('safe-out'); process.stderr.write('safe-error'); process.exit(7)"],
+  });
+  assert.equal(result.exitCode, 7);
+  assert.equal(result.stdout, "safe-out");
+  assert.equal(result.stderr, "safe-error");
+  assert.match(result.stderrSHA256, /^[a-f0-9]{64}$/);
 });
 
 test("test-up removes the exact marked root after every startup or provisioning failure without retaining authority", async () => {
