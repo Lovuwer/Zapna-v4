@@ -1,24 +1,26 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 12:07 IST
+Last updated: 2026-08-12 13:07 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `0a9becc338d4a3d64d9a872d34ad361cb802f408`
+- Repository HEAD: `4d48e43a08abf9b4279a01fc4a32636a418b7792`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `0a9becc338d4a3d64d9a872d34ad361cb802f408`.
+  `4d48e43a08abf9b4279a01fc4a32636a418b7792`.
 - The repository now has one executable 16-stage candidate-bound definition:
   `phase1-pilot-golden.v1.json`. It covers runtime binding through the same
   customer's final delivered status and retains every server-issued identity.
-- The golden journey is not yet started. Its first independently verified
-  precondition failure is `candidate-runtime`: the retained VM runs an older
-  Core image and has no Kratos process, while the placeholder public API and
-  identity hostnames do not resolve. The next action is to bind the journey to
-  this candidate and deploy one reproducible runtime, not to repeat a stopped
-  import or authentication command.
+- The golden journey is active as `phase1-pilot-golden-v1`, bound to the latest
+  candidate, and remains at its first stage, `candidate-runtime`. The exact
+  candidate Core image builds successfully. The retained synthetic database is
+  not reusable: it is missing the accepted owner-to-migrator membership and the
+  authority command correctly refuses to repair that privilege drift in place.
+  No pilot product state has been written. A clean isolated replacement is
+  being established through the repository baseline, authority, and migration
+  commands before Core/Kratos start.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -77,6 +79,28 @@ candidate-runtime boundary and does not inherit historical success claims.
 - Confirmed that repository component success is not live-product success:
   the retained cloud VM is running an old Core image and no Kratos container.
   This is now the first boundary to repair on the golden candidate.
+
+## 13:07 IST Checkpoint
+
+- Started `phase1-pilot-golden-v1` with the real workbook
+  `C:\Users\Joel\Downloads\ITEMS NEW.xlsx` recorded by sanitized reference,
+  byte size, and SHA-256. The journey has no completed product stage yet.
+- Made the three mobile apps candidate-configurable instead of hardcoding their
+  runtime endpoint. Customer HTTP remains restricted to localhost and the
+  Android emulator alias; focused configuration/security tests and typechecks
+  pass.
+- Built exact candidate image `zapna/phase1-core:4d48e43a` on the retained
+  worker. Worker receipt `job-20260812T072121438Z-52c078bf` passed.
+- Diagnosed and fixed two reproducible packaging/authority defects: the image
+  now content-binds executable modes for migration entrypoints, and migration
+  authority accepts the additive route-registry head `202608100019`. Focused
+  authority tests and the V2-029 image/security gate pass.
+- Proved the older retained DB is privilege-drifted rather than weakening the
+  authority contract or issuing a manual database grant. Its volume is
+  preserved. A clean isolated Postgres deployment was started, but its first
+  init attempt failed before schema/product state because remote source and app
+  secret files were mode `0600`. The next action is the content-bound
+  deployment-material retry, then official baseline → authority → migration.
 
 ## Current Independent Work
 
