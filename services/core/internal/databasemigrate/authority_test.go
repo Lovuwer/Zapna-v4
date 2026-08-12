@@ -45,6 +45,20 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 	}
 }
 
+func TestOwnerBootstrapAuthorityCurrentHeadIncludesOwnerOperatorRouteRegistry(t *testing.T) {
+	const ownerOperatorRouteRegistryMigration int64 = 202608100019
+	if ownerBootstrapAuthorityCurrentHead != ownerOperatorRouteRegistryMigration {
+		t.Fatalf(
+			"owner bootstrap authority head = %d, want route registry migration %d",
+			ownerBootstrapAuthorityCurrentHead,
+			ownerOperatorRouteRegistryMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(ownerOperatorRouteRegistryMigration) {
+		t.Fatal("owner/operator route-registry head is not an accepted authority boundary")
+	}
+}
+
 func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
 	for _, test := range []struct {

@@ -72,7 +72,7 @@ var ownerOnboardingAuthCutoverRelations = []string{
 
 const ownerBootstrapAuthorityMigrationVersion int64 = 202608100013
 const ownerBootstrapAuthorityLegacyHead int64 = 202608030050
-const ownerBootstrapAuthorityCurrentHead int64 = 202608100018
+const ownerBootstrapAuthorityCurrentHead int64 = 202608100019
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
