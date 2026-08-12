@@ -1418,7 +1418,10 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signup, err := NewSignupService(store, hmacKey, otp)
+	signup, err := NewSignupService(&diagnosticOwnerSignupStore{
+		PostgresStore: store,
+		t:             t,
+	}, hmacKey, otp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1499,6 +1502,33 @@ type ambiguousOwnerOTPDecisionStore struct {
 	store       InitialOwnerOTPDecisionStore
 	failAccept  bool
 	acceptError error
+}
+
+type diagnosticOwnerSignupStore struct {
+	*PostgresStore
+	t *testing.T
+}
+
+func (s *diagnosticOwnerSignupStore) PrepareSignupAttempt(
+	ctx context.Context,
+	request PrepareSignupAttemptRequest,
+) (SignupAttempt, error) {
+	attempt, err := s.PostgresStore.PrepareSignupAttempt(ctx, request)
+	if err != nil {
+		s.t.Logf("owner_signup_stage=prepare_attempt error_type=%T error=%v", err, err)
+	}
+	return attempt, err
+}
+
+func (s *diagnosticOwnerSignupStore) MarkSignupOTPSent(
+	ctx context.Context,
+	request MarkSignupOTPSentRequest,
+) error {
+	err := s.PostgresStore.MarkSignupOTPSent(ctx, request)
+	if err != nil {
+		s.t.Logf("owner_signup_stage=mark_sent error_type=%T error=%v", err, err)
+	}
+	return err
 }
 
 func (s *ambiguousOwnerOTPDecisionStore) LookupOTPSendDecision(
