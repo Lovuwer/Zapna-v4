@@ -281,7 +281,7 @@ test("rejects an invalid vertical integration skill rule", async () => {
   );
 });
 
-test("project agent profiles keep Luna read-only and avoid automatic max effort", async () => {
+test("project agent profiles bound nested Luna evidence calls and avoid automatic max effort", async () => {
   const policy = await loadAgentRoutingPolicy(repositoryRoot);
   const serialized = JSON.stringify(policy);
   assert.equal(serialized.includes('"max"'), false);
@@ -294,12 +294,31 @@ test("project agent profiles keep Luna read-only and avoid automatic max effort"
   assert.match(lunaProfile, /model = "gpt-5\.6-luna"/);
   assert.match(lunaProfile, /sandbox_mode = "read-only"/);
   assert.doesNotMatch(lunaProfile, /workspace-write/);
+  assert.match(lunaProfile, /Do not edit/i);
+  assert.match(lunaProfile, /choose architecture/i);
+  assert.match(lunaProfile, /approve work or\s+readiness/i);
   assert.match(lunaProfile, /delegate work/i);
   assert.match(lunaProfile, /spawn child agents/i);
+  assert.match(lunaProfile, /multi_agent = false/);
 
   const projectConfig = await readFile(join(repositoryRoot, ".codex", "config.toml"), "utf8");
   assert.match(projectConfig, /\[agents\]/);
   assert.match(projectConfig, /max_concurrent_threads_per_session = 2/);
+
+  const parentProfiles = [
+    ["zapna-implementer.toml", "gpt-5\\.6-terra", /coordinator remains the primary\s+implementer/i],
+    ["zapna-reviewer.toml", "gpt-5\\.6-terra", /retains the review verdict/i],
+    ["zapna-critical-reviewer.toml", "gpt-5\\.6-sol", /retains the review verdict/i],
+    ["zapna-adjudicator.toml", "gpt-5\\.6-sol", /retains the adjudication conclusion/i],
+  ];
+  for (const [file, model, parentResponsibility] of parentProfiles) {
+    const profile = await readFile(join(repositoryRoot, ".codex", "agents", file), "utf8");
+    assert.match(profile, new RegExp(`model = "${model}"`));
+    assert.match(profile, /at most one read-only[\s\S]*zapna-evidence-worker/i);
+    assert.match(profile, /global\s+two-thread envelope/i);
+    assert.match(profile, parentResponsibility);
+    assert.match(profile, /multi_agent = true/);
+  }
 
   const adjudicatorProfile = await readFile(
     join(repositoryRoot, ".codex", "agents", "zapna-adjudicator.toml"),

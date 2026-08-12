@@ -317,7 +317,15 @@
       "required_state": "Core, PostgreSQL, Kratos, MSG91, upload storage, scanner, operator host, Google configuration, and mobile endpoints are healthy and bound to the candidate",
       "auth_target_version_retry": "source SHA, artifact digest, migration head, client digest, configuration digest, TLS endpoint, and supervisor health are recorded before product actions",
       "success_probe": "public health, Kratos readiness, operator host, and emulator endpoints answer from the exact candidate with persisted storage reset through supported commands",
-      "stable_failure": "build, migration, endpoint, certificate, provider, process, or fixture failure is attributable before any product state changes"
+      "stable_failure": "build, migration, endpoint, certificate, provider, process, or fixture failure is attributable before any product state changes",
+      "checks": [
+        { "id": "source-snapshot", "success_probe": "the source snapshot and runtime-input digest match the candidate" },
+        { "id": "artifact-build", "success_probe": "the immutable Core and mobile artifacts are built from that runtime input" },
+        { "id": "migration-authority", "success_probe": "the candidate database reaches the exact migration head through accepted authority" },
+        { "id": "provider-configuration", "success_probe": "Kratos, MSG91, Google, storage, and scanner configuration resolve without exposing secrets" },
+        { "id": "retained-services", "success_probe": "Core, dependencies, supervisors, and child processes are healthy" },
+        { "id": "client-endpoints", "success_probe": "operator, browser, and zapna_pixel clients reach the same candidate" }
+      ]
     },
     {
       "id": "owner-bootstrap",
@@ -341,7 +349,14 @@
       "required_state": "one deployment-provisioned invitation is pending for the approved pilot phone and supermarket record",
       "auth_target_version_retry": "invite digest, phone binding, OTP proof, idempotency identity, and bootstrap transaction remain server bound",
       "success_probe": "the invite is consumed exactly once and the owner session reads the same tenant, store, and sole outlet",
-      "stable_failure": "invalid, expired, reused, mismatched, or partially committed bootstrap fails without a public signup path"
+      "stable_failure": "invalid, expired, reused, mismatched, or partially committed bootstrap fails without a public signup path",
+      "checks": [
+        { "id": "invite-provisioned", "success_probe": "one deployment-provisioned invitation exists for the approved pilot" },
+        { "id": "owner-otp-started", "success_probe": "MSG91 accepts one server-bound owner challenge" },
+        { "id": "owner-otp-verified", "success_probe": "the real phone proof verifies against the same invitation and challenge" },
+        { "id": "bootstrap-committed", "success_probe": "owner, tenant, store, outlet, membership, and leaves commit atomically" },
+        { "id": "owner-session-resolved", "success_probe": "the owner session reads the same server-issued bootstrap identifiers" }
+      ]
     },
     {
       "id": "store-outlet-configuration",
@@ -365,7 +380,15 @@
       "required_state": "the authenticated owner resolves exactly one setup-state store and outlet",
       "auth_target_version_retry": "actor, tenant, store, outlet, expected versions, fresh step-up, and integer-paise configuration are server bound",
       "success_probe": "refresh returns the same configured outlet address, radius, hours or windows, minimum, and delivery fee from Core",
-      "stable_failure": "wrong owner, tenant, version, stale step-up, invalid radius, or invalid money fails without partial configuration"
+      "stable_failure": "wrong owner, tenant, version, stale step-up, invalid radius, or invalid money fails without partial configuration",
+      "checks": [
+        { "id": "operator-workspace", "success_probe": "the owner resolves the sole setup-state store and outlet" },
+        { "id": "store-settings", "success_probe": "legal, support, address, and operating facts persist" },
+        { "id": "serviceability-policy", "success_probe": "the pilot outlet pin and delivery radius persist" },
+        { "id": "commercial-configuration", "success_probe": "minimum and delivery fee persist in integer paise" },
+        { "id": "delivery-windows", "success_probe": "the active outlet delivery window policy persists" },
+        { "id": "settings-readback", "success_probe": "refresh returns every configured fact from Core" }
+      ]
     },
     {
       "id": "staff-provisioning",
@@ -388,7 +411,12 @@
       "required_state": "the owner, pilot tenant, and outlet exist and the three deployment-supplied staff phones are approved",
       "auth_target_version_retry": "phone binding, role, outlet assignment, Kratos identity, capability leaves, and idempotency identity remain server bound",
       "success_probe": "operator, picker, and rider each authenticate and resolve only their own active pilot capability context",
-      "stable_failure": "duplicate phone, wrong role, inactive assignment, cross-tenant scope, or identity-provider failure rolls back safely"
+      "stable_failure": "duplicate phone, wrong role, inactive assignment, cross-tenant scope, or identity-provider failure rolls back safely",
+      "checks": [
+        { "id": "staff-identities", "success_probe": "individual operator, picker, and rider identities are provisioned" },
+        { "id": "staff-capabilities", "success_probe": "each staff identity receives only exact role and outlet leaves" },
+        { "id": "staff-sessions", "success_probe": "all three staff sessions resolve their own server context" }
+      ]
     },
     {
       "id": "workbook-upload-scan",
@@ -413,7 +441,13 @@
       "required_state": "the real workbook is readable, supported, formula-safe, and bound to the configured pilot outlet",
       "auth_target_version_retry": "tenant, outlet, upload kind, digest, size, metadata, scanner state, and finalize idempotency are server bound",
       "success_probe": "the exact upload becomes scan-clean and ready while retaining the workbook product, integer-paise price, and real stock evidence",
-      "stable_failure": "unsafe content, unsupported workbook, digest mismatch, scanner failure, or expired upload is explicit and creates no import"
+      "stable_failure": "unsafe content, unsupported workbook, digest mismatch, scanner failure, or expired upload is explicit and creates no import",
+      "checks": [
+        { "id": "workbook-upload-created", "success_probe": "Core issues one private stock-workbook upload" },
+        { "id": "workbook-transferred", "success_probe": "the exact real workbook bytes and digest reach private storage" },
+        { "id": "workbook-finalized", "success_probe": "metadata and finalize state bind to the upload" },
+        { "id": "workbook-scan-ready", "success_probe": "the upload becomes scan-clean and ready" }
+      ]
     },
     {
       "id": "catalog-parse-map",
@@ -442,7 +476,14 @@
       "required_state": "the scan-clean upload is unmodified and the operator session has the exact import and mapping capabilities",
       "auth_target_version_retry": "upload, parse run, mapping run, server-issued profile, source evidence, and target version remain distinct and bound",
       "success_probe": "the product, price, and stock appear in typed staged rows with a server-issued profile accepted for the import run",
-      "stable_failure": "parse rejection, missing column, ambiguous mapping, stale target, or capability denial is explicit and publishes nothing"
+      "stable_failure": "parse rejection, missing column, ambiguous mapping, stale target, or capability denial is explicit and publishes nothing",
+      "checks": [
+        { "id": "parse-run", "success_probe": "the scan-clean workbook produces one parse run" },
+        { "id": "staged-rows", "success_probe": "typed rows retain the real product, price, and stock" },
+        { "id": "mapping-run", "success_probe": "one mapping run is issued for that parse run" },
+        { "id": "mapping-profile", "success_probe": "operator review produces a distinct server-issued profile" },
+        { "id": "import-run", "success_probe": "the accepted profile creates the bound import run" }
+      ]
     },
     {
       "id": "catalog-review-publish",
@@ -471,7 +512,15 @@
       "required_state": "all staged rows have explicit decisions and validation has no blocking issue",
       "auth_target_version_retry": "actor, resource, profile, decision set, preview digest, stock observation, fresh step-up, and idempotency key are server bound",
       "success_probe": "one apply ledger publishes the exact product, listing, price, and stock while image-pending state remains hidden",
-      "stable_failure": "stale decision, validation error, preview mismatch, stock conflict, or duplicate-key mismatch commits nothing"
+      "stable_failure": "stale decision, validation error, preview mismatch, stock conflict, or duplicate-key mismatch commits nothing",
+      "checks": [
+        { "id": "row-decisions", "success_probe": "every staged row has an explicit operator decision" },
+        { "id": "import-validation", "success_probe": "validation returns no blocking issue" },
+        { "id": "apply-preview", "success_probe": "the preview digest binds decisions and stock observation" },
+        { "id": "protected-approval", "success_probe": "fresh step-up approves that exact preview" },
+        { "id": "atomic-apply", "success_probe": "one transaction writes product, listing, price, stock, and ledger" },
+        { "id": "published-confirmation", "success_probe": "readback confirms the same import output while image-pending stays hidden" }
+      ]
     },
     {
       "id": "image-catalog-visibility",
@@ -499,7 +548,13 @@
       "required_state": "the published listing has active publication intent but remains hidden until a clean processed primary image is attached",
       "auth_target_version_retry": "image digest, upload kind, scanner state, listing version, publication intent, and attachment idempotency remain server bound",
       "success_probe": "customer list, search, and PDP return the same product, safe image, exact price, available stock, and orderable state",
-      "stable_failure": "missing, unsafe, unprocessed, stale, or mismatched image keeps the listing hidden and nonorderable"
+      "stable_failure": "missing, unsafe, unprocessed, stale, or mismatched image keeps the listing hidden and nonorderable",
+      "checks": [
+        { "id": "image-upload", "success_probe": "one real product image is uploaded for the imported listing" },
+        { "id": "image-safety", "success_probe": "scanner and processing mark the primary image safe" },
+        { "id": "image-attachment", "success_probe": "the safe variant attaches to the same listing" },
+        { "id": "customer-catalogue-read", "success_probe": "customer list, search, and detail return the exact visible listing" }
+      ]
     },
     {
       "id": "customer-session",
@@ -523,7 +578,14 @@
       "required_state": "Expo Go runs the candidate donor UI and the approved pilot customer phone can receive MSG91 OTP",
       "auth_target_version_retry": "phone, OTP purpose, Kratos flow, session token, customer registration, surface, and device proof remain server bound",
       "success_probe": "Agent Device completes OTP and the app resolves the server-issued customer actor without guest or fake login fallback",
-      "stable_failure": "invalid OTP, provider outage, missing customer registration, wrong surface, or proof mismatch fails closed with a recoverable UI"
+      "stable_failure": "invalid OTP, provider outage, missing customer registration, wrong surface, or proof mismatch fails closed with a recoverable UI",
+      "checks": [
+        { "id": "customer-expo-launch", "success_probe": "Expo SDK 54 donor UI launches on zapna_pixel" },
+        { "id": "customer-kratos-flow", "success_probe": "the app starts a native phone-code authentication flow" },
+        { "id": "customer-otp-verified", "success_probe": "the real customer OTP completes without guest or fake fallback" },
+        { "id": "customer-device-bound", "success_probe": "Core enrolls a secure customer device proof" },
+        { "id": "customer-session-context", "success_probe": "the app resolves the server-issued customer actor and outlet" }
+      ]
     },
     {
       "id": "customer-address",
@@ -547,7 +609,14 @@
       "required_state": "the customer session is active and the pilot outlet has a configured service radius",
       "auth_target_version_retry": "customer, place reference, confirmed coordinates, address version, outlet policy, and serviceability version remain server bound",
       "success_probe": "the saved selected address survives relaunch and Core returns serviceable for the configured outlet",
-      "stable_failure": "provider error, unconfirmed pin, stale address, outside radius, or wrong customer fails without manufacturing serviceability"
+      "stable_failure": "provider error, unconfirmed pin, stale address, outside radius, or wrong customer fails without manufacturing serviceability",
+      "checks": [
+        { "id": "place-autocomplete", "success_probe": "server-mediated Google autocomplete returns a selected place" },
+        { "id": "place-details", "success_probe": "place details and reverse geocode return server-mediated coordinates" },
+        { "id": "address-confirmed", "success_probe": "the customer explicitly confirms the real map pin" },
+        { "id": "address-persisted", "success_probe": "Core persists and selects the address for the customer" },
+        { "id": "serviceability-confirmed", "success_probe": "Core returns serviceable for the configured outlet policy" }
+      ]
     },
     {
       "id": "customer-browse-cart",
@@ -576,7 +645,14 @@
       "required_state": "the same imaged listing is customer-visible and the selected address is serviceable",
       "auth_target_version_retry": "customer, outlet, listing version, current price, stock, orderability, cart version, and desired line quantity remain server bound",
       "success_probe": "Agent Device finds the product through browse and search, opens its PDP, adds it, and reads the same non-empty cart after refresh",
-      "stable_failure": "hidden listing, stale product, insufficient stock, cart conflict, or transport failure is visible and never falls back to fixture commerce"
+      "stable_failure": "hidden listing, stale product, insufficient stock, cart conflict, or transport failure is visible and never falls back to fixture commerce",
+      "checks": [
+        { "id": "customer-home", "success_probe": "the donor Home shows the real listing from Core" },
+        { "id": "customer-search", "success_probe": "search returns the same real listing" },
+        { "id": "customer-pdp", "success_probe": "PDP reads current image, price, stock, and orderability" },
+        { "id": "server-cart-write", "success_probe": "the donor cart writes the listing through server replace/reconcile" },
+        { "id": "server-cart-readback", "success_probe": "refresh returns the same non-empty persisted server cart" }
+      ]
     },
     {
       "id": "cod-order-admission",
@@ -607,7 +683,13 @@
       "required_state": "the current cart, serviceable address, future window, price, stock, capacity, and fixed COD method are valid",
       "auth_target_version_retry": "quote payload, all authoritative versions, integer-paise totals, and stable idempotency key remain server bound",
       "success_probe": "one server order is returned, persisted, and readable after refresh while stock and capacity commit in the same transaction",
-      "stable_failure": "quote, catalogue, stock, address, window, capacity, or key mismatch changes no order, stock, or capacity state"
+      "stable_failure": "quote, catalogue, stock, address, window, capacity, or key mismatch changes no order, stock, or capacity state",
+      "checks": [
+        { "id": "delivery-window-selected", "success_probe": "the donor checkout selects a server delivery window" },
+        { "id": "cod-preview", "success_probe": "Core returns the immutable COD quote and authoritative totals" },
+        { "id": "order-admitted", "success_probe": "admit_order atomically writes order, stock commitments, and capacity" },
+        { "id": "order-readback", "success_probe": "customer refresh returns the same server-issued order" }
+      ]
     },
     {
       "id": "operator-order-observation",
@@ -629,7 +711,11 @@
       "required_state": "the operator identity has the exact order-read capability for the same pilot tenant and outlet",
       "auth_target_version_retry": "operator session, device proof, tenant, outlet, order identifier, and projection version remain server bound",
       "success_probe": "the operator dashboard shows the exact customer order, lines, COD total, address snapshot, and admitted state after refresh",
-      "stable_failure": "wrong tenant, missing capability, stale session, or absent order fails closed without dashboard-local order state"
+      "stable_failure": "wrong tenant, missing capability, stale session, or absent order fails closed without dashboard-local order state",
+      "checks": [
+        { "id": "operator-session", "success_probe": "the operator resolves the same tenant and outlet" },
+        { "id": "operator-order-board", "success_probe": "the dashboard reads the exact admitted COD order after refresh" }
+      ]
     },
     {
       "id": "picker-fulfilment",
@@ -655,7 +741,14 @@
       "required_state": "the picker session is active for the same outlet and the admitted order is available for self-claim",
       "auth_target_version_retry": "picker, device proof, task, line, expected version, outcome, idempotency key, and stock settlement remain server bound",
       "success_probe": "Agent Device claims the exact order, records every line picked or unavailable, packs at least one picked line, and observes persisted packed state",
-      "stable_failure": "wrong picker, outlet, version, line, duplicate-key mismatch, or invalid transition fails without partial or double settlement"
+      "stable_failure": "wrong picker, outlet, version, line, duplicate-key mismatch, or invalid transition fails without partial or double settlement",
+      "checks": [
+        { "id": "picker-login", "success_probe": "the picker authenticates on zapna_pixel" },
+        { "id": "picker-task-read", "success_probe": "the exact admitted order appears as a server task" },
+        { "id": "picker-claim", "success_probe": "the picker atomically self-claims the task" },
+        { "id": "picker-lines", "success_probe": "every line persists as picked or unavailable" },
+        { "id": "picker-pack", "success_probe": "the order persists as packed with settled stock" }
+      ]
     },
     {
       "id": "rider-delivery",
@@ -680,7 +773,16 @@
       "required_state": "the rider session is active for the same outlet and the packed order is available for first-valid self-claim",
       "auth_target_version_retry": "rider, device proof, task, expected version, external navigation address, exact integer-paise COD, and idempotency key remain server bound",
       "success_probe": "Agent Device claims the same order, records pickup, opens Google navigation, records exact COD, and persists delivered state",
-      "stable_failure": "wrong rider, outlet, state, version, COD amount, duplicate-key mismatch, or navigation boundary failure is explicit and safe"
+      "stable_failure": "wrong rider, outlet, state, version, COD amount, duplicate-key mismatch, or navigation boundary failure is explicit and safe",
+      "checks": [
+        { "id": "rider-login", "success_probe": "the rider authenticates on zapna_pixel" },
+        { "id": "rider-task-read", "success_probe": "the packed order appears in the rider pool" },
+        { "id": "rider-claim", "success_probe": "the rider atomically self-claims the task" },
+        { "id": "rider-pickup", "success_probe": "pickup persists for the same order" },
+        { "id": "rider-navigation", "success_probe": "Google navigation opens only the safe server address" },
+        { "id": "rider-cod", "success_probe": "the exact integer-paise COD collection persists" },
+        { "id": "rider-delivered", "success_probe": "the same order reaches delivered state" }
+      ]
     },
     {
       "id": "customer-final-status",
@@ -710,7 +812,12 @@
       "required_state": "the rider has delivered the same persisted order and every preceding identifier remains bound to the candidate",
       "auth_target_version_retry": "customer session, order identifier, status version, line settlements, COD facts, and final stock remain server authored",
       "success_probe": "after app refresh and relaunch, the customer sees the exact delivered order and final stock matches the same picked or unavailable line outcomes",
-      "stable_failure": "missing, unauthorized, stale, locally timed, demo, or mismatched final status fails without a completion claim"
+      "stable_failure": "missing, unauthorized, stale, locally timed, demo, or mismatched final status fails without a completion claim",
+      "checks": [
+        { "id": "customer-relaunch", "success_probe": "the donor app relaunches with the same customer session" },
+        { "id": "delivered-status-readback", "success_probe": "the app reads the same delivered server order" },
+        { "id": "final-stock-readback", "success_probe": "catalogue stock matches the persisted picked or unavailable settlements" }
+      ]
     }
   ]
 }

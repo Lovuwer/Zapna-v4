@@ -8,11 +8,14 @@ import {
   buildJourneyReceipt,
   checkChangedJourneyEvidence,
   checkJourneyClaim,
+  computeJourneyRuntimeInputDigest,
+  continueJourneyVerificationDescendant,
   createIntegrationJourney,
   loadJourneyDefinition,
   readJourneyState,
   rebindJourneyCandidate,
   recordJourneyProgress,
+  recordJourneyCheck,
   recordJourneyPreflight,
   recordJourneyStage,
   setJourneyAuthorityGap,
@@ -47,10 +50,14 @@ async function start(root, args) {
   const journeyID = requiredFlag(args, "--journey");
   const head = (await git(root, ["rev-parse", "HEAD"])).trim();
   const definition = await loadJourneyDefinition(root, definitionRef);
+  const candidateSha = flag(args, "--candidate") ?? head;
+  const runtimeInputDigest = await computeJourneyRuntimeInputDigest(root, candidateSha);
   const journey = createIntegrationJourney(definition, {
     journey_id: journeyID,
     base_sha: flag(args, "--base") ?? head,
-    candidate_sha: flag(args, "--candidate") ?? head,
+    candidate_sha: candidateSha,
+    working_repo_sha: head,
+    runtime_input_digest: runtimeInputDigest,
     fixture_ref: requiredFlag(args, "--fixture"),
     fixture_reset_state: requiredFlag(args, "--reset-state"),
     artifact_digest: flag(args, "--artifact"),
@@ -61,6 +68,12 @@ async function start(root, args) {
     tls_valid_until: flag(args, "--tls-valid-until"),
     supervisor_health: flag(args, "--supervisor-health"),
   });
+  const binding = await validateJourneyBinding(root, journey, head);
+  if (!binding.current) {
+    throw new Error(
+      `JOURNEY_DIRTY_RUNTIME: ${binding.reason ?? "candidate binding is not current"}`,
+    );
+  }
   const path = await writeJourneyState(root, journey);
   await syncRunState(root, journey, path);
   print({ path: relativePath(root, path), ...summarizeJourney(journey) });
@@ -70,8 +83,16 @@ async function record(root, args) {
   const reference = requiredFlag(args, "--journey");
   let { journey, path } = await readJourneyState(root, reference);
   const now = new Date().toISOString();
+  const currentSha = (await git(root, ["rev-parse", "HEAD"])).trim();
+  const binding = await validateJourneyBinding(root, journey, currentSha);
+  if ((binding?.dirty_paths_by_classification?.runtime_affecting ?? []).length > 0) {
+    throw new Error(
+      "JOURNEY_DIRTY_RUNTIME: commit or isolate deployable runtime changes before recording evidence",
+    );
+  }
   const timed = applyJourneyTimePolicy(journey, { now });
-  if (timed.verdict !== journey.verdict) {
+  const verificationContinuation = args.includes("--continue-verification");
+  if (timed.verdict !== journey.verdict && !verificationContinuation) {
     await writeJourneyState(root, timed, path);
     await syncRunState(root, timed, path);
     print({ path: relativePath(root, path), ...summarizeJourney(timed) });
@@ -79,13 +100,31 @@ async function record(root, args) {
     return;
   }
   journey = timed;
+  const requestedRebind = flag(args, "--rebind-candidate");
+  if (!verificationContinuation && !requestedRebind && !binding.current) {
+    throw new Error("JOURNEY_STALE: deployable runtime inputs changed after candidate evidence");
+  }
   let updated;
-  if (flag(args, "--preflight")) {
+  if (verificationContinuation) {
+    updated = continueJourneyVerificationDescendant(journey, {
+      working_repo_sha: currentSha,
+      binding,
+      control_only: args.includes("--control-only"),
+      state_evidence: requiredFlag(args, "--state-evidence"),
+      state_checkpoint_digest: requiredFlag(args, "--state-checkpoint-digest"),
+      resume_command: requiredFlag(args, "--resume-command"),
+      evidence: requiredFlag(args, "--evidence").split(",").filter(Boolean),
+    }, { now });
+  } else if (flag(args, "--preflight")) {
     const values = JSON.parse(await readFile(resolve(root, flag(args, "--preflight")), "utf8"));
     updated = recordJourneyPreflight(journey, values, { now });
-  } else if (flag(args, "--rebind-candidate")) {
+  } else if (requestedRebind) {
+    if (requestedRebind !== currentSha) {
+      throw new Error("--rebind-candidate must equal the current repository SHA");
+    }
     updated = rebindJourneyCandidate(journey, {
-      candidate_sha: flag(args, "--rebind-candidate"),
+      candidate_sha: requestedRebind,
+      runtime_input_digest: await computeJourneyRuntimeInputDigest(root, requestedRebind),
       regression: requiredFlag(args, "--regression"),
       checkpoint_evidence: requiredFlag(args, "--checkpoint-evidence"),
     }, { now });
@@ -93,6 +132,14 @@ async function record(root, args) {
     updated = setJourneyAuthorityGap(journey, {
       missing_rule: flag(args, "--authority-gap"),
       requested_owner: requiredFlag(args, "--authority-owner"),
+    }, { now });
+  } else if (args.includes("--check-pass")) {
+    updated = recordJourneyCheck(journey, {
+      stage_id: requiredFlag(args, "--stage"),
+      check_id: requiredFlag(args, "--check"),
+      evidence: requiredFlag(args, "--evidence").split(",").filter(Boolean),
+      identifiers: parseIdentifiers(flag(args, "--identifiers") ?? ""),
+      resume_command: requiredFlag(args, "--resume-command"),
     }, { now });
   } else if (args.includes("--progress")) {
     updated = recordJourneyProgress(journey, {
@@ -119,10 +166,11 @@ async function record(root, args) {
         observed: requiredFlag(args, "--observed"),
         owner: requiredFlag(args, "--owner"),
         narrow_repair: requiredFlag(args, "--repair"),
+        state_checkpoint_digest: flag(args, "--state-checkpoint-digest"),
       }, { now });
     } else {
       throw new Error(
-        "record requires --pass, --block, --progress, --preflight, --rebind-candidate, or --authority-gap",
+        "record requires --pass, --block, --check-pass, --progress, --preflight, --continue-verification, --rebind-candidate, or --authority-gap",
       );
     }
   }
@@ -240,6 +288,7 @@ async function syncRunState(root, journey, journeyPath) {
     candidate_sha: journey.candidate.repo_sha,
     status: summary.status,
     current_stage_id: summary.current_stage_id,
+    current_check_id: summary.current_check_id,
     first_broken_edge: summary.first_broken_edge,
     timebox: summary.timebox,
     stop_reason: summary.stop_reason,

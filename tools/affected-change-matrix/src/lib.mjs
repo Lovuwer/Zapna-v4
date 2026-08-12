@@ -75,6 +75,10 @@ export function detectVerticalChange(paths) {
     const path = normalizePath(rawPath);
     if (isJourneyEvidence(path)) continue;
     if (isCompletionClaim(path)) reasons.push(`completion_claim:${path}`);
+    if (path.startsWith("docs/specs/")) {
+      reasons.push(`current_spec_authority_change:${path}`);
+      boundaryGroups.add("authority:current-specs");
+    }
     if (isNonProductionPath(path)) continue;
     const group = integrationBoundaryGroup(path);
     if (group) boundaryGroups.add(group);

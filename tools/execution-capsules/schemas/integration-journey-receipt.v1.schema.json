@@ -4,6 +4,32 @@
   "title": "Sanitized candidate-bound vertical integration receipt",
   "type": "object",
   "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "VERTICAL_SLICE_GREEN"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "candidate_binding"
+        ],
+        "properties": {
+          "candidate_binding": {
+            "properties": {
+              "runtime_input_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "required": [
     "schema_version",
     "journey_id",
@@ -63,6 +89,47 @@
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
+    "candidate_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "working_repo_sha",
+        "runtime_input_digest",
+        "artifact_digest",
+        "generated_client_digest",
+        "migration_head",
+        "configuration_digest"
+      ],
+      "properties": {
+        "working_repo_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "runtime_input_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "artifact_digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generated_client_digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "migration_head": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configuration_digest": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "fixture_ref": {
       "type": "string",
       "minLength": 1
@@ -113,6 +180,9 @@
           }
         }
       }
+    },
+    "check_evidence": {
+      "type": "array"
     },
     "terminal_assertion": {
       "type": [

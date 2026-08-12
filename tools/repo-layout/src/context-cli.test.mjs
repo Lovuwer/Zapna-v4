@@ -105,6 +105,16 @@ test("CLI blocks broad review until the candidate-bound journey is green", async
     ["-C", repositoryRoot, "rev-parse", "HEAD"],
     { windowsHide: true },
   )).stdout.trim();
+  const cleanRoot = join(root, "repository");
+  await execFileAsync("git", [
+    "-C",
+    repositoryRoot,
+    "worktree",
+    "add",
+    "--detach",
+    cleanRoot,
+    head,
+  ], { windowsHide: true });
   const journey = createIntegrationJourney(definition, {
     journey_id: "operator-review-gate",
     base_sha: head,
@@ -115,11 +125,12 @@ test("CLI blocks broad review until the candidate-bound journey is green", async
   const journeyPath = join(root, "journey.json");
   await writeFile(journeyPath, `${JSON.stringify(journey, null, 2)}\n`);
 
-  await assert.rejects(
-    execFileAsync(process.execPath, [
-      cli,
-      "--root",
-      repositoryRoot,
+  try {
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        cli,
+        "--root",
+        cleanRoot,
       "--intent",
       "review the operator import end-to-end flow",
       "--mode",
@@ -132,12 +143,22 @@ test("CLI blocks broad review until the candidate-bound journey is green", async
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
     }),
-    (error) => {
-      assert.equal(error.code, 3);
-      assert.match(error.stderr, /JOURNEY_REVIEW_BLOCKED/);
-      return true;
-    },
-  );
+      (error) => {
+        assert.equal(error.code, 3);
+        assert.match(error.stderr, /JOURNEY_REVIEW_BLOCKED/);
+        return true;
+      },
+    );
+  } finally {
+    await execFileAsync("git", [
+      "-C",
+      repositoryRoot,
+      "worktree",
+      "remove",
+      "--force",
+      cleanRoot,
+    ], { windowsHide: true });
+  }
 });
 
 test("CLI blocks implementation when the active edge is externally stopped", async () => {
@@ -156,6 +177,16 @@ test("CLI blocks implementation when the active edge is externally stopped", asy
     ["-C", repositoryRoot, "rev-parse", "HEAD"],
     { windowsHide: true },
   )).stdout.trim();
+  const cleanRoot = join(root, "repository");
+  await execFileAsync("git", [
+    "-C",
+    repositoryRoot,
+    "worktree",
+    "add",
+    "--detach",
+    cleanRoot,
+    head,
+  ], { windowsHide: true });
   const now = new Date().toISOString();
   let journey = createIntegrationJourney(definition, {
     journey_id: "operator-stopped-gate",
@@ -187,11 +218,12 @@ test("CLI blocks implementation when the active edge is externally stopped", asy
   const journeyPath = join(root, "journey.json");
   await writeFile(journeyPath, `${JSON.stringify(journey, null, 2)}\n`);
 
-  await assert.rejects(
-    execFileAsync(process.execPath, [
-      cli,
-      "--root",
-      repositoryRoot,
+  try {
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        cli,
+        "--root",
+        cleanRoot,
       "--intent",
       "continue the operator import end-to-end flow",
       "--mode",
@@ -204,13 +236,23 @@ test("CLI blocks implementation when the active edge is externally stopped", asy
       windowsHide: true,
       maxBuffer: 8 * 1024 * 1024,
     }),
-    (error) => {
-      assert.equal(error.code, 4);
-      assert.match(error.stderr, /JOURNEY_STOPPED/);
-      const context = JSON.parse(error.stdout);
-      assert.equal(context.journey_status, "external_blocked");
-      assert.equal(context.journey_stop_reason, "external_dependency_unavailable");
-      return true;
-    },
-  );
+      (error) => {
+        assert.equal(error.code, 4);
+        assert.match(error.stderr, /JOURNEY_STOPPED/);
+        const context = JSON.parse(error.stdout);
+        assert.equal(context.journey_status, "external_blocked");
+        assert.equal(context.journey_stop_reason, "external_dependency_unavailable");
+        return true;
+      },
+    );
+  } finally {
+    await execFileAsync("git", [
+      "-C",
+      repositoryRoot,
+      "worktree",
+      "remove",
+      "--force",
+      cleanRoot,
+    ], { windowsHide: true });
+  }
 });

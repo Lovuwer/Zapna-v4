@@ -97,3 +97,12 @@ test("treats release evidence as a completion claim but ignores journey receipts
     "docs/agent-evidence/integration-journeys/operator-import.json",
   ]).required, false);
 });
+
+test("invalidates vertical evidence when current product authority changes", () => {
+  const result = detectVerticalChange([
+    "docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md",
+  ]);
+  assert.equal(result.required, true);
+  assert.deepEqual(result.boundary_groups, ["authority:current-specs"]);
+  assert.match(result.reasons[0], /current_spec_authority_change/);
+});

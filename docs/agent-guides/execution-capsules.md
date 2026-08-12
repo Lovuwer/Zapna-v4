@@ -84,30 +84,56 @@ pnpm repo:journey:record --journey <id> --stage <stage> --pass \
   --identifiers <allowlisted-key=value,...> --evidence <safe-ref,...>
 pnpm repo:journey:record --journey <id> --stage <stage> --progress \
   --evidence <new-safe-ref,...>
+pnpm repo:journey:record --journey <id> --stage <stage> \
+  --check <check> --check-pass --identifiers <allowlisted-key=value,...> \
+  --evidence <safe-ref,...> --resume-command <exact-next-command>
 pnpm repo:journey:record --journey <id> --stage <stage> --block \
   --failure-class <class> --expected <safe-text> --observed <safe-text> \
-  --owner <module> --repair <bounded-action> --evidence <safe-ref,...>
+  --owner <module> --repair <bounded-action> --evidence <safe-ref,...> \
+  [--state-checkpoint-digest <sha256>]
 pnpm repo:journey:record --journey <id> --rebind-candidate <SHA> \
   --regression <safe-ref> --checkpoint-evidence <safe-ref>
+pnpm repo:journey:record --journey <id> --continue-verification \
+  --state-evidence <safe-ref> --state-checkpoint-digest <sha256> \
+  --evidence <safe-ref,...> \
+  --resume-command <exact-next-command> [--control-only]
 pnpm repo:journey:record --journey <id> --authority-gap <missing-rule> \
   --authority-owner <current-owner>
 ```
 
-Preflight is immutable for a candidate. A repair rebind archives completed
+Preflight is immutable for a deployable candidate. Candidate identity includes
+the computed runtime-input digest and artifact/configuration bindings; a Git
+commit alone is only provenance. A runtime repair rebind archives completed
 stage evidence against its original SHA, clears the active completed prefix,
 and requires the new candidate to replay every ordered stage. Explicit
 identifier bindings in the journey definition must remain equal across their
 producer and consumer stages; unrelated executions cannot form one green
 receipt.
 
-Every edge has a fixed execution budget: two repair attempts, one reset per
-attempt, 45 minutes without genuinely new evidence, and 90 minutes total.
+Runtime, verification-only, and evidence-only descendants are classified
+mechanically. Tests, fixtures, tools, profiles, skills, progress, and sanitized
+receipts remain bound only when the deployable-runtime tree digest is
+byte-identical. Current product specs always invalidate prior vertical evidence.
+Dirty runtime paths invalidate start and record operations; run candidate proof
+from a clean source snapshot or disposable worktree instead of allowing local
+changes to contaminate it.
+
+Every distinct failure fingerprint has a fixed execution budget: two runtime
+repair attempts and one reset per attempt, with 45 minutes without genuinely
+new evidence and 90 minutes total on the active edge.
 Repeating the same failure fingerprint twice stops the journey immediately.
 Infrastructure repetition becomes `INFRA_BLOCKED`; unavailable external
 dependencies become `EXTERNAL_BLOCKED`; missing product authority becomes
 `AUTHORITY_GAP`; other exhausted edges become `STALLED`. These statuses block
-implementation through `repo:context`. Starting another plan, repeating the
-same command, or silently creating another repair batch does not reset them.
+implementation through `repo:context`. A separately capped
+`--continue-verification` may resume only a fixture/evidence or explicitly
+control-only infrastructure stop when no runtime path changed and the runtime,
+product-state, and identifier checkpoints remain unchanged. The blocked edge
+records the prior durable checkpoint digest and continuation requires a fresh
+readback with the same digest; a free-form assertion is insufficient. Product, contract,
+authority, external, or ambiguous failures cannot use it. Starting another
+plan, repeating the same command, or silently creating another runtime repair
+batch does not reset a fingerprint.
 
 Runtime progress is local. A merge gate trusts only a sanitized green receipt
 bound to the exact candidate; later product, configuration, migration, or

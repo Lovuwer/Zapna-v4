@@ -13,9 +13,11 @@ and E2E workflows on the assigned worker.
 
 One root coordinator is the **execution-wave owner** for worker lifecycle.
 Capsule agents must not start or stop the worker. The wave owner starts it
-once, keeps it warm across ready capsules, and stops it after the batch or an
-idle timeout. A capsule report records its job IDs; it does not prove
-`TERMINATED`.
+once and keeps it warm across useful implementation, review, and candidate
+rebinding work. Stop it only when the goal is green, the user explicitly asks,
+a safety incident requires it, or an extended idle period is genuinely unusable.
+Record the lifecycle decision and its reason. A capsule report records its job
+IDs; it does not prove `TERMINATED`.
 
 The default worker remains:
 
@@ -109,5 +111,7 @@ The execution-wave owner uses:
 ```
 
 Do not prune caches, delete the VM/disk, or delete another capsule's job
-directory. Stop the worker in success and failure paths only when the current
-task explicitly owns the entire execution wave.
+directory. Do not stop merely because one capsule completes, a review is
+pending, or a candidate needs rebinding. When the current task owns the entire
+execution wave, stop only for a green goal, explicit user request, safety
+incident, or genuinely extended unusable idle; record which reason applied.

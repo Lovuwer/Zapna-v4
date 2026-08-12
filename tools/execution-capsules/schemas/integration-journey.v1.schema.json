@@ -97,6 +97,19 @@
         "repo_sha": {
           "$ref": "#/$defs/sha"
         },
+        "working_repo_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "runtime_input_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/digest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "repair_batch": {
           "type": "integer",
           "minimum": 0
@@ -187,7 +200,16 @@
     "stage_results": {
       "type": "array"
     },
+    "check_results": {
+      "type": "array"
+    },
     "current_stage_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "current_check_id": {
       "type": [
         "string",
         "null"
@@ -200,6 +222,9 @@
       ]
     },
     "repair_batches": {
+      "type": "array"
+    },
+    "verification_corrections": {
       "type": "array"
     },
     "time_policy": {
@@ -223,6 +248,9 @@
         },
         "max_resets_per_attempt": {
           "const": 1
+        },
+        "max_verification_corrections": {
+          "const": 2
         }
       }
     },

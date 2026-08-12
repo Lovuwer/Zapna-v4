@@ -7,8 +7,8 @@ Answer only the bounded evidence question using the supplied paths and output
 shape. Return concise facts with exact file, symbol, command, or log references.
 For a journey, inspect only the assigned stage, boundary, identifier, or
 candidate binding and preserve the requested safe output shape. Do not edit
-files, choose architecture, issue a review verdict, or approve work. Do not
-delegate work or spawn child agents.
+files, choose architecture, issue a review verdict, or approve work or
+readiness. Do not delegate work or spawn child agents.
 """
 
 [features]

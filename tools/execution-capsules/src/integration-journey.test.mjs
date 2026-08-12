@@ -14,9 +14,13 @@ import { promisify } from "node:util";
 import {
   applyJourneyTimePolicy,
   buildJourneyReceipt,
+  classifyJourneyDescendantPath,
   checkChangedJourneyEvidence,
   checkJourneyClaim,
+  computeJourneyRuntimeInputDigest,
+  continueJourneyVerificationDescendant,
   createIntegrationJourney,
+  recordJourneyCheck,
   recordJourneyProgress,
   recordJourneyPreflight,
   recordJourneyStage,
@@ -25,6 +29,7 @@ import {
   summarizeJourney,
   validateIntegrationJourney,
   validateJourneyDefinition,
+  validateJourneyBinding,
   validateJourneyReceipt,
   validateReceiptAgainstDefinition,
 } from "./integration-journey.mjs";
@@ -94,6 +99,7 @@ function newJourney() {
     journey_id: "operator-import-test",
     base_sha: "a".repeat(40),
     candidate_sha: "b".repeat(40),
+    runtime_input_digest: "9".repeat(64),
     fixture_ref: "sanitized-stock-fixture-v1",
     fixture_reset_state: "empty-outlet-reset-v1",
   }, {
@@ -137,8 +143,39 @@ function blockedStage(journey, failureClass, observed) {
     observed,
     owner: failureClass === "infrastructure" ? "Platform/SRE" : "core.api",
     narrow_repair: "repair only the active boundary",
+    state_checkpoint_digest: ["fixture", "evidence", "infrastructure"].includes(failureClass)
+      ? "8".repeat(64)
+      : undefined,
   };
 }
+
+test("classifies deployable, verification, and evidence descendants mechanically", () => {
+  assert.equal(
+    classifyJourneyDescendantPath("services/core/internal/authstepup/msg91_otp.go"),
+    "runtime_affecting",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("services/core/internal/authstepup/msg91_otp_test.go"),
+    "verification_only",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("tools/execution-capsules/src/integration-journey.test.mjs"),
+    "verification_only",
+  );
+  assert.equal(classifyJourneyDescendantPath("progress.md"), "evidence_only");
+  assert.equal(
+    classifyJourneyDescendantPath("docs/agent-evidence/integration-journeys/green.json"),
+    "evidence_only",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("docs/specs/V2-026-identity-session-and-capability-foundation.md"),
+    "runtime_affecting",
+  );
+  assert.equal(
+    classifyJourneyDescendantPath("docs/architecture/customer-app-screen-contract-adoption.md"),
+    "runtime_affecting",
+  );
+});
 
 test("validates the checked-in operator import golden journey", () => {
   assert.deepEqual(validateJourneyDefinition(definition), []);
@@ -273,6 +310,72 @@ test("stops at the first broken edge and requires one regression-bound candidate
   assert.equal(journey.preflight.complete, false);
   assert.equal(journey.candidate.repair_batch, 1);
   assert.equal(journey.repair_batches[0].broken_edge.stage_id, "upload");
+});
+
+test("records ordered resumable checks with candidate artifact and exact next command", () => {
+  const checkedDefinition = structuredClone(definition);
+  checkedDefinition.stages[0].checks = [
+    { id: "upload-contract", success_probe: "upload request returns its server identifier" },
+    { id: "upload-readback", success_probe: "upload readback returns the same identifier" },
+  ];
+  let journey = createIntegrationJourney(checkedDefinition, {
+    journey_id: "operator-import-checks",
+    base_sha: "a".repeat(40),
+    candidate_sha: "b".repeat(40),
+    fixture_ref: "sanitized-stock-fixture-v1",
+    fixture_reset_state: "empty-outlet-reset-v1",
+  }, {
+    now: "2026-08-09T00:00:00.000Z",
+  });
+  journey = preflight(journey);
+  assert.equal(journey.current_check_id, "upload-contract");
+  assert.throws(
+    () => recordJourneyStage(journey, {
+      stage_id: journey.current_stage_id,
+      status: "passed",
+      evidence: ["artifacts/upload-stage.json"],
+      identifiers: identifiers(journey.stages[0]),
+    }, { now: journey.updated_at }),
+    /requires check upload-contract/i,
+  );
+  journey = recordJourneyCheck(journey, {
+    stage_id: journey.current_stage_id,
+    check_id: "upload-contract",
+    identifiers: { upload_id: "upload-check-v1" },
+    evidence: ["artifacts/upload-contract.json"],
+    resume_command:
+      "pnpm repo:journey:record --journey operator-import-checks --stage upload --check upload-readback --check-pass",
+  }, { now: journey.updated_at });
+  assert.equal(journey.current_check_id, "upload-readback");
+  assert.equal(journey.check_results[0].artifact_digest, "core-artifact-v1");
+  assert.equal(
+    summarizeJourney(journey, { current: true }, { now: journey.updated_at }).resume_command,
+    journey.check_results[0].resume_command,
+  );
+  journey = recordJourneyCheck(journey, {
+    stage_id: journey.current_stage_id,
+    check_id: "upload-readback",
+    identifiers: { upload_id: "upload-check-v1" },
+    evidence: ["artifacts/upload-readback.json"],
+    resume_command:
+      "pnpm repo:journey:record --journey operator-import-checks --stage upload --pass",
+  }, { now: journey.updated_at });
+  assert.equal(journey.current_check_id, null);
+  assert.equal(
+    summarizeJourney(journey, { current: true }, { now: journey.updated_at }).resume_command,
+    journey.check_results[1].resume_command,
+  );
+  journey = recordJourneyStage(journey, {
+    ...blockedStage(journey, "fixture", "upload-readback-harness-failed"),
+    stage_id: journey.current_stage_id,
+  }, { now: journey.updated_at });
+  const forgedReceipt = buildJourneyReceipt(journey);
+  forgedReceipt.check_evidence[0].check_id = "upload-readback";
+  assert.equal(
+    validateReceiptAgainstDefinition(forgedReceipt, checkedDefinition).some((issue) =>
+      issue.includes("ordered definition-check prefix")),
+    true,
+  );
 });
 
 test("candidate rebind archives old evidence and requires every stage to replay", () => {
@@ -444,7 +547,86 @@ test("repeating an infrastructure fingerprint twice stops product repair", () =>
   assert.equal(validateJourneyReceipt(buildJourneyReceipt(journey)).length, 0);
 });
 
-test("allows only two repair attempts and one reset in each attempt", () => {
+test("continues a bounded fixture correction without rebinding byte-identical runtime", () => {
+  let journey = preflight(newJourney());
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "fixture", "invalid-test-idempotency-key"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  const runtimeDigest = "9".repeat(64);
+  assert.throws(
+    () => continueJourneyVerificationDescendant(journey, {
+      working_repo_sha: "c".repeat(40),
+      binding: {
+        current: true,
+        classification: "verification_only",
+        runtime_input_digest: runtimeDigest,
+        candidate_runtime_input_digest: runtimeDigest,
+        changed_paths: [
+          "services/core/internal/owneronboarding/postgres_store_integration_test.go",
+        ],
+      },
+      state_evidence: "changed-pilot-state-readback",
+      state_checkpoint_digest: "7".repeat(64),
+      evidence: ["cloud-fixture-validation-reproducer"],
+      resume_command: "pnpm repo:journey:status --journey operator-import-test",
+    }, { now: "2026-08-09T00:03:00.000Z" }),
+    /unchanged durable state/i,
+  );
+  journey = continueJourneyVerificationDescendant(journey, {
+    working_repo_sha: "c".repeat(40),
+    binding: {
+      current: true,
+      classification: "verification_only",
+      runtime_input_digest: runtimeDigest,
+      candidate_runtime_input_digest: runtimeDigest,
+      changed_paths: [
+        "services/core/internal/owneronboarding/postgres_store_integration_test.go",
+      ],
+    },
+    state_evidence: "empty-pilot-state-readback-v1",
+    state_checkpoint_digest: "8".repeat(64),
+    evidence: ["cloud-fixture-validation-reproducer"],
+    resume_command: "pnpm repo:journey:status --journey operator-import-test",
+  }, { now: "2026-08-09T00:03:00.000Z" });
+
+  assert.equal(journey.candidate.repo_sha, "b".repeat(40));
+  assert.equal(journey.candidate.working_repo_sha, "c".repeat(40));
+  assert.equal(journey.verdict, "INTEGRATION_READY");
+  assert.equal(journey.first_broken_edge, null);
+  assert.equal(journey.repair_batches.length, 0);
+  assert.equal(journey.verification_corrections.length, 1);
+  assert.equal(validateIntegrationJourney(journey).length, 0);
+});
+
+test("verification continuation refuses product and runtime-affecting corrections", () => {
+  let journey = preflight(newJourney());
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "product", "provider-contract-is-broken"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  assert.throws(
+    () => continueJourneyVerificationDescendant(journey, {
+      working_repo_sha: "c".repeat(40),
+      binding: {
+        current: true,
+        classification: "verification_only",
+        runtime_input_digest: "9".repeat(64),
+        candidate_runtime_input_digest: "9".repeat(64),
+        changed_paths: ["services/core/internal/authstepup/msg91_otp_test.go"],
+      },
+      state_evidence: "state-readback-v1",
+      state_checkpoint_digest: "8".repeat(64),
+      evidence: ["product-failure-cannot-bypass"],
+      resume_command: "pnpm repo:journey:status --journey operator-import-test",
+    }),
+    /cannot bypass product/i,
+  );
+});
+
+test("budgets repairs per distinct failure fingerprint and one reset per attempt", () => {
   let journey = preflight(newJourney());
   const candidateShas = ["c".repeat(40), "d".repeat(40)];
   for (let index = 0; index < candidateShas.length; index += 1) {
@@ -471,13 +653,27 @@ test("allows only two repair attempts and one reset in each attempt", () => {
     blockedStage(journey, "product", "third-distinct-failure"),
     { now: "2026-08-09T00:08:00.000Z" },
   );
-  assert.equal(journey.verdict, "STALLED");
-  assert.equal(journey.edge_control.stop_reason, "repair_attempt_limit");
+  assert.equal(journey.verdict, "BLOCKED_EDGE");
   assert.equal(journey.edge_control.repair_attempts, 2);
   assert.deepEqual(journey.edge_control.reset_counts, [1, 1]);
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "e".repeat(40),
+    regression: "artifacts/regression-3.json",
+    checkpoint_evidence: "artifacts/reset-3.json",
+  }, { now: "2026-08-09T00:09:00.000Z" });
+  journey = preflightAt(journey, "2026-08-09T00:10:00.000Z", "v4");
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "product", "third-distinct-failure"),
+    { now: "2026-08-09T00:11:00.000Z" },
+  );
+  assert.equal(journey.verdict, "STALLED");
+  assert.equal(journey.edge_control.stop_reason, "same_failure_fingerprint_twice");
+  assert.equal(journey.edge_control.repair_attempts, 3);
+  assert.deepEqual(journey.edge_control.reset_counts, [1, 1, 1]);
 
   const forged = structuredClone(journey);
-  forged.edge_control.reset_counts[1] = 2;
+  forged.edge_control.reset_counts[2] = 2;
   assert.equal(
     validateIntegrationJourney(forged).some((issue) =>
       issue.includes("per-attempt reset limit")),
@@ -603,12 +799,24 @@ test("CI accepts only an evidence-only descendant of the exact green candidate",
     journey_id: "operator-import-ci",
     base_sha: base,
     candidate_sha: candidate,
+    runtime_input_digest: await computeJourneyRuntimeInputDigest(root, candidate),
     fixture_ref: "sanitized-stock-fixture-v1",
     fixture_reset_state: "empty-outlet-reset-v1",
   }, {
     now: "2026-08-09T00:00:00.000Z",
   });
   journey = preflight(journey);
+  await writeFile(
+    join(root, "services", "core", "internal", "catalogimport", "apply.go"),
+    "package catalogimport\n// uncommitted runtime contamination\n",
+  );
+  const dirtyBinding = await validateJourneyBinding(root, journey, candidate);
+  assert.equal(dirtyBinding.current, false);
+  assert.match(dirtyBinding.reason, /dirty deployable runtime inputs/i);
+  await writeFile(
+    join(root, "services", "core", "internal", "catalogimport", "apply.go"),
+    "package catalogimport\n",
+  );
   for (const stage of journey.stages) {
     journey = recordJourneyStage(journey, {
       stage_id: stage.id,
@@ -619,12 +827,26 @@ test("CI accepts only an evidence-only descendant of the exact green candidate",
   }
   const receiptDirectory = join(root, "docs", "agent-evidence", "integration-journeys");
   await mkdir(receiptDirectory, { recursive: true });
+  const greenReceipt = buildJourneyReceipt(journey);
+  const unboundGreenReceipt = structuredClone(greenReceipt);
+  delete unboundGreenReceipt.candidate_binding;
+  assert.equal(
+    validateJourneyReceipt(unboundGreenReceipt).some((issue) =>
+      issue.includes("green receipts require candidate_binding")),
+    true,
+  );
   await writeFile(
     join(receiptDirectory, "operator-import-ci.json"),
-    `${JSON.stringify(buildJourneyReceipt(journey), null, 2)}\n`,
+    `${JSON.stringify(greenReceipt, null, 2)}\n`,
   );
   await git(root, ["add", "."]);
   await git(root, ["commit", "-m", "evidence: bind green import journey"]);
+  await writeFile(
+    join(root, "services", "core", "internal", "catalogimport", "apply_test.go"),
+    "package catalogimport\n// verification-only descendant\n",
+  );
+  await git(root, ["add", "."]);
+  await git(root, ["commit", "-m", "test: add candidate verification"]);
   const evidenceHead = await rev(root);
   const paths = await changedPaths(root, base, evidenceHead);
   const accepted = await checkChangedJourneyEvidence({

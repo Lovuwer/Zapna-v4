@@ -57,6 +57,7 @@ export const DEFAULT_JOURNEY_TIME_POLICY = Object.freeze({
   edge_ceiling_minutes: 90,
   max_repair_attempts: 2,
   max_resets_per_attempt: 1,
+  max_verification_corrections: 2,
 });
 const PREFLIGHT_FIELDS = [
   "artifact_digest",
@@ -104,12 +105,111 @@ const SAFE_IDENTIFIER_KEYS = new Set([
   "window_slot_id",
 ]);
 const EVIDENCE_ONLY_PREFIXES = [
+  ".codex-local/",
   "docs/agent-evidence/integration-journeys/",
+  "docs/architecture/",
+  "docs/plans/",
+  "docs/release/",
+  "docs/research/",
+  "specs/",
+];
+const EVIDENCE_ONLY_FILES = new Set([
+  "AGENTS.md",
+  "README.md",
+  "progress.md",
+]);
+const VERIFICATION_ONLY_PREFIXES = [
+  ".codex/",
+  ".github/",
+  "tools/execution-capsules/",
+  "tools/gate-runner/",
+];
+const TEST_PATH = /(^|\/)(?:__tests__|fixtures|testdata|tests?)(?:\/|$)|(?:^|\/)[^/]+(?:\.test|\.spec)\.[^/]+$|_test\.go$/;
+const RUNTIME_AUTHORITY_PREFIXES = [
+  "docs/architecture/",
+  "docs/specs/",
 ];
 
 export const DEFAULT_JOURNEY_DIRECTORY = ".codex-local/journeys";
 export const DEFAULT_DEFINITION_DIRECTORY = "tools/execution-capsules/journeys";
 export const DEFAULT_RECEIPT_DIRECTORY = "docs/agent-evidence/integration-journeys";
+
+export function classifyJourneyDescendantPath(path) {
+  const normalized = normalizePath(path);
+  if (RUNTIME_AUTHORITY_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return "runtime_affecting";
+  }
+  if (EVIDENCE_ONLY_FILES.has(normalized)
+    || EVIDENCE_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+    || (normalized.startsWith("docs/") && normalized.endsWith(".md"))) {
+    return "evidence_only";
+  }
+  if (TEST_PATH.test(normalized)
+    || VERIFICATION_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+    return "verification_only";
+  }
+  return "runtime_affecting";
+}
+
+export async function computeJourneyRuntimeInputDigest(root, sha) {
+  assertSha(sha, "runtime input SHA");
+  const { stdout } = await execFileAsync(
+    "git",
+    ["-C", root, "ls-tree", "-r", "--full-tree", sha],
+    { windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
+  );
+  const runtimeEntries = stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const separator = line.indexOf("\t");
+      if (separator < 0) throw new Error("git ls-tree returned a malformed entry");
+      return { metadata: line.slice(0, separator), path: normalizePath(line.slice(separator + 1)) };
+    })
+    .filter((entry) => classifyJourneyDescendantPath(entry.path) === "runtime_affecting")
+    .map((entry) => `${entry.metadata}\t${entry.path}`)
+    .sort();
+  return digest(runtimeEntries);
+}
+
+export async function classifyJourneyDescendant(root, fromSha, toSha) {
+  assertSha(fromSha, "descendant base SHA");
+  assertSha(toSha, "descendant head SHA");
+  if (!await gitIsAncestor(root, fromSha, toSha)) {
+    return {
+      current: false,
+      classification: "runtime_affecting",
+      reason: "candidate is not an ancestor of repository SHA",
+      changed_paths: [],
+    };
+  }
+  const paths = fromSha === toSha ? [] : await gitChangedPaths(root, fromSha, toSha);
+  const grouped = {
+    runtime_affecting: [],
+    verification_only: [],
+    evidence_only: [],
+  };
+  for (const path of paths) grouped[classifyJourneyDescendantPath(path)].push(path);
+  const candidateRuntimeDigest = await computeJourneyRuntimeInputDigest(root, fromSha);
+  const descendantRuntimeDigest = await computeJourneyRuntimeInputDigest(root, toSha);
+  const runtimeUnchanged = candidateRuntimeDigest === descendantRuntimeDigest;
+  const classification = grouped.runtime_affecting.length > 0 || !runtimeUnchanged
+    ? "runtime_affecting"
+    : grouped.verification_only.length > 0
+      ? "verification_only"
+      : "evidence_only";
+  return {
+    current: runtimeUnchanged && classification !== "runtime_affecting",
+    classification,
+    runtime_input_digest: descendantRuntimeDigest,
+    candidate_runtime_input_digest: candidateRuntimeDigest,
+    changed_paths: paths,
+    paths_by_classification: grouped,
+    reason: runtimeUnchanged
+      ? null
+      : "deployable runtime inputs changed after candidate evidence",
+  };
+}
 
 export async function loadJourneyDefinition(root, reference) {
   const path = resolveDefinitionPath(root, reference);
@@ -181,6 +281,27 @@ export function validateJourneyDefinition(definition) {
       } else {
         validateIdentifierKeyList(issues, stage.identifier_fields, `stages[${index}].identifier_fields`);
       }
+      if (stage?.checks !== undefined) {
+        if (!Array.isArray(stage.checks) || stage.checks.length === 0) {
+          issues.push(`stages[${index}].checks must be a non-empty array when present`);
+        } else {
+          const checkIDs = new Set();
+          for (const [checkIndex, check] of stage.checks.entries()) {
+            if (!JOURNEY_ID.test(check?.id ?? "")) {
+              issues.push(`stages[${index}].checks[${checkIndex}].id is invalid`);
+            } else if (checkIDs.has(check.id)) {
+              issues.push(`stages[${index}].checks[${checkIndex}].id is duplicated`);
+            } else {
+              checkIDs.add(check.id);
+            }
+            requireSafeText(
+              issues,
+              check?.success_probe,
+              `stages[${index}].checks[${checkIndex}].success_probe`,
+            );
+          }
+        }
+      }
     }
   }
   validateIdentifierBindings(issues, definition?.identifier_bindings, definition?.stages);
@@ -223,6 +344,8 @@ export function createIntegrationJourney(definition, input, options = {}) {
     base_sha: input.base_sha,
     candidate: {
       repo_sha: input.candidate_sha,
+      working_repo_sha: input.working_repo_sha ?? input.candidate_sha,
+      runtime_input_digest: input.runtime_input_digest ?? null,
       repair_batch: 0,
     },
     preflight,
@@ -236,9 +359,12 @@ export function createIntegrationJourney(definition, input, options = {}) {
     identifier_bindings: structuredClone(definition.identifier_bindings),
     stages: structuredClone(definition.stages),
     stage_results: [],
+    check_results: [],
     current_stage_id: definition.stages[0].id,
+    current_check_id: firstStageCheckID(definition.stages[0]),
     first_broken_edge: null,
     repair_batches: [],
+    verification_corrections: [],
     time_policy: structuredClone(DEFAULT_JOURNEY_TIME_POLICY),
     edge_control: createEdgeControl(definition.stages[0].id, now),
     authority_gap: null,
@@ -265,6 +391,14 @@ export function validateIntegrationJourney(journey) {
   validateBoundaryGroups(issues, journey?.boundary_groups, "boundary_groups");
   assertShaIssue(issues, journey?.base_sha, "base_sha");
   assertShaIssue(issues, journey?.candidate?.repo_sha, "candidate.repo_sha");
+  if (journey?.candidate?.working_repo_sha !== undefined) {
+    assertShaIssue(issues, journey.candidate.working_repo_sha, "candidate.working_repo_sha");
+  }
+  if (journey?.candidate?.runtime_input_digest !== undefined
+    && journey.candidate.runtime_input_digest !== null
+    && !/^[0-9a-f]{64}$/.test(journey.candidate.runtime_input_digest)) {
+    issues.push("candidate.runtime_input_digest must be a SHA-256 digest");
+  }
   if (!Number.isInteger(journey?.candidate?.repair_batch)
     || journey.candidate.repair_batch < 0) {
     issues.push("candidate.repair_batch must be a non-negative integer");
@@ -312,6 +446,7 @@ export function validateIntegrationJourney(journey) {
     journey?.stage_results,
     "stage_results",
   );
+  validateJourneyCheckResults(issues, journey);
   if (journey?.first_broken_edge !== null) {
     validateBrokenEdge(issues, journey.first_broken_edge);
     if (journey.first_broken_edge?.candidate_sha !== journey?.candidate?.repo_sha) {
@@ -329,6 +464,7 @@ export function validateIntegrationJourney(journey) {
     && journey?.candidate?.repair_batch !== journey.repair_batches.length) {
     issues.push("candidate.repair_batch must match repair_batches length");
   }
+  validateVerificationCorrections(issues, journey);
   validateRepairBatchArchives(issues, journey);
   if (!VERDICTS.has(journey?.verdict)) issues.push("verdict is invalid");
   if (journey?.authority_gap !== null) {
@@ -412,6 +548,15 @@ export function recordJourneyStage(journey, input, options = {}) {
     for (const field of ["expected", "observed", "owner", "narrow_repair"]) {
       assertSafeText(input?.[field], field);
     }
+    let stateCheckpointDigest = null;
+    if (["fixture", "evidence", "infrastructure"].includes(input.failure_class)) {
+      stateCheckpointDigest = input?.state_checkpoint_digest;
+      if (!/^[0-9a-f]{64}$/.test(stateCheckpointDigest ?? "")) {
+        throw new Error(
+          `${input.failure_class} failures require a durable state_checkpoint_digest`,
+        );
+      }
+    }
     const failureFingerprint = failureFingerprintFor(expectedStage, input);
     const previousOccurrences = next.edge_control.failure_fingerprints
       .filter((item) => item.fingerprint === failureFingerprint).length;
@@ -433,6 +578,7 @@ export function recordJourneyStage(journey, input, options = {}) {
       narrow_repair: input.narrow_repair,
       evidence,
       failure_fingerprint: failureFingerprint,
+      state_checkpoint_digest: stateCheckpointDigest,
       candidate_sha: next.candidate.repo_sha,
       recorded_at: now,
     };
@@ -445,7 +591,8 @@ export function recordJourneyStage(journey, input, options = {}) {
         ? "same_infrastructure_failure_twice"
         : "same_failure_fingerprint_twice";
       stopJourneyAtEdge(next, verdict, reason, now);
-    } else if (next.edge_control.repair_attempts >= journeyTimePolicy(next).max_repair_attempts) {
+    } else if (repairAttemptsForFingerprint(next, failureFingerprint)
+      >= journeyTimePolicy(next).max_repair_attempts) {
       stopJourneyAtEdge(next, "STALLED", "repair_attempt_limit", now);
     } else {
       next.edge_control.state = "blocked";
@@ -457,6 +604,12 @@ export function recordJourneyStage(journey, input, options = {}) {
     return validated(next);
   }
   if (input.status !== "passed") throw new Error("stage status must be passed or blocked");
+  const incompleteCheck = nextUnpassedCheck(effective, expectedStage);
+  if (incompleteCheck) {
+    throw new Error(
+      `journey stage ${expectedStage.id} requires check ${incompleteCheck.id} before it can pass`,
+    );
+  }
   const identifiers = input?.identifiers ?? {};
   validateStageIdentifiers(expectedStage, identifiers);
   validateStageIdentifierContinuity(effective, expectedStage.id, identifiers);
@@ -470,6 +623,7 @@ export function recordJourneyStage(journey, input, options = {}) {
   });
   const upcoming = nextUnpassedStage(next);
   next.current_stage_id = upcoming?.id ?? null;
+  next.current_check_id = upcoming ? firstUnpassedCheckID(next, upcoming) : null;
   next.edge_control = upcoming ? createEdgeControlFromLedger(next, upcoming.id, now) : null;
   next.verdict = upcoming ? "INTEGRATION_READY" : "VERTICAL_SLICE_GREEN";
   next.updated_at = now;
@@ -493,10 +647,12 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   const next = structuredClone(effective);
   next.edge_control ??= createEdgeControl(next.current_stage_id, now);
   const policy = journeyTimePolicy(next);
-  if (next.edge_control.repair_attempts >= policy.max_repair_attempts) {
+  const failureFingerprint = next.first_broken_edge.failure_fingerprint;
+  const fingerprintAttempts = repairAttemptsForFingerprint(next, failureFingerprint);
+  if (fingerprintAttempts >= policy.max_repair_attempts) {
     throw new Error(`repair attempt limit reached (${policy.max_repair_attempts})`);
   }
-  const attempt = next.edge_control.repair_attempts + 1;
+  const attempt = fingerprintAttempts + 1;
   next.repair_batches.push({
     batch: next.candidate.repair_batch + 1,
     edge_attempt: attempt,
@@ -510,9 +666,13 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
     rebound_at: now,
   });
   next.candidate.repo_sha = input.candidate_sha;
+  next.candidate.working_repo_sha = input.candidate_sha;
+  next.candidate.runtime_input_digest = input.runtime_input_digest ?? null;
   next.candidate.repair_batch += 1;
   next.stage_results = [];
+  next.check_results = [];
   next.current_stage_id = next.stages[0].id;
+  next.current_check_id = firstStageCheckID(next.stages[0]);
   next.edge_control = createEdgeControlFromLedger(next, next.current_stage_id, now);
   next.preflight = {
     source_sha: input.candidate_sha,
@@ -528,6 +688,83 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   };
   next.first_broken_edge = null;
   next.verdict = "COMPONENT_COMPLETE";
+  next.updated_at = now;
+  return validated(next);
+}
+
+export function continueJourneyVerificationDescendant(journey, input, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const effective = applyJourneyTimePolicy(journey, { now });
+  const issues = validateIntegrationJourney(effective);
+  if (issues.length > 0) throw new Error(formatIssues("integration journey", issues));
+  if (effective.verdict === "VERTICAL_SLICE_GREEN") {
+    throw new Error("green journeys are immutable");
+  }
+  const edge = effective.first_broken_edge;
+  if (!edge || !["BLOCKED_EDGE", ...STOPPED_VERDICTS].includes(effective.verdict)) {
+    throw new Error("verification continuation requires a recorded blocked or stopped edge");
+  }
+  const allowedFailure = ["fixture", "evidence"].includes(edge.failure_class)
+    || (edge.failure_class === "infrastructure" && input?.control_only === true);
+  if (!allowedFailure) {
+    throw new Error(
+      `verification continuation cannot bypass ${edge.failure_class} product or authority work`,
+    );
+  }
+  const binding = input?.binding;
+  if (!binding?.current
+    || !["verification_only", "evidence_only"].includes(binding.classification)
+    || binding.runtime_input_digest !== binding.candidate_runtime_input_digest) {
+    throw new Error("verification continuation requires a byte-identical deployable runtime descendant");
+  }
+  assertSha(input?.working_repo_sha, "working_repo_sha");
+  assertSafeText(input?.state_evidence, "state_evidence");
+  assertSafeText(input?.resume_command, "resume_command");
+  if (!/^[0-9a-f]{64}$/.test(input?.state_checkpoint_digest ?? "")) {
+    throw new Error("a freshly verified state_checkpoint_digest is required");
+  }
+  if (!edge.state_checkpoint_digest
+    || input.state_checkpoint_digest !== edge.state_checkpoint_digest) {
+    throw new Error(
+      "verification continuation requires the unchanged durable state/identifier checkpoint",
+    );
+  }
+  const evidence = normalizeEvidence(input?.evidence);
+  if (evidence.length === 0) throw new Error("verification continuation evidence is required");
+  const prior = array(effective?.verification_corrections)
+    .filter((correction) => correction?.failure_fingerprint === edge.failure_fingerprint);
+  const limit = journeyTimePolicy(effective).max_verification_corrections;
+  if (prior.length >= limit) {
+    throw new Error(`verification correction limit reached (${limit})`);
+  }
+  const next = structuredClone(effective);
+  next.verification_corrections ??= [];
+  next.verification_corrections.push({
+    sequence: prior.length + 1,
+    failure_fingerprint: edge.failure_fingerprint,
+    failure_class: edge.failure_class,
+    previous_working_repo_sha: next.candidate.working_repo_sha ?? next.candidate.repo_sha,
+    working_repo_sha: input.working_repo_sha,
+    runtime_input_digest: binding.runtime_input_digest,
+    changed_paths: [...binding.changed_paths],
+    journal_checkpoint_digest: journeyStateCheckpointDigest(next),
+    prior_state_checkpoint_digest: edge.state_checkpoint_digest,
+    state_checkpoint_digest: input.state_checkpoint_digest,
+    state_evidence: input.state_evidence,
+    evidence,
+    resume_command: input.resume_command,
+    continued_at: now,
+  });
+  next.candidate.working_repo_sha = input.working_repo_sha;
+  next.candidate.runtime_input_digest = binding.runtime_input_digest;
+  next.first_broken_edge = null;
+  next.edge_control ??= createEdgeControl(next.current_stage_id, now);
+  next.edge_control.state = "active";
+  next.edge_control.stop_reason = null;
+  next.edge_control.stopped_at = null;
+  next.edge_control.started_at = now;
+  recordEdgeProgress(next.edge_control, evidence, now, "verification_correction");
+  next.verdict = next.preflight?.complete ? "INTEGRATION_READY" : "COMPONENT_COMPLETE";
   next.updated_at = now;
   return validated(next);
 }
@@ -570,6 +807,54 @@ export function recordJourneyProgress(journey, input, options = {}) {
     throw new Error("edge progress must contain genuinely new evidence");
   }
   recordEdgeProgress(next.edge_control, evidence, now, "edge_progress");
+  next.updated_at = now;
+  return validated(next);
+}
+
+export function recordJourneyCheck(journey, input, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const effective = applyJourneyTimePolicy(journey, { now });
+  assertMutableJourney(effective);
+  if (effective.first_broken_edge) {
+    throw new Error(
+      `BLOCKED_EDGE ${effective.first_broken_edge.stage_id} must be repaired before recording a check`,
+    );
+  }
+  if (!effective.preflight?.complete) {
+    throw new Error("candidate preflight must be complete before check evidence is recorded");
+  }
+  const stage = nextUnpassedStage(effective);
+  if (!stage || input?.stage_id !== stage.id) {
+    throw new Error(`journey check must target ${stage?.id ?? "no-active-stage"}`);
+  }
+  const expected = nextUnpassedCheck(effective, stage);
+  if (!expected) throw new Error(`journey stage ${stage.id} has no incomplete checks`);
+  if (input?.check_id !== expected.id) {
+    throw new Error(`journey check order requires ${expected.id}, not ${input?.check_id ?? "missing"}`);
+  }
+  const evidence = normalizeEvidence(input?.evidence);
+  if (evidence.length === 0) throw new Error("journey check evidence is required");
+  assertSafeText(input?.resume_command, "resume_command");
+  const identifiers = input?.identifiers ?? {};
+  const identifierIssues = [];
+  validateIdentifiers(identifierIssues, identifiers, "check identifiers");
+  if (identifierIssues.length > 0) throw new Error(formatIssues("journey check", identifierIssues));
+  const next = structuredClone(effective);
+  next.check_results ??= [];
+  next.check_results.push({
+    stage_id: stage.id,
+    check_id: expected.id,
+    candidate_sha: next.candidate.repo_sha,
+    artifact_digest: next.preflight.artifact_digest,
+    identifiers: structuredClone(identifiers),
+    evidence,
+    resume_command: input.resume_command,
+    recorded_at: now,
+  });
+  next.current_check_id = firstUnpassedCheckID(next, stage);
+  validateResumeCommandForNextAction(input.resume_command, next, stage);
+  next.edge_control ??= createEdgeControl(stage.id, now);
+  recordEdgeProgress(next.edge_control, evidence, now, `check:${expected.id}`);
   next.updated_at = now;
   return validated(next);
 }
@@ -625,11 +910,17 @@ export function summarizeJourney(journey, binding = { current: true }, options =
         resets_by_attempt: [...effective.edge_control.reset_counts],
       }
     : null;
+  const recordedResumeCommand = status === "active"
+    ? recordedResumeCommandForCurrentCheck(effective)
+    : null;
   return {
     journey_id: effective.journey_id,
     status,
     candidate_sha: effective.candidate.repo_sha,
+    working_repo_sha: effective.candidate.working_repo_sha ?? effective.candidate.repo_sha,
+    runtime_input_digest: effective.candidate.runtime_input_digest ?? null,
     current_stage_id: effective.current_stage_id,
+    current_check_id: effective.current_check_id ?? null,
     verdict: effective.verdict,
     stop_reason: effective.edge_control?.stop_reason ?? null,
     timebox,
@@ -642,13 +933,16 @@ export function summarizeJourney(journey, binding = { current: true }, options =
           failure_fingerprint: effective.first_broken_edge.failure_fingerprint,
         }
       : null,
-    resume_command: status === "blocked"
+    resume_command: recordedResumeCommand
+      ?? (effective.current_check_id
+      ? `pnpm repo:journey:record --journey ${effective.journey_id} --stage ${effective.current_stage_id} --check ${effective.current_check_id} --check-pass --identifiers <allowlisted-key=value,...> --evidence <safe-ref,...> --resume-command <exact-next-command>`
+      : status === "blocked"
       ? `pnpm repo:context --intent "repair ${effective.first_broken_edge.stage_id}" --mode implement --journey ${effective.journey_id}`
       : ["stalled", "infrastructure_blocked", "external_blocked", "authority_gap"].includes(status)
         ? `pnpm repo:journey:status --journey ${effective.journey_id}`
       : status === "green"
         ? `pnpm repo:journey:check --journey ${effective.journey_id} --claim vertical_slice_green`
-        : `pnpm repo:journey:status --journey ${effective.journey_id}`,
+        : `pnpm repo:journey:status --journey ${effective.journey_id}`),
   };
 }
 
@@ -681,14 +975,56 @@ export function resolveJourneyPath(root, reference) {
 
 export async function validateJourneyBinding(root, journey, currentSha) {
   assertSha(currentSha, "current repository SHA");
-  if (journey.candidate.repo_sha === currentSha) return { current: true, evidence_only: false };
-  const ancestor = await gitIsAncestor(root, journey.candidate.repo_sha, currentSha);
-  if (!ancestor) return { current: false, reason: "candidate is not an ancestor of repository SHA" };
-  const paths = await gitChangedPaths(root, journey.candidate.repo_sha, currentSha);
-  const evidenceOnly = paths.length > 0 && paths.every(isEvidenceOnlyPath);
-  return evidenceOnly
-    ? { current: true, evidence_only: true }
-    : { current: false, reason: "source, configuration, migration, or generated output changed after evidence" };
+  const dirtyPaths = await gitWorkingTreePaths(root);
+  const dirtyGroups = groupJourneyPaths(dirtyPaths);
+  if (dirtyGroups.runtime_affecting.length > 0) {
+    return {
+      current: false,
+      classification: "runtime_affecting",
+      reason: "dirty deployable runtime inputs are not part of the candidate binding",
+      changed_paths: dirtyGroups.runtime_affecting,
+      working_tree_paths: dirtyPaths,
+      dirty_paths_by_classification: dirtyGroups,
+    };
+  }
+  if (journey.candidate.repo_sha === currentSha) {
+    const runtimeInputDigest = await computeJourneyRuntimeInputDigest(root, currentSha);
+    if (journey.candidate.runtime_input_digest
+      && journey.candidate.runtime_input_digest !== runtimeInputDigest) {
+      return {
+        current: false,
+        classification: "runtime_affecting",
+        reason: "stored runtime-input digest does not match the candidate tree",
+        changed_paths: dirtyPaths,
+      };
+    }
+    return {
+      current: true,
+      classification: "exact_candidate",
+      runtime_input_digest: runtimeInputDigest,
+      candidate_runtime_input_digest: runtimeInputDigest,
+      changed_paths: [],
+      working_tree_paths: dirtyPaths,
+      dirty_paths_by_classification: dirtyGroups,
+      paths_by_classification: groupJourneyPaths([]),
+      evidence_only: false,
+      verification_only: false,
+    };
+  }
+  const classification = await classifyJourneyDescendant(
+    root,
+    journey.candidate.repo_sha,
+    currentSha,
+  );
+  return {
+    ...classification,
+    working_tree_paths: dirtyPaths,
+    dirty_paths_by_classification: dirtyGroups,
+    evidence_only:
+      classification.current && classification.classification === "evidence_only",
+    verification_only:
+      classification.current && classification.classification === "verification_only",
+  };
 }
 
 export function buildJourneyReceipt(journey) {
@@ -707,6 +1043,14 @@ export function buildJourneyReceipt(journey) {
     boundary_groups: [...journey.boundary_groups],
     base_sha: journey.base_sha,
     candidate_sha: journey.candidate.repo_sha,
+    candidate_binding: {
+      working_repo_sha: journey.candidate.working_repo_sha ?? journey.candidate.repo_sha,
+      runtime_input_digest: journey.candidate.runtime_input_digest ?? null,
+      artifact_digest: journey.preflight.artifact_digest,
+      generated_client_digest: journey.preflight.generated_client_digest,
+      migration_head: journey.preflight.migration_head,
+      configuration_digest: journey.preflight.configuration_digest,
+    },
     fixture_ref: journey.fixture.ref,
     verdict: journey.verdict,
     preflight_evidence: [...journey.preflight.evidence],
@@ -714,6 +1058,14 @@ export function buildJourneyReceipt(journey) {
       stage_id: result.stage_id,
       identifiers: structuredClone(result.identifiers),
       evidence: [...result.evidence],
+    })),
+    check_evidence: array(journey.check_results).map((result) => ({
+      stage_id: result.stage_id,
+      check_id: result.check_id,
+      artifact_digest: result.artifact_digest,
+      identifiers: structuredClone(result.identifiers),
+      evidence: [...result.evidence],
+      resume_command: result.resume_command,
     })),
     terminal_assertion: journey.verdict === "VERTICAL_SLICE_GREEN"
       ? pickIdentifiers(terminal?.identifiers, journey.terminal_identifier_fields)
@@ -724,6 +1076,8 @@ export function buildJourneyReceipt(journey) {
           failure_class: journey.first_broken_edge.failure_class,
           owner: journey.first_broken_edge.owner,
           failure_fingerprint: journey.first_broken_edge.failure_fingerprint ?? null,
+          state_checkpoint_digest:
+            journey.first_broken_edge.state_checkpoint_digest ?? null,
           evidence: [...journey.first_broken_edge.evidence],
         }
       : null,
@@ -756,6 +1110,31 @@ export function validateJourneyReceipt(receipt) {
   validateBoundaryGroups(issues, receipt?.boundary_groups, "boundary_groups");
   assertShaIssue(issues, receipt?.base_sha, "base_sha");
   assertShaIssue(issues, receipt?.candidate_sha, "candidate_sha");
+  if (receipt?.verdict === "VERTICAL_SLICE_GREEN" && receipt?.candidate_binding === undefined) {
+    issues.push("green receipts require candidate_binding");
+  }
+  if (receipt?.candidate_binding !== undefined) {
+    assertShaIssue(
+      issues,
+      receipt.candidate_binding?.working_repo_sha,
+      "candidate_binding.working_repo_sha",
+    );
+    if (receipt?.verdict === "VERTICAL_SLICE_GREEN"
+      && !/^[0-9a-f]{64}$/.test(receipt.candidate_binding?.runtime_input_digest ?? "")) {
+      issues.push("candidate_binding.runtime_input_digest is invalid");
+    } else if (receipt.candidate_binding?.runtime_input_digest !== null
+      && !/^[0-9a-f]{64}$/.test(receipt.candidate_binding?.runtime_input_digest ?? "")) {
+      issues.push("candidate_binding.runtime_input_digest is invalid");
+    }
+    for (const field of [
+      "artifact_digest",
+      "generated_client_digest",
+      "migration_head",
+      "configuration_digest",
+    ]) {
+      requireSafeText(issues, receipt.candidate_binding?.[field], `candidate_binding.${field}`);
+    }
+  }
   requireSafeText(issues, receipt?.fixture_ref, "fixture_ref");
   if (!["VERTICAL_SLICE_GREEN", "BLOCKED_EDGE", ...STOPPED_VERDICTS].includes(receipt?.verdict)) {
     issues.push("receipt verdict is invalid");
@@ -768,6 +1147,24 @@ export function validateJourneyReceipt(receipt) {
       if (!JOURNEY_ID.test(stage?.stage_id ?? "")) issues.push(`stage_evidence[${index}].stage_id is invalid`);
       validateIdentifiers(issues, stage?.identifiers, `stage_evidence[${index}].identifiers`);
       validateEvidence(issues, stage?.evidence, `stage_evidence[${index}].evidence`);
+    }
+  }
+  if (receipt?.check_evidence !== undefined) {
+    if (!Array.isArray(receipt.check_evidence)) {
+      issues.push("check_evidence must be an array");
+    } else {
+      for (const [index, check] of receipt.check_evidence.entries()) {
+        if (!JOURNEY_ID.test(check?.stage_id ?? "")) {
+          issues.push(`check_evidence[${index}].stage_id is invalid`);
+        }
+        if (!JOURNEY_ID.test(check?.check_id ?? "")) {
+          issues.push(`check_evidence[${index}].check_id is invalid`);
+        }
+        requireSafeText(issues, check?.artifact_digest, `check_evidence[${index}].artifact_digest`);
+        validateIdentifiers(issues, check?.identifiers, `check_evidence[${index}].identifiers`);
+        validateEvidence(issues, check?.evidence, `check_evidence[${index}].evidence`);
+        requireSafeText(issues, check?.resume_command, `check_evidence[${index}].resume_command`);
+      }
     }
   }
   if (receipt?.verdict === "VERTICAL_SLICE_GREEN") {
@@ -912,9 +1309,19 @@ async function receiptBindsToRange(root, receipt, base, head) {
   if (!await gitIsAncestor(root, base, receipt.candidate_sha)) return false;
   if (!await gitIsAncestor(root, receipt.candidate_sha, head)) return false;
   if (!await gitIsAncestor(root, receipt.base_sha, receipt.candidate_sha)) return false;
+  if (!receipt?.candidate_binding?.runtime_input_digest
+    || !receipt?.candidate_binding?.artifact_digest
+    || !receipt?.candidate_binding?.generated_client_digest
+    || !receipt?.candidate_binding?.migration_head
+    || !receipt?.candidate_binding?.configuration_digest) return false;
+  const candidateRuntimeDigest = await computeJourneyRuntimeInputDigest(
+    root,
+    receipt.candidate_sha,
+  );
+  if (candidateRuntimeDigest !== receipt.candidate_binding.runtime_input_digest) return false;
   if (receipt.candidate_sha === head) return true;
-  const paths = await gitChangedPaths(root, receipt.candidate_sha, head);
-  return paths.length > 0 && paths.every(isEvidenceOnlyPath);
+  const classification = await classifyJourneyDescendant(root, receipt.candidate_sha, head);
+  return classification.current;
 }
 
 export function validateReceiptAgainstDefinition(receipt, definition) {
@@ -930,6 +1337,14 @@ export function validateReceiptAgainstDefinition(receipt, definition) {
   }
   const evidenceIDs = array(receipt?.stage_evidence).map((stage) => stage.stage_id);
   const definitionIDs = array(definition?.stages).map((stage) => stage.id);
+  const expectedChecks = array(definition?.stages).flatMap((stage) =>
+    stageChecks(stage).map((check) => `${stage.id}:${check.id}`));
+  const actualChecks = array(receipt?.check_evidence).map((check) =>
+    `${check?.stage_id}:${check?.check_id}`);
+  const expectedCheckPrefix = expectedChecks.slice(0, actualChecks.length);
+  if (JSON.stringify(actualChecks) !== JSON.stringify(expectedCheckPrefix)) {
+    issues.push("receipt check evidence must be the ordered definition-check prefix");
+  }
   validateIdentifierContinuity(
     issues,
     definition?.identifier_bindings,
@@ -939,6 +1354,9 @@ export function validateReceiptAgainstDefinition(receipt, definition) {
   if (receipt?.verdict === "VERTICAL_SLICE_GREEN") {
     if (JSON.stringify(evidenceIDs) !== JSON.stringify(definitionIDs)) {
       issues.push("green receipt must contain every definition stage in order");
+    }
+    if (JSON.stringify(actualChecks) !== JSON.stringify(expectedChecks)) {
+      issues.push("green receipt must contain every definition check in order");
     }
     const terminalKeys = Object.keys(receipt?.terminal_assertion ?? {}).sort();
     const expectedTerminalKeys = [...array(definition?.terminal_identifier_fields)].sort();
@@ -983,24 +1401,30 @@ function journeyTimePolicy(journey) {
 }
 
 function validateTimePolicy(issues, policy) {
+  const effective = {
+    ...DEFAULT_JOURNEY_TIME_POLICY,
+    ...(policy ?? {}),
+  };
   for (const field of [
     "no_progress_minutes",
     "edge_ceiling_minutes",
     "max_repair_attempts",
     "max_resets_per_attempt",
+    "max_verification_corrections",
   ]) {
-    if (!Number.isInteger(policy?.[field]) || policy[field] <= 0) {
+    if (!Number.isInteger(effective[field]) || effective[field] <= 0) {
       issues.push(`time_policy.${field} must be a positive integer`);
-    } else if (policy[field] !== DEFAULT_JOURNEY_TIME_POLICY[field]) {
+    } else if (policy?.[field] !== undefined
+      && effective[field] !== DEFAULT_JOURNEY_TIME_POLICY[field]) {
       issues.push(`time_policy.${field} must remain ${DEFAULT_JOURNEY_TIME_POLICY[field]}`);
     }
   }
-  if (Number.isInteger(policy?.no_progress_minutes)
-    && Number.isInteger(policy?.edge_ceiling_minutes)
-    && policy.no_progress_minutes >= policy.edge_ceiling_minutes) {
+  if (Number.isInteger(effective.no_progress_minutes)
+    && Number.isInteger(effective.edge_ceiling_minutes)
+    && effective.no_progress_minutes >= effective.edge_ceiling_minutes) {
     issues.push("time_policy.no_progress_minutes must be lower than edge_ceiling_minutes");
   }
-  if (policy?.max_resets_per_attempt !== 1) {
+  if (effective.max_resets_per_attempt !== 1) {
     issues.push("time_policy.max_resets_per_attempt must remain 1");
   }
 }
@@ -1048,14 +1472,17 @@ function validateRepairLedger(issues, journey) {
   const fingerprints = new Set(
     journey.edge_control.failure_fingerprints.map((item) => item.fingerprint),
   );
+  const attemptsByFingerprint = new Map();
   for (const [index, batch] of batches.entries()) {
-    if (batch?.edge_attempt !== index + 1) {
-      issues.push(`repair_batches active edge attempt ${index + 1} is out of order`);
+    const fingerprint = batch?.broken_edge?.failure_fingerprint;
+    const expectedAttempt = (attemptsByFingerprint.get(fingerprint) ?? 0) + 1;
+    attemptsByFingerprint.set(fingerprint, expectedAttempt);
+    if (batch?.edge_attempt !== expectedAttempt) {
+      issues.push(`repair_batches active edge attempt ${index + 1} is out of order for its fingerprint`);
     }
     if (batch?.reset_count !== 1) {
       issues.push(`repair_batches active edge attempt ${index + 1} must record one reset`);
     }
-    const fingerprint = batch?.broken_edge?.failure_fingerprint;
     if (fingerprint && !fingerprints.has(fingerprint)) {
       issues.push(`repair_batches active edge attempt ${index + 1} lost its failure fingerprint`);
     }
@@ -1065,7 +1492,10 @@ function validateRepairLedger(issues, journey) {
   if (duplicate && !STOPPED_VERDICTS.has(journey.verdict)) {
     issues.push("a repeated failure fingerprint requires a stopped journey");
   }
-  if (journey.edge_control.repair_attempts >= journeyTimePolicy(journey).max_repair_attempts
+  const activeFingerprint = journey?.first_broken_edge?.failure_fingerprint;
+  if (activeFingerprint
+    && repairAttemptsForFingerprint(journey, activeFingerprint)
+      >= journeyTimePolicy(journey).max_repair_attempts
     && journey.verdict === "BLOCKED_EDGE") {
     issues.push("an edge blocked after the final repair attempt must be stopped");
   }
@@ -1114,8 +1544,6 @@ function validateEdgeControl(issues, control, configuredPolicy) {
   validateTimestamp(issues, control?.last_progress_at, "edge_control.last_progress_at");
   if (!Number.isInteger(control?.repair_attempts) || control.repair_attempts < 0) {
     issues.push("edge_control.repair_attempts must be a non-negative integer");
-  } else if (control.repair_attempts > policy.max_repair_attempts) {
-    issues.push("edge_control.repair_attempts exceeds the configured limit");
   }
   if (!Array.isArray(control?.reset_counts)
     || control.reset_counts.length !== control?.repair_attempts) {
@@ -1189,6 +1617,12 @@ function failureFingerprintFor(stage, input) {
     observed: input.observed,
     owner: input.owner,
   });
+}
+
+function repairAttemptsForFingerprint(journey, fingerprint) {
+  return array(journey?.repair_batches).filter((batch) =>
+    batch?.broken_edge?.stage_id === journey?.current_stage_id
+    && batch?.broken_edge?.failure_fingerprint === fingerprint).length;
 }
 
 function stopJourneyAtEdge(journey, verdict, reason, now) {
@@ -1375,6 +1809,11 @@ function validateBrokenEdge(issues, edge) {
   if (edge?.failure_fingerprint !== undefined
     && !/^[0-9a-f]{64}$/.test(edge.failure_fingerprint ?? "")) {
     issues.push("first_broken_edge.failure_fingerprint is invalid");
+  }
+  if (edge?.state_checkpoint_digest !== undefined
+    && edge.state_checkpoint_digest !== null
+    && !/^[0-9a-f]{64}$/.test(edge.state_checkpoint_digest ?? "")) {
+    issues.push("first_broken_edge.state_checkpoint_digest is invalid");
   }
   assertShaIssue(issues, edge?.candidate_sha, "first_broken_edge.candidate_sha");
   validateEvidence(issues, edge?.evidence, "first_broken_edge.evidence");
@@ -1577,6 +2016,72 @@ function validateRepairBatchArchives(issues, journey) {
   }
 }
 
+function validateVerificationCorrections(issues, journey) {
+  const counts = new Map();
+  for (const [index, correction] of array(journey?.verification_corrections).entries()) {
+    const name = `verification_corrections[${index}]`;
+    if (!/^[0-9a-f]{64}$/.test(correction?.failure_fingerprint ?? "")) {
+      issues.push(`${name}.failure_fingerprint is invalid`);
+    }
+    if (!["fixture", "evidence", "infrastructure"].includes(correction?.failure_class)) {
+      issues.push(`${name}.failure_class is not eligible for verification continuation`);
+    }
+    const expected = (counts.get(correction?.failure_fingerprint) ?? 0) + 1;
+    counts.set(correction?.failure_fingerprint, expected);
+    if (correction?.sequence !== expected) {
+      issues.push(`${name}.sequence is out of order for its failure fingerprint`);
+    }
+    assertShaIssue(issues, correction?.previous_working_repo_sha, `${name}.previous_working_repo_sha`);
+    assertShaIssue(issues, correction?.working_repo_sha, `${name}.working_repo_sha`);
+    if (!/^[0-9a-f]{64}$/.test(correction?.runtime_input_digest ?? "")) {
+      issues.push(`${name}.runtime_input_digest is invalid`);
+    }
+    if (!/^[0-9a-f]{64}$/.test(correction?.journal_checkpoint_digest ?? "")) {
+      issues.push(`${name}.journal_checkpoint_digest is invalid`);
+    }
+    if (!/^[0-9a-f]{64}$/.test(correction?.prior_state_checkpoint_digest ?? "")) {
+      issues.push(`${name}.prior_state_checkpoint_digest is invalid`);
+    }
+    if (!/^[0-9a-f]{64}$/.test(correction?.state_checkpoint_digest ?? "")) {
+      issues.push(`${name}.state_checkpoint_digest is invalid`);
+    }
+    if (correction?.prior_state_checkpoint_digest !== correction?.state_checkpoint_digest) {
+      issues.push(`${name} changed the durable state/identifier checkpoint`);
+    }
+    if (!Array.isArray(correction?.changed_paths)) {
+      issues.push(`${name}.changed_paths must be an array`);
+    } else if (correction.changed_paths.some((path) =>
+      classifyJourneyDescendantPath(path) === "runtime_affecting")) {
+      issues.push(`${name}.changed_paths contains a runtime-affecting path`);
+    }
+    requireSafeText(issues, correction?.state_evidence, `${name}.state_evidence`);
+    validateEvidence(issues, correction?.evidence, `${name}.evidence`);
+    requireSafeText(issues, correction?.resume_command, `${name}.resume_command`);
+    validateTimestamp(issues, correction?.continued_at, `${name}.continued_at`);
+  }
+  const limit = journeyTimePolicy(journey).max_verification_corrections;
+  for (const [fingerprint, count] of counts) {
+    if (count > limit) {
+      issues.push(`verification corrections for ${fingerprint} exceed the configured limit`);
+    }
+  }
+}
+
+function journeyStateCheckpointDigest(journey) {
+  return digest({
+    fixture: journey?.fixture,
+    completed_identifiers: array(journey?.stage_results).map((result) => ({
+      stage_id: result.stage_id,
+      identifiers: result.identifiers,
+    })),
+    completed_checks: array(journey?.check_results).map((result) => ({
+      stage_id: result.stage_id,
+      check_id: result.check_id,
+      identifiers: result.identifiers,
+    })),
+  });
+}
+
 function validateIdentifiers(issues, identifiers, name) {
   if (!identifiers || typeof identifiers !== "object" || Array.isArray(identifiers)) {
     issues.push(`${name} must be an object`);
@@ -1621,6 +2126,85 @@ function nextUnpassedStage(journey) {
   return journey.stages.find((stage) => !passed.has(stage.id)) ?? null;
 }
 
+function stageChecks(stage) {
+  return Array.isArray(stage?.checks) ? stage.checks : [];
+}
+
+function firstStageCheckID(stage) {
+  return stageChecks(stage)[0]?.id ?? null;
+}
+
+function nextUnpassedCheck(journey, stage) {
+  const passed = new Set(array(journey?.check_results)
+    .filter((result) => result?.stage_id === stage?.id)
+    .map((result) => result.check_id));
+  return stageChecks(stage).find((check) => !passed.has(check.id)) ?? null;
+}
+
+function firstUnpassedCheckID(journey, stage) {
+  return nextUnpassedCheck(journey, stage)?.id ?? null;
+}
+
+function validateResumeCommandForNextAction(command, journey, stage) {
+  const stageFragment = `--stage ${stage.id}`;
+  const checkFragment = journey.current_check_id
+    ? `--check ${journey.current_check_id}`
+    : "--pass";
+  if (!command.includes(stageFragment) || !command.includes(checkFragment)) {
+    throw new Error(
+      `resume_command must target ${stage.id} ${journey.current_check_id ?? "stage pass"}`,
+    );
+  }
+}
+
+function recordedResumeCommandForCurrentCheck(journey) {
+  const last = [...array(journey?.check_results)].reverse()
+    .find((result) => result?.stage_id === journey?.current_stage_id);
+  if (!last?.resume_command) return null;
+  const stage = array(journey?.stages)
+    .find((item) => item?.id === journey.current_stage_id);
+  if (!stage) return null;
+  try {
+    validateResumeCommandForNextAction(last.resume_command, journey, stage);
+    return last.resume_command;
+  } catch {
+    return null;
+  }
+}
+
+function validateJourneyCheckResults(issues, journey) {
+  const stages = new Map(array(journey?.stages).map((stage) => [stage.id, stage]));
+  const seen = new Set();
+  for (const [index, result] of array(journey?.check_results).entries()) {
+    const name = `check_results[${index}]`;
+    const stage = stages.get(result?.stage_id);
+    if (!stage) {
+      issues.push(`${name}.stage_id is unknown`);
+      continue;
+    }
+    if (!stageChecks(stage).some((check) => check.id === result?.check_id)) {
+      issues.push(`${name}.check_id is unknown for ${stage.id}`);
+    }
+    const key = `${result?.stage_id}:${result?.check_id}`;
+    if (seen.has(key)) issues.push(`${name} is duplicated`);
+    seen.add(key);
+    assertShaIssue(issues, result?.candidate_sha, `${name}.candidate_sha`);
+    if (result?.candidate_sha !== journey?.candidate?.repo_sha) {
+      issues.push(`${name}.candidate_sha does not match the active candidate`);
+    }
+    requireSafeText(issues, result?.artifact_digest, `${name}.artifact_digest`);
+    validateIdentifiers(issues, result?.identifiers, `${name}.identifiers`);
+    validateEvidence(issues, result?.evidence, `${name}.evidence`);
+    requireSafeText(issues, result?.resume_command, `${name}.resume_command`);
+    validateTimestamp(issues, result?.recorded_at, `${name}.recorded_at`);
+  }
+  const active = nextUnpassedStage(journey);
+  const expected = active ? firstUnpassedCheckID(journey, active) : null;
+  if ((journey?.current_check_id ?? null) !== expected) {
+    issues.push("current_check_id must identify the first incomplete check");
+  }
+}
+
 function assertMutableJourney(journey) {
   const issues = validateIntegrationJourney(journey);
   if (issues.length > 0) throw new Error(formatIssues("integration journey", issues));
@@ -1655,6 +2239,16 @@ function isEvidenceOnlyPath(path) {
   return EVIDENCE_ONLY_PREFIXES.some((prefix) => normalized.startsWith(prefix));
 }
 
+function groupJourneyPaths(paths) {
+  const grouped = {
+    runtime_affecting: [],
+    verification_only: [],
+    evidence_only: [],
+  };
+  for (const path of paths) grouped[classifyJourneyDescendantPath(path)].push(path);
+  return grouped;
+}
+
 function resolveDefinitionPath(root, reference) {
   if (!reference) throw new Error("journey definition is required");
   const value = String(reference);
@@ -1677,6 +2271,21 @@ async function gitIsAncestor(root, ancestor, descendant) {
   } catch {
     return false;
   }
+}
+
+async function gitWorkingTreePaths(root) {
+  const commands = [
+    ["diff", "--name-only", "--diff-filter=ACMRD"],
+    ["diff", "--cached", "--name-only", "--diff-filter=ACMRD"],
+    ["ls-files", "--others", "--exclude-standard"],
+  ];
+  const outputs = await Promise.all(commands.map((args) =>
+    execFileAsync("git", ["-C", root, ...args], {
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    })));
+  return [...new Set(outputs.flatMap(({ stdout }) =>
+    stdout.split(/\r?\n/).map(normalizePath).filter(Boolean)))].sort();
 }
 
 async function gitChangedPaths(root, from, to) {

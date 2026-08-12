@@ -29,13 +29,28 @@ These rules apply repository-wide unless a nearer `AGENTS.md` narrows them.
 - Execute its ordered boundaries continuously. Stop at the first broken edge,
   repair only that seam through its owner, add one focused regression, rebuild
   once, and resume. Do not insert broad replanning or review between stages.
-- Record genuinely new edge evidence as progress. The journey stops after the
-  same failure twice, two repairs, 45 minutes without evidence, or 90 minutes
-  on one edge. A stopped journey forbids repeated commands and repair work.
+- Candidate identity is the computed deployable-runtime input and artifact
+  binding, not every repository commit. Test/fixture/evidence descendants stay
+  current only when tooling proves the runtime digest is byte-identical. Dirty
+  runtime paths invalidate journey evidence.
+- Record genuinely new edge evidence as progress. Each distinct failure
+  fingerprint gets two repairs; the same failure twice, 45 minutes without
+  evidence, or 90 minutes on one edge stops it. A separately capped
+  verification-only correction may resume a fixture/evidence/control stop only
+  with unchanged runtime and a matching durable product-state/identifier
+  checkpoint digest.
 - Component checks establish only `COMPONENT_COMPLETE`. Only
   `pnpm repo:journey:check` can establish `VERTICAL_SLICE_GREEN`.
 - A new plan during an active journey requires a recorded `authority_gap`.
 - Protected and release work still requires a ready execution capsule.
+
+## Parallel Work
+
+- The coordinator remains the primary implementer. Use at most two spawned
+  threads and only for independent, disjoint work.
+- A Terra implementer/reviewer or Sol reviewer/adjudicator may spawn one
+  read-only Luna evidence child. The parent retains implementation or verdict
+  ownership; Luna never edits, approves, chooses architecture, or spawns.
 
 ## Verification And Review
 

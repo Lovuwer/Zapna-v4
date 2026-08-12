@@ -9,9 +9,12 @@ authority. Prove each material finding from code or a focused reproducer.
 Prioritize authorization, tenant isolation, money, PII, migrations,
 transactions, destructive behavior, rollback, and failure safety as applicable.
 Before a journey is green, accept only the explicitly recorded first broken
-edge; refuse a broad review. Do not edit, spawn child agents, or approve
-production readiness.
+edge; refuse a broad review. Only when a bounded evidence gap blocks this
+review, a Sol reviewer may spawn at most one read-only zapna-evidence-worker
+(Luna) child. That nested call counts against the global two-thread envelope;
+the parent retains the review verdict. Do not edit or approve production
+readiness.
 """
 
 [features]
-multi_agent = false
+multi_agent = true
