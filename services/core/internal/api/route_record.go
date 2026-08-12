@@ -545,7 +545,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		fulfilmentActionRouteRecord("rider"),
 		catalogPublishRouteRecord(),
 		catalogSnapshotRouteRecord(),
+		operatorCatalogListRouteRecord(),
 		catalogVisibilityRouteRecord(),
+		catalogPrimaryImageRouteRecord(),
 		uploadCreateRouteRecord(KindStockSheetRoute),
 		uploadCreateRouteRecord(KindFreshProduceSheetRoute),
 		uploadCreateRouteRecord(KindProductImageRoute),
@@ -1614,6 +1616,73 @@ func catalogVisibilityRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "operator-catalog"
 	record.PackageExportName = "updateCatalogListingVisibility"
+	return normalizeRouteRecord(record)
+}
+
+func operatorCatalogListRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodGet, "/v1/operator/catalog/listings", "listOperatorCatalogListings", "catalog.import.run.read", AuthClassBearer, "operator", false)
+	record.ResponseSchema = "OperatorCatalogEnvelope"
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "operator_tenant_membership"
+	record.RateLimitPolicyKey = "admin.read.default.v1"
+	record.CatalogGuard = "catalog.operator_visibility.enabled"
+	record.ErrorCodes = []string{
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"catalog.feature_disabled",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "operator-catalog"
+	record.PackageExportName = "listOperatorCatalogListings"
+	return normalizeRouteRecord(record)
+}
+
+func catalogPrimaryImageRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/primary-image", "attachCatalogListingPrimaryImage", "catalog.import.apply", AuthClassBearer, "operator", false)
+	record.RequestSchema = "CatalogPrimaryImageRequest"
+	record.ResponseSchema = "CatalogPrimaryImageEnvelope"
+	record.Example = map[string]any{
+		"store_id":                 "11111111-1111-4111-8111-111111111111",
+		"outlet_id":                "22222222-2222-4222-8222-222222222222",
+		"listing_id":               "33333333-3333-4333-8333-333333333333",
+		"image_upload_id":          "44444444-4444-4444-8444-444444444444",
+		"expected_listing_version": 42,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "operator_tenant_membership"
+	record.IdempotencyScope = "catalog.primary_image.attach.v1"
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "catalog.primary_image.attached"
+	record.CatalogGuard = "catalog.operator_visibility.enabled"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"idempotency.in_progress",
+		"idempotency.key_reuse",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.capability_denied",
+		"tenant.required",
+		"tenant.context_ambiguous",
+		"rate.limit_exceeded",
+		"audit.write_unavailable",
+		"catalog.feature_disabled",
+		"catalog.listing_not_found",
+		"catalog.listing_not_published",
+		"catalog.wrong_store_or_outlet",
+		"catalog.stale_version",
+		"system.dependency_unready",
+		"system.internal",
+	}
+	record.GeneratedClientTag = "operator-catalog"
+	record.PackageExportName = "attachCatalogListingPrimaryImage"
 	return normalizeRouteRecord(record)
 }
 

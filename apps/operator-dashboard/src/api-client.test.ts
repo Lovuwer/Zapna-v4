@@ -283,6 +283,51 @@ describe("operator generated client boundary", () => {
     expect(requests[2].headers.get("X-Zapna-Outlet-ID")).toBe("outlet-1");
   });
 
+  it("lists pending catalogue rows and attaches a processed product image", async () => {
+    const requests: Request[] = [];
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        const path = new URL(request.url).pathname;
+        const data = path === "/v1/operator/catalog/listings"
+          ? { listings: [{ listing_id: "44444444-4444-4444-8444-444444444444", product_id: "55555555-5555-4555-8555-555555555555", display_name: "Pilot rice", pack_size: "1", unit_of_measure: "kg", primary_image_state: "pending", status: "published", is_orderable: false, version: 42, source_import_run_id: "77777777-7777-4777-8777-777777777777" }], has_more: false }
+          : path === "/v1/uploads/product-images"
+            ? { upload_id: "88888888-8888-4888-8888-888888888888", transfer: { url: "https://storage.example.test/post", expires_at: new Date(Date.now() + 30_000).toISOString(), fields: { policy: "p" } } }
+            : path.endsWith("/primary-image")
+              ? { listing: { listing_id: "44444444-4444-4444-8444-444444444444", product_id: "55555555-5555-4555-8555-555555555555", image_upload_id: "88888888-8888-4888-8888-888888888888", primary_image_ref: "images/safe.webp", primary_image_state: "ready", status: "published", is_orderable: true, version: 43, source_import_run_id: "77777777-7777-4777-8777-777777777777" }, audit_event_ref: `sha256:${"b".repeat(64)}` }
+              : { upload_id: "88888888-8888-4888-8888-888888888888", state: "ready", scan_state: "clean", processing_state: "complete" };
+        return new Response(JSON.stringify({ data, meta: { api_version: "v1", request_id: "request-1", served_at: new Date().toISOString() } }), { status: path === "/v1/uploads/product-images" ? 201 : 200, headers: { "content-type": "application/json" } });
+      }
+    });
+    const scope = { storeId: "store-1", outletId: "outlet-1" };
+
+    const catalog = await client.listOperatorCatalog({ pageSize: 50 });
+    const upload = await client.createUpload({ kind: "product_image", filename: "rice.jpg", contentType: "image/jpeg", sizeBytes: 12, sha256: uploadSha256, idempotencyKey: "image-create-1", scope });
+    await client.finalizeUpload({ uploadId: "88888888-8888-4888-8888-888888888888", scope, idempotencyKey: "image-finalize-1" });
+    await client.readUploadMetadata({ uploadId: "88888888-8888-4888-8888-888888888888", scope });
+    const attached = await client.attachCatalogPrimaryImage({ listingId: "44444444-4444-4444-8444-444444444444", imageUploadId: "88888888-8888-4888-8888-888888888888", expectedListingVersion: 42, scope, idempotencyKey: "image-attach-1" });
+
+    expect(catalog.ok && catalog.data.listings[0]?.primary_image_state).toBe("pending");
+    expect(upload.ok).toBe(true);
+    expect(attached.ok && attached.data.listing.is_orderable).toBe(true);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      "/v1/operator/catalog/listings",
+      "/v1/uploads/product-images",
+      "/v1/uploads/88888888-8888-4888-8888-888888888888/finalize",
+      "/v1/uploads/88888888-8888-4888-8888-888888888888",
+      "/v1/operator/catalog/listings/44444444-4444-4444-8444-444444444444/primary-image"
+    ]);
+    expect(await requests[4].clone().json()).toMatchObject({
+      listing_id: "44444444-4444-4444-8444-444444444444",
+      image_upload_id: "88888888-8888-4888-8888-888888888888",
+      expected_listing_version: 42
+    });
+    expect(requests[4].headers.get("Idempotency-Key")).toBe("image-attach-1");
+  });
+
   it("rejects a malformed upload checksum before transport", async () => {
     let fetchCalls = 0;
     const client = createOperatorDashboardApiClient({

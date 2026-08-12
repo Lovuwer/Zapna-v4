@@ -2853,6 +2853,172 @@
         ],
         "type": "object"
       },
+      "CatalogPrimaryImageEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CatalogPrimaryImageEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CatalogPrimaryImageResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "CatalogPrimaryImageListingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "image_upload_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "is_orderable": {
+            "type": "boolean"
+          },
+          "listing_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "primary_image_ref": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "primary_image_state": {
+            "enum": [
+              "ready"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "product_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "source_import_run_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "published",
+              "hidden"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listing_id",
+          "product_id",
+          "image_upload_id",
+          "primary_image_ref",
+          "primary_image_state",
+          "status",
+          "is_orderable",
+          "version",
+          "source_import_run_id"
+        ],
+        "type": "object"
+      },
+      "CatalogPrimaryImageRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CatalogPrimaryImageRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "expected_listing_version": {
+            "description": "Required optimistic-lock version for the current listing.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "image_upload_id": {
+            "description": "A V2-029 product-image upload that has passed scanning, metadata stripping, safe transformation, and readiness checks.",
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "listing_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "outlet_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "store_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "store_id",
+          "outlet_id",
+          "listing_id",
+          "image_upload_id",
+          "expected_listing_version"
+        ],
+        "type": "object"
+      },
+      "CatalogPrimaryImageResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "audit_event_ref": {
+            "maxLength": 71,
+            "minLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "listing": {
+            "$ref": "#/components/schemas/CatalogPrimaryImageListingResponse"
+          }
+        },
+        "required": [
+          "listing",
+          "audit_event_ref"
+        ],
+        "type": "object"
+      },
       "CatalogPublishApplyResponse": {
         "additionalProperties": false,
         "properties": {
@@ -5954,6 +6120,169 @@
         },
         "required": [
           "identity_context"
+        ],
+        "type": "object"
+      },
+      "OperatorCatalogEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/OperatorCatalogEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OperatorCatalogResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "OperatorCatalogListing": {
+        "additionalProperties": false,
+        "properties": {
+          "available_stock": {
+            "pattern": "^[0-9]+\\.[0-9]{3}$",
+            "type": "string"
+          },
+          "brand": {
+            "maxLength": 160,
+            "type": "string"
+          },
+          "display_name": {
+            "maxLength": 240,
+            "minLength": 1,
+            "type": "string"
+          },
+          "image_upload_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_orderable": {
+            "type": "boolean"
+          },
+          "listing_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "type": "string"
+          },
+          "local_sku": {
+            "maxLength": 160,
+            "type": "string"
+          },
+          "mrp_paise": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "pack_size": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "primary_image_state": {
+            "enum": [
+              "pending",
+              "ready",
+              "blocked"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "product_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "type": "string"
+          },
+          "selling_price_paise": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source_import_run_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published",
+              "hidden",
+              "out_of_stock",
+              "archived"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "stock_state": {
+            "enum": [
+              "unknown",
+              "in_stock",
+              "low_stock",
+              "out_of_stock",
+              "paused"
+            ],
+            "type": "string",
+            "x-zapna-enum-mode": "closed"
+          },
+          "unit_of_measure": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "listing_id",
+          "product_id",
+          "display_name",
+          "pack_size",
+          "unit_of_measure",
+          "primary_image_state",
+          "status",
+          "is_orderable",
+          "version",
+          "source_import_run_id"
+        ],
+        "type": "object"
+      },
+      "OperatorCatalogResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/OperatorCatalogListing"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "next_cursor": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "listings",
+          "has_more"
         ],
         "type": "object"
       },
@@ -28187,6 +28516,690 @@
         "x-zapna-namespace-path-prefix": "/v1/mapping",
         "x-zapna-object-auth": "operator_tenant_membership",
         "x-zapna-package-export": "reviewMappingSuggestion",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/operator/catalog/listings": {
+      "get": {
+        "operationId": "listOperatorCatalogListings",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "after_listing_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "has_more": false,
+                    "listings": []
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorCatalogEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "catalog.feature_disabled",
+                  "detail": "Published catalog reads are disabled.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not found",
+                  "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.dependency_unready",
+                  "detail": "A required dependency is not ready.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Dependency unready",
+                  "type": "https://api.zapna.invalid/problems/system.dependency_unready"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "listOperatorCatalogListings",
+        "tags": [
+          "operator-catalog"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "api.versioning.read",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "operator",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "catalog.import.run.read"
+        ],
+        "x-zapna-capability": "catalog.import.run.read",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.operator_visibility.enabled",
+        "x-zapna-error-codes": [
+          "request.validation_failed",
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "catalog.feature_disabled",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "status": "ok"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "operator-catalog",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "",
+        "x-zapna-idempotency-strategy": "",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/operator",
+        "x-zapna-object-auth": "operator_tenant_membership",
+        "x-zapna-package-export": "listOperatorCatalogListings",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.read.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/operator/catalog/listings/{listing_id}/primary-image": {
+      "post": {
+        "operationId": "attachCatalogListingPrimaryImage",
+        "parameters": [
+          {
+            "description": "Opaque listing UUID for the existing imported catalogue row.",
+            "in": "path",
+            "name": "listing_id",
+            "required": true,
+            "schema": {
+              "description": "Opaque listing UUID for the existing imported catalogue row.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique key for safe replay of this image attachment request.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key for safe replay of this image attachment request.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "expected_listing_version": 1,
+                "image_upload_id": "example",
+                "listing_id": "example",
+                "outlet_id": "example",
+                "store_id": "example"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CatalogPrimaryImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "audit_event_ref": "example",
+                    "listing": {
+                      "image_upload_id": "example",
+                      "is_orderable": false,
+                      "listing_id": "example",
+                      "primary_image_ref": "example",
+                      "primary_image_state": "ready",
+                      "product_id": "example",
+                      "source_import_run_id": "example",
+                      "status": "published",
+                      "version": 1
+                    }
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPrimaryImageEnvelope"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Idempotency-Replayed": {
+                "schema": {
+                  "description": "Set to true when the response is an exact idempotency replay.",
+                  "type": "string"
+                }
+              },
+              "X-Zapna-Idempotency-Replayed": {
+                "schema": {
+                  "description": "Set to true when the response is an exact idempotency replay.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "catalog.feature_disabled",
+                  "detail": "Published catalog reads are disabled.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not found",
+                  "type": "https://api.zapna.invalid/problems/catalog.feature_disabled"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "attachCatalogListingPrimaryImage",
+        "tags": [
+          "operator-catalog"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "catalog.primary_image.attached",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "operator",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "catalog.import.apply"
+        ],
+        "x-zapna-capability": "catalog.import.apply",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "catalog.operator_visibility.enabled",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "catalog.feature_disabled",
+          "catalog.listing_not_found",
+          "catalog.listing_not_published",
+          "catalog.wrong_store_or_outlet",
+          "catalog.stale_version",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "expected_listing_version": 42,
+          "image_upload_id": "44444444-4444-4444-8444-444444444444",
+          "listing_id": "33333333-3333-4333-8333-333333333333",
+          "outlet_id": "22222222-2222-4222-8222-222222222222",
+          "store_id": "11111111-1111-4111-8111-111111111111"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "operator-catalog",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "catalog.primary_image.attach.v1",
+        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/operator",
+        "x-zapna-object-auth": "operator_tenant_membership",
+        "x-zapna-package-export": "attachCatalogListingPrimaryImage",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "admin.high_risk.default.v1",
         "x-zapna-replacement-route": "",

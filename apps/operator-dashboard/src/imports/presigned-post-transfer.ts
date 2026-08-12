@@ -28,7 +28,7 @@ export async function transferPresignedPost(input: PresignedTransferInput): Prom
   }
   if (input.source.type !== input.declaredContentType) throw new Error("upload_content_type_mismatch");
   if (!/^sha256:[0-9a-f]{64}$/.test(input.declaredSha256)) throw new Error("upload_checksum_invalid");
-  const digest = await sha256(input.source, input.signal);
+  const digest = await sha256Blob(input.source, input.signal);
   if (digest !== input.declaredSha256) throw new Error("upload_checksum_mismatch");
   const fields = input.target.fields;
   const names = Object.keys(fields);
@@ -76,7 +76,7 @@ function validateTarget(target: components["schemas"]["TransferTarget"], allowed
   if (!Number.isFinite(expiry) || remainingSeconds <= 0 || remainingSeconds > MAX_TRANSFER_SECONDS) throw new Error("upload_target_expired");
 }
 
-async function sha256(source: Blob, signal?: AbortSignal): Promise<string> {
+export async function sha256Blob(source: Blob, signal?: AbortSignal): Promise<string> {
   if (signal?.aborted) throw signal.reason ?? new DOMException("The request was aborted.", "AbortError");
   const bytes = await source.arrayBuffer();
   if (signal?.aborted) throw signal.reason ?? new DOMException("The request was aborted.", "AbortError");

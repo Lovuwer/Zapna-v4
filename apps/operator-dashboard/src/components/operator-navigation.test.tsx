@@ -15,10 +15,11 @@ describe("operator navigation", () => {
     usePathname.mockReturnValue("/operator/imports");
   });
 
-  it("links to the import control room, persisted order board, and pilot settings", () => {
+  it("links to imports, catalogue images, persisted orders, and pilot settings", () => {
     render(<OperatorNavigation />);
-    expect(screen.getAllByRole("link")).toHaveLength(3);
+    expect(screen.getAllByRole("link")).toHaveLength(4);
     expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("href")).toBe("/operator/imports");
+    expect(screen.getByRole("link", { name: /Catalogue/ }).getAttribute("href")).toBe("/operator/catalog");
     expect(screen.getByRole("link", { name: /Orders/ }).getAttribute("href")).toBe("/operator/orders");
     expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("/operator/settings");
     expect(screen.getByRole("link", { name: /Imports/ }).getAttribute("aria-current")).toBe("page");

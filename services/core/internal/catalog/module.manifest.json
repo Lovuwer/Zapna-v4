@@ -1,0 +1,50 @@
+{
+  "schema_version": "module.manifest.v1",
+  "id": "core.catalog",
+  "path": "services/core/internal/catalog",
+  "kind": "service-module",
+  "status": "active",
+  "owner": "Backend/Catalog",
+  "summary": "Canonical catalogue publication, safe customer reads, listing snapshots, visibility, and approved primary-image binding.",
+  "aliases": [
+    "catalogue",
+    "product listings",
+    "customer catalog",
+    "primary product image"
+  ],
+  "capabilities": [
+    {
+      "id": "catalog.primary-image-binding",
+      "scope": "Binding one V2-029-ready primary image to a V2-024 product and listing",
+      "ownership": "exclusive"
+    }
+  ],
+  "does_not_own": [
+    "upload scanning or image transformation",
+    "catalog import approval",
+    "operator image sourcing"
+  ],
+  "public_entry_points": [
+    {
+      "path": "services/core/internal/catalog/primary_image.go",
+      "symbol": "NewPrimaryImageHTTPHandler"
+    }
+  ],
+  "preferred_example": {
+    "path": "services/core/internal/catalog/primary_image_test.go",
+    "symbol": "TestPrimaryImageReadyUploadMakesPublishedListingOrderable"
+  },
+  "authority": [
+    {
+      "path": "docs/specs/V2-024-universal-catalog-data-model.md",
+      "kind": "current-spec"
+    },
+    {
+      "path": "docs/specs/V2-066-product-image-sourcing-and-autonomous-regeneration.md",
+      "kind": "current-spec"
+    }
+  ],
+  "focused_checks": [
+    "go -C services/core test ./internal/catalog -run '^TestPrimaryImage' -count=1"
+  ]
+}

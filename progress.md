@@ -1,18 +1,15 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 01:12 IST
+Last updated: 2026-08-12 10:46 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `dfb575e4b239efc0417aeae822ad39d93ce8d288`
+- Repository HEAD: `7c30fbee536208ddb1241f5a3008ef7ec217f1ba`
 - Branch: `main`
-- Latest immutable Phase 1 candidate:
-  `b168bbf8b8f28724d2e5e170bae415056c8d4269`.
-- The worktree contains reviewed but uncommitted Phase 1 scope and customer
-  adoption-contract changes. HEAD is therefore not yet a deployable binding
-  for those changes.
+- Latest immutable Phase 1 source candidate:
+  `7c30fbee536208ddb1241f5a3008ef7ec217f1ba`.
 - Current import journey:
   `operator-import-scope-pilot-v6`
 - Current import verdict: `STALLED` at `mapping-profile`; the journey exhausted
@@ -28,17 +25,17 @@ hour while implementation is active.
 | Journey requirement | Status | Current evidence |
 |---|---|---|
 | Invite pilot supermarket | PARTIAL | Historical green receipt exists; current candidate proof is stale. |
-| Configure store/outlet | PARTIAL | Historical bootstrap/store-shell stages passed; current candidate proof is stale. |
+| Configure store/outlet | COMPONENT_COMPLETE | Candidate `5ccbadfedae288232d8cdc2f864ef2dc73f02a9b` adds the generated-client operator settings surface over the authenticated server workspace, existing serviceability policy, and commercial configuration. It configures an outlet pin/radius and exact integer-paise checkout pricing with resource-bound fresh step-up. Twenty-nine focused tests, strict TypeScript, Core serviceability tests, and the optimized Next build pass. Live current-candidate setup remains `NOT_PROVEN`. |
 | Upload real workbook | COMPONENT_COMPLETE | Import v6 completed `upload` on current HEAD. |
 | Scan workbook | COMPONENT_COMPLETE | Import v6 completed `scan` on current HEAD. |
 | Parse and stage | COMPONENT_COMPLETE | Import v6 completed `parse-stage` on current HEAD. |
 | Start mapping run | COMPONENT_COMPLETE | Import v6 completed `mapping-run` on current HEAD. |
 | Create server mapping profile | BLOCKED_EDGE | First unresolved edge; sanitized product failure owned by `core.auth-step-up`. |
 | Review, approve, and publish | NOT_PROVEN | Ordered stages have not executed on the current candidate. |
-| Attach safe product images | NOT_PROVEN | No current-candidate journey evidence. |
-| Customer-visible catalogue | NOT_PROVEN | Donor screen source is now adopted into the canonical app, but its real catalog contract is not wired or journey-proven. |
+| Attach safe product images | COMPONENT_COMPLETE | The Core operation binds only a V2-029-ready product-image upload to an existing V2-024 listing inside the tenant transaction. The generated client and protected `/operator/catalog` surface now perform real product-image upload, finalize, safety polling, and server-issued listing attachment. Active import intent remains nonorderable while image-pending and becomes orderable only after safe attachment; hidden import intent stays hidden. Live same-product proof remains `NOT_PROVEN`. |
+| Customer-visible catalogue | COMPONENT_COMPLETE | Candidate `270d16ab5b604ad446668cd65ef496cb8d487b73` wires the adopted donor Home/category/search/PDP surfaces to generated V2-024/V2-069 reads. Customer responses now carry only V2-029-approved image variants and server-authored INR display values. Typechecks, focused Go/TS tests, API drift, and a 2,454-module Android export pass. Changed-file verification correctly requires a candidate-bound cross-boundary receipt, so live customer visibility remains `NOT_PROVEN`. |
 | Customer OTP/address/browse/PDP/cart | PARTIAL | All 28 donor routes are accounted for. Active OTP UI now uses native Kratos code registration/login, creates a server-owned Zapna customer/device binding, resolves session context, and stores its proof in OS-backed secure storage. Focused tests and typechecks pass. PostgreSQL OTP/session proof is stopped after two repairs at the exact `auth_actor_identity` read-ACL seam; Android proof remains pending. Persisted server-cart replace/read is cloud-proven on candidate `638a37a0ae7958f3fcef65c3216173eca91f3b8b`; donor cart wiring now consumes that generated client. The new address/serviceability component is locally green, but its cloud migration proof is stopped at cross-owner V2-026 trigger authority after candidates `3d2b1f5b1c8512ed6d40b9e48783fc491f183cfc` and `e1022823893e134723460252c96cb1c33cb702cc`; Google provider, browse/PDP, and cross-app proof remain incomplete. |
-| COD admission/operator/picker/rider/customer status | COMPONENT_COMPLETE | Immutable candidate `a9168cb3865078deba9631390ebdf1781c826f47` passed the real-PostgreSQL atomic-admission integration. Protected customer order-admission and cart HTTP/OpenAPI/generated-client boundaries now pass focused local tests. Donor checkout, checkout preview/address/window contracts, operator/picker/rider propagation, and cross-app proof remain incomplete. |
+| COD admission/operator/picker/rider/customer status | COMPONENT_COMPLETE | Immutable candidate `a9168cb3865078deba9631390ebdf1781c826f47` passed the real-PostgreSQL atomic-admission integration. Protected customer order-admission and cart HTTP/OpenAPI/generated-client boundaries pass focused local tests. Candidate `16013e798523111eaba56e29ec10836a1baf645f` adds the read-only protected operator order board over the same persisted order projection. Candidate `26f85b441e65032f776e92760f13d9ccd4107f43` adds the persisted checkout preview/window-selection component and focused regressions, but its candidate-bound journey stopped before PostgreSQL proof. Candidate `33062bac1eb05aaeaa77fa339ee6bc45c21e8691` replaces the donor demo order seed/timer with authenticated polling of the shared persisted projection and server-authored money/address/window facts. Donor checkout submission, live propagation, and cross-app proof remain incomplete. |
 
 ## First Broken Edge
 
@@ -100,7 +97,156 @@ the shared Metro resolver tests, and the 1,238-module Android export pass.
 This is `COMPONENT_COMPLETE`; live rider identity and same-order proof remain
 blocked by the retained staff authority seam and are not claimed.
 
+The operator dashboard now has a protected, read-only Orders route on source
+candidate `16013e798523111eaba56e29ec10836a1baf645f`. It requires the exact
+`operator.order.read` capability, reads `GET /v1/operator/orders` through the
+generated client with a transient device proof, and renders only server-owned
+order, line, picker, rider, COD, version, and timestamp facts. It exposes no
+claim, assignment, picking, packing, collection, or delivery mutation.
+Twenty-four focused tests, strict TypeScript, and the optimized Next production
+build pass. This remains `COMPONENT_COMPLETE`; a live same-order dashboard
+observation has not yet been claimed.
+
+The operator dashboard also has a protected Store Settings route on candidate
+`5ccbadfedae288232d8cdc2f864ef2dc73f02a9b`. It derives the one store/outlet
+from the authenticated server workspace, configures the existing Core-owned
+serviceability radius, reads current checkout pricing, and activates new
+integer-paise pricing only after a resource/version-bound fresh step-up.
+Twenty-nine focused tests, strict TypeScript, the Core serviceability suite,
+and the optimized Next production build pass. This is component proof only;
+the current candidate has not yet configured the live retained supermarket.
+
+The safe-image component is complete in the current worktree. Imported rows
+retain their publication intent but remain nonorderable until V2-029 reports a
+clean, processed product image. `/operator/catalog` reads the server-owned
+catalogue, transfers a real JPEG/PNG/WebP through the existing presigned upload
+boundary, waits for durable safety readiness, and attaches the server-issued
+upload to the exact listing/version. Terminal listing states expose no fake
+action. Focused Core/API tests, the complete 91-test dashboard suite, strict
+TypeScript, generated-client drift, module-catalog validation, upload-safety
+tests, and the optimized Next build pass. This is component evidence only; the
+stopped import journey has not reached the same-product customer read.
+
+The persisted checkout preview/window-selection component is now present on
+candidate `26f85b441e65032f776e92760f13d9ccd4107f43`, with focused local unit
+tests passing. Cloud job `job-20260811T202447497Z-3d4e9b3e` failed before the
+checkout test because required authority environment was absent. Cloud job
+`job-20260811T202736295Z-274c16ec` reached migrations but was stopped by the
+already-known migration `026` owner-switch failure. A bounded fixture repair
+stages the checkout proof before that unrelated stopped migration, but the
+`customer-cod-checkout-pilot-v1` journey then reached `edge_time_limit`.
+Accordingly there will be no retry, repair, route wiring, or review of that
+edge until a deliberate intervention changes its stopped state.
+
+The independent customer catalogue component is committed at
+`270d16ab5b604ad446668cd65ef496cb8d487b73`. It preserves the adopted donor
+browse/search/category/PDP UI while replacing fixture product/session
+authority with existing generated-client catalogue reads and confirmed
+server-owned address/session facts. V2-029 readiness now exposes only the
+canonical safe listing/detail variant, and the catalogue API authors exact INR
+display strings. Focused tests, typechecks, API drift, and Android export pass.
+
+`repo:verify:changed --base 26f85b441e65032f776e92760f13d9ccd4107f43`
+correctly refuses merge readiness with `JOURNEY_RECEIPT_REQUIRED` because this
+candidate crosses uploads, catalogue, contracts, generated client, and customer
+app boundaries. It remains `COMPONENT_COMPLETE`; it is not being called green
+and cannot substitute for the stopped operator-import journey's real uploaded
+product terminal assertion.
+
 ## Hourly Log
+
+### 2026-08-12 10:46 IST
+
+- Finished Core, OpenAPI, generated-client, and operator-dashboard wiring for
+  the safe primary-image boundary without changing the stopped import edge.
+- `/operator/catalog` now discovers server-issued imported listing IDs and
+  versions, uploads a real product image, waits for V2-029 clean/complete
+  readiness, and attaches it transactionally; no manual IDs or local success
+  state are accepted.
+- The full operator suite passes (91 tests), as do focused catalogue,
+  catalog-import, upload-safety, HTTP/API tests, strict TypeScript, API drift,
+  catalog validation, docs, capsule readiness, and the production Next build.
+- This remains `COMPONENT_COMPLETE`: no customer-visible or vertical-green
+  claim is made while the existing import journey is stopped at mapping
+  profile.
+
+### 2026-08-12 10:18 IST
+
+- Started the independent catalogue-image seam because the stopped import,
+  checkout, auth, staff, address, and native picker journeys cannot be retried.
+- Repaired import publication semantics: an active row with no approved image
+  is now persisted as published intent but remains nonorderable and
+  image-pending, matching V2-025/V2-066.
+- Added the Core primary-image attachment operation over the existing V2-029
+  readiness resolver. A ready attachment activates only published intent;
+  deliberately hidden listings stay nonorderable.
+- Four public HTTP-boundary image regressions and the focused import regression
+  pass. Core route/OpenAPI/server packages compile; route/client/dashboard
+  wiring and current-candidate vertical proof are still in progress.
+
+### 2026-08-12 09:48 IST
+
+- Committed operator store-settings candidate
+  `5ccbadfedae288232d8cdc2f864ef2dc73f02a9b`.
+- Added `/operator/settings` over the authenticated workspace, existing
+  serviceability policy route, and commercial configuration routes.
+- Outlet coordinates/radius are submitted to Core with optimistic versioning;
+  pricing is converted deterministically from INR input to integer paise and
+  requires the existing resource-bound fresh step-up flow.
+- Twenty-nine focused tests, strict TypeScript, Core serviceability tests, and
+  the optimized Next build pass. Live same-candidate setup remains unproven.
+
+### 2026-08-12 09:31 IST
+
+- Committed customer order-projection candidate
+  `33062bac1eb05aaeaa77fa339ee6bc45c21e8691`.
+- Removed the device-minted order book, anonymous order seed, one-minute fake
+  lifecycle clock, and demo-rider copy from the adopted donor screens.
+- The account and tracking screens now poll the authenticated
+  `GET /v1/customer/orders` projection and render the same server-issued order,
+  line, picker, rider, COD, address, window, and status facts as the other apps.
+- Added API-boundary INR display fields and admitted/store facts; focused Go,
+  OpenAPI, TS/Bun, adoption, client drift, and 2,453-module Android export
+  checks pass. This remains component proof until the same real order is seen
+  across all apps.
+
+### 2026-08-12 09:16 IST
+
+- Committed immutable customer-catalogue candidate
+  `270d16ab5b604ad446668cd65ef496cb8d487b73`.
+- Removed donor fixture authority from Home, categories, search, session
+  composition, and PDP refresh while preserving the existing screen layouts.
+- Added safe approved product-image references and exact server-authored INR
+  strings to the catalogue contract and regenerated the TypeScript client.
+- Fresh evidence: 3 catalogue-adapter tests, 6 adoption tests, focused upload,
+  catalogue, and OpenAPI Go tests, both TypeScript checks, API drift, and the
+  Android Expo export pass.
+- Changed-file verification requires the real cross-boundary journey receipt;
+  no vertical-green or Agent Device claim was made.
+
+### 2026-08-12 08:43 IST
+
+- Advanced `main` to immutable checkout source candidate
+  `26f85b441e65032f776e92760f13d9ccd4107f43`.
+- Added persisted checkout preview/window-selection component logic and local
+  regressions; no PostgreSQL or Android completion claim is being made.
+- Recorded the exact two cloud failures and the checkout journey time stop.
+- Switched to the independent customer catalogue/PDP integration seam rather
+  than violating any stopped-edge rule.
+
+### 2026-08-12 01:35 IST
+
+- Added `/operator/orders` and made dashboard navigation route-aware.
+- Added the exact generated-client `GET /v1/operator/orders` facade, protected
+  by the transient device-binding proof and cookie/bearer transport boundary.
+- The order board renders persisted server IDs and fulfillment/COD facts,
+  distinguishes empty from dependency failure, and deliberately contains no
+  operator fulfillment controls.
+- Focused regression result: 24/24 tests passed; strict TypeScript and the
+  optimized Next production build passed. Source candidate:
+  `16013e798523111eaba56e29ec10836a1baf645f`.
+- This is component proof only. The cross-app journey remains incomplete and
+  no live operator observation has been claimed.
 
 ### 2026-08-12 01:12 IST
 

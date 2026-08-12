@@ -718,6 +718,7 @@ func productionHTTPOptionsWithRuntime(
 	catalogPublishDataSource := newProductionCatalogPublishDataSource(config)
 	catalogSnapshotDataSource := newProductionCatalogSnapshotDataSource(config)
 	catalogVisibilityDataSource := newProductionCatalogVisibilityDataSource(config)
+	catalogPrimaryImageDataSource := newProductionCatalogPrimaryImageDataSource(config)
 	var operatorImportScopeReader commercialconfig.CurrentSnapshotReader
 	if operatorRuntime != nil {
 		operatorImportScopeReader = operatorRuntime.commercialSnapshot
@@ -765,6 +766,7 @@ func productionHTTPOptionsWithRuntime(
 		CatalogSnapshotDataSource:                    catalogSnapshotDataSource,
 		CatalogSnapshotRouteSecurityResolver:         productionCatalogSnapshotRouteSecurityResolver(config),
 		CatalogVisibilityDataSource:                  catalogVisibilityDataSource,
+		CatalogPrimaryImageDataSource:                catalogPrimaryImageDataSource,
 		CatalogVisibilityRouteSecurityResolver:       productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
 		CatalogGuardSnapshot:                         catalogGuardSnapshotFromConfig(config),
 		OrderAdmissionService:                        newProductionOrderAdmissionService(ownerPool),
@@ -1157,6 +1159,20 @@ func newProductionCatalogVisibilityDataSource(config runtimeConfig) catalog.Visi
 		return nil
 	}
 	return catalog.NewVisibilityPostgresDataSource(pool)
+}
+
+func newProductionCatalogPrimaryImageDataSource(config runtimeConfig) catalog.PrimaryImageDataSource {
+	if strings.TrimSpace(config.RegistryDatabaseURL) == "" {
+		return nil
+	}
+	pool, err := pgxpool.New(context.Background(), config.RegistryDatabaseURL)
+	if err != nil {
+		log.Printf("V2-066 catalog primary image data source unavailable: %v", err)
+		return nil
+	}
+	return catalog.NewPrimaryImagePostgresDataSource(pool, catalog.PrimaryImagePostgresRuntime{
+		ImageReadinessResolver: catalog.V2029TransactionalImageReadinessResolver{},
+	})
 }
 
 func productionCatalogPublishApprovalVerifier(store catalog.PublishApplyDataSource) catalog.PublishApprovalVerifier {

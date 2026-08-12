@@ -83,6 +83,7 @@ type Options struct {
 	CatalogSnapshotDataSource                    catalog.SnapshotDataSource
 	CatalogSnapshotRouteSecurityResolver         RouteSecurityResolver
 	CatalogVisibilityDataSource                  catalog.VisibilityDataSource
+	CatalogPrimaryImageDataSource                catalog.PrimaryImageDataSource
 	CatalogVisibilityRouteSecurityResolver       RouteSecurityResolver
 	CatalogGuardSnapshot                         catalog.CatalogGuardSnapshot
 	OrderAdmissionService                        orderroot.AdmissionAPI
@@ -427,6 +428,37 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		catalogSnapshotRuntimeHandler(w, r)
 	}))
 
+	operatorCatalogRecord := routeRecords[routeKey(http.MethodGet, "/v1/operator/catalog/listings")]
+	registerRuntimeRouteControls(controlPlan, operatorCatalogRecord,
+		runtimeControlEvidence(runtimeControlTenant, "operator_catalog_tenant_context"),
+		runtimeControlEvidence(runtimeControlObject, "operator_catalog_outlet_scope"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_default_policy"),
+		runtimeControlEvidence(runtimeControlAudit, "operator_catalog_response_audit_metadata"),
+	)
+	operatorCatalogHandler := catalog.NewOperatorCatalogHTTPHandler(catalog.OperatorCatalogHTTPConfig{
+		DataSource:    options.CatalogPrimaryImageDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogVisibilityScopeFromRouteSecurity,
+		Now:           options.Now,
+	})
+	operatorCatalogOptions := options
+	if options.CatalogVisibilityRouteSecurityResolver != nil {
+		operatorCatalogOptions.RouteSecurityResolver = options.CatalogVisibilityRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		operatorCatalogOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	operatorCatalogRuntimeHandler := withRouteSecurityControls(operatorCatalogRecord, operatorCatalogOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		operatorCatalogHandler.ServeHTTP(w, r)
+	})
+	router.Get("/v1/operator/catalog/listings", withRouteLifecycle(operatorCatalogRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		operatorCatalogRuntimeHandler(w, r)
+	}))
+
 	catalogVisibilityRecord := routeRecords[routeKey(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/visibility")]
 	registerRuntimeRouteControls(controlPlan, catalogVisibilityRecord,
 		runtimeControlEvidence(runtimeControlTenant, "catalog_visibility_operator_tenant_context"),
@@ -472,6 +504,53 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 			return
 		}
 		catalogVisibilityRuntimeHandler(w, r)
+	}))
+
+	catalogPrimaryImageRecord := routeRecords[routeKey(http.MethodPost, "/v1/operator/catalog/listings/{listing_id}/primary-image")]
+	registerRuntimeRouteControls(controlPlan, catalogPrimaryImageRecord,
+		runtimeControlEvidence(runtimeControlTenant, "catalog_primary_image_operator_tenant_context"),
+		runtimeControlEvidence(runtimeControlObject, "catalog_primary_image_operator_outlet_scope"),
+		runtimeControlEvidence(runtimeControlRateLimit, "admin_high_risk_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "http_idempotency_middleware"),
+		runtimeControlEvidence(runtimeControlAudit, "catalog_primary_image_audit"),
+	)
+	catalogPrimaryImageHandler := catalog.NewPrimaryImageHTTPHandler(catalog.PrimaryImageHTTPConfig{
+		DataSource:    options.CatalogPrimaryImageDataSource,
+		GuardSnapshot: options.CatalogGuardSnapshot,
+		ScopeResolver: catalogVisibilityScopeFromRouteSecurity,
+		AuditWriter:   options.IdempotencyAuditWriter,
+		Now:           options.Now,
+	})
+	catalogPrimaryImageOptions := options
+	if options.CatalogVisibilityRouteSecurityResolver != nil {
+		catalogPrimaryImageOptions.RouteSecurityResolver = options.CatalogVisibilityRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		catalogPrimaryImageOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	catalogPrimaryImageRuntimeHandler := withRouteSecurityControls(catalogPrimaryImageRecord, catalogPrimaryImageOptions, routeLimiter, func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+		catalogPrimaryImageHandler.ServeHTTP(w, r)
+	})
+	catalogPrimaryImageDisabledHandler := withRouteRateLimit(catalogPrimaryImageRecord, catalogPrimaryImageOptions, routeLimiter, func(r *http.Request) string {
+		return clientIP(r.RemoteAddr) + ":" + catalogPrimaryImageRecord.Method + ":" + catalogPrimaryImageRecord.Path
+	}, func(w http.ResponseWriter, r *http.Request) {
+		decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot)
+		writeProblem(w, r, api.NewProblem(string(decision.ProblemCode), requestIDFromResponse(w), nil, map[string]any{
+			"guard":       string(decision.GuardName),
+			"reason_code": decision.ReasonCode,
+		}), nil)
+	})
+	router.Post("/v1/operator/catalog/listings/{listing_id}/primary-image", withRouteLifecycle(catalogPrimaryImageRecord, options, func(w http.ResponseWriter, r *http.Request) {
+		if options.Listener != api.ListenerPublic {
+			writeProblem(w, r, api.NewProblem("object.not_found", requestIDFromResponse(w), nil, nil), nil)
+			return
+		}
+		if decision := catalog.EvaluateGuard(catalog.GuardedActionOperatorVisibility, options.CatalogGuardSnapshot); !decision.Allowed &&
+			options.Environment == api.EnvironmentProduction && options.CatalogVisibilityRouteSecurityResolver == nil {
+			catalogPrimaryImageDisabledHandler(w, r)
+			return
+		}
+		catalogPrimaryImageRuntimeHandler(w, r)
 	}))
 
 	uploadHandlers := uploads.NewHTTPHandlers(uploads.HTTPHandlerConfig{

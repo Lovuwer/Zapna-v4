@@ -640,6 +640,67 @@ type CatalogVisibilityEnvelope struct {
 	Meta ResponseMeta              `json:"meta"`
 }
 
+type CatalogPrimaryImageRequest struct {
+	StoreID                string `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	OutletID               string `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ListingID              string `json:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ImageUploadID          string `json:"image_upload_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"A V2-029 product-image upload that has passed scanning, metadata stripping, safe transformation, and readiness checks."`
+	ExpectedListingVersion int64  `json:"expected_listing_version" required:"true" minimum:"1" doc:"Required optimistic-lock version for the current listing."`
+}
+
+type CatalogPrimaryImageListingResponse struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ProductID         string `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	ImageUploadID     string `json:"image_upload_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	PrimaryImageRef   string `json:"primary_image_ref" minLength:"1" maxLength:"2048"`
+	PrimaryImageState string `json:"primary_image_state" enum:"ready"`
+	Status            string `json:"status" enum:"published,hidden"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+}
+
+type CatalogPrimaryImageResponse struct {
+	Listing       CatalogPrimaryImageListingResponse `json:"listing"`
+	AuditEventRef string                             `json:"audit_event_ref" minLength:"71" maxLength:"71" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
+type CatalogPrimaryImageEnvelope struct {
+	Data CatalogPrimaryImageResponse `json:"data"`
+	Meta ResponseMeta                `json:"meta"`
+}
+
+type OperatorCatalogListing struct {
+	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" format:"uuid"`
+	ProductID         string `json:"product_id" minLength:"36" maxLength:"36" format:"uuid"`
+	DisplayName       string `json:"display_name" minLength:"1" maxLength:"240"`
+	Brand             string `json:"brand,omitempty" maxLength:"160"`
+	PackSize          string `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure     string `json:"unit_of_measure" minLength:"1" maxLength:"32"`
+	LocalSKU          string `json:"local_sku,omitempty" maxLength:"160"`
+	ImageUploadID     string `json:"image_upload_id,omitempty" format:"uuid"`
+	MRPPaise          *int32 `json:"mrp_paise,omitempty" minimum:"0"`
+	SellingPricePaise *int32 `json:"selling_price_paise,omitempty" minimum:"0"`
+	AvailableStock    string `json:"available_stock,omitempty" pattern:"^[0-9]+\\.[0-9]{3}$"`
+	StockState        string `json:"stock_state,omitempty" enum:"unknown,in_stock,low_stock,out_of_stock,paused"`
+	PrimaryImageState string `json:"primary_image_state" enum:"pending,ready,blocked"`
+	Status            string `json:"status" enum:"draft,published,hidden,out_of_stock,archived"`
+	IsOrderable       bool   `json:"is_orderable"`
+	Version           int64  `json:"version" minimum:"1"`
+	SourceImportRunID string `json:"source_import_run_id" format:"uuid"`
+}
+
+type OperatorCatalogResponse struct {
+	Listings   []OperatorCatalogListing `json:"listings" nullable:"false" maxItems:"200"`
+	NextCursor string                   `json:"next_cursor,omitempty" format:"uuid"`
+	HasMore    bool                     `json:"has_more"`
+}
+
+type OperatorCatalogEnvelope struct {
+	Data OperatorCatalogResponse `json:"data"`
+	Meta ResponseMeta            `json:"meta"`
+}
+
 type CatalogPublishApplyRequest struct {
 	StoreID              string                   `json:"store_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
 	OutletID             string                   `json:"outlet_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
@@ -783,6 +844,27 @@ type catalogVisibilityOutput struct {
 	ZapnaIdempotencyReplayed string                    `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	IdempotencyReplayed      string                    `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Body                     CatalogVisibilityEnvelope `nameHint:"CatalogVisibilityEnvelope"`
+}
+
+type catalogPrimaryImageInput struct {
+	ListingID      string `path:"listing_id" required:"true" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Opaque listing UUID for the existing imported catalogue row."`
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for safe replay of this image attachment request."`
+	Body           CatalogPrimaryImageRequest
+}
+
+type catalogPrimaryImageOutput struct {
+	ZapnaIdempotencyReplayed string                      `header:"X-Zapna-Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	IdempotencyReplayed      string                      `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
+	Body                     CatalogPrimaryImageEnvelope `nameHint:"CatalogPrimaryImageEnvelope"`
+}
+
+type operatorCatalogListInput struct {
+	Limit          int    `query:"limit" default:"50" minimum:"1" maximum:"200"`
+	AfterListingID string `query:"after_listing_id,omitempty" format:"uuid"`
+}
+
+type operatorCatalogListOutput struct {
+	Body OperatorCatalogEnvelope `nameHint:"OperatorCatalogEnvelope"`
 }
 
 type uploadScopeHeaders struct {
@@ -2829,6 +2911,43 @@ func registerV2024CatalogDocumentationRoutes(app huma.API) {
 			Meta: sampleResponseMeta(),
 		}}, nil
 	})
+	huma.Register(app, operationWithProblem(operatorCatalogListRouteRecord(), "listOperatorCatalogListings"), func(context.Context, *operatorCatalogListInput) (*operatorCatalogListOutput, error) {
+		mrp := int32(12000)
+		selling := int32(9900)
+		return &operatorCatalogListOutput{Body: OperatorCatalogEnvelope{
+			Data: OperatorCatalogResponse{
+				Listings: []OperatorCatalogListing{{
+					ListingID: "33333333-3333-4333-8333-333333333333", ProductID: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					DisplayName: "Basmati Rice", Brand: "Zapna", PackSize: "1", UnitOfMeasure: "kg",
+					LocalSKU: "RICE-001", MRPPaise: &mrp, SellingPricePaise: &selling,
+					AvailableStock: "4.000", StockState: "in_stock", PrimaryImageState: "pending",
+					Status: "published", IsOrderable: false, Version: 42,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				}},
+				HasMore: false,
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(catalogPrimaryImageRouteRecord(), "attachCatalogListingPrimaryImage"), func(context.Context, *catalogPrimaryImageInput) (*catalogPrimaryImageOutput, error) {
+		return &catalogPrimaryImageOutput{Body: CatalogPrimaryImageEnvelope{
+			Data: CatalogPrimaryImageResponse{
+				Listing: CatalogPrimaryImageListingResponse{
+					ListingID:         "33333333-3333-4333-8333-333333333333",
+					ProductID:         "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+					ImageUploadID:     "44444444-4444-4444-8444-444444444444",
+					PrimaryImageRef:   "images/products/44444444-4444-4444-8444-444444444444/card.webp",
+					PrimaryImageState: "ready",
+					Status:            "published",
+					IsOrderable:       true,
+					Version:           43,
+					SourceImportRunID: "77777777-7777-4777-8777-777777777777",
+				},
+				AuditEventRef: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
 }
 
 func registerV2068OrderDocumentationRoutes(app huma.API) {
@@ -3817,6 +3936,8 @@ func applyV2024CatalogPublishEnumModes(doc map[string]any) {
 		{schemaName: "CatalogSnapshotRequest", fields: []string{"source_authority"}},
 		{schemaName: "CatalogVisibilityRequest", fields: []string{"action", "reason_code"}},
 		{schemaName: "CatalogVisibilityListingResponse", fields: []string{"previous_status", "status"}},
+		{schemaName: "CatalogPrimaryImageListingResponse", fields: []string{"primary_image_state", "status"}},
+		{schemaName: "OperatorCatalogListing", fields: []string{"stock_state", "primary_image_state", "status"}},
 	} {
 		schema, ok := schemas[item.schemaName].(map[string]any)
 		if !ok {

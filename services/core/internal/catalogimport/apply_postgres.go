@@ -714,13 +714,15 @@ func buildPublishRow(importRunID string, binding CatalogIdentityBinding, candida
 			return catalog.PublishApplyRow{}, err
 		}
 	}
+	imageReady := imageState == string(catalog.PrimaryImageStateReady) &&
+		strings.TrimSpace(candidate.Fields[CandidateFieldImageUploadID]) != ""
 	version := func(expected uint64) int64 {
 		if expected == 0 {
 			return 1
 		}
 		return int64(expected)
 	}
-	return catalog.PublishApplyRow{BindingID: binding.BindingID, ApprovedRowHash: binding.ApprovedRowHash, Category: catalog.PublishCategoryInput{CategoryID: binding.Category.EntityID, DisplayName: categoryName, Status: string(catalog.CategoryStatusActive)}, Product: catalog.PublishProductInput{ProductID: binding.Product.EntityID, DisplayName: productName, Brand: candidate.Fields[CandidateFieldBrand], PackSize: packSize, UnitOfMeasure: unit, Barcode: candidate.Fields[CandidateFieldBarcode], LocalSKU: candidate.Fields[CandidateFieldItemCode], ImageUploadID: candidate.Fields[CandidateFieldImageUploadID], Status: string(catalog.ProductStatusPublished)}, Listing: catalog.PublishListingInput{ListingID: binding.Listing.EntityID, ProductID: binding.Product.EntityID, CategoryID: binding.Category.EntityID, MRPPaise: mrp, SellingPricePaise: &selling, IsOrderable: active, Status: func() string {
+	return catalog.PublishApplyRow{BindingID: binding.BindingID, ApprovedRowHash: binding.ApprovedRowHash, Category: catalog.PublishCategoryInput{CategoryID: binding.Category.EntityID, DisplayName: categoryName, Status: string(catalog.CategoryStatusActive)}, Product: catalog.PublishProductInput{ProductID: binding.Product.EntityID, DisplayName: productName, Brand: candidate.Fields[CandidateFieldBrand], PackSize: packSize, UnitOfMeasure: unit, Barcode: candidate.Fields[CandidateFieldBarcode], LocalSKU: candidate.Fields[CandidateFieldItemCode], ImageUploadID: candidate.Fields[CandidateFieldImageUploadID], Status: string(catalog.ProductStatusPublished)}, Listing: catalog.PublishListingInput{ListingID: binding.Listing.EntityID, ProductID: binding.Product.EntityID, CategoryID: binding.Category.EntityID, MRPPaise: mrp, SellingPricePaise: &selling, IsOrderable: active && imageReady, Status: func() string {
 		if active {
 			return string(catalog.ListingStatusPublished)
 		}

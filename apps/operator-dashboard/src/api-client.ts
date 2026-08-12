@@ -26,10 +26,12 @@ export type OperatorDashboardApiClient = Readonly<{
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
   listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
-  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
+  listOperatorCatalog(input: { pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorCatalogResponse"]>>;
+  createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet" | "product_image"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
   finalizeUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   readUploadMetadata(input: { uploadId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
   cancelUpload(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["SafeMetadata"]>>;
+  attachCatalogPrimaryImage(input: { listingId: string; imageUploadId: string; expectedListingVersion: number; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CatalogPrimaryImageResponse"]>>;
   createParseRun(input: { uploadId: string; scope: OperatorScope; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunCreated"]>>;
   readParseRun(input: { parseRunId: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunSummary"]>>;
   listParseRows(input: { parseRunId: string; scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["ImportParseRunRowsData"]>>;
@@ -149,6 +151,10 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.listOperatorOrders = (input) => read(generated.GET("/v1/operator/orders", {
     signal: input.signal
   }));
+  client.listOperatorCatalog = (input) => read(generated.GET("/v1/operator/catalog/listings", {
+    params: { query: { limit: input.pageSize, ...(input.cursor ? { after_listing_id: input.cursor } : {}) } },
+    signal: input.signal
+  }));
   client.createUpload = (input) => {
     const sha256 = uploadRequestSha256(input.sha256);
     if (!sha256) {
@@ -163,6 +169,13 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     }
     if (input.kind === "fresh_produce_sheet") {
       return read(generated.POST("/v1/uploads/fresh-produce-sheets", {
+        params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
+        body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
+        signal: input.signal
+      }));
+    }
+    if (input.kind === "product_image") {
+      return read(generated.POST("/v1/uploads/product-images", {
         params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
         body: { original_filename: input.filename, content_type: input.contentType, size_bytes: input.sizeBytes, sha256 },
         signal: input.signal
@@ -183,6 +196,20 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   }));
   client.cancelUpload = (input) => read(generated.POST("/v1/uploads/{upload_id}/cancel", {
     params: { path: { upload_id: input.uploadId }, header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } }, body: {}, signal: input.signal
+  }));
+  client.attachCatalogPrimaryImage = (input) => read(generated.POST("/v1/operator/catalog/listings/{listing_id}/primary-image", {
+    params: {
+      path: { listing_id: input.listingId },
+      header: idempotencyHeaders(input.idempotencyKey)
+    },
+    body: {
+      store_id: input.scope.storeId,
+      outlet_id: input.scope.outletId,
+      listing_id: input.listingId,
+      image_upload_id: input.imageUploadId,
+      expected_listing_version: input.expectedListingVersion
+    },
+    signal: input.signal
   }));
   client.createParseRun = (input) => read(generated.POST("/v1/imports/parse-runs", {
     params: { header: { ...scopeHeaders(input.scope), ...idempotencyHeaders(input.idempotencyKey) } },
