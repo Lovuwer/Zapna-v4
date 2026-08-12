@@ -1202,6 +1202,18 @@ test("test-up retains validated retry authority when rollback stack teardown fai
             stderrSHA256: "a".repeat(64),
           };
         }
+        if (command.phase_id === "synthetic.failure_service_status") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify([{ State: "restarting", Health: "unhealthy", ExitCode: 1 }]),
+          };
+        }
+        if (command.phase_id === "synthetic.failure_service_logs") {
+          return {
+            exitCode: 0,
+            stdout: `permission denied ${secretSentinel}`,
+          };
+        }
         if (command.phase_id === "synthetic.rollback_stack_stopped") {
           return { exitCode: 29, stdout: `rollback failure ${secretSentinel} ${repoRoot}` };
         }
@@ -1233,6 +1245,11 @@ test("test-up retains validated retry authority when rollback stack teardown fai
       phase_id: "synthetic.openbao_started",
       stderr_sha256: "a".repeat(64),
       classification: "service:openbao:unhealthy",
+      service_state: "restarting",
+      service_health: "unhealthy",
+      service_exit_code: 1,
+      service_log_sha256: createHash("sha256").update(`permission denied ${secretSentinel}`, "utf8").digest("hex"),
+      service_log_classification: "permission-denied",
     });
 
     const retained = readFileSync(reportPath, "utf8");
@@ -1255,6 +1272,58 @@ test("fixed command runner captures bounded stderr separately from stdout", asyn
   assert.equal(result.stdout, "safe-out");
   assert.equal(result.stderr, "safe-error");
   assert.match(result.stderrSHA256, /^[a-f0-9]{64}$/);
+});
+
+test("diagnostic runner timeout is bounded and cannot replace rollback", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const startedAt = Date.now();
+  const result = synthetic.runSyntheticDiagnosticCommand({
+    phase_id: "synthetic.diagnostic.timeout",
+    executable: process.execPath,
+    argv: ["-e", "setTimeout(() => {}, 60_000)"],
+  }, 25);
+  assert.equal(result.exitCode, 1);
+  assert.ok(Date.now() - startedAt < 1_000);
+
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-diagnostic-rollback-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  let rollbackCalled = false;
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedInspectionFixture(seaweedPatch).inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.openbao_started") {
+          return { exitCode: 1, stdout: "", stderr: "container openbao is unhealthy" };
+        }
+        if (command.phase_id === "synthetic.rollback_stack_stopped") rollbackCalled = true;
+        return { exitCode: 0, stdout: "" };
+      },
+      runDiagnostic() {
+        throw new Error("diagnostic timeout");
+      },
+    });
+    assert.equal(report.ok, false);
+    assert.equal(rollbackCalled, true);
+    assert.equal(report.phases.at(-2).phase_id, "synthetic.rollback_stack_stopped");
+    assert.equal(report.phases.at(-2).ok, true);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });
 
 test("test-up removes the exact marked root after every startup or provisioning failure without retaining authority", async () => {

@@ -65,6 +65,7 @@ export type SyntheticRuntimeContext = {
 
 type SyntheticStackDependencies = {
   run: (command: FixedCommand) => SyntheticCommandResult;
+  runDiagnostic: (command: FixedCommand) => SyntheticCommandResult;
   provisionOpenBao: typeof executeOpenBaoProvision;
   removeRoot: (path: string) => void;
   verifyComposeOverride: (baseComposePath: string, testComposePath: string, syntheticRoot: string) => SyntheticOverrideReport;
@@ -79,10 +80,16 @@ type SyntheticFailureDiagnostic = {
   phase_id: string;
   stderr_sha256: string;
   classification: string;
+  service_state?: string;
+  service_health?: string;
+  service_exit_code?: number;
+  service_log_sha256?: string;
+  service_log_classification?: string;
 };
 
 const defaultSyntheticStackDependencies: SyntheticStackDependencies = {
   run: runSyntheticFixedCommand,
+  runDiagnostic: runSyntheticDiagnosticCommand,
   provisionOpenBao: executeOpenBaoProvision,
   removeRoot: (path) => rmSync(path, { recursive: true }),
   verifyComposeOverride: renderSyntheticComposeOverride,
@@ -161,7 +168,11 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
 }
 
 export function executeSyntheticTestUp(options: SyntheticStackOptions, dependencies: Partial<SyntheticStackDependencies> = {}): OperatorReport {
-  const active = { ...defaultSyntheticStackDependencies, ...dependencies };
+  const active = {
+    ...defaultSyntheticStackDependencies,
+    ...dependencies,
+    runDiagnostic: dependencies.runDiagnostic ?? dependencies.run ?? defaultSyntheticStackDependencies.runDiagnostic,
+  };
   const reportTarget = canonicalExternalReportPath(options.reportFile, options.repoRoot);
   const canonicalRoot = canonicalExternalRoot(options.secretsRoot, options.repoRoot, { mustExist: true });
   requireDistinctNonAncestorRoots(canonicalRoot, reportTarget.root);
@@ -346,6 +357,14 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     return report;
   } catch {
     if (phases.every((phase) => phase.ok)) phases.push(resultPhase("synthetic.lifecycle_failed", 1));
+    if (failureDiagnostic !== undefined) {
+      try {
+        failureDiagnostic = withMergedAuthority((target) =>
+          enrichSyntheticFailureDiagnostic(active.runDiagnostic, target, environment, failureDiagnostic!));
+      } catch {
+        // The original bounded diagnostic remains authoritative if inspection fails.
+      }
+    }
     let stopped: FixedCommandResult;
     try {
       stopped = withMergedAuthority((target) => safeRun(
@@ -629,6 +648,17 @@ function safeRun(run: SyntheticStackDependencies["run"], step: FixedCommand): Sy
 }
 
 export function runSyntheticFixedCommand(command: FixedCommand): SyntheticCommandResult {
+  return spawnSyntheticFixedCommand(command);
+}
+
+export function runSyntheticDiagnosticCommand(
+  command: FixedCommand,
+  timeoutMs = 5_000,
+): SyntheticCommandResult {
+  return spawnSyntheticFixedCommand(command, timeoutMs);
+}
+
+function spawnSyntheticFixedCommand(command: FixedCommand, timeout?: number): SyntheticCommandResult {
   const result = spawnSync(command.executable, command.argv, {
     encoding: "utf8",
     input: command.input,
@@ -636,6 +666,7 @@ export function runSyntheticFixedCommand(command: FixedCommand): SyntheticComman
     maxBuffer: maximumSyntheticFixtureBytes,
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
+    timeout,
   });
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
@@ -722,6 +753,72 @@ function syntheticFailureDiagnostic(
     stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
     classification: service === undefined ? reason : `service:${service}:${reason}`,
   };
+}
+
+function enrichSyntheticFailureDiagnostic(
+  run: SyntheticStackDependencies["run"],
+  target: ComposeTarget,
+  environment: NodeJS.ProcessEnv,
+  diagnostic: SyntheticFailureDiagnostic,
+): SyntheticFailureDiagnostic {
+  const service = /^service:([a-z0-9-]+):/.exec(diagnostic.classification)?.[1];
+  if (service === undefined) return diagnostic;
+  const status = safeRun(run, syntheticComposeCommand(
+    target,
+    environment,
+    "synthetic.failure_service_status",
+    ["operator-bootstrap", "verification"],
+    ["ps", "--no-trunc", "--format", "json", service],
+  ));
+  const logs = safeRun(run, syntheticComposeCommand(
+    target,
+    environment,
+    "synthetic.failure_service_logs",
+    ["operator-bootstrap", "verification"],
+    ["logs", "--no-color", "--tail", "64", service],
+  ));
+  const serviceStatus = parseSyntheticServiceStatus(status.stdout);
+  const logOutput = `${logs.stdout ?? ""}${logs.stderr ?? ""}`;
+  return {
+    ...diagnostic,
+    ...serviceStatus,
+    ...(logOutput === "" ? {} : {
+      service_log_sha256: createHash("sha256").update(logOutput, "utf8").digest("hex"),
+      service_log_classification: classifySyntheticServiceLog(logOutput),
+    }),
+  };
+}
+
+function parseSyntheticServiceStatus(output: string): Pick<
+  SyntheticFailureDiagnostic,
+  "service_state" | "service_health" | "service_exit_code"
+> {
+  try {
+    const parsed = JSON.parse(output);
+    const record = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (!isObject(record)) return {};
+    const state = typeof record.State === "string" && /^[a-z]+$/.test(record.State) ? record.State : undefined;
+    const health = typeof record.Health === "string" && /^[a-z]+$/.test(record.Health) ? record.Health : undefined;
+    const exitCode = Number.isSafeInteger(record.ExitCode) && record.ExitCode >= 0 && record.ExitCode <= 255
+      ? record.ExitCode
+      : undefined;
+    return {
+      ...(state === undefined ? {} : { service_state: state }),
+      ...(health === undefined || health === "" ? {} : { service_health: health }),
+      ...(exitCode === undefined ? {} : { service_exit_code: exitCode }),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function classifySyntheticServiceLog(output: string): string {
+  if (/permission denied/i.test(output)) return "permission-denied";
+  if (/connection refused|could not connect|dial tcp/i.test(output)) return "dependency-connect-failed";
+  if (/certificate|tls|x509/i.test(output)) return "tls-failed";
+  if (/invalid|missing|required|configuration/i.test(output)) return "configuration-invalid";
+  if (/panic|fatal|segmentation fault/i.test(output)) return "process-fatal";
+  return "unclassified";
 }
 
 function resultPhase(phase_id: string, exitCode: number): OperatorPhase {
