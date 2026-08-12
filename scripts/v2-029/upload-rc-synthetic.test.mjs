@@ -920,7 +920,12 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
-      "synthetic.stack_prerequisites_started",
+      "synthetic.long_lived_prerequisites_started",
+      "synthetic.kratos_migration_completed",
+      "synthetic.kratos_started",
+      "synthetic.database_baseline_completed",
+      "synthetic.database_authority_completed",
+      "synthetic.database_migration_completed",
       "synthetic.cache_candidate_seeded",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
@@ -928,10 +933,25 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.seaweed_runtime_labels_verified",
       "synthetic.seaweed_runtime_binary_verified",
     ]);
-    const prerequisiteStart = calls.find((call) => call.phase_id === "synthetic.stack_prerequisites_started");
+    const prerequisiteStart = calls.find((call) => call.phase_id === "synthetic.long_lived_prerequisites_started");
     assert.deepEqual(prerequisiteStart.argv.slice(prerequisiteStart.argv.indexOf("--wait")), [
-      "--wait", "openbao", "postgres", "kratos-migrate", "kratos", "seaweed", "storage-ingress", "clamd", "database-baseline", "database-authority", "database-migrate",
-    ], "the isolated lifecycle must make every cache-candidate dependency ready first");
+      "--wait", "openbao", "postgres", "seaweed", "storage-ingress", "clamd",
+    ], "the isolated lifecycle must health-wait only long-lived prerequisites");
+    for (const [phaseID, service] of [
+      ["synthetic.kratos_migration_completed", "kratos-migrate"],
+      ["synthetic.database_baseline_completed", "database-baseline"],
+      ["synthetic.database_authority_completed", "database-authority"],
+      ["synthetic.database_migration_completed", "database-migrate"],
+    ]) {
+      const oneShot = calls.find((call) => call.phase_id === phaseID);
+      assert.deepEqual(oneShot.argv.slice(oneShot.argv.indexOf("run")), [
+        "run", "--no-deps", "--rm", service,
+      ], `${service} must be judged by its exit code`);
+    }
+    const kratosStart = calls.find((call) => call.phase_id === "synthetic.kratos_started");
+    assert.deepEqual(kratosStart.argv.slice(kratosStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "kratos",
+    ], "Kratos must start only after its migration completed");
     const candidateSeed = calls.find((call) => call.phase_id === "synthetic.cache_candidate_seeded");
     assert.deepEqual(candidateSeed.argv.slice(candidateSeed.argv.indexOf("run")), [
       "run", "--no-deps", "--rm", "upload-cache-candidate",
@@ -1479,7 +1499,12 @@ test("test-up removes the exact marked root after every startup or provisioning 
     "synthetic.storage_policy_applied",
     "synthetic.storage_bootstrap_stopped",
     "synthetic.storage_bootstrap_removed",
-    "synthetic.stack_prerequisites_started",
+    "synthetic.long_lived_prerequisites_started",
+    "synthetic.kratos_migration_completed",
+    "synthetic.kratos_started",
+    "synthetic.database_baseline_completed",
+    "synthetic.database_authority_completed",
+    "synthetic.database_migration_completed",
     "synthetic.cache_candidate_seeded",
     "synthetic.stack_started",
   ];
@@ -1729,7 +1754,12 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.storage_policy_applied",
       "synthetic.storage_bootstrap_stopped",
       "synthetic.storage_bootstrap_removed",
-      "synthetic.stack_prerequisites_started",
+      "synthetic.long_lived_prerequisites_started",
+      "synthetic.kratos_migration_completed",
+      "synthetic.kratos_started",
+      "synthetic.database_baseline_completed",
+      "synthetic.database_authority_completed",
+      "synthetic.database_migration_completed",
       "synthetic.cache_candidate_seeded",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",

@@ -294,15 +294,42 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     runComposeRequired("synthetic.storage_policy_applied", ["operator-bootstrap"], ["run", "--no-deps", "--rm", "storage-provision"]);
     runComposeRequired("synthetic.storage_bootstrap_stopped", ["operator-bootstrap"], ["stop", "seaweed-bootstrap"]);
     runComposeRequired("synthetic.storage_bootstrap_removed", ["operator-bootstrap"], ["rm", "-f", "seaweed-bootstrap"]);
-    const cacheCandidateIndex = uploadRCSyntheticStartStackServices.indexOf("upload-cache-candidate");
-    if (cacheCandidateIndex <= 0 || cacheCandidateIndex >= uploadRCSyntheticStartStackServices.length - 1) {
-      throw new Error("synthetic cache candidate ordering is invalid");
+    const initialLongLived = ["postgres", "seaweed", "storage-ingress", "clamd"] as const;
+    const databaseJobs = ["database-baseline", "database-authority", "database-migrate"] as const;
+    const finalLongLived = ["core", "variant-cache"] as const;
+    const scheduledServices = [
+      ...initialLongLived,
+      "kratos-migrate",
+      "kratos",
+      ...databaseJobs,
+      "upload-cache-candidate",
+      ...finalLongLived,
+    ].sort();
+    if (JSON.stringify(scheduledServices) !== JSON.stringify([...uploadRCSyntheticStartStackServices].sort())) {
+      throw new Error("synthetic service schedule is invalid");
     }
     runComposeRequired(
-      "synthetic.stack_prerequisites_started",
+      "synthetic.long_lived_prerequisites_started",
       ["verification"],
-      ["up", "-d", "--wait", "openbao", ...uploadRCSyntheticStartStackServices.slice(0, cacheCandidateIndex)],
+      ["up", "-d", "--wait", "openbao", ...initialLongLived],
     );
+    runComposeRequired(
+      "synthetic.kratos_migration_completed",
+      ["verification"],
+      ["run", "--no-deps", "--rm", "kratos-migrate"],
+    );
+    runComposeRequired(
+      "synthetic.kratos_started",
+      ["verification"],
+      ["up", "--no-deps", "-d", "--wait", "kratos"],
+    );
+    for (const [phaseID, service] of [
+      ["synthetic.database_baseline_completed", "database-baseline"],
+      ["synthetic.database_authority_completed", "database-authority"],
+      ["synthetic.database_migration_completed", "database-migrate"],
+    ] as const) {
+      runComposeRequired(phaseID, ["verification"], ["run", "--no-deps", "--rm", service]);
+    }
     runComposeRequired(
       "synthetic.cache_candidate_seeded",
       ["verification"],
@@ -311,7 +338,7 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     runComposeRequired(
       "synthetic.stack_started",
       ["verification"],
-      ["up", "--no-deps", "-d", "--wait", ...uploadRCSyntheticStartStackServices.slice(cacheCandidateIndex + 1)],
+      ["up", "--no-deps", "-d", "--wait", ...finalLongLived],
     );
     const runtimeContainerID = runComposeVerified(
       "synthetic.seaweed_runtime_container_recorded",
