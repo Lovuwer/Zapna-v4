@@ -4,7 +4,13 @@ import { parse as parseYAML } from "yaml";
 
 import { verifyComposeModel, type ComposePolicyReport, type PolicyCheck } from "./upload-rc-compose-policy.ts";
 import { renderComposeJSON, renderComposeJSONFiles, validateUnresolvedDeploymentSecrets } from "./upload-rc-compose-render.ts";
-import { syntheticComposeProjectName, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
+import {
+  syntheticComposeProjectName,
+  syntheticNetworkSubnetEnvironment,
+  syntheticNetworkSubnetVariable,
+  uploadRCSyntheticNetworkNames,
+  uploadRCSyntheticSecretFiles,
+} from "./upload-rc-synthetic-contract.ts";
 import { uploadRCCoreSyntheticRuntimeEnvironment } from "./upload-rc-contract.ts";
 
 type ComposeObject = Record<string, unknown>;
@@ -34,7 +40,11 @@ export function renderSyntheticComposeModels(baseComposePath: string, testCompos
   const projectName = syntheticComposeProjectName(syntheticRoot);
   const baseEnvironment = validateUnresolvedDeploymentSecrets(renderComposeJSON(baseComposePath, true, {}, projectName), baseComposePath);
   const base = renderComposeJSON(baseComposePath, false, baseEnvironment, projectName);
-  const environment = { ...baseEnvironment, ZAPNA_V2_029_TEST_SECRETS_ROOT: syntheticRoot };
+  const environment = {
+    ...baseEnvironment,
+    ZAPNA_V2_029_TEST_SECRETS_ROOT: syntheticRoot,
+    ...syntheticNetworkSubnetEnvironment(syntheticRoot),
+  };
   const merged = renderComposeJSONFiles([baseComposePath, testComposePath], false, environment, projectName);
   let override: unknown;
   try {
@@ -52,6 +62,7 @@ export function verifySyntheticOverrideInvariants(baseModel: unknown, mergedMode
   const rendered = renderedSyntheticInvariants(base, merged, syntheticRoot);
   const overrideSecrets = isObject(override.secrets) ? override.secrets : {};
   const overrideServices = isObject(override.services) ? override.services : {};
+  const overrideNetworks = isObject(override.networks) ? override.networks : {};
   const expectedSecretNames = Object.keys(uploadRCSyntheticSecretFiles).sort();
   const overrideSecretSourcesExact = JSON.stringify(Object.keys(overrideSecrets).sort()) === JSON.stringify(expectedSecretNames) &&
     expectedSecretNames.every((name) => {
@@ -59,7 +70,10 @@ export function verifySyntheticOverrideInvariants(baseModel: unknown, mergedMode
       const expectedSource = `\${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/${uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]}`;
       return isObject(definition) && exactObjectKeys(definition, ["file"]) && definition.file === expectedSource;
     });
-  const additiveOnly = exactObjectKeys(override, ["secrets", "services"]) && syntheticRuntimeOverrideIsExact(overrideServices) && rendered.additiveOnly;
+  const additiveOnly = exactObjectKeys(override, ["networks", "secrets", "services"]) &&
+    syntheticRuntimeOverrideIsExact(overrideServices) &&
+    syntheticNetworkOverrideIsExact(overrideNetworks) &&
+    rendered.additiveOnly;
   const secretRootOnly = overrideSecretSourcesExact && rendered.mergedSecretRootOnly;
   return [
     { rule_id: "test_override.additive_only", ok: additiveOnly, services: additiveOnly ? [] : ["compose.test"], images: [] },
@@ -150,11 +164,42 @@ function renderedSyntheticInvariants(base: ComposeObject, merged: ComposeObject,
     });
   return {
     additiveOnly: servicesOnlyAddSyntheticAuthority(base.services, merged.services) &&
-      JSON.stringify(base.networks) === JSON.stringify(merged.networks) &&
+      networksOnlyAddSyntheticIPAM(base.networks, merged.networks, syntheticRoot) &&
       JSON.stringify(base.volumes) === JSON.stringify(merged.volumes),
     mergedSecretRootOnly,
     projectOwned: namedResourcesOwned(base, projectName) && namedResourcesOwned(merged, projectName),
   };
+}
+
+function syntheticNetworkOverrideIsExact(networks: ComposeObject): boolean {
+  return exactObjectKeys(networks, uploadRCSyntheticNetworkNames) &&
+    uploadRCSyntheticNetworkNames.every((name) => {
+      const network = networks[name];
+      if (!isObject(network) || !exactObjectKeys(network, ["ipam"]) || !isObject(network.ipam) ||
+        !exactObjectKeys(network.ipam, ["config"]) || !Array.isArray(network.ipam.config) ||
+        network.ipam.config.length !== 1) return false;
+      const config = network.ipam.config[0];
+      return isObject(config) && exactObjectKeys(config, ["subnet"]) &&
+        config.subnet === `\${${syntheticNetworkSubnetVariable(name)}:?synthetic network subnet required}`;
+    });
+}
+
+function networksOnlyAddSyntheticIPAM(baseNetworks: unknown, mergedNetworks: unknown, syntheticRoot: string): boolean {
+  if (!isObject(baseNetworks) || !isObject(mergedNetworks) ||
+    !exactObjectKeys(baseNetworks, uploadRCSyntheticNetworkNames) ||
+    !exactObjectKeys(mergedNetworks, uploadRCSyntheticNetworkNames)) return false;
+  const expected = syntheticNetworkSubnetEnvironment(syntheticRoot);
+  const normalizedMerged = JSON.parse(JSON.stringify(mergedNetworks)) as ComposeObject;
+  for (const name of uploadRCSyntheticNetworkNames) {
+    const network = normalizedMerged[name];
+    if (!isObject(network) || !isObject(network.ipam) || !Array.isArray(network.ipam.config) ||
+      network.ipam.config.length !== 1) return false;
+    const config = network.ipam.config[0];
+    if (!isObject(config) || !exactObjectKeys(config, ["subnet"]) ||
+      config.subnet !== expected[syntheticNetworkSubnetVariable(name)]) return false;
+    network.ipam = {};
+  }
+  return JSON.stringify(baseNetworks) === JSON.stringify(normalizedMerged);
 }
 
 function syntheticRuntimeOverrideIsExact(services: ComposeObject): boolean {

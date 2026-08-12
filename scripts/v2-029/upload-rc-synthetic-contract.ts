@@ -54,6 +54,34 @@ export const uploadRCSyntheticAuthorityFiles = {
   manifest: "synthetic-compose-authority.json",
 } as const;
 
+export const uploadRCSyntheticNetworkNames = [
+  "data",
+  "migration-control",
+  "storage-client",
+  "storage-origin",
+  "kms",
+  "storage-bootstrap",
+  "signature-update",
+  "edge",
+  "variant-origin",
+  "auth",
+  "egress",
+] as const;
+
+export function syntheticNetworkSubnetEnvironment(root: string): Record<string, string> {
+  const digest = createHash("sha256").update(resolve(root)).digest();
+  const secondOctet = 192 + (digest[0] % 64);
+  const thirdOctet = digest[1];
+  return Object.fromEntries(uploadRCSyntheticNetworkNames.map((name, index) => [
+    syntheticNetworkSubnetVariable(name),
+    `10.${secondOctet}.${thirdOctet}.${index * 16}/28`,
+  ]));
+}
+
+export function syntheticNetworkSubnetVariable(name: typeof uploadRCSyntheticNetworkNames[number]): string {
+  return `ZAPNA_V2_029_SYNTHETIC_${name.replaceAll("-", "_").toUpperCase()}_SUBNET`;
+}
+
 export function generateSyntheticInstanceID(): string {
   return `syn-${randomBytes(16).toString("hex")}`;
 }

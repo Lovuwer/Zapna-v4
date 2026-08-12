@@ -16,7 +16,7 @@ import {
   validateSyntheticComposeAuthority,
   withMaterializedSyntheticComposeAuthority,
 } from "./upload-rc-synthetic-authority.ts";
-import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
+import { generateSyntheticInstanceID, requireSyntheticInstanceID, syntheticComposeProjectName, syntheticNetworkSubnetEnvironment, uploadRCSyntheticAuthorityFiles, uploadRCSyntheticGeneratedFiles, uploadRCSyntheticSecretFiles } from "./upload-rc-synthetic-contract.ts";
 import { canonicalExternalReportPath, canonicalExternalRoot, requireDistinctNonAncestorRoots } from "./upload-rc-external-paths.ts";
 import { executeOpenBaoProvision } from "./upload-rc-operator.ts";
 import { type FixedCommand, type FixedCommandResult, runFixedCommand, sanitizedDeploymentToolEnvironment } from "./upload-rc-process.ts";
@@ -565,7 +565,10 @@ export function syntheticComposeTarget(options: SyntheticStackOptions, canonical
 }
 
 export function syntheticComposeEnvironment(canonicalRoot: string): NodeJS.ProcessEnv {
-  const overrides: NodeJS.ProcessEnv = { ZAPNA_V2_029_TEST_SECRETS_ROOT: canonicalRoot };
+  const overrides: NodeJS.ProcessEnv = {
+    ZAPNA_V2_029_TEST_SECRETS_ROOT: canonicalRoot,
+    ...syntheticNetworkSubnetEnvironment(canonicalRoot),
+  };
   for (const [name, variable] of Object.entries(uploadRCDeploymentSecretEnvironment)) {
     overrides[variable] = join(canonicalRoot, uploadRCSyntheticSecretFiles[name as keyof typeof uploadRCSyntheticSecretFiles]);
   }

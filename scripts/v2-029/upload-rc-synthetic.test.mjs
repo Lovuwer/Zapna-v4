@@ -161,6 +161,41 @@ test("compose.test.yaml is an additive secret-source override accepted by the st
   assert.equal(report.checks.find((check) => check.rule_id === "test_override.synthetic_secret_root_only")?.ok, true);
 });
 
+test("synthetic network ranges are path-bound and reject caller-selected IPAM", async () => {
+  const composePolicy = await import("./upload-rc-synthetic-compose.ts");
+  const contract = await import("./upload-rc-synthetic-contract.ts");
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-network-ipam-red-"));
+  const trustedRoot = join(parent, "trusted");
+  const alternateRoot = join(parent, "alternate");
+  const driftedTestCompose = join(parent, "compose.test.yaml");
+  try {
+    const trusted = contract.syntheticNetworkSubnetEnvironment(trustedRoot);
+    const alternate = contract.syntheticNetworkSubnetEnvironment(alternateRoot);
+    assert.equal(Object.keys(trusted).length, contract.uploadRCSyntheticNetworkNames.length);
+    assert.notDeepEqual(trusted, alternate);
+    assert.equal(new Set(Object.values(trusted)).size, contract.uploadRCSyntheticNetworkNames.length);
+    assert.ok(Object.values(trusted).every((subnet) => /^10\.(?:19[2-9]|2[0-4][0-9]|25[0-5])\.\d{1,3}\.(?:0|16|32|48|64|80|96|112|128|144|160)\/28$/.test(subnet)));
+
+    const model = parseYAML(readFileSync(testCompose, "utf8"));
+    model.networks.data.ipam.config[0].subnet = "10.200.200.0/28";
+    writeFileSync(driftedTestCompose, stringifyYAML(model));
+    const { baseModel, mergedModel, overrideModel } = composePolicy.renderSyntheticComposeModels(
+      compose,
+      driftedTestCompose,
+      trustedRoot,
+    );
+    const checks = composePolicy.verifySyntheticOverrideInvariants(
+      baseModel,
+      mergedModel,
+      overrideModel,
+      trustedRoot,
+    );
+    assert.equal(checks.find((check) => check.rule_id === "test_override.additive_only")?.ok, false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("frozen synthetic topology binds every named resource to the path-derived synthetic project", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const composePolicy = await import("./upload-rc-synthetic-compose.ts");

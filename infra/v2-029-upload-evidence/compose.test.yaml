@@ -11,6 +11,52 @@ services:
       ZAPNA_CORE_ENVIRONMENT: local
       ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME: "true"
 
+networks:
+  data:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_DATA_SUBNET:?synthetic network subnet required}
+  migration-control:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_MIGRATION_CONTROL_SUBNET:?synthetic network subnet required}
+  storage-client:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_STORAGE_CLIENT_SUBNET:?synthetic network subnet required}
+  storage-origin:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_STORAGE_ORIGIN_SUBNET:?synthetic network subnet required}
+  kms:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_KMS_SUBNET:?synthetic network subnet required}
+  storage-bootstrap:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_STORAGE_BOOTSTRAP_SUBNET:?synthetic network subnet required}
+  signature-update:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_SIGNATURE_UPDATE_SUBNET:?synthetic network subnet required}
+  edge:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_EDGE_SUBNET:?synthetic network subnet required}
+  variant-origin:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_VARIANT_ORIGIN_SUBNET:?synthetic network subnet required}
+  auth:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_AUTH_SUBNET:?synthetic network subnet required}
+  egress:
+    ipam:
+      config:
+        - subnet: ${ZAPNA_V2_029_SYNTHETIC_EGRESS_SUBNET:?synthetic network subnet required}
+
 secrets:
   upload_s3_credentials:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/upload_s3_credentials
