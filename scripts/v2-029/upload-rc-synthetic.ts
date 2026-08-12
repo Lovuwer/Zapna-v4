@@ -836,7 +836,7 @@ function classifyKratosMigrationFailure(stderr: string): string {
   if (/connection refused|could not connect|dial tcp|no such host|i\/o timeout/i.test(stderr)) {
     return "kratos-database-connect-failed";
   }
-  if (/failed to parse|failed to decode|unmarshal|invalid configuration|yaml/i.test(stderr)) {
+  if (/yaml:\s*(?:line|unmarshal|decode|parse)|failed to (?:parse|decode|unmarshal).*config|invalid configuration/i.test(stderr)) {
     return "kratos-configuration-invalid";
   }
   if (/migrat|database|sqlstate|postgres/i.test(stderr)) return "kratos-migration-failed";
