@@ -18,8 +18,16 @@ import (
 type InitialOwnerOTPDecisionStore interface {
 	LookupOTPSendDecision(context.Context, []byte) (authstepup.ProofSendDecisionRecord, error)
 	RecordOTPSendDecision(context.Context, authstepup.ProofSendDecisionRecord, audit.SecurityEvent) error
+	ClaimOTPSendWidgetDispatch(
+		context.Context,
+		[]byte,
+		[]byte,
+		time.Time,
+		audit.SecurityEvent,
+	) (bool, error)
 	RecordOTPSendWidgetProviderAccepted(
 		context.Context,
+		[]byte,
 		[]byte,
 		string,
 		[]byte,
@@ -151,11 +159,32 @@ func (s *InitialOwnerOTP) SendOTP(
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 	}
 
+	dispatchClaimHash := ownerOTPDispatchClaimHash(s.flowKey, s.newID())
+	claimEvent, err := s.sendEvent(
+		request,
+		phoneHMAC,
+		ownerOTPIPHash(s.flowKey, request.RemoteAddr),
+		authstepup.ProofSendStatusQueued,
+		now,
+	)
+	if err != nil {
+		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
+	}
+	claimed, err := s.decisionStore.ClaimOTPSendWidgetDispatch(
+		ctx,
+		proofFlowHash,
+		dispatchClaimHash,
+		now,
+		claimEvent,
+	)
+	if err != nil || !claimed {
+		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
+	}
+
 	providerResult, err := s.provider.SendOTP(ctx, phone.E164)
 	if err != nil {
-		// Leave the durable decision queued. The caller may retry the same
-		// idempotency key after the provider recovers without minting a new
-		// authority or consuming the invitation.
+		// The provider outcome may be ambiguous. Keep the durable claim so a
+		// retry cannot issue a second OTP for this challenge.
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 	}
 	providerRefHash := sha256.Sum256(
@@ -174,6 +203,7 @@ func (s *InitialOwnerOTP) SendOTP(
 	if err := s.decisionStore.RecordOTPSendWidgetProviderAccepted(
 		ctx,
 		proofFlowHash,
+		dispatchClaimHash,
 		providerResult.ProviderRequestID,
 		providerRefHash[:],
 		expiresAt,
@@ -182,6 +212,14 @@ func (s *InitialOwnerOTP) SendOTP(
 		return authstepup.OTPSendResponse{}, ErrSignupUnavailable
 	}
 	return ownerOTPSendResponse(proofFlowRef, now, expiresAt), nil
+}
+
+func ownerOTPDispatchClaimHash(key []byte, nonce string) []byte {
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte("owner-signup-otp-dispatch-claim-v1"))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(nonce))
+	return mac.Sum(nil)
 }
 
 func (s *InitialOwnerOTP) VerifyOTP(

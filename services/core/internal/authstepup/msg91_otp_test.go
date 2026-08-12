@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,5 +183,51 @@ func TestMSG91OTPClientRejectsUnsafeConfigurationAndInputs(t *testing.T) {
 		WidgetID: "widget-owner",
 	}); !errors.Is(err, ErrMSG91Configuration) {
 		t.Fatalf("insecure remote endpoint error = %v", err)
+	}
+}
+
+func TestMSG91OTPClientRefusesRedirectWithoutForwardingSecretsOrPayload(t *testing.T) {
+	var (
+		redirectedRequests int
+		redirectedAuthKey  string
+		redirectedBody     string
+	)
+	redirectTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectedRequests++
+		redirectedAuthKey = r.Header.Get("authkey")
+		body, _ := io.ReadAll(r.Body)
+		redirectedBody = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"type":"success","message":"unsafe-second-hop"}`))
+	}))
+	defer redirectTarget.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, redirectTarget.URL+"/captured", http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+
+	client, err := NewMSG91OTPClient(MSG91OTPConfig{
+		BaseURL:    origin.URL,
+		AuthKey:    strings.Repeat("a", 24),
+		WidgetID:   "widget-owner",
+		HTTPClient: origin.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SendOTP(
+		context.Background(),
+		"+919876543210",
+	); !errors.Is(err, ErrMSG91Unavailable) {
+		t.Fatalf("redirect error = %v", err)
+	}
+	if redirectedRequests != 0 || redirectedAuthKey != "" || redirectedBody != "" {
+		t.Fatalf(
+			"redirect target received requests=%d authkey_present=%t body_present=%t",
+			redirectedRequests,
+			redirectedAuthKey != "",
+			redirectedBody != "",
+		)
 	}
 }

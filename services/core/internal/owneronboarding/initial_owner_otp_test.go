@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,9 +13,11 @@ import (
 )
 
 type recordingOwnerOTPDecisionStore struct {
-	record   authstepup.ProofSendDecisionRecord
-	events   []audit.SecurityEvent
-	accepted int
+	record            authstepup.ProofSendDecisionRecord
+	events            []audit.SecurityEvent
+	dispatchClaimHash []byte
+	accepted          int
+	acceptErr         error
 }
 
 func (s *recordingOwnerOTPDecisionStore) LookupOTPSendDecision(
@@ -38,16 +41,40 @@ func (s *recordingOwnerOTPDecisionStore) RecordOTPSendDecision(
 	return nil
 }
 
+func (s *recordingOwnerOTPDecisionStore) ClaimOTPSendWidgetDispatch(
+	_ context.Context,
+	flowHash []byte,
+	dispatchClaimHash []byte,
+	_ time.Time,
+	event audit.SecurityEvent,
+) (bool, error) {
+	if !bytes.Equal(s.record.KratosFlowRefHash, flowHash) ||
+		s.record.Status != authstepup.ProofSendStatusQueued ||
+		len(s.dispatchClaimHash) != 0 {
+		return false, nil
+	}
+	s.dispatchClaimHash = append([]byte(nil), dispatchClaimHash...)
+	s.events = append(s.events, event)
+	return true, nil
+}
+
 func (s *recordingOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	_ context.Context,
 	flowHash []byte,
+	dispatchClaimHash []byte,
 	providerMessageRef string,
 	providerMessageRefHash []byte,
 	expiresAt time.Time,
 	event audit.SecurityEvent,
 ) error {
+	if s.acceptErr != nil {
+		return s.acceptErr
+	}
 	if !bytes.Equal(s.record.KratosFlowRefHash, flowHash) {
 		return errors.New("proof flow mismatch")
+	}
+	if !bytes.Equal(s.dispatchClaimHash, dispatchClaimHash) {
+		return errors.New("dispatch claim mismatch")
 	}
 	s.record.Status = authstepup.ProofSendStatusSent
 	s.record.ProviderMessageRef = providerMessageRef
@@ -58,7 +85,56 @@ func (s *recordingOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	return nil
 }
 
+func TestInitialOwnerOTPDoesNotRedispatchAfterProviderSuccessPersistenceFailure(t *testing.T) {
+	store := &recordingOwnerOTPDecisionStore{
+		acceptErr: errors.New("database write unavailable"),
+	}
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-request-owner-ambiguous",
+		},
+	}
+	service, err := NewInitialOwnerOTP(
+		store,
+		provider,
+		bytes.Repeat([]byte{0x44}, 32),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 8, 12, 14, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return now }
+	request := authstepup.OTPSendRequest{
+		PhoneE164:         "+919876543210",
+		Purpose:           authstepup.ProofPurposeInitialOwnerSignup,
+		TenantHint:        "10000000-0000-4000-8000-000000000051",
+		RegisterIfMissing: true,
+		ClientSurface:     "owner_portal",
+		RequestID:         "10000000-0000-4000-8000-000000000052",
+		RemoteAddr:        "127.0.0.1:4321",
+		IdempotencyKey:    "owner-otp-send-ambiguous",
+	}
+	if _, err := service.SendOTP(context.Background(), request); !errors.Is(err, ErrSignupUnavailable) {
+		t.Fatalf("first send error = %v", err)
+	}
+	if _, err := service.SendOTP(context.Background(), request); !errors.Is(err, ErrSignupUnavailable) {
+		t.Fatalf("retry send error = %v", err)
+	}
+	if len(provider.sends) != 1 {
+		t.Fatalf("provider sends = %d, want exactly one", len(provider.sends))
+	}
+	if len(store.dispatchClaimHash) != 32 ||
+		store.record.Status != authstepup.ProofSendStatusQueued {
+		t.Fatalf(
+			"claim_bytes=%d status=%q",
+			len(store.dispatchClaimHash),
+			store.record.Status,
+		)
+	}
+}
+
 type recordingMSG91OwnerProvider struct {
+	mu            sync.Mutex
 	sends         []string
 	verifications [][2]string
 	sendResult    authstepup.MSG91SendResult
@@ -70,6 +146,8 @@ func (p *recordingMSG91OwnerProvider) SendOTP(
 	_ context.Context,
 	phoneE164 string,
 ) (authstepup.MSG91SendResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.sends = append(p.sends, phoneE164)
 	return p.sendResult, p.sendErr
 }
@@ -80,8 +158,16 @@ func (p *recordingMSG91OwnerProvider) VerifyOTP(
 	_ string,
 	code string,
 ) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.verifications = append(p.verifications, [2]string{providerRequestID, code})
 	return p.verifyErr
+}
+
+func (p *recordingMSG91OwnerProvider) sendCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.sends)
 }
 
 func TestInitialOwnerOTPStartsOneDurableMSG91ChallengeAndReplaysWithoutResend(t *testing.T) {

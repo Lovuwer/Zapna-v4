@@ -78,11 +78,18 @@ func NewMSG91OTPClient(config MSG91OTPConfig) (*MSG91OTPClient, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
+	// MSG91 requests carry the account auth key and OTP/phone material. Do not
+	// allow net/http to replay either to a redirect target. Copy the caller's
+	// client so this security policy does not mutate a shared client.
+	client := *httpClient
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
 	return &MSG91OTPClient{
 		baseURL:    parsed,
 		authKey:    authKey,
 		widgetID:   widgetID,
-		httpClient: httpClient,
+		httpClient: &client,
 		normalizer: NewIndiaPhoneNormalizer(),
 	}, nil
 }

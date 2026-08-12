@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1302,6 +1303,65 @@ func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
 			len(record.ProviderMessageRefHash),
 		)
 	}
+
+	concurrentProvider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-widget-concurrent-reference",
+		},
+	}
+	concurrentOTP, err := NewInitialOwnerOTP(
+		diagnosticStore,
+		concurrentProvider,
+		hmacKey,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	concurrentOTP.now = func() time.Time { return now }
+	concurrentRequest := authstepup.OTPSendRequest{
+		PhoneE164:         "+919876543210",
+		Purpose:           authstepup.ProofPurposeInitialOwnerSignup,
+		TenantHint:        "10000000-0000-4000-8000-000000000049",
+		RegisterIfMissing: true,
+		ClientSurface:     "owner_portal",
+		RequestID:         "10000000-0000-4000-8000-000000000050",
+		RemoteAddr:        "127.0.0.1:4321",
+		IdempotencyKey:    "msg91-widget-concurrent-send-v1",
+	}
+	errs := make(chan error, 2)
+	var wait sync.WaitGroup
+	for range 2 {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			_, sendErr := concurrentOTP.SendOTP(ctx, concurrentRequest)
+			errs <- sendErr
+		}()
+	}
+	wait.Wait()
+	close(errs)
+	var (
+		successes int
+		failures  int
+	)
+	for sendErr := range errs {
+		if sendErr == nil {
+			successes++
+		} else if errors.Is(sendErr, ErrSignupUnavailable) {
+			failures++
+		} else {
+			t.Fatalf("concurrent send error = %v", sendErr)
+		}
+	}
+	if successes != 1 || failures != 1 ||
+		concurrentProvider.sendCount() != 1 {
+		t.Fatalf(
+			"concurrent successes=%d failures=%d provider_sends=%d",
+			successes,
+			failures,
+			concurrentProvider.sendCount(),
+		)
+	}
 }
 
 type diagnosticInitialOwnerOTPDecisionStore struct {
@@ -1332,9 +1392,30 @@ func (s *diagnosticInitialOwnerOTPDecisionStore) RecordOTPSendDecision(
 	return err
 }
 
+func (s *diagnosticInitialOwnerOTPDecisionStore) ClaimOTPSendWidgetDispatch(
+	ctx context.Context,
+	flowHash []byte,
+	dispatchClaimHash []byte,
+	claimedAt time.Time,
+	event audit.SecurityEvent,
+) (bool, error) {
+	claimed, err := s.store.ClaimOTPSendWidgetDispatch(
+		ctx,
+		flowHash,
+		dispatchClaimHash,
+		claimedAt,
+		event,
+	)
+	if err != nil {
+		s.t.Logf("msg91_widget_stage=dispatch_claim error_type=%T error=%v", err, err)
+	}
+	return claimed, err
+}
+
 func (s *diagnosticInitialOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	ctx context.Context,
 	flowHash []byte,
+	dispatchClaimHash []byte,
 	providerMessageRef string,
 	providerMessageRefHash []byte,
 	expiresAt time.Time,
@@ -1343,6 +1424,7 @@ func (s *diagnosticInitialOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAcce
 	err := s.store.RecordOTPSendWidgetProviderAccepted(
 		ctx,
 		flowHash,
+		dispatchClaimHash,
 		providerMessageRef,
 		providerMessageRefHash,
 		expiresAt,

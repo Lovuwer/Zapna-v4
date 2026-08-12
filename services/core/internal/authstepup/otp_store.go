@@ -2,6 +2,7 @@ package authstepup
 
 import (
 	"context"
+	"crypto/hmac"
 	"database/sql"
 	"errors"
 	"strings"
@@ -133,7 +134,6 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendProviderAccepted(ctx context.Con
 	return s.recordOTPSendProviderAccepted(
 		ctx,
 		flowHash,
-		"",
 		providerMessageRefHash,
 		expiresAt,
 		event,
@@ -143,6 +143,7 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendProviderAccepted(ctx context.Con
 func (s *PostgresOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	ctx context.Context,
 	flowHash []byte,
+	dispatchClaimHash []byte,
 	providerMessageRef string,
 	providerMessageRefHash []byte,
 	expiresAt time.Time,
@@ -152,20 +153,77 @@ func (s *PostgresOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
 	if !msg91TokenPattern.MatchString(providerMessageRef) {
 		return ErrMSG91Request
 	}
-	return s.recordOTPSendProviderAccepted(
-		ctx,
-		flowHash,
-		providerMessageRef,
-		providerMessageRefHash,
-		expiresAt,
-		event,
-	)
+	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
+		return ErrOTPDecisionStoreUnavailable
+	}
+	if err := validateRequiredDigest("kratos_flow_ref_hash", flowHash); err != nil {
+		return err
+	}
+	if err := validateOptionalDigest("provider_message_ref_hash", providerMessageRefHash); err != nil {
+		return err
+	}
+	if err := validateRequiredDigest("provider_dispatch_claim_ref_hash", dispatchClaimHash); err != nil {
+		return err
+	}
+	if expiresAt.IsZero() {
+		return errors.New("OTP provider accepted expiry is required")
+	}
+	return s.withOTPDecisionWriteScope(ctx, event, "auth.otp.provider_accepted.write", func(ctx context.Context, tx db.Tx) error {
+		if err := audit.RequiredSecurityEventWriteTx(ctx, s.SecurityEventWriter, tx, event); err != nil {
+			recordAuthAuditWriteFailureFromContext(ctx, event.EventName)
+			return otpProblem("auth.audit_unavailable", 0, err)
+		}
+		var (
+			currentStatus   string
+			storedClaimHash []byte
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT status, provider_dispatch_claim_ref_hash
+			FROM auth_proof_send_decision
+			WHERE kratos_flow_ref_hash = $1
+			FOR UPDATE
+		`, flowHash).Scan(&currentStatus, &storedClaimHash); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+				return ErrOTPSendDecisionNotFound
+			}
+			return err
+		}
+		if err := ValidateStateTransition(StateMachineProofSendDecision, currentStatus, string(ProofSendStatusSent), StateTransitionGuardData{ProviderAvailable: true}); err != nil {
+			return err
+		}
+		if !hmac.Equal(storedClaimHash, dispatchClaimHash) {
+			return ErrOTPDecisionStoreUnavailable
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE auth_proof_send_decision
+			SET status = 'sent',
+			    provider_message_ref = NULLIF($2, ''),
+			    provider_message_ref_hash = $3,
+			    expires_at = $4
+			WHERE kratos_flow_ref_hash = $1
+			  AND status = $5
+			  AND provider_dispatch_claim_ref_hash = $6
+		`,
+			flowHash,
+			providerMessageRef,
+			nullableBytes(providerMessageRefHash),
+			expiresAt,
+			currentStatus,
+			dispatchClaimHash,
+		)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrOTPSendDecisionNotFound
+		}
+		return nil
+	})
 }
 
 func (s *PostgresOTPDecisionStore) recordOTPSendProviderAccepted(
 	ctx context.Context,
 	flowHash []byte,
-	providerMessageRef string,
 	providerMessageRefHash []byte,
 	expiresAt time.Time,
 	event audit.SecurityEvent,
@@ -205,14 +263,12 @@ func (s *PostgresOTPDecisionStore) recordOTPSendProviderAccepted(
 		tag, err := tx.Exec(ctx, `
 			UPDATE auth_proof_send_decision
 			SET status = 'sent',
-			    provider_message_ref = NULLIF($2, ''),
-			    provider_message_ref_hash = $3,
-			    expires_at = $4
+			    provider_message_ref_hash = $2,
+			    expires_at = $3
 			WHERE kratos_flow_ref_hash = $1
-			  AND status = $5
+			  AND status = $4
 		`,
 			flowHash,
-			providerMessageRef,
 			nullableBytes(providerMessageRefHash),
 			expiresAt,
 			currentStatus,
@@ -225,6 +281,66 @@ func (s *PostgresOTPDecisionStore) recordOTPSendProviderAccepted(
 		}
 		return nil
 	})
+}
+
+func (s *PostgresOTPDecisionStore) ClaimOTPSendWidgetDispatch(
+	ctx context.Context,
+	flowHash []byte,
+	dispatchClaimHash []byte,
+	claimedAt time.Time,
+	event audit.SecurityEvent,
+) (bool, error) {
+	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
+		return false, ErrOTPDecisionStoreUnavailable
+	}
+	if err := validateRequiredDigest("kratos_flow_ref_hash", flowHash); err != nil {
+		return false, err
+	}
+	if err := validateRequiredDigest("provider_dispatch_claim_ref_hash", dispatchClaimHash); err != nil {
+		return false, err
+	}
+	if claimedAt.IsZero() {
+		return false, errors.New("OTP provider dispatch claim time is required")
+	}
+	claimed := false
+	err := s.withOTPDecisionWriteScope(
+		ctx,
+		event,
+		"auth.otp.provider_dispatch.claim",
+		func(ctx context.Context, tx db.Tx) error {
+			var decisionID string
+			err := tx.QueryRow(ctx, `
+				UPDATE auth_proof_send_decision
+				SET provider_dispatch_claim_ref_hash = $2,
+				    provider_dispatch_claimed_at = $3
+				WHERE kratos_flow_ref_hash = $1
+				  AND purpose = 'initial_owner_signup'
+				  AND status = 'queued'
+				  AND provider_dispatch_claim_ref_hash IS NULL
+				  AND provider_dispatch_claimed_at IS NULL
+				  AND expires_at > $3
+				RETURNING id::text
+			`, flowHash, dispatchClaimHash, claimedAt).Scan(&decisionID)
+			if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := audit.RequiredSecurityEventWriteTx(
+				ctx,
+				s.SecurityEventWriter,
+				tx,
+				event,
+			); err != nil {
+				recordAuthAuditWriteFailureFromContext(ctx, event.EventName)
+				return otpProblem("auth.audit_unavailable", 0, err)
+			}
+			claimed = true
+			return nil
+		},
+	)
+	return claimed, err
 }
 
 func (s *PostgresOTPDecisionStore) RecordOTPSendProviderUnavailable(ctx context.Context, flowHash []byte, event audit.SecurityEvent) error {
