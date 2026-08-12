@@ -6,7 +6,8 @@ declare const process: {
   };
 };
 
-const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "production");
+const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "development");
+const easBuild = Boolean(process.env?.EAS_BUILD_PROFILE);
 
 export default {
   expo: {
@@ -22,15 +23,15 @@ export default {
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false
     },
-    plugins: ["expo-router"],
-    experiments: {
-      typedRoutes: true,
-      reactCompiler: true
-    },
-    runtimeVersion: { policy: "appVersion" },
-    updates: { url: "https://u.expo.dev/fixture-picker-app" },
+    plugins: ["expo-router", "expo-secure-store"],
+    ...(easBuild
+      ? {
+          runtimeVersion: { policy: "appVersion" },
+          updates: { url: "https://u.expo.dev/fixture-picker-app" }
+        }
+      : {}),
     extra: {
-      eas: { projectId: "fixture-picker-app" },
+      ...(easBuild ? { eas: { projectId: "fixture-picker-app" } } : {}),
       zapna: {
         apiBaseUrl: process.env?.EXPO_PUBLIC_ZAPNA_API_URL ?? "https://api.zapna.in",
         kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "https://identity.zapna.in",

@@ -6,7 +6,8 @@ declare const process: {
   };
 };
 
-const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "production");
+const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "development");
+const easBuild = Boolean(process.env?.EAS_BUILD_PROFILE);
 
 export default {
   expo: {
@@ -39,27 +40,22 @@ export default {
     plugins: [
       "expo-router",
       "expo-font",
+      "expo-secure-store",
       [
         "expo-location",
         {
           locationAlwaysAndWhenInUsePermission: "Zapna uses your location to show addresses near you and place the delivery pin."
         }
       ],
-      [
-        "react-native-maps",
-        {
-          androidGoogleMapsApiKey: process.env?.GOOGLE_MAPS_ANDROID_API_KEY ?? ""
-        }
-      ]
     ],
-    experiments: {
-      typedRoutes: true,
-      reactCompiler: true
-    },
-    runtimeVersion: { policy: "appVersion" },
-    updates: { url: "https://u.expo.dev/fixture-customer-app" },
+    ...(easBuild
+      ? {
+          runtimeVersion: { policy: "appVersion" },
+          updates: { url: "https://u.expo.dev/fixture-customer-app" }
+        }
+      : {}),
     extra: {
-      eas: { projectId: "fixture-customer-app" },
+      ...(easBuild ? { eas: { projectId: "fixture-customer-app" } } : {}),
       zapna: {
         apiBaseUrl: "https://api.zapna.in",
         kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "https://identity.zapna.in",

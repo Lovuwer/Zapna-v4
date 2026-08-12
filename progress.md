@@ -1,15 +1,15 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 10:46 IST
+Last updated: 2026-08-12 11:50 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `7c30fbee536208ddb1241f5a3008ef7ec217f1ba`
+- Repository HEAD: `e272630b96f8b61c601090dd21c3fbf40c44dc16`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `7c30fbee536208ddb1241f5a3008ef7ec217f1ba`.
+  `e272630b96f8b61c601090dd21c3fbf40c44dc16`.
 - Current import journey:
   `operator-import-scope-pilot-v6`
 - Current import verdict: `STALLED` at `mapping-profile`; the journey exhausted
@@ -154,6 +154,41 @@ and cannot substitute for the stopped operator-import journey's real uploaded
 product terminal assertion.
 
 ## Hourly Log
+
+### 2026-08-12 11:50 IST
+
+- Completed the user-selected Expo SDK 54 compatibility boundary for all three
+  mobile apps. Expo dependency checks, strict TypeScript, focused adoption
+  tests, repository Expo gates, and fresh Android exports pass for customer,
+  picker, and rider.
+- Installed the official Expo Go 54.0.8 build on `zapna_pixel` and launched the
+  customer app through Agent Device at the live Metro candidate. SDK 54 Expo
+  Go now renders the adopted donor login screen without the prior runtime
+  metadata redbox.
+- Preserved strict update/native metadata validation for standalone builds;
+  only the supported Expo Go `StoreClient` execution environment uses the
+  checked-in development fallback.
+- The first now-visible customer edge is donor-only authentication UI: `Skip`
+  and `Log in with Zapna` remain exposed alongside the real phone path. Those
+  fake/deferred entry paths must be hidden before customer OTP can be claimed.
+
+### 2026-08-12 11:22 IST
+
+- Switched the customer, picker, and rider mobile baseline to the
+  user-selected Expo SDK 54 / React Native 0.81 / React 19.1 train so all
+  three flows can run through Expo Go on `zapna_pixel`.
+- Expo's own compatibility check now reports all three dependency sets up to
+  date. Customer, picker, and rider strict TypeScript checks pass.
+- Repaired three SDK-compatibility seams in adopted donor code: the navigation
+  focus hook now comes from React Navigation, style spreads use
+  `absoluteFillObject`, and all apps declare their SecureStore config plugin.
+- The first customer SDK 54 bundle exposed an optional React Compiler
+  monorepo-resolution failure. React Compiler is not required by Phase 1 and is
+  now disabled while typed routes remain enabled. Fresh Android bundle and
+  Expo Go device proof are still in progress; no launch claim is made yet.
+- The prior SDK 56 native build was deliberately stopped after the goal
+  changed. Its environment-only SDK lookup failure and later host-memory crash
+  are not being retried or reported as product defects.
 
 ### 2026-08-12 10:46 IST
 

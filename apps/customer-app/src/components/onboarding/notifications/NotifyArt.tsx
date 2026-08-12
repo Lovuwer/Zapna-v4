@@ -319,5 +319,5 @@ export const NotifyArt = forwardRef<NotifyArtHandle, object>(function NotifyArt(
 
 const styles = StyleSheet.create({
   root: { flex: 1, width: '100%' },
-  layer: { ...StyleSheet.absoluteFill },
+  layer: { ...StyleSheet.absoluteFillObject },
 });

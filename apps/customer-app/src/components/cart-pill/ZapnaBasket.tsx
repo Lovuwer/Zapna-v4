@@ -53,7 +53,7 @@ const styles = StyleSheet.create({
     height: 53,
   },
   layer: {
-    ...StyleSheet.absoluteFill,
+    ...StyleSheet.absoluteFillObject,
   },
   product: {
     position: 'absolute',

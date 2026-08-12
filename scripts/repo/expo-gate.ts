@@ -43,14 +43,23 @@ export async function collectExpoChecks(root, apps = DEFAULT_APPS, options = {})
     const configText = await readFile(join(appRoot, "app.config.ts"), "utf8");
     const eas = await readJson(join(appRoot, "eas.json"));
 
-    checks.push(check(packageJson.zapna?.baseline?.expoSdk === "56", "V2-001-POLICY-EXPO-SDK", `${app} records Expo SDK 56.`, `${app} must record Expo SDK 56.`, [`apps/${app}/package.json`]));
-    checks.push(check(packageJson.zapna?.baseline?.reactNative === "0.85", "V2-001-POLICY-REACT-NATIVE", `${app} records React Native 0.85.`, `${app} must record React Native 0.85.`, [`apps/${app}/package.json`]));
+    checks.push(check(packageJson.zapna?.baseline?.expoSdk === "54", "V2-001-POLICY-EXPO-SDK", `${app} records Expo SDK 54.`, `${app} must record Expo SDK 54.`, [`apps/${app}/package.json`]));
+    checks.push(check(packageJson.zapna?.baseline?.reactNative === "0.81", "V2-001-POLICY-REACT-NATIVE", `${app} records React Native 0.81.`, `${app} must record React Native 0.81.`, [`apps/${app}/package.json`]));
     checks.push(check(packageJson.zapna?.baseline?.newArchitecture === true, "V2-001-POLICY-NEW-ARCHITECTURE", `${app} requires New Architecture.`, `${app} must require New Architecture.`, [`apps/${app}/package.json`]));
     checks.push(check(!configText.includes("newArchEnabled: false"), "V2-001-POLICY-NEW-ARCHITECTURE", `${app} config does not disable New Architecture.`, `${app} config must not disable New Architecture.`, [`apps/${app}/app.config.ts`]));
 
-    for (const file of ["app.config.ts", "eas.json", "tsconfig.json", "app/index.tsx", "src/app-metadata.ts"]) {
+    for (const file of ["app.config.ts", "eas.json", "tsconfig.json", "src/app-metadata.ts"]) {
       checks.push(check(await pathExists(join(appRoot, file)), "V2-001-POLICY-EXPO-PATH", `${app}/${file} exists.`, `Create apps/${app}/${file}.`, [`apps/${app}/${file}`]));
     }
+    const routeEntryPaths = ["app/index.tsx", "app/_layout.tsx"];
+    const routeEntryExists = (await Promise.all(routeEntryPaths.map((file) => pathExists(join(appRoot, file))))).some(Boolean);
+    checks.push(check(
+      routeEntryExists,
+      "V2-001-POLICY-EXPO-PATH",
+      `${app} has an Expo Router entry route.`,
+      `Create apps/${app}/app/index.tsx or apps/${app}/app/_layout.tsx.`,
+      routeEntryPaths.map((file) => `apps/${app}/${file}`),
+    ));
     for (const profile of ["development", "preview", "production"]) {
       checks.push(check(Boolean(eas.build?.[profile]), "EVIDENCE-EAS-PROFILE", `${app} has ${profile} EAS profile.`, `Add ${profile} EAS profile for ${app}.`, [`apps/${app}/eas.json`]));
     }
