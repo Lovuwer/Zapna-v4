@@ -1,20 +1,26 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 11:58 IST
+Last updated: 2026-08-12 12:07 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `03db0a99ba0e04241628d0d16d52199fa9639eae`
+- Repository HEAD: `0a9becc338d4a3d64d9a872d34ad361cb802f408`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `03db0a99ba0e04241628d0d16d52199fa9639eae`.
-- Current import journey:
-  `operator-import-scope-pilot-v6`
-- Current import verdict: `STALLED` at `mapping-profile`; the journey exhausted
-  its two repair attempts and cannot be retried or repaired until an
-  intervention changes that stopped condition.
+  `0a9becc338d4a3d64d9a872d34ad361cb802f408`.
+- The repository now has one executable 16-stage candidate-bound definition:
+  `phase1-pilot-golden.v1.json`. It covers runtime binding through the same
+  customer's final delivered status and retains every server-issued identity.
+- The golden journey is not yet started. Its first independently verified
+  precondition failure is `candidate-runtime`: the retained VM runs an older
+  Core image and has no Kratos process, while the placeholder public API and
+  identity hostnames do not resolve. The next action is to bind the journey to
+  this candidate and deploy one reproducible runtime, not to repeat a stopped
+  import or authentication command.
+- Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
+  at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
   `owner-bootstrap-pilot-v14` reached `VERTICAL_SLICE_GREEN` at
   `cc7781d5e2b431a56d7fd1f35bbf7a4d5e189022`, but is stale for current HEAD and
@@ -37,7 +43,7 @@ hour while implementation is active.
 | Customer OTP/address/browse/PDP/cart | PARTIAL | All 28 donor routes are accounted for. Active OTP UI now uses native Kratos code registration/login, creates a server-owned Zapna customer/device binding, resolves session context, and stores its proof in OS-backed secure storage. Focused tests and typechecks pass. PostgreSQL OTP/session proof is stopped after two repairs at the exact `auth_actor_identity` read-ACL seam; Android proof remains pending. Persisted server-cart replace/read is cloud-proven on candidate `638a37a0ae7958f3fcef65c3216173eca91f3b8b`; donor cart wiring now consumes that generated client. The new address/serviceability component is locally green, but its cloud migration proof is stopped at cross-owner V2-026 trigger authority after candidates `3d2b1f5b1c8512ed6d40b9e48783fc491f183cfc` and `e1022823893e134723460252c96cb1c33cb702cc`; Google provider, browse/PDP, and cross-app proof remain incomplete. |
 | COD admission/operator/picker/rider/customer status | COMPONENT_COMPLETE | Immutable candidate `a9168cb3865078deba9631390ebdf1781c826f47` passed the real-PostgreSQL atomic-admission integration. Protected customer order-admission and cart HTTP/OpenAPI/generated-client boundaries pass focused local tests. Candidate `16013e798523111eaba56e29ec10836a1baf645f` adds the read-only protected operator order board over the same persisted order projection. Candidate `26f85b441e65032f776e92760f13d9ccd4107f43` adds the persisted checkout preview/window-selection component and focused regressions, but its candidate-bound journey stopped before PostgreSQL proof. Candidate `33062bac1eb05aaeaa77fa339ee6bc45c21e8691` replaces the donor demo order seed/timer with authenticated polling of the shared persisted projection and server-authored money/address/window facts. Donor checkout submission, live propagation, and cross-app proof remain incomplete. |
 
-## First Broken Edge
+## Historical Stopped Edge
 
 ```text
 stage: mapping-profile
@@ -50,9 +56,27 @@ narrow repair recorded by journey:
 stop reason: repair_attempt_limit
 ```
 
-The stopped journey forbids another retry, reset, repair, or replacement plan
-for this edge. Work may continue only on an independent part of the mission
-until the stopped condition changes.
+The stopped import journey forbids another retry, reset, repair, or replacement
+plan for this edge. The new golden journey begins at the independent
+candidate-runtime boundary and does not inherit historical success claims.
+
+## 12:07 IST Checkpoint
+
+- Added and tested one golden journey definition with 16 ordered stages:
+  candidate runtime, owner bootstrap, outlet configuration, staff provisioning,
+  workbook import/publish, image visibility, customer authentication/address/
+  shopping/COD admission, operator observation, picker fulfilment, rider
+  delivery, and customer final status.
+- Removed the donor login bypass from the canonical customer application. Expo
+  Go now shows only real phone login, and the following screen accepts an
+  editable `+91` phone number.
+- Aligned customer, picker, and rider applications to Expo SDK 54. All three
+  strict typechecks, Expo dependency checks, focused route/runtime tests, and
+  Android exports pass. Expo Go 54.0.8 is running on `zapna_pixel` through Agent
+  Device.
+- Confirmed that repository component success is not live-product success:
+  the retained cloud VM is running an old Core image and no Kratos container.
+  This is now the first boundary to repair on the golden candidate.
 
 ## Current Independent Work
 
