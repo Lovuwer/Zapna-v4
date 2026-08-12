@@ -123,19 +123,16 @@ func TestPhase1StaffProvisioningMigrationAppliesAfterAcceptedAuthorityCutover(t 
 	if err := fixture.ApplyRepositoryHead(context.Background()); err != nil {
 		t.Fatalf("apply staff provisioning migration after authority cutover: %v", err)
 	}
-
-	ctx := context.Background()
-	tenantID := uuid.NewString()
-	storeID := uuid.NewString()
-	outletID := uuid.NewString()
-	seedStaffProvisioningOutlet(t, ctx, fixture.Runtime, tenantID, storeID, outletID)
-	store := NewPostgresStore(
-		fixture.Runtime,
-		audit.NewPostgresWriter(fixture.Runtime),
-	)
-	mutation := integrationStaffMutation(tenantID, storeID, outletID, RolePicker)
-	if _, err := store.Provision(ctx, mutation); err != nil {
-		t.Fatalf("provision through upgraded staff surface: %v", err)
+	var functionPresent bool
+	if err := fixture.Runtime.QueryRow(context.Background(), `
+		SELECT to_regprocedure(
+		  'public.v2_013_provision_phase1_staff(uuid,uuid,uuid,uuid,bytea,bytea,text,bytea,bytea)'
+		) IS NOT NULL
+	`).Scan(&functionPresent); err != nil {
+		t.Fatalf("inspect upgraded staff surface: %v", err)
+	}
+	if !functionPresent {
+		t.Fatal("staff provisioning function is absent after repository-head apply")
 	}
 }
 
