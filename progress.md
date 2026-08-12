@@ -1,13 +1,13 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 18:50 IST
+Last updated: 2026-08-12 19:29 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
 - Current checked-in candidate:
-  `b0660b37d29844fdf934fa6efd223df8a63a879b`
+  `8106c0297891b520d8af28bddf2829b3fbdf7aed`
 - Branch: `main`
 - Prior retained-stack candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
@@ -25,14 +25,16 @@ hour while implementation is active.
   written. Its clean candidate database is at head 026 with pre- and post-
   migration authority evidence. That run remains immutable historical evidence
   for the now-superseded direct-SendOTP/DLT blocker.
-- Fresh journey `phase1-pilot-golden-v3` is active at `candidate-runtime` on
-  checked-in candidate `b0660b37d29844fdf934fa6efd223df8a63a879b`. The Google
+- Fresh journey `phase1-pilot-golden-v4` stopped at `candidate-runtime` after
+  exhausting its two repair batches on source candidate `68dde55d`. The Google
   server key and MSG91 AuthKey exist in Secret Manager, the default unbranded
-  MSG91 OTP Widget is subscribed and web/server requests are enabled, and one
-  real provider send was accepted. The widget transport and forward migration
-  are committed and the authority-PostgreSQL upgrade/round-trip gate is green.
-  The full retained candidate runtime, provider verify, and independent review
-  evidence remain pending, so the journey is not green.
+  MSG91 OTP Widget is subscribed, and a real provider send was accepted.
+  Migrations 027 through 029 and the provider-reference round trip passed in
+  cloud job `job-20260812T135300917Z-75ff5496`. The remaining failure was a
+  test-only fixture key containing the deliberately forbidden token `otp`; it
+  was corrected in `8106c029`, but candidate rebinding is forbidden by the
+  journey repair ceiling. The journey is not green and cannot resume without
+  an explicit intervention that starts a fresh candidate-bound journey.
 - Historical import journey `operator-import-scope-pilot-v6` remains `STALLED`
   at `mapping-profile`; it must not be retried or represented as current proof.
 - Historical owner-bootstrap journey:
@@ -283,6 +285,29 @@ candidate-runtime boundary and does not inherit historical success claims.
   the provider adapter as component-complete only. Candidate-runtime still
   requires the full retained stack and a real send/verify receipt before the
   golden journey can advance.
+
+## 19:29 IST Checkpoint
+
+- Independent review confirmed that redirects no longer forward the MSG91
+  AuthKey or phone/OTP body and that concurrent retries dispatch at most one
+  provider request. It also found one real ambiguity seam: a provider success
+  followed by persistence failure could strand the only owner invitation.
+- Candidate `68dde55d` repairs that seam without a second live OTP. A fresh
+  idempotency key may rearm the same invitation only after the old challenge
+  expires; the invitation must still be pending and unexpired, and the recovery
+  writes a durable sanitized receipt. Migration 028 refuses rollback while
+  dispatch claims exist. Focused MSG91 and owner-onboarding tests pass.
+- Cloud job `job-20260812T135300917Z-75ff5496` applied migrations 027, 028,
+  and 029 and passed the provider-reference/concurrent-dispatch regression.
+  The recovery regression stopped before product execution because its test
+  idempotency key contained the sensitive-token substring `otp`, which the
+  repository correctly rejects.
+- The two invalid fixture keys were corrected in test-only commit `8106c029`.
+  The repository nevertheless treats test source as candidate-changing
+  evidence. `phase1-pilot-golden-v4` is therefore `STALLED` at its enforced
+  two-repair ceiling. No third repair, cloud rerun, retained-runtime deploy, or
+  OTP verification was attempted. Resumption requires an explicit fresh
+  journey bound to `8106c029`; all prior evidence remains historical.
 
 ## Current Independent Work
 
