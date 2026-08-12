@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -31,36 +32,54 @@ type OrderReadAuthorization struct {
 }
 
 type OrderLineProjection struct {
-	OrderLineID    string          `json:"order_line_id"`
-	ListingID      string          `json:"listing_id"`
-	ProductID      string          `json:"product_id"`
-	ApprovedName   string          `json:"approved_name"`
-	PackSnapshot   json.RawMessage `json:"pack_snapshot"`
-	Quantity       int             `json:"quantity"`
-	UnitPricePaise int64           `json:"unit_price_paise"`
-	LineTotalPaise int64           `json:"line_total_paise"`
-	State          string          `json:"state"`
+	OrderLineID      string          `json:"order_line_id"`
+	ListingID        string          `json:"listing_id"`
+	ProductID        string          `json:"product_id"`
+	ApprovedName     string          `json:"approved_name"`
+	PackSnapshot     json.RawMessage `json:"pack_snapshot"`
+	Quantity         int             `json:"quantity"`
+	UnitPricePaise   int64           `json:"unit_price_paise"`
+	DisplayUnitPrice string          `json:"display_unit_price"`
+	LineTotalPaise   int64           `json:"line_total_paise"`
+	DisplayLineTotal string          `json:"display_line_total"`
+	State            string          `json:"state"`
 }
 
 type OrderProjection struct {
-	OrderID           string                `json:"order_id"`
-	OrderNumber       string                `json:"order_number"`
-	Status            string                `json:"status"`
-	PaymentMethod     string                `json:"payment_method"`
-	SubtotalPaise     int64                 `json:"subtotal_paise"`
-	DeliveryFeePaise  int64                 `json:"delivery_fee_paise"`
-	TotalPaise        int64                 `json:"total_paise"`
-	CODDuePaise       int64                 `json:"cod_due_paise"`
-	AddressSnapshot   json.RawMessage       `json:"address_snapshot,omitempty"`
-	WindowSnapshot    json.RawMessage       `json:"window_snapshot"`
-	Lines             []OrderLineProjection `json:"lines"`
-	PickerTaskID      string                `json:"picker_task_id,omitempty"`
-	PickerTaskState   string                `json:"picker_task_state,omitempty"`
-	DeliveryTaskID    string                `json:"delivery_task_id,omitempty"`
-	DeliveryTaskState string                `json:"delivery_task_state,omitempty"`
-	CODCollectedPaise int64                 `json:"cod_collected_paise"`
-	Version           int64                 `json:"version"`
-	UpdatedAt         string                `json:"updated_at"`
+	OrderID             string                `json:"order_id"`
+	OrderNumber         string                `json:"order_number"`
+	StoreName           string                `json:"store_name"`
+	Status              string                `json:"status"`
+	PaymentMethod       string                `json:"payment_method"`
+	SubtotalPaise       int64                 `json:"subtotal_paise"`
+	DisplaySubtotal     string                `json:"display_subtotal"`
+	DeliveryFeePaise    int64                 `json:"delivery_fee_paise"`
+	DisplayDeliveryFee  string                `json:"display_delivery_fee"`
+	TotalPaise          int64                 `json:"total_paise"`
+	DisplayTotal        string                `json:"display_total"`
+	CODDuePaise         int64                 `json:"cod_due_paise"`
+	DisplayCODDue       string                `json:"display_cod_due"`
+	AddressSnapshot     json.RawMessage       `json:"address_snapshot,omitempty"`
+	WindowSnapshot      json.RawMessage       `json:"window_snapshot"`
+	Lines               []OrderLineProjection `json:"lines"`
+	PickerTaskID        string                `json:"picker_task_id,omitempty"`
+	PickerTaskState     string                `json:"picker_task_state,omitempty"`
+	DeliveryTaskID      string                `json:"delivery_task_id,omitempty"`
+	DeliveryTaskState   string                `json:"delivery_task_state,omitempty"`
+	CODCollectedPaise   int64                 `json:"cod_collected_paise"`
+	DisplayCODCollected string                `json:"display_cod_collected"`
+	Version             int64                 `json:"version"`
+	AdmittedAt          string                `json:"admitted_at"`
+	UpdatedAt           string                `json:"updated_at"`
+}
+
+// DisplayOrderINR is the single order-read presentation boundary for integer
+// paise. Persistence and lifecycle code continue to use paise exclusively.
+func DisplayOrderINR(value int64) string {
+	if value < 0 {
+		return ""
+	}
+	return fmt.Sprintf("₹%d.%02d", value/100, value%100)
 }
 
 type orderReadRepository interface {

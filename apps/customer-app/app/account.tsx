@@ -19,7 +19,6 @@ import {
   orderStatusPresentation,
   quantityChip,
 } from '../src/lib/accountView';
-import { nextJourneyEndAt } from '../src/lib/orderTracking';
 import { hapticConfirm, hapticTap } from '../src/lib/haptics';
 import { tokens } from '../src/theme/tokens';
 import { AccountKebabIcon } from '../src/components/account/account-icons';
@@ -156,29 +155,22 @@ export default function AccountScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const orders = useOrders((s) => s.orders);
+  const orderLoadState = useOrders((s) => s.loadState);
   const name = useProfile((s) => s.name);
   const phone = useProfile((s) => s.mobile);
   const email = useProfile((s) => s.email);
   const [menuOpen, setMenuOpen] = useState(false);
   const [visibleOrders, setVisibleOrders] = useState(ORDERS_PAGE);
 
-  // This list is the only surface that renders the stored `status`, so it owns the one timer that
-  // keeps the record honest: fire exactly when the soonest journey ends (or straight away if it
-  // already has, which covers arriving here after the tracker ran). `settleElapsed` only writes
-  // when something moved, so the effect re-runs at most once per settled order and then stops.
-  const nextSettleAt = nextJourneyEndAt(orders);
+  // Poll the authenticated projection while this screen is mounted. PostgreSQL status is the
+  // only lifecycle clock; the device never advances an order by elapsed time.
   useEffect(() => {
-    if (nextSettleAt === null) return;
-    const delay = nextSettleAt - Date.now();
-    // Already over — settle in this commit rather than a timer tick later, so arriving from the
-    // tracker never shows a frame of "On the way" for an order it just called Delivered.
-    if (delay <= 0) {
-      useOrders.getState().settleElapsed();
-      return;
-    }
-    const timer = setTimeout(() => useOrders.getState().settleElapsed(), delay);
-    return () => clearTimeout(timer);
-  }, [nextSettleAt]);
+    void useOrders.getState().refresh();
+    const timer = setInterval(() => {
+      void useOrders.getState().refresh();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const reorder = async (order: Order) => {
     hapticConfirm();
@@ -320,7 +312,7 @@ export default function AccountScreen() {
                 color: tokens.color.inkMax,
               }}
             >
-              No orders yet
+              {orderLoadState === 'error' ? 'Orders unavailable' : 'No orders yet'}
             </Text>
             <Text
               className="font-fig text-center"
@@ -334,12 +326,22 @@ export default function AccountScreen() {
               {/* Was a slogan — "From groceries to everyday essentials—all in one place!" —
                   answering a question nobody asked, in the only shouting copy in the app. Every
                   other empty state says what the screen holds and what will fill it. */}
-              Orders you place will appear here.
+              {orderLoadState === 'error'
+                ? 'We couldn’t refresh your order history.'
+                : 'Orders you place will appear here.'}
             </Text>
             <Pressable
-              onPress={() => router.replace('/')}
+              onPress={() => {
+                if (orderLoadState === 'error') {
+                  void useOrders.getState().refresh();
+                  return;
+                }
+                router.replace('/');
+              }}
               accessibilityRole="button"
-              accessibilityLabel="Browse the store"
+              accessibilityLabel={
+                orderLoadState === 'error' ? 'Retry order history' : 'Browse the store'
+              }
               className="bg-primary rounded-btn items-center justify-center px-7"
               style={{ height: tokens.size.cta, marginTop: tokens.space.feedEdge }}
             >
@@ -352,7 +354,7 @@ export default function AccountScreen() {
               >
                 {/* Names the task, not the brand — and the same words Wishlist uses for the
                     same destination. */}
-                Browse the store
+                {orderLoadState === 'error' ? 'Retry' : 'Browse the store'}
               </Text>
             </Pressable>
             <Text

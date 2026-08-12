@@ -52,3 +52,34 @@ func TestOpenAPICustomerCartUsesGeneratedReadAndReplaceOperations(t *testing.T) 
 		t.Fatalf("cart replace missing idempotency header: %#v", replace["parameters"])
 	}
 }
+
+func TestOpenAPICustomerOrderReadCarriesServerPresentationFacts(t *testing.T) {
+	document, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument: %v", err)
+	}
+	paths := document["paths"].(map[string]any)
+	read := openAPIOperationByMethod(t, paths, "/v1/customer/orders", "get")
+	if read["operationId"] != "listCustomerOrders" {
+		t.Fatalf("order read operation = %#v", read["operationId"])
+	}
+	components := document["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	order := schemas["OrderProjectionResponse"].(map[string]any)
+	orderProperties := order["properties"].(map[string]any)
+	for _, field := range []string{
+		"store_name", "display_subtotal", "display_delivery_fee", "display_total",
+		"display_cod_due", "display_cod_collected", "admitted_at",
+	} {
+		if _, ok := orderProperties[field]; !ok {
+			t.Fatalf("order projection missing %s: %#v", field, orderProperties)
+		}
+	}
+	line := schemas["OrderLineProjectionResponse"].(map[string]any)
+	lineProperties := line["properties"].(map[string]any)
+	for _, field := range []string{"display_unit_price", "display_line_total"} {
+		if _, ok := lineProperties[field]; !ok {
+			t.Fatalf("order line projection missing %s: %#v", field, lineProperties)
+		}
+	}
+}

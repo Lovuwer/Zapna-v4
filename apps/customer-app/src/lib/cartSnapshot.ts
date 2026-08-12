@@ -1,6 +1,5 @@
 import type { CartLine as DesiredCartLine } from '../api/types';
 import type { CartLine, CartSnapshot } from '../api/cart-contract';
-import type { OrderLine } from './orderBook';
 
 /** The coordinates an address resolves to. Kept local so no cart module re-exports a location. */
 export interface CartCoordinates {
@@ -142,33 +141,4 @@ export function cartSnapshotRows(
 /** Unit count from the reconciled line set; this is a count, not money arithmetic. */
 export function cartSnapshotItemCount(snapshot: CartSnapshot): number {
   return cartSnapshotRows(snapshot, []).reduce((count, row) => count + row.qty, 0);
-}
-
-/**
- * Build the immutable line records stored with an order. Quantities and amounts come from the
- * snapshot; a line the snapshot priced without a string is stored without one.
- */
-export function orderLinesFromSnapshot(
-  snapshot: CartSnapshot,
-  desired: readonly DesiredCartLine[]
-): OrderLine[] {
-  return cartSnapshotRows(snapshot, desired).map((row) => ({
-    productId: row.productId,
-    variantId: row.variantId,
-    name: row.name,
-    image: row.image,
-    label: row.label,
-    qty: row.qty,
-    ...(row.outOfStock ? { outOfStock: true } : {}),
-    ...(row.stockLimited ? { stockLimited: true } : {}),
-    ...(row.displayPrice === undefined ? {} : { displayLineTotal: row.displayPrice }),
-  }));
-}
-
-/** The complete order input money/items pair from one reconciled snapshot. */
-export function orderPayloadFromSnapshot(
-  snapshot: CartSnapshot,
-  desired: readonly DesiredCartLine[]
-): { lines: OrderLine[]; bill: CartSnapshot['bill'] } {
-  return { lines: orderLinesFromSnapshot(snapshot, desired), bill: snapshot.bill };
 }

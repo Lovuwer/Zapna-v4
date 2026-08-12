@@ -3108,6 +3108,8 @@ export interface components {
         };
         OrderLineProjectionResponse: {
             approved_name: string;
+            display_line_total: string;
+            display_unit_price: string;
             /** Format: int64 */
             line_total_paise: number;
             /** Format: uuid */
@@ -3140,6 +3142,8 @@ export interface components {
             address_snapshot?: {
                 [key: string]: unknown;
             };
+            /** Format: date-time */
+            admitted_at: string;
             /** Format: int64 */
             cod_collected_paise: number;
             /** Format: int64 */
@@ -3150,6 +3154,11 @@ export interface components {
             delivery_task_id?: string;
             /** @enum {string} */
             delivery_task_state?: "available" | "claimed" | "picked_up" | "out_for_delivery" | "delivered" | "failed";
+            display_cod_collected: string;
+            display_cod_due: string;
+            display_delivery_fee: string;
+            display_subtotal: string;
+            display_total: string;
             lines: components["schemas"]["OrderLineProjectionResponse"][];
             /** Format: uuid */
             order_id: string;
@@ -3162,6 +3171,7 @@ export interface components {
             picker_task_state?: "available" | "claimed" | "packed" | "cancelled";
             /** @enum {string} */
             status: "confirmed" | "scheduled" | "picking" | "packed" | "rider_claimed" | "out_for_delivery" | "delivered" | "cancelled" | "delivery_failed";
+            store_name: string;
             /** Format: int64 */
             subtotal_paise: number;
             /** Format: int64 */

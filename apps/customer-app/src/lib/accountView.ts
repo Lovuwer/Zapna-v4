@@ -81,8 +81,18 @@ export function orderStatusPresentation(status: OrderStatus): OrderStatusPresent
   if (status === 'delivered') {
     return { label: 'Delivered', colorRole: 'savings', showCheckGlyph: true };
   }
+  const labels: Record<Exclude<OrderStatus, 'delivered'>, string> = {
+    confirmed: 'Confirmed',
+    scheduled: 'Scheduled',
+    picking: 'Being picked',
+    packed: 'Packed',
+    rider_claimed: 'Rider assigned',
+    out_for_delivery: 'On the way',
+    cancelled: 'Cancelled',
+    delivery_failed: 'Delivery issue',
+  };
   return {
-    label: status === 'cancelled' ? 'Cancelled' : 'On the way',
+    label: labels[status],
     colorRole: 'ink2',
     showCheckGlyph: false,
   };

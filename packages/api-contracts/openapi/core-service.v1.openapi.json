@@ -7256,6 +7256,14 @@
             "minLength": 1,
             "type": "string"
           },
+          "display_line_total": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "display_unit_price": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
           "line_total_paise": {
             "format": "int64",
             "minimum": 0,
@@ -7308,7 +7316,9 @@
           "pack_snapshot",
           "quantity",
           "unit_price_paise",
+          "display_unit_price",
           "line_total_paise",
+          "display_line_total",
           "state"
         ],
         "type": "object"
@@ -7350,6 +7360,10 @@
             "description": "Own customer address, or claimed rider address after pickup; omitted from other projections.",
             "type": "object"
           },
+          "admitted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "cod_collected_paise": {
             "format": "int64",
             "minimum": 0,
@@ -7380,6 +7394,26 @@
             ],
             "type": "string",
             "x-zapna-enum-mode": "closed"
+          },
+          "display_cod_collected": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "display_cod_due": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "display_delivery_fee": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "display_subtotal": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "display_total": {
+            "pattern": "^₹[0-9]+\\.[0-9]{2}$",
+            "type": "string"
           },
           "lines": {
             "items": {
@@ -7433,6 +7467,11 @@
             "type": "string",
             "x-zapna-enum-mode": "closed"
           },
+          "store_name": {
+            "maxLength": 180,
+            "minLength": 1,
+            "type": "string"
+          },
           "subtotal_paise": {
             "format": "int64",
             "minimum": 0,
@@ -7460,16 +7499,23 @@
         "required": [
           "order_id",
           "order_number",
+          "store_name",
           "status",
           "payment_method",
           "subtotal_paise",
+          "display_subtotal",
           "delivery_fee_paise",
+          "display_delivery_fee",
           "total_paise",
+          "display_total",
           "cod_due_paise",
+          "display_cod_due",
           "window_snapshot",
           "lines",
           "cod_collected_paise",
+          "display_cod_collected",
           "version",
+          "admitted_at",
           "updated_at"
         ],
         "type": "object"

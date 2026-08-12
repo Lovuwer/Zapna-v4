@@ -8,7 +8,6 @@ import {
   cartSnapshotItemCount,
   cartSnapshotMatchesLocation,
   cartSnapshotRows,
-  orderPayloadFromSnapshot,
   sameCartSnapshotIdentity,
 } from '../cartSnapshot';
 
@@ -76,25 +75,21 @@ describe('cart snapshot identity', () => {
 });
 
 describe('reconciled cart snapshot projection', () => {
-  test('a desired line the server did not return has no cart row or order line', () => {
+  test('a desired line the server did not return has no cart row', () => {
     const snapshot = serverCart();
 
     const rows = cartSnapshotRows(snapshot, desired);
-    const payload = orderPayloadFromSnapshot(snapshot, desired);
 
     expect(rows.map((row) => row.productId)).toEqual(['ginger']);
-    expect(payload.lines.map((line) => line.productId)).toEqual(['ginger']);
   });
 
-  test('a server-clamped quantity drives the row, pill count, and order line', () => {
+  test('a server-clamped quantity drives the row and pill count', () => {
     const snapshot = withLine({ reconciledQuantity: 2, availability: 'unserviceable' });
 
     const rows = cartSnapshotRows(snapshot, desired);
-    const payload = orderPayloadFromSnapshot(snapshot, desired);
 
     expect(rows[0]).toMatchObject({ qty: 2, stockLimited: true, displayPrice: '₹114' });
     expect(cartSnapshotItemCount(snapshot)).toBe(2);
-    expect(payload.lines[0]).toMatchObject({ qty: 2, stockLimited: true, displayLineTotal: '₹114' });
   });
 
   test('a line the server priced with no string is stored without one', () => {
@@ -117,26 +112,5 @@ describe('reconciled cart snapshot projection', () => {
       availabilityDisplay: 'Out of stock',
     });
     expect(row.displayPrice).toBeUndefined();
-    expect(orderPayloadFromSnapshot(snapshot, desired).lines[0]!.displayLineTotal).toBeUndefined();
-  });
-
-  test('the order payload copies the snapshot bill, never a desired-line amount', () => {
-    const snapshot = serverCart();
-
-    const payload = orderPayloadFromSnapshot(snapshot, desired);
-
-    expect(payload.bill).toBe(snapshot.bill);
-    expect(payload.bill.displayTotal).toBe('₹240');
-    expect(payload.lines).toEqual([
-      {
-        productId: 'ginger',
-        variantId: 'ginger-200g',
-        name: 'Ginger',
-        image: 'local-ginger.jpg',
-        label: '200 g',
-        qty: 2,
-        displayLineTotal: '₹114',
-      },
-    ]);
   });
 });

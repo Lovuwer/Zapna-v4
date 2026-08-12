@@ -27,6 +27,7 @@ func (*PostgresOrderReadRepository) List(
 		SELECT
 		  orders.order_id::text,
 		  orders.order_number,
+		  store.name,
 		  orders.status,
 		  orders.payment_method,
 		  orders.subtotal_paise,
@@ -65,8 +66,12 @@ func (*PostgresOrderReadRepository) List(
 		  COALESCE(delivery.state, ''),
 		  COALESCE(delivery.cod_collected_paise, 0),
 		  orders.version,
+		  orders.admitted_at,
 		  orders.updated_at
 		FROM public.commerce_order AS orders
+		JOIN public.store AS store
+		  ON store.tenant_id = orders.tenant_id
+		  AND store.store_id = orders.store_id
 		JOIN public.commerce_order_line AS line
 		  ON line.tenant_id = orders.tenant_id
 		  AND line.store_id = orders.store_id
@@ -108,6 +113,7 @@ func (*PostgresOrderReadRepository) List(
 		  orders.store_id,
 		  orders.outlet_id,
 		  orders.order_id,
+		  store.name,
 		  picking.task_id,
 		  picking.state,
 		  delivery.task_id,
@@ -128,15 +134,16 @@ func (*PostgresOrderReadRepository) List(
 		var addressJSON []byte
 		var windowJSON []byte
 		var linesJSON []byte
+		var admittedAt time.Time
 		var updatedAt time.Time
 		if err := rows.Scan(
-			&result.OrderID, &result.OrderNumber, &result.Status,
+			&result.OrderID, &result.OrderNumber, &result.StoreName, &result.Status,
 			&result.PaymentMethod, &result.SubtotalPaise,
 			&result.DeliveryFeePaise, &result.TotalPaise,
 			&result.CODDuePaise, &addressJSON, &windowJSON, &linesJSON,
 			&result.PickerTaskID, &result.PickerTaskState,
 			&result.DeliveryTaskID, &result.DeliveryTaskState,
-			&result.CODCollectedPaise, &result.Version, &updatedAt,
+			&result.CODCollectedPaise, &result.Version, &admittedAt, &updatedAt,
 		); err != nil {
 			return nil, ErrOrderReadUnavailable
 		}
@@ -147,6 +154,16 @@ func (*PostgresOrderReadRepository) List(
 		if json.Unmarshal(linesJSON, &result.Lines) != nil {
 			return nil, ErrOrderReadUnavailable
 		}
+		for index := range result.Lines {
+			result.Lines[index].DisplayUnitPrice = DisplayOrderINR(result.Lines[index].UnitPricePaise)
+			result.Lines[index].DisplayLineTotal = DisplayOrderINR(result.Lines[index].LineTotalPaise)
+		}
+		result.DisplaySubtotal = DisplayOrderINR(result.SubtotalPaise)
+		result.DisplayDeliveryFee = DisplayOrderINR(result.DeliveryFeePaise)
+		result.DisplayTotal = DisplayOrderINR(result.TotalPaise)
+		result.DisplayCODDue = DisplayOrderINR(result.CODDuePaise)
+		result.DisplayCODCollected = DisplayOrderINR(result.CODCollectedPaise)
+		result.AdmittedAt = admittedAt.UTC().Format(time.RFC3339Nano)
 		result.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)
 		results = append(results, result)
 	}

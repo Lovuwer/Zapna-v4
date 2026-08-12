@@ -55,6 +55,24 @@ func TestOrderReadServiceRejectsCrossAudienceCapability(t *testing.T) {
 	}
 }
 
+func TestDisplayOrderINRSerializesPaiseOnlyAtReadBoundary(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		paise int64
+		want  string
+	}{
+		{paise: 0, want: "₹0.00"},
+		{paise: 5, want: "₹0.05"},
+		{paise: 105, want: "₹1.05"},
+		{paise: 20500, want: "₹205.00"},
+		{paise: -1, want: ""},
+	} {
+		if got := DisplayOrderINR(test.paise); got != test.want {
+			t.Fatalf("DisplayOrderINR(%d) = %q, want %q", test.paise, got, test.want)
+		}
+	}
+}
+
 type orderReadRecordingRepository struct {
 	authorization OrderReadAuthorization
 	results       []OrderProjection

@@ -20,12 +20,9 @@ export function resetLocalSession(): void {
   // and a logged-out device must come back as never-subscribed, not as somebody's lapsed member.
   useMembership.getState().reset();
   useCart.getState().clear();
-  // Clear first, re-seed second, and never collapse the two. `hydrateSeed()` is a replace, but it
-  // is also a network round trip: if it were the only call and the control plane were down, the
-  // previous session's order history would still be on screen after sign-out. `useAddresses` above
-  // can seed in one call because its seed is local and synchronous; this one cannot.
+  // Never retain the previous customer's projection. The next authenticated orders screen
+  // refreshes from PostgreSQL; there is deliberately no anonymous demo seed.
   useOrders.getState().clear();
-  void useOrders.getState().hydrateSeed();
 }
 
 interface OnboardingNavigator {

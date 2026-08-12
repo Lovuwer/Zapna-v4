@@ -498,36 +498,45 @@ type fulfilmentActionInput struct {
 }
 
 type OrderLineProjectionResponse struct {
-	OrderLineID    string         `json:"order_line_id" format:"uuid"`
-	ListingID      string         `json:"listing_id" format:"uuid"`
-	ProductID      string         `json:"product_id" format:"uuid"`
-	ApprovedName   string         `json:"approved_name" minLength:"1" maxLength:"180"`
-	PackSnapshot   map[string]any `json:"pack_snapshot"`
-	Quantity       int32          `json:"quantity" minimum:"1" maximum:"99"`
-	UnitPricePaise int64          `json:"unit_price_paise" minimum:"0"`
-	LineTotalPaise int64          `json:"line_total_paise" minimum:"0"`
-	State          string         `json:"state" enum:"reserved,picked,unavailable,released,fulfilled"`
+	OrderLineID      string         `json:"order_line_id" format:"uuid"`
+	ListingID        string         `json:"listing_id" format:"uuid"`
+	ProductID        string         `json:"product_id" format:"uuid"`
+	ApprovedName     string         `json:"approved_name" minLength:"1" maxLength:"180"`
+	PackSnapshot     map[string]any `json:"pack_snapshot"`
+	Quantity         int32          `json:"quantity" minimum:"1" maximum:"99"`
+	UnitPricePaise   int64          `json:"unit_price_paise" minimum:"0"`
+	DisplayUnitPrice string         `json:"display_unit_price" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	LineTotalPaise   int64          `json:"line_total_paise" minimum:"0"`
+	DisplayLineTotal string         `json:"display_line_total" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	State            string         `json:"state" enum:"reserved,picked,unavailable,released,fulfilled"`
 }
 
 type OrderProjectionResponse struct {
-	OrderID           string                        `json:"order_id" format:"uuid"`
-	OrderNumber       string                        `json:"order_number" minLength:"1" maxLength:"64"`
-	Status            string                        `json:"status" enum:"confirmed,scheduled,picking,packed,rider_claimed,out_for_delivery,delivered,cancelled,delivery_failed"`
-	PaymentMethod     string                        `json:"payment_method" enum:"cod"`
-	SubtotalPaise     int64                         `json:"subtotal_paise" minimum:"0"`
-	DeliveryFeePaise  int64                         `json:"delivery_fee_paise" minimum:"0"`
-	TotalPaise        int64                         `json:"total_paise" minimum:"0"`
-	CODDuePaise       int64                         `json:"cod_due_paise" minimum:"0"`
-	AddressSnapshot   map[string]any                `json:"address_snapshot,omitempty" doc:"Own customer address, or claimed rider address after pickup; omitted from other projections."`
-	WindowSnapshot    map[string]any                `json:"window_snapshot"`
-	Lines             []OrderLineProjectionResponse `json:"lines" nullable:"false" maxItems:"99"`
-	PickerTaskID      string                        `json:"picker_task_id,omitempty" format:"uuid"`
-	PickerTaskState   string                        `json:"picker_task_state,omitempty" enum:"available,claimed,packed,cancelled"`
-	DeliveryTaskID    string                        `json:"delivery_task_id,omitempty" format:"uuid"`
-	DeliveryTaskState string                        `json:"delivery_task_state,omitempty" enum:"available,claimed,picked_up,out_for_delivery,delivered,failed"`
-	CODCollectedPaise int64                         `json:"cod_collected_paise" minimum:"0"`
-	Version           int64                         `json:"version" minimum:"1"`
-	UpdatedAt         string                        `json:"updated_at" format:"date-time"`
+	OrderID             string                        `json:"order_id" format:"uuid"`
+	OrderNumber         string                        `json:"order_number" minLength:"1" maxLength:"64"`
+	StoreName           string                        `json:"store_name" minLength:"1" maxLength:"180"`
+	Status              string                        `json:"status" enum:"confirmed,scheduled,picking,packed,rider_claimed,out_for_delivery,delivered,cancelled,delivery_failed"`
+	PaymentMethod       string                        `json:"payment_method" enum:"cod"`
+	SubtotalPaise       int64                         `json:"subtotal_paise" minimum:"0"`
+	DisplaySubtotal     string                        `json:"display_subtotal" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	DeliveryFeePaise    int64                         `json:"delivery_fee_paise" minimum:"0"`
+	DisplayDeliveryFee  string                        `json:"display_delivery_fee" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	TotalPaise          int64                         `json:"total_paise" minimum:"0"`
+	DisplayTotal        string                        `json:"display_total" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	CODDuePaise         int64                         `json:"cod_due_paise" minimum:"0"`
+	DisplayCODDue       string                        `json:"display_cod_due" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	AddressSnapshot     map[string]any                `json:"address_snapshot,omitempty" doc:"Own customer address, or claimed rider address after pickup; omitted from other projections."`
+	WindowSnapshot      map[string]any                `json:"window_snapshot"`
+	Lines               []OrderLineProjectionResponse `json:"lines" nullable:"false" maxItems:"99"`
+	PickerTaskID        string                        `json:"picker_task_id,omitempty" format:"uuid"`
+	PickerTaskState     string                        `json:"picker_task_state,omitempty" enum:"available,claimed,packed,cancelled"`
+	DeliveryTaskID      string                        `json:"delivery_task_id,omitempty" format:"uuid"`
+	DeliveryTaskState   string                        `json:"delivery_task_state,omitempty" enum:"available,claimed,picked_up,out_for_delivery,delivered,failed"`
+	CODCollectedPaise   int64                         `json:"cod_collected_paise" minimum:"0"`
+	DisplayCODCollected string                        `json:"display_cod_collected" pattern:"^₹[0-9]+\\.[0-9]{2}$"`
+	Version             int64                         `json:"version" minimum:"1"`
+	AdmittedAt          string                        `json:"admitted_at" format:"date-time"`
+	UpdatedAt           string                        `json:"updated_at" format:"date-time"`
 }
 
 type OrderListEnvelope struct {
@@ -2883,8 +2892,11 @@ func sampleOrderListEnvelope() OrderListEnvelope {
 		Data: []OrderProjectionResponse{{
 			OrderID:     "44444444-4444-4444-8444-444444444444",
 			OrderNumber: "ZP-444444444444", Status: "picking",
-			PaymentMethod: "cod", SubtotalPaise: 15000,
-			DeliveryFeePaise: 500, TotalPaise: 15500, CODDuePaise: 15500,
+			StoreName: "Pilot Supermarket", PaymentMethod: "cod",
+			SubtotalPaise: 15000, DisplaySubtotal: "₹150.00",
+			DeliveryFeePaise: 500, DisplayDeliveryFee: "₹5.00",
+			TotalPaise: 15500, DisplayTotal: "₹155.00",
+			CODDuePaise: 15500, DisplayCODDue: "₹155.00",
 			WindowSnapshot: map[string]any{
 				"slot_id": "66666666-6666-4666-8666-666666666666",
 				"mode":    "delivery",
@@ -2897,11 +2909,14 @@ func sampleOrderListEnvelope() OrderListEnvelope {
 					"pack_size": "1 kg", "unit_of_measure": "kg",
 				},
 				Quantity: 1, UnitPricePaise: 15000,
-				LineTotalPaise: 15000, State: "reserved",
+				DisplayUnitPrice: "₹150.00", LineTotalPaise: 15000,
+				DisplayLineTotal: "₹150.00", State: "reserved",
 			}},
 			PickerTaskID:    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 			PickerTaskState: "claimed", Version: 2,
-			UpdatedAt: "2026-08-11T17:45:00Z",
+			DisplayCODCollected: "₹0.00",
+			AdmittedAt:          "2026-08-11T17:40:00Z",
+			UpdatedAt:           "2026-08-11T17:45:00Z",
 		}},
 		Meta: sampleResponseMeta(),
 	}

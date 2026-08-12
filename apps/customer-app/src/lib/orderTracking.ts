@@ -1,17 +1,9 @@
-// src/lib/orderTracking.ts
-// Demo order journey: Ordered → Packing → Out for Delivery → Delivered.
-// The stage is derived purely from time elapsed since `placedAt`, so it survives
-// navigation/restarts with no timers or writes in the order store.
-
-import type { Order } from './orderBook';
+import type { OrderStatus } from './orderBook';
 
 export interface TrackingStep {
   key: 'ordered' | 'packing' | 'out' | 'delivered';
-  /** Short label under the stepper node. */
   label: string;
-  /** Hero title while this stage is active. */
   title: string;
-  /** Hero sub-copy while this stage is active. */
   sub: string;
 }
 
@@ -42,55 +34,83 @@ export const TRACKING_STEPS: readonly TrackingStep[] = [
   },
 ] as const;
 
-// ponytail: fixed demo clock (15s/20s/20s per stage) so the whole journey is watchable
-// in under a minute; swap for real order events when a backend exists.
-export const STAGE_DURATIONS_MS = [15_000, 20_000, 20_000] as const;
+export interface OrderTrackingPresentation {
+  stage: number;
+  progress: number;
+  title: string;
+  sub: string;
+  terminal: boolean;
+  exception: boolean;
+}
 
-/** Discrete stage index (0..3) at `elapsedMs` since the order was placed. */
-export function stageIndexAt(elapsedMs: number): number {
-  let boundary = 0;
-  for (let i = 0; i < STAGE_DURATIONS_MS.length; i++) {
-    boundary += STAGE_DURATIONS_MS[i];
-    if (elapsedMs < boundary) return i;
+export function orderTrackingPresentation(
+  status: OrderStatus,
+): OrderTrackingPresentation {
+  switch (status) {
+    case 'confirmed':
+    case 'scheduled':
+      return {
+        stage: 0,
+        progress: 0,
+        title: 'Order placed',
+        sub: 'The store has received your order.',
+        terminal: false,
+        exception: false,
+      };
+    case 'picking':
+    case 'packed':
+    case 'rider_claimed':
+      return {
+        stage: 1,
+        progress: 1,
+        title:
+          status === 'packed'
+            ? 'Order packed'
+            : status === 'rider_claimed'
+              ? 'Rider assigned'
+              : 'Packing your order',
+        sub:
+          status === 'rider_claimed'
+            ? 'Your rider will collect the packed order shortly.'
+            : 'Your items are being picked and packed.',
+        terminal: false,
+        exception: false,
+      };
+    case 'out_for_delivery':
+      return {
+        stage: 2,
+        progress: 2,
+        title: 'Out for delivery',
+        sub: 'Your order is on its way to you.',
+        terminal: false,
+        exception: false,
+      };
+    case 'delivered':
+      return {
+        stage: 3,
+        progress: 3,
+        title: 'Delivered',
+        sub: 'Enjoy! See you again soon.',
+        terminal: true,
+        exception: false,
+      };
+    case 'cancelled':
+      return {
+        stage: 0,
+        progress: 0,
+        title: 'Order cancelled',
+        sub: 'This order will not be fulfilled.',
+        terminal: true,
+        exception: true,
+      };
+    case 'delivery_failed':
+      return {
+        stage: 2,
+        progress: 2,
+        title: 'Delivery needs attention',
+        sub: 'The store has recorded a delivery problem.',
+        terminal: true,
+        exception: true,
+      };
   }
-  return TRACKING_STEPS.length - 1;
-}
-
-/** Total demo journey — placed → delivered. */
-export const JOURNEY_MS = STAGE_DURATIONS_MS.reduce((total, stage) => total + stage, 0);
-
-/**
- * When this order's journey reaches `delivered`, or null if it is not running one.
- *
- * The account list renders the stored `status` verbatim (`accountView.ts` §3.7) while this screen
- * derives its stage from elapsed time. Those two only agree if the record itself advances when the
- * journey ends, so this is the one place that says when that is.
- */
-export function journeyEndsAt(order: Pick<Order, 'status' | 'placedAt'>): number | null {
-  return order.status === 'placed' ? Date.parse(order.placedAt) + JOURNEY_MS : null;
-}
-
-/** The soonest journey end across a list, or null when nothing is in flight. */
-export function nextJourneyEndAt(orders: Pick<Order, 'status' | 'placedAt'>[]): number | null {
-  const ends = orders.flatMap((order) => {
-    const end = journeyEndsAt(order);
-    return end === null || Number.isNaN(end) ? [] : [end];
-  });
-  return ends.length > 0 ? Math.min(...ends) : null;
-}
-
-/**
- * Continuous progress (0..3) for the stepper's connector fill: whole part = completed
- * stages, fraction = how far through the current stage. Pins to 3 once delivered.
- */
-export function stageProgressAt(elapsedMs: number): number {
-  let start = 0;
-  for (let i = 0; i < STAGE_DURATIONS_MS.length; i++) {
-    const duration = STAGE_DURATIONS_MS[i];
-    if (elapsedMs < start + duration) {
-      return i + Math.max(0, elapsedMs - start) / duration;
-    }
-    start += duration;
-  }
-  return TRACKING_STEPS.length - 1;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import Animated, {
@@ -18,9 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useOrders } from '../../src/store/orders';
 import { ProductArtwork } from '../../src/components/product/ProductArtwork';
 import {
-  STAGE_DURATIONS_MS,
-  stageIndexAt,
-  stageProgressAt,
+  orderTrackingPresentation,
   TRACKING_STEPS,
 } from '../../src/lib/orderTracking';
 import { OrderSuccessOverlay } from '../../src/components/order/OrderSuccessOverlay';
@@ -159,22 +157,23 @@ function TrackingStepper({ stage, progress }: { stage: number; progress: number 
 export default function OrderTrackingScreen() {
   const { id, celebrate } = useLocalSearchParams<{ id: string; celebrate?: string }>();
   const order = useOrders((s) => s.orders.find((o) => o.id === id));
+  const orderLoadState = useOrders((s) => s.loadState);
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
   const [celebrating, setCelebrating] = useState(celebrate === '1');
-  const [now, setNow] = useState(() => Date.now());
+  const polledTracking = order ? orderTrackingPresentation(order.status) : null;
+  const delivered = order?.status === 'delivered';
 
-  const placedMs = order ? Date.parse(order.placedAt) : 0;
-  const stage = stageIndexAt(now - placedMs);
-  const delivered = stage === LAST;
-
-  // 1s demo clock driving the stage; stops once delivered.
+  // Poll the same persisted order projection used by operator, picker, and rider surfaces.
   useEffect(() => {
-    if (delivered) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [delivered]);
+    void useOrders.getState().refresh();
+    if (polledTracking?.terminal) return;
+    const timer = setInterval(() => {
+      void useOrders.getState().refresh();
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [id, polledTracking?.terminal]);
 
   if (!order) {
     // F-109. Was a bare grey `Order not found.` on a blank screen with a 37.3 dp text link and
@@ -204,7 +203,11 @@ export default function OrderTrackingScreen() {
           className="flex-1 items-center justify-center"
           style={{ paddingHorizontal: tokens.space.screenHorizontal }}
         >
-          <EmptyOrdersArt />
+          {orderLoadState === 'idle' || orderLoadState === 'loading' ? (
+            <ActivityIndicator color={tokens.color.primary} size="large" />
+          ) : (
+            <EmptyOrdersArt />
+          )}
           <Text
             className="font-figBold text-center"
             style={{
@@ -214,7 +217,11 @@ export default function OrderTrackingScreen() {
               color: tokens.color.inkMax,
             }}
           >
-            We can’t find that order
+            {orderLoadState === 'error'
+              ? 'Order status unavailable'
+              : orderLoadState === 'ready'
+                ? 'We can’t find that order'
+                : 'Loading your order'}
           </Text>
           <Text
             className="font-fig text-center"
@@ -225,12 +232,24 @@ export default function OrderTrackingScreen() {
               color: tokens.color.inkMuted,
             }}
           >
-            It may have been placed on another account, or the link has expired.
+            {orderLoadState === 'error'
+              ? 'We couldn’t refresh this order. Try again.'
+              : orderLoadState === 'ready'
+                ? 'It may have been placed on another account, or the link has expired.'
+                : 'Checking the latest status from the store.'}
           </Text>
           <Pressable
-            onPress={() => router.replace('/')}
+            onPress={() => {
+              if (orderLoadState === 'error') {
+                void useOrders.getState().refresh();
+                return;
+              }
+              router.replace('/');
+            }}
             accessibilityRole="button"
-            accessibilityLabel="Browse the store"
+            accessibilityLabel={
+              orderLoadState === 'error' ? 'Retry order status' : 'Browse the store'
+            }
             className="bg-primary rounded-btn items-center justify-center px-7"
             style={{ height: tokens.size.cta, marginTop: tokens.space.feedEdge }}
           >
@@ -238,7 +257,7 @@ export default function OrderTrackingScreen() {
               className="font-figBold text-onPrimary"
               style={{ fontSize: tokens.type.cta.size, lineHeight: tokens.type.cta.lh }}
             >
-              Browse the store
+              {orderLoadState === 'error' ? 'Retry' : 'Browse the store'}
             </Text>
           </Pressable>
         </View>
@@ -246,8 +265,8 @@ export default function OrderTrackingScreen() {
     );
   }
 
-  const step = TRACKING_STEPS[stage];
-  const deliveredAt = new Date(placedMs + STAGE_DURATIONS_MS.reduce((s, d) => s + d, 0));
+  const tracking = orderTrackingPresentation(order.status);
+  const deliveredAt = new Date(order.updatedAt);
 
   return (
     <View className="flex-1 bg-grouped">
@@ -274,10 +293,18 @@ export default function OrderTrackingScreen() {
         renderItem={({ item: line }) => (
           <View className="bg-surface px-4 py-2.5" style={{ borderTopWidth: 1, borderColor: tokens.color.divider }}>
             <View className="flex-row items-center" style={{ gap: 12 }}>
-              <ProductArtwork name={line.name} size={40} borderRadius={tokens.radius.thumbTile} />
+              <ProductArtwork
+                name={line.name}
+                source={line.image}
+                size={40}
+                borderRadius={tokens.radius.thumbTile}
+              />
               <View className="flex-1">
                 <Text className="font-figSemi text-ink text-sm" numberOfLines={1}>{line.name}</Text>
-                <Text className="font-fig text-ink2 text-xs mt-0.5">{line.label} × {line.qty}</Text>
+                <Text className="font-fig text-ink2 text-xs mt-0.5">
+                  {line.label} × {line.qty}
+                  {line.state === 'unavailable' ? ' · Unavailable' : ''}
+                </Text>
               </View>
               <Text className="font-figSemi text-ink text-sm">{line.displayLineTotal ?? '—'}</Text>
             </View>
@@ -302,18 +329,24 @@ export default function OrderTrackingScreen() {
         >
           <View className="bg-surface rounded-card px-4 pt-5 pb-4">
           <Text className="font-figBold text-ink" style={{ fontSize: tokens.type.title.size }}>
-            {step.title}
+            {tracking.title}
           </Text>
-          <Text className="font-fig text-ink2 text-sm mt-1 mb-5">{step.sub}</Text>
+          <Text className="font-fig text-ink2 text-sm mt-1 mb-5">{tracking.sub}</Text>
 
-          <TrackingStepper stage={stage} progress={stageProgressAt(now - placedMs)} />
+          <TrackingStepper stage={tracking.stage} progress={tracking.progress} />
 
           <View
             className="flex-row items-center rounded-btn px-3 py-2.5 mt-5"
             style={{ gap: 8, backgroundColor: delivered ? tokens.color.selectedBg : withAlpha(tokens.color.tileBg, 0.6) }}
           >
             <Ionicons
-              name={delivered ? 'checkmark-circle' : 'time-outline'}
+              name={
+                delivered
+                  ? 'checkmark-circle'
+                  : tracking.exception
+                    ? 'alert-circle-outline'
+                    : 'time-outline'
+              }
               size={16}
               color={delivered ? tokens.color.savings : tokens.color.accentInk}
             />
@@ -323,7 +356,9 @@ export default function OrderTrackingScreen() {
             >
               {delivered
                 ? `Delivered at ${deliveredAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-                : `Arriving in your ${order.deliverySlot.label} slot`}
+                : tracking.exception
+                  ? tracking.title
+                  : `Arriving in your ${order.deliverySlot.label} slot`}
             </Text>
           </View>
           </View>
@@ -348,7 +383,7 @@ export default function OrderTrackingScreen() {
             className="flex-row items-center justify-between py-3"
             style={{ borderTopWidth: 1, borderColor: tokens.color.divider }}
           >
-            <Text className="font-figBold text-ink text-sm">Total paid</Text>
+            <Text className="font-figBold text-ink text-sm">Order total</Text>
             <Text className="font-figBold text-ink text-sm">{order.bill.displayTotal}</Text>
           </View>
         </View>
@@ -369,9 +404,6 @@ export default function OrderTrackingScreen() {
           </View>
         </View>
 
-        <Text className="font-fig text-ink2 text-xs text-center mt-4">
-          Demo order — no rider is coming.
-        </Text>
           </>
         }
       />
