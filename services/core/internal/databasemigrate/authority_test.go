@@ -45,17 +45,17 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 	}
 }
 
-func TestOwnerBootstrapAuthorityCurrentHeadIncludesOwnerOperatorRouteRegistry(t *testing.T) {
-	const ownerOperatorRouteRegistryMigration int64 = 202608100019
-	if ownerBootstrapAuthorityCurrentHead != ownerOperatorRouteRegistryMigration {
+func TestOwnerBootstrapAuthorityCurrentHeadIncludesPhase1StaffProvisioning(t *testing.T) {
+	const phase1StaffProvisioningMigration int64 = 202608110026
+	if ownerBootstrapAuthorityCurrentHead != phase1StaffProvisioningMigration {
 		t.Fatalf(
-			"owner bootstrap authority head = %d, want route registry migration %d",
+			"owner bootstrap authority head = %d, want Phase 1 staff migration %d",
 			ownerBootstrapAuthorityCurrentHead,
-			ownerOperatorRouteRegistryMigration,
+			phase1StaffProvisioningMigration,
 		)
 	}
-	if !authorityCutoverVersionAllowed(ownerOperatorRouteRegistryMigration) {
-		t.Fatal("owner/operator route-registry head is not an accepted authority boundary")
+	if !authorityCutoverVersionAllowed(phase1StaffProvisioningMigration) {
+		t.Fatal("Phase 1 staff-provisioning head is not an accepted authority boundary")
 	}
 }
 

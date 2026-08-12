@@ -3,7 +3,7 @@ FROM golang:1.26.4-bookworm@sha256:b305420a68d0f229d91eb3b3ed9e519fcf2cf5461da4b
 WORKDIR /workspace/services/core
 COPY services/core/go.mod services/core/go.sum ./
 RUN go mod download
-COPY services/core ./
+COPY --chown=1000:1000 services/core ./
 COPY --chmod=0555 infra/v2-029-upload-evidence/run-core-tests.sh /usr/local/bin/run-core-tests.sh
 COPY --chmod=0555 infra/v2-029-upload-evidence/run-s3-tests.sh /usr/local/bin/run-s3-tests.sh
 COPY --chmod=0555 infra/v2-029-upload-evidence/run-core-service.sh /usr/local/bin/run-core-service.sh

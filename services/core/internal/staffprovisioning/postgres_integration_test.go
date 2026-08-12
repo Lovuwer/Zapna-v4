@@ -101,6 +101,44 @@ func TestPhase1StaffProvisioningRejectsUnknownOutletAndAuditFailureRollsBack(t *
 	assertStaffIdentityCount(t, ctx, pool, tenantID, auditFailure.ActorID, 0)
 }
 
+func TestPhase1StaffProvisioningMigrationAppliesAfterAcceptedAuthorityCutover(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, cleanup, err := integrationdb.OpenMigratedStagedAtVersion(
+		context.Background(),
+		migrationDirectory,
+		"phase1-staff-upgrade",
+		202608100025,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+
+	if err := fixture.ApplyRepositoryHead(context.Background()); err != nil {
+		t.Fatalf("apply staff provisioning migration after authority cutover: %v", err)
+	}
+
+	ctx := context.Background()
+	tenantID := uuid.NewString()
+	storeID := uuid.NewString()
+	outletID := uuid.NewString()
+	seedStaffProvisioningOutlet(t, ctx, fixture.Runtime, tenantID, storeID, outletID)
+	store := NewPostgresStore(
+		fixture.Runtime,
+		audit.NewPostgresWriter(fixture.Runtime),
+	)
+	mutation := integrationStaffMutation(tenantID, storeID, outletID, RolePicker)
+	if _, err := store.Provision(ctx, mutation); err != nil {
+		t.Fatalf("provision through upgraded staff surface: %v", err)
+	}
+}
+
 func openStaffProvisioningIntegrationDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {

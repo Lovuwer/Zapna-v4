@@ -159,6 +159,7 @@ test("V2-029 collector verifies the shared privacy/runtime, provisioning CLI, pi
     "V2-029-SECURITY-METRIC-RUNTIME",
     "V2-029-SECURITY-PROVISIONING-CLI",
     "V2-029-SECURITY-PINNED-IMAGES",
+    "V2-029-CORE-RUNTIME-SOURCE-READABLE",
     "V2-029-SECURITY-OPERATIONS-DOCS",
     "V2-029-SECURITY-EVIDENCE-PRIVACY",
   ]) {
@@ -221,6 +222,21 @@ test("V2-029 collector blocks unpinned evidence images", async () => {
   const digestCheck = checks.find((check) => check.code === "V2-029-SECURITY-PINNED-IMAGES");
   assert.equal(digestCheck?.status, "fail");
   assert.match(digestCheck?.message ?? "", /digest/i);
+});
+
+test("V2-029 collector requires runtime-readable Core source ownership", async () => {
+  const root = await createV2029SecurityFixture();
+  await writeFile(
+    join(root, "infra/v2-029-upload-evidence/core.Dockerfile"),
+    `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\nCOPY services/core ./\n`,
+  );
+
+  const checks = await collectV2029SecurityChecks({ root });
+  const sourceCheck = checks.find(
+    (check) => check.code === "V2-029-CORE-RUNTIME-SOURCE-READABLE",
+  );
+  assert.equal(sourceCheck?.status, "fail");
+  assert.match(sourceCheck?.message ?? "", /runtime user/i);
 });
 
 test("V2-029 collector accepts only the content-bound local SeaweedFS build exception", async () => {
@@ -693,7 +709,7 @@ async function createV2029SecurityFixture() {
     "services/core/internal/observability/storefront_runtime.go": `var uploadMetricEnvironments = setOf("test")\nvar uploadMetricKinds = setOf("stock_sheet")\nvar uploadMetricResults = setOf("accepted")\nvar uploadMetricStates = setOf("ready")\nvar uploadMetricProblemCodes = setOf("none")\nfunc RecordUploadMetric(name string, labels map[string]string) error {\n  descriptor, ok := requiredMetricDescriptor(name); if !ok { return fmt.Errorf("unknown") }; if descriptor.Type != "counter" { return fmt.Errorf("type") }\n  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels); if err != nil { return err }\n  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil); counter.mu.Lock(); counter.count++; counter.mu.Unlock()\n  return recordStorefrontOTelCounter(name, descriptor, safeLabels)\n}\nfunc RecordUploadGauge(name string, labels map[string]string, value float64) error {\n  descriptor, ok := requiredMetricDescriptor(name); if !ok { return fmt.Errorf("unknown") }; if descriptor.Type != "gauge" || value < 0 { return fmt.Errorf("type") }\n  safeLabels, values, err := safeUploadMetricLabels(name, descriptor, labels); if err != nil { return err }\n  counter := storefrontMetricCounterFor(name, descriptor.Type, descriptor.Labels, values, nil); counter.mu.Lock(); counter.sum = value; counter.mu.Unlock()\n  return recordStorefrontOTelGauge(name, descriptor, safeLabels, value)\n}\nfunc safeUploadMetricLabels(name string, descriptor MetricDescriptor, labels map[string]string) (map[string]string, []string, error) {\n  for key, value := range labels { if _, forbidden := forbiddenMetricLabels[key]; forbidden || !slices.Contains(descriptor.Labels, key) || ContainsUnsafeTelemetryValue(value) { return nil, nil, fmt.Errorf("unsafe") } }\n  for _, label := range descriptor.Labels { if !uploadMetricLabelValueAllowed(label, labels[label]) { return nil, nil, fmt.Errorf("unbounded") } }\n  return labels, nil, nil\n}`,
     "services/core/cmd/upload-access-provision/main.go": `const bindOperationIdentity = "CLI upload-access-provision bind"\nfunc runCLI(stdout, stderr io.Writer, lookup func(string) string, store Store) int {\n  correlationID := uuid.NewString()\n  fail := func() int { _, _ = fmt.Fprintf(stderr, "failure correlation_id=%s\\n", correlationID); return 1 }\n  flags.SetOutput(io.Discard)\n  actorID := lookup("ZAPNA_UPLOAD_ACCESS_OPERATOR_ACTOR_ID"); if actorID == "" { return fail() }\n  store.ValidateBind(); store.Bind(); store.Revoke()\n  _, _ = fmt.Fprintf(stdout, "success correlation_id=%s\\n", correlationID)\n  return 0\n}`,
     "infra/v2-029-upload-evidence/compose.yaml": `services:\n  clamd:\n    image: clamav/clamav:1.4.5@sha256:${"a".repeat(64)}\n    deploy:\n      resources:\n        reservations:\n          cpus: "0.5"\n          memory: 2G\n        limits:\n          cpus: "2.0"\n          memory: 4G\n`,
-    "infra/v2-029-upload-evidence/core.Dockerfile": `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\n`,
+    "infra/v2-029-upload-evidence/core.Dockerfile": `FROM golang:1.26.4-bookworm@sha256:${"b".repeat(64)}\nCOPY --chown=1000:1000 services/core ./\n`,
     "docs/release/production-readiness/v2-029/self-hosted-s3-provisioning.md": "private versioned path-style SSE-KMS OpenBao mounted service identity lifecycle rotation monitoring backup restore fail closed",
     "docs/release/production-readiness/v2-029/clamd-provisioning.md": "digest-pinned network-isolated StreamMaxLength MaxScanSize MaxFileSize MaxRecursion MaxFiles AlertExceedsMax 24 hours fail closed",
     "docs/release/production-readiness/v2-029/capability-provisioning.md": "least privilege v2_029_upload_support_case_bind CLI upload-access-provision bind dry run revoke",

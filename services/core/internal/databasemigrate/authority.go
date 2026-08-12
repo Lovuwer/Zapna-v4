@@ -33,7 +33,7 @@ const (
 	acceptedFunctionInventorySHA256                 = "dfe2375df8a61a12a39ab7e9de32a3f4e8358239f7a55f04cbb933e6989e7a63"
 	acceptedV2033PostCutoverFunctionInventorySHA256 = "ffce41ec5bcc422bc65af34697d75750fd237fd2404c7db9642f4a2416a3fb66"
 	acceptedOwnerBootstrapLegacyRelationSHA256      = "a7138230619cb056dcd80c41683c4c64fd29be1da72b57552979b4e9948b37e0"
-	acceptedOwnerBootstrapCurrentRelationSHA256     = "14e3113cb3b70e82ce109a76b1c94693654698afddb64b49885c979d642c855e"
+	acceptedOwnerBootstrapCurrentRelationSHA256     = "287bd5c15bbdd076ac34faf0f1676593873d44acc72640002f292820a0943108"
 	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                   = "catalog_publish_approval_evidence"
@@ -72,7 +72,7 @@ var ownerOnboardingAuthCutoverRelations = []string{
 
 const ownerBootstrapAuthorityMigrationVersion int64 = 202608100013
 const ownerBootstrapAuthorityLegacyHead int64 = 202608030050
-const ownerBootstrapAuthorityCurrentHead int64 = 202608100019
+const ownerBootstrapAuthorityCurrentHead int64 = 202608110026
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",

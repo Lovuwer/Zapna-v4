@@ -82,32 +82,6 @@ REVOKE ALL ON TABLE public.phase1_staff_assignment
 REVOKE ALL ON TABLE public.phase1_staff_provision_request
   FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
 
--- Store and outlet can have distinct migration owners during the staged
--- ownership cutover. Each boolean helper is therefore bound to exactly one
--- relation owner and exposes no row data or mutation.
-CREATE FUNCTION public.v2_013_phase1_staff_store_available(
-  p_tenant_id UUID,
-  p_store_id UUID
-)
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = pg_catalog, public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.store AS supermarket
-    WHERE supermarket.tenant_id = p_tenant_id
-      AND supermarket.store_id = p_store_id
-      AND supermarket.status IN ('setup', 'active')
-  )
-$$;
-
-REVOKE ALL ON FUNCTION public.v2_013_phase1_staff_store_available(
-  UUID, UUID
-) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
-
 CREATE FUNCTION public.v2_013_phase1_staff_outlet_available(
   p_tenant_id UUID,
   p_store_id UUID,
@@ -227,8 +201,7 @@ BEGIN
   v_previous_tenant := current_setting('app.tenant_id', true);
   PERFORM set_config('app.tenant_id', p_tenant_id::TEXT, true);
 
-  IF NOT public.v2_013_phase1_staff_store_available(p_tenant_id, p_store_id)
-     OR NOT public.v2_013_phase1_staff_outlet_available(
+  IF NOT public.v2_013_phase1_staff_outlet_available(
        p_tenant_id,
        p_store_id,
        p_outlet_id
@@ -360,31 +333,16 @@ GRANT EXECUTE ON FUNCTION public.v2_013_provision_phase1_staff(
 -- +goose StatementBegin
 DO $$
 DECLARE
-  v_store_owner TEXT;
   v_outlet_owner TEXT;
 BEGIN
   IF to_regrole('zapna_core_owner') IS NOT NULL THEN
     SELECT pg_catalog.pg_get_userbyid(relation.relowner)
-    INTO v_store_owner
-    FROM pg_catalog.pg_class AS relation
-    WHERE relation.oid = 'public.store'::pg_catalog.regclass;
-    SELECT pg_catalog.pg_get_userbyid(relation.relowner)
     INTO v_outlet_owner
     FROM pg_catalog.pg_class AS relation
     WHERE relation.oid = 'public.outlet'::pg_catalog.regclass;
-    IF v_store_owner IS NULL OR v_outlet_owner IS NULL THEN
+    IF v_outlet_owner IS NULL THEN
       RAISE EXCEPTION 'phase1 staff catalog authority mismatch';
     END IF;
-    EXECUTE pg_catalog.format(
-      'ALTER FUNCTION public.v2_013_phase1_staff_store_available(UUID, UUID) OWNER TO %I',
-      v_store_owner
-    );
-    REVOKE ALL ON FUNCTION public.v2_013_phase1_staff_store_available(
-      UUID, UUID
-    ) FROM PUBLIC, zapna_core_runtime, zapna_core_migrator;
-    GRANT EXECUTE ON FUNCTION public.v2_013_phase1_staff_store_available(
-      UUID, UUID
-    ) TO zapna_core_owner;
     EXECUTE pg_catalog.format(
       'ALTER FUNCTION public.v2_013_phase1_staff_outlet_available(UUID, UUID, UUID) OWNER TO %I',
       v_outlet_owner
