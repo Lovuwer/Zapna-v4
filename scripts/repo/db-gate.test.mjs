@@ -2573,6 +2573,36 @@ test("V2-029 database gate rejects later migration weakening", async () => {
   }
 });
 
+test("V2-029 database gate permits a later V2-033 read-only upload lineage reference", async () => {
+  const root = await fixtureRoot("zapna-db-gate-v2029-v2033-read-only-lineage");
+  await writeV2029Migration(root, validV2029UploadMigrationFixture());
+  await writeV2029Queries(root, validV2029UploadQueriesFixture());
+  const v2033ImportKindMigration = await readFile(
+    new URL(
+      "../../services/core/migrations/202607280033_v2_033_import_kind.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(
+    v2033ImportKindMigration,
+    /FROM\s+public\.upload_object\s+AS\s+upload/i,
+    "the regression fixture must retain V2-033's read-only upload lineage shape",
+  );
+  await writeSourceFile(
+    root,
+    "services/core/migrations/202607280033_v2_033_import_kind.sql",
+    v2033ImportKindMigration,
+  );
+
+  const checks = await dbGate.collectDatabaseMigrationChecks(root);
+
+  assert.ok(
+    !failedCodes(checks).includes("DRIFT-DB-V2-029-MIGRATION-FINAL-STATE"),
+    "a later migration may read upload lineage without being treated as V2-029 mutation drift",
+  );
+});
+
 test("V2-029 database gate accepts an exact additive safe-view upgrade", async () => {
   const root = await fixtureRoot("zapna-db-gate-v2029-safe-view-upgrade");
   const migration = validV2029UploadMigrationFixture();

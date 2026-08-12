@@ -4497,13 +4497,10 @@ function v2029RepositoryFinalStateIsStrict(
     `${table}:FORCE`,
   ]);
   const repositoryRelevantStatements = statements.filter((statement) =>
-    sqlMentionsAnyIdentifier(
-      v2029IdentifierInspectionText(statement),
-      ownedIdentifiers,
-    ),
+    v2029StatementMutatesOwnedRepository(statement, ownedIdentifiers),
   );
   const relatedRelevantStatements = relatedStatements.filter((statement) =>
-    sqlMentionsAnyIdentifier(v2029InspectionText(statement), ownedIdentifiers),
+    v2029StatementMutatesOwnedRepository(statement, ownedIdentifiers),
   );
   const relatedRegistryMutations = relatedStatements.filter((statement) =>
     v2029RegistryMutationStatement(statement),
@@ -4962,6 +4959,39 @@ function sqlMentionsAnyIdentifier(sql, identifiers) {
     new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(identifier)}(?:$|[^A-Za-z0-9_])`, "i").test(
       sql,
     ),
+  );
+}
+
+function v2029StatementMutatesOwnedRepository(
+  statement,
+  ownedIdentifiers,
+) {
+  const inspection = v2029InspectionText(statement);
+  const ownedTables = v2029RepositoryTables;
+  const tableTarget = `(?:public\\.)?(?:(?:U&)?")?(?:${ownedTables
+    .map(escapeRegExp)
+    .join("|")})(?:")?`;
+  const identifierTarget = `(?:(?:U&)?")?(?:${ownedIdentifiers
+    .map(escapeRegExp)
+    .join("|")})(?:")?`;
+  const mutatesOwnedTable = new RegExp(
+    `\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM|MERGE\\s+INTO|TRUNCATE(?:\\s+TABLE)?|ALTER\\s+TABLE|DROP\\s+TABLE)\\s+(?:ONLY\\s+)?${tableTarget}\\b`,
+    "i",
+  ).test(inspection);
+  const mutatesOwnedNamedObject = new RegExp(
+    `\\b(?:CREATE|ALTER|DROP)\\s+(?:POLICY|INDEX|TRIGGER|VIEW|FUNCTION)\\s+(?:IF\\s+EXISTS\\s+|IF\\s+NOT\\s+EXISTS\\s+|OR\\s+REPLACE\\s+)?${identifierTarget}\\b`,
+    "i",
+  ).test(inspection);
+
+  return (
+    mutatesOwnedTable ||
+    mutatesOwnedNamedObject ||
+    v2029ExecutableDynamicSQL(statement).some((dynamicSQL) =>
+      v2029StatementMutatesOwnedRepository(
+        dynamicSQL,
+        ownedIdentifiers,
+      ),
+    )
   );
 }
 
