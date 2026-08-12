@@ -1252,12 +1252,16 @@ func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
 		fixture.Runtime,
 		audit.NewPostgresWriter(fixture.Runtime),
 	)
+	diagnosticStore := &diagnosticInitialOwnerOTPDecisionStore{
+		t:     t,
+		store: store,
+	}
 	provider := &recordingMSG91OwnerProvider{
 		sendResult: authstepup.MSG91SendResult{
 			ProviderRequestID: "msg91-widget-upgrade-reference",
 		},
 	}
-	otp, err := NewInitialOwnerOTP(store, provider, hmacKey)
+	otp, err := NewInitialOwnerOTP(diagnosticStore, provider, hmacKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1298,6 +1302,56 @@ func TestMSG91WidgetProviderReferenceUpgradeAndRoundTrip(t *testing.T) {
 			len(record.ProviderMessageRefHash),
 		)
 	}
+}
+
+type diagnosticInitialOwnerOTPDecisionStore struct {
+	t     *testing.T
+	store *authstepup.PostgresOTPDecisionStore
+}
+
+func (s *diagnosticInitialOwnerOTPDecisionStore) LookupOTPSendDecision(
+	ctx context.Context,
+	flowHash []byte,
+) (authstepup.ProofSendDecisionRecord, error) {
+	record, err := s.store.LookupOTPSendDecision(ctx, flowHash)
+	if err != nil && !errors.Is(err, authstepup.ErrOTPSendDecisionNotFound) {
+		s.t.Logf("msg91_widget_stage=decision_lookup error_type=%T error=%v", err, err)
+	}
+	return record, err
+}
+
+func (s *diagnosticInitialOwnerOTPDecisionStore) RecordOTPSendDecision(
+	ctx context.Context,
+	record authstepup.ProofSendDecisionRecord,
+	event audit.SecurityEvent,
+) error {
+	err := s.store.RecordOTPSendDecision(ctx, record, event)
+	if err != nil {
+		s.t.Logf("msg91_widget_stage=decision_write error_type=%T error=%v", err, err)
+	}
+	return err
+}
+
+func (s *diagnosticInitialOwnerOTPDecisionStore) RecordOTPSendWidgetProviderAccepted(
+	ctx context.Context,
+	flowHash []byte,
+	providerMessageRef string,
+	providerMessageRefHash []byte,
+	expiresAt time.Time,
+	event audit.SecurityEvent,
+) error {
+	err := s.store.RecordOTPSendWidgetProviderAccepted(
+		ctx,
+		flowHash,
+		providerMessageRef,
+		providerMessageRefHash,
+		expiresAt,
+		event,
+	)
+	if err != nil {
+		s.t.Logf("msg91_widget_stage=provider_accept error_type=%T error=%v", err, err)
+	}
+	return err
 }
 
 type durableIntegrationOTPStarter struct {

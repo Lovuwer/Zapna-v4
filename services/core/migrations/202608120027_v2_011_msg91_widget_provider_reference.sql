@@ -6,7 +6,10 @@ ALTER TABLE public.auth_proof_send_decision
   ADD CONSTRAINT auth_proof_send_decision_provider_ref_check
   CHECK (
     provider_message_ref IS NULL
-    OR provider_message_ref ~ '^[A-Za-z0-9._:-]{1,256}$'
+    OR (
+      char_length(provider_message_ref) BETWEEN 1 AND 256
+      AND provider_message_ref ~ '^[A-Za-z0-9._:-]+$'
+    )
   );
 
 COMMENT ON COLUMN public.auth_proof_send_decision.provider_message_ref IS
