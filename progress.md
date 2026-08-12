@@ -1232,3 +1232,34 @@ Exact evidence and blocker classifications are recorded under
   candidate runtime; then prove the operator/browser/mobile endpoints before
   advancing to the invite-provisioned stage. No product state has yet been
   written for this successor journey.
+
+## 21:54 IST Checkpoint
+
+- Coordinator implementation is active on the recorded
+  `candidate-runtime/provider-configuration` broken edge; this is not a
+  planning-only interval.
+- Core now has allowlisted file-backed resolution for Google, MSG91, Kratos,
+  auth-reference, and step-up key material. File reads are absolute,
+  bounded, regular-file-only, identity-checked, ambiguity-rejecting, and
+  sanitize failures. Kratos clients use TLS 1.2+, the candidate CA, five-second
+  timeouts, and fail closed on redirects.
+- The V2-029 production composition now includes pinned Kratos migration and
+  runtime services, a private auth network, same-origin public Kratos routes,
+  MSG91/Google/step-up secret mounts, and exact Postgres authority for the
+  Kratos database. Raw secret values are not present in source or evidence.
+- The synthetic deployment harness now generates its own Kratos certificate,
+  database/cookie/cipher secrets, and matching Ed25519 step-up key pair. This
+  keeps fixture corrections separate from the real runtime while proving the
+  same configuration contract.
+- Three bounded execution capsules are `READY`: Core provider handling (2
+  files), production composition (8 files), and deployment fixtures (5 files).
+  Focused Core file-secret/TLS tests pass. The full Compose suite reached
+  89/89 green, and the two updated synthetic fixture/lifecycle regressions pass.
+- A full local `cmd/core` package run reached the pre-existing cloud database
+  integration test and correctly failed because the disposable authority-test
+  URLs are absent locally; it is not being reported as product evidence.
+- The worker remains running. No restart, teardown, candidate rebind, runtime
+  launch, or product-state mutation occurred in this interval.
+- Exact next action: commit one successor candidate, run the bounded independent
+  high-risk edge review, build that source once on the retained worker, validate
+  the pinned Kratos configuration there, and resume provider configuration.
