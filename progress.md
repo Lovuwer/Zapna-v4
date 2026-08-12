@@ -1,14 +1,28 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 19:29 IST
+Last updated: 2026-08-12 20:19 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Current checked-in candidate:
-  `8106c0297891b520d8af28bddf2829b3fbdf7aed`
+- Current checked-in repository head:
+  `f7401a1292ce3c06e8847f01b90d40fbf034f78e`
 - Branch: `main`
+- The anti-loop journey enforcement was repaired and independently approved in
+  `f7401a12`. Candidate identity now binds the deployable-runtime tree plus
+  artifact/client/migration/configuration inputs; dirty runtime files are
+  rejected. Verification-only descendants can continue without a runtime
+  rebuild only when the runtime digest is byte-identical and a fresh durable
+  state/identifier checkpoint matches the recorded checkpoint. Stages now have
+  ordered resumable checks with exact next commands, and repair budgets apply
+  per distinct failure fingerprint. Focused evidence: execution capsules
+  `42/42`, affected-change `11/11`, repository routing `38/38`, context corpus
+  `30/30`, and independent rereview `APPROVE_SLICE_SCOPE`.
+- `phase1-pilot-golden-v4` remains immutable stopped history. The next action is
+  to start a clean successor journey from `f7401a12` in a disposable worktree,
+  restart and retain the cloud worker, prove the candidate/runtime bindings,
+  and rerun the corrected MSG91 fixture check before advancing.
 - Prior retained-stack candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
 - The repository now has one executable 16-stage candidate-bound definition:
