@@ -1,12 +1,13 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 15:45 IST
+Last updated: 2026-08-12 16:05 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `f63d3657f6813a80034915f68654d1d181157e25`
+- Latest completed implementation commit:
+  `dd1d908230d8197913a89510547be1c0464296b7`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
   `e29c446804fc0d2d6a8945318735e709e033ae42`.
@@ -181,6 +182,26 @@ candidate-runtime boundary and does not inherit historical success claims.
   bounded component proof only: the real reverse-geocoded place card cannot
   resolve until the stopped MSG91-backed runtime is available, so no address
   journey or serviceability success is claimed.
+
+## 16:05 IST Checkpoint
+
+- Agent Device opened both the picker and rider Expo SDK 54 projects through
+  Expo Go on `zapna pixel`. Each reached its real phone-authentication surface,
+  not a fixture or demo screen.
+- Entering the approved pilot number enabled each app's `Send verification
+  code` action. No OTP was sent while MSG91 remains unconfigured, so no staff
+  authentication, task claim, order state, or cross-app success is claimed.
+- The rider's first cold launch initially showed Expo Go's remote-update
+  download error. Warming the local Metro Android bundle produced HTTP 200 and
+  a 6,533,367-byte bundle; one reload then reached the real rider login. This
+  is recorded as an environment warm-up, not a product repair.
+- Picker strict TypeScript, 11 focused tests, and the 13-check Expo gate pass.
+  Rider strict TypeScript, 12 focused tests, and the same 13-check Expo gate
+  pass. Expo-generated local metadata was removed or restored without changing
+  either application.
+- This deliberately replaces the historical stopped native-APK packaging path
+  only for Expo Go launch evidence. It does not replace the candidate-bound
+  picker/rider fulfilment stages of the golden cross-app journey.
 
 ## Current Independent Work
 
