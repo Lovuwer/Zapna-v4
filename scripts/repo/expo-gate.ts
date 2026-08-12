@@ -75,7 +75,14 @@ export async function collectExpoChecks(root, apps = DEFAULT_APPS, options = {})
     if (spec === "V2-050") {
       const apiClientText = await readTextIfExists(join(appRoot, "src/api-client.ts"));
       const appIndexText = await readTextIfExists(join(appRoot, "app/index.tsx"));
-      checks.push(...collectV2050ExpoChecks(app, configText, eas, apiClientText, appIndexText));
+      const appLayoutText = await readTextIfExists(join(appRoot, "app/_layout.tsx"));
+      checks.push(...collectV2050ExpoChecks(
+        app,
+        configText,
+        eas,
+        apiClientText,
+        [appIndexText, appLayoutText].join("\n"),
+      ));
     }
   }
   if (spec === "V2-050") {
@@ -180,7 +187,7 @@ function collectV2050ExpoChecks(app, configText, eas, apiClientText, appIndexTex
     "EVIDENCE-V2-050-LOGIN-COMPLETION-HOOK",
     `${app} registers a login-completion version-policy refresh hook.`,
     `${app} must register a login-completion version-policy refresh hook from the app entrypoint.`,
-    [`apps/${app}/src/api-client.ts`, `apps/${app}/app/index.tsx`],
+    [`apps/${app}/src/api-client.ts`, `apps/${app}/app/index.tsx`, `apps/${app}/app/_layout.tsx`],
     [{ app, expected_hook: `register${pascalSurface}LoginCompletionPolicyCheck` }],
   ));
   return checks;
@@ -377,14 +384,26 @@ function runtimePolicyFromConfig(configText) {
 }
 
 function collectSecretFindings(configText) {
-  const secretPatterns = [
-    /\bEAS_TOKEN\b/,
-    /\bEXPO_TOKEN\b/,
-    /\b[A-Z0-9_]*(SECRET|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|API_KEY)[A-Z0-9_]*\b/,
-  ];
-  return secretPatterns
-    .filter((pattern) => pattern.test(configText))
-    .map((pattern) => ({ pattern: String(pattern) }));
+  const findings = [];
+  for (const token of ["EAS_TOKEN", "EXPO_TOKEN"]) {
+    if (new RegExp(`\\b${token}\\b`, "u").test(configText)) {
+      findings.push({ identifier: token });
+    }
+  }
+  const permittedPublicBuildIdentifiers = new Set([
+    // Android Maps keys are embedded in the application manifest by design.
+    // They must be Android application/API restricted at the provider rather
+    // than treated as server credentials by this source-only gate.
+    "GOOGLE_MAPS_ANDROID_API_KEY",
+  ]);
+  const secretIdentifierPattern = /\b[A-Z0-9_]*(?:SECRET|PASSWORD|PRIVATE_KEY|ACCESS_TOKEN|API_KEY)[A-Z0-9_]*\b/gu;
+  for (const identifier of configText.match(secretIdentifierPattern) ?? []) {
+    if (!permittedPublicBuildIdentifiers.has(identifier)
+      && !findings.some((finding) => finding.identifier === identifier)) {
+      findings.push({ identifier });
+    }
+  }
+  return findings;
 }
 
 function check(condition, code, passMessage, failAction, paths, findings = []) {
