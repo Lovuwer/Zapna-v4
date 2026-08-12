@@ -126,6 +126,7 @@ const VERIFICATION_ONLY_PREFIXES = [
 const VERIFICATION_ONLY_PATHS = [
   /^scripts\/repo\/db-gate\.ts$/,
   /^scripts\/repo\/expo-gate\.ts$/,
+  /^scripts\/v2-029\/upload-rc-artifacts\.ts$/,
   /^scripts\/v2-029\/upload-rc-synthetic(?:-[^/]+)?\.ts$/,
 ];
 const TEST_PATH = /(^|\/)(?:__tests__|fixtures|testdata|tests?)(?:\/|$)|(?:^|\/)[^/]+(?:\.test|\.spec)\.[^/]+$|_test\.go$/;

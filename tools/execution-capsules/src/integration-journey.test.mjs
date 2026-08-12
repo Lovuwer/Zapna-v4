@@ -175,6 +175,10 @@ test("classifies deployable, verification, and evidence descendants mechanically
     "verification_only",
   );
   assert.equal(
+    classifyJourneyDescendantPath("scripts/v2-029/upload-rc-artifacts.ts"),
+    "verification_only",
+  );
+  assert.equal(
     classifyJourneyDescendantPath("scripts/repo/expo-gate.ts"),
     "verification_only",
   );
