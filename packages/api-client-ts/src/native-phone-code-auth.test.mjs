@@ -121,6 +121,35 @@ test("native customer start falls back to code login without exposing account ex
   });
 });
 
+test("native phone code permits only the Android emulator loopback alias over HTTP", async () => {
+  const requests = [];
+  const fetch = async (input) => {
+    const request = input instanceof Request ? input : new Request(input);
+    requests.push(request);
+    return requests.length === 1
+      ? json({ ...registrationFlow, active: undefined }, 200)
+      : json(registrationFlow, 400);
+  };
+
+  const flow = await startZapnaNativePhoneCode({
+    kratosPublicOrigin: "http://10.0.2.2:4433",
+    phoneE164: phone,
+    fetch
+  });
+
+  assert.equal(flow.flowId, registrationFlow.id);
+  assert.ok(requests.every((request) => new URL(request.url).origin === "http://10.0.2.2:4433"));
+
+  await assert.rejects(
+    startZapnaNativePhoneCode({
+      kratosPublicOrigin: "http://192.168.1.20:4433",
+      phoneE164: phone,
+      fetch
+    }),
+    (error) => error?.code === "provider_unavailable"
+  );
+});
+
 function json(value, status) {
   return new Response(JSON.stringify(value), {
     status,

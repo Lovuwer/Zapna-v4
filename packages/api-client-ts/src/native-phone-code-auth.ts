@@ -283,7 +283,11 @@ function exactKratosOrigin(value: string): string {
   }
   const localHTTP =
     parsed.protocol === "http:" &&
-    (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost") &&
+    (
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "10.0.2.2"
+    ) &&
     parsed.port !== "";
   if (
     parsed.origin === "null" ||

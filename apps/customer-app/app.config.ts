@@ -2,6 +2,7 @@ declare const process: {
   env?: {
     EAS_BUILD_PROFILE?: string;
     EXPO_PUBLIC_KRATOS_URL?: string;
+    EXPO_PUBLIC_ZAPNA_API_URL?: string;
     GOOGLE_MAPS_ANDROID_API_KEY?: string;
   };
 };
@@ -57,7 +58,7 @@ export default {
     extra: {
       ...(easBuild ? { eas: { projectId: "fixture-customer-app" } } : {}),
       zapna: {
-        apiBaseUrl: "https://api.zapna.in",
+        apiBaseUrl: process.env?.EXPO_PUBLIC_ZAPNA_API_URL ?? "https://api.zapna.in",
         kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "https://identity.zapna.in",
         mobileRelease: { buildNumber: "100", updateChannel },
         environmentChannels: { development: "development", preview: "preview", staging: "staging", production: "production" },
