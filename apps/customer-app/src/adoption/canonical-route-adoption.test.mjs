@@ -33,3 +33,16 @@ test("keeps deferred screens unreachable through Expo Router", async () => {
   assert.doesNotMatch(rootLayout, /name=["']wishlist["']/);
   assert.doesNotMatch(tabLayout, /name=["']reorder["']/);
 });
+
+test("exposes only the real phone OTP entry on the Phase 1 login screen", async () => {
+  const login = await readFile(
+    join(appRoot, "app", "onboarding", "login.tsx"),
+    "utf8",
+  );
+
+  assert.match(login, /label=["']Log in with phone number["']/);
+  assert.match(login, /router\.push\(["']\/onboarding\/phone["']\)/);
+  assert.doesNotMatch(login, /\bshowSkip\b/);
+  assert.doesNotMatch(login, /Log in with \$\{BRAND\.appName\}/);
+  assert.doesNotMatch(login, /useOnboarding/);
+});

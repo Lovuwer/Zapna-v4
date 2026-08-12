@@ -1,15 +1,15 @@
 # Zapna Phase 1 End-To-End Mission Progress
 
-Last updated: 2026-08-12 11:50 IST
+Last updated: 2026-08-12 11:58 IST
 Update cadence: append a fresh evidence-based checkpoint at least once per
 hour while implementation is active.
 
 ## Current Candidate And Journey
 
-- Repository HEAD: `e272630b96f8b61c601090dd21c3fbf40c44dc16`
+- Repository HEAD: `03db0a99ba0e04241628d0d16d52199fa9639eae`
 - Branch: `main`
 - Latest immutable Phase 1 source candidate:
-  `e272630b96f8b61c601090dd21c3fbf40c44dc16`.
+  `03db0a99ba0e04241628d0d16d52199fa9639eae`.
 - Current import journey:
   `operator-import-scope-pilot-v6`
 - Current import verdict: `STALLED` at `mapping-profile`; the journey exhausted
@@ -154,6 +154,18 @@ and cannot substitute for the stopped operator-import journey's real uploaded
 product terminal assertion.
 
 ## Hourly Log
+
+### 2026-08-12 11:58 IST
+
+- Bound the Expo SDK 54 migration as immutable candidate
+  `03db0a99ba0e04241628d0d16d52199fa9639eae`.
+- Agent Device proved the adopted donor login route on `zapna_pixel`. The
+  donor-only `Skip` and fake brand-login paths are now hidden; the single
+  primary action preserves the donor visual language and opens the real phone
+  entry route.
+- The live device now reaches the editable `+91` mobile-number screen with
+  Continue disabled until a valid number is entered. Focused adoption tests,
+  strict TypeScript, and the updated execution capsule pass.
 
 ### 2026-08-12 11:50 IST
 
