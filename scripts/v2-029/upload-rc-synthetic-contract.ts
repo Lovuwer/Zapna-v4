@@ -36,6 +36,7 @@ export const uploadRCSyntheticSecretFiles = {
   kratos_tls_cert: "kratos_tls_cert.pem",
   kratos_tls_key: "kratos_tls_key.pem",
   core_google_maps_api_key: "core_google_maps_api_key",
+  core_catalog_read_cursor_secret: "core_catalog_read_cursor_secret",
   core_auth_reference_hmac_secret: "core_auth_reference_hmac_secret",
   core_step_up_jwks_public_keys: "core_step_up_jwks_public_keys.json",
   core_step_up_signing_key: "core_step_up_signing_key.json",

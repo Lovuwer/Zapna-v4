@@ -617,6 +617,7 @@ services:
       ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_OUTLET_ID: 33333333-3333-4333-8333-333333333333
       ZAPNA_CORE_UPLOAD_VARIANT_ORIGIN_SPOOL_DIRECTORY: /run/variant-origin-spool
       ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE: /run/secrets/core_google_maps_api_key
+      ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE: /run/secrets/core_catalog_read_cursor_secret
       ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE: /run/secrets/core_auth_reference_hmac_secret
       ZAPNA_CORE_STEP_UP_TOKEN_ISSUER: https://images.example.test
       ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE: /run/secrets/core_step_up_jwks_public_keys
@@ -641,6 +642,7 @@ services:
       - upload_storage_ref_keyring
       - upload_variant_origin_token
       - core_google_maps_api_key
+      - core_catalog_read_cursor_secret
       - core_auth_reference_hmac_secret
       - core_step_up_jwks_public_keys
       - core_step_up_signing_key
@@ -959,6 +961,8 @@ secrets:
     file: ${ZAPNA_V2_029_KRATOS_TLS_KEY_FILE:?absolute deployment secret path required}
   core_google_maps_api_key:
     file: ${ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE:?absolute deployment secret path required}
+  core_catalog_read_cursor_secret:
+    file: ${ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE:?absolute deployment secret path required}
   core_auth_reference_hmac_secret:
     file: ${ZAPNA_V2_029_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE:?absolute deployment secret path required}
   core_step_up_jwks_public_keys:

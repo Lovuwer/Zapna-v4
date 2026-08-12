@@ -15,6 +15,7 @@ const testCompose = resolve(repoRoot, "infra", "v2-029-upload-evidence", "compos
 const generatedFixtureFiles = [
   "candidate_sha",
   "core_auth_reference_hmac_secret",
+  "core_catalog_read_cursor_secret",
   "core_google_maps_api_key",
   "core_internal_tls_cert.pem",
   "core_internal_tls_key.pem",

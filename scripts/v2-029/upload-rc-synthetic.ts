@@ -109,6 +109,7 @@ export function generateSyntheticFixtureRoot(out: string, repoRoot: string, depe
     writeSecret(root, "msg91_auth_key", `${syntheticSecret(48)}\n`);
     writeSecret(root, "kratos_msg91_template_id", "synthetic-template\n");
     writeSecret(root, "core_google_maps_api_key", `${syntheticSecret(48)}\n`);
+    writeSecret(root, "core_catalog_read_cursor_secret", `${syntheticSecret(48)}\n`);
     writeSecret(root, "core_auth_reference_hmac_secret", `${syntheticSecret(48)}\n`);
     writeSecret(root, "core_kratos_admin_bearer_token", `${syntheticSecret(48)}\n`);
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -485,6 +486,7 @@ function validateSyntheticFixture(
     ["kratos_cipher_secret", "Kratos cipher"],
     ["msg91_auth_key", "MSG91"],
     ["core_google_maps_api_key", "Google Maps"],
+    ["core_catalog_read_cursor_secret", "catalog read cursor"],
     ["core_auth_reference_hmac_secret", "auth-reference HMAC"],
     ["core_kratos_admin_bearer_token", "Kratos admin bearer"],
   ] as const) {

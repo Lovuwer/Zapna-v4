@@ -144,6 +144,7 @@ function validComposeModel() {
         ZAPNA_CORE_INTERNAL_TLS_REQUIRED_SERVER_DNS_NAME: "zapna-variant-origin.internal",
         ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: "https://images.example.test",
         ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE: "/run/secrets/core_google_maps_api_key",
+        ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE: "/run/secrets/core_catalog_read_cursor_secret",
         ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE: "/run/secrets/core_auth_reference_hmac_secret",
         ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE: "/run/secrets/core_step_up_jwks_public_keys",
         ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE: "/run/secrets/core_step_up_signing_key",
@@ -158,7 +159,7 @@ function validComposeModel() {
       healthcheck: { test: ["CMD", "true"] },
       deploy: { resources: { limits: { cpus: "1", memory: "1G" } } },
       networks: ["auth", "data", "egress", "storage-client", "variant-origin"],
-      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token", "core_google_maps_api_key", "core_auth_reference_hmac_secret", "core_step_up_jwks_public_keys", "core_step_up_signing_key", "msg91_auth_key", "core_kratos_admin_bearer_token"],
+      secrets: ["postgres_app_password", "internal_ca_cert", "core_internal_tls_cert", "core_internal_tls_key", "upload_provider_environment", "upload_s3_credentials", "upload_storage_ref_keyring", "upload_variant_origin_token", "core_google_maps_api_key", "core_catalog_read_cursor_secret", "core_auth_reference_hmac_secret", "core_step_up_jwks_public_keys", "core_step_up_signing_key", "msg91_auth_key", "core_kratos_admin_bearer_token"],
       restart: "unless-stopped",
       depends_on: {
         "database-migrate": { condition: "service_completed_successfully" },
@@ -518,6 +519,7 @@ test("deployment secret environment contract stays canonical and shared", () => 
     kratos_tls_cert: "ZAPNA_V2_029_KRATOS_TLS_CERT_FILE",
     kratos_tls_key: "ZAPNA_V2_029_KRATOS_TLS_KEY_FILE",
     core_google_maps_api_key: "ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE",
+    core_catalog_read_cursor_secret: "ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE",
     core_auth_reference_hmac_secret: "ZAPNA_V2_029_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE",
     core_step_up_jwks_public_keys: "ZAPNA_V2_029_CORE_STEP_UP_JWKS_PUBLIC_KEYS_FILE",
     core_step_up_signing_key: "ZAPNA_V2_029_CORE_STEP_UP_SIGNING_KEY_FILE",
@@ -548,6 +550,7 @@ test("active release-candidate Compose runs core with unexposed public and priva
     "upload_storage_ref_keyring",
     "upload_variant_origin_token",
     "core_google_maps_api_key",
+    "core_catalog_read_cursor_secret",
     "core_auth_reference_hmac_secret",
     "core_step_up_jwks_public_keys",
     "core_step_up_signing_key",
@@ -738,7 +741,18 @@ test("production provider configuration is file-backed and same-origin", async (
   assert.equal(compose.services.core.environment.ZAPNA_CORE_KRATOS_PUBLIC_URL, "https://kratos:4433");
   assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE, "/run/secrets/msg91_auth_key");
   assert.equal(compose.services.core.environment.ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE, "/run/secrets/core_google_maps_api_key");
+  assert.equal(
+    compose.services.core.environment.ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE,
+    "/run/secrets/core_catalog_read_cursor_secret",
+  );
+  assert.equal(
+    uploadRCDeploymentSecretEnvironment.core_catalog_read_cursor_secret,
+    "ZAPNA_V2_029_CORE_CATALOG_READ_CURSOR_SECRET_FILE",
+  );
+  assert.ok(compose.services.core.secrets.includes("core_catalog_read_cursor_secret"));
+  assert.ok(compose.secrets.core_catalog_read_cursor_secret);
   assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY, undefined);
+  assert.equal(compose.services.core.environment.ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET, undefined);
   assert.match(nginx, /location \^~ \/self-service\//);
   assert.match(nginx, /proxy_pass https:\/\/zapna_kratos_public/);
 });

@@ -73,6 +73,11 @@ func TestRuntimeConfigLoadsAllowlistedFileSecrets(t *testing.T) {
 	env[stepUpJWKSPublicKeysEnv+"_FILE"] = writeSecret("step-up-jwks.json", jwks)
 	env[stepUpSigningKeyEnv+"_FILE"] = writeSecret("step-up-signing.json", signingKey)
 	env["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE"] = writeSecret("google-maps", "google-provider-key")
+	delete(env, "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET")
+	env["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE"] = writeSecret(
+		"catalog-read-cursor",
+		"catalog-read-cursor-secret-with-enough-entropy",
+	)
 	env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE"] = writeSecret("auth-reference", strings.Repeat("h", 32))
 	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN_FILE"] = writeSecret("kratos-admin", "kratos-admin-token")
 
@@ -84,6 +89,7 @@ func TestRuntimeConfigLoadsAllowlistedFileSecrets(t *testing.T) {
 		t.Fatalf("load runtime config: %v", err)
 	}
 	if config.GoogleMapsAPIKey != "google-provider-key" ||
+		config.CatalogReadCursorSecret != "catalog-read-cursor-secret-with-enough-entropy" ||
 		config.AuthReferenceHMACSecret != strings.Repeat("h", 32) ||
 		config.KratosAdminBearerToken != "kratos-admin-token" ||
 		config.StepUpJWKSProvider == nil || !config.StepUpSigningKeyConfigured {

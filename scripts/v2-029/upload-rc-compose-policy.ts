@@ -406,6 +406,7 @@ function providerConfigurationContractIsExact(services: Record<string, ComposeSe
   const coreEnvironment = new Map(environmentEntries(core.environment));
   const requiredCoreEnvironment = new Map<string, string>([
     ["ZAPNA_CORE_GOOGLE_MAPS_API_KEY_FILE", "/run/secrets/core_google_maps_api_key"],
+    ["ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE", "/run/secrets/core_catalog_read_cursor_secret"],
     ["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE", "/run/secrets/core_auth_reference_hmac_secret"],
     ["ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE", "/run/secrets/core_step_up_jwks_public_keys"],
     ["ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE", "/run/secrets/core_step_up_signing_key"],
@@ -421,6 +422,7 @@ function providerConfigurationContractIsExact(services: Record<string, ComposeSe
   }
   const forbiddenDirectSecrets = [
     "ZAPNA_CORE_GOOGLE_MAPS_API_KEY",
+    "ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET",
     "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET",
     "ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON",
     "ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON",

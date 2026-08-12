@@ -122,6 +122,8 @@ secrets:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/kratos_tls_key.pem
   core_google_maps_api_key:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_google_maps_api_key
+  core_catalog_read_cursor_secret:
+    file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_catalog_read_cursor_secret
   core_auth_reference_hmac_secret:
     file: ${ZAPNA_V2_029_TEST_SECRETS_ROOT:?synthetic test secrets root required}/core_auth_reference_hmac_secret
   core_step_up_jwks_public_keys:
