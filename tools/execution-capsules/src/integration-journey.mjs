@@ -121,8 +121,7 @@ const EVIDENCE_ONLY_FILES = new Set([
 const VERIFICATION_ONLY_PREFIXES = [
   ".codex/",
   ".github/",
-  "tools/execution-capsules/",
-  "tools/gate-runner/",
+  "tools/",
 ];
 const TEST_PATH = /(^|\/)(?:__tests__|fixtures|testdata|tests?)(?:\/|$)|(?:^|\/)[^/]+(?:\.test|\.spec)\.[^/]+$|_test\.go$/;
 const RUNTIME_AUTHORITY_PREFIXES = [

@@ -162,6 +162,10 @@ test("classifies deployable, verification, and evidence descendants mechanically
     classifyJourneyDescendantPath("tools/execution-capsules/src/integration-journey.test.mjs"),
     "verification_only",
   );
+  assert.equal(
+    classifyJourneyDescendantPath("tools/affected-change-matrix/src/lib.mjs"),
+    "verification_only",
+  );
   assert.equal(classifyJourneyDescendantPath("progress.md"), "evidence_only");
   assert.equal(
     classifyJourneyDescendantPath("docs/agent-evidence/integration-journeys/green.json"),
