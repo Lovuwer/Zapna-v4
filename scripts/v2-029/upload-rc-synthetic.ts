@@ -336,9 +336,14 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
       ["run", "--no-deps", "--rm", "upload-cache-candidate"],
     );
     runComposeRequired(
+      "synthetic.core_started",
+      ["verification"],
+      ["up", "--no-deps", "-d", "--wait", finalLongLived[0]],
+    );
+    runComposeRequired(
       "synthetic.stack_started",
       ["verification"],
-      ["up", "--no-deps", "-d", "--wait", ...finalLongLived],
+      ["up", "--no-deps", "-d", "--wait", finalLongLived[1]],
     );
     const runtimeContainerID = runComposeVerified(
       "synthetic.seaweed_runtime_container_recorded",

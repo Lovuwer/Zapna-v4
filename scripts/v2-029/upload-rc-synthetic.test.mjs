@@ -927,6 +927,7 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
       "synthetic.database_authority_completed",
       "synthetic.database_migration_completed",
       "synthetic.cache_candidate_seeded",
+      "synthetic.core_started",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",
@@ -956,10 +957,14 @@ test("synthetic lifecycle binds exact up/down report schemas to one synthetic in
     assert.deepEqual(candidateSeed.argv.slice(candidateSeed.argv.indexOf("run")), [
       "run", "--no-deps", "--rm", "upload-cache-candidate",
     ], "the successful one-shot candidate must be judged by its exit code instead of container health");
+    const coreStart = calls.find((call) => call.phase_id === "synthetic.core_started");
+    assert.deepEqual(coreStart.argv.slice(coreStart.argv.indexOf("up")), [
+      "up", "--no-deps", "-d", "--wait", "core",
+    ], "Core must become healthy before its public edge starts");
     const stackStart = calls.find((call) => call.phase_id === "synthetic.stack_started");
     assert.deepEqual(stackStart.argv.slice(stackStart.argv.indexOf("up")), [
-      "up", "--no-deps", "-d", "--wait", "core", "variant-cache",
-    ], "the isolated lifecycle must leave the complete variant-origin runtime running without restarting the one-shot candidate");
+      "up", "--no-deps", "-d", "--wait", "variant-cache",
+    ], "the isolated lifecycle must start its edge only after Core is healthy");
     for (const command of calls) {
       if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
         assert.deepEqual(command.argv, ["image", "inspect", "--format", seaweedPatch.uploadRCSeaweedImageInspectFormat, seaweedPatch.uploadRCSeaweedPatchedImage]);
@@ -1506,6 +1511,7 @@ test("test-up removes the exact marked root after every startup or provisioning 
     "synthetic.database_authority_completed",
     "synthetic.database_migration_completed",
     "synthetic.cache_candidate_seeded",
+    "synthetic.core_started",
     "synthetic.stack_started",
   ];
   const authoritySentinels = ["synthetic-unseal-share-rollback", "synthetic-root-token-rollback", "SYNTHETIC_runtime_token_rollback"];
@@ -1761,6 +1767,7 @@ test("artifact verifier binds exact successful up/cleanup schemas to one synthet
       "synthetic.database_authority_completed",
       "synthetic.database_migration_completed",
       "synthetic.cache_candidate_seeded",
+      "synthetic.core_started",
       "synthetic.stack_started",
       "synthetic.seaweed_runtime_container_recorded",
       "synthetic.seaweed_runtime_image_verified",

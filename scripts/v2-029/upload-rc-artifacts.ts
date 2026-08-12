@@ -278,6 +278,7 @@ export const testUpPhases = [
   "synthetic.database_authority_completed",
   "synthetic.database_migration_completed",
   "synthetic.cache_candidate_seeded",
+  "synthetic.core_started",
   "synthetic.stack_started",
   "synthetic.seaweed_runtime_container_recorded",
   "synthetic.seaweed_runtime_image_verified",
