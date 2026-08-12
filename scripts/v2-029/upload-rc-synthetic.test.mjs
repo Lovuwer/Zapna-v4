@@ -1465,7 +1465,7 @@ test("test-up classifies Kratos migration failures by causal signature without r
             return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
           }
           if (command.phase_id === "synthetic.kratos_migration_completed") {
-            return { exitCode: 255, stdout: "", stderr };
+            return { exitCode: 255, stdout: stderr, stderr: "" };
           }
           return { exitCode: 0, stdout: "" };
         },
@@ -1484,6 +1484,7 @@ test("test-up classifies Kratos migration failures by causal signature without r
       assert.equal(report.ok, false, name);
       assert.equal(report.failure_diagnostic?.classification, expected, name);
       assert.match(report.failure_diagnostic?.stderr_sha256 ?? "", /^[a-f0-9]{64}$/, name);
+      assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/, name);
       assert.equal(JSON.stringify(report).includes(privateDetail), false, name);
     }
   } finally {

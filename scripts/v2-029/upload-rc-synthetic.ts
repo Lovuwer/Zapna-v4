@@ -79,6 +79,7 @@ type SyntheticCommandResult = FixedCommandResult & {
 type SyntheticFailureDiagnostic = {
   phase_id: string;
   stderr_sha256: string;
+  command_output_sha256?: string;
   classification: string;
   service_state?: string;
   service_health?: string;
@@ -774,10 +775,12 @@ function syntheticFailureDiagnostic(
 ): SyntheticFailureDiagnostic {
   const stderr = result.stderr ?? "";
   if (step.phase_id === "synthetic.kratos_migration_completed") {
+    const output = `${result.stdout}${stderr}`;
     return {
       phase_id: step.phase_id,
       stderr_sha256: result.stderrSHA256 ?? createHash("sha256").update(stderr, "utf8").digest("hex"),
-      classification: classifyKratosMigrationFailure(stderr),
+      command_output_sha256: createHash("sha256").update(output, "utf8").digest("hex"),
+      classification: classifyKratosMigrationFailure(output),
     };
   }
   const cacheCandidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(stderr)?.[1];
