@@ -1,10 +1,14 @@
+import { Image } from 'expo-image';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { resolveServerMediaUri } from '../../api/media';
 import { tokens, withAlpha } from '../../theme/tokens';
 
 interface ProductArtworkProps {
   /** The product's own name. Names the node; never drawn and never announced (F-063). */
   name: string;
+  /** Server-authored safe public reference for the approved primary image. */
+  source?: string;
   /** Square edge in dp. Omit and pass `style` when the caller sizes by flex. */
   size?: number;
   /** Corner radius; omit when an ancestor already clips (e.g. `overflow: 'hidden'`). */
@@ -13,24 +17,17 @@ interface ProductArtworkProps {
 }
 
 /**
- * The ONE place product artwork is decided (F-007, owner-set).
+ * The one place product artwork is decided.
  *
- * Zapna is a de-branded study reconstruction, so no product photography ships: a product renders
- * as a flat token-coloured tile carrying a generic packet mark. The mark is IDENTICAL for every
- * product — it must never be selected from the product id, which is what the one rule forbids
- * (docs/live-blueprint/00-FORMAT.md §6).
+ * An approved server image wins. The generic packet mark is only the non-product fallback used
+ * while an image is unavailable; the listing-read contract prevents that state from becoming a
+ * customer-visible product during the pilot.
  *
- * F-063 — the tile is not an accessibility stop. Announcing the name here repeated the copy the
- * caller renders anyway, so every product read its own name twice, and the duplicate came from a
- * mark that carries no product information at all. The label stays as the node's declared name;
- * `importantForAccessibility` is what decides nobody hears it.
- *
- * The name is never drawn either: every caller already renders it beside or below the tile, and at
- * the 24–56 dp thumbnail sizes an in-tile copy clipped to two illegible lines.
- *
- * Callers pass their existing dimensions and radius, so swapping art never moves a layout.
+ * Artwork is not an accessibility stop because every caller already names the product beside it.
+ * Callers retain their existing dimensions and radius, so loading real art never moves a layout.
  */
-export function ProductArtwork({ name, size, borderRadius, style }: ProductArtworkProps) {
+export function ProductArtwork({ name, source, size, borderRadius, style }: ProductArtworkProps) {
+  const uri = resolveServerMediaUri(source);
   return (
     <View
       accessibilityLabel={name}
@@ -43,8 +40,21 @@ export function ProductArtwork({ name, size, borderRadius, style }: ProductArtwo
         style,
       ]}
     >
-      <View style={styles.cap} />
-      <View style={styles.body} />
+      {uri ? (
+        <Image
+          source={{ uri }}
+          cachePolicy="memory-disk"
+          contentFit="contain"
+          placeholder={{ blurhash: tokens.media.remotePlaceholderBlurhash }}
+          transition={tokens.motion.imageTransition}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : (
+        <>
+          <View style={styles.cap} />
+          <View style={styles.body} />
+        </>
+      )}
     </View>
   );
 }
@@ -58,7 +68,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  // Cap over body — one packet silhouette. Percentages so the same mark reads at the 24 dp
+  // Cap over body: one packet silhouette. Percentages keep the fallback legible at the 24 dp
   // cart-pill thumb and the 150 dp product card without a per-caller variant.
   cap: {
     backgroundColor: MARK,

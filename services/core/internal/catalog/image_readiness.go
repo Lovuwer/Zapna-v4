@@ -40,7 +40,7 @@ func (V2029TransactionalImageReadinessResolver) Resolve(
 	if tx == nil {
 		return ImageReadiness{}, ErrImageReadinessUnavailable
 	}
-	_, err := uploads.NewProductImageReadinessResolver(tx).Resolve(
+	readiness, err := uploads.NewProductImageReadinessResolver(tx).Resolve(
 		ctx,
 		uploads.Scope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
 		uploadID,
@@ -52,7 +52,11 @@ func (V2029TransactionalImageReadinessResolver) Resolve(
 		}
 		return ImageReadiness{Reason: ImageReadinessNotFound}, nil
 	}
-	return ImageReadiness{Ready: true, Reason: ImageReadinessReady}, nil
+	return ImageReadiness{
+		Ready:           true,
+		Reason:          ImageReadinessReady,
+		PrimaryImageRef: primaryImageRefForPurpose(readiness.Variants, purpose),
+	}, nil
 }
 
 func (resolver V2029TransactionalImageReadinessResolver) ResolveBatch(
@@ -85,9 +89,26 @@ func (resolver V2029TransactionalImageReadinessResolver) ResolveBatch(
 	for _, result := range results {
 		decision := ImageReadiness{Reason: ImageReadinessNotFound}
 		if result.Ready {
-			decision = ImageReadiness{Ready: true, Reason: ImageReadinessReady}
+			decision = ImageReadiness{
+				Ready:           true,
+				Reason:          ImageReadinessReady,
+				PrimaryImageRef: primaryImageRefForPurpose(result.Variants, purpose),
+			}
 		}
 		readiness[result.UploadID] = decision
 	}
 	return readiness, nil
+}
+
+func primaryImageRefForPurpose(variants []uploads.ImageReadinessVariant, purpose ImageReadinessPurpose) string {
+	target := uploads.VariantListing
+	if purpose == ImageReadinessPurposeCustomerDetail {
+		target = uploads.VariantDetail
+	}
+	for _, variant := range variants {
+		if variant.Name == target {
+			return variant.SafePublicRef
+		}
+	}
+	return ""
 }

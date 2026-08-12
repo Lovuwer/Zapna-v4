@@ -22,7 +22,7 @@ export interface Product {
   subcategoryId: string;
   etaMins: number; // vestigial - removed when the cart header adopts delivery slots (step 4)
   /** FSSAI veg/non-veg mark (#27). Required on every SKU. */
-  isVeg: boolean;
+  isVeg?: boolean;
   brand?: string;
   tagline?: string;
   rating?: ProductRating;

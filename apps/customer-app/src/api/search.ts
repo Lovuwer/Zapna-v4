@@ -1,9 +1,10 @@
-import { API_BASE_URL } from './config';
-import type { Product } from './types';
 import type { ResultFilters } from '../lib/search-filters';
-import type { SearchSuggestion } from '../lib/searchSuggestions';
-
-const DEFAULT_TIMEOUT_MS = 5_000;
+import {
+  buildSuggestions,
+  type SearchSuggestion,
+} from '../lib/searchSuggestions';
+import { searchProducts } from './catalog';
+import type { Product } from './types';
 
 export interface SearchRequestOptions {
   signal?: AbortSignal;
@@ -46,10 +47,6 @@ export interface SearchBrowseOption {
   count: number;
 }
 
-/**
- * A price facet. `label` is the server's display text, rendered verbatim (SYS-20); `value` is an
- * opaque filter token the client only ever echoes back or compares for selection, never renders.
- */
 export interface SearchPriceCapOption {
   value: number;
   label: string;
@@ -78,71 +75,62 @@ export interface SearchResultsRequest extends SearchRequestOptions {
   filters?: Partial<ResultFilters>;
 }
 
-/**
- * `AbortSignal.timeout` is not present in React Native's AbortController polyfill. Compose a
- * caller-owned signal with a hand-rolled timeout signal so hook cancellation remains distinct
- * from a retryable transport timeout.
- */
-async function respond<T>(path: string, options: SearchRequestOptions = {}): Promise<T> {
-  const controller = new AbortController();
-  let timedOut = false;
-  const onCallerAbort = () => controller.abort();
-  if (options.signal?.aborted) controller.abort();
-  else options.signal?.addEventListener('abort', onCallerAbort, { once: true });
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(`${API_BASE_URL}${path}`, { signal: controller.signal });
-    if (!response.ok) throw new Error(`Search request failed (${response.status})`);
-    return (await response.json()) as T;
-  } catch (error) {
-    if (timedOut && error instanceof Error && error.name === 'AbortError') {
-      throw new SearchApiError('timeout');
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener('abort', onCallerAbort);
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException('Request aborted', 'AbortError');
   }
 }
 
-export function getSearchLanding(
-  orderProductIds: readonly string[],
-  options: SearchRequestOptions = {}
+export async function getSearchLanding(
+  _orderProductIds: readonly string[],
+  options: SearchRequestOptions = {},
 ): Promise<SearchLandingPage> {
-  return respond<SearchLandingPage>(
-    `/search/landing?orderProductIds=${encodeURIComponent(orderProductIds.join(','))}`,
-    options
-  );
+  throwIfAborted(options.signal);
+  return {
+    pageType: 'PRE_SEARCH',
+    popularSearches: [],
+    orderAgain: [],
+    deals: { id: 'phase1-catalog', title: 'Available now', products: [] },
+  };
 }
 
-export function getSearchSuggestions(
+export async function getSearchSuggestions(
   query: string,
-  options: SearchRequestOptions = {}
+  options: SearchRequestOptions = {},
 ): Promise<SearchSuggestionPage> {
-  return respond<SearchSuggestionPage>(
-    `/search/suggestions?query=${encodeURIComponent(query)}`,
-    options
-  );
+  throwIfAborted(options.signal);
+  const products = await searchProducts(query);
+  throwIfAborted(options.signal);
+  const groups = buildSuggestions(query, products, [], {
+    productsAreMatches: true,
+  });
+  return {
+    pageType: 'AUTO_SUGGEST',
+    query,
+    primary: groups.primary,
+    more: groups.more,
+  };
 }
 
-export function getSearchResults(request: SearchResultsRequest): Promise<SearchResultPage> {
-  const params = [`query=${encodeURIComponent(request.query)}`];
-  if (request.offset !== undefined) params.push(`offset=${encodeURIComponent(String(request.offset))}`);
-  if (request.limit !== undefined) params.push(`limit=${encodeURIComponent(String(request.limit))}`);
-  if (request.browseId !== undefined && request.browseId !== null) {
-    params.push(`browseId=${encodeURIComponent(request.browseId)}`);
-  }
-  if (request.filters !== undefined) {
-    params.push(`filters=${encodeURIComponent(JSON.stringify(request.filters))}`);
-  }
+export async function getSearchResults(
+  request: SearchResultsRequest,
+): Promise<SearchResultPage> {
+  throwIfAborted(request.signal);
+  const products = await searchProducts(request.query);
+  throwIfAborted(request.signal);
+  const offset = Math.max(0, request.offset ?? 0);
+  const limit = Math.max(1, request.limit ?? 24);
+  const nextOffset = offset + limit < products.length ? offset + limit : null;
 
-  return respond<SearchResultPage>(`/search/results?${params.join('&')}`, {
-    signal: request.signal,
-    timeoutMs: request.timeoutMs,
-  });
+  return {
+    pageType: 'SEARCH',
+    query: request.query,
+    items: products.slice(offset, offset + limit),
+    total: products.length,
+    offset,
+    nextOffset,
+    browse: [],
+    facets: { brands: [], priceCaps: [] },
+    related: [],
+  };
 }

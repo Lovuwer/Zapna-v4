@@ -2101,6 +2101,10 @@ export interface components {
             page: components["schemas"]["CatalogPageMetadata"];
         };
         CatalogListingPriceResponse: {
+            /** @description Server-authored INR display value. */
+            display_mrp: string;
+            /** @description Server-authored INR display value. */
+            display_selling_price: string;
             /**
              * Format: int32
              * @description Integer paise. Never rupees or floats.
@@ -2118,6 +2122,8 @@ export interface components {
             /** @description Upload reference ID only; no object keys or signed URLs. */
             image_upload_id?: string;
             pack_size: string;
+            /** @description Safe public reference for the approved primary image variant. Never an object key or signed URL. */
+            primary_image_ref: string;
             product_id: string;
             unit_of_measure: string;
         };
@@ -12990,12 +12996,15 @@ export interface operations {
                      *           "listing_id": "example",
                      *           "listing_version": 1,
                      *           "price": {
+                     *             "display_mrp": "example",
+                     *             "display_selling_price": "example",
                      *             "mrp_paise": 1,
                      *             "selling_price_paise": 1
                      *           },
                      *           "product": {
                      *             "display_name": "example",
                      *             "pack_size": "example",
+                     *             "primary_image_ref": "example",
                      *             "product_id": "example",
                      *             "unit_of_measure": "example"
                      *           },

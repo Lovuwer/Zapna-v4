@@ -1,61 +1,115 @@
-import { ApiError, fakeFetch } from './client';
-import categoriesFixture from './fixtures/categories.json';
-import productsFixture from './fixtures/products.json';
-import sidebarsFixture from './fixtures/sidebars.json';
-import type { Category, Product, Subcategory } from './types';
-import { searchCatalog } from '../lib/search-catalog';
+import { getCustomerAppApiClient } from '../api-client';
+import { useAddresses } from '../store/addresses';
+import { useSession } from '../store/session';
+import {
+  adaptCatalogCategories,
+  adaptCatalogListing,
+  type CatalogCategoryWire,
+  type CatalogListingWire,
+} from './catalog-adapter';
+import { ApiError } from './client';
+import type { Category, Product } from './types';
 
-const categoriesData = categoriesFixture as Category[];
-const productsData = productsFixture as Product[];
-const sidebarsData = sidebarsFixture as Record<string, Subcategory[]>;
+const CATEGORY_PAGE_SIZE = 200;
+const LISTING_PAGE_SIZE = 100;
+const MAX_CATALOG_PAGES = 100;
 
-export function getCategories(): Promise<Category[]> {
-  return fakeFetch(categoriesData);
+export type ProductSort = 'price_asc' | 'price_desc' | 'discount';
+
+export class CatalogApiError extends Error {
+  override name = 'CatalogApiError';
+
+  constructor(
+    public readonly code:
+      | 'scope_unavailable'
+      | 'request_failed'
+      | 'pagination_limit',
+    public readonly status = 0,
+  ) {
+    super(code);
+  }
 }
 
-/** Synchronous taxonomy resolution shared by the client metadata fetch and control plane. */
-export function resolveCategory(id: string, categories: Category[] = categoriesData): Category | null {
-  const category = categories.find((entry) => entry.id === id);
-  if (category) return category;
+interface CatalogScope {
+  storeId: string;
+  outletId: string;
+}
 
+function currentCatalogScope(): CatalogScope {
+  const addressState = useAddresses.getState();
+  const selected =
+    addressState.addresses.find((address) => address.id === addressState.selectedId) ??
+    addressState.addresses[0];
+  if (
+    selected?.serviceable === true &&
+    selected.storeId?.trim() &&
+    selected.outletId?.trim()
+  ) {
+    return { storeId: selected.storeId, outletId: selected.outletId };
+  }
+
+  const session = useSession.getState().lastSession;
+  if (session?.storeId?.trim() && session.outletId?.trim()) {
+    return { storeId: session.storeId, outletId: session.outletId };
+  }
+  throw new CatalogApiError('scope_unavailable');
+}
+
+function scopeHeaders(scope: CatalogScope): {
+  'X-Zapna-Store-ID': string;
+  'X-Zapna-Outlet-ID': string;
+} {
+  return {
+    'X-Zapna-Store-ID': scope.storeId,
+    'X-Zapna-Outlet-ID': scope.outletId,
+  };
+}
+
+export async function getCategories(): Promise<Category[]> {
+  const scope = currentCatalogScope();
+  const rows: CatalogCategoryWire[] = [];
+  let cursor: string | undefined;
+  for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
+    const result = await getCustomerAppApiClient().GET('/v1/catalog/categories', {
+      params: {
+        header: scopeHeaders(scope),
+        query: {
+          limit: CATEGORY_PAGE_SIZE,
+          ...(cursor ? { cursor } : {}),
+        },
+      },
+    });
+    if (result.error !== undefined || result.data === undefined) {
+      throw new CatalogApiError('request_failed', result.response.status);
+    }
+    rows.push(...result.data.data.categories);
+    if (!result.data.data.page.has_more) {
+      return adaptCatalogCategories(rows);
+    }
+    cursor = result.data.data.page.next_cursor;
+    if (!cursor) throw new CatalogApiError('request_failed', result.response.status);
+  }
+  throw new CatalogApiError('pagination_limit');
+}
+
+export function resolveCategory(id: string, categories: Category[]): Category | null {
+  const root = categories.find((entry) => entry.id === id);
+  if (root) return root;
   for (const parent of categories) {
-    const subcategory = parent.subcategories.find((entry) => entry.id === id);
-    if (subcategory) {
-      const sidebar =
-        sidebarsData[id]?.map((entry) => ({ ...entry })) ?? [
-          subcategory,
-          ...parent.subcategories.filter((entry) => entry.id !== id),
-        ];
+    const child = parent.subcategories.find((entry) => entry.id === id);
+    if (child) {
       return {
-        id: subcategory.id,
-        name: subcategory.name,
-        image: subcategory.image,
+        id: child.id,
+        name: child.name,
+        image: child.image,
         subcategories: [],
-        sidebar,
+        sidebar: [child, ...parent.subcategories.filter((entry) => entry.id !== id)],
       };
     }
   }
-
-  for (const entries of Object.values(sidebarsData)) {
-    const entry = entries.find((candidate) => candidate.id === id);
-    if (entry) {
-      return {
-        id: entry.id,
-        name: entry.name,
-        image: entry.image,
-        subcategories: [],
-        sidebar: entries.map((candidate) => ({ ...candidate })),
-      };
-    }
-  }
-
   return null;
 }
 
-/**
- * Resolves root categories, subcategory-owned PLPs, and curated sidebar entries.
- * The async wrapper preserves the catalog fixture latency and clone isolation.
- */
 export async function getCategory(id: string): Promise<Category> {
   const category = resolveCategory(id, await getCategories());
   if (category) return category;
@@ -68,81 +122,114 @@ function discountOf(product: Product): number {
   return (variant.mrp - variant.price) / variant.mrp;
 }
 
-/** The one price-drop predicate: the PLP facet count and the PLP filter must not disagree. */
 export function hasPriceDrop(product: Product): boolean {
   const variant = product.variants[0];
   return variant !== undefined && variant.price < variant.mrp;
 }
 
-export type ProductSort = 'price_asc' | 'price_desc' | 'discount';
-
-/** Sorts a copy so the server envelope can keep the same fixture item references. */
 export function sortProducts(products: Product[], sort?: ProductSort): Product[] {
   if (!sort) return products;
-  return [...products].sort((a, b) => {
-    if (sort === 'price_asc') return (a.variants[0]?.price ?? 0) - (b.variants[0]?.price ?? 0);
-    if (sort === 'price_desc') return (b.variants[0]?.price ?? 0) - (a.variants[0]?.price ?? 0);
-    return discountOf(b) - discountOf(a);
+  return [...products].sort((left, right) => {
+    if (sort === 'price_asc') {
+      return (left.variants[0]?.price ?? 0) - (right.variants[0]?.price ?? 0);
+    }
+    if (sort === 'price_desc') {
+      return (right.variants[0]?.price ?? 0) - (left.variants[0]?.price ?? 0);
+    }
+    return discountOf(right) - discountOf(left);
   });
 }
 
-/** A curated rail entry lists an explicit slice of its owner's products (`Subcategory.productIds`). */
-function curatedProductIds(id: string): string[] | undefined {
-  for (const entries of Object.values(sidebarsData)) {
-    const entry = entries.find((candidate) => candidate.id === id);
-    if (entry?.productIds) return entry.productIds;
-  }
-  return undefined;
+export function selectCategoryProducts(
+  products: Product[],
+  categoryId: string,
+  subcategoryId?: string,
+): Product[] {
+  const selectedCategory = subcategoryId ?? categoryId;
+  return products.filter(
+    (product) =>
+      product.categoryId === selectedCategory ||
+      product.subcategoryId === selectedCategory,
+  );
 }
 
-/** Pure listing selection shared by the fixture API and control-plane assembler. */
-export function selectCategoryProducts(
-  allProducts: Product[],
-  categoryId: string,
-  subcategoryId?: string
-): Product[] {
-  // Curated entries are not a level the catalogue tags, so the `subcategoryId` filter below finds
-  // nothing for them — every curated rail tile navigated to an empty grid until this branch.
-  const curated = curatedProductIds(subcategoryId ?? categoryId);
-  if (curated) return allProducts.filter((product) => curated.includes(product.id));
-  if (subcategoryId) return allProducts.filter((product) => product.subcategoryId === subcategoryId);
-  const field = categoriesData.some((category) => category.id === categoryId)
-    ? 'categoryId'
-    : 'subcategoryId';
-  return allProducts.filter((product) => product[field] === categoryId);
+async function listProducts(options: {
+  categoryId?: string;
+  search?: string;
+} = {}): Promise<Product[]> {
+  const scope = currentCatalogScope();
+  const rows: CatalogListingWire[] = [];
+  let cursor: string | undefined;
+  for (let pageNumber = 0; pageNumber < MAX_CATALOG_PAGES; pageNumber += 1) {
+    const result = await getCustomerAppApiClient().GET('/v1/catalog/listings', {
+      params: {
+        header: scopeHeaders(scope),
+        query: {
+          limit: LISTING_PAGE_SIZE,
+          ...(cursor ? { cursor } : {}),
+          ...(options.categoryId ? { category_id: options.categoryId } : {}),
+          ...(options.search ? { search: options.search } : {}),
+        },
+      },
+    });
+    if (result.error !== undefined || result.data === undefined) {
+      throw new CatalogApiError('request_failed', result.response.status);
+    }
+    rows.push(...result.data.data.listings);
+    if (!result.data.data.page.has_more) {
+      return rows.map(adaptCatalogListing);
+    }
+    cursor = result.data.data.page.next_cursor;
+    if (!cursor) throw new CatalogApiError('request_failed', result.response.status);
+  }
+  throw new CatalogApiError('pagination_limit');
 }
 
 export async function getCategoryProducts(
   categoryId: string,
-  opts?: { subcategoryId?: string; sort?: ProductSort }
+  options?: { subcategoryId?: string; sort?: ProductSort },
 ): Promise<Product[]> {
-  const products = await fakeFetch(productsData);
-  return sortProducts(selectCategoryProducts(products, categoryId, opts?.subcategoryId), opts?.sort);
+  const selectedCategory = options?.subcategoryId ?? categoryId;
+  return sortProducts(
+    await listProducts({ categoryId: selectedCategory }),
+    options?.sort,
+  );
 }
 
 export function getAllProducts(): Promise<Product[]> {
-  return fakeFetch(productsData);
+  return listProducts();
 }
 
-/** Catalog-wide ranked search. Search pages use `api/search` for paging and facets. */
-export async function searchProducts(query: string): Promise<Product[]> {
-  if (!query.trim()) return [];
-  const products = await fakeFetch(productsData);
-  return searchCatalog(query, products, categoriesData);
+export function searchProducts(query: string): Promise<Product[]> {
+  const search = query.trim();
+  return search ? listProducts({ search }) : Promise.resolve([]);
 }
 
 export async function getProduct(id: string): Promise<Product> {
-  const products = await fakeFetch(productsData);
-  const product = products.find((entry) => entry.id === id);
-  if (!product) throw new ApiError('not_found');
-  return product;
+  const scope = currentCatalogScope();
+  const result = await getCustomerAppApiClient().GET('/v1/catalog/listings/{listing_id}', {
+    params: {
+      path: { listing_id: id },
+      header: scopeHeaders(scope),
+    },
+  });
+  if (result.error !== undefined || result.data === undefined) {
+    if (result.response.status === 404) throw new ApiError('not_found');
+    throw new CatalogApiError('request_failed', result.response.status);
+  }
+  return adaptCatalogListing(result.data.data.listing);
 }
 
 export async function getProductsByIds(ids: string[]): Promise<Product[]> {
-  const products = await fakeFetch(productsData);
-  const byId = new Map(products.map((product) => [product.id, product]));
-  return ids.flatMap((id) => {
-    const product = byId.get(id);
-    return product ? [product] : [];
-  });
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        return await getProduct(id);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'not_found') return null;
+        throw error;
+      }
+    }),
+  );
+  return results.filter((product): product is Product => product !== null);
 }

@@ -64,7 +64,11 @@ export function productCardAccessibilityLabel(product: Product, variant?: Varian
     // Corner badges are suppressed on a sold-out card, so they are not announced on one either.
     !soldOut && isBestseller(product) ? 'Bestseller' : null,
     !soldOut && isChilled(product) ? 'Chilled' : null,
-    product.isVeg ? 'Vegetarian' : 'Non-vegetarian',
+    product.isVeg === undefined
+      ? null
+      : product.isVeg
+        ? 'Vegetarian'
+        : 'Non-vegetarian',
   ]
     .filter((part): part is string => Boolean(part))
     .join(', ');

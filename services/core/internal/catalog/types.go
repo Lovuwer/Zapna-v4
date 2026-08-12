@@ -157,8 +157,9 @@ type CatalogFixture struct {
 }
 
 type ImageReadiness struct {
-	Ready  bool
-	Reason ImageReadinessReason
+	Ready           bool
+	Reason          ImageReadinessReason
+	PrimaryImageRef string
 }
 
 type CheckoutSnapshotRequest struct {

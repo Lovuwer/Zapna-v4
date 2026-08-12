@@ -173,12 +173,13 @@ type CatalogCategoryListEnvelope struct {
 }
 
 type CatalogListingProductResponse struct {
-	ProductID     string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
-	DisplayName   string  `json:"display_name" minLength:"1" maxLength:"180"`
-	Brand         *string `json:"brand,omitempty" maxLength:"120"`
-	PackSize      string  `json:"pack_size" minLength:"1" maxLength:"80"`
-	UnitOfMeasure string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
-	ImageUploadID *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+	ProductID       string  `json:"product_id" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"`
+	DisplayName     string  `json:"display_name" minLength:"1" maxLength:"180"`
+	Brand           *string `json:"brand,omitempty" maxLength:"120"`
+	PackSize        string  `json:"pack_size" minLength:"1" maxLength:"80"`
+	UnitOfMeasure   string  `json:"unit_of_measure" minLength:"1" maxLength:"24"`
+	ImageUploadID   *string `json:"image_upload_id,omitempty" minLength:"36" maxLength:"36" pattern:"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" doc:"Upload reference ID only; no object keys or signed URLs."`
+	PrimaryImageRef string  `json:"primary_image_ref" minLength:"1" maxLength:"2048" doc:"Safe public reference for the approved primary image variant. Never an object key or signed URL."`
 }
 
 type CatalogListingCategoryResponse struct {
@@ -187,8 +188,10 @@ type CatalogListingCategoryResponse struct {
 }
 
 type CatalogListingPriceResponse struct {
-	MRPPaise          *int32 `json:"mrp_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
-	SellingPricePaise *int32 `json:"selling_price_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	MRPPaise            *int32 `json:"mrp_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	SellingPricePaise   *int32 `json:"selling_price_paise" minimum:"0" doc:"Integer paise. Never rupees or floats."`
+	DisplayMRP          string `json:"display_mrp" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
+	DisplaySellingPrice string `json:"display_selling_price" minLength:"1" maxLength:"32" doc:"Server-authored INR display value."`
 }
 
 type CatalogListingStockResponse struct {

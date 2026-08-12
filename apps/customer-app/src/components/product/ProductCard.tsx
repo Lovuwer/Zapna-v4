@@ -88,6 +88,7 @@ export function ProductCard({ product, width = DEFAULT_WIDTH, onPress }: Product
         >
           <ProductArtwork
             name={product.name}
+            source={product.images[0]}
             style={{ flex: 1, opacity: soldOut ? tokens.opacity.disabled : 1 }}
           />
           {/* Sold-out wash (reference: red-subtle→transparent gradient + white veil,
@@ -122,9 +123,11 @@ export function ProductCard({ product, width = DEFAULT_WIDTH, onPress }: Product
         </View>
 
         {/* FSSAI veg/non-veg mark (#27) — bottom-left per the reference cards. */}
-        <View className="absolute" style={{ bottom: MARK_BOTTOM, left: 8 }}>
-          <FoodTypeMark isVeg={product.isVeg} />
-        </View>
+        {product.isVeg !== undefined && (
+          <View className="absolute" style={{ bottom: MARK_BOTTOM, left: 8 }}>
+            <FoodTypeMark isVeg={product.isVeg} />
+          </View>
+        )}
 
         {/* Corner badges: BESTSELLER flush left, CHILLED inset at the top-right — but laid out as
             ONE wrapping row across the image's top edge, not as two independent absolutes on

@@ -355,7 +355,12 @@ function VariantSelectLayer({
         }}
         className="flex-row items-center mt-3"
       >
-        <ProductArtwork name={product.name} size={44} borderRadius={tokens.radius.tile} />
+        <ProductArtwork
+          name={product.name}
+          source={product.images[0]}
+          size={44}
+          borderRadius={tokens.radius.tile}
+        />
         <Text className="flex-1 font-figSemi text-ink ml-3" style={{ fontSize: 16 }} numberOfLines={1}>
           {product.name}
         </Text>
@@ -426,9 +431,10 @@ function PdpBody(props: {
   // Every carousel page was product photography — remote pages included — so the whole
   // carousel renders the artwork tile. Paging geometry is unchanged.
   const renderCarouselItem = useCallback(
-    () => (
+    ({ item }: { item: string }) => (
       <ProductArtwork
         name={product.name}
+        source={item}
         style={{ width: SCREEN_WIDTH, height: CAROUSEL_HEIGHT }}
       />
     ),

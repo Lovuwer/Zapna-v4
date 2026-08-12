@@ -2649,6 +2649,18 @@
       "CatalogListingPriceResponse": {
         "additionalProperties": false,
         "properties": {
+          "display_mrp": {
+            "description": "Server-authored INR display value.",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "display_selling_price": {
+            "description": "Server-authored INR display value.",
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
           "mrp_paise": {
             "description": "Integer paise. Never rupees or floats.",
             "format": "int32",
@@ -2670,7 +2682,9 @@
         },
         "required": [
           "mrp_paise",
-          "selling_price_paise"
+          "selling_price_paise",
+          "display_mrp",
+          "display_selling_price"
         ],
         "type": "object"
       },
@@ -2698,6 +2712,12 @@
             "minLength": 1,
             "type": "string"
           },
+          "primary_image_ref": {
+            "description": "Safe public reference for the approved primary image variant. Never an object key or signed URL.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
           "product_id": {
             "maxLength": 36,
             "minLength": 36,
@@ -2714,7 +2734,8 @@
           "product_id",
           "display_name",
           "pack_size",
-          "unit_of_measure"
+          "unit_of_measure",
+          "primary_image_ref"
         ],
         "type": "object"
       },
@@ -23040,12 +23061,15 @@
                       "listing_id": "example",
                       "listing_version": 1,
                       "price": {
+                        "display_mrp": "example",
+                        "display_selling_price": "example",
                         "mrp_paise": 1,
                         "selling_price_paise": 1
                       },
                       "product": {
                         "display_name": "example",
                         "pack_size": "example",
+                        "primary_image_ref": "example",
                         "product_id": "example",
                         "unit_of_measure": "example"
                       },
@@ -27175,6 +27199,8 @@
                       "listing_id": "example",
                       "listing_version": 1,
                       "price": {
+                        "display_mrp": "example",
+                        "display_selling_price": "example",
                         "mrp_paise": 1,
                         "selling_price_paise": 1
                       },
