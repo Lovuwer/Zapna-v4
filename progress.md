@@ -1332,3 +1332,29 @@ Exact evidence and blocker classifications are recorded under
   job `job-20260812T175248282Z-b3af4a96`. Exact next action: consume its
   receipt, retain the healthy candidate stack, bind real provider
   configuration without exposing secrets, and complete candidate preflight.
+
+## 23:42 IST Checkpoint
+
+- The corrected lifecycle reached the real candidate services and produced a
+  specific first product/configuration seam. PostgreSQL, Kratos, OpenBao,
+  Seaweed, storage ingress, ClamAV, and all migrations started successfully;
+  Core rejected startup because the V2-033 parse reader had no catalog cursor
+  secret binding.
+- Journey tooling now records a blocked edge discovered during incomplete
+  preflight without fabricating complete preflight evidence. Passing or green
+  stage evidence still requires complete candidate preflight. The controller
+  suite is 23/23 green.
+- The Core resolver already supported the exact file-backed secret. Successor
+  commit `a8a7a8e6408578e5cdeb3d1733af29af517f2ed8` therefore changes only the
+  canonical production/synthetic deployment contract and focused regressions:
+  it provisions, mounts, and validates the catalog read cursor secret without
+  exposing its value.
+- The complete Compose policy suite is 93/93 green, the complete synthetic
+  lifecycle suite is 24/24 green, and the focused Core file-secret regression
+  passes.
+- Independent bounded review is in progress before the one successor build.
+  Exact diagnostic-stack cleanup is using the frozen verification authority;
+  no broad prune was run and the cloud worker remains `RUNNING`.
+- Exact next action: consume the review and cleanup receipts, rebind the
+  journey to the approved successor, build once, rerun the corrected candidate
+  lifecycle, and resume candidate preflight from the first unproven check.
