@@ -1430,7 +1430,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 		RemoteAddr:            "127.0.0.1:4321",
 		UserAgent:             "owner-portal-integration",
 		ClientFingerprintHash: "pilot-otp-recovery-device",
-		IdempotencyKey:        "pilot-otp-recovery-start-v1",
+		IdempotencyKey:        "pilot-owner-recovery-start-v1",
 	}
 	if _, err := signup.StartSignup(ctx, firstRequest); !errors.Is(err, ErrSignupUnavailable) {
 		t.Fatalf("ambiguous initial start error = %v", err)
@@ -1445,7 +1445,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	signup.now = func() time.Time { return currentNow }
 	recoveredRequest := firstRequest
 	recoveredRequest.RequestID = "pilot-otp-recovery-second"
-	recoveredRequest.IdempotencyKey = "pilot-otp-recovery-start-v2"
+	recoveredRequest.IdempotencyKey = "pilot-owner-recovery-start-v2"
 	recovered, err := signup.StartSignup(ctx, recoveredRequest)
 	if err != nil {
 		t.Fatal(err)
