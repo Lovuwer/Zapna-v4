@@ -565,6 +565,101 @@ func TestStartSignupBindsInviteAndPhoneBeforeStartingIdempotentOTP(t *testing.T)
 	}
 }
 
+func TestStartSignupUsesCapturedClockForRecoveredOTPExpiry(t *testing.T) {
+	now := time.Date(2026, 8, 10, 2, 0, 0, 0, time.UTC)
+	store := &recordingSignupStore{attempt: SignupAttempt{
+		ID:           uuid.MustParse("10000000-0000-4000-8000-000000000011"),
+		InvitationID: uuid.MustParse("10000000-0000-4000-8000-000000000010"),
+		State:        SignupStatePrepared,
+		Version:      1,
+		CreatedAt:    now.Add(time.Millisecond),
+		ExpiresAt:    now.Add(5*time.Minute + time.Millisecond),
+	}}
+	otp := &recordingOTPStarter{response: authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-bootstrap-recovered",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  300,
+		RetryAfterSeconds: 30,
+	}}
+	service, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return now }
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
+	if _, err := service.StartSignup(context.Background(), StartSignupRequest{
+		InviteSecret:          secret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "10000000-0000-4000-8000-000000000099",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-test",
+		ClientFingerprintHash: "fingerprint-owner-bootstrap-recovered",
+		IdempotencyKey:        "owner-signup-idempotency-recovered",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.markRequests) != 1 {
+		t.Fatalf("mark requests = %d, want 1", len(store.markRequests))
+	}
+	want := now.Add(5 * time.Minute)
+	if got := store.markRequests[0].OTPExpiresAt; !got.Equal(want) {
+		t.Fatalf("recovered OTP expiry = %s, want captured-clock expiry %s", got, want)
+	}
+}
+
+func TestStartSignupReplayReusesPersistedOTPExpiry(t *testing.T) {
+	now := time.Date(2026, 8, 10, 2, 0, 0, 0, time.UTC)
+	persistedExpiry := now.Add(4*time.Minute + 123*time.Millisecond)
+	store := &recordingSignupStore{attempt: SignupAttempt{
+		ID:           uuid.MustParse("10000000-0000-4000-8000-000000000011"),
+		InvitationID: uuid.MustParse("10000000-0000-4000-8000-000000000010"),
+		State:        SignupStateOTPSent,
+		Version:      2,
+		CreatedAt:    now.Add(-time.Minute),
+		ExpiresAt:    now.Add(5 * time.Minute),
+		OTPExpiresAt: persistedExpiry,
+	}}
+	otp := &recordingOTPStarter{response: authstepup.OTPSendResponse{
+		ProofFlowRef:      "proof-flow-owner-bootstrap-replay",
+		DeliveryHint:      "if_allowed",
+		ExpiresInSeconds:  240,
+		RetryAfterSeconds: 30,
+	}}
+	service, err := NewSignupService(
+		store,
+		bytes.Repeat([]byte{0x41}, sha256.Size),
+		otp,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return now }
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, sha256.Size))
+	if _, err := service.StartSignup(context.Background(), StartSignupRequest{
+		InviteSecret:          secret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "10000000-0000-4000-8000-000000000098",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-test",
+		ClientFingerprintHash: "fingerprint-owner-bootstrap-replay",
+		IdempotencyKey:        "owner-signup-idempotency-replay",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.markRequests) != 1 {
+		t.Fatalf("mark requests = %d, want 1", len(store.markRequests))
+	}
+	if got := store.markRequests[0].OTPExpiresAt; !got.Equal(persistedExpiry) {
+		t.Fatalf("replayed OTP expiry = %s, want persisted expiry %s", got, persistedExpiry)
+	}
+}
+
 func TestStartSignupHidesInviteAndPhoneMismatchAndFailsClosedOnProviderError(t *testing.T) {
 	store := &recordingSignupStore{prepareErr: ErrInviteUnavailable}
 	otp := &recordingOTPStarter{}

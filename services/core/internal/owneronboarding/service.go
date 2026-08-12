@@ -547,11 +547,19 @@ func (s *Service) StartSignup(ctx context.Context, request StartSignupRequest) (
 	}
 	var proofFlowHash [sha256.Size]byte
 	copy(proofFlowHash[:], proofFlowDigest)
-	otpExpiresAt := attempt.CreatedAt.
-		Add(time.Duration(otp.ExpiresInSeconds) * time.Second).
-		UTC()
-	if otpExpiresAt.After(attempt.ExpiresAt) {
-		otpExpiresAt = attempt.ExpiresAt
+	var otpExpiresAt time.Time
+	if attempt.State == SignupStateOTPSent {
+		otpExpiresAt = attempt.OTPExpiresAt.UTC()
+		if otpExpiresAt.IsZero() || otpExpiresAt.After(attempt.ExpiresAt) {
+			return StartSignupResult{}, ErrSignupUnavailable
+		}
+	} else {
+		otpExpiresAt = now.
+			Add(time.Duration(otp.ExpiresInSeconds) * time.Second).
+			UTC()
+		if otpExpiresAt.After(attempt.ExpiresAt) {
+			otpExpiresAt = attempt.ExpiresAt
+		}
 	}
 	if !otpExpiresAt.After(now) {
 		return StartSignupResult{}, ErrSignupUnavailable
