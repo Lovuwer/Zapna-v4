@@ -272,6 +272,8 @@ func (s *PostgresStore) PrepareSignupAttempt(
 					SELECT
 						attempt.signup_attempt_id,
 						attempt.idempotency_key_hash AS prior_idempotency_key_hash,
+						otp_start.proof_flow_ref_hash AS prior_proof_flow_ref_hash,
+						otp_start.otp_expires_at AS prior_otp_expires_at,
 						LEAST(
 							invite.expires_at,
 							statement_timestamp() + INTERVAL '5 minutes'
@@ -279,16 +281,23 @@ func (s *PostgresStore) PrepareSignupAttempt(
 					FROM public.initial_owner_signup_attempt AS attempt
 					JOIN public.initial_owner_invitation AS invite
 					  ON invite.invitation_id = attempt.invitation_id
+					LEFT JOIN public.initial_owner_signup_otp_start AS otp_start
+					  ON otp_start.signup_attempt_id =
+					    attempt.signup_attempt_id
 					WHERE invite.invitation_digest = $1
 					  AND invite.owner_phone_hmac = $2
 					  AND invite.state = $3
 					  AND invite.expires_at > statement_timestamp()
 					  AND attempt.expires_at <= statement_timestamp()
 					  AND attempt.idempotency_key_hash <> $4
+					  AND (
+						otp_start.signup_attempt_id IS NULL
+						OR otp_start.otp_expires_at <= statement_timestamp()
+					  )
 					  AND NOT EXISTS (
 						SELECT 1
-						FROM public.initial_owner_signup_otp_start AS otp_start
-						WHERE otp_start.signup_attempt_id =
+						FROM public.initial_owner_signup_otp_verified AS verified
+						WHERE verified.signup_attempt_id =
 						  attempt.signup_attempt_id
 					  )
 					  AND NOT EXISTS (
@@ -317,7 +326,9 @@ func (s *PostgresStore) PrepareSignupAttempt(
 						attempt.version,
 						attempt.created_at,
 						attempt.expires_at,
-						eligible.prior_idempotency_key_hash
+						eligible.prior_idempotency_key_hash,
+						eligible.prior_proof_flow_ref_hash,
+						eligible.prior_otp_expires_at
 				),
 				recovery_receipt AS (
 					INSERT INTO public.initial_owner_signup_otp_recovery (
@@ -327,7 +338,9 @@ func (s *PostgresStore) PrepareSignupAttempt(
 						new_idempotency_key_hash,
 						request_id,
 						reason,
-						recovered_at
+						recovered_at,
+						prior_proof_flow_ref_hash,
+						prior_otp_expires_at
 					)
 					SELECT
 						gen_random_uuid(),
@@ -335,9 +348,16 @@ func (s *PostgresStore) PrepareSignupAttempt(
 						rearmed.prior_idempotency_key_hash,
 						rearmed.idempotency_key_hash,
 						$5,
-						'expired_unstarted_dispatch',
-						statement_timestamp()
+						CASE
+							WHEN rearmed.prior_proof_flow_ref_hash IS NULL
+								THEN 'expired_unstarted_dispatch'
+							ELSE 'expired_sent_challenge'
+						END,
+						statement_timestamp(),
+						rearmed.prior_proof_flow_ref_hash,
+						rearmed.prior_otp_expires_at
 					FROM rearmed
+					ON CONFLICT (signup_attempt_id, reason) DO NOTHING
 					RETURNING signup_attempt_id
 				)
 				SELECT
@@ -453,7 +473,25 @@ func (s *PostgresStore) MarkSignupOTPSent(
 			  AND attempt.version = $8
 			  AND attempt.expires_at >= $4
 			  AND $4 > statement_timestamp()
-			ON CONFLICT DO NOTHING
+			ON CONFLICT (signup_attempt_id) DO UPDATE
+			SET proof_flow_ref_hash = EXCLUDED.proof_flow_ref_hash,
+			    recorded_request_id = EXCLUDED.recorded_request_id,
+			    recorded_at = EXCLUDED.recorded_at,
+			    otp_expires_at = EXCLUDED.otp_expires_at
+			WHERE initial_owner_signup_otp_start.otp_expires_at <=
+			      statement_timestamp()
+			  AND EXISTS (
+				SELECT 1
+				FROM public.initial_owner_signup_attempt AS recovered_attempt
+				JOIN public.initial_owner_signup_otp_recovery AS recovery
+				  ON recovery.signup_attempt_id =
+				    recovered_attempt.signup_attempt_id
+				 AND recovery.new_idempotency_key_hash =
+				    recovered_attempt.idempotency_key_hash
+				 AND recovery.reason = 'expired_sent_challenge'
+				WHERE recovered_attempt.signup_attempt_id =
+				  EXCLUDED.signup_attempt_id
+			  )
 			RETURNING signup_attempt_id
 		`,
 			request.AttemptID,

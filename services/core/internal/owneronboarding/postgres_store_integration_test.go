@@ -1498,6 +1498,475 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	}
 }
 
+func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		migrationDirectory,
+		"owner-otp-expired-reissue",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+
+	hmacKey := bytes.Repeat([]byte{0x49}, sha256.Size)
+	store := NewPostgresStore(pool)
+	invitationService, err := NewService(store, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invitation, err := invitationService.Provision(ctx, ProvisionRequest{
+		SupermarketRef:   "pilot-otp-expired-reissue",
+		StoreName:        "Pilot OTP Expired Reissue",
+		OwnerPhoneE164:   "+919876543210",
+		CreatedByActorID: ProvisionerActorID,
+		RequestID:        "pilot-otp-expired-reissue-provision",
+		ExpiresAt:        time.Now().UTC().Add(24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	normalizer := authstepup.NewIndiaPhoneNormalizer()
+	phone, err := normalizer.Normalize("+919876543210")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneDigest, err := authstepup.NewPhoneHasher(hmacKey).HMAC(phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phoneHMAC [sha256.Size]byte
+	copy(phoneHMAC[:], phoneDigest)
+	invitationDigest := sha256.Sum256([]byte(invitation.InviteSecret))
+	initialIdempotencyHash := sha256.Sum256(
+		[]byte("pilot-owner-expired-start-v1"),
+	)
+	expiredCreatedAt := time.Now().
+		UTC().
+		Add(-10 * time.Minute).
+		Truncate(time.Microsecond)
+	expiredAt := expiredCreatedAt.Add(5 * time.Minute)
+	expiredAttempt := SignupAttempt{
+		ID:                 uuid.MustParse("91c0680a-7e88-48fa-b297-faa6e80cb716"),
+		PhoneHMAC:          phoneHMAC,
+		IdempotencyKeyHash: initialIdempotencyHash,
+		State:              SignupStatePrepared,
+		Version:            1,
+		CreatedAt:          expiredCreatedAt,
+		ExpiresAt:          expiredAt,
+	}
+	expiredAttempt, err = store.PrepareSignupAttempt(
+		ctx,
+		PrepareSignupAttemptRequest{
+			Attempt:             expiredAttempt,
+			InvitationDigest:    invitationDigest,
+			ExpectedInviteState: InviteStatePending,
+			RequestID:           "pilot-otp-expired-attempt",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	priorProofHash := bytes.Repeat([]byte{0x31}, sha256.Size)
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "pilot-otp-expired-seed",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		_, insertErr := tx.Exec(ctx, `
+			INSERT INTO public.initial_owner_signup_otp_start (
+				signup_attempt_id,
+				proof_flow_ref_hash,
+				recorded_request_id,
+				recorded_at,
+				otp_expires_at
+			) VALUES ($1, $2, $3, $4, $5)
+		`,
+			expiredAttempt.ID,
+			priorProofHash,
+			"pilot-otp-expired-seed",
+			expiredCreatedAt,
+			expiredAt,
+		)
+		return insertErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decisionStore := &diagnosticInitialOwnerOTPDecisionStore{
+		t:     t,
+		store: authstepup.NewPostgresOTPDecisionStore(pool, audit.NewPostgresWriter(pool)),
+	}
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-widget-expired-reissue",
+		},
+	}
+	otp, err := NewInitialOwnerOTP(decisionStore, provider, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signup, err := NewSignupService(&diagnosticOwnerSignupStore{
+		PostgresStore: store,
+		t:             t,
+	}, hmacKey, otp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentNow := time.Now().UTC().Truncate(time.Microsecond)
+	otp.now = func() time.Time { return currentNow }
+	signup.now = func() time.Time { return currentNow }
+	recovered, err := signup.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:          invitation.InviteSecret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "0dd811ab-5ca4-461d-b4fc-15a7c90d0310",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-integration",
+		ClientFingerprintHash: "pilot-otp-expired-reissue-device",
+		IdempotencyKey:        "pilot-owner-expired-start-v2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != SignupStateOTPSent ||
+		recovered.SignupAttemptID != expiredAttempt.ID.String() ||
+		recovered.OTPChallengeID == "" ||
+		provider.sendCount() != 1 {
+		t.Fatalf(
+			"recovered=%#v provider_sends=%d",
+			recovered,
+			provider.sendCount(),
+		)
+	}
+
+	recoveredProofHash, err := signup.refHasher.ProofFlowRefDigest(
+		recovered.OTPChallengeID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "pilot-otp-expired-reissue-receipt",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var (
+			recoveryRows      int
+			reason            string
+			storedPriorProof  []byte
+			storedPriorExpiry time.Time
+			currentProof      []byte
+			currentExpiry     time.Time
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT
+				count(*) OVER (),
+				reason,
+				prior_proof_flow_ref_hash,
+				prior_otp_expires_at
+			FROM public.initial_owner_signup_otp_recovery
+			WHERE signup_attempt_id = $1
+		`, expiredAttempt.ID).Scan(
+			&recoveryRows,
+			&reason,
+			&storedPriorProof,
+			&storedPriorExpiry,
+		); err != nil {
+			return err
+		}
+		if recoveryRows != 1 ||
+			reason != "expired_sent_challenge" ||
+			!bytes.Equal(storedPriorProof, priorProofHash) ||
+			!storedPriorExpiry.Equal(expiredAt) {
+			return fmt.Errorf(
+				"recovery rows=%d reason=%q prior_hash_match=%t prior_expiry=%s",
+				recoveryRows,
+				reason,
+				bytes.Equal(storedPriorProof, priorProofHash),
+				storedPriorExpiry,
+			)
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT proof_flow_ref_hash, otp_expires_at
+			FROM public.initial_owner_signup_otp_start
+			WHERE signup_attempt_id = $1
+		`, expiredAttempt.ID).Scan(&currentProof, &currentExpiry); err != nil {
+			return err
+		}
+		if !bytes.Equal(currentProof, recoveredProofHash) ||
+			bytes.Equal(currentProof, priorProofHash) ||
+			!currentExpiry.After(currentNow) {
+			return fmt.Errorf(
+				"current proof updated=%t changed=%t expiry=%s",
+				bytes.Equal(currentProof, recoveredProofHash),
+				!bytes.Equal(currentProof, priorProofHash),
+				currentExpiry,
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitialOwnerSignupDoesNotReissueVerifiedExpiredChallenge(t *testing.T) {
+	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		migrationDirectory,
+		"owner-otp-verified-no-reissue",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cleanup(context.Background()) })
+
+	hmacKey := bytes.Repeat([]byte{0x4a}, sha256.Size)
+	store := NewPostgresStore(pool)
+	invitationService, err := NewService(store, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invitation, err := invitationService.Provision(ctx, ProvisionRequest{
+		SupermarketRef:   "pilot-otp-verified-no-reissue",
+		StoreName:        "Pilot OTP Verified No Reissue",
+		OwnerPhoneE164:   "+919876543210",
+		CreatedByActorID: ProvisionerActorID,
+		RequestID:        "pilot-otp-verified-no-reissue-provision",
+		ExpiresAt:        time.Now().UTC().Add(24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	normalizer := authstepup.NewIndiaPhoneNormalizer()
+	phone, err := normalizer.Normalize("+919876543210")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phoneDigest, err := authstepup.NewPhoneHasher(hmacKey).HMAC(phone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phoneHMAC [sha256.Size]byte
+	copy(phoneHMAC[:], phoneDigest)
+	invitationDigest := sha256.Sum256([]byte(invitation.InviteSecret))
+	initialIdempotencyHash := sha256.Sum256(
+		[]byte("pilot-owner-verified-start-v1"),
+	)
+	expiredCreatedAt := time.Now().
+		UTC().
+		Add(-10 * time.Minute).
+		Truncate(time.Microsecond)
+	expiredAt := expiredCreatedAt.Add(5 * time.Minute)
+	expiredAttempt := SignupAttempt{
+		ID:                 uuid.MustParse("f761bf5d-4899-4773-a89e-fb6b068faef2"),
+		PhoneHMAC:          phoneHMAC,
+		IdempotencyKeyHash: initialIdempotencyHash,
+		State:              SignupStatePrepared,
+		Version:            1,
+		CreatedAt:          expiredCreatedAt,
+		ExpiresAt:          expiredAt,
+	}
+	expiredAttempt, err = store.PrepareSignupAttempt(
+		ctx,
+		PrepareSignupAttemptRequest{
+			Attempt:             expiredAttempt,
+			InvitationDigest:    invitationDigest,
+			ExpectedInviteState: InviteStatePending,
+			RequestID:           "pilot-otp-verified-expired-attempt",
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	priorProofHash := bytes.Repeat([]byte{0x32}, sha256.Size)
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "pilot-otp-verified-expired-seed",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		_, insertErr := tx.Exec(ctx, `
+			INSERT INTO public.initial_owner_signup_otp_start (
+				signup_attempt_id,
+				proof_flow_ref_hash,
+				recorded_request_id,
+				recorded_at,
+				otp_expires_at
+			) VALUES ($1, $2, $3, $4, $5)
+		`,
+			expiredAttempt.ID,
+			priorProofHash,
+			"pilot-otp-verified-expired-seed",
+			expiredCreatedAt,
+			expiredAt,
+		)
+		return insertErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verificationClaimID := uuid.MustParse(
+		"79375942-e392-44f2-bcd8-34865c7478d7",
+	)
+	verificationIdempotencyHash := sha256.Sum256(
+		[]byte("pilot-owner-verified-complete-v1"),
+	)
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupCompleteAction,
+		RequestID: "pilot-otp-verified-authority",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		if _, insertErr := tx.Exec(ctx, `
+			INSERT INTO public.initial_owner_signup_otp_verification_claim (
+				verification_claim_id,
+				signup_attempt_id,
+				idempotency_key_hash,
+				proof_flow_ref_hash,
+				owner_phone_hmac,
+				created_request_id,
+				created_at,
+				expires_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		`,
+			verificationClaimID,
+			expiredAttempt.ID,
+			verificationIdempotencyHash[:],
+			priorProofHash,
+			phoneHMAC[:],
+			"pilot-otp-verified-claim",
+			expiredCreatedAt,
+			expiredAt,
+		); insertErr != nil {
+			return insertErr
+		}
+		_, insertErr := tx.Exec(ctx, `
+			INSERT INTO public.initial_owner_signup_otp_verified (
+				signup_attempt_id,
+				verification_claim_id,
+				proof_flow_ref_hash,
+				owner_phone_hmac,
+				recorded_request_id,
+				verified_at
+			) VALUES ($1, $2, $3, $4, $5, $6)
+		`,
+			expiredAttempt.ID,
+			verificationClaimID,
+			priorProofHash,
+			phoneHMAC[:],
+			"pilot-otp-verified-record",
+			expiredAt,
+		)
+		return insertErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	decisionStore := &diagnosticInitialOwnerOTPDecisionStore{
+		t:     t,
+		store: authstepup.NewPostgresOTPDecisionStore(pool, audit.NewPostgresWriter(pool)),
+	}
+	provider := &recordingMSG91OwnerProvider{
+		sendResult: authstepup.MSG91SendResult{
+			ProviderRequestID: "msg91-widget-verified-must-not-send",
+		},
+	}
+	otp, err := NewInitialOwnerOTP(decisionStore, provider, hmacKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signup, err := NewSignupService(&diagnosticOwnerSignupStore{
+		PostgresStore: store,
+		t:             t,
+	}, hmacKey, otp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentNow := time.Now().UTC().Truncate(time.Microsecond)
+	otp.now = func() time.Time { return currentNow }
+	signup.now = func() time.Time { return currentNow }
+	_, err = signup.StartSignup(ctx, StartSignupRequest{
+		InviteSecret:          invitation.InviteSecret,
+		OwnerPhoneE164:        "+919876543210",
+		ClientSurface:         "owner_portal",
+		RequestID:             "2af21a72-77e5-4a82-a1e1-0130dd213151",
+		RemoteAddr:            "127.0.0.1:4321",
+		UserAgent:             "owner-portal-integration",
+		ClientFingerprintHash: "pilot-otp-verified-no-reissue-device",
+		IdempotencyKey:        "pilot-owner-verified-start-v2",
+	})
+	if !errors.Is(err, ErrInviteUnavailable) {
+		t.Fatalf("verified expired challenge reissue error = %v", err)
+	}
+	if provider.sendCount() != 0 {
+		t.Fatalf("provider sends = %d, want 0", provider.sendCount())
+	}
+
+	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
+		TenantID:  db.PlatformTenantID,
+		Action:    SignupStartAction,
+		RequestID: "pilot-otp-verified-no-reissue-readback",
+		ActorID:   OnboardingActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var (
+			recoveryRows int
+			currentProof []byte
+		)
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.initial_owner_signup_otp_recovery
+			WHERE signup_attempt_id = $1
+		`, expiredAttempt.ID).Scan(&recoveryRows); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			SELECT proof_flow_ref_hash
+			FROM public.initial_owner_signup_otp_start
+			WHERE signup_attempt_id = $1
+		`, expiredAttempt.ID).Scan(&currentProof); err != nil {
+			return err
+		}
+		if recoveryRows != 0 || !bytes.Equal(currentProof, priorProofHash) {
+			return fmt.Errorf(
+				"recovery rows=%d proof_unchanged=%t",
+				recoveryRows,
+				bytes.Equal(currentProof, priorProofHash),
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 type ambiguousOwnerOTPDecisionStore struct {
 	store       InitialOwnerOTPDecisionStore
 	failAccept  bool
