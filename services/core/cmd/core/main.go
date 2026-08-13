@@ -1192,8 +1192,7 @@ func newProductionOTPService(
 	deviceEnrollment authstepup.DeviceBindingEnrollmentAPI,
 ) authstepup.OTPAPI {
 	if pool == nil || deviceEnrollment == nil ||
-		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" ||
-		strings.TrimSpace(config.CatalogReadTenantID) == "" {
+		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" {
 		return nil
 	}
 	msg91, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{

@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/audit"
@@ -2412,6 +2413,44 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 		env.lookup,
 	); err == nil || !strings.Contains(err.Error(), "requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED") {
 		t.Fatalf("disabled provider config error = %v", err)
+	}
+}
+
+func TestProductionOTPServiceStartsBeforePilotTenantAndCustomerRegistrationFailsClosed(t *testing.T) {
+	service := newProductionOTPService(runtimeConfig{
+		AuthReferenceHMACSecret:     strings.Repeat("h", 32),
+		MSG91OTPBaseURL:             "https://api.msg91.com",
+		MSG91OTPAuthKey:             strings.Repeat("a", 24),
+		MSG91OTPWidgetID:            "owner-signup-widget",
+		KratosPublicURL:             "https://kratos.example.test",
+		KratosAdminURL:              "https://kratos-admin.example.test",
+		KratosAdminBearerToken:      "kratos-admin-test",
+		OwnerSignupKratosSchemaID:   "zapna-phone",
+		OwnerSignupKratosPhoneTrait: "phone",
+	}, new(pgxpool.Pool), &authstepup.DeviceBindingEnrollmentService{})
+	if service == nil {
+		t.Fatal("pre-bootstrap production OTP service is nil")
+	}
+
+	otpService, ok := service.(*authstepup.OTPService)
+	if !ok {
+		t.Fatalf("production OTP service type = %T", service)
+	}
+	account, err := otpService.AccountResolver.LookupActorByPhone(
+		context.Background(),
+		authstepup.OTPAccountLookupRequest{
+			PhoneHMAC:         make([]byte, sha256.Size),
+			Purpose:           authstepup.ProofPurposeLogin,
+			RegisterIfMissing: true,
+			ClientSurface:     "customer_app",
+			RequestID:         "pre-bootstrap-customer-registration",
+		},
+	)
+	if err != nil {
+		t.Fatalf("pre-bootstrap customer lookup: %v", err)
+	}
+	if account.Known || account.ActorID != "" || account.ActorType != "" || account.TenantID != "" {
+		t.Fatalf("pre-bootstrap customer authority = %#v", account)
 	}
 }
 
