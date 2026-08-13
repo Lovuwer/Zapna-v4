@@ -156,7 +156,7 @@ func TestMSG91OTPClientReturnsProviderAttestedNormalizedPhone(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v5/widget/verifyOtp":
-			_, _ = w.Write([]byte(`{"type":"success","access-token":"header.payload.signature-0123456789"}`))
+			_, _ = w.Write([]byte(`{"type":"success","message":"header.payload.signature-0123456789"}`))
 		case "/api/v5/widget/verifyAccessToken":
 			_, _ = w.Write([]byte(`{"type":"success","message":"919876543210"}`))
 		default:

@@ -177,6 +177,9 @@ func (c *MSG91OTPClient) VerifyOTPIdentity(
 		return NormalizedPhone{}, classifyMSG91Failure(response.Message)
 	}
 	accessToken := strings.TrimSpace(response.AccessToken)
+	if accessToken == "" {
+		accessToken = strings.TrimSpace(response.Message)
+	}
 	if !safeMSG91AccessToken(accessToken) {
 		return NormalizedPhone{}, ErrMSG91Unavailable
 	}
