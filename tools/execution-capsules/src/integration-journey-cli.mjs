@@ -10,6 +10,7 @@ import {
   checkJourneyClaim,
   computeJourneyRuntimeInputDigest,
   continueJourneyVerificationDescendant,
+  correctJourneyFailureToEvidence,
   createIntegrationJourney,
   loadJourneyDefinition,
   readJourneyState,
@@ -116,6 +117,21 @@ async function record(root, args) {
       resume_command: requiredFlag(args, "--resume-command"),
       evidence: requiredFlag(args, "--evidence").split(",").filter(Boolean),
     }, { now });
+  } else if (args.includes("--correct-failure-to-evidence")) {
+    const failedWorkerEvidence = await fetchWorkerEvidence(
+      root,
+      requiredFlag(args, "--failed-job"),
+    );
+    const stateWorkerEvidence = await fetchWorkerEvidence(
+      root,
+      requiredFlag(args, "--state-job"),
+    );
+    updated = correctJourneyFailureToEvidence(journey, {
+      failed_worker_evidence: failedWorkerEvidence,
+      state_worker_evidence: stateWorkerEvidence,
+      reason: requiredFlag(args, "--reason"),
+      evidence: requiredFlag(args, "--evidence").split(",").filter(Boolean),
+    }, { now });
   } else if (flag(args, "--preflight")) {
     const values = JSON.parse(await readFile(resolve(root, flag(args, "--preflight")), "utf8"));
     updated = recordJourneyPreflight(journey, values, { now });
@@ -171,7 +187,7 @@ async function record(root, args) {
       }, { now });
     } else {
       throw new Error(
-        "record requires --pass, --block, --check-pass, --progress, --preflight, --continue-verification, --rebind-candidate, or --authority-gap",
+        "record requires --pass, --block, --check-pass, --progress, --preflight, --continue-verification, --correct-failure-to-evidence, --rebind-candidate, or --authority-gap",
       );
     }
   }
@@ -324,6 +340,39 @@ async function git(root, args) {
     maxBuffer: 8 * 1024 * 1024,
   });
   return result.stdout;
+}
+
+async function fetchWorkerEvidence(root, jobID) {
+  if (!/^job-\d{8}T\d{9}Z-[0-9a-f]{8}$/.test(jobID)) {
+    throw new Error("worker evidence requires a valid job id");
+  }
+  const wrapper = resolve(
+    root,
+    ".codex/skills/zapna-cloud-worker/scripts/worker.ps1",
+  );
+  const shell = process.platform === "win32" ? "powershell.exe" : "pwsh";
+  const run = async (action) => {
+    const result = await execFileAsync(shell, [
+      "-NoProfile",
+      "-File",
+      wrapper,
+      action,
+      "-JobId",
+      jobID,
+    ], {
+      cwd: root,
+      windowsHide: true,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return String(result.stdout).replaceAll("\r", "").trimEnd();
+  };
+  const receipt = JSON.parse(await run("job-status"));
+  const logs = await run("job-logs");
+  return {
+    source: "remote-worker-status-and-logs",
+    receipt,
+    logs,
+  };
 }
 
 function requiredFlag(args, name) {

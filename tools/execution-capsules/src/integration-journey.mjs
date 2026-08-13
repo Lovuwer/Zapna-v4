@@ -20,6 +20,11 @@ import { detectVerticalChange } from "../../affected-change-matrix/src/lib.mjs";
 const execFileAsync = promisify(execFile);
 const JOURNEY_ID = /^[a-z0-9][a-z0-9-]{2,79}$/;
 const FULL_SHA = /^[0-9a-f]{40}$/;
+const WORKER_JOB_ID = /^job-\d{8}T\d{9}Z-[0-9a-f]{8}$/;
+const SHA256 = /^[0-9a-f]{64}$/;
+const COARSE_EVIDENCE_FAILURES = new Set([
+  "cache-candidate-transfer",
+]);
 const FAILURE_CLASSES = new Set([
   "infrastructure",
   "fixture",
@@ -373,6 +378,7 @@ export function createIntegrationJourney(definition, input, options = {}) {
     preflight_rebindings: [],
     verification_corrections: [],
     failure_history: [],
+    failure_class_corrections: [],
     time_policy: structuredClone(DEFAULT_JOURNEY_TIME_POLICY),
     edge_control: createEdgeControl(definition.stages[0].id, now),
     authority_gap: null,
@@ -469,6 +475,7 @@ export function validateIntegrationJourney(journey) {
     validateRepairLedger(issues, journey);
   }
   validateFailureHistory(issues, journey?.failure_history);
+  validateFailureClassCorrections(issues, journey);
   if (Array.isArray(journey?.repair_batches)
     && journey?.candidate?.repair_batch !== journey.repair_batches.length) {
     issues.push("candidate.repair_batch must match repair_batches length");
@@ -815,6 +822,151 @@ export function continueJourneyVerificationDescendant(journey, input, options = 
   return validated(next);
 }
 
+export function correctJourneyFailureToEvidence(journey, input, options = {}) {
+  const now = options.now ?? new Date().toISOString();
+  const effective = applyJourneyTimePolicy(journey, { now });
+  assertMutableJourney(effective);
+  const edge = effective.first_broken_edge;
+  if (effective.verdict !== "BLOCKED_EDGE" || !edge) {
+    throw new Error("failure classification correction requires an active BLOCKED_EDGE");
+  }
+  if (edge.failure_class !== "product") {
+    throw new Error("only a coarse product failure can be corrected to evidence");
+  }
+  if (repairAttemptsForFingerprint(effective, edge.failure_fingerprint) !== 0) {
+    throw new Error("failure classification cannot change after product repair begins");
+  }
+  const failedEvidence = validateWorkerEvidence(
+    input?.failed_worker_evidence,
+    "failed_worker_evidence",
+  );
+  const stateEvidence = validateWorkerEvidence(
+    input?.state_worker_evidence,
+    "state_worker_evidence",
+  );
+  if (failedEvidence.receipt.status !== "failed"
+    || failedEvidence.receipt.exit_code === 0) {
+    throw new Error("failure correction requires the active failed worker receipt");
+  }
+  if (failedEvidence.receipt.tree_sha !== edge.candidate_sha
+    || failedEvidence.receipt.tree_sha !== effective.candidate.repo_sha) {
+    throw new Error("failed worker receipt is not bound to the active candidate");
+  }
+  const failedObservation = failedEvidence.observations.find(
+    (item) => item?.schema_version === "zapna.candidate-stack-failure.v1",
+  );
+  const failureClassification = failedObservation?.failure_diagnostic?.classification;
+  const failedPhaseID = failedObservation?.failure_diagnostic?.phase_id;
+  if (failedObservation?.candidate_sha !== edge.candidate_sha
+    || !COARSE_EVIDENCE_FAILURES.has(failureClassification)
+    || !Array.isArray(failedObservation?.failed_phase_ids)
+    || failedObservation.failed_phase_ids.length !== 1
+    || failedObservation.failed_phase_ids[0] !== failedPhaseID) {
+    throw new Error("failed worker output is not an allowlisted unresolved causal diagnostic");
+  }
+  const failedJobEvidence = `worker-job:${failedEvidence.receipt.job_id}`;
+  if (!array(edge.evidence).includes(failedJobEvidence)
+    || !String(edge.observed).includes(failedEvidence.receipt.job_id)
+    || !String(edge.observed).includes(failureClassification)) {
+    throw new Error("failed worker receipt is not bound to the active broken edge");
+  }
+  if (stateEvidence.receipt.status !== "passed"
+    || stateEvidence.receipt.exit_code !== 0
+    || stateEvidence.receipt.tree_sha !== edge.candidate_sha
+    || stateEvidence.receipt.fixture_digest !== "candidate-empty-readback-v1") {
+    throw new Error("failure correction requires a passing candidate-bound empty-state receipt");
+  }
+  const emptyState = stateEvidence.observations.find(
+    (item) => item?.schema_version === "zapna.empty-state-readback.v1",
+  );
+  if (emptyState?.candidate_sha !== edge.candidate_sha
+    || emptyState?.fixture_state !== "candidate-project-absent"
+    || emptyState?.containers !== 0
+    || emptyState?.volumes !== 0
+    || emptyState?.networks !== 0
+    || emptyState?.secrets_root_present !== false
+    || emptyState?.server_identifier_count !== 0
+    || emptyState?.rollback_stack_stopped !== true
+    || emptyState?.rollback_secrets_removed !== true) {
+    throw new Error("empty-state worker output did not prove rollback and identifier absence");
+  }
+  const stateCheckpointDigest = digest({
+    schema_version: "journey-state-checkpoint.v1",
+    candidate_sha: edge.candidate_sha,
+    observation: emptyState,
+    worker_receipt_digest: stateEvidence.receipt_digest,
+  });
+  assertSafeText(input?.reason, "reason");
+  const evidence = normalizeEvidence([
+    ...array(input?.evidence),
+    failedJobEvidence,
+    `worker-job:${stateEvidence.receipt.job_id}`,
+    `failure-classification:${failureClassification}`,
+    `state-checkpoint:${stateCheckpointDigest}`,
+  ]);
+  const stage = array(effective.stages).find((item) => item.id === edge.stage_id);
+  if (!stage) throw new Error("active failure stage is unknown");
+
+  const next = structuredClone(effective);
+  preserveEdgeFailureHistory(next);
+  const original = structuredClone(next.first_broken_edge);
+  const correctedFingerprint = failureFingerprintFor(stage, {
+    failure_class: "evidence",
+    expected: original.expected,
+    observed: original.observed,
+    owner: original.owner,
+  });
+  const correctedFailure = {
+    fingerprint: correctedFingerprint,
+    failure_class: "evidence",
+    recorded_at: now,
+    stage_id: original.stage_id,
+    candidate_sha: original.candidate_sha,
+  };
+  next.edge_control.failure_fingerprints.push(correctedFailure);
+  appendFailureHistory(next, correctedFailure);
+  recordEdgeProgress(next.edge_control, evidence, now, "failure_class_correction");
+  next.failure_class_corrections ??= [];
+  next.failure_class_corrections.push({
+    stage_id: original.stage_id,
+    candidate_sha: original.candidate_sha,
+    original_failure_fingerprint: original.failure_fingerprint,
+    original_failure_class: original.failure_class,
+    original_recorded_at: original.recorded_at,
+    original_expected: original.expected,
+    original_observed: original.observed,
+    original_owner: original.owner,
+    corrected_failure_fingerprint: correctedFingerprint,
+    corrected_failure_class: "evidence",
+    failure_classification: failureClassification,
+    failed_phase_id: failedPhaseID,
+    failed_worker_receipt: failedEvidence.receipt,
+    failed_worker_receipt_digest: failedEvidence.receipt_digest,
+    failed_output_digest: failedEvidence.output_digest,
+    failed_structured_output: failedEvidence.observations,
+    failed_observation: failedObservation,
+    state_worker_receipt: stateEvidence.receipt,
+    state_worker_receipt_digest: stateEvidence.receipt_digest,
+    state_output_digest: stateEvidence.output_digest,
+    state_structured_output: stateEvidence.observations,
+    state_observation: emptyState,
+    state_checkpoint_digest: stateCheckpointDigest,
+    reason: input.reason,
+    evidence,
+    corrected_at: now,
+  });
+  next.first_broken_edge.failure_class = "evidence";
+  next.first_broken_edge.failure_fingerprint = correctedFingerprint;
+  next.first_broken_edge.state_checkpoint_digest = stateCheckpointDigest;
+  next.first_broken_edge.evidence = normalizeEvidence([
+    ...next.first_broken_edge.evidence,
+    ...evidence,
+  ]);
+  next.first_broken_edge.recorded_at = now;
+  next.updated_at = now;
+  return validated(next);
+}
+
 export function setJourneyAuthorityGap(journey, input, options = {}) {
   const now = options.now ?? new Date().toISOString();
   const effective = applyJourneyTimePolicy(journey, { now });
@@ -832,6 +984,97 @@ export function setJourneyAuthorityGap(journey, input, options = {}) {
   stopJourneyAtEdge(next, "AUTHORITY_GAP", "missing_product_authority", now);
   next.updated_at = next.authority_gap.recorded_at;
   return validated(next);
+}
+
+function validateWorkerEvidence(value, name) {
+  if (value?.source !== "remote-worker-status-and-logs") {
+    throw new Error(`${name} must come from the remote worker status and logs commands`);
+  }
+  const receipt = canonicalWorkerReceipt(value?.receipt, `${name}.receipt`);
+  if (typeof value?.logs !== "string" || value.logs.length === 0) {
+    throw new Error(`${name}.logs are required`);
+  }
+  const jsonLines = [];
+  const observations = [];
+  for (const line of value.logs.replaceAll("\r", "").split("\n")) {
+    if (!line.trimStart().startsWith("{")) continue;
+    try {
+      observations.push(JSON.parse(line));
+      jsonLines.push(line);
+    } catch {
+      throw new Error(`${name}.logs contain malformed JSON output`);
+    }
+  }
+  if (observations.length === 0) {
+    throw new Error(`${name}.logs contain no structured worker output`);
+  }
+  const outputDigest = createHash("sha256")
+    .update(`${jsonLines.join("\n")}\n`)
+    .digest("hex");
+  if (outputDigest !== receipt.stdout_sha256) {
+    throw new Error(`${name}.logs do not match the durable stdout receipt`);
+  }
+  return {
+    receipt,
+    receipt_digest: digest(receipt),
+    output_digest: outputDigest,
+    observations,
+  };
+}
+
+function canonicalWorkerReceipt(value, name) {
+  if (value?.schema_version !== "worker-command-receipt.v1") {
+    throw new Error(`${name}.schema_version is invalid`);
+  }
+  if (!WORKER_JOB_ID.test(value?.job_id ?? "")) {
+    throw new Error(`${name}.job_id is invalid`);
+  }
+  if (!FULL_SHA.test(value?.tree_sha ?? "")) {
+    throw new Error(`${name}.tree_sha is invalid`);
+  }
+  for (const field of ["command_digest", "stdout_sha256", "stderr_sha256"]) {
+    if (!SHA256.test(value?.[field] ?? "")) {
+      throw new Error(`${name}.${field} is invalid`);
+    }
+  }
+  for (const field of ["worker_image", "fixture_digest"]) {
+    assertSafeText(value?.[field], `${name}.${field}`);
+  }
+  for (const field of ["started_at", "ended_at"]) {
+    if (!Number.isFinite(Date.parse(value?.[field]))) {
+      throw new Error(`${name}.${field} is invalid`);
+    }
+  }
+  if (!Number.isSafeInteger(value?.duration_ms) || value.duration_ms < 0) {
+    throw new Error(`${name}.duration_ms is invalid`);
+  }
+  if (!Number.isSafeInteger(value?.exit_code)) {
+    throw new Error(`${name}.exit_code is invalid`);
+  }
+  if (!["passed", "failed"].includes(value?.status)) {
+    throw new Error(`${name}.status is invalid`);
+  }
+  if ((value.status === "passed") !== (value.exit_code === 0)) {
+    throw new Error(`${name}.status and exit_code disagree`);
+  }
+  return {
+    schema_version: value.schema_version,
+    job_id: value.job_id,
+    tree_sha: value.tree_sha,
+    command_digest: value.command_digest,
+    worker_image: value.worker_image,
+    fixture_digest: value.fixture_digest,
+    started_at: value.started_at,
+    ended_at: value.ended_at,
+    duration_ms: value.duration_ms,
+    exit_code: value.exit_code,
+    status: value.status,
+    passed: value.passed ?? null,
+    failed: value.failed ?? null,
+    skipped: value.skipped ?? null,
+    stdout_sha256: value.stdout_sha256,
+    stderr_sha256: value.stderr_sha256,
+  };
 }
 
 export function recordJourneyProgress(journey, input, options = {}) {
@@ -1666,6 +1909,227 @@ function validateFailureHistory(issues, history) {
     const key = `${failure?.fingerprint ?? ""}\u0000${failure?.failure_class ?? ""}\u0000${failure?.recorded_at ?? ""}`;
     if (seen.has(key)) issues.push(`${name} is duplicated`);
     seen.add(key);
+  }
+}
+
+function validateFailureClassCorrections(issues, journey) {
+  const corrections = journey?.failure_class_corrections;
+  if (corrections === undefined) return;
+  if (!Array.isArray(corrections)) {
+    issues.push("failure_class_corrections must be an array");
+    return;
+  }
+  const history = journeyFailureHistory(journey);
+  const seen = new Set();
+  for (const [index, correction] of corrections.entries()) {
+    const name = `failure_class_corrections[${index}]`;
+    if (!JOURNEY_ID.test(correction?.stage_id ?? "")) {
+      issues.push(`${name}.stage_id is invalid`);
+    }
+    assertShaIssue(issues, correction?.candidate_sha, `${name}.candidate_sha`);
+    for (const field of [
+      "original_failure_fingerprint",
+      "corrected_failure_fingerprint",
+      "failed_worker_receipt_digest",
+      "failed_output_digest",
+      "state_worker_receipt_digest",
+      "state_output_digest",
+      "state_checkpoint_digest",
+    ]) {
+      if (!SHA256.test(correction?.[field] ?? "")) {
+        issues.push(`${name}.${field} is invalid`);
+      }
+    }
+    if (correction?.original_failure_class !== "product"
+      || correction?.corrected_failure_class !== "evidence") {
+      issues.push(`${name} must correct product to evidence`);
+    }
+    validateTimestamp(issues, correction?.original_recorded_at, `${name}.original_recorded_at`);
+    validateTimestamp(issues, correction?.corrected_at, `${name}.corrected_at`);
+    if (Date.parse(correction?.corrected_at) <= Date.parse(correction?.original_recorded_at)) {
+      issues.push(`${name}.corrected_at must follow the original failure`);
+    }
+    requireSafeText(issues, correction?.original_expected, `${name}.original_expected`);
+    requireSafeText(issues, correction?.original_observed, `${name}.original_observed`);
+    requireSafeText(issues, correction?.original_owner, `${name}.original_owner`);
+    requireSafeText(issues, correction?.failure_classification, `${name}.failure_classification`);
+    requireSafeText(issues, correction?.failed_phase_id, `${name}.failed_phase_id`);
+    requireSafeText(issues, correction?.reason, `${name}.reason`);
+    validateEvidence(issues, correction?.evidence, `${name}.evidence`);
+    let failedReceipt;
+    let stateReceipt;
+    try {
+      failedReceipt = canonicalWorkerReceipt(
+        correction?.failed_worker_receipt,
+        `${name}.failed_worker_receipt`,
+      );
+      stateReceipt = canonicalWorkerReceipt(
+        correction?.state_worker_receipt,
+        `${name}.state_worker_receipt`,
+      );
+    } catch (error) {
+      issues.push(error.message);
+    }
+    if (failedReceipt) {
+      if (digest(failedReceipt) !== correction?.failed_worker_receipt_digest) {
+        issues.push(`${name}.failed_worker_receipt_digest does not match its receipt`);
+      }
+      if (failedReceipt.status !== "failed"
+        || failedReceipt.exit_code === 0
+        || failedReceipt.tree_sha !== correction?.candidate_sha) {
+        issues.push(`${name}.failed_worker_receipt lost the failed candidate binding`);
+      }
+      if (!array(correction?.evidence).includes(`worker-job:${failedReceipt.job_id}`)) {
+        issues.push(`${name}.evidence lost the exact failed worker job`);
+      }
+    }
+    if (stateReceipt) {
+      if (digest(stateReceipt) !== correction?.state_worker_receipt_digest) {
+        issues.push(`${name}.state_worker_receipt_digest does not match its receipt`);
+      }
+      if (stateReceipt.status !== "passed"
+        || stateReceipt.exit_code !== 0
+        || stateReceipt.tree_sha !== correction?.candidate_sha
+        || stateReceipt.fixture_digest !== "candidate-empty-readback-v1") {
+        issues.push(`${name}.state_worker_receipt lost the empty-state candidate binding`);
+      }
+      if (!array(correction?.evidence).includes(`worker-job:${stateReceipt.job_id}`)) {
+        issues.push(`${name}.evidence lost the exact state worker job`);
+      }
+    }
+    for (const [field, receipt, digestField] of [
+      ["failed_structured_output", failedReceipt, "failed_output_digest"],
+      ["state_structured_output", stateReceipt, "state_output_digest"],
+    ]) {
+      const output = correction?.[field];
+      if (!Array.isArray(output) || output.length === 0) {
+        issues.push(`${name}.${field} must be a non-empty array`);
+        continue;
+      }
+      const outputDigest = createHash("sha256")
+        .update(`${output.map((item) => JSON.stringify(item)).join("\n")}\n`)
+        .digest("hex");
+      if (outputDigest !== correction?.[digestField]
+        || (receipt && outputDigest !== receipt.stdout_sha256)) {
+        issues.push(`${name}.${field} does not match the durable stdout receipt`);
+      }
+    }
+    const failedObservation = correction?.failed_observation;
+    if (!array(correction?.failed_structured_output).some(
+      (item) => JSON.stringify(item) === JSON.stringify(failedObservation),
+    )
+      || failedObservation?.schema_version !== "zapna.candidate-stack-failure.v1"
+      || failedObservation?.candidate_sha !== correction?.candidate_sha
+      || failedObservation?.failure_diagnostic?.classification
+        !== correction?.failure_classification
+      || failedObservation?.failure_diagnostic?.phase_id !== correction?.failed_phase_id
+      || !COARSE_EVIDENCE_FAILURES.has(correction?.failure_classification)) {
+      issues.push(`${name}.failed_observation lost its unresolved causal binding`);
+    }
+    const stateObservation = correction?.state_observation;
+    if (!array(correction?.state_structured_output).some(
+      (item) => JSON.stringify(item) === JSON.stringify(stateObservation),
+    )
+      || stateObservation?.schema_version !== "zapna.empty-state-readback.v1"
+      || stateObservation?.candidate_sha !== correction?.candidate_sha
+      || stateObservation?.fixture_state !== "candidate-project-absent"
+      || stateObservation?.containers !== 0
+      || stateObservation?.volumes !== 0
+      || stateObservation?.networks !== 0
+      || stateObservation?.secrets_root_present !== false
+      || stateObservation?.server_identifier_count !== 0
+      || stateObservation?.rollback_stack_stopped !== true
+      || stateObservation?.rollback_secrets_removed !== true) {
+      issues.push(`${name}.state_observation lost its empty-state proof`);
+    }
+    if (stateReceipt) {
+      const expectedCheckpoint = digest({
+        schema_version: "journey-state-checkpoint.v1",
+        candidate_sha: correction?.candidate_sha,
+        observation: stateObservation,
+        worker_receipt_digest: correction?.state_worker_receipt_digest,
+      });
+      if (expectedCheckpoint !== correction?.state_checkpoint_digest) {
+        issues.push(`${name}.state_checkpoint_digest is not derived from its readback`);
+      }
+    }
+    const stage = array(journey?.stages).find((item) => item.id === correction?.stage_id);
+    if (stage) {
+      const expectedOriginalFingerprint = failureFingerprintFor(stage, {
+        failure_class: "product",
+        expected: correction?.original_expected,
+        observed: correction?.original_observed,
+        owner: correction?.original_owner,
+      });
+      const expectedCorrectedFingerprint = failureFingerprintFor(stage, {
+        failure_class: "evidence",
+        expected: correction?.original_expected,
+        observed: correction?.original_observed,
+        owner: correction?.original_owner,
+      });
+      if (expectedOriginalFingerprint !== correction?.original_failure_fingerprint) {
+        issues.push(`${name}.original_failure_fingerprint is not recomputable`);
+      }
+      if (expectedCorrectedFingerprint !== correction?.corrected_failure_fingerprint) {
+        issues.push(`${name}.corrected_failure_fingerprint is not recomputable`);
+      }
+    } else {
+      issues.push(`${name}.stage_id is not present in the journey`);
+    }
+    const originalRecorded = history.some((failure) =>
+      failure?.fingerprint === correction?.original_failure_fingerprint
+      && failure?.failure_class === correction?.original_failure_class
+      && failure?.recorded_at === correction?.original_recorded_at);
+    const correctedRecorded = history.some((failure) =>
+      failure?.fingerprint === correction?.corrected_failure_fingerprint
+      && failure?.failure_class === correction?.corrected_failure_class
+      && failure?.recorded_at === correction?.corrected_at);
+    if (!originalRecorded) issues.push(`${name} lost the original recorded failure`);
+    if (!correctedRecorded) issues.push(`${name} lost the corrected recorded failure`);
+    const originalRecord = history.find((failure) =>
+      failure?.fingerprint === correction?.original_failure_fingerprint
+      && failure?.failure_class === correction?.original_failure_class
+      && failure?.recorded_at === correction?.original_recorded_at);
+    const correctedRecord = history.find((failure) =>
+      failure?.fingerprint === correction?.corrected_failure_fingerprint
+      && failure?.failure_class === correction?.corrected_failure_class
+      && failure?.recorded_at === correction?.corrected_at);
+    if (originalRecord && (
+      originalRecord.stage_id !== correction?.stage_id
+      || originalRecord.candidate_sha !== correction?.candidate_sha
+    )) {
+      issues.push(`${name} original failure stage or candidate does not match`);
+    }
+    if (correctedRecord && (
+      correctedRecord.stage_id !== correction?.stage_id
+      || correctedRecord.candidate_sha !== correction?.candidate_sha
+    )) {
+      issues.push(`${name} corrected failure stage or candidate does not match`);
+    }
+    const activeEdge = journey?.first_broken_edge;
+    if (activeEdge
+      && correction?.corrected_failure_fingerprint === activeEdge.failure_fingerprint
+      && (
+        correction?.stage_id !== activeEdge.stage_id
+        || correction?.candidate_sha !== activeEdge.candidate_sha
+        || correction?.corrected_failure_class !== activeEdge.failure_class
+        || correction?.corrected_at !== activeEdge.recorded_at
+        || correction?.state_checkpoint_digest !== activeEdge.state_checkpoint_digest
+      )) {
+      issues.push(`${name} does not match the active corrected edge`);
+    }
+    const key = `${correction?.original_failure_fingerprint ?? ""}\u0000${correction?.original_recorded_at ?? ""}`;
+    if (seen.has(key)) issues.push(`${name} duplicates an existing correction`);
+    seen.add(key);
+  }
+  const activeEdge = journey?.first_broken_edge;
+  if (activeEdge?.failure_class === "evidence" && corrections.length > 0) {
+    const activeCorrection = corrections.at(-1);
+    if (activeCorrection?.corrected_failure_fingerprint !== activeEdge.failure_fingerprint
+      || activeCorrection?.candidate_sha !== activeEdge.candidate_sha
+      || activeCorrection?.stage_id !== activeEdge.stage_id) {
+      issues.push("latest failure_class_correction must bind the active evidence edge");
+    }
   }
 }
 

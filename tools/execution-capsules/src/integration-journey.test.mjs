@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -19,6 +20,7 @@ import {
   checkJourneyClaim,
   computeJourneyRuntimeInputDigest,
   continueJourneyVerificationDescendant,
+  correctJourneyFailureToEvidence,
   createIntegrationJourney,
   recordJourneyCheck,
   recordJourneyProgress,
@@ -923,6 +925,150 @@ test("verification continuation refuses product and runtime-affecting correction
       resume_command: "pnpm repo:journey:status --journey operator-import-test",
     }),
     /cannot bypass product/i,
+  );
+});
+
+test("corrects a coarse product failure only from bound failed and empty-state worker receipts", () => {
+  let journey = preflight(newJourney());
+  const candidateSHA = journey.candidate.repo_sha;
+  const failedJobID = "job-20260809T000000000Z-cac4e001";
+  const stateJobID = "job-20260809T000000001Z-cac4e002";
+  journey = recordJourneyStage(
+    journey,
+    {
+      ...blockedStage(
+        journey,
+        "product",
+        `job ${failedJobID} failed with cache-candidate-transfer`,
+      ),
+      evidence: [`worker-job:${failedJobID}`],
+    },
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  const original = structuredClone(journey.first_broken_edge);
+  const failedObservation = {
+    schema_version: "zapna.candidate-stack-failure.v1",
+    candidate_sha: candidateSHA,
+    failure_diagnostic: {
+      phase_id: "synthetic.cache_candidate_seeded",
+      stderr_sha256: "1".repeat(64),
+      classification: "cache-candidate-transfer",
+    },
+    failed_phase_ids: ["synthetic.cache_candidate_seeded"],
+  };
+  const failedLogs = `${JSON.stringify({
+    schema_version: "v2-029.operator.v1",
+    command: "test-up",
+    ok: false,
+    failed_phase_ids: ["synthetic.cache_candidate_seeded"],
+  })}\n${JSON.stringify(failedObservation)}\n`;
+  const emptyStateObservation = {
+    schema_version: "zapna.empty-state-readback.v1",
+    candidate_sha: candidateSHA,
+    fixture_state: "candidate-project-absent",
+    containers: 0,
+    volumes: 0,
+    networks: 0,
+    secrets_root_present: false,
+    server_identifier_count: 0,
+    rollback_stack_stopped: true,
+    rollback_secrets_removed: true,
+  };
+  const stateLogs = `${JSON.stringify(emptyStateObservation)}\n`;
+  const receipt = (jobID, status, exitCode, fixtureDigest, logs) => ({
+    schema_version: "worker-command-receipt.v1",
+    job_id: jobID,
+    tree_sha: candidateSHA,
+    command_digest: "2".repeat(64),
+    worker_image: "zapna/test@sha256:fixture",
+    fixture_digest: fixtureDigest,
+    started_at: "2026-08-09T00:02:01.000Z",
+    ended_at: "2026-08-09T00:02:02.000Z",
+    duration_ms: 1000,
+    exit_code: exitCode,
+    status,
+    passed: null,
+    failed: null,
+    skipped: null,
+    stdout_sha256: createHash("sha256").update(logs).digest("hex"),
+    stderr_sha256: "3".repeat(64),
+  });
+  const failedWorkerEvidence = {
+    source: "remote-worker-status-and-logs",
+    receipt: receipt(
+      failedJobID,
+      "failed",
+      1,
+      "candidate-generated-synthetic",
+      failedLogs,
+    ),
+    logs: failedLogs,
+  };
+  const stateWorkerEvidence = {
+    source: "remote-worker-status-and-logs",
+    receipt: receipt(
+      stateJobID,
+      "passed",
+      0,
+      "candidate-empty-readback-v1",
+      stateLogs,
+    ),
+    logs: stateLogs,
+  };
+  assert.throws(
+    () => correctJourneyFailureToEvidence(journey, {
+      failed_worker_evidence: {
+        ...failedWorkerEvidence,
+        receipt: {
+          ...failedWorkerEvidence.receipt,
+          tree_sha: "c".repeat(40),
+        },
+      },
+      state_worker_evidence: stateWorkerEvidence,
+      reason: "the allowlisted transfer label does not identify a product cause",
+      evidence: [],
+    }, { now: "2026-08-09T00:03:00.000Z" }),
+    /active candidate/,
+  );
+
+  journey = correctJourneyFailureToEvidence(journey, {
+    failed_worker_evidence: failedWorkerEvidence,
+    state_worker_evidence: stateWorkerEvidence,
+    reason: "the allowlisted transfer label does not identify a product cause",
+    evidence: [],
+  }, { now: "2026-08-09T00:03:00.000Z" });
+
+  assert.equal(validateIntegrationJourney(journey).length, 0);
+  assert.equal(journey.verdict, "BLOCKED_EDGE");
+  assert.equal(journey.first_broken_edge.failure_class, "evidence");
+  assert.notEqual(journey.first_broken_edge.failure_fingerprint, original.failure_fingerprint);
+  assert.match(journey.first_broken_edge.state_checkpoint_digest, /^[0-9a-f]{64}$/);
+  assert.equal(journey.failure_class_corrections.length, 1);
+  assert.equal(
+    journey.failure_class_corrections[0].original_failure_fingerprint,
+    original.failure_fingerprint,
+  );
+  assert.equal(journey.edge_control.repair_attempts, 0);
+  assert.equal(
+    journey.failure_class_corrections[0].failed_worker_receipt.job_id,
+    failedJobID,
+  );
+  assert.equal(
+    journey.failure_class_corrections[0].state_worker_receipt.job_id,
+    stateJobID,
+  );
+  assert.equal(
+    journey.failure_history.some((failure) =>
+      failure.fingerprint === original.failure_fingerprint
+      && failure.failure_class === "product"),
+    true,
+  );
+
+  const forged = structuredClone(journey);
+  forged.failure_class_corrections[0].state_observation.server_identifier_count = 1;
+  assert.match(
+    validateIntegrationJourney(forged).join("\n"),
+    /state_observation lost its empty-state proof|state_checkpoint_digest/,
   );
 });
 
