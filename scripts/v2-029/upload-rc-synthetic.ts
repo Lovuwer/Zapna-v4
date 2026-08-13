@@ -89,6 +89,11 @@ type SyntheticFailureDiagnostic = {
   service_exit_code?: number;
   service_log_sha256?: string;
   service_log_classification?: string;
+  cache_transfer_category?: string;
+  cache_transfer_status_code?: number;
+  cache_transfer_response_sha256?: string;
+  cache_transfer_response_bytes?: number;
+  cache_transfer_response_truncated?: boolean;
 };
 
 const defaultSyntheticStackDependencies: SyntheticStackDependencies = {
@@ -414,7 +419,13 @@ export function executeSyntheticTestUp(options: SyntheticStackOptions, dependenc
     if (failureDiagnostic !== undefined) {
       try {
         failureDiagnostic = withMergedAuthority((target) =>
-          enrichSyntheticFailureDiagnostic(active.runDiagnostic, target, environment, failureDiagnostic!));
+          enrichSyntheticFailureDiagnostic(
+            active.runDiagnostic,
+            target,
+            environment,
+            failureDiagnostic!,
+            options.repoRoot,
+          ));
       } catch {
         // The original bounded diagnostic remains authoritative if inspection fails.
       }
@@ -861,7 +872,60 @@ function enrichSyntheticFailureDiagnostic(
   target: ComposeTarget,
   environment: NodeJS.ProcessEnv,
   diagnostic: SyntheticFailureDiagnostic,
+  repoRoot: string,
 ): SyntheticFailureDiagnostic {
+  if (diagnostic.classification === "cache-candidate-transfer") {
+    const result = safeRun(run, syntheticComposeCommand(
+      target,
+      environment,
+      "synthetic.cache_candidate_transfer_diagnostic",
+      ["verification"],
+      [
+        "run",
+        "--no-deps",
+        "--rm",
+        "-v",
+        `${join(repoRoot, "services/core")}:/workspace/services/core:ro`,
+        "-e",
+        "ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true",
+        "--entrypoint",
+        "go",
+        "upload-cache-candidate",
+        "test",
+        "./internal/uploadrc",
+        "-run",
+        "^TestProductionCacheTransferDiagnostic$",
+        "-count=1",
+        "-v",
+      ],
+    ));
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    const parsed = parseCacheTransferDiagnostic(output);
+    return {
+      ...diagnostic,
+      command_output_sha256: createHash("sha256").update(output, "utf8").digest("hex"),
+      classification: parsed === undefined
+        ? "cache-candidate-transfer-diagnostic-unclassified"
+        : parsed.status_code === undefined
+          ? `cache-candidate-transfer-diagnostic-${parsed.category}`
+          : `cache-candidate-transfer-diagnostic-${parsed.category}-${parsed.status_code}`,
+      ...(parsed === undefined ? {} : {
+        cache_transfer_category: parsed.category,
+        ...(parsed.status_code === undefined ? {} : {
+          cache_transfer_status_code: parsed.status_code,
+        }),
+        ...(parsed.response_sha256 === undefined ? {} : {
+          cache_transfer_response_sha256: parsed.response_sha256,
+        }),
+        ...(parsed.response_bytes === undefined ? {} : {
+          cache_transfer_response_bytes: parsed.response_bytes,
+        }),
+        ...(parsed.response_truncated === undefined ? {} : {
+          cache_transfer_response_truncated: parsed.response_truncated,
+        }),
+      }),
+    };
+  }
   const service = /^service:([a-z0-9-]+):/.exec(diagnostic.classification)?.[1];
   if (service === undefined) return diagnostic;
   const status = safeRun(run, syntheticComposeCommand(
@@ -887,6 +951,53 @@ function enrichSyntheticFailureDiagnostic(
       service_log_sha256: createHash("sha256").update(logOutput, "utf8").digest("hex"),
       service_log_classification: classifySyntheticServiceLog(logOutput),
     }),
+  };
+}
+
+function parseCacheTransferDiagnostic(output: string): {
+  category: string;
+  status_code?: number;
+  response_sha256?: string;
+  response_bytes?: number;
+  response_truncated?: boolean;
+} | undefined {
+  const match = /cache transfer diagnostic category=([a-z-]+)(?: status=(\d{1,3}) response_sha256=([0-9a-f]{64}) response_bytes=(\d{1,4}) truncated=(true|false))?/i.exec(output);
+  if (match === null) return undefined;
+  const category = match[1].toLowerCase();
+  const allowed = new Set([
+    "configuration",
+    "database",
+    "storage-configuration",
+    "tls-configuration",
+    "request",
+    "multipart",
+    "transport",
+    "transport-timeout",
+    "transport-dns",
+    "transport-tls",
+    "response-read",
+    "provider-status",
+    "workflow",
+    "success",
+  ]);
+  if (!allowed.has(category)) return undefined;
+  if (match[2] === undefined) return { category };
+  const statusCode = Number(match[2]);
+  const responseBytes = Number(match[4]);
+  if (!Number.isSafeInteger(statusCode)
+    || statusCode < 100
+    || statusCode > 599
+    || !Number.isSafeInteger(responseBytes)
+    || responseBytes < 0
+    || responseBytes > 4096) {
+    return undefined;
+  }
+  return {
+    category,
+    status_code: statusCode,
+    response_sha256: match[3],
+    response_bytes: responseBytes,
+    response_truncated: match[5].toLowerCase() === "true",
   };
 }
 

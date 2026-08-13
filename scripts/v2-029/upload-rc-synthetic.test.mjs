@@ -1425,6 +1425,92 @@ test("test-up classifies the cache candidate allowlisted failure stage without r
   }
 });
 
+test("test-up diagnoses cache transfer with a mounted verification test and retains only safe facts", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-cache-transfer-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const privateDetail = "private-provider-body-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  let diagnosticCommand;
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_seeded") {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: "cache candidate failed stage=transfer\n",
+          };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_transfer_diagnostic") {
+          diagnosticCommand = command;
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: `production_transfer_diagnostic_test.go:93: cache transfer diagnostic category=provider-status status=403 response_sha256=${"a".repeat(64)} response_bytes=16 truncated=false ${privateDetail}\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(
+      report.failure_diagnostic?.classification,
+      "cache-candidate-transfer-diagnostic-provider-status-403",
+    );
+    assert.equal(report.failure_diagnostic?.cache_transfer_category, "provider-status");
+    assert.equal(report.failure_diagnostic?.cache_transfer_status_code, 403);
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_sha256, "a".repeat(64));
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_bytes, 16);
+    assert.equal(report.failure_diagnostic?.cache_transfer_response_truncated, false);
+    assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes(privateDetail), false);
+    assert.ok(diagnosticCommand.argv.includes("ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true"));
+    assert.ok(diagnosticCommand.argv.includes("^TestProductionCacheTransferDiagnostic$"));
+    assert.ok(
+      diagnosticCommand.argv.includes(`${join(repoRoot, "services/core")}:/workspace/services/core:ro`),
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("test-up classifies Kratos migration failures by causal signature without retaining stderr", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
