@@ -919,12 +919,18 @@ function enrichSyntheticFailureDiagnostic(
               "-e",
               "ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true",
               "--entrypoint",
-              "/usr/local/bin/uploadrc-diagnostic",
+              "/bin/sh",
               "upload-cache-candidate",
-              "-test.run",
-              "^TestProductionCacheTransferDiagnostic$",
-              "-test.count=1",
-              "-test.v",
+              "-c",
+              [
+                "set -eu",
+                ". /usr/local/lib/zapna-file-secret.lib",
+                ". /usr/local/lib/zapna-provider-environment.lib",
+                ". /usr/local/lib/zapna-core-runtime-environment.lib",
+                "load_zapna_database_environment /run/secrets/postgres_app_password",
+                "load_zapna_upload_provider_environment /run/secrets/upload_provider_environment",
+                "exec /usr/local/bin/uploadrc-diagnostic -test.run '^TestProductionCacheTransferDiagnostic$' -test.count=1 -test.v",
+              ].join("; "),
             ],
           ))
         : build;

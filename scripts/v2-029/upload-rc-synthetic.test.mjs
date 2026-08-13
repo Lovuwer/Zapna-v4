@@ -1508,7 +1508,10 @@ test("test-up diagnoses cache transfer with a mounted verification test and reta
     assert.equal(JSON.stringify(report).includes(privateDetail), false);
     assert.ok(diagnosticCommand.argv.includes("ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true"));
     assert.ok(
-      diagnosticCommand.argv.includes("^TestProductionCacheTransferDiagnostic$"),
+      diagnosticCommand.argv.some((value) =>
+        value.includes("^TestProductionCacheTransferDiagnostic$")
+        && value.includes("load_zapna_database_environment")
+        && value.includes("load_zapna_upload_provider_environment")),
     );
     assert.ok(diagnosticCommand.argv.some((value) =>
       value.includes("uploadrc.test")
