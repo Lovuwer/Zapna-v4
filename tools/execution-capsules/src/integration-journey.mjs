@@ -2124,10 +2124,12 @@ function validateFailureClassCorrections(issues, journey) {
   }
   const activeEdge = journey?.first_broken_edge;
   if (activeEdge?.failure_class === "evidence" && corrections.length > 0) {
-    const activeCorrection = corrections.at(-1);
-    if (activeCorrection?.corrected_failure_fingerprint !== activeEdge.failure_fingerprint
-      || activeCorrection?.candidate_sha !== activeEdge.candidate_sha
-      || activeCorrection?.stage_id !== activeEdge.stage_id) {
+    const activeCorrection = corrections.find(
+      (correction) => correction?.corrected_failure_fingerprint === activeEdge.failure_fingerprint,
+    );
+    if (activeCorrection !== undefined
+      && (activeCorrection.candidate_sha !== activeEdge.candidate_sha
+        || activeCorrection.stage_id !== activeEdge.stage_id)) {
       issues.push("latest failure_class_correction must bind the active evidence edge");
     }
   }

@@ -1070,6 +1070,26 @@ test("corrects a coarse product failure only from bound failed and empty-state w
     validateIntegrationJourney(forged).join("\n"),
     /state_observation lost its empty-state proof|state_checkpoint_digest/,
   );
+
+  const correctedFingerprint = journey.first_broken_edge.failure_fingerprint;
+  journey = continueJourneyVerificationDescendant(journey, {
+    working_repo_sha: "c".repeat(40),
+    binding: {
+      current: true,
+      classification: "verification_only",
+      runtime_input_digest: "9".repeat(64),
+      candidate_runtime_input_digest: "9".repeat(64),
+      changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+    },
+    state_evidence: "empty-pilot-state-readback-v1",
+    state_checkpoint_digest: journey.first_broken_edge.state_checkpoint_digest,
+    evidence: ["worker-cache-transfer-diagnostic"],
+    resume_command: "resume candidate runtime source snapshot",
+  }, { now: "2026-08-09T00:04:00.000Z" });
+  journey = applyJourneyTimePolicy(journey, { now: "2026-08-09T00:50:00.000Z" });
+  assert.equal(journey.first_broken_edge.failure_class, "evidence");
+  assert.notEqual(journey.first_broken_edge.failure_fingerprint, correctedFingerprint);
+  assert.equal(validateIntegrationJourney(journey).length, 0);
 });
 
 test("initializes a proven empty checkpoint only for a timed-out preflight evidence stop", () => {
