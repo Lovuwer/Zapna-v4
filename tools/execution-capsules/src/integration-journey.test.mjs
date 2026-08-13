@@ -690,6 +690,51 @@ test("continues a bounded fixture correction without rebinding byte-identical ru
   assert.equal(validateIntegrationJourney(journey).length, 0);
 });
 
+test("preserves verification correction audit history across a later product rebind", () => {
+  let journey = preflight(newJourney());
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "evidence", "diagnostic-output-was-incomplete"),
+    { now: "2026-08-09T00:02:00.000Z" },
+  );
+  journey = continueJourneyVerificationDescendant(journey, {
+    working_repo_sha: "c".repeat(40),
+    binding: {
+      current: true,
+      classification: "verification_only",
+      runtime_input_digest: "9".repeat(64),
+      candidate_runtime_input_digest: "9".repeat(64),
+      changed_paths: ["scripts/v2-029/upload-rc-synthetic.ts"],
+    },
+    control_only: true,
+    state_evidence: "empty-pilot-state-readback-v1",
+    state_checkpoint_digest: "8".repeat(64),
+    evidence: ["bounded-diagnostic-added"],
+    resume_command: "resume candidate runtime source snapshot",
+  }, { now: "2026-08-09T00:03:00.000Z" });
+  journey = recordJourneyStage(
+    journey,
+    blockedStage(journey, "product", "core-runtime-config-is-invalid"),
+    { now: "2026-08-09T00:04:00.000Z" },
+  );
+  delete journey.failure_history;
+
+  journey = rebindJourneyCandidate(journey, {
+    candidate_sha: "d".repeat(40),
+    runtime_input_digest: "7".repeat(64),
+    regression: "core runtime configuration regression passed",
+    checkpoint_evidence: "empty-pilot-state-readback-v1",
+  }, { now: "2026-08-09T00:05:00.000Z" });
+
+  assert.equal(validateIntegrationJourney(journey).length, 0);
+  assert.equal(journey.candidate.repo_sha, "d".repeat(40));
+  assert.equal(journey.edge_control.failure_fingerprints.length, 1);
+  assert.equal(journey.edge_control.failure_fingerprints[0].failure_class, "product");
+  assert.equal(journey.edge_control.repair_attempts, 1);
+  assert.equal(journey.failure_history.length, 2);
+  assert.equal(journey.verification_corrections.length, 1);
+});
+
 test("continues after an external intervention resolves a repeated evidence stop", () => {
   let journey = preflight(newJourney());
   const failure = blockedStage(journey, "evidence", "storage-policy-process-never-started");

@@ -372,6 +372,7 @@ export function createIntegrationJourney(definition, input, options = {}) {
     repair_batches: [],
     preflight_rebindings: [],
     verification_corrections: [],
+    failure_history: [],
     time_policy: structuredClone(DEFAULT_JOURNEY_TIME_POLICY),
     edge_control: createEdgeControl(definition.stages[0].id, now),
     authority_gap: null,
@@ -467,6 +468,7 @@ export function validateIntegrationJourney(journey) {
     validateEdgeControl(issues, journey.edge_control, journey?.time_policy);
     validateRepairLedger(issues, journey);
   }
+  validateFailureHistory(issues, journey?.failure_history);
   if (Array.isArray(journey?.repair_batches)
     && journey?.candidate?.repair_batch !== journey.repair_batches.length) {
     issues.push("candidate.repair_batch must match repair_batches length");
@@ -548,6 +550,7 @@ export function recordJourneyStage(journey, input, options = {}) {
   const evidence = normalizeEvidence(input?.evidence);
   if (evidence.length === 0) throw new Error("stage evidence is required");
   const next = structuredClone(effective);
+  preserveEdgeFailureHistory(next);
   next.edge_control ??= createEdgeControl(expectedStage.id, now);
   if (input.status === "blocked") {
     if (!FAILURE_CLASSES.has(input?.failure_class)) {
@@ -568,11 +571,15 @@ export function recordJourneyStage(journey, input, options = {}) {
     const failureFingerprint = failureFingerprintFor(expectedStage, input);
     const previousOccurrences = next.edge_control.failure_fingerprints
       .filter((item) => item.fingerprint === failureFingerprint).length;
-    next.edge_control.failure_fingerprints.push({
+    const failureRecord = {
       fingerprint: failureFingerprint,
       failure_class: input.failure_class,
       recorded_at: now,
-    });
+      stage_id: expectedStage.id,
+      candidate_sha: next.candidate.repo_sha,
+    };
+    next.edge_control.failure_fingerprints.push(failureRecord);
+    appendFailureHistory(next, failureRecord);
     recordEdgeProgress(next.edge_control, evidence, now, "failure_evidence");
     next.first_broken_edge = {
       stage_id: expectedStage.id,
@@ -658,6 +665,7 @@ export function rebindJourneyCandidate(journey, input, options = {}) {
   assertSafeText(input?.regression, "regression");
   assertSafeText(input?.checkpoint_evidence, "checkpoint_evidence");
   const next = structuredClone(effective);
+  preserveEdgeFailureHistory(next);
   if (preflightReplacement) {
     next.preflight_rebindings ??= [];
     next.preflight_rebindings.push({
@@ -773,6 +781,7 @@ export function continueJourneyVerificationDescendant(journey, input, options = 
     throw new Error(`verification correction limit reached (${limit})`);
   }
   const next = structuredClone(effective);
+  preserveEdgeFailureHistory(next);
   next.verification_corrections ??= [];
   next.verification_corrections.push({
     sequence: prior.length + 1,
@@ -1587,6 +1596,79 @@ function createEdgeControlFromLedger(journey, stageID, now) {
   return control;
 }
 
+function appendFailureHistory(journey, failure) {
+  journey.failure_history ??= [];
+  const historicalFailure = {
+    fingerprint: failure?.fingerprint,
+    failure_class: failure?.failure_class,
+    recorded_at: failure?.recorded_at,
+    stage_id: failure?.stage_id ?? journey?.edge_control?.stage_id ?? journey?.current_stage_id,
+    candidate_sha: failure?.candidate_sha ?? journey?.candidate?.repo_sha,
+  };
+  const duplicate = journey.failure_history.some((recorded) =>
+    recorded?.fingerprint === historicalFailure.fingerprint
+    && recorded?.failure_class === historicalFailure.failure_class
+    && recorded?.recorded_at === historicalFailure.recorded_at);
+  if (!duplicate) journey.failure_history.push(historicalFailure);
+}
+
+function preserveEdgeFailureHistory(journey) {
+  for (const failure of array(journey?.edge_control?.failure_fingerprints)) {
+    appendFailureHistory(journey, failure);
+  }
+}
+
+function journeyFailureHistory(journey) {
+  const failures = [];
+  const seen = new Set();
+  for (const failure of [
+    ...array(journey?.failure_history),
+    ...array(journey?.edge_control?.failure_fingerprints),
+    ...array(journey?.repair_batches)
+      .map((batch) => batch?.broken_edge)
+      .filter(Boolean)
+      .map((edge) => ({
+        fingerprint: edge.failure_fingerprint,
+        failure_class: edge.failure_class,
+        recorded_at: edge.recorded_at,
+        stage_id: edge.stage_id,
+        candidate_sha: edge.candidate_sha,
+      })),
+  ]) {
+    const key = `${failure?.fingerprint ?? ""}\u0000${failure?.failure_class ?? ""}\u0000${failure?.recorded_at ?? ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    failures.push(failure);
+  }
+  return failures;
+}
+
+function validateFailureHistory(issues, history) {
+  if (history === undefined) return;
+  if (!Array.isArray(history)) {
+    issues.push("failure_history must be an array");
+    return;
+  }
+  const seen = new Set();
+  for (const [index, failure] of history.entries()) {
+    const name = `failure_history[${index}]`;
+    if (!/^[0-9a-f]{64}$/.test(failure?.fingerprint ?? "")) {
+      issues.push(`${name}.fingerprint is invalid`);
+    }
+    if (!FAILURE_CLASSES.has(failure?.failure_class)) {
+      issues.push(`${name}.failure_class is invalid`);
+    }
+    validateTimestamp(issues, failure?.recorded_at, `${name}.recorded_at`);
+    if (!JOURNEY_ID.test(failure?.stage_id ?? "")) {
+      issues.push(`${name}.stage_id is invalid`);
+    }
+    assertShaIssue(issues, failure?.candidate_sha, `${name}.candidate_sha`);
+    const key = `${failure?.fingerprint ?? ""}\u0000${failure?.failure_class ?? ""}\u0000${failure?.recorded_at ?? ""}`;
+    if (seen.has(key)) issues.push(`${name} is duplicated`);
+    seen.add(key);
+  }
+}
+
 function validateEdgeControl(issues, control, configuredPolicy) {
   const policy = {
     ...DEFAULT_JOURNEY_TIME_POLICY,
@@ -1704,11 +1786,15 @@ function ensureTimedBrokenEdge(journey, reason, now) {
     owner: stage.consumer.module_id,
   };
   const fingerprint = failureFingerprintFor(stage, input);
-  journey.edge_control.failure_fingerprints.push({
+  const failureRecord = {
     fingerprint,
     failure_class: "evidence",
     recorded_at: now,
-  });
+    stage_id: stage.id,
+    candidate_sha: journey.candidate.repo_sha,
+  };
+  journey.edge_control.failure_fingerprints.push(failureRecord);
+  appendFailureHistory(journey, failureRecord);
   journey.first_broken_edge = {
     stage_id: stage.id,
     producer_output: stage.producer.output,
@@ -1738,11 +1824,15 @@ function ensureAuthorityBrokenEdge(journey, input, now) {
     owner: input.requested_owner,
   };
   const fingerprint = failureFingerprintFor(stage, failure);
-  journey.edge_control.failure_fingerprints.push({
+  const failureRecord = {
     fingerprint,
     failure_class: "evidence",
     recorded_at: now,
-  });
+    stage_id: stage.id,
+    candidate_sha: journey.candidate.repo_sha,
+  };
+  journey.edge_control.failure_fingerprints.push(failureRecord);
+  appendFailureHistory(journey, failureRecord);
   journey.first_broken_edge = {
     stage_id: stage.id,
     producer_output: stage.producer.output,
@@ -2096,7 +2186,7 @@ function validatePreflightRebindings(issues, journey) {
 function validateVerificationCorrections(issues, journey) {
   const counts = new Map();
   const failuresByFingerprint = new Map();
-  for (const failure of array(journey?.edge_control?.failure_fingerprints)) {
+  for (const failure of journeyFailureHistory(journey)) {
     const recorded = failuresByFingerprint.get(failure?.fingerprint) ?? [];
     recorded.push(failure);
     failuresByFingerprint.set(failure?.fingerprint, recorded);
