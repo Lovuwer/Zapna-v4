@@ -718,7 +718,7 @@ export function runSyntheticFixedCommand(command: FixedCommand): SyntheticComman
 
 export function runSyntheticDiagnosticCommand(
   command: FixedCommand,
-  timeoutMs = 5_000,
+  timeoutMs = 60_000,
 ): SyntheticCommandResult {
   return spawnSyntheticFixedCommand(command, timeoutMs);
 }
