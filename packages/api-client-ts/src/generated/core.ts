@@ -1173,7 +1173,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** readOutletServiceability */
+        get: operations["readOutletServiceability"];
         /** configureOutletServiceability */
         put: operations["configureOutletServiceability"];
         post?: never;
@@ -21472,6 +21473,201 @@ export interface operations {
                      *       "status": 503,
                      *       "title": "Dependency unready",
                      *       "type": "https://api.zapna.invalid/problems/system.dependency_unready"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+        };
+    };
+    readOutletServiceability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "data": {
+                     *         "center_latitude_e7": 1,
+                     *         "center_longitude_e7": 1,
+                     *         "delivery_radius_meters": 1,
+                     *         "outlet_id": "00000000-0000-4000-8000-000000000000",
+                     *         "store_id": "00000000-0000-4000-8000-000000000000",
+                     *         "version": 1
+                     *       },
+                     *       "meta": {
+                     *         "api_version": "example",
+                     *         "request_id": "example",
+                     *         "served_at": "example"
+                     *       }
+                     *     } */
+                    "application/json": components["schemas"]["OperatorServiceabilityPolicyEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.identity_session_invalid",
+                     *       "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 400,
+                     *       "title": "Identity session invalid",
+                     *       "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.identity_session_invalid",
+                     *       "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 401,
+                     *       "title": "Identity session invalid",
+                     *       "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.identity_reauthentication_required",
+                     *       "detail": "The current identity assurance is too old or too weak for this action.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 403,
+                     *       "title": "Reauthentication required",
+                     *       "type": "https://api.zapna.invalid/problems/auth.identity_reauthentication_required"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.identity_session_invalid",
+                     *       "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 404,
+                     *       "title": "Identity session invalid",
+                     *       "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "rate.limit_exceeded",
+                     *       "detail": "The request exceeded its rate limit.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 429,
+                     *       "title": "Rate limit exceeded",
+                     *       "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "system.internal",
+                     *       "detail": "An internal system error occurred.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": false,
+                     *       "status": 500,
+                     *       "title": "Internal error",
+                     *       "type": "https://api.zapna.invalid/problems/system.internal"
+                     *     } */
+                    "application/problem+json": components["schemas"]["ProblemEnvelope"];
+                };
+            };
+            /** @description Shared problem envelope. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /** @example {
+                     *       "code": "auth.identity_adapter_unavailable",
+                     *       "detail": "Identity verification is unavailable.",
+                     *       "fields": [],
+                     *       "meta": {},
+                     *       "request_id": "req_example_0000000000000000",
+                     *       "retryable": true,
+                     *       "status": 503,
+                     *       "title": "Identity adapter unavailable",
+                     *       "type": "https://api.zapna.invalid/problems/auth.identity_adapter_unavailable"
                      *     } */
                     "application/problem+json": components["schemas"]["ProblemEnvelope"];
                 };

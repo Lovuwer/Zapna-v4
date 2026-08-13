@@ -20,6 +20,7 @@ type ConfirmAPI interface {
 }
 
 type PolicyConfigurationAPI interface {
+	ReadPolicy(context.Context, Authorization, string) (PolicySnapshot, error)
 	ConfigurePolicy(context.Context, Authorization, ConfigurePolicyCommand) (PolicySnapshot, error)
 }
 
@@ -141,7 +142,8 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (handler *PolicyHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut || r.URL.Path != configurePolicyPath {
+	if r.URL.Path != configurePolicyPath ||
+		(r.Method != http.MethodGet && r.Method != http.MethodPut) {
 		writeProblem(w, r, "object.not_found")
 		return
 	}
@@ -150,6 +152,21 @@ func (handler *PolicyHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	if r.Method == http.MethodGet {
+		authorization, err := handler.resolveScope(r, readPolicyCapability)
+		if err != nil {
+			writeProblem(w, r, "auth.capability_denied")
+			return
+		}
+		authorization.Capability = readPolicyCapability
+		result, err := handler.service.ReadPolicy(r.Context(), authorization, requestID)
+		if err != nil {
+			writeProblem(w, r, problemCode(err))
+			return
+		}
+		writePolicyResponse(w, requestID, handler.now, result)
+		return
+	}
 	authorization, err := handler.resolveScope(r, configurePolicyCapability)
 	if err != nil {
 		writeProblem(w, r, "auth.capability_denied")
@@ -182,6 +199,15 @@ func (handler *PolicyHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if result.Replayed {
 		w.Header().Set("X-Zapna-Idempotency-Replayed", "true")
 	}
+	writePolicyResponse(w, requestID, handler.now, result)
+}
+
+func writePolicyResponse(
+	w http.ResponseWriter,
+	requestID string,
+	now func() time.Time,
+	result PolicySnapshot,
+) {
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
 		RequestID: requestID, APIVersion: apiversioning.DefaultAPIVersion,
 		SchemaVersion: apiversioning.DefaultSchemaVersion,
@@ -190,7 +216,7 @@ func (handler *PolicyHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	_ = json.NewEncoder(w).Encode(configurePolicyEnvelope{
 		Data: result,
 		Meta: api.ResponseMeta{
-			RequestID: requestID, ServedAt: handler.now().UTC().Format(time.RFC3339Nano),
+			RequestID: requestID, ServedAt: now().UTC().Format(time.RFC3339Nano),
 			APIVersion:    apiversioning.DefaultAPIVersion,
 			SchemaVersion: apiversioning.DefaultSchemaVersion,
 		},

@@ -25,6 +25,8 @@ const (
 	configurePolicyScope      = "operator.serviceability.policy.configure.v1"
 	configurePolicyOperation  = "configureOutletServiceability"
 	configurePolicyPath       = "/v1/operator/serviceability/policy"
+	readPolicyCapability      = "commercial.configuration.read"
+	readPolicyOperation       = "readOutletServiceability"
 )
 
 var (
@@ -146,6 +148,60 @@ func NewService(
 		database: database, idempotency: idempotencyStore,
 		audit: auditWriter, repository: repository,
 	}
+}
+
+func (service *Service) ReadPolicy(
+	ctx context.Context,
+	authorization Authorization,
+	requestID string,
+) (PolicySnapshot, error) {
+	requestID = strings.TrimSpace(requestID)
+	if err := validateReadPolicy(authorization, requestID); err != nil {
+		return PolicySnapshot{}, err
+	}
+	if service == nil || service.database == nil || service.audit == nil || service.repository == nil {
+		return PolicySnapshot{}, ErrUnavailable
+	}
+	var result PolicySnapshot
+	err := db.WithTenant(ctx, service.database, db.TenantContext{
+		TenantID: authorization.TenantID, RequestID: requestID, ActorID: authorization.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		policy, err := service.repository.LoadActivePolicy(ctx, tx, authorization)
+		if err != nil {
+			return err
+		}
+		result = PolicySnapshot{
+			StoreID:              policy.StoreID,
+			OutletID:             policy.OutletID,
+			Version:              policy.Version,
+			CenterLatitudeE7:     policy.CenterLatitudeE7,
+			CenterLongitudeE7:    policy.CenterLongitudeE7,
+			DeliveryRadiusMeters: policy.DeliveryRadiusMeters,
+		}
+		if !validPolicySnapshot(result) {
+			return ErrUnavailable
+		}
+		return audit.RequiredWriteTx(ctx, service.audit, tx, audit.Entry{
+			TenantID: authorization.TenantID, RequestID: requestID,
+			ActorType: authorization.ActorType, ActorID: authorization.ActorID,
+			Capability: authorization.Capability, Action: "operator.serviceability.policy.read",
+			TargetType: "outlet_delivery_policy", TargetID: result.OutletID,
+			Decision: "allow", Reason: "authenticated_scope_read",
+			SafeDiff: map[string]any{
+				"version": result.Version,
+			},
+			RetentionClass: audit.RetentionClassOperationalAudit,
+			CreatedAt:      time.Now().UTC(), OperationID: readPolicyOperation,
+			HighRiskAbortable: true,
+		})
+	})
+	if err != nil {
+		if errors.Is(err, ErrPolicyUnready) {
+			return PolicySnapshot{}, err
+		}
+		return PolicySnapshot{}, ErrUnavailable
+	}
+	return result, nil
 }
 
 func (service *Service) ConfigurePolicy(
@@ -370,6 +426,19 @@ func (service *Service) ConfirmAddress(
 		}
 	}
 	return result, committedOutcome
+}
+
+func validateReadPolicy(authorization Authorization, requestID string) error {
+	for _, value := range []string{authorization.TenantID, authorization.ActorID, requestID} {
+		parsed, err := uuid.Parse(value)
+		if err != nil || parsed == uuid.Nil || parsed.String() != value {
+			return ErrInvalidRequest
+		}
+	}
+	if authorization.ActorType != "tenant_member" || authorization.Capability != readPolicyCapability {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
 func validateConfigurePolicy(authorization Authorization, command ConfigurePolicyCommand) error {

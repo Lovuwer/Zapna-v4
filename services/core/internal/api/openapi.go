@@ -3405,6 +3405,24 @@ func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {
 	huma.Register(
 		app,
 		operationWithProblem(
+			operatorServiceabilityPolicyReadRouteRecord(),
+			"readOutletServiceability",
+		),
+		func(context.Context, *struct{}) (*operatorServiceabilityPolicyOutput, error) {
+			return &operatorServiceabilityPolicyOutput{Body: OperatorServiceabilityPolicyEnvelope{
+				Data: OperatorServiceabilityPolicyResponse{
+					StoreID:  "20000000-0000-4000-8000-000000000003",
+					OutletID: "20000000-0000-4000-8000-000000000004",
+					Version:  1, CenterLatitudeE7: 95940000,
+					CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 5000,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
 			operatorServiceabilityPolicyConfigureRouteRecord(),
 			"configureOutletServiceability",
 		),

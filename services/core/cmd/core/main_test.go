@@ -898,10 +898,12 @@ func TestProductionRuntimeWiresStoreSettingsServiceAndOwnerSecurity(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(source)
+	text := strings.Join(strings.Fields(string(source)), " ")
 	for _, required := range []string{
-		"OperatorStoreSettingsService:                 newProductionStoreSettingsService(ownerPool)",
-		"OperatorStoreSettingsSecurityResolver:        productionOwnerStoreShellRouteSecurityResolver(sessionService)",
+		"OperatorStoreSettingsService: newProductionStoreSettingsService(ownerPool)",
+		"OperatorStoreSettingsSecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService)",
+		"OperatorServiceabilityPolicyService: newProductionCustomerAddressService(ownerPool)",
+		"OperatorServiceabilityPolicySecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService)",
 		"func newProductionStoreSettingsService(pool *pgxpool.Pool) *serviceability.StoreSettingsService",
 		"serviceability.NewPostgresStoreSettingsRepository()",
 	} {

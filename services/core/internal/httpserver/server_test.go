@@ -2116,6 +2116,49 @@ func TestServerOperatorStoreSettingsRoutesUseTheProductTransactionalHandler(t *t
 	}
 }
 
+func TestServerOperatorServiceabilityPolicyReadAndConfigureUseTheSamePersistedService(t *testing.T) {
+	policy := &fakeServiceabilityPolicyAPI{result: serviceability.PolicySnapshot{
+		StoreID:  "10000000-0000-4000-8000-000000000024",
+		OutletID: "10000000-0000-4000-8000-000000000025",
+		Version:  3, CenterLatitudeE7: 95940000,
+		CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 7500,
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                                 fixedHTTPTestNow,
+		OperatorServiceabilityPolicyService: policy,
+	})
+
+	readRequest := httptest.NewRequest(http.MethodGet, "/v1/operator/serviceability/policy", nil)
+	readRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	readRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	readResponse := httptest.NewRecorder()
+	server.ServeHTTP(readResponse, readRequest)
+	if readResponse.Code != http.StatusOK || policy.readCalls != 1 ||
+		policy.lastAuthorization.Capability != "commercial.configuration.read" {
+		t.Fatalf("read status=%d calls=%d auth=%#v body=%s",
+			readResponse.Code, policy.readCalls, policy.lastAuthorization, readResponse.Body.String())
+	}
+
+	configureRequest := httptest.NewRequest(http.MethodPut, "/v1/operator/serviceability/policy", strings.NewReader(`{
+		"expected_version":3,
+		"center_latitude_e7":95940000,
+		"center_longitude_e7":765238000,
+		"delivery_radius_meters":7500
+	}`))
+	configureRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000027")
+	configureRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	configureRequest.Header.Set("Idempotency-Key", "operator-serviceability-policy-0001")
+	configureResponse := httptest.NewRecorder()
+	server.ServeHTTP(configureResponse, configureRequest)
+	if configureResponse.Code != http.StatusOK || policy.configureCalls != 1 ||
+		policy.lastAuthorization.Capability != "operator.owner" ||
+		policy.lastCommand.IdempotencyKey != "operator-serviceability-policy-0001" {
+		t.Fatalf("configure status=%d calls=%d auth=%#v command=%#v body=%s",
+			configureResponse.Code, policy.configureCalls, policy.lastAuthorization,
+			policy.lastCommand, configureResponse.Body.String())
+	}
+}
+
 func TestServerAuthRoutesOTPFailClosedWithoutConfiguredService(t *testing.T) {
 	server := NewWithOptions(testBuildInfo(), Options{Now: fixedHTTPTestNow, IdempotencyStore: idempotency.NewMemoryStore()})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/send", strings.NewReader(`{"phone_e164":"+919876543210","purpose":"login","client_surface":"customer_app"}`))
@@ -4345,6 +4388,35 @@ type fakeStoreSettingsAPI struct {
 	updateCalls       int
 	lastAuthorization serviceability.Authorization
 	lastCommand       serviceability.UpdateStoreSettingsCommand
+}
+
+type fakeServiceabilityPolicyAPI struct {
+	readCalls         int
+	configureCalls    int
+	lastAuthorization serviceability.Authorization
+	lastCommand       serviceability.ConfigurePolicyCommand
+	result            serviceability.PolicySnapshot
+}
+
+func (s *fakeServiceabilityPolicyAPI) ReadPolicy(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	_ string,
+) (serviceability.PolicySnapshot, error) {
+	s.readCalls++
+	s.lastAuthorization = authorization
+	return s.result, nil
+}
+
+func (s *fakeServiceabilityPolicyAPI) ConfigurePolicy(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	command serviceability.ConfigurePolicyCommand,
+) (serviceability.PolicySnapshot, error) {
+	s.configureCalls++
+	s.lastAuthorization = authorization
+	s.lastCommand = command
+	return s.result, nil
 }
 
 func (s *fakeStoreSettingsAPI) Read(

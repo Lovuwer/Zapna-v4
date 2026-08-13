@@ -468,7 +468,7 @@ describe("operator generated client boundary", () => {
     expect(requests[1].headers.get("X-Zapna-Client-Surface")).toBe("operator_web");
   });
 
-  it("configures serviceability through the generated protected route", async () => {
+  it("reads and configures serviceability through the generated protected route", async () => {
     const requests: Request[] = [];
     const client = createOperatorDashboardApiClient({
       baseUrl: "https://api.example.test",
@@ -494,6 +494,7 @@ describe("operator generated client boundary", () => {
       }
     });
 
+    await client.readOutletServiceability({});
     await client.configureOutletServiceability({
       body: {
         center_latitude_e7: 95940000,
@@ -504,12 +505,15 @@ describe("operator generated client boundary", () => {
       idempotencyKey: "serviceability-policy-1"
     });
 
-    expect(requests).toHaveLength(1);
-    expect(requests[0].method).toBe("PUT");
+    expect(requests).toHaveLength(2);
+    expect(requests[0].method).toBe("GET");
     expect(new URL(requests[0].url).pathname).toBe("/v1/operator/serviceability/policy");
-    expect(requests[0].headers.get("Idempotency-Key")).toBe("serviceability-policy-1");
     expect(requests[0].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
-    expect(await requests[0].clone().json()).toEqual({
+    expect(requests[1].method).toBe("PUT");
+    expect(new URL(requests[1].url).pathname).toBe("/v1/operator/serviceability/policy");
+    expect(requests[1].headers.get("Idempotency-Key")).toBe("serviceability-policy-1");
+    expect(requests[1].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(await requests[1].clone().json()).toEqual({
       center_latitude_e7: 95940000,
       center_longitude_e7: 765238000,
       delivery_radius_meters: 5000,

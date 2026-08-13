@@ -540,6 +540,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		customerLocationReverseGeocodeRouteRecord(),
 		operatorStoreSettingsReadRouteRecord(),
 		operatorStoreSettingsUpdateRouteRecord(),
+		operatorServiceabilityPolicyReadRouteRecord(),
 		operatorServiceabilityPolicyConfigureRouteRecord(),
 		orderAdmissionRouteRecord(),
 		orderListRouteRecord("customer"),
@@ -1540,6 +1541,43 @@ func customerLocationResolvedPlaceExample() map[string]any {
 		"latitude_e7":       95916000,
 		"longitude_e7":      765222000,
 	}
+}
+
+func operatorServiceabilityPolicyReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/operator/serviceability/policy",
+		"readOutletServiceability",
+		"commercial.configuration.read",
+		AuthClassBearer,
+		"tenant_member",
+		false,
+	)
+	record.ResponseSchema = "OperatorServiceabilityPolicyEnvelope"
+	record.Example = map[string]any{
+		"store_id":               "20000000-0000-4000-8000-000000000003",
+		"outlet_id":              "20000000-0000-4000-8000-000000000004",
+		"version":                1,
+		"center_latitude_e7":     95940000,
+		"center_longitude_e7":    765238000,
+		"delivery_radius_meters": 5000,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = "operator.serviceability.policy.read"
+	record.ErrorCodes = []string{
+		"auth.identity_session_invalid", "auth.identity_reauthentication_required",
+		"auth.identity_adapter_unavailable", "auth.device_binding_failed",
+		"auth.capability_denied", "serviceability.policy_unready",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-serviceability"
+	record.PackageExportName = "readOutletServiceability"
+	return normalizeRouteRecord(record)
 }
 
 func operatorServiceabilityPolicyConfigureRouteRecord() RouteRecord {

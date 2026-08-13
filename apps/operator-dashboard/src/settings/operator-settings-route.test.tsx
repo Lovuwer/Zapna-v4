@@ -76,6 +76,31 @@ describe("operator settings", () => {
     }));
   });
 
+  it("renders the persisted serviceability policy as the refresh baseline", () => {
+    render(<OperatorSettingsView
+      api={{} as OperatorDashboardApiClient}
+      initialCommercial={{ configured: false, version: 0 }}
+      initialFulfilmentTemplates={[]}
+      initialServiceability={{
+        center_latitude_e7: 95_940_000,
+        center_longitude_e7: 765_238_000,
+        delivery_radius_meters: 7500,
+        outlet_id: OUTLET_ID,
+        store_id: STORE_ID,
+        version: 3
+      }}
+      initialStoreSettings={storeSettings()}
+      scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+      session={session(["commercial.configuration.read", "operator.owner"])}
+      workspace={workspace()}
+    />);
+
+    expect((screen.getByLabelText("Latitude") as HTMLInputElement).value).toBe("9.594");
+    expect((screen.getByLabelText("Longitude") as HTMLInputElement).value).toBe("76.5238");
+    expect((screen.getByLabelText("Radius in metres") as HTMLInputElement).value).toBe("7500");
+    expect((screen.getByLabelText("Current policy version") as HTMLInputElement).value).toBe("3");
+  });
+
   it("keeps protected commercial activation disabled without a fresh proof source", () => {
     render(<OperatorSettingsView
       api={{} as OperatorDashboardApiClient}
@@ -413,6 +438,9 @@ describe("operator settings", () => {
     fireEvent.change(screen.getByLabelText("Window starts"), {
       target: { value: "12:00" }
     });
+    fireEvent.change(screen.getByLabelText("Effective from"), {
+      target: { value: "2026-08-14" }
+    });
     fireEvent.click(screen.getByRole("button", { name: "Create delivery window" }));
 
     expect(await screen.findByText("Delivery window saved at server version 4.")).toBeTruthy();
@@ -424,7 +452,7 @@ describe("operator settings", () => {
         local_start_minute: 720,
         capacity: 10,
         preparation_lead_minutes: 60,
-        effective_from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        effective_from: "2026-08-14",
         state: "enabled",
         expected_version: 3
       }

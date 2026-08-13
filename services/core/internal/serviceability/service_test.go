@@ -55,6 +55,22 @@ func TestConfigurePolicyRejectsNonOwnerBeforeDatabase(t *testing.T) {
 	}
 }
 
+func TestReadPolicyRejectsIdentityWithoutExactReadCapabilityBeforeDatabase(t *testing.T) {
+	repository := &recordingRepository{}
+	service := NewService(nil, nil, nil, repository)
+	_, err := service.ReadPolicy(context.Background(), Authorization{
+		TenantID:  "10000000-0000-4000-8000-000000000001",
+		ActorID:   "10000000-0000-4000-8000-000000000002",
+		ActorType: "tenant_member", Capability: "operator.owner",
+	}, "10000000-0000-4000-8000-000000000003")
+	if err != ErrUnauthorized {
+		t.Fatalf("ReadPolicy error = %v", err)
+	}
+	if repository.loadCalls != 0 {
+		t.Fatalf("repository calls = %d", repository.loadCalls)
+	}
+}
+
 func validCommand() ConfirmAddressCommand {
 	return ConfirmAddressCommand{
 		Label: "Home", AddressLine1: "12 Market Road", City: "Kottayam",

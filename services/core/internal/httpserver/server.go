@@ -1753,6 +1753,36 @@ func registerCustomerAddressRoutes(
 	)
 
 	const policyPath = "/v1/operator/serviceability/policy"
+	policyHandler := serviceability.NewPolicyHTTPHandler(
+		options.OperatorServiceabilityPolicyService,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	policyOptions := options
+	if options.OperatorServiceabilityPolicySecurityResolver != nil {
+		policyOptions.RouteSecurityResolver = options.OperatorServiceabilityPolicySecurityResolver
+	}
+	policyReadRecord := routeRecords[routeKey(http.MethodGet, policyPath)]
+	if strings.TrimSpace(policyReadRecord.Path) == "" {
+		panic("operator serviceability policy read runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, policyReadRecord,
+		runtimeControlEvidence(runtimeControlTenant, policyReadRecord.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, policyReadRecord.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlObject, policyReadRecord.ObjectPredicate),
+		runtimeControlEvidence(runtimeControlAudit, policyReadRecord.AuditEvent),
+	)
+	policyReadSecured := withRouteSecurityControls(
+		policyReadRecord,
+		policyOptions,
+		limiter,
+		func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			policyHandler.ServeHTTP(w, r)
+		},
+	)
+	router.Get(policyPath, withRouteLifecycle(policyReadRecord, options, policyReadSecured))
+
 	policyRecord := routeRecords[routeKey(http.MethodPut, policyPath)]
 	if strings.TrimSpace(policyRecord.Path) == "" {
 		panic("operator serviceability policy runtime route record missing")
@@ -1763,15 +1793,6 @@ func registerCustomerAddressRoutes(
 		runtimeControlEvidence(runtimeControlAudit, policyRecord.AuditEvent),
 		runtimeControlEvidence(runtimeControlIdempotency, "serviceability_product_transaction"),
 	)
-	policyHandler := serviceability.NewPolicyHTTPHandler(
-		options.OperatorServiceabilityPolicyService,
-		serviceabilityScopeFromRouteSecurity,
-		options.Now,
-	)
-	policyOptions := options
-	if options.OperatorServiceabilityPolicySecurityResolver != nil {
-		policyOptions.RouteSecurityResolver = options.OperatorServiceabilityPolicySecurityResolver
-	}
 	policySecured := withProductTransactionalRouteSecurityControls(
 		policyRecord,
 		policyOptions,

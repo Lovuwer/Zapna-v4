@@ -67,6 +67,19 @@ func TestPostgresPolicyConfigurationDerivesSoleOutletVersionsAndReplays(t *testi
 		first.OutletID != serviceabilityIntegrationOutlet || first.Version != 1 {
 		t.Fatalf("first policy = %#v", first)
 	}
+	readAuthorization := authorization
+	readAuthorization.Capability = readPolicyCapability
+	read, err := service.ReadPolicy(
+		ctx,
+		readAuthorization,
+		"68888888-8888-4888-8888-888888888888",
+	)
+	if err != nil {
+		t.Fatalf("read configured policy: %v", err)
+	}
+	if read != first {
+		t.Fatalf("read policy = %#v, want %#v", read, first)
+	}
 
 	command.RequestID = "66666666-6666-4666-8666-666666666666"
 	replay, err := service.ConfigurePolicy(ctx, authorization, command)

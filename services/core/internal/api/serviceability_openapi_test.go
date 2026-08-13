@@ -23,9 +23,17 @@ func TestCustomerAddressConfirmationIsGeneratedAndServerScoped(t *testing.T) {
 		operation.RequestBody.Content["application/json"].Schema.Ref == "" {
 		t.Fatalf("request body schema = %#v", operation.RequestBody)
 	}
-	policy := document.Paths["/v1/operator/serviceability/policy"].Put
-	if policy == nil || policy.OperationID != "configureOutletServiceability" {
-		t.Fatalf("policy operation = %#v", policy)
+	policyPath := document.Paths["/v1/operator/serviceability/policy"]
+	if policyPath == nil ||
+		policyPath.Get == nil || policyPath.Get.OperationID != "readOutletServiceability" ||
+		policyPath.Put == nil || policyPath.Put.OperationID != "configureOutletServiceability" {
+		t.Fatalf("policy path = %#v", policyPath)
+	}
+	readPolicyRecord := operatorServiceabilityPolicyReadRouteRecord()
+	if readPolicyRecord.Capability != "commercial.configuration.read" ||
+		readPolicyRecord.TenantSource != TenantSourceJWTMembership ||
+		readPolicyRecord.ObjectPredicate != PredicateOperatorTenantMembershipRoute {
+		t.Fatalf("read policy route record = %#v", readPolicyRecord)
 	}
 	for path, operationID := range map[string]string{
 		"/v1/customer/locations/autocomplete":    "autocompleteCustomerLocation",

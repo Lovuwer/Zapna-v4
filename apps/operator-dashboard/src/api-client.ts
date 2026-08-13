@@ -33,6 +33,7 @@ export type OperatorDashboardApiClient = Readonly<{
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
   readOperatorStoreSettings(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
   updateOperatorStoreSettings(input: { body: components["schemas"]["OperatorStoreSettingsUpdateRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
+  readOutletServiceability(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorServiceabilityPolicyResponse"]>>;
   listOperatorFulfilmentWindowTemplates(input: { scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<Readonly<{ items: OperatorFulfilmentWindowTemplate[]; next_cursor?: string }>>>;
   createOperatorFulfilmentWindowTemplate(input: { scope: OperatorScope; body: OperatorFulfilmentWindowTemplateCreateRequest; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<OperatorFulfilmentWindowTemplate>>;
   listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
@@ -306,6 +307,9 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
   client.readPublishedImportConfirmation = (input) => read(generated.GET("/v1/operator/imports/{import_run_id}/published-confirmation", { params: { path: { import_run_id: input.importRunId }, header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.readCurrentCommercialConfiguration = (input) => read(generated.GET("/v1/operator/commercial-configuration", { params: { header: scopeHeaders(input.scope) }, signal: input.signal }));
   client.activateCommercialConfiguration = (input) => read(generated.POST("/v1/operator/commercial-configuration/activations", { params: { header: protectedHeaders(input.scope, input.idempotencyKey, input.proof) }, body: input.body, signal: input.signal }));
+  client.readOutletServiceability = (input) => read(generated.GET("/v1/operator/serviceability/policy", {
+    signal: input.signal
+  }));
   client.configureOutletServiceability = (input) => read(generated.PUT("/v1/operator/serviceability/policy", {
     params: { header: idempotencyHeaders(input.idempotencyKey) },
     body: input.body,

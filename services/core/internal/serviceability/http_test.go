@@ -85,6 +85,44 @@ func TestConfigurePolicyHTTPDerivesScopeAndReturnsServerOutlet(t *testing.T) {
 	}
 }
 
+func TestReadPolicyHTTPDerivesScopeAndReturnsPersistedPolicy(t *testing.T) {
+	service := &policyHTTPStub{result: PolicySnapshot{
+		StoreID:  "20000000-0000-4000-8000-000000000003",
+		OutletID: "20000000-0000-4000-8000-000000000004",
+		Version:  3, CenterLatitudeE7: 95940000,
+		CenterLongitudeE7: 765238000, DeliveryRadiusMeters: 7500,
+	}}
+	handler := NewPolicyHTTPHandler(service, func(*http.Request, string) (Authorization, error) {
+		return Authorization{
+			TenantID:  "20000000-0000-4000-8000-000000000005",
+			ActorID:   "20000000-0000-4000-8000-000000000006",
+			ActorType: "tenant_member",
+		}, nil
+	}, nil)
+	request := httptest.NewRequest(http.MethodGet, configurePolicyPath, nil)
+	request.Header.Set("X-Request-ID", "20000000-0000-4000-8000-000000000007")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.readCalls != 1 {
+		t.Fatalf("status/body/read calls = %d %s %d", recorder.Code, recorder.Body.String(), service.readCalls)
+	}
+	if service.authorization.Capability != readPolicyCapability ||
+		service.requestID != "20000000-0000-4000-8000-000000000007" {
+		t.Fatalf("service input = %#v %q", service.authorization, service.requestID)
+	}
+	var body struct {
+		Data PolicySnapshot `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data != service.result {
+		t.Fatalf("response = %#v", body.Data)
+	}
+}
+
 type confirmHTTPStub struct {
 	calls         int
 	authorization Authorization
@@ -105,9 +143,22 @@ func (stub *confirmHTTPStub) ConfirmAddress(
 
 type policyHTTPStub struct {
 	calls         int
+	readCalls     int
 	authorization Authorization
 	command       ConfigurePolicyCommand
+	requestID     string
 	result        PolicySnapshot
+}
+
+func (stub *policyHTTPStub) ReadPolicy(
+	_ context.Context,
+	authorization Authorization,
+	requestID string,
+) (PolicySnapshot, error) {
+	stub.readCalls++
+	stub.authorization = authorization
+	stub.requestID = requestID
+	return stub.result, nil
 }
 
 func (stub *policyHTTPStub) ConfigurePolicy(

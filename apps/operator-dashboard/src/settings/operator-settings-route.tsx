@@ -39,6 +39,7 @@ type RuntimeInput = Readonly<{
 }>;
 type Workspace = components["schemas"]["OperatorWorkspaceResponse"];
 type CommercialConfiguration = components["schemas"]["CommercialConfigurationCurrentResponse"];
+type ServiceabilityPolicy = components["schemas"]["OperatorServiceabilityPolicyResponse"];
 type StoreSettings = components["schemas"]["OperatorStoreSettingsResponse"];
 
 export type OperatorSettingsHostCallbacks = Readonly<{
@@ -53,6 +54,7 @@ type SettingsState =
       kind: "ready";
       commercial: CommercialConfiguration;
       fulfilmentTemplates: OperatorFulfilmentWindowTemplate[];
+      serviceability?: ServiceabilityPolicy;
       scope: OperatorScope;
       session: OperatorSession;
       storeSettings: StoreSettings;
@@ -144,7 +146,7 @@ export function OperatorSettingsRoute({
         return;
       }
       const scope = { storeId: workspace.store_id, outletId: workspace.outlet_id };
-      const [storeSettingsResult, commercialResult, fulfilmentResult] = await Promise.all([
+      const [storeSettingsResult, commercialResult, fulfilmentResult, serviceabilityResult] = await Promise.all([
         transport.api.readOperatorStoreSettings({ signal: lifecycle.signal }),
         transport.api.readCurrentCommercialConfiguration({
           scope,
@@ -154,7 +156,8 @@ export function OperatorSettingsRoute({
           scope,
           pageSize: 100,
           signal: lifecycle.signal
-        })
+        }),
+        transport.api.readOutletServiceability({ signal: lifecycle.signal })
       ]);
       if (lifecycle.signal.aborted) return;
       if (!storeSettingsResult.ok) {
@@ -181,17 +184,30 @@ export function OperatorSettingsRoute({
         });
         return;
       }
+      if (!serviceabilityResult.ok &&
+        serviceabilityResult.error.code !== "serviceability.policy_unready") {
+        setState({
+          kind: "error",
+          message: serviceabilityResult.error.title,
+          retryable: serviceabilityResult.error.retryable
+        });
+        return;
+      }
       if (
         storeSettingsResult.data.store_id !== scope.storeId ||
-        storeSettingsResult.data.outlet_id !== scope.outletId
+        storeSettingsResult.data.outlet_id !== scope.outletId ||
+        (serviceabilityResult.ok &&
+          (serviceabilityResult.data.store_id !== scope.storeId ||
+            serviceabilityResult.data.outlet_id !== scope.outletId))
       ) {
-        setState({ kind: "error", message: "The server returned a different store settings scope.", retryable: false });
+        setState({ kind: "error", message: "The server returned a different settings scope.", retryable: false });
         return;
       }
       setState({
         kind: "ready",
         commercial: commercialResult.data,
         fulfilmentTemplates: fulfilmentResult.data.items,
+        ...(serviceabilityResult.ok ? { serviceability: serviceabilityResult.data } : {}),
         scope,
         session: result.session,
         storeSettings: storeSettingsResult.data,
@@ -244,6 +260,7 @@ export function OperatorSettingsRoute({
     api={transport.api}
     initialCommercial={state.commercial}
     initialFulfilmentTemplates={state.fulfilmentTemplates}
+    initialServiceability={state.serviceability}
     initialStoreSettings={state.storeSettings}
     scope={state.scope}
     session={state.session}
@@ -257,6 +274,7 @@ export function OperatorSettingsView({
   api,
   initialCommercial,
   initialFulfilmentTemplates,
+  initialServiceability,
   initialStoreSettings,
   scope,
   session,
@@ -267,6 +285,7 @@ export function OperatorSettingsView({
   api: OperatorDashboardApiClient;
   initialCommercial: CommercialConfiguration;
   initialFulfilmentTemplates: OperatorFulfilmentWindowTemplate[];
+  initialServiceability?: ServiceabilityPolicy;
   initialStoreSettings: StoreSettings;
   scope: OperatorScope;
   session: OperatorSession;
@@ -277,7 +296,7 @@ export function OperatorSettingsView({
   const [commercial, setCommercial] = useState(initialCommercial);
   const [fulfilmentTemplates, setFulfilmentTemplates] = useState(initialFulfilmentTemplates);
   const [storeSettings, setStoreSettings] = useState(initialStoreSettings);
-  const [serviceabilityVersion, setServiceabilityVersion] = useState(0);
+  const [serviceabilityVersion, setServiceabilityVersion] = useState(initialServiceability?.version ?? 0);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState<"commercial" | "fulfilment" | "serviceability" | "store" | null>(null);
@@ -519,9 +538,9 @@ export function OperatorSettingsView({
           <h2>Serviceability radius</h2>
           <p>Use the confirmed outlet pin. Customers remain unserviceable until this policy is accepted by Core.</p>
         </div>
-        <label>Latitude<input name="latitude" inputMode="decimal" placeholder="9.5940000" required /></label>
-        <label>Longitude<input name="longitude" inputMode="decimal" placeholder="76.5238000" required /></label>
-        <label>Radius in metres<input name="radius" inputMode="numeric" defaultValue="5000" required /></label>
+        <label>Latitude<input name="latitude" inputMode="decimal" defaultValue={formatCoordinateE7(initialServiceability?.center_latitude_e7)} placeholder="9.5940000" required /></label>
+        <label>Longitude<input name="longitude" inputMode="decimal" defaultValue={formatCoordinateE7(initialServiceability?.center_longitude_e7)} placeholder="76.5238000" required /></label>
+        <label>Radius in metres<input name="radius" inputMode="numeric" defaultValue={initialServiceability?.delivery_radius_meters ?? 5000} required /></label>
         <label>Current policy version<input name="version" inputMode="numeric" value={serviceabilityVersion} onChange={(event) => setServiceabilityVersion(Number(event.target.value))} required /></label>
         <button className="action-button" type="submit" disabled={!canConfigureServiceability || busy !== null}>
           {busy === "serviceability" ? "Saving radius…" : "Save delivery radius"}
@@ -606,6 +625,11 @@ export function parseCoordinateE7(input: FormDataEntryValue | null, minimum: num
   const value = Number(input);
   const scaled = Math.round(value * 10_000_000);
   return Number.isSafeInteger(scaled) && value >= minimum && value <= maximum ? scaled : null;
+}
+
+function formatCoordinateE7(value?: number): string {
+  if (value === undefined) return "";
+  return (value / 10_000_000).toFixed(7).replace(/\.?0+$/, "");
 }
 
 function parseInteger(input: FormDataEntryValue | null, minimum: number, maximum: number): number | null {
