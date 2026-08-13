@@ -608,6 +608,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		authSessionContextRouteRecord(),
 		authDeviceBindingEnrollRouteRecord(),
 		authStepUpChallengeCreateRouteRecord(),
+		authTOTPEnrollmentStartRouteRecord(),
+		authTOTPEnrollmentConfirmRouteRecord(),
+		authTOTPEvidenceRouteRecord(),
 		authStepUpChallengeVerifyRouteRecord(),
 		authLogoutRouteRecord(),
 		authLogoutAllRouteRecord(),
@@ -2308,6 +2311,91 @@ func authStepUpChallengeCreateRouteRecord() RouteRecord {
 	record.KillSwitchAllowed = true
 	record.MobileImpactRequired = true
 	return normalizeRouteRecord(record)
+}
+
+func authTOTPEnrollmentStartRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/step-up/totp/enrollments", "startAuthTOTPEnrollment", "operator.owner", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "AuthTOTPEnrollmentStartRequest"
+	record.ResponseSchema = "AuthTOTPEnrollmentStartEnvelope"
+	record.Example = map[string]any{"enrollment_id": "00000000-0000-4000-8000-000000000000", "provisioning_uri": "otpauth://totp/Zapna%20Pilot", "expires_in_seconds": 300}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = authRouteMetadata(".step_up.totp.enrollment.start.v1")
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = authRouteMetadata(".step_up_challenge.actor_action.10m.v1")
+	record.AuditEvent = authRouteMetadata(".step_up.totp.enrollment_started")
+	record.ErrorCodes = authTOTPErrorCodes()
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "startAuthTOTPEnrollment"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
+	return normalizeRouteRecord(record)
+}
+
+func authTOTPEnrollmentConfirmRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/step-up/totp/enrollments/{enrollment_id}/confirm", "confirmAuthTOTPEnrollment", "operator.owner", AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "AuthTOTPEnrollmentConfirmRequest"
+	record.ResponseSchema = "AuthTOTPEnrollmentConfirmEnvelope"
+	record.Example = map[string]any{"state": "enrolled"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = authRouteMetadata(".step_up.totp.enrollment.confirm.v1")
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = authRouteMetadata(".step_up_proof_verify.challenge_ttl.v1")
+	record.AuditEvent = authRouteMetadata(".step_up.totp.enrolled")
+	record.ErrorCodes = authTOTPErrorCodes()
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "confirmAuthTOTPEnrollment"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
+	return normalizeRouteRecord(record)
+}
+
+func authTOTPEvidenceRouteRecord() RouteRecord {
+	record := baseRouteRecord(http.MethodPost, "/v1/auth/step-up/challenges/{challenge_id}/totp-evidence", "createAuthTOTPEvidence", authRouteMetadata(".step_up.challenge.verify"), AuthClassBearer, "tenant_member", false)
+	record.RequestSchema = "AuthTOTPEvidenceRequest"
+	record.ResponseSchema = "AuthTOTPEvidenceEnvelope"
+	record.Example = map[string]any{"proof_method": "totp", "proof_evidence_ref": "hmac-sha256:opaque"}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session_plus_fresh_totp"
+	record.TenantSource = TenantSourceObjectLookup
+	record.ObjectPredicate = "step_up_challenge"
+	record.Capabilities = []string{"action_registry_capability"}
+	record.IdempotencyScope = authRouteMetadata(".step_up.totp.evidence.v1")
+	record.IdempotencyStrategy = IdempotencyStrategyResourceRefresh
+	record.RateLimitPolicyKey = authRouteMetadata(".step_up_proof_verify.challenge_ttl.v1")
+	record.AuditEvent = authRouteMetadata(".step_up.totp.proof_created")
+	record.ErrorCodes = authTOTPErrorCodes()
+	record.GeneratedClientTag = "auth"
+	record.PackageExportName = "createAuthTOTPEvidence"
+	record.ForceUpgradeAllowed = true
+	record.KillSwitchAllowed = true
+	record.MobileImpactRequired = false
+	return normalizeRouteRecord(record)
+}
+
+func authTOTPErrorCodes() []string {
+	return []string{
+		"idempotency.key_missing",
+		"idempotency.key_invalid",
+		"request.invalid_json",
+		"request.body_too_large",
+		"request.validation_failed",
+		"auth.step_up_proof_invalid",
+		"auth.step_up_nonce_mismatch",
+		"auth.capability_denied",
+		"auth.provider_unavailable_fail_closed",
+		"auth.identity_session_invalid",
+		"auth.identity_adapter_unavailable",
+		"auth.audit_unavailable",
+		"rate.limit_exceeded",
+	}
 }
 
 func authStepUpChallengeVerifyRouteRecord() RouteRecord {

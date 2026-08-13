@@ -213,9 +213,13 @@ func (s *Store) LookupActiveDevice(ctx context.Context, actor ActorBinding, tena
 	if !proof.matchesStoredSecretHash(row.BindingSecretHash) {
 		return DevicePosture{DeviceBindingID: row.ID, Revoked: true}, denyDevice("proof_mismatch"), nil
 	}
-	return DevicePosture{DeviceBindingID: row.ID, Trusted: true}, allowAuthorization(AuditEventProtectedActionAllowed, map[string]any{
-		"device_posture": "active",
-	}), nil
+	return DevicePosture{
+			DeviceBindingID: row.ID,
+			ClientSurface:   strings.TrimSpace(row.ClientSurface),
+			Trusted:         true,
+		}, allowAuthorization(AuditEventProtectedActionAllowed, map[string]any{
+			"device_posture": "active",
+		}), nil
 }
 
 func (s *Store) UpdateDeviceStatus(ctx context.Context, actor ActorBinding, tenantID string, deviceBindingID string, status string, lastSeenAt time.Time) error {

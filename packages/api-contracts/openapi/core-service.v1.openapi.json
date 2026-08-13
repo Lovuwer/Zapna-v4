@@ -904,6 +904,210 @@
         ],
         "type": "object"
       },
+      "AuthTOTPEnrollmentConfirmEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEnrollmentConfirmEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuthTOTPEnrollmentConfirmResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEnrollmentConfirmRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEnrollmentConfirmRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "totp_code": {
+            "description": "Transient authenticator code. Never log or persist it.",
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "totp_code"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEnrollmentConfirmResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "enrolled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEnrollmentStartEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEnrollmentStartEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuthTOTPEnrollmentStartResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEnrollmentStartRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEnrollmentStartRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "AuthTOTPEnrollmentStartResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "enrollment_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "format": "int64",
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "provisioning_uri": {
+            "description": "Transient authenticator provisioning URI. Never log or persist it.",
+            "pattern": "^otpauth://totp/",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enrollment_id",
+          "provisioning_uri",
+          "expires_in_seconds"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEvidenceEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEvidenceEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AuthTOTPEvidenceResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEvidenceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/AuthTOTPEvidenceRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "challenge_nonce": {
+            "maxLength": 128,
+            "minLength": 16,
+            "type": "string"
+          },
+          "totp_code": {
+            "description": "Transient authenticator code. Never log or persist it.",
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_nonce",
+          "totp_code"
+        ],
+        "type": "object"
+      },
+      "AuthTOTPEvidenceResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "proof_evidence_ref": {
+            "maxLength": 256,
+            "minLength": 16,
+            "type": "string"
+          },
+          "proof_method": {
+            "enum": [
+              "totp"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "proof_method",
+          "proof_evidence_ref"
+        ],
+        "type": "object"
+      },
       "BindCatalogImportRowIdentityRequest": {
         "additionalProperties": false,
         "properties": {
@@ -19015,6 +19219,346 @@
         "x-zapna-tenant-source": "object_lookup"
       }
     },
+    "/v1/auth/step-up/challenges/{challenge_id}/totp-evidence": {
+      "post": {
+        "operationId": "createAuthTOTPEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Binding-Proof",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "challenge_nonce": "example",
+                "totp_code": "redacted_totp_code"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AuthTOTPEvidenceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "proof_evidence_ref": "example",
+                    "proof_method": "totp"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTOTPEvidenceEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.step_up_nonce_mismatch",
+                  "detail": "The challenge or token nonce does not match.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Step-up nonce mismatch",
+                  "type": "https://api.zapna.invalid/problems/auth.step_up_nonce_mismatch"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.provider_unavailable_fail_closed",
+                  "detail": "A required proof or risk provider is unavailable.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Provider unavailable",
+                  "type": "https://api.zapna.invalid/problems/auth.provider_unavailable_fail_closed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "createAuthTOTPEvidence",
+        "tags": [
+          "auth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "auth.step_up.totp.proof_created",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "action_registry_capability"
+        ],
+        "x-zapna-capability": "auth.step_up.challenge.verify",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.step_up_proof_invalid",
+          "auth.step_up_nonce_mismatch",
+          "auth.capability_denied",
+          "auth.provider_unavailable_fail_closed",
+          "auth.identity_session_invalid",
+          "auth.identity_adapter_unavailable",
+          "auth.audit_unavailable",
+          "rate.limit_exceeded"
+        ],
+        "x-zapna-example": {
+          "proof_evidence_ref": "hmac-sha256:opaque",
+          "proof_method": "totp"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "auth",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "auth.step_up.totp.evidence.v1",
+        "x-zapna-idempotency-strategy": "resource_refresh",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/auth",
+        "x-zapna-object-auth": "step_up_challenge",
+        "x-zapna-package-export": "createAuthTOTPEvidence",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.step_up_proof_verify.challenge_ttl.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "object_lookup"
+      }
+    },
     "/v1/auth/step-up/challenges/{challenge_id}/verify": {
       "post": {
         "operationId": "verifyAuthStepUpChallenge",
@@ -19374,6 +19918,675 @@
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",
         "x-zapna-tenant-source": "object_lookup"
+      }
+    },
+    "/v1/auth/step-up/totp/enrollments": {
+      "post": {
+        "operationId": "startAuthTOTPEnrollment",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Binding-Proof",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "$schema": "https://api.zapna.invalid/schemas/AuthTOTPEnrollmentStartRequest.json"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AuthTOTPEnrollmentStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "enrollment_id": "00000000-0000-4000-8000-000000000000",
+                    "expires_in_seconds": 1,
+                    "provisioning_uri": "example"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTOTPEnrollmentStartEnvelope"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.step_up_nonce_mismatch",
+                  "detail": "The challenge or token nonce does not match.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Step-up nonce mismatch",
+                  "type": "https://api.zapna.invalid/problems/auth.step_up_nonce_mismatch"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.provider_unavailable_fail_closed",
+                  "detail": "A required proof or risk provider is unavailable.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Provider unavailable",
+                  "type": "https://api.zapna.invalid/problems/auth.provider_unavailable_fail_closed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "startAuthTOTPEnrollment",
+        "tags": [
+          "auth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "auth.step_up.totp.enrollment_started",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "operator.owner"
+        ],
+        "x-zapna-capability": "operator.owner",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.step_up_proof_invalid",
+          "auth.step_up_nonce_mismatch",
+          "auth.capability_denied",
+          "auth.provider_unavailable_fail_closed",
+          "auth.identity_session_invalid",
+          "auth.identity_adapter_unavailable",
+          "auth.audit_unavailable",
+          "rate.limit_exceeded"
+        ],
+        "x-zapna-example": {
+          "enrollment_id": "00000000-0000-4000-8000-000000000000",
+          "expires_in_seconds": 300,
+          "provisioning_uri": "otpauth://totp/Zapna%20Pilot"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "auth",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "auth.step_up.totp.enrollment.start.v1",
+        "x-zapna-idempotency-strategy": "resource_refresh",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/auth",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "startAuthTOTPEnrollment",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.step_up_challenge.actor_action.10m.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/auth/step-up/totp/enrollments/{enrollment_id}/confirm": {
+      "post": {
+        "operationId": "confirmAuthTOTPEnrollment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "enrollment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Binding-Proof",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 16,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "totp_code": "redacted_totp_code"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/AuthTOTPEnrollmentConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "state": "enrolled"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTOTPEnrollmentConfirmEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.identity_session_invalid",
+                  "detail": "Identity session evidence is missing, expired, revoked, downgraded, or ambiguous.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Identity session invalid",
+                  "type": "https://api.zapna.invalid/problems/auth.identity_session_invalid"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.step_up_nonce_mismatch",
+                  "detail": "The challenge or token nonce does not match.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Step-up nonce mismatch",
+                  "type": "https://api.zapna.invalid/problems/auth.step_up_nonce_mismatch"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.provider_unavailable_fail_closed",
+                  "detail": "A required proof or risk provider is unavailable.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Provider unavailable",
+                  "type": "https://api.zapna.invalid/problems/auth.provider_unavailable_fail_closed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "confirmAuthTOTPEnrollment",
+        "tags": [
+          "auth"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "auth.step_up.totp.enrolled",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "operator.owner"
+        ],
+        "x-zapna-capability": "operator.owner",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.step_up_proof_invalid",
+          "auth.step_up_nonce_mismatch",
+          "auth.capability_denied",
+          "auth.provider_unavailable_fail_closed",
+          "auth.identity_session_invalid",
+          "auth.identity_adapter_unavailable",
+          "auth.audit_unavailable",
+          "rate.limit_exceeded"
+        ],
+        "x-zapna-example": {
+          "state": "enrolled"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "auth",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "auth.step_up.totp.enrollment.confirm.v1",
+        "x-zapna-idempotency-strategy": "resource_refresh",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/auth",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "confirmAuthTOTPEnrollment",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "auth.step_up_proof_verify.challenge_ttl.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
       }
     },
     "/v1/catalog-import/rows/{decision_id}": {

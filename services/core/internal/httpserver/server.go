@@ -66,6 +66,8 @@ type Options struct {
 	SessionService                                authstepup.SessionAPI
 	DeviceBindingEnrollmentService                authstepup.DeviceBindingEnrollmentAPI
 	StepUpChallengeService                        authstepup.StepUpChallengeAPI
+	TOTPService                                   authstepup.TOTPAPI
+	StepUpRouteSecurityResolver                   RouteSecurityResolver
 	SupportRecoveryService                        authstepup.SupportRecoveryAPI
 	IdempotencyStore                              idempotency.Store
 	IdempotencyAuditWriter                        audit.Writer
@@ -1183,7 +1185,39 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		runtimeControlEvidence(runtimeControlObject, "auth_target_guard"),
 		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
 	)
-	router.Post("/v1/auth/step-up/challenges", withRouteLifecycle(challengeRecord, options, withRouteSecurityControls(challengeRecord, options, routeLimiter, challengeHandler.Create)))
+	stepUpRouteOptions := options
+	if options.StepUpRouteSecurityResolver != nil {
+		stepUpRouteOptions.RouteSecurityResolver = options.StepUpRouteSecurityResolver
+	} else if options.Environment == api.EnvironmentProduction {
+		stepUpRouteOptions.RouteSecurityResolver = sourceTruthGuardrailMissingRouteSecurityResolver
+	}
+	router.Post("/v1/auth/step-up/challenges", withAuthenticatedRouteLifecycleAndSecurity(challengeRecord, stepUpRouteOptions, routeLimiter, challengeHandler.Create))
+	totpHandler := authstepup.NewTOTPHTTPHandler(options.TOTPService)
+	totpEnrollmentStartRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/step-up/totp/enrollments")]
+	registerRuntimeRouteControls(controlPlan, totpEnrollmentStartRecord,
+		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "resource_refresh_no_secret_response_storage"),
+		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
+	)
+	router.Post("/v1/auth/step-up/totp/enrollments", withRouteLifecycle(totpEnrollmentStartRecord, stepUpRouteOptions, withRouteSecurityControls(totpEnrollmentStartRecord, stepUpRouteOptions, routeLimiter, totpHandler.StartEnrollment)))
+	totpEnrollmentConfirmRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/step-up/totp/enrollments/{enrollment_id}/confirm")]
+	registerRuntimeRouteControls(controlPlan, totpEnrollmentConfirmRecord,
+		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "resource_refresh_no_secret_response_storage"),
+		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
+	)
+	router.Post("/v1/auth/step-up/totp/enrollments/{enrollment_id}/confirm", withRouteLifecycle(totpEnrollmentConfirmRecord, stepUpRouteOptions, withRouteSecurityControls(totpEnrollmentConfirmRecord, stepUpRouteOptions, routeLimiter, totpHandler.ConfirmEnrollment)))
+	totpEvidenceRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/step-up/challenges/{challenge_id}/totp-evidence")]
+	registerRuntimeRouteControls(controlPlan, totpEvidenceRecord,
+		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),
+		runtimeControlEvidence(runtimeControlRateLimit, "auth_service_rate_policy"),
+		runtimeControlEvidence(runtimeControlIdempotency, "resource_refresh_no_session_response_storage"),
+		runtimeControlEvidence(runtimeControlObject, "auth_step_up_challenge_binding"),
+		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
+	)
+	router.Post("/v1/auth/step-up/challenges/{challenge_id}/totp-evidence", withRouteLifecycle(totpEvidenceRecord, stepUpRouteOptions, withRouteSecurityControls(totpEvidenceRecord, stepUpRouteOptions, routeLimiter, totpHandler.CreateEvidence)))
 	challengeVerifyRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/step-up/challenges/{challenge_id}/verify")]
 	registerRuntimeRouteControls(controlPlan, challengeVerifyRecord,
 		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),
@@ -1192,7 +1226,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 		runtimeControlEvidence(runtimeControlObject, "auth_target_guard"),
 		runtimeControlEvidence(runtimeControlAudit, "auth_required_audit"),
 	)
-	router.Post("/v1/auth/step-up/challenges/{challenge_id}/verify", withRouteLifecycle(challengeVerifyRecord, options, withRouteSecurityControls(challengeVerifyRecord, options, routeLimiter, challengeHandler.Verify)))
+	router.Post("/v1/auth/step-up/challenges/{challenge_id}/verify", withAuthenticatedRouteLifecycleAndSecurity(challengeVerifyRecord, stepUpRouteOptions, routeLimiter, challengeHandler.Verify))
 	logoutRecord := routeRecords[routeKey(http.MethodPost, "/v1/auth/logout")]
 	registerRuntimeRouteControls(controlPlan, logoutRecord,
 		runtimeControlEvidence(runtimeControlTenant, "auth_adapter_context"),
@@ -2141,6 +2175,16 @@ func withAdminRouteControls(record api.RouteRecord, options Options, limiter *ra
 }
 
 func withRouteSecurityControls(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
+	handler := withRouteSecurityControlsAfterAuthorization(record, options, limiter, next)
+	// Wrappers execute outermost last; keep tenant authorization outside rate
+	// limiting so actor:tenant buckets can use the resolved security context.
+	if runtimeRouteRequiresAuthorization(record) {
+		handler = withRouteTenantAuthorization(record, options, handler)
+	}
+	return handler
+}
+
+func withRouteSecurityControlsAfterAuthorization(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
 	handler := next
 	if runtimeRouteRequiresIdempotency(record) {
 		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
@@ -2164,12 +2208,13 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 			return routeRateLimitBucketKey(policy, record, r)
 		}, handler)
 	}
-	// Wrappers execute outermost last; keep tenant authorization outside rate
-	// limiting so actor:tenant buckets can use the resolved security context.
-	if runtimeRouteRequiresAuthorization(record) {
-		handler = withRouteTenantAuthorization(record, options, handler)
-	}
 	return handler
+}
+
+func withAuthenticatedRouteLifecycleAndSecurity(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
+	handler := withRouteSecurityControlsAfterAuthorization(record, options, limiter, next)
+	handler = withRouteLifecycle(record, options, handler)
+	return withRouteTenantAuthorization(record, options, handler)
 }
 
 func catalogReadScopeFromRouteSecurity(r *http.Request) (catalog.PublishedReadScope, error) {
@@ -3133,9 +3178,13 @@ func registerAdminRoutes(router chi.Router, routeRecords map[string]api.RouteRec
 func withRouteLifecycle(record api.RouteRecord, options Options, next http.HandlerFunc) http.HandlerFunc {
 	decision := lifecycleDecision(record, options)
 	route := routeContext(record)
-	route.RequireMobileHeaders = route.MobileImpactRequired && options.Environment == api.EnvironmentProduction && !mobileContextFromQueryAllowed(route.Pattern)
 	provider := compatibilityDecisionProvider(options)
 	return func(w http.ResponseWriter, r *http.Request) {
+		requestRoute := route
+		requestRoute.RequireMobileHeaders = requestRoute.MobileImpactRequired &&
+			options.Environment == api.EnvironmentProduction &&
+			!mobileContextFromQueryAllowed(requestRoute.Pattern) &&
+			!authenticatedOperatorWebCompatibilityRequest(r, record)
 		startedAt := time.Now()
 		r, telemetryState := withStorefrontRouteTelemetryState(r)
 		r = r.WithContext(authstepup.ContextWithRouteTelemetryRecorder(r.Context(), func(identity authstepup.RouteTelemetryIdentity) {
@@ -3143,12 +3192,12 @@ func withRouteLifecycle(record api.RouteRecord, options Options, next http.Handl
 		}))
 		tracker := &statusTrackingResponseWriter{ResponseWriter: w}
 		recordStorefrontRouteBoundaryTraces(w, r, record)
-		recordRouteMatchTrace(w, r, route, decision)
+		recordRouteMatchTrace(w, r, requestRoute, decision)
 		recordRouteLifecycleTrace(w, r, decision, clientSurfaceFromRequest(r))
 		handler := apiversioning.LifecycleMiddleware(decision, func() string {
 			return requestIDFromResponse(w)
 		})(http.HandlerFunc(next))
-		apiversioning.ProtectedRouteGuard(route, provider, func() string {
+		apiversioning.ProtectedRouteGuard(requestRoute, provider, func() string {
 			return requestIDFromResponse(w)
 		})(handler).ServeHTTP(tracker, r)
 		status := tracker.status
@@ -3172,6 +3221,21 @@ func withRouteLifecycle(record api.RouteRecord, options Options, next http.Handl
 				ClientSurface: clientSurface,
 			})
 		}
+	}
+}
+
+func authenticatedOperatorWebCompatibilityRequest(r *http.Request, record api.RouteRecord) bool {
+	if r == nil {
+		return false
+	}
+	switch record.OperationID {
+	case "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
+		security, ok := storefrontRouteSecurityContext(r)
+		return ok &&
+			security.AuthContext.ActorType == authstepup.ActorTypeTenantMember &&
+			strings.TrimSpace(security.AuthContext.ClientSurface) == authstepup.OperatorWebClientSurface
+	default:
+		return false
 	}
 }
 

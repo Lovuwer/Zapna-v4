@@ -67,7 +67,8 @@ export function createOperatorTotpApi(
           "Accept": "application/json",
           "Content-Type": "application/json",
           "Idempotency-Key": idempotencyKey,
-          "X-Device-Binding-Proof": deviceProof
+          "X-Device-Binding-Proof": deviceProof,
+          "X-Zapna-Client-Surface": "operator_web"
         },
         body: JSON.stringify(body),
         signal

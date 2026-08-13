@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/api"
@@ -740,6 +741,121 @@ func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.
 	}
 }
 
+type stepUpRouteStoreStub struct {
+	record authstepup.StepUpChallengeRecord
+	err    error
+}
+
+func (s *stepUpRouteStoreStub) LoadStepUpChallengeForVerify(_ context.Context, _ authstepup.StepUpChallengeVerifyLookup) (authstepup.StepUpChallengeRecord, error) {
+	return s.record, s.err
+}
+
+func (*stepUpRouteStoreStub) RecordStepUpTokenIssue(context.Context, authstepup.StepUpTokenIssueRecord, audit.SecurityEvent, authstepup.StepUpChallengeIdempotencyCompletion) error {
+	return nil
+}
+
+func (*stepUpRouteStoreStub) RecordStepUpProofVerifyDenial(context.Context, string, string, audit.SecurityEvent, authstepup.StepUpChallengeIdempotencyCompletion) error {
+	return nil
+}
+
+type stepUpRouteRegistryStub struct {
+	action authstepup.StepUpAction
+}
+
+func (s stepUpRouteRegistryStub) LookupStepUpAction(context.Context, string) (authstepup.StepUpAction, authstepup.AuthorizationDecision, error) {
+	return s.action, authstepup.AuthorizationDecision{Allowed: true}, nil
+}
+
+func TestProductionStepUpRouteSecurityResolverBindsExactChallengeAuthority(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+		capability  = "commercial.configuration.activate"
+	)
+	session := &visibilityRouteAuthSessionStub{response: authstepup.RouteAuthContextResponse{Context: authstepup.AuthContext{
+		ActorID:   actorID,
+		ActorType: authstepup.ActorTypeTenantMember,
+		TenantID:  tenantID,
+		Capabilities: authstepup.CapabilitySnapshot{Capabilities: []string{
+			capability,
+		}},
+	}}}
+	store := &stepUpRouteStoreStub{record: authstepup.StepUpChallengeRecord{
+		ID: challengeID, ActorID: actorID, TenantID: tenantID,
+		ActionKey:  authstepup.StepUpActionCommercialConfigurationActivate,
+		Capability: capability,
+	}}
+	challenges := &authstepup.StepUpChallengeService{
+		TokenStore: store,
+		Registry: stepUpRouteRegistryStub{action: authstepup.StepUpAction{
+			ActionKey:  authstepup.StepUpActionCommercialConfigurationActivate,
+			Capability: capability,
+			Enabled:    true,
+		}},
+	}
+	resolver := productionStepUpRouteSecurityResolver(session, challenges)
+	if resolver == nil {
+		t.Fatal("production step-up resolver must be configured")
+	}
+	createRecord := routeRecordByOperationForTest(t, "createAuthStepUpChallenge")
+	createRequest := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges",
+		strings.NewReader(`{"action_key":"commercial_configuration_activate"}`),
+	)
+	createRequest.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	createRequest.Header.Set("X-Device-Binding-Proof", "v1:device:proof")
+	createSecurity, err := resolver(createRequest, createRecord)
+	if err != nil {
+		t.Fatalf("resolve step-up create security with initial-owner grants: %v", err)
+	}
+	if !createSecurity.Actor.HasCapability(createRecord.Capability) {
+		t.Fatalf("dynamic action validation must project route-local meta capability: %#v", createSecurity.Actor.Capabilities)
+	}
+	session.response.Context.ActorType = authstepup.ActorTypeCustomer
+	customerSecurity, err := resolver(createRequest, createRecord)
+	if err != nil {
+		t.Fatalf("resolve shared step-up create for customer: %v", err)
+	}
+	if customerSecurity.Actor.Type != string(authstepup.ActorTypeCustomer) {
+		t.Fatalf("customer step-up actor type = %q", customerSecurity.Actor.Type)
+	}
+	enrollmentRecord := routeRecordByOperationForTest(t, "startAuthTOTPEnrollment")
+	if _, err := resolver(createRequest, enrollmentRecord); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("customer TOTP enrollment error = %v, want capability denial", err)
+	}
+	session.response.Context.ActorType = authstepup.ActorTypeTenantMember
+
+	record := routeRecordByOperationForTest(t, "createAuthTOTPEvidence")
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/step-up/challenges/"+challengeID+"/totp-evidence", nil)
+	routeContext := chi.NewRouteContext()
+	routeContext.URLParams.Add("challenge_id", challengeID)
+	request = request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:device:proof")
+
+	security, err := resolver(request, record)
+	if err != nil {
+		t.Fatalf("resolve step-up security: %v", err)
+	}
+	if security.Actor.ID != actorID || security.Actor.TenantID != tenantID ||
+		security.Object.ID != challengeID || security.Object.TenantID != tenantID ||
+		security.Object.OwnerActorID != actorID {
+		t.Fatalf("step-up security = %#v", security)
+	}
+
+	store.record.TenantID = "99999999-9999-4999-8999-999999999999"
+	if _, err := resolver(request, record); err == nil {
+		t.Fatal("cross-tenant challenge must be denied")
+	}
+	store.record.TenantID = tenantID
+	store.record.Capability = "commercial.configuration.read"
+	if _, err := resolver(request, record); !errors.Is(err, authz.ErrCapabilityMissing) {
+		t.Fatalf("mismatched challenge action error = %v", err)
+	}
+}
+
 func TestProductionOperatorWorkspaceAcceptsImportCapableNonOwner(t *testing.T) {
 	const tenantID = "11111111-1111-4111-8111-111111111111"
 	const actorID = "44444444-4444-4444-8444-444444444444"
@@ -1403,15 +1519,19 @@ func TestProductionHandlerWiresSessionServiceWhenAuthConfigPresent(t *testing.T)
 		typed.KratosRevoker == nil {
 		t.Fatalf("production session service must wire protected guard, guard metrics, proof verifier, target loader, and Kratos revoker, got %#v", service)
 	}
-	if service := newProductionStepUpChallengeService(config); service == nil {
+	challengeService := newProductionStepUpChallengeService(config)
+	if challengeService == nil {
 		t.Fatalf("production step-up challenge service is nil when auth DB, HMAC, and Kratos public URL are configured")
-	} else if typed, ok := service.(*authstepup.StepUpChallengeService); !ok ||
+	} else if typed, ok := challengeService.(*authstepup.StepUpChallengeService); !ok ||
 		typed.Metrics == nil ||
 		typed.ProofEvidenceVerifier == nil ||
 		typed.TokenStore == nil ||
 		typed.TokenSigner == nil ||
 		!typed.ReferenceHasher.Available() {
-		t.Fatalf("production step-up challenge service must wire latency metrics, proof verifier, token store, signer, and hasher, got %#v", service)
+		t.Fatalf("production step-up challenge service must wire latency metrics, proof verifier, token store, signer, and hasher, got %#v", challengeService)
+	}
+	if service := newProductionTOTPService(config, challengeService); service == nil {
+		t.Fatalf("production TOTP service is nil when step-up and Kratos HTTPS authority are configured")
 	}
 }
 

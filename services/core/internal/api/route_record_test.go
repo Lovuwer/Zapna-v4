@@ -779,6 +779,26 @@ func TestDeviceBindingEnrollmentDerivesCustomerOrOwnerAuthorityInsideHandler(t *
 	}
 }
 
+func TestOperatorWebTOTPAndSharedStepUpCompatibilityContracts(t *testing.T) {
+	for _, record := range []RouteRecord{
+		authTOTPEnrollmentStartRouteRecord(),
+		authTOTPEnrollmentConfirmRouteRecord(),
+		authTOTPEvidenceRouteRecord(),
+	} {
+		if record.MobileImpactRequired {
+			t.Fatalf("%s must accept the operator-web header contract", record.OperationID)
+		}
+	}
+	for _, record := range []RouteRecord{
+		authStepUpChallengeCreateRouteRecord(),
+		authStepUpChallengeVerifyRouteRecord(),
+	} {
+		if !record.MobileImpactRequired {
+			t.Fatalf("%s must retain mobile compatibility enforcement for shared callers", record.OperationID)
+		}
+	}
+}
+
 func TestV2050CatalogRouteRegistrySeedMatchesRuntimeContract(t *testing.T) {
 	const migrationName = "202608030050_v2_050_catalog_route_registry.sql"
 	migrationPath := filepath.Join("..", "..", "migrations", migrationName)

@@ -24,6 +24,8 @@ selfservice:
   methods:
     password:
       enabled: true
+    totp:
+      enabled: true
     code:
       passwordless_enabled: true
       mfa_enabled: false

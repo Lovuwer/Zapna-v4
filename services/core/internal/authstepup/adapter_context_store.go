@@ -608,6 +608,7 @@ func (s *AdapterContextService) authContext(request AdapterContextRequest, actor
 		KratosSessionIDHash: s.ReferenceHasher.KratosSessionHash(request.Evidence.RawKratosSessionID),
 		SessionID:           sessionID,
 		DeviceBindingID:     firstNonEmpty(device.DeviceBindingID, request.DeviceBindingID),
+		ClientSurface:       strings.TrimSpace(device.ClientSurface),
 		AssuranceLevel:      request.Evidence.AssuranceLevel,
 		ProofMethods:        append([]ProofMethod(nil), request.Evidence.ActiveMethods...),
 		Capabilities:        capabilities,

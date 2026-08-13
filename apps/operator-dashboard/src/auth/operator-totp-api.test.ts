@@ -70,6 +70,7 @@ describe("operator TOTP Core facade", () => {
 
     expect(requests.map((request) => ({
       credentials: request.credentials,
+      clientSurface: request.headers.get("X-Zapna-Client-Surface"),
       deviceProof: request.headers.get("X-Device-Binding-Proof"),
       idempotencyKey: request.headers.get("Idempotency-Key"),
       method: request.method,
@@ -77,6 +78,7 @@ describe("operator TOTP Core facade", () => {
     }))).toEqual([
       {
         credentials: "include",
+        clientSurface: "operator_web",
         deviceProof: "v1:device:secret",
         idempotencyKey: "totp-enrollment-start",
         method: "POST",
@@ -84,6 +86,7 @@ describe("operator TOTP Core facade", () => {
       },
       {
         credentials: "include",
+        clientSurface: "operator_web",
         deviceProof: "v1:device:secret",
         idempotencyKey: "totp-enrollment-confirm",
         method: "POST",
@@ -91,6 +94,7 @@ describe("operator TOTP Core facade", () => {
       },
       {
         credentials: "include",
+        clientSurface: "operator_web",
         deviceProof: "v1:device:secret",
         idempotencyKey: "totp-challenge-evidence",
         method: "POST",

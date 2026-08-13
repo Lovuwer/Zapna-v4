@@ -736,6 +736,10 @@ test("production provider configuration is file-backed and same-origin", async (
   const compose = parse(await readFile(activeComposePath, "utf8"));
   const report = verifyComposeModel(compose);
   const nginx = await readFile(join(repoRoot, "infra/v2-029-upload-evidence/nginx/nginx.conf"), "utf8");
+  const kratos = parse(await readFile(join(repoRoot, "infra/v2-029-upload-evidence/kratos/kratos.template.yaml"), "utf8"));
+  const identitySchema = JSON.parse(
+    await readFile(join(repoRoot, "infra/v2-026-docker-evidence/kratos/identity.schema.json"), "utf8"),
+  );
   assert.equal(report.checks.find((check) => check.rule_id === "provider.configuration_contract")?.ok, true, JSON.stringify(report));
   assert.equal(compose.services.core.environment.ZAPNA_CORE_KRATOS_PUBLIC_URL, "https://kratos:4433");
   assert.equal(compose.services.core.environment.ZAPNA_CORE_MSG91_OTP_AUTH_KEY_FILE, "/run/secrets/msg91_auth_key");
@@ -773,6 +777,11 @@ test("production provider configuration is file-backed and same-origin", async (
   }
   assert.match(nginx, /location \^~ \/self-service\//);
   assert.match(nginx, /proxy_pass https:\/\/zapna_kratos_public/);
+  assert.equal(kratos.selfservice.methods.totp.enabled, true);
+  assert.equal(
+    identitySchema.properties.traits.properties.phone["ory.sh/kratos"].credentials.totp.account_name,
+    true,
+  );
 });
 
 test("every service mount exactly matches its executable file-secret consumers", async () => {

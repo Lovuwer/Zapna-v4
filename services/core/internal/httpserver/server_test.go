@@ -658,13 +658,35 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 		},
 	}}
 	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
 		StepUpChallengeService: service,
 		IdempotencyStore:       idempotency.NewMemoryStore(),
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			const tenantID = "11111111-1111-4111-8111-111111111111"
+			const actorID = "22222222-2222-4222-8222-222222222222"
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
 	})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/step-up/challenges/"+challengeID+"/verify", strings.NewReader(`{"proof_method":"otp","proof_evidence_ref":"kratos-proof-ref","challenge_nonce":"AAAAAAAAAAAAAAAAAAAAAA"}`))
 	request.Header.Set(api.RequestIDHeader, "11111111-1111-4111-8111-111111111111")
 	request.Header.Set("Authorization", "Bearer kratos-session")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
 	request.Header.Set("X-Zapna-Challenge-TTL-Seconds", "180")
 	request.Header.Set(idempotency.Header, "idem-verify-route-001")
 	response := httptest.NewRecorder()
@@ -679,6 +701,99 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 	}
 	if service.verifyLast.RawSessionEvidence != "Bearer kratos-session" {
 		t.Fatalf("session evidence = %q", service.verifyLast.RawSessionEvidence)
+	}
+
+}
+
+func TestSharedStepUpMobileSessionCannotSpoofOperatorWebCompatibility(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+	)
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: &fakeStepUpChallengeAPI{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "customer", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeCustomer, TenantID: tenantID,
+					ClientSurface: authstepup.CustomerAppClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges/"+challengeID+"/verify",
+		strings.NewReader(`{"proof_method":"otp","proof_evidence_ref":"kratos-proof-ref","challenge_nonce":"AAAAAAAAAAAAAAAAAAAAAA"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set("X-Zapna-Client-Surface", authstepup.OperatorWebClientSurface)
+	request.Header.Set(idempotency.Header, "idem-verify-route-002")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	assertProblem(t, response, http.StatusBadRequest, "api.invalid_version_policy_request")
+}
+
+func TestOperatorWebTOTPEnrollmentUsesDedicatedProductionResolverWithoutMobileHeaders(t *testing.T) {
+	service := &fakeTOTPAPI{startResponse: authstepup.TOTPEnrollmentStartResponse{
+		EnrollmentID:     "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		ProvisioningURI:  "otpauth://totp/Zapna%20Pilot?secret=REDACTED&issuer=Zapna",
+		ExpiresInSeconds: 300,
+	}}
+	resolverCalls := 0
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment: api.EnvironmentProduction,
+		TOTPService: service,
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			resolverCalls++
+			const tenantID = "11111111-1111-4111-8111-111111111111"
+			const actorID = "22222222-2222-4222-8222-222222222222"
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: tenantID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/totp/enrollments",
+		strings.NewReader(`{}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(idempotency.Header, "operator-totp-enrollment-0001")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated || service.startCalls != 1 || resolverCalls != 1 {
+		t.Fatalf("status/body/service/resolver = %d %s %d %d", response.Code, response.Body.String(), service.startCalls, resolverCalls)
 	}
 }
 
@@ -4310,6 +4425,24 @@ type fakeStepUpChallengeAPI struct {
 	verifyErr      error
 	createLast     authstepup.StepUpChallengeRequest
 	verifyLast     authstepup.StepUpChallengeVerifyRequest
+}
+
+type fakeTOTPAPI struct {
+	startResponse authstepup.TOTPEnrollmentStartResponse
+	startCalls    int
+}
+
+func (s *fakeTOTPAPI) StartEnrollment(context.Context, authstepup.TOTPRequestContext) (authstepup.TOTPEnrollmentStartResponse, error) {
+	s.startCalls++
+	return s.startResponse, nil
+}
+
+func (*fakeTOTPAPI) ConfirmEnrollment(context.Context, authstepup.TOTPRequestContext, string, string) (authstepup.TOTPEnrollmentConfirmResponse, error) {
+	return authstepup.TOTPEnrollmentConfirmResponse{State: "enrolled"}, nil
+}
+
+func (*fakeTOTPAPI) CreateEvidence(context.Context, authstepup.TOTPRequestContext, string, string, string) (authstepup.TOTPEvidenceResponse, error) {
+	return authstepup.TOTPEvidenceResponse{ProofMethod: string(authstepup.ProofMethodTOTP), ProofEvidenceRef: "hmac-sha256:opaque"}, nil
 }
 
 func (s *fakeStepUpChallengeAPI) CreateStepUpChallenge(_ context.Context, request authstepup.StepUpChallengeRequest) (authstepup.StepUpChallengeResponse, error) {

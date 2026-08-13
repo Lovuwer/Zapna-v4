@@ -783,6 +783,9 @@ func productionHTTPOptionsWithRuntime(
 			},
 		}
 	}
+	stepUpChallengeService := newProductionStepUpChallengeService(config)
+	totpService := newProductionTOTPService(config, stepUpChallengeService)
+	stepUpRouteSecurityResolver := productionStepUpRouteSecurityResolver(sessionService, stepUpChallengeService)
 	return httpserver.Options{
 		Environment:                config.Environment,
 		Listener:                   config.Listener,
@@ -862,7 +865,9 @@ func productionHTTPOptionsWithRuntime(
 		OTPService:                                    otpService,
 		SessionService:                                sessionService,
 		DeviceBindingEnrollmentService:                deviceBindingEnrollmentService,
-		StepUpChallengeService:                        newProductionStepUpChallengeService(config),
+		StepUpChallengeService:                        stepUpChallengeService,
+		TOTPService:                                   totpService,
+		StepUpRouteSecurityResolver:                   stepUpRouteSecurityResolver,
 		SupportRecoveryService:                        newProductionSupportRecoveryService(config),
 		IdempotencyStore:                              newProductionIdempotencyStore(config),
 		IdempotencyAuditWriter:                        newProductionAuditWriter(config),
@@ -2258,6 +2263,148 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		SecurityEventWriter: postgresAudit,
 		Metrics:             productionStepUpChallengeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
+	}
+}
+
+func newProductionTOTPService(
+	config runtimeConfig,
+	challengeAPI authstepup.StepUpChallengeAPI,
+) authstepup.TOTPAPI {
+	challenges, ok := challengeAPI.(*authstepup.StepUpChallengeService)
+	if !ok || challenges == nil || strings.TrimSpace(config.KratosPublicURL) == "" {
+		return nil
+	}
+	client, err := newKratosRuntimeHTTPClient(config)
+	if err != nil {
+		log.Printf("V2-026 TOTP HTTPS client unavailable")
+		return nil
+	}
+	return &authstepup.TOTPService{
+		Challenges: challenges,
+		Provider: authstepup.KratosTOTPProvider{
+			PublicURL: config.KratosPublicURL,
+			Client:    client,
+			Now:       func() time.Time { return time.Now().UTC() },
+		},
+	}
+}
+
+func productionStepUpRouteSecurityResolver(
+	sessionService authstepup.SessionAPI,
+	challengeAPI authstepup.StepUpChallengeAPI,
+) httpserver.RouteSecurityResolver {
+	authenticator, ok := sessionService.(routeAuthContextService)
+	challenges, challengeOK := challengeAPI.(*authstepup.StepUpChallengeService)
+	if !ok || authenticator == nil || !challengeOK || challenges == nil || challenges.Registry == nil {
+		return nil
+	}
+	store := challenges.TokenStore
+	if store == nil {
+		store, _ = challenges.Store.(authstepup.StepUpTokenIssueStore)
+	}
+	if store == nil {
+		return nil
+	}
+	return func(r *http.Request, record api.RouteRecord) (httpserver.RouteSecurityContext, error) {
+		switch record.OperationID {
+		case "createAuthStepUpChallenge",
+			"startAuthTOTPEnrollment",
+			"confirmAuthTOTPEnrollment",
+			"createAuthTOTPEvidence",
+			"verifyAuthStepUpChallenge":
+		default:
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		response, err := authenticator.RouteAuthContext(r.Context(), authstepup.RouteAuthContextRequest{
+			Method:             r.Method,
+			Path:               record.Path,
+			RawQuery:           r.URL.RawQuery,
+			RequestID:          requestID,
+			CorrelationID:      r.Header.Get("X-Correlation-ID"),
+			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
+			RawSessionEvidence: catalogReadSessionEvidence(r),
+			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
+			ClientSurface:      catalogReadClientSurface(r),
+			Operation:          record.OperationID,
+		})
+		if err != nil {
+			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
+		}
+		context := response.Context
+		tenantID := strings.TrimSpace(context.TenantID)
+		actorID := strings.TrimSpace(context.ActorID)
+		actor := authz.Actor{
+			ID: actorID, Type: string(context.ActorType), TenantID: tenantID,
+			Capabilities:        append([]string(nil), context.Capabilities.Capabilities...),
+			MembershipTenantIDs: []string{tenantID},
+		}
+		if tenantID == "" || actorID == "" {
+			return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+		}
+		switch record.OperationID {
+		case "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
+			if context.ActorType != authstepup.ActorTypeCustomer &&
+				context.ActorType != authstepup.ActorTypeTenantMember {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		default:
+			if context.ActorType != authstepup.ActorTypeTenantMember {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		}
+		object := authz.Object{
+			ID: record.OperationID, Type: record.ObjectPredicate, TenantID: tenantID,
+			OwnerActorID: actorID, Exists: true,
+		}
+		switch record.OperationID {
+		case "startAuthTOTPEnrollment", "confirmAuthTOTPEnrollment":
+			if authz.RequireCapability(actor, record.Capability) != nil {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+		case "createAuthStepUpChallenge":
+			actionKey := requestJSONFields(r, "action_key")["action_key"]
+			action, decision, err := challenges.Registry.LookupStepUpAction(r.Context(), actionKey)
+			if err != nil ||
+				!decision.Allowed ||
+				action.ActionKey != actionKey ||
+				!actor.HasCapability(action.Capability) {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+			actor.Capabilities = append(actor.Capabilities, record.Capability)
+		case "createAuthTOTPEvidence", "verifyAuthStepUpChallenge":
+			challengeID := strings.TrimSpace(chi.URLParam(r, "challenge_id"))
+			challenge, err := store.LoadStepUpChallengeForVerify(r.Context(), authstepup.StepUpChallengeVerifyLookup{
+				TenantID: tenantID, ChallengeID: challengeID, RequestID: requestID, ActorID: actorID,
+			})
+			if err != nil ||
+				challenge.ID != challengeID ||
+				challenge.TenantID != tenantID ||
+				challenge.ActorID != actorID {
+				return httpserver.RouteSecurityContext{}, errors.New("object.not_found")
+			}
+			action, decision, err := challenges.Registry.LookupStepUpAction(r.Context(), challenge.ActionKey)
+			if err != nil ||
+				!decision.Allowed ||
+				action.ActionKey != challenge.ActionKey ||
+				action.Capability != challenge.Capability ||
+				!actor.HasCapability(action.Capability) {
+				return httpserver.RouteSecurityContext{}, authz.ErrCapabilityMissing
+			}
+			object.ID = challenge.ID
+			object.OwnerActorID = challenge.ActorID
+			actor.Capabilities = append(actor.Capabilities, record.Capability)
+		}
+		return httpserver.RouteSecurityContext{
+			Actor: actor,
+			TenantInput: authz.TenantResolutionInput{
+				AuthenticatedTenantID: tenantID,
+				ObjectTenantID:        tenantID,
+			},
+			Object:         object,
+			AuthContext:    context,
+			ActorTenantIDs: []string{tenantID},
+		}, nil
 	}
 }
 

@@ -1667,6 +1667,32 @@ type AuthStepUpChallengeCreateResponse struct {
 	Nonce                string   `json:"nonce"`
 }
 
+type AuthTOTPEnrollmentStartRequest struct{}
+
+type AuthTOTPEnrollmentStartResponse struct {
+	EnrollmentID     string `json:"enrollment_id" format:"uuid"`
+	ProvisioningURI  string `json:"provisioning_uri" pattern:"^otpauth://totp/" doc:"Transient authenticator provisioning URI. Never log or persist it."`
+	ExpiresInSeconds int    `json:"expires_in_seconds" minimum:"1" maximum:"3600"`
+}
+
+type AuthTOTPEnrollmentConfirmRequest struct {
+	TOTPCode string `json:"totp_code" pattern:"^[0-9]{6}$" doc:"Transient authenticator code. Never log or persist it."`
+}
+
+type AuthTOTPEnrollmentConfirmResponse struct {
+	State string `json:"state" enum:"enrolled"`
+}
+
+type AuthTOTPEvidenceRequest struct {
+	ChallengeNonce string `json:"challenge_nonce" minLength:"16" maxLength:"128"`
+	TOTPCode       string `json:"totp_code" pattern:"^[0-9]{6}$" doc:"Transient authenticator code. Never log or persist it."`
+}
+
+type AuthTOTPEvidenceResponse struct {
+	ProofMethod      string `json:"proof_method" enum:"totp"`
+	ProofEvidenceRef string `json:"proof_evidence_ref" minLength:"16" maxLength:"256"`
+}
+
 type AuthStepUpChallengeVerifyRequest struct {
 	ProofMethod      string `json:"proof_method"`
 	ProofEvidenceRef string `json:"proof_evidence_ref"`
@@ -1770,6 +1796,21 @@ type AuthStepUpChallengeCreateEnvelope struct {
 	Meta ResponseMeta                      `json:"meta"`
 }
 
+type AuthTOTPEnrollmentStartEnvelope struct {
+	Data AuthTOTPEnrollmentStartResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type AuthTOTPEnrollmentConfirmEnvelope struct {
+	Data AuthTOTPEnrollmentConfirmResponse `json:"data"`
+	Meta ResponseMeta                      `json:"meta"`
+}
+
+type AuthTOTPEvidenceEnvelope struct {
+	Data AuthTOTPEvidenceResponse `json:"data"`
+	Meta ResponseMeta             `json:"meta"`
+}
+
 type AuthStepUpChallengeVerifyEnvelope struct {
 	Data AuthStepUpChallengeVerifyResponse `json:"data"`
 	Meta ResponseMeta                      `json:"meta"`
@@ -1845,6 +1886,39 @@ type authStepUpChallengeCreateOutput struct {
 	IdempotencyReplayed      string                            `header:"Idempotency-Replayed" doc:"Set to true when the response is an exact idempotency replay."`
 	Status                   int                               `status:"201"`
 	Body                     AuthStepUpChallengeCreateEnvelope `nameHint:"AuthStepUpChallengeCreateEnvelope"`
+}
+
+type authTOTPEnrollmentStartInput struct {
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEnrollmentStartRequest
+}
+
+type authTOTPEnrollmentStartOutput struct {
+	Status int                             `status:"201"`
+	Body   AuthTOTPEnrollmentStartEnvelope `nameHint:"AuthTOTPEnrollmentStartEnvelope"`
+}
+
+type authTOTPEnrollmentConfirmInput struct {
+	EnrollmentID       string `path:"enrollment_id" required:"true" format:"uuid"`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEnrollmentConfirmRequest
+}
+
+type authTOTPEnrollmentConfirmOutput struct {
+	Body AuthTOTPEnrollmentConfirmEnvelope `nameHint:"AuthTOTPEnrollmentConfirmEnvelope"`
+}
+
+type authTOTPEvidenceInput struct {
+	ChallengeID        string `path:"challenge_id" required:"true" format:"uuid"`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" maxLength:"512"`
+	Body               AuthTOTPEvidenceRequest
+}
+
+type authTOTPEvidenceOutput struct {
+	Body AuthTOTPEvidenceEnvelope `nameHint:"AuthTOTPEvidenceEnvelope"`
 }
 
 type authStepUpChallengeVerifyInput struct {
@@ -3779,6 +3853,33 @@ func registerV2026AuthDocumentationRoutes(app huma.API) {
 			ExpiresInSeconds:     180,
 			Nonce:                "AAAAAAAAAAAAAAAAAAAAAA",
 		}, Meta: sampleResponseMeta()}}, nil
+	})
+	totpEnrollmentStartOp := operationWithProblem(authTOTPEnrollmentStartRouteRecord(), "startAuthTOTPEnrollment")
+	totpEnrollmentStartOp.DefaultStatus = http.StatusCreated
+	huma.Register(app, totpEnrollmentStartOp, func(context.Context, *authTOTPEnrollmentStartInput) (*authTOTPEnrollmentStartOutput, error) {
+		return &authTOTPEnrollmentStartOutput{
+			Status: http.StatusCreated,
+			Body: AuthTOTPEnrollmentStartEnvelope{
+				Data: AuthTOTPEnrollmentStartResponse{
+					EnrollmentID:     "00000000-0000-4000-8000-000000000000",
+					ProvisioningURI:  "otpauth://totp/Zapna%20Pilot?secret=REDACTED&issuer=Zapna",
+					ExpiresInSeconds: 300,
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
+	})
+	huma.Register(app, operationWithProblem(authTOTPEnrollmentConfirmRouteRecord(), "confirmAuthTOTPEnrollment"), func(context.Context, *authTOTPEnrollmentConfirmInput) (*authTOTPEnrollmentConfirmOutput, error) {
+		return &authTOTPEnrollmentConfirmOutput{Body: AuthTOTPEnrollmentConfirmEnvelope{
+			Data: AuthTOTPEnrollmentConfirmResponse{State: "enrolled"},
+			Meta: sampleResponseMeta(),
+		}}, nil
+	})
+	huma.Register(app, operationWithProblem(authTOTPEvidenceRouteRecord(), "createAuthTOTPEvidence"), func(context.Context, *authTOTPEvidenceInput) (*authTOTPEvidenceOutput, error) {
+		return &authTOTPEvidenceOutput{Body: AuthTOTPEvidenceEnvelope{
+			Data: AuthTOTPEvidenceResponse{ProofMethod: "totp", ProofEvidenceRef: "hmac-sha256:opaque-evidence-reference"},
+			Meta: sampleResponseMeta(),
+		}}, nil
 	})
 	huma.Register(app, operationWithProblem(authStepUpChallengeVerifyRouteRecord(), "verifyAuthStepUpChallenge"), func(context.Context, *authStepUpChallengeVerifyInput) (*authStepUpChallengeVerifyOutput, error) {
 		return &authStepUpChallengeVerifyOutput{Body: AuthStepUpChallengeVerifyEnvelope{Data: AuthStepUpChallengeVerifyResponse{

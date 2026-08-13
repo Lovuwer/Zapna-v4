@@ -457,6 +457,7 @@ describe("operator generated client boundary", () => {
       expected_version: 0,
       device_binding_proof: "opaque-device-proof"
     });
+    expect(requests[0].headers.get("X-Zapna-Client-Surface")).toBe("operator_web");
     expect(await requests[1].clone().json()).toEqual({
       action_key: "payment_method_remove",
       target_type: "payment_method",
@@ -464,6 +465,7 @@ describe("operator generated client boundary", () => {
       case_id: null,
       device_binding_proof: "opaque-device-proof"
     });
+    expect(requests[1].headers.get("X-Zapna-Client-Surface")).toBe("operator_web");
   });
 
   it("configures serviceability through the generated protected route", async () => {

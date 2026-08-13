@@ -89,19 +89,18 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     authToken: input.authMode === "bearer" ? input.authToken : undefined,
     fetch: async (request) => {
       if (new URL(request.url).origin !== approvedOrigin) throw new Error("unapproved_api_origin");
-      let securedRequest = request;
+      const headers = new Headers(request.headers);
+      headers.set("X-Zapna-Client-Surface", "operator_web");
       if (requiresDeviceBindingHeader(request)) {
         if (!input.deviceBindingProof) throw new Error("device_binding_proof_source_missing");
         const proof = await input.deviceBindingProof(request.signal);
         if (typeof proof !== "string" || proof.trim() === "") throw new Error("device_binding_proof_unavailable");
-        const headers = new Headers(request.headers);
         headers.set("X-Device-Binding-Proof", proof.trim());
-        securedRequest = new Request(request, { headers });
       }
       const credentials = input.authMode === "cookie"
         ? (new URL(request.url).origin === approvedOrigin ? "include" : "omit")
         : "omit";
-      return fetchImpl(new Request(securedRequest, { credentials }));
+      return fetchImpl(new Request(request, { credentials, headers }));
     }
   };
   const generated = createZapnaApiClient(configured);
