@@ -24,6 +24,29 @@ func NewPostgresStore(database db.Beginner) *PostgresStore {
 	return &PostgresStore{DB: database}
 }
 
+func (s *PostgresStore) withContext(
+	ctx context.Context,
+	tenantID string,
+	requestID string,
+	actorID string,
+	platformAction string,
+	fn func(context.Context, db.Tx) error,
+) error {
+	if tenantID == db.PlatformTenantID {
+		return db.WithPlatformGlobal(ctx, s.DB, db.PlatformContext{
+			TenantID:  tenantID,
+			RequestID: requestID,
+			ActorID:   actorID,
+			Action:    platformAction,
+		}, fn)
+	}
+	return db.WithTenant(ctx, s.DB, db.TenantContext{
+		TenantID:  tenantID,
+		RequestID: requestID,
+		ActorID:   actorID,
+	}, fn)
+}
+
 func (s *PostgresStore) Begin(ctx context.Context, record Record) (BeginResult, error) {
 	if s == nil || s.DB == nil {
 		return BeginResult{}, ErrStoreUnavailable
@@ -44,11 +67,7 @@ func (s *PostgresStore) Begin(ctx context.Context, record Record) (BeginResult, 
 	}
 
 	var result BeginResult
-	err := db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID:  record.TenantID,
-		RequestID: record.RequestID,
-		ActorID:   record.ActorID,
-	}, func(ctx context.Context, tx db.Tx) error {
+	err := s.withContext(ctx, record.TenantID, record.RequestID, record.ActorID, "api.idempotency.begin", func(ctx context.Context, tx db.Tx) error {
 		var err error
 		result, err = s.beginTxAt(ctx, tx, record, cutoff)
 		return err
@@ -162,11 +181,7 @@ func (s *PostgresStore) Complete(ctx context.Context, tenantID string, scope str
 	if !validIdentity(tenantID, scope, key) {
 		return ErrTenantIdentityInvalid
 	}
-	return db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID:  tenantID,
-		RequestID: "00000000-0000-4000-8000-000000000000",
-		ActorID:   "idempotency-complete",
-	}, func(ctx context.Context, tx db.Tx) error {
+	return s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-complete", "api.idempotency.complete", func(ctx context.Context, tx db.Tx) error {
 		return s.CompleteTx(ctx, tx, tenantID, scope, key, status, body)
 	})
 }
@@ -196,9 +211,7 @@ func (s *PostgresStore) CompleteInProgress(ctx context.Context, tenantID string,
 	if !validIdentity(tenantID, scope, key) {
 		return ErrTenantIdentityInvalid
 	}
-	return db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-complete",
-	}, func(ctx context.Context, tx db.Tx) error {
+	return s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-complete", "api.idempotency.complete", func(ctx context.Context, tx db.Tx) error {
 		record, err := s.loadRecordTx(ctx, tx, tenantID, scope, key, true)
 		if err != nil {
 			return err
@@ -227,9 +240,7 @@ func (s *PostgresStore) CompleteInProgressCAS(ctx context.Context, tenantID stri
 	if !validPostgresAttemptID(expectedAttemptID) {
 		return ErrStaleAttempt
 	}
-	return db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-complete",
-	}, func(ctx context.Context, tx db.Tx) error {
+	return s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-complete", "api.idempotency.complete", func(ctx context.Context, tx db.Tx) error {
 		return s.CompleteInProgressCASTx(ctx, tx, tenantID, scope, key, requestHash, expectedAttemptID, status, body)
 	})
 }
@@ -331,9 +342,7 @@ func (s *PostgresStore) MarkFailedRetryable(ctx context.Context, tenantID string
 		return RetryCASResult{}, ErrTenantIdentityInvalid
 	}
 	var result RetryCASResult
-	err := db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-retry",
-	}, func(ctx context.Context, tx db.Tx) error {
+	err := s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-retry", "api.idempotency.retry", func(ctx context.Context, tx db.Tx) error {
 		var err error
 		result, err = s.MarkFailedRetryableTx(ctx, tx, tenantID, scope, key, failure)
 		return err
@@ -397,9 +406,7 @@ func (s *PostgresStore) RestartFailedRetryable(ctx context.Context, tenantID str
 		return RetryCASResult{}, ErrWrongRequestHash
 	}
 	var result RetryCASResult
-	err := db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-restart",
-	}, func(ctx context.Context, tx db.Tx) error {
+	err := s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-restart", "api.idempotency.restart", func(ctx context.Context, tx db.Tx) error {
 		var err error
 		result, err = s.RestartFailedRetryableTx(ctx, tx, tenantID, scope, key, requestHash)
 		return err
@@ -475,9 +482,7 @@ func (s *PostgresStore) LoadStoredReplay(ctx context.Context, tenantID string, s
 		return Record{}, ErrTenantIdentityInvalid
 	}
 	var record Record
-	err := db.WithTenant(ctx, s.DB, db.TenantContext{
-		TenantID: tenantID, RequestID: "00000000-0000-4000-8000-000000000000", ActorID: "idempotency-replay",
-	}, func(ctx context.Context, tx db.Tx) error {
+	err := s.withContext(ctx, tenantID, "00000000-0000-4000-8000-000000000000", "idempotency-replay", "api.idempotency.replay", func(ctx context.Context, tx db.Tx) error {
 		var err error
 		record, err = s.LoadStoredReplayTx(ctx, tx, tenantID, scope, key, requestHash)
 		return err
