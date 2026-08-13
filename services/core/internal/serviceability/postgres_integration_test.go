@@ -90,6 +90,72 @@ func TestPostgresPolicyConfigurationDerivesSoleOutletVersionsAndReplays(t *testi
 	}
 }
 
+func TestPostgresStoreSettingsPersistAndReadBackTheSameServerScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	pool, cleanup, err := integrationdb.OpenMigratedHead(
+		ctx,
+		filepath.Join("..", "..", "migrations"),
+		"v2013-phase1-store-settings",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cleanupErr := cleanup(context.Background()); cleanupErr != nil {
+			t.Errorf("cleanup: %v", cleanupErr)
+		}
+	}()
+	seedServiceabilityScope(t, ctx, pool)
+
+	service := NewStoreSettingsService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		NewPostgresStoreSettingsRepository(),
+	)
+	readAuthorization := Authorization{
+		TenantID: serviceabilityIntegrationTenant, ActorID: serviceabilityIntegrationOwner,
+		ActorType: "tenant_member", Capability: readStoreSettingsCapability,
+	}
+	initial, err := service.Read(
+		ctx, readAuthorization, "69999999-9999-4999-8999-999999999999",
+	)
+	if err != nil {
+		t.Fatalf("read initial settings: %v", err)
+	}
+	if initial.Configured || initial.Version != 0 ||
+		initial.StoreID != serviceabilityIntegrationStore ||
+		initial.OutletID != serviceabilityIntegrationOutlet {
+		t.Fatalf("initial settings = %#v", initial)
+	}
+
+	command := validStoreSettingsCommand()
+	command.RequestID = "6aaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	updated, err := service.Update(ctx, Authorization{
+		TenantID: serviceabilityIntegrationTenant, ActorID: serviceabilityIntegrationOwner,
+		ActorType: "tenant_member", Capability: updateStoreSettingsCapability,
+	}, command)
+	if err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	if !updated.Configured || updated.Version != 1 ||
+		updated.StoreID != serviceabilityIntegrationStore ||
+		updated.OutletID != serviceabilityIntegrationOutlet {
+		t.Fatalf("updated settings = %#v", updated)
+	}
+
+	readback, err := service.Read(
+		ctx, readAuthorization, "6bbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+	)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if readback != updated {
+		t.Fatalf("readback = %#v, want %#v", readback, updated)
+	}
+}
+
 func seedServiceabilityScope(
 	t *testing.T,
 	ctx context.Context,

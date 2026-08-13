@@ -213,6 +213,8 @@ func problemCode(err error) string {
 		return "auth.capability_denied"
 	case errors.Is(err, ErrPolicyUnready):
 		return "serviceability.policy_unready"
+	case errors.Is(err, ErrStoreSettingsUnready):
+		return "store_settings.scope_unready"
 	case errors.Is(err, ErrVersionConflict):
 		return "object.version_conflict"
 	case errors.Is(err, ErrKeyReuse):

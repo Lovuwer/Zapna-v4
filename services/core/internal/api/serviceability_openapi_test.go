@@ -42,3 +42,31 @@ func TestCustomerAddressConfirmationIsGeneratedAndServerScoped(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorStoreSettingsReadAndUpdateAreGeneratedWithoutClientScope(t *testing.T) {
+	readRecord := operatorStoreSettingsReadRouteRecord()
+	updateRecord := operatorStoreSettingsUpdateRouteRecord()
+	if readRecord.Capability != "commercial.configuration.read" ||
+		readRecord.TenantSource != TenantSourceJWTMembership ||
+		updateRecord.Capability != "operator.owner" ||
+		updateRecord.IdempotencyScope != "operator.store_settings.update.v1" ||
+		updateRecord.TenantSource != TenantSourceJWTMembership {
+		t.Fatalf("route records = %#v %#v", readRecord, updateRecord)
+	}
+
+	document := BuildAPI(buildinfo.Info{Version: "test", Owner: "Backend"}).OpenAPI()
+	path := document.Paths["/v1/operator/store-settings"]
+	if path == nil || path.Get == nil || path.Get.OperationID != "readOperatorStoreSettings" ||
+		path.Put == nil || path.Put.OperationID != "updateOperatorStoreSettings" {
+		t.Fatalf("store settings path = %#v", path)
+	}
+	request := document.Components.Schemas.Map()["OperatorStoreSettingsUpdateRequest"]
+	if request == nil {
+		t.Fatal("store settings update request schema missing")
+	}
+	for _, forbidden := range []string{"tenant_id", "store_id", "outlet_id"} {
+		if _, ok := request.Properties[forbidden]; ok {
+			t.Fatalf("request exposes client scope field %q", forbidden)
+		}
+	}
+}

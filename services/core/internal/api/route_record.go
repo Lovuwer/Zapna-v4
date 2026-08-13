@@ -538,6 +538,8 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		customerLocationAutocompleteRouteRecord(),
 		customerLocationPlaceDetailsRouteRecord(),
 		customerLocationReverseGeocodeRouteRecord(),
+		operatorStoreSettingsReadRouteRecord(),
+		operatorStoreSettingsUpdateRouteRecord(),
 		operatorServiceabilityPolicyConfigureRouteRecord(),
 		orderAdmissionRouteRecord(),
 		orderListRouteRecord("customer"),
@@ -1577,6 +1579,91 @@ func operatorServiceabilityPolicyConfigureRouteRecord() RouteRecord {
 	record.GeneratedClientTag = "operator-serviceability"
 	record.PackageExportName = "configureOutletServiceability"
 	return normalizeRouteRecord(record)
+}
+
+func operatorStoreSettingsReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/operator/store-settings",
+		"readOperatorStoreSettings",
+		"commercial.configuration.read",
+		AuthClassBearer,
+		"tenant_member",
+		false,
+	)
+	record.ResponseSchema = "OperatorStoreSettingsEnvelope"
+	record.Example = phase1StoreSettingsExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.RateLimitPolicyKey = authRouteMetadata(".identity_adapter_context.session.60s.v1")
+	record.AuditEvent = "operator.store_settings.read"
+	record.ErrorCodes = []string{
+		"auth.identity_session_invalid", "auth.identity_reauthentication_required",
+		"auth.identity_adapter_unavailable", "auth.device_binding_failed",
+		"auth.capability_denied", "store_settings.scope_unready",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-settings"
+	record.PackageExportName = "readOperatorStoreSettings"
+	return normalizeRouteRecord(record)
+}
+
+func operatorStoreSettingsUpdateRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPut,
+		"/v1/operator/store-settings",
+		"updateOperatorStoreSettings",
+		"operator.owner",
+		AuthClassBearer,
+		"tenant_member",
+		false,
+	)
+	record.RequestSchema = "OperatorStoreSettingsUpdateRequest"
+	record.ResponseSchema = "OperatorStoreSettingsEnvelope"
+	record.Example = phase1StoreSettingsExample()
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TokenFreshness = "current_kratos_session"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
+	record.ExpectedVersionFields = []string{"expected_version"}
+	record.IdempotencyScope = "operator.store_settings.update.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "operator.store_settings.updated"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid",
+		"idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large",
+		"request.validation_failed", "auth.capability_denied",
+		"tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"object.version_conflict", "store_settings.scope_unready",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-settings"
+	record.PackageExportName = "updateOperatorStoreSettings"
+	return normalizeRouteRecord(record)
+}
+
+func phase1StoreSettingsExample() map[string]any {
+	return map[string]any{
+		"store_id":           "20000000-0000-4000-8000-000000000003",
+		"outlet_id":          "20000000-0000-4000-8000-000000000004",
+		"configured":         true,
+		"version":            1,
+		"legal_name":         "Pilot Supermarket Private Limited",
+		"support_phone_e164": "+919876543210",
+		"address_line_1":     "12 Market Road",
+		"city":               "Kottayam",
+		"state":              "Kerala",
+		"postal_code":        "686001",
+		"time_zone":          "Asia/Kolkata",
+		"opens_at_local":     "08:00",
+		"closes_at_local":    "22:00",
+	}
 }
 
 func catalogPublishRouteRecord() RouteRecord {

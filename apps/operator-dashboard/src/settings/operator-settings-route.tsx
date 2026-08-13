@@ -33,6 +33,7 @@ type RuntimeInput = Readonly<{
 }>;
 type Workspace = components["schemas"]["OperatorWorkspaceResponse"];
 type CommercialConfiguration = components["schemas"]["CommercialConfigurationCurrentResponse"];
+type StoreSettings = components["schemas"]["OperatorStoreSettingsResponse"];
 
 export type OperatorSettingsHostCallbacks = Readonly<{
   deviceBindingProofSource?: DeviceBindingProofSource;
@@ -47,6 +48,7 @@ type SettingsState =
       commercial: CommercialConfiguration;
       scope: OperatorScope;
       session: OperatorSession;
+      storeSettings: StoreSettings;
       workspace: Workspace;
     }>;
 
@@ -123,11 +125,22 @@ export function OperatorSettingsRoute({
         return;
       }
       const scope = { storeId: workspace.store_id, outletId: workspace.outlet_id };
-      const commercialResult = await transport.api.readCurrentCommercialConfiguration({
-        scope,
-        signal: lifecycle.signal
-      });
+      const [storeSettingsResult, commercialResult] = await Promise.all([
+        transport.api.readOperatorStoreSettings({ signal: lifecycle.signal }),
+        transport.api.readCurrentCommercialConfiguration({
+          scope,
+          signal: lifecycle.signal
+        })
+      ]);
       if (lifecycle.signal.aborted) return;
+      if (!storeSettingsResult.ok) {
+        setState({
+          kind: "error",
+          message: storeSettingsResult.error.title,
+          retryable: storeSettingsResult.error.retryable
+        });
+        return;
+      }
       if (!commercialResult.ok) {
         setState({
           kind: "error",
@@ -136,11 +149,19 @@ export function OperatorSettingsRoute({
         });
         return;
       }
+      if (
+        storeSettingsResult.data.store_id !== scope.storeId ||
+        storeSettingsResult.data.outlet_id !== scope.outletId
+      ) {
+        setState({ kind: "error", message: "The server returned a different store settings scope.", retryable: false });
+        return;
+      }
       setState({
         kind: "ready",
         commercial: commercialResult.data,
         scope,
         session: result.session,
+        storeSettings: storeSettingsResult.data,
         workspace
       });
     }).catch((error) => {
@@ -189,6 +210,7 @@ export function OperatorSettingsRoute({
   return <OperatorSettingsView
     api={transport.api}
     initialCommercial={state.commercial}
+    initialStoreSettings={state.storeSettings}
     scope={state.scope}
     session={state.session}
     stepUpEvidenceSource={hostCallbacks.stepUpProofEvidenceSource}
@@ -199,6 +221,7 @@ export function OperatorSettingsRoute({
 export function OperatorSettingsView({
   api,
   initialCommercial,
+  initialStoreSettings,
   scope,
   session,
   stepUpEvidenceSource,
@@ -206,18 +229,75 @@ export function OperatorSettingsView({
 }: {
   api: OperatorDashboardApiClient;
   initialCommercial: CommercialConfiguration;
+  initialStoreSettings: StoreSettings;
   scope: OperatorScope;
   session: OperatorSession;
   stepUpEvidenceSource?: StepUpProofEvidenceSource;
   workspace: Workspace;
 }) {
   const [commercial, setCommercial] = useState(initialCommercial);
+  const [storeSettings, setStoreSettings] = useState(initialStoreSettings);
   const [serviceabilityVersion, setServiceabilityVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"commercial" | "serviceability" | null>(null);
+  const [busy, setBusy] = useState<"commercial" | "serviceability" | "store" | null>(null);
+  const canUpdateStoreSettings = canUseCapability(session.access, "operator.owner");
   const canConfigureServiceability = canUseCapability(session.access, "operator.owner");
   const canActivateCommercial = canUseCapability(session.access, "commercial.configuration.activate");
+
+  async function submitStoreSettings(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canUpdateStoreSettings || busy) return;
+    const form = new FormData(event.currentTarget);
+    const legalName = requiredText(form.get("legalName"), 160);
+    const supportPhone = requiredPattern(form.get("supportPhone"), /^\+91[6-9]\d{9}$/);
+    const addressLine1 = requiredText(form.get("addressLine1"), 180);
+    const addressLine2 = optionalText(form.get("addressLine2"), 180);
+    const city = requiredText(form.get("city"), 100);
+    const stateName = requiredText(form.get("state"), 100);
+    const postalCode = requiredPattern(form.get("postalCode"), /^\d{6}$/);
+    const opensAt = requiredPattern(form.get("opensAt"), /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+    const closesAt = requiredPattern(form.get("closesAt"), /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+    if (
+      legalName === null || supportPhone === null ||
+      addressLine1 === null || addressLine2 === null ||
+      city === null || stateName === null || postalCode === null ||
+      opensAt === null || closesAt === null || opensAt === closesAt
+    ) {
+      setFailure("Enter a legal name, +91 support phone, Indian postal address, and distinct daily opening and closing times.");
+      return;
+    }
+    setBusy("store");
+    setFailure(null);
+    setNotice(null);
+    const result = await api.updateOperatorStoreSettings({
+      body: {
+        expected_version: storeSettings.version,
+        legal_name: legalName,
+        support_phone_e164: supportPhone,
+        address_line_1: addressLine1,
+        address_line_2: addressLine2,
+        city,
+        state: stateName,
+        postal_code: postalCode,
+        time_zone: "Asia/Kolkata",
+        opens_at_local: opensAt,
+        closes_at_local: closesAt
+      },
+      idempotencyKey: newIdempotencyKey()
+    });
+    setBusy(null);
+    if (!result.ok) {
+      setFailure(result.error.title);
+      return;
+    }
+    if (result.data.store_id !== scope.storeId || result.data.outlet_id !== scope.outletId) {
+      setFailure("The server returned a different store scope. No local success was recorded.");
+      return;
+    }
+    setStoreSettings(result.data);
+    setNotice(`Store details saved at version ${result.data.version}.`);
+  }
 
   async function submitServiceability(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -323,6 +403,27 @@ export function OperatorSettingsView({
           <div><dt>Status</dt><dd>{workspace.status}</dd></div>
         </dl>
       </article>
+      <form className="settings-card settings-form" onSubmit={submitStoreSettings}>
+        <div>
+          <p className="eyebrow">Pilot outlet profile</p>
+          <h2>Store details</h2>
+          <p>These customer-facing facts are persisted by Core for this one authenticated outlet.</p>
+        </div>
+        <label>Legal name<input name="legalName" defaultValue={storeSettings.legal_name} maxLength={160} required /></label>
+        <label>Support phone<input name="supportPhone" type="tel" defaultValue={storeSettings.support_phone_e164} placeholder="+919876543210" pattern="\+91[6-9][0-9]{9}" required /></label>
+        <label>Address line 1<input name="addressLine1" defaultValue={storeSettings.address_line_1} maxLength={180} required /></label>
+        <label>Address line 2 (optional)<input name="addressLine2" defaultValue={storeSettings.address_line_2 ?? ""} maxLength={180} /></label>
+        <label>City<input name="city" defaultValue={storeSettings.city} maxLength={100} required /></label>
+        <label>State<input name="state" defaultValue={storeSettings.state} maxLength={100} required /></label>
+        <label>PIN code<input name="postalCode" inputMode="numeric" defaultValue={storeSettings.postal_code} pattern="[0-9]{6}" required /></label>
+        <label>Opens at<input name="opensAt" type="time" defaultValue={storeSettings.opens_at_local} required /></label>
+        <label>Closes at<input name="closesAt" type="time" defaultValue={storeSettings.closes_at_local} required /></label>
+        <p className="settings-version">Asia/Kolkata · Server version {storeSettings.version}</p>
+        <button className="action-button" type="submit" disabled={!canUpdateStoreSettings || busy !== null}>
+          {busy === "store" ? "Saving store details…" : "Save store details"}
+        </button>
+        {!canUpdateStoreSettings && <p className="error-note">Only the pilot owner can change store details.</p>}
+      </form>
       <form className="settings-card settings-form" onSubmit={submitServiceability}>
         <div>
           <p className="eyebrow">Delivery boundary</p>
@@ -356,6 +457,24 @@ export function OperatorSettingsView({
       </form>
     </div>
   </section>;
+}
+
+function requiredText(input: FormDataEntryValue | null, maximumLength: number): string | null {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  return value.length >= 1 && value.length <= maximumLength ? value : null;
+}
+
+function optionalText(input: FormDataEntryValue | null, maximumLength: number): string | null {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  return value.length <= maximumLength ? value : null;
+}
+
+function requiredPattern(input: FormDataEntryValue | null, pattern: RegExp): string | null {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  return pattern.test(value) ? value : null;
 }
 
 export function parseRupeesToPaise(input: FormDataEntryValue | null): number | null {

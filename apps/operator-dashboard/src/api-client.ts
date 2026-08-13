@@ -25,6 +25,8 @@ export type OperatorDashboardApiClient = Readonly<{
   enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
   getAuthSessionContext(input: { idempotencyKey: string; deviceBindingProof: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthSessionContextResponse"]>>;
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
+  readOperatorStoreSettings(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
+  updateOperatorStoreSettings(input: { body: components["schemas"]["OperatorStoreSettingsUpdateRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
   listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
   listOperatorCatalog(input: { pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorCatalogResponse"]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet" | "product_image"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
@@ -146,6 +148,20 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     // The generated signature models the required wire header. The guarded
     // fetch boundary above replaces this sentinel with a fresh transient proof.
     params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
+    signal: input.signal
+  }));
+  client.readOperatorStoreSettings = (input) => read(generated.GET("/v1/operator/store-settings", {
+    params: { header: { "X-Device-Binding-Proof": "transport-managed" } },
+    signal: input.signal
+  }));
+  client.updateOperatorStoreSettings = (input) => read(generated.PUT("/v1/operator/store-settings", {
+    params: {
+      header: {
+        "X-Device-Binding-Proof": "transport-managed",
+        ...idempotencyHeaders(input.idempotencyKey)
+      }
+    },
+    body: input.body,
     signal: input.signal
   }));
   client.listOperatorOrders = (input) => read(generated.GET("/v1/operator/orders", {

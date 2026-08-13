@@ -44,3 +44,42 @@ func TestServiceabilityMigrationKeepsScopeServerDerivedAndPIITenantScoped(t *tes
 		}
 	}
 }
+
+func TestPhase1StoreSettingsMigrationKeepsOneServerScopedPIIProfile(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations",
+		"202608130033_v2_013_phase1_store_settings.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE TABLE public.phase1_store_settings",
+		"PRIMARY KEY (tenant_id, store_id, outlet_id)",
+		"support_phone_e164 ~ '^\\+91[6-9][0-9]{9}$'",
+		"postal_code ~ '^[0-9]{6}$'",
+		"time_zone = 'Asia/Kolkata'",
+		"ALTER TABLE public.phase1_store_settings FORCE ROW LEVEL SECURITY",
+		"CREATE FUNCTION public.v2_013_upsert_phase1_store_settings",
+		"selected_store.tenant_id = p_tenant_id",
+		"selected_outlet.outlet_id",
+		"p_actor_id::TEXT IS DISTINCT FROM",
+		"REVOKE ALL ON TABLE public.phase1_store_settings",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("migration missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"GRANT ALL",
+		"support_phone_e164 IN",
+		"address_line_1 IN",
+		"legal_name IN",
+		"CREATE TABLE public.store_settings_revision",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("migration contains forbidden complexity or PII logging %q", forbidden)
+		}
+	}
+}

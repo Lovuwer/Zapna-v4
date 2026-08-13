@@ -2,7 +2,7 @@
 
 # Zapna Module Capability Catalog
 
-Catalog digest: `e3034ad66fc49cfb1ffb635440dda4436cabd06ca37ace4b9fe30f3215628525`
+Catalog digest: `6ed2bfb5c535e7aef1c29fd6ea3c2d1019fe3b417abd6a8a7555a0c10f459d53`
 
 `docs/specs/` is the current product-spec authority. Root `specs/` is legacy and excluded.
 
@@ -17,7 +17,7 @@ Catalog digest: `e3034ad66fc49cfb1ffb635440dda4436cabd06ca37ace4b9fe30f321562852
 | `core.observability` | Backend/SRE | `privacy.pii-log-scrubbing` | `services/core/internal/observability/logging.go#ScrubLogFields` | `docs/architecture/agent-context-and-capability-reuse.md`<br>`docs/plans/V2-026/V2-026-00-plan-index.md` |
 | `core.order-root` | Backend/Commerce | `commerce.order-admission` | `services/core/internal/orderroot/admission.go#NewAdmissionService` | `docs/specs/V2-068-server-cart-checkout-and-stock-commitments.md`<br>`docs/specs/V2-003-reservation-saga.md` |
 | `core.owner-onboarding` | Backend/Identity | `onboarding.initial-owner-bootstrap` | `services/core/internal/owneronboarding/service.go#NewService`<br>`services/core/internal/owneronboarding/service.go#NewSignupService`<br>`services/core/internal/owneronboarding/service.go#NewSignupCompletionService`<br>`services/core/internal/owneronboarding/store_shell.go#NewStoreShellHTTPHandler` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-017-onboarding-acts-1-6-and-reconciliation-gate.md` |
-| `core.serviceability` | Backend/Commerce | `customer.address-serviceability`<br>`customer.google-location`<br>`operator.serviceability-policy` | `services/core/internal/serviceability/service.go#ConfirmAddress`<br>`services/core/internal/serviceability/service.go#ConfigurePolicy`<br>`services/core/internal/serviceability/google_provider.go#NewGoogleLocationProvider` | `docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md`<br>`docs/specs/V2-067-customer-context-profile-and-addresses.md`<br>`docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md` |
+| `core.serviceability` | Backend/Commerce | `customer.address-serviceability`<br>`customer.google-location`<br>`operator.serviceability-policy`<br>`operator.store-settings` | `services/core/internal/serviceability/service.go#ConfirmAddress`<br>`services/core/internal/serviceability/service.go#ConfigurePolicy`<br>`services/core/internal/serviceability/store_settings.go#NewStoreSettingsService`<br>`services/core/internal/serviceability/google_provider.go#NewGoogleLocationProvider` | `docs/specs/V2-014-mapmyindia-geocoding-osrm-routing-and-polygon-editor.md`<br>`docs/specs/V2-067-customer-context-profile-and-addresses.md`<br>`docs/specs/V2-070-customer-location-search-map-pin-and-reverse-geocoding.md` |
 | `core.staff-provisioning` | Backend/Identity | `staff.phase1-provisioning` | `services/core/internal/staffprovisioning/service.go#NewService` | `docs/specs/V2-013-operator-dashboard-base.md`<br>`docs/specs/V2-026-identity-session-and-capability-foundation.md` |
 | `core.store-payments` | Backend/Payments | `payment.razorpay` | `services/core/internal/storepayments/razorpay_http.go#NewRazorpayHTTPClient` | `docs/specs/V2-012-razorpay-full-integration.md` |
 | `core.uploads` | Backend/Storage | `storage.upload`<br>`storage.upload-safety` | `services/core/internal/uploads/store.go#NewUploadService` | `docs/specs/V2-029-upload-service.md` |

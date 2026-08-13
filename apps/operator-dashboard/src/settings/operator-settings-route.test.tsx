@@ -43,6 +43,7 @@ describe("operator settings", () => {
     render(<OperatorSettingsView
       api={{ configureOutletServiceability } as unknown as OperatorDashboardApiClient}
       initialCommercial={{ configured: false, version: 0 }}
+      initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={session(["commercial.configuration.read", "operator.owner"])}
       workspace={workspace()}
@@ -72,6 +73,7 @@ describe("operator settings", () => {
         delivery_fee_paise: 4_000,
         free_delivery_subtotal_threshold_paise: 100_000
       }}
+      initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={session(["commercial.configuration.read", "commercial.configuration.activate"])}
       workspace={workspace()}
@@ -135,6 +137,7 @@ describe("operator settings", () => {
         delivery_fee_paise: 4_000,
         free_delivery_subtotal_threshold_paise: 100_000
       }}
+      initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={current}
       stepUpEvidenceSource={evidenceSource}
@@ -164,6 +167,45 @@ describe("operator settings", () => {
       })
     }));
   });
+
+  it("persists the minimal store profile and records only matching server scope", async () => {
+    const updateOperatorStoreSettings = vi.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      data: { ...storeSettings(), version: 4, legal_name: "Zapna Pilot Market" }
+    }));
+    render(<OperatorSettingsView
+      api={{ updateOperatorStoreSettings } as unknown as OperatorDashboardApiClient}
+      initialCommercial={{ configured: false, version: 0 }}
+      initialStoreSettings={storeSettings()}
+      scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+      session={session(["commercial.configuration.read", "operator.owner"])}
+      workspace={workspace()}
+    />);
+
+    fireEvent.change(screen.getByLabelText("Legal name"), {
+      target: { value: "Zapna Pilot Market" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save store details" }));
+
+    expect(await screen.findByText("Store details saved at version 4.")).toBeTruthy();
+    expect(updateOperatorStoreSettings).toHaveBeenCalledWith(expect.objectContaining({
+      body: {
+        expected_version: 3,
+        legal_name: "Zapna Pilot Market",
+        support_phone_e164: "+919876543210",
+        address_line_1: "12 Market Road",
+        address_line_2: "",
+        city: "Kottayam",
+        state: "Kerala",
+        postal_code: "686001",
+        time_zone: "Asia/Kolkata",
+        opens_at_local: "08:00",
+        closes_at_local: "22:00"
+      },
+      idempotencyKey: expect.any(String)
+    }));
+  });
 });
 
 const STORE_ID = "20000000-0000-4000-8000-000000000003";
@@ -177,6 +219,24 @@ function workspace() {
     outlet_id: OUTLET_ID,
     name: "Pilot Supermarket",
     status: "active"
+  };
+}
+
+function storeSettings() {
+  return {
+    store_id: STORE_ID,
+    outlet_id: OUTLET_ID,
+    configured: true,
+    version: 3,
+    legal_name: "Pilot Supermarket Private Limited",
+    support_phone_e164: "+919876543210",
+    address_line_1: "12 Market Road",
+    city: "Kottayam",
+    state: "Kerala",
+    postal_code: "686001",
+    time_zone: "Asia/Kolkata",
+    opens_at_local: "08:00",
+    closes_at_local: "22:00"
   };
 }
 

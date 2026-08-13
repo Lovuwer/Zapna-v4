@@ -514,4 +514,66 @@ describe("operator generated client boundary", () => {
       expected_version: 0
     });
   });
+
+  it("reads and updates store settings through generated server-scoped routes", async () => {
+    const requests: Request[] = [];
+    const payload = {
+      store_id: "20000000-0000-4000-8000-000000000003",
+      outlet_id: "20000000-0000-4000-8000-000000000004",
+      configured: true,
+      version: 1,
+      legal_name: "Pilot Supermarket Private Limited",
+      support_phone_e164: "+919876543210",
+      address_line_1: "12 Market Road",
+      city: "Kottayam",
+      state: "Kerala",
+      postal_code: "686001",
+      time_zone: "Asia/Kolkata" as const,
+      opens_at_local: "08:00",
+      closes_at_local: "22:00"
+    };
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return new Response(JSON.stringify({
+          data: payload,
+          meta: {
+            api_version: "v1",
+            request_id: "request-1",
+            served_at: new Date().toISOString()
+          }
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+    });
+
+    await client.readOperatorStoreSettings({});
+    await client.updateOperatorStoreSettings({
+      body: {
+        expected_version: 0,
+        legal_name: payload.legal_name,
+        support_phone_e164: payload.support_phone_e164,
+        address_line_1: payload.address_line_1,
+        city: payload.city,
+        state: payload.state,
+        postal_code: payload.postal_code,
+        time_zone: payload.time_zone,
+        opens_at_local: payload.opens_at_local,
+        closes_at_local: payload.closes_at_local
+      },
+      idempotencyKey: "operator-store-settings-1"
+    });
+
+    expect(requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+      ["GET", "/v1/operator/store-settings"],
+      ["PUT", "/v1/operator/store-settings"]
+    ]);
+    expect(requests[1].headers.get("Idempotency-Key")).toBe("operator-store-settings-1");
+    expect(requests[1].headers.get("X-Device-Binding-Proof")).toBe("opaque-device-proof");
+    expect(await requests[1].clone().json()).not.toHaveProperty("tenant_id");
+    expect(await requests[1].clone().json()).not.toHaveProperty("store_id");
+    expect(await requests[1].clone().json()).not.toHaveProperty("outlet_id");
+  });
 });

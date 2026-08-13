@@ -776,6 +776,24 @@ func TestProductionOperatorWorkspaceAcceptsImportCapableNonOwner(t *testing.T) {
 	}
 }
 
+func TestProductionRuntimeWiresStoreSettingsServiceAndOwnerSecurity(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	for _, required := range []string{
+		"OperatorStoreSettingsService:                 newProductionStoreSettingsService(ownerPool)",
+		"OperatorStoreSettingsSecurityResolver:        productionOwnerStoreShellRouteSecurityResolver(sessionService)",
+		"func newProductionStoreSettingsService(pool *pgxpool.Pool) *serviceability.StoreSettingsService",
+		"serviceability.NewPostgresStoreSettingsRepository()",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("production composition missing %q", required)
+		}
+	}
+}
+
 type visibilityRouteAuthSessionStub struct {
 	response authstepup.RouteAuthContextResponse
 	request  authstepup.RouteAuthContextRequest

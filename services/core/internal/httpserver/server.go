@@ -102,6 +102,8 @@ type Options struct {
 	CustomerAddressService                        serviceability.ConfirmAPI
 	CustomerAddressRouteSecurityResolver          RouteSecurityResolver
 	CustomerLocationProvider                      serviceability.LocationProvider
+	OperatorStoreSettingsService                  serviceability.StoreSettingsAPI
+	OperatorStoreSettingsSecurityResolver         RouteSecurityResolver
 	OperatorServiceabilityPolicyService           serviceability.PolicyConfigurationAPI
 	OperatorServiceabilityPolicySecurityResolver  RouteSecurityResolver
 	UploadCreator                                 *uploads.UploadService
@@ -1656,6 +1658,65 @@ func registerCustomerAddressRoutes(
 			withRouteLifecycle(locationRecord, options, locationSecured),
 		)
 	}
+
+	const storeSettingsPath = "/v1/operator/store-settings"
+	storeSettingsHandler := serviceability.NewStoreSettingsHTTPHandler(
+		options.OperatorStoreSettingsService,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	storeSettingsOptions := options
+	if options.OperatorStoreSettingsSecurityResolver != nil {
+		storeSettingsOptions.RouteSecurityResolver = options.OperatorStoreSettingsSecurityResolver
+	}
+	storeSettingsReadRecord := routeRecords[routeKey(http.MethodGet, storeSettingsPath)]
+	if strings.TrimSpace(storeSettingsReadRecord.Path) == "" {
+		panic("operator store settings read runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, storeSettingsReadRecord,
+		runtimeControlEvidence(runtimeControlTenant, storeSettingsReadRecord.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, storeSettingsReadRecord.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlObject, storeSettingsReadRecord.ObjectPredicate),
+		runtimeControlEvidence(runtimeControlAudit, storeSettingsReadRecord.AuditEvent),
+	)
+	storeSettingsReadSecured := withRouteSecurityControls(
+		storeSettingsReadRecord,
+		storeSettingsOptions,
+		limiter,
+		func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			storeSettingsHandler.ServeHTTP(w, r)
+		},
+	)
+	router.Get(
+		storeSettingsPath,
+		withRouteLifecycle(storeSettingsReadRecord, options, storeSettingsReadSecured),
+	)
+
+	storeSettingsUpdateRecord := routeRecords[routeKey(http.MethodPut, storeSettingsPath)]
+	if strings.TrimSpace(storeSettingsUpdateRecord.Path) == "" {
+		panic("operator store settings update runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, storeSettingsUpdateRecord,
+		runtimeControlEvidence(runtimeControlTenant, storeSettingsUpdateRecord.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, storeSettingsUpdateRecord.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlObject, storeSettingsUpdateRecord.ObjectPredicate),
+		runtimeControlEvidence(runtimeControlAudit, storeSettingsUpdateRecord.AuditEvent),
+		runtimeControlEvidence(runtimeControlIdempotency, "store_settings_product_transaction"),
+	)
+	storeSettingsUpdateSecured := withProductTransactionalRouteSecurityControls(
+		storeSettingsUpdateRecord,
+		storeSettingsOptions,
+		limiter,
+		func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			storeSettingsHandler.ServeHTTP(w, r)
+		},
+	)
+	router.Put(
+		storeSettingsPath,
+		withRouteLifecycle(storeSettingsUpdateRecord, options, storeSettingsUpdateSecured),
+	)
 
 	const policyPath = "/v1/operator/serviceability/policy"
 	policyRecord := routeRecords[routeKey(http.MethodPut, policyPath)]

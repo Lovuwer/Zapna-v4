@@ -1951,6 +1951,56 @@ func TestServerOperatorWorkspaceUsesAuthenticatedRouteScope(t *testing.T) {
 	}
 }
 
+func TestServerOperatorStoreSettingsRoutesUseTheProductTransactionalHandler(t *testing.T) {
+	settings := &fakeStoreSettingsAPI{result: serviceability.StoreSettingsSnapshot{
+		StoreID:    "10000000-0000-4000-8000-000000000024",
+		OutletID:   "10000000-0000-4000-8000-000000000025",
+		Configured: true, Version: 1,
+		LegalName:        "Pilot Supermarket Private Limited",
+		SupportPhoneE164: "+919876543210",
+		AddressLine1:     "12 Market Road", City: "Kottayam",
+		State: "Kerala", PostalCode: "686001",
+		TimeZone: "Asia/Kolkata", OpensAtLocal: "08:00", ClosesAtLocal: "22:00",
+	}}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Now:                          fixedHTTPTestNow,
+		OperatorStoreSettingsService: settings,
+	})
+
+	readRequest := httptest.NewRequest(http.MethodGet, "/v1/operator/store-settings", nil)
+	readRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000026")
+	readRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	readResponse := httptest.NewRecorder()
+	server.ServeHTTP(readResponse, readRequest)
+	if readResponse.Code != http.StatusOK || settings.readCalls != 1 ||
+		settings.lastAuthorization.Capability != "commercial.configuration.read" {
+		t.Fatalf("read status=%d calls=%d auth=%#v body=%s", readResponse.Code, settings.readCalls, settings.lastAuthorization, readResponse.Body.String())
+	}
+
+	updateRequest := httptest.NewRequest(http.MethodPut, "/v1/operator/store-settings", strings.NewReader(`{
+		"expected_version":0,
+		"legal_name":"Pilot Supermarket Private Limited",
+		"support_phone_e164":"+919876543210",
+		"address_line_1":"12 Market Road",
+		"city":"Kottayam",
+		"state":"Kerala",
+		"postal_code":"686001",
+		"time_zone":"Asia/Kolkata",
+		"opens_at_local":"08:00",
+		"closes_at_local":"22:00"
+	}`))
+	updateRequest.Header.Set(api.RequestIDHeader, "10000000-0000-4000-8000-000000000027")
+	updateRequest.Header.Set("X-Device-Binding-Proof", "v1:binding:secret")
+	updateRequest.Header.Set("Idempotency-Key", "operator-store-settings-0001")
+	updateResponse := httptest.NewRecorder()
+	server.ServeHTTP(updateResponse, updateRequest)
+	if updateResponse.Code != http.StatusOK || settings.updateCalls != 1 ||
+		settings.lastAuthorization.Capability != "operator.owner" ||
+		settings.lastCommand.IdempotencyKey != "operator-store-settings-0001" {
+		t.Fatalf("update status=%d calls=%d auth=%#v command=%#v body=%s", updateResponse.Code, settings.updateCalls, settings.lastAuthorization, settings.lastCommand, updateResponse.Body.String())
+	}
+}
+
 func TestServerAuthRoutesOTPFailClosedWithoutConfiguredService(t *testing.T) {
 	server := NewWithOptions(testBuildInfo(), Options{Now: fixedHTTPTestNow, IdempotencyStore: idempotency.NewMemoryStore()})
 	request := httptest.NewRequest(http.MethodPost, "/v1/auth/otp/send", strings.NewReader(`{"phone_e164":"+919876543210","purpose":"login","client_surface":"customer_app"}`))
@@ -4172,6 +4222,35 @@ type fakeOwnerStoreShellReader struct {
 	query  owneronboarding.StoreShellQuery
 	result owneronboarding.StoreShell
 	err    error
+}
+
+type fakeStoreSettingsAPI struct {
+	result            serviceability.StoreSettingsSnapshot
+	readCalls         int
+	updateCalls       int
+	lastAuthorization serviceability.Authorization
+	lastCommand       serviceability.UpdateStoreSettingsCommand
+}
+
+func (s *fakeStoreSettingsAPI) Read(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	_ string,
+) (serviceability.StoreSettingsSnapshot, error) {
+	s.readCalls++
+	s.lastAuthorization = authorization
+	return s.result, nil
+}
+
+func (s *fakeStoreSettingsAPI) Update(
+	_ context.Context,
+	authorization serviceability.Authorization,
+	command serviceability.UpdateStoreSettingsCommand,
+) (serviceability.StoreSettingsSnapshot, error) {
+	s.updateCalls++
+	s.lastAuthorization = authorization
+	s.lastCommand = command
+	return s.result, nil
 }
 
 func (s *fakeOwnerStoreShellReader) ReadStoreShell(

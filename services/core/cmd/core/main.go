@@ -822,6 +822,8 @@ func productionHTTPOptionsWithRuntime(
 		CustomerAddressService:                        newProductionCustomerAddressService(ownerPool),
 		CustomerAddressRouteSecurityResolver:          productionCustomerAddressRouteSecurityResolver(sessionService),
 		CustomerLocationProvider:                      newProductionGoogleLocationProvider(config),
+		OperatorStoreSettingsService:                  newProductionStoreSettingsService(ownerPool),
+		OperatorStoreSettingsSecurityResolver:         productionOwnerStoreShellRouteSecurityResolver(sessionService),
 		OperatorServiceabilityPolicyService:           newProductionCustomerAddressService(ownerPool),
 		OperatorServiceabilityPolicySecurityResolver:  productionOwnerStoreShellRouteSecurityResolver(sessionService),
 		UploadCreator:                                 uploadRuntime.creator,
@@ -1028,6 +1030,18 @@ func newProductionCustomerAddressService(pool *pgxpool.Pool) *serviceability.Ser
 		idempotency.NewPostgresStore(pool),
 		audit.NewPostgresWriter(pool),
 		serviceability.NewPostgresRepository(),
+	)
+}
+
+func newProductionStoreSettingsService(pool *pgxpool.Pool) *serviceability.StoreSettingsService {
+	if pool == nil {
+		return nil
+	}
+	return serviceability.NewStoreSettingsService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		serviceability.NewPostgresStoreSettingsRepository(),
 	)
 }
 

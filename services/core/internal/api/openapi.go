@@ -552,6 +552,56 @@ type operatorServiceabilityPolicyOutput struct {
 	Body OperatorServiceabilityPolicyEnvelope `nameHint:"OperatorServiceabilityPolicyEnvelope"`
 }
 
+type OperatorStoreSettingsUpdateRequest struct {
+	ExpectedVersion  int64  `json:"expected_version" minimum:"0"`
+	LegalName        string `json:"legal_name" minLength:"1" maxLength:"160"`
+	SupportPhoneE164 string `json:"support_phone_e164" minLength:"13" maxLength:"13" pattern:"^\\+91[6-9][0-9]{9}$"`
+	AddressLine1     string `json:"address_line_1" minLength:"1" maxLength:"180"`
+	AddressLine2     string `json:"address_line_2,omitempty" maxLength:"180"`
+	City             string `json:"city" minLength:"1" maxLength:"100"`
+	State            string `json:"state" minLength:"1" maxLength:"100"`
+	PostalCode       string `json:"postal_code" minLength:"6" maxLength:"6" pattern:"^[0-9]{6}$"`
+	TimeZone         string `json:"time_zone" enum:"Asia/Kolkata"`
+	OpensAtLocal     string `json:"opens_at_local" pattern:"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"`
+	ClosesAtLocal    string `json:"closes_at_local" pattern:"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"`
+}
+
+type OperatorStoreSettingsResponse struct {
+	StoreID          string `json:"store_id" format:"uuid"`
+	OutletID         string `json:"outlet_id" format:"uuid"`
+	Configured       bool   `json:"configured"`
+	Version          int64  `json:"version" minimum:"0"`
+	LegalName        string `json:"legal_name" maxLength:"160"`
+	SupportPhoneE164 string `json:"support_phone_e164" maxLength:"13"`
+	AddressLine1     string `json:"address_line_1" maxLength:"180"`
+	AddressLine2     string `json:"address_line_2,omitempty" maxLength:"180"`
+	City             string `json:"city" maxLength:"100"`
+	State            string `json:"state" maxLength:"100"`
+	PostalCode       string `json:"postal_code" maxLength:"6"`
+	TimeZone         string `json:"time_zone"`
+	OpensAtLocal     string `json:"opens_at_local"`
+	ClosesAtLocal    string `json:"closes_at_local"`
+}
+
+type OperatorStoreSettingsEnvelope struct {
+	Data OperatorStoreSettingsResponse `json:"data"`
+	Meta ResponseMeta                  `json:"meta"`
+}
+
+type operatorStoreSettingsReadInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+}
+
+type operatorStoreSettingsUpdateInput struct {
+	DeviceBindingProof string `header:"X-Device-Binding-Proof" required:"true" minLength:"16" doc:"Current operator device-binding proof."`
+	IdempotencyKey     string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body               OperatorStoreSettingsUpdateRequest
+}
+
+type operatorStoreSettingsOutput struct {
+	Body OperatorStoreSettingsEnvelope `nameHint:"OperatorStoreSettingsEnvelope"`
+}
+
 type customerCartOutput struct {
 	Body CustomerCartEnvelope `nameHint:"CustomerCartEnvelope"`
 }
@@ -3218,6 +3268,26 @@ func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {
 	huma.Register(
 		app,
 		operationWithProblem(
+			operatorStoreSettingsReadRouteRecord(),
+			"readOperatorStoreSettings",
+		),
+		func(context.Context, *operatorStoreSettingsReadInput) (*operatorStoreSettingsOutput, error) {
+			return &operatorStoreSettingsOutput{Body: sampleOperatorStoreSettingsEnvelope()}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorStoreSettingsUpdateRouteRecord(),
+			"updateOperatorStoreSettings",
+		),
+		func(context.Context, *operatorStoreSettingsUpdateInput) (*operatorStoreSettingsOutput, error) {
+			return &operatorStoreSettingsOutput{Body: sampleOperatorStoreSettingsEnvelope()}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
 			customerLocationAutocompleteRouteRecord(),
 			"autocompleteCustomerLocation",
 		),
@@ -3294,6 +3364,26 @@ func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {
 			}}, nil
 		},
 	)
+}
+
+func sampleOperatorStoreSettingsEnvelope() OperatorStoreSettingsEnvelope {
+	return OperatorStoreSettingsEnvelope{
+		Data: OperatorStoreSettingsResponse{
+			StoreID:    "20000000-0000-4000-8000-000000000003",
+			OutletID:   "20000000-0000-4000-8000-000000000004",
+			Configured: true, Version: 1,
+			LegalName:        "Pilot Supermarket Private Limited",
+			SupportPhoneE164: "+919876543210",
+			AddressLine1:     "12 Market Road",
+			City:             "Kottayam",
+			State:            "Kerala",
+			PostalCode:       "686001",
+			TimeZone:         "Asia/Kolkata",
+			OpensAtLocal:     "08:00",
+			ClosesAtLocal:    "22:00",
+		},
+		Meta: sampleResponseMeta(),
+	}
 }
 
 func sampleCustomerLocationResolvedPlaceEnvelope() CustomerLocationResolvedPlaceEnvelope {
