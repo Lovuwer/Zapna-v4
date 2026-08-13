@@ -4396,7 +4396,7 @@ func validateRuntimeOTPLoginConfig(config runtimeConfig) error {
 		return nil
 	}
 	tenantID := strings.TrimSpace(config.CatalogReadTenantID)
-	if !api.IsUUID(tenantID) || tenantID == coredb.PlatformTenantID {
+	if tenantID != "" && (!api.IsUUID(tenantID) || tenantID == coredb.PlatformTenantID) {
 		return errors.New("ZAPNA_CORE_CATALOG_READ_TENANT_ID must identify the pilot tenant when OTP login is enabled")
 	}
 	if !catalogReadSessionAuthConfigured(config) {

@@ -2234,6 +2234,18 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 	env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
 	env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
 	env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+	delete(env, "ZAPNA_CORE_CATALOG_READ_TENANT_ID")
+	bootstrapConfig, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	)
+	if err != nil {
+		t.Fatalf("pre-bootstrap owner signup config: %v", err)
+	}
+	if bootstrapConfig.CatalogReadTenantID != "" {
+		t.Fatalf("pre-bootstrap tenant = %q", bootstrapConfig.CatalogReadTenantID)
+	}
+
 	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = "33333333-3333-4333-8333-333333333333"
 	config, err := loadRuntimeConfig(
 		[]string{"--environment=production", "--listener=public", "--addr=:0"},
@@ -2246,6 +2258,14 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 		config.MSG91OTPAuthKey != strings.Repeat("a", 24) ||
 		config.MSG91OTPWidgetID != "owner-signup-widget" {
 		t.Fatalf("owner signup config = %#v", config)
+	}
+
+	env["ZAPNA_CORE_CATALOG_READ_TENANT_ID"] = coredb.PlatformTenantID
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		env.lookup,
+	); err == nil || !strings.Contains(err.Error(), "must identify the pilot tenant") {
+		t.Fatalf("platform tenant error = %v", err)
 	}
 
 	delete(env, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
