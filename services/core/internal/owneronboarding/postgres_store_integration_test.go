@@ -573,6 +573,17 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 	if err := fixture.ApplyRepositoryHead(ctx); err != nil {
 		t.Fatal(err)
 	}
+	var transientWindowBackfillExists bool
+	if err := pool.QueryRow(ctx, `
+		SELECT to_regprocedure(
+			'public.backfill_phase1_owner_fulfilment_window_capabilities()'
+		) IS NOT NULL
+	`).Scan(&transientWindowBackfillExists); err != nil {
+		t.Fatal(err)
+	}
+	if transientWindowBackfillExists {
+		t.Fatal("temporary fulfilment-window owner backfill remains callable")
+	}
 	var runtimeCanBackfill, migratorCanBackfill bool
 	if err := pool.QueryRow(ctx, `
 		SELECT
@@ -963,12 +974,14 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 			"catalog.import.repair",
 			"commercial.configuration.read",
 			"commercial.configuration.activate",
+			"fulfilment_windows.owner.configure",
+			"fulfilment_windows.operator.read",
 		}).Scan(&ownerLeafCount)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ownerLeafCount != 22 {
-		t.Fatalf("owner leaf capability count = %d, want 22", ownerLeafCount)
+	if ownerLeafCount != 24 {
+		t.Fatalf("owner leaf capability count = %d, want 24", ownerLeafCount)
 	}
 
 	referenceHasher, err := authstepup.NewReferenceHasher(hmacKey)
@@ -1069,7 +1082,9 @@ func TestOwnerSignupCompleteIntegration(t *testing.T) {
 		*sessionContext.TenantID != completed.TenantID ||
 		sessionContext.DeviceBindingID != deviceID ||
 		!containsString(sessionContext.Capabilities, "operator.owner") ||
-		!containsString(sessionContext.Capabilities, "catalog.import.run.read") {
+		!containsString(sessionContext.Capabilities, "catalog.import.run.read") ||
+		!containsString(sessionContext.Capabilities, "fulfilment_windows.owner.configure") ||
+		!containsString(sessionContext.Capabilities, "fulfilment_windows.operator.read") {
 		t.Fatalf("owner session context = %#v", sessionContext)
 	}
 	t.Logf(

@@ -1456,6 +1456,28 @@ func TestAuthorityCutoverReattestsExactOTPReissueHead(t *testing.T) {
 	}
 }
 
+func TestAuthorityCutoverReattestsExactRepeatOTPReissueHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		ownerBootstrapAuthorityRepeatOTPReissueHead,
+	); err != nil {
+		t.Fatalf("apply exact repeat OTP-reissue head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-repeat-otp-reissue-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact repeat OTP-reissue head: %v", err)
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid

@@ -79,6 +79,41 @@ func TestV2071MigrationShape(t *testing.T) {
 	}
 }
 
+func TestPhase1RuntimeGrantMigrationWiresFulfilmentWindows(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join("..", "..", "migrations", "202608130034_v2_071_phase1_runtime_grants.sql")
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read Phase 1 fulfilment-window runtime migration: %v", err)
+	}
+	sql := string(contents)
+	for _, fragment := range []string{
+		"GRANT SELECT, INSERT ON TABLE public.fulfilment_window_template TO zapna_core_runtime",
+		"GRANT SELECT, INSERT, UPDATE ON TABLE public.fulfilment_window_slot TO zapna_core_runtime",
+		"GRANT SELECT ON TABLE public.fulfilment_window_booking TO zapna_core_runtime",
+		"GRANT SELECT, INSERT ON TABLE public.fulfilment_window_event TO zapna_core_runtime",
+		"'fulfilment_windows.owner.configure'",
+		"'fulfilment_windows.operator.read'",
+		"CREATE OR REPLACE FUNCTION public.grant_initial_owner_operator_capabilities",
+		"SELECT public.backfill_phase1_owner_fulfilment_window_capabilities()",
+		"REVOKE ALL ON FUNCTION public.backfill_phase1_owner_fulfilment_window_capabilities()",
+	} {
+		if !strings.Contains(sql, fragment) {
+			t.Errorf("runtime grant migration is missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{
+		"GRANT ALL",
+		"TO PUBLIC",
+		"GRANT DELETE ON TABLE public.fulfilment_window",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Errorf("runtime grant migration contains forbidden authority %q", forbidden)
+		}
+	}
+}
+
 func TestStoreValidationRejectsUntrustedScopeAndInvalidConfiguration(t *testing.T) {
 	t.Parallel()
 
