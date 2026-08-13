@@ -22,6 +22,11 @@ import {
   obtainOperatorStepUpProof,
   type StepUpProofEvidenceSource
 } from "../auth/operator-step-up-coordinator";
+import { useOperatorTotpEvidenceDialog } from "../auth/operator-totp-evidence-dialog";
+import {
+  createOperatorTotpApi,
+  type OperatorTotpApi
+} from "../auth/operator-totp-api";
 import {
   parseOperatorApiRuntimeConfig,
   type OperatorApiRuntimeConfig
@@ -89,7 +94,16 @@ export function OperatorSettingsRoute({
       authToken: runtime.authMode === "bearer" ? readOperatorAuthToken : undefined,
       deviceBindingProof: proofSource
     });
-    return { api, proofSource };
+    return {
+      api,
+      proofSource,
+      totpApi: runtime.authMode === "cookie"
+        ? createOperatorTotpApi({
+            apiOrigin: runtime.apiOrigin,
+            deviceBindingProof: proofSource
+          })
+        : undefined
+    };
   }, [hostCallbacks.deviceBindingProofSource, runtime]);
 
   useEffect(() => {
@@ -234,6 +248,7 @@ export function OperatorSettingsRoute({
     scope={state.scope}
     session={state.session}
     stepUpEvidenceSource={hostCallbacks.stepUpProofEvidenceSource}
+    totpApi={transport.totpApi}
     workspace={state.workspace}
   />;
 }
@@ -246,6 +261,7 @@ export function OperatorSettingsView({
   scope,
   session,
   stepUpEvidenceSource,
+  totpApi,
   workspace
 }: {
   api: OperatorDashboardApiClient;
@@ -255,6 +271,7 @@ export function OperatorSettingsView({
   scope: OperatorScope;
   session: OperatorSession;
   stepUpEvidenceSource?: StepUpProofEvidenceSource;
+  totpApi?: OperatorTotpApi;
   workspace: Workspace;
 }) {
   const [commercial, setCommercial] = useState(initialCommercial);
@@ -264,6 +281,8 @@ export function OperatorSettingsView({
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState<"commercial" | "fulfilment" | "serviceability" | "store" | null>(null);
+  const defaultTotp = useOperatorTotpEvidenceDialog(totpApi);
+  const effectiveStepUpEvidenceSource = stepUpEvidenceSource ?? defaultTotp.evidenceSource;
   const canConfigureFulfilment = canUseCapability(session.access, "fulfilment_windows.owner.configure");
   const canUpdateStoreSettings = canUseCapability(session.access, "operator.owner");
   const canConfigureServiceability = canUseCapability(session.access, "operator.owner");
@@ -408,7 +427,7 @@ export function OperatorSettingsView({
 
   async function submitCommercial(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canActivateCommercial || !stepUpEvidenceSource || busy) return;
+    if (!canActivateCommercial || !effectiveStepUpEvidenceSource || busy) return;
     const form = new FormData(event.currentTarget);
     const minimum = parseRupeesToPaise(form.get("minimum"));
     const deliveryFee = parseRupeesToPaise(form.get("deliveryFee"));
@@ -420,7 +439,7 @@ export function OperatorSettingsView({
     setBusy("commercial");
     setFailure(null);
     setNotice(null);
-    const proof = await obtainOperatorStepUpProof(session, stepUpEvidenceSource, {
+    const proof = await obtainOperatorStepUpProof(session, effectiveStepUpEvidenceSource, {
       actionKey: "commercial_configuration_activate",
       targetType: "commercial_configuration",
       targetId: commercialConfigurationTargetID(scope),
@@ -546,13 +565,14 @@ export function OperatorSettingsView({
         <label>Delivery fee (INR)<input name="deliveryFee" inputMode="decimal" defaultValue={formatPaiseInput(commercial.delivery_fee_paise)} required /></label>
         <label>Free delivery from (INR)<input name="freeThreshold" inputMode="decimal" defaultValue={formatPaiseInput(commercial.free_delivery_subtotal_threshold_paise)} required /></label>
         <p className="settings-version">Server version {commercial.version}</p>
-        <button className="action-button" type="submit" disabled={!canActivateCommercial || !stepUpEvidenceSource || busy !== null}>
+        <button className="action-button" type="submit" disabled={!canActivateCommercial || !effectiveStepUpEvidenceSource || busy !== null}>
           {busy === "commercial" ? "Verifying and activating…" : "Activate checkout pricing"}
         </button>
         {!canActivateCommercial && <p className="error-note">This identity cannot activate checkout pricing.</p>}
-        {canActivateCommercial && !stepUpEvidenceSource && <p className="error-note">Fresh staff step-up is unavailable in this host. Pricing remains read-only.</p>}
+        {canActivateCommercial && !effectiveStepUpEvidenceSource && <p className="error-note">Fresh staff step-up is unavailable in this host. Pricing remains read-only.</p>}
       </form>
     </div>
+    {defaultTotp.dialog}
   </section>;
 }
 

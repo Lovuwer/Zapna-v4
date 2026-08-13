@@ -1,8 +1,9 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OperatorDashboardApiClient } from "../api-client";
 import type { OperatorSession } from "../auth/operator-session-bootstrap";
+import type { OperatorTotpApi } from "../auth/operator-totp-api";
 import {
   expectedFulfilmentTemplateVersion,
   OperatorSettingsView,
@@ -141,6 +142,7 @@ describe("operator settings", () => {
       proofMethod: "totp",
       proofEvidenceRef: "opaque-proof-evidence"
     }));
+    const defaultBeginEnrollment = vi.fn();
     render(<OperatorSettingsView
       api={{ activateCommercialConfiguration } as unknown as OperatorDashboardApiClient}
       initialCommercial={{
@@ -155,6 +157,11 @@ describe("operator settings", () => {
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={current}
       stepUpEvidenceSource={evidenceSource}
+      totpApi={{
+        beginEnrollment: defaultBeginEnrollment,
+        confirmEnrollment: vi.fn(),
+        createChallengeEvidence: vi.fn()
+      } as unknown as OperatorTotpApi}
       workspace={workspace()}
     />);
 
@@ -180,6 +187,159 @@ describe("operator settings", () => {
         opaqueProof: "opaque-step-up-token"
       })
     }));
+    expect(defaultBeginEnrollment).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("enrolls TOTP when needed and uses a fresh code for the default cookie-mode proof", async () => {
+    const activateCommercialConfiguration = vi.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      data: {
+        version: 1,
+        minimum_order_subtotal_paise: 50_000,
+        delivery_fee_paise: 4_000,
+        free_delivery_subtotal_threshold_paise: 100_000
+      }
+    }));
+    const beginEnrollment = vi.fn(async () => ({
+      ok: true as const,
+      status: 201,
+      data: {
+        enrollmentId: "enrollment-1",
+        provisioningUri: "otpauth://totp/Zapna%3Aowner?secret=JBSWY3DPEHPK3PXP&issuer=Zapna",
+        expiresInSeconds: 300
+      }
+    }));
+    const confirmEnrollment = vi.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      data: { state: "enrolled" as const }
+    }));
+    const createChallengeEvidence = vi.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      data: {
+        proofMethod: "totp" as const,
+        proofEvidenceRef: "opaque-proof-evidence"
+      }
+    }));
+    const current = commercialSession();
+    render(<OperatorSettingsView
+      api={{ activateCommercialConfiguration } as unknown as OperatorDashboardApiClient}
+      initialCommercial={{
+        configured: false,
+        version: 0,
+        minimum_order_subtotal_paise: 50_000,
+        delivery_fee_paise: 4_000,
+        free_delivery_subtotal_threshold_paise: 100_000
+      }}
+      initialFulfilmentTemplates={[]}
+      initialStoreSettings={storeSettings()}
+      scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+      session={current}
+      totpApi={{
+        beginEnrollment,
+        confirmEnrollment,
+        createChallengeEvidence
+      } satisfies OperatorTotpApi}
+      workspace={workspace()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Activate checkout pricing" }));
+    expect(await screen.findByRole("dialog", { name: "Confirm with authenticator" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set up authenticator" }));
+
+    expect(await screen.findByText("JBSWY3DPEHPK3PXP")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Enrollment code"), {
+      target: { value: "123456" }
+    });
+    fireEvent.submit(screen.getByLabelText("Enrollment code").closest("form")!);
+
+    expect(await screen.findByLabelText("Fresh authenticator code")).toBeTruthy();
+    expect(screen.queryByText("JBSWY3DPEHPK3PXP")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Fresh authenticator code"), {
+      target: { value: "654321" }
+    });
+    fireEvent.submit(screen.getByLabelText("Fresh authenticator code").closest("form")!);
+
+    expect(await screen.findByText("Checkout pricing activated at version 1.")).toBeTruthy();
+    expect(beginEnrollment).toHaveBeenCalledWith(expect.objectContaining({
+      idempotencyKey: expect.any(String)
+    }));
+    expect(confirmEnrollment).toHaveBeenCalledWith(expect.objectContaining({
+      enrollmentId: "enrollment-1",
+      totpCode: "123456",
+      idempotencyKey: expect.any(String)
+    }));
+    expect(createChallengeEvidence).toHaveBeenCalledWith(expect.objectContaining({
+      challengeId: "challenge-1",
+      challengeNonce: "nonce-1",
+      totpCode: "654321",
+      idempotencyKey: expect.any(String)
+    }));
+    expect(current.verifyStepUpChallenge).toHaveBeenCalledWith(expect.objectContaining({
+      proofMethod: "totp",
+      proofEvidenceRef: "opaque-proof-evidence"
+    }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("cancels the default TOTP dialog without activating or retaining setup material", async () => {
+    let confirmSignal: AbortSignal | undefined;
+    const totpApi = {
+      beginEnrollment: vi.fn(async () => ({
+        ok: true as const,
+        status: 201,
+        data: {
+          enrollmentId: "enrollment-1",
+          provisioningUri: "otpauth://totp/Zapna%3Aowner?secret=JBSWY3DPEHPK3PXP&issuer=Zapna",
+          expiresInSeconds: 300
+        }
+      })),
+      confirmEnrollment: vi.fn(({ signal }: { signal?: AbortSignal }) => {
+        confirmSignal = signal;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("aborted", "AbortError"));
+          }, { once: true });
+        });
+      }),
+      createChallengeEvidence: vi.fn()
+    } as unknown as OperatorTotpApi;
+    const activateCommercialConfiguration = vi.fn();
+    render(<OperatorSettingsView
+      api={{ activateCommercialConfiguration } as unknown as OperatorDashboardApiClient}
+      initialCommercial={{
+        configured: false,
+        version: 0,
+        minimum_order_subtotal_paise: 50_000,
+        delivery_fee_paise: 4_000,
+        free_delivery_subtotal_threshold_paise: 100_000
+      }}
+      initialFulfilmentTemplates={[]}
+      initialStoreSettings={storeSettings()}
+      scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+      session={commercialSession()}
+      totpApi={totpApi}
+      workspace={workspace()}
+    />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Activate checkout pricing" }));
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Set up authenticator" }));
+    await screen.findByText("JBSWY3DPEHPK3PXP");
+    fireEvent.change(screen.getByLabelText("Enrollment code"), {
+      target: { value: "123456" }
+    });
+    fireEvent.submit(screen.getByLabelText("Enrollment code").closest("form")!);
+    await screen.findByRole("button", { name: "Confirming setup…" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel verification" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirmSignal?.aborted).toBe(true);
+    expect(screen.queryByText("JBSWY3DPEHPK3PXP")).toBeNull();
+    expect(activateCommercialConfiguration).not.toHaveBeenCalled();
   });
 
   it("persists the minimal store profile and records only matching server scope", async () => {
@@ -319,6 +479,40 @@ function fulfilmentTemplate(overrides: Record<string, unknown> = {}) {
     state: "enabled" as const,
     ...overrides
   };
+}
+
+function commercialSession(): OperatorSession {
+  return session(
+    ["commercial.configuration.read", "commercial.configuration.activate"],
+    {
+      createStepUpChallenge: vi.fn(async () => ({
+        ok: true as const,
+        status: 201,
+        data: {
+          actionKey: "commercial_configuration_activate",
+          challengeId: "challenge-1",
+          expiresInSeconds: 120,
+          nonce: "nonce-1",
+          requiredProofMethods: ["totp"]
+        }
+      })),
+      verifyStepUpChallenge: vi.fn(async () => ({
+        ok: true as const,
+        status: 200,
+        data: {
+          action_key: "commercial_configuration_activate",
+          expires_in_seconds: 90,
+          step_up_token: "opaque-step-up-token",
+          token_claims: {
+            aud: "step_up",
+            capability: "commercial.configuration.activate",
+            target_hash: "v1:target-hash",
+            nonce_hash: "v1:nonce-hash"
+          }
+        }
+      }))
+    }
+  );
 }
 
 function session(

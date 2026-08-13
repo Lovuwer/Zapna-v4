@@ -118,6 +118,17 @@ tr:last-child td { border-bottom:0; }
 .settings-form label { display:grid; gap:6px; color:var(--muted); font:11px var(--mono); letter-spacing:.04em; text-transform:uppercase; }
 .settings-form input { min-height:46px; border:1px solid var(--rule-strong); background:white; color:var(--ink); padding:0 11px; font:15px var(--mono); }
 .settings-version { margin:0; font:11px var(--mono); }
+.totp-dialog-backdrop { position:fixed; inset:0; z-index:30; display:grid; place-items:center; padding:18px; background:rgba(23,33,27,.62); }
+.totp-dialog { width:min(100%,480px); max-height:calc(100vh - 36px); overflow:auto; border:1px solid var(--rule-strong); background:var(--surface); padding:clamp(22px,4vw,34px); box-shadow:0 20px 60px rgba(23,33,27,.22); }
+.totp-dialog h2 { margin:7px 0 10px; font-size:27px; }
+.totp-dialog > p:not(.eyebrow) { color:var(--muted); line-height:1.5; }
+.totp-dialog .settings-form { margin:18px 0 12px; }
+.totp-setup-link { display:flex; align-items:center; justify-content:center; min-height:46px; margin:17px 0 12px; border:1px solid var(--action); color:var(--action); font-weight:600; text-decoration:none; }
+.totp-manual-secret { display:grid; gap:6px; padding:12px; border:1px solid var(--rule); background:var(--surface-subtle); }
+.totp-manual-secret span, .totp-privacy { color:var(--muted); font:10px/1.5 var(--mono); }
+.totp-manual-secret code { overflow-wrap:anywhere; font:14px/1.5 var(--mono); letter-spacing:.08em; }
+.totp-dialog > .secondary-button { width:100%; margin-top:2px; }
+.totp-privacy { margin:14px 0 0; }
 .catalog-list { display:grid; gap:14px; padding-top:18px; }
 .catalog-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,360px); gap:24px; border:1px solid var(--rule); background:var(--surface); padding:20px; }
 .catalog-card h2 { margin:5px 0 7px; font-size:22px; }
