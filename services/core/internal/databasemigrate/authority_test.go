@@ -34,10 +34,12 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 		{cutoverVersion, true},
 		{ownerBootstrapAuthorityLegacyHead, true},
 		{ownerBootstrapAuthorityCurrentHead, true},
+		{ownerBootstrapAuthorityWidgetLoginHead, true},
 		{cutoverVersion - 1, false},
 		{cutoverVersion + 1, false},
 		{ownerBootstrapAuthorityMigrationVersion, false},
 		{ownerBootstrapAuthorityCurrentHead + 1, false},
+		{ownerBootstrapAuthorityWidgetLoginHead + 1, false},
 	} {
 		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
 			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
@@ -59,6 +61,20 @@ func TestOwnerBootstrapAuthorityCurrentHeadIncludesPhase1StaffProvisioning(t *te
 	}
 }
 
+func TestOwnerBootstrapAuthorityWidgetLoginHeadIncludesOTPFlowBinding(t *testing.T) {
+	const widgetLoginFlowBindingMigration int64 = 202608130030
+	if ownerBootstrapAuthorityWidgetLoginHead != widgetLoginFlowBindingMigration {
+		t.Fatalf(
+			"widget-login authority head = %d, want OTP flow-binding migration %d",
+			ownerBootstrapAuthorityWidgetLoginHead,
+			widgetLoginFlowBindingMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(widgetLoginFlowBindingMigration) {
+		t.Fatal("OTP flow-binding head is not an accepted authority boundary")
+	}
+}
+
 func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
 	for _, test := range []struct {
@@ -71,9 +87,11 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"original boundary", cutoverVersion, acceptedFunctionInventorySHA256, 0, true},
 		{"legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedFunctionInventorySHA256, 0, false},
 		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
