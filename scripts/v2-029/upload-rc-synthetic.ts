@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { createRequire } from "node:module";
@@ -875,56 +876,89 @@ function enrichSyntheticFailureDiagnostic(
   repoRoot: string,
 ): SyntheticFailureDiagnostic {
   if (diagnostic.classification === "cache-candidate-transfer") {
-    const result = safeRun(run, syntheticComposeCommand(
-      target,
-      environment,
-      "synthetic.cache_candidate_transfer_diagnostic",
-      ["verification"],
-      [
-        "run",
-        "--no-deps",
-        "--rm",
-        "-v",
-        `${join(repoRoot, "services/core")}:/workspace/services/core:ro`,
-        "-e",
-        "ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true",
-        "--entrypoint",
-        "go",
-        "upload-cache-candidate",
-        "test",
-        "./internal/uploadrc",
-        "-run",
-        "^TestProductionCacheTransferDiagnostic$",
-        "-count=1",
-        "-v",
-      ],
-    ));
-    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-    const parsed = parseCacheTransferDiagnostic(output);
-    return {
-      ...diagnostic,
-      command_output_sha256: createHash("sha256").update(output, "utf8").digest("hex"),
-      classification: parsed === undefined
-        ? "cache-candidate-transfer-diagnostic-unclassified"
-        : parsed.status_code === undefined
-          ? `cache-candidate-transfer-diagnostic-${parsed.category}`
-          : `cache-candidate-transfer-diagnostic-${parsed.category}-${parsed.status_code}`,
-      ...(parsed === undefined ? {} : {
-        cache_transfer_category: parsed.category,
-        ...(parsed.status_code === undefined ? {} : {
-          cache_transfer_status_code: parsed.status_code,
+    const buildRoot = mkdtempSync(join(tmpdir(), "zapna-cache-transfer-diagnostic-"));
+    try {
+      const binaryPath = join(buildRoot, "uploadrc.test");
+      const build = safeRun(run, {
+        phase_id: "synthetic.cache_candidate_transfer_diagnostic_built",
+        executable: "docker",
+        argv: [
+          "run",
+          "--rm",
+          "--user",
+          "0:0",
+          "-v",
+          `${join(repoRoot, "services/core")}:/workspace/services/core:ro`,
+          "-v",
+          `${buildRoot}:/out`,
+          "-w",
+          "/workspace/services/core",
+          "--entrypoint",
+          "go",
+          `${target.projectName}-upload-cache-candidate`,
+          "test",
+          "-c",
+          "-o",
+          "/out/uploadrc.test",
+          "./internal/uploadrc",
+        ],
+        environment,
+      });
+      const result = build.exitCode === 0
+        ? safeRun(run, syntheticComposeCommand(
+            target,
+            environment,
+            "synthetic.cache_candidate_transfer_diagnostic",
+            ["verification"],
+            [
+              "run",
+              "--no-deps",
+              "--rm",
+              "-v",
+              `${binaryPath}:/usr/local/bin/uploadrc-diagnostic:ro`,
+              "-e",
+              "ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true",
+              "--entrypoint",
+              "/usr/local/bin/uploadrc-diagnostic",
+              "upload-cache-candidate",
+              "-test.run",
+              "^TestProductionCacheTransferDiagnostic$",
+              "-test.count=1",
+              "-test.v",
+            ],
+          ))
+        : build;
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      const parsed = parseCacheTransferDiagnostic(output);
+      return {
+        ...diagnostic,
+        command_output_sha256: createHash("sha256").update(output, "utf8").digest("hex"),
+        classification: parsed === undefined
+          ? build.exitCode === 0
+            ? "cache-candidate-transfer-diagnostic-unclassified"
+            : "cache-candidate-transfer-diagnostic-build-failed"
+          : parsed.status_code === undefined
+            ? `cache-candidate-transfer-diagnostic-${parsed.category}`
+            : `cache-candidate-transfer-diagnostic-${parsed.category}-${parsed.status_code}`,
+        ...(parsed === undefined ? {} : {
+          cache_transfer_category: parsed.category,
+          ...(parsed.status_code === undefined ? {} : {
+            cache_transfer_status_code: parsed.status_code,
+          }),
+          ...(parsed.response_sha256 === undefined ? {} : {
+            cache_transfer_response_sha256: parsed.response_sha256,
+          }),
+          ...(parsed.response_bytes === undefined ? {} : {
+            cache_transfer_response_bytes: parsed.response_bytes,
+          }),
+          ...(parsed.response_truncated === undefined ? {} : {
+            cache_transfer_response_truncated: parsed.response_truncated,
+          }),
         }),
-        ...(parsed.response_sha256 === undefined ? {} : {
-          cache_transfer_response_sha256: parsed.response_sha256,
-        }),
-        ...(parsed.response_bytes === undefined ? {} : {
-          cache_transfer_response_bytes: parsed.response_bytes,
-        }),
-        ...(parsed.response_truncated === undefined ? {} : {
-          cache_transfer_response_truncated: parsed.response_truncated,
-        }),
-      }),
-    };
+      };
+    } finally {
+      rmSync(buildRoot, { recursive: true, force: true });
+    }
   }
   const service = /^service:([a-z0-9-]+):/.exec(diagnostic.classification)?.[1];
   if (service === undefined) return diagnostic;

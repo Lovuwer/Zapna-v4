@@ -1435,6 +1435,7 @@ test("test-up diagnoses cache transfer with a mounted verification test and reta
   const privateDetail = "private-provider-body-must-not-escape";
   mkdirSync(artifactRoot, { mode: 0o700 });
   synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  let buildCommand;
   let diagnosticCommand;
   try {
     const report = synthetic.executeSyntheticTestUp({
@@ -1466,6 +1467,10 @@ test("test-up diagnoses cache transfer with a mounted verification test and reta
             stdout: "",
             stderr: "cache candidate failed stage=transfer\n",
           };
+        }
+        if (command.phase_id === "synthetic.cache_candidate_transfer_diagnostic_built") {
+          buildCommand = command;
+          return { exitCode: 0, stdout: "" };
         }
         if (command.phase_id === "synthetic.cache_candidate_transfer_diagnostic") {
           diagnosticCommand = command;
@@ -1502,10 +1507,15 @@ test("test-up diagnoses cache transfer with a mounted verification test and reta
     assert.match(report.failure_diagnostic?.command_output_sha256 ?? "", /^[a-f0-9]{64}$/);
     assert.equal(JSON.stringify(report).includes(privateDetail), false);
     assert.ok(diagnosticCommand.argv.includes("ZAPNA_UPLOAD_RC_TRANSFER_DIAGNOSTIC=true"));
-    assert.ok(diagnosticCommand.argv.includes("^TestProductionCacheTransferDiagnostic$"));
     assert.ok(
-      diagnosticCommand.argv.includes(`${join(repoRoot, "services/core")}:/workspace/services/core:ro`),
+      diagnosticCommand.argv.includes("^TestProductionCacheTransferDiagnostic$"),
     );
+    assert.ok(diagnosticCommand.argv.some((value) =>
+      value.includes("uploadrc.test")
+      && value.endsWith(":/usr/local/bin/uploadrc-diagnostic:ro")));
+    assert.ok(buildCommand.argv.includes(`${join(repoRoot, "services/core")}:/workspace/services/core:ro`));
+    assert.ok(buildCommand.argv.some((value) => value.endsWith("-upload-cache-candidate")));
+    assert.ok(buildCommand.argv.includes("/out/uploadrc.test"));
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
