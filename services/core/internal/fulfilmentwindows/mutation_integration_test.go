@@ -71,7 +71,8 @@ func TestMutationConfigureUsesOneStoredResponseTransaction(t *testing.T) {
 	}
 	beforeReplay := fixture.readCounts()
 	if beforeReplay.templates != 1 || beforeReplay.configurationEvents != 1 ||
-		beforeReplay.configurationAudits != 1 || beforeReplay.idempotencyRows != 1 {
+		beforeReplay.configurationAudits != 1 || beforeReplay.idempotencyRows != 1 ||
+		beforeReplay.slots != 1 {
 		t.Fatalf("first configure durable counts = %#v, want one atomic mutation", beforeReplay)
 	}
 
@@ -1429,6 +1430,7 @@ func (f *mutationIntegrationFixture) seedInProgress(command ConfigureTemplateCom
 
 type mutationDurableCounts struct {
 	templates           int
+	slots               int
 	configurationEvents int
 	closureEvents       int
 	configurationAudits int
@@ -1468,6 +1470,13 @@ func (f *mutationIntegrationFixture) readCounts() mutationDurableCounts {
 				  FROM fulfilment_window_template
 				 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
 			`, f.scope.TenantID, f.scope.StoreID, f.scope.OutletID).Scan(&counts.templates); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `
+				SELECT count(*)
+				  FROM fulfilment_window_slot
+				 WHERE tenant_id=$1 AND store_id=$2 AND outlet_id=$3
+			`, f.scope.TenantID, f.scope.StoreID, f.scope.OutletID).Scan(&counts.slots); err != nil {
 				return err
 			}
 			if err := tx.QueryRow(ctx, `

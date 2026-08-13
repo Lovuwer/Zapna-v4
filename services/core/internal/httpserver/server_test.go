@@ -128,6 +128,55 @@ func TestServerCustomerCartRoutesUseTrustedScopeHeadersAndService(t *testing.T) 
 	}
 }
 
+func TestServerCustomerFulfilmentWindowsUseConfirmedAddressAndTrustedOutlet(t *testing.T) {
+	service := &serverCheckoutStub{result: orderroot.CheckoutWindowsResult{
+		AddressID:      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion: 3,
+		Windows:        []orderroot.CheckoutWindow{},
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:             api.EnvironmentProduction,
+		CustomerCheckoutService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{TenantID: "11111111-1111-4111-8111-111111111111", Exists: true},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/customer/fulfilment-windows?address_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&address_version=3",
+		nil,
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.calls != 1 ||
+		service.authorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.authorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.authorization.Capability != "customer.checkout.preview" ||
+		service.query.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.query.AddressVersion != 3 {
+		t.Fatalf(
+			"status/body/calls/auth/query = %d %s %d %#v %#v",
+			recorder.Code, recorder.Body.String(), service.calls, service.authorization, service.query,
+		)
+	}
+}
+
 func TestServerCustomerLocationAutocompleteUsesProtectedProviderRoute(t *testing.T) {
 	provider := &serverLocationProviderStub{
 		suggestions: []serviceability.PlaceSuggestion{{
@@ -191,6 +240,24 @@ type serverCartStub struct {
 	readCalls     int
 	authorization orderroot.CartAuthorization
 	snapshot      orderroot.CartSnapshot
+}
+
+type serverCheckoutStub struct {
+	calls         int
+	authorization orderroot.CheckoutAuthorization
+	query         orderroot.CheckoutWindowsQuery
+	result        orderroot.CheckoutWindowsResult
+}
+
+func (stub *serverCheckoutStub) ListWindows(
+	_ context.Context,
+	authorization orderroot.CheckoutAuthorization,
+	query orderroot.CheckoutWindowsQuery,
+) (orderroot.CheckoutWindowsResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	stub.query = query
+	return stub.result, nil
 }
 
 type serverLocationProviderStub struct {

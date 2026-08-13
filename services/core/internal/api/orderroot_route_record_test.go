@@ -50,3 +50,27 @@ func TestCustomerCartRoutesUseReadAndReplaceSemantics(t *testing.T) {
 		t.Fatalf("replace route = %#v", replace)
 	}
 }
+
+func TestCustomerFulfilmentWindowsRouteUsesCheckoutPreviewAuthority(t *testing.T) {
+	records := RuntimeRouteRecords(buildinfo.Info{})
+	var found *RouteRecord
+	for index := range records {
+		if records[index].OperationID == "listCustomerFulfilmentWindows" {
+			found = &records[index]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("listCustomerFulfilmentWindows route record missing")
+	}
+	if found.Method != http.MethodGet ||
+		found.Path != "/v1/customer/fulfilment-windows" ||
+		found.Capability != "customer.checkout.preview" ||
+		found.AuthClass != AuthClassBearer ||
+		found.AuthAudience != "customer" ||
+		found.TenantSource != TenantSourceJWTMembership ||
+		found.IdempotencyScope != "" ||
+		found.AuditEvent != "customer.fulfilment_windows.read" {
+		t.Fatalf("route record = %#v", *found)
+	}
+}

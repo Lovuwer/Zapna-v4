@@ -30,6 +30,7 @@ import (
 	"github.com/zapna/core/internal/catalogimport"
 	"github.com/zapna/core/internal/commercialconfig"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/fulfilmentwindows"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
 	"github.com/zapna/core/internal/mapping"
@@ -50,88 +51,92 @@ type Options struct {
 	Readiness   api.ReadinessChecker
 	Now         func() time.Time
 
-	RouteLifecycleOverrides                      map[string]apiversioning.RouteLifecycleDecision
-	CompatibilityPolicy                          *apiversioning.CompatibilityPolicy
-	CompatibilityStateResolver                   apiversioning.CompatibilityStateResolver
-	CompatibilityTelemetry                       apiversioning.RawCompatibilityTelemetrySink
-	MobileKillSwitch                             MobileKillSwitchEvaluator
-	MobileSurfaceRegistered                      MobileSurfaceRegistrationEvaluator
-	WebBuilds                                    map[string]apiversioning.WebBuildPolicy
-	StepUpJWKSProvider                           authstepup.StepUpJWKSProvider
-	OwnerSignupService                           owneronboarding.SignupAPI
-	OwnerStoreShellReader                        owneronboarding.StoreShellReader
-	OwnerStoreShellRouteSecurityResolver         RouteSecurityResolver
-	OTPService                                   authstepup.OTPAPI
-	SessionService                               authstepup.SessionAPI
-	DeviceBindingEnrollmentService               authstepup.DeviceBindingEnrollmentAPI
-	StepUpChallengeService                       authstepup.StepUpChallengeAPI
-	SupportRecoveryService                       authstepup.SupportRecoveryAPI
-	IdempotencyStore                             idempotency.Store
-	IdempotencyAuditWriter                       audit.Writer
-	RouteSecurityResolver                        RouteSecurityResolver
-	SourceTruthGuardrailRouteSecurityResolver    RouteSecurityResolver
-	SourceTruthGuardrailEventStore               sourcetruth.GuardrailEventStore
-	SourceTruthDiagnosticsRouteSecurityResolver  RouteSecurityResolver
-	SourceTruthDiagnosticsEventReader            sourcetruth.GuardrailSupportEventReader
-	SourceTruthFlags                             sourcetruth.SourceTruthFlags
-	CatalogReadDataSource                        catalog.PublishedReadDataSource
-	CatalogReadRouteSecurityResolver             RouteSecurityResolver
-	CatalogPublishDataSource                     catalog.PublishApplyDataSource
-	CatalogPublishCommandResolver                catalog.PublishApplyCommandResolver
-	CatalogPublishRouteSecurityResolver          RouteSecurityResolver
-	CatalogPublishApprovalVerifier               catalog.PublishApprovalVerifier
-	CatalogSnapshotDataSource                    catalog.SnapshotDataSource
-	CatalogSnapshotRouteSecurityResolver         RouteSecurityResolver
-	CatalogVisibilityDataSource                  catalog.VisibilityDataSource
-	CatalogPrimaryImageDataSource                catalog.PrimaryImageDataSource
-	CatalogVisibilityRouteSecurityResolver       RouteSecurityResolver
-	CatalogGuardSnapshot                         catalog.CatalogGuardSnapshot
-	OrderAdmissionService                        orderroot.AdmissionAPI
-	OrderAdmissionRouteSecurityResolver          RouteSecurityResolver
-	CustomerCartService                          orderroot.CartAPI
-	CustomerCartRouteSecurityResolver            RouteSecurityResolver
-	FulfilmentService                            orderroot.FulfilmentAPI
-	FulfilmentRouteSecurityResolver              RouteSecurityResolver
-	OrderReadService                             orderroot.OrderReadAPI
-	OrderReadRouteSecurityResolver               RouteSecurityResolver
-	CustomerAddressService                       serviceability.ConfirmAPI
-	CustomerAddressRouteSecurityResolver         RouteSecurityResolver
-	CustomerLocationProvider                     serviceability.LocationProvider
-	OperatorServiceabilityPolicyService          serviceability.PolicyConfigurationAPI
-	OperatorServiceabilityPolicySecurityResolver RouteSecurityResolver
-	UploadCreator                                *uploads.UploadService
-	UploadFinalizer                              *uploads.UploadFinalizer
-	UploadAccess                                 *uploads.UploadAccessService
-	UploadObservability                          uploads.UploadHTTPEventRecorder
-	UploadRouteSecurityResolver                  RouteSecurityResolver
-	UploadReadiness                              *uploads.UploadReadinessService
-	UploadReadyForParseRouteSecurityResolver     RouteSecurityResolver
-	UploadReadyImageRouteSecurityResolver        RouteSecurityResolver
-	UploadVariantOrigin                          uploads.VariantOriginAuthority
-	UploadVariantOriginRouteSecurityResolver     RouteSecurityResolver
-	ParseRunStarter                              *importparser.ParseRunStarter
-	ParseRunReader                               *importparser.ParseRunReadService
-	ParseRunRouteSecurityResolver                RouteSecurityResolver
-	ParseRunSampleRouteSecurityResolver          RouteSecurityResolver
-	ParseRunHandoffRouteSecurityResolver         RouteSecurityResolver
-	MappingHandlers                              *mapping.RuntimeHTTPHandlers
-	MappingRouteSecurityResolver                 RouteSecurityResolver
-	MappingInternalRouteSecurityResolver         RouteSecurityResolver
-	CatalogImportHandlers                        *catalogimport.HTTPHandlers
-	CatalogImportRouteSecurityResolver           RouteSecurityResolver
-	CommercialConfigurationHandlers              *commercialconfig.HTTPHandlers
-	CommercialConfigurationRouteSecurityResolver RouteSecurityResolver
-	PublishedConfirmationHandler                 http.Handler
-	PublishedConfirmationRouteSecurityResolver   RouteSecurityResolver
-	OperatorImportRuntimeEnabled                 bool
-	OperatorImportRuntimeDependencyError         string
-	AdminService                                 *apiversioning.AdminService
-	AdminContextResolver                         AdminContextResolver
-	InternalContractBearerTokenSHA256            string
-	PaginationCursorSecret                       string
-	CatalogReadPaginationCursorSecret            string
-	MetaRateLimit                                int
-	MetaRateLimitWindow                          time.Duration
+	RouteLifecycleOverrides                       map[string]apiversioning.RouteLifecycleDecision
+	CompatibilityPolicy                           *apiversioning.CompatibilityPolicy
+	CompatibilityStateResolver                    apiversioning.CompatibilityStateResolver
+	CompatibilityTelemetry                        apiversioning.RawCompatibilityTelemetrySink
+	MobileKillSwitch                              MobileKillSwitchEvaluator
+	MobileSurfaceRegistered                       MobileSurfaceRegistrationEvaluator
+	WebBuilds                                     map[string]apiversioning.WebBuildPolicy
+	StepUpJWKSProvider                            authstepup.StepUpJWKSProvider
+	OwnerSignupService                            owneronboarding.SignupAPI
+	OwnerStoreShellReader                         owneronboarding.StoreShellReader
+	OwnerStoreShellRouteSecurityResolver          RouteSecurityResolver
+	OTPService                                    authstepup.OTPAPI
+	SessionService                                authstepup.SessionAPI
+	DeviceBindingEnrollmentService                authstepup.DeviceBindingEnrollmentAPI
+	StepUpChallengeService                        authstepup.StepUpChallengeAPI
+	SupportRecoveryService                        authstepup.SupportRecoveryAPI
+	IdempotencyStore                              idempotency.Store
+	IdempotencyAuditWriter                        audit.Writer
+	RouteSecurityResolver                         RouteSecurityResolver
+	SourceTruthGuardrailRouteSecurityResolver     RouteSecurityResolver
+	SourceTruthGuardrailEventStore                sourcetruth.GuardrailEventStore
+	SourceTruthDiagnosticsRouteSecurityResolver   RouteSecurityResolver
+	SourceTruthDiagnosticsEventReader             sourcetruth.GuardrailSupportEventReader
+	SourceTruthFlags                              sourcetruth.SourceTruthFlags
+	CatalogReadDataSource                         catalog.PublishedReadDataSource
+	CatalogReadRouteSecurityResolver              RouteSecurityResolver
+	CatalogPublishDataSource                      catalog.PublishApplyDataSource
+	CatalogPublishCommandResolver                 catalog.PublishApplyCommandResolver
+	CatalogPublishRouteSecurityResolver           RouteSecurityResolver
+	CatalogPublishApprovalVerifier                catalog.PublishApprovalVerifier
+	CatalogSnapshotDataSource                     catalog.SnapshotDataSource
+	CatalogSnapshotRouteSecurityResolver          RouteSecurityResolver
+	CatalogVisibilityDataSource                   catalog.VisibilityDataSource
+	CatalogPrimaryImageDataSource                 catalog.PrimaryImageDataSource
+	CatalogVisibilityRouteSecurityResolver        RouteSecurityResolver
+	CatalogGuardSnapshot                          catalog.CatalogGuardSnapshot
+	OrderAdmissionService                         orderroot.AdmissionAPI
+	OrderAdmissionRouteSecurityResolver           RouteSecurityResolver
+	CustomerCartService                           orderroot.CartAPI
+	CustomerCartRouteSecurityResolver             RouteSecurityResolver
+	CustomerCheckoutService                       orderroot.CheckoutAPI
+	CustomerCheckoutRouteSecurityResolver         RouteSecurityResolver
+	FulfilmentWindowService                       *fulfilmentwindows.Service
+	OperatorFulfilmentWindowRouteSecurityResolver RouteSecurityResolver
+	FulfilmentService                             orderroot.FulfilmentAPI
+	FulfilmentRouteSecurityResolver               RouteSecurityResolver
+	OrderReadService                              orderroot.OrderReadAPI
+	OrderReadRouteSecurityResolver                RouteSecurityResolver
+	CustomerAddressService                        serviceability.ConfirmAPI
+	CustomerAddressRouteSecurityResolver          RouteSecurityResolver
+	CustomerLocationProvider                      serviceability.LocationProvider
+	OperatorServiceabilityPolicyService           serviceability.PolicyConfigurationAPI
+	OperatorServiceabilityPolicySecurityResolver  RouteSecurityResolver
+	UploadCreator                                 *uploads.UploadService
+	UploadFinalizer                               *uploads.UploadFinalizer
+	UploadAccess                                  *uploads.UploadAccessService
+	UploadObservability                           uploads.UploadHTTPEventRecorder
+	UploadRouteSecurityResolver                   RouteSecurityResolver
+	UploadReadiness                               *uploads.UploadReadinessService
+	UploadReadyForParseRouteSecurityResolver      RouteSecurityResolver
+	UploadReadyImageRouteSecurityResolver         RouteSecurityResolver
+	UploadVariantOrigin                           uploads.VariantOriginAuthority
+	UploadVariantOriginRouteSecurityResolver      RouteSecurityResolver
+	ParseRunStarter                               *importparser.ParseRunStarter
+	ParseRunReader                                *importparser.ParseRunReadService
+	ParseRunRouteSecurityResolver                 RouteSecurityResolver
+	ParseRunSampleRouteSecurityResolver           RouteSecurityResolver
+	ParseRunHandoffRouteSecurityResolver          RouteSecurityResolver
+	MappingHandlers                               *mapping.RuntimeHTTPHandlers
+	MappingRouteSecurityResolver                  RouteSecurityResolver
+	MappingInternalRouteSecurityResolver          RouteSecurityResolver
+	CatalogImportHandlers                         *catalogimport.HTTPHandlers
+	CatalogImportRouteSecurityResolver            RouteSecurityResolver
+	CommercialConfigurationHandlers               *commercialconfig.HTTPHandlers
+	CommercialConfigurationRouteSecurityResolver  RouteSecurityResolver
+	PublishedConfirmationHandler                  http.Handler
+	PublishedConfirmationRouteSecurityResolver    RouteSecurityResolver
+	OperatorImportRuntimeEnabled                  bool
+	OperatorImportRuntimeDependencyError          string
+	AdminService                                  *apiversioning.AdminService
+	AdminContextResolver                          AdminContextResolver
+	InternalContractBearerTokenSHA256             string
+	PaginationCursorSecret                        string
+	CatalogReadPaginationCursorSecret             string
+	MetaRateLimit                                 int
+	MetaRateLimitWindow                           time.Duration
 }
 
 type MobileKillSwitchEvaluator func(*http.Request, apiversioning.MobileHeaders, apiversioning.RouteContext) bool
@@ -352,6 +357,7 @@ func NewWithOptions(info buildinfo.Info, options Options) http.Handler {
 	}
 
 	registerOrderRootRoutes(router, routeRecords, options, routeLimiter, controlPlan)
+	registerFulfilmentWindowRoutes(router, routeRecords, options, routeLimiter, controlPlan)
 	registerCustomerAddressRoutes(router, routeRecords, options, routeLimiter, controlPlan)
 
 	catalogPublishRecord := routeRecords[routeKey(http.MethodPost, "/v1/internal/catalog/publish")]
@@ -1458,6 +1464,8 @@ func registerOrderRootRoutes(
 		ScopeResolver:           orderAdmissionScopeFromRouteSecurity,
 		Cart:                    options.CustomerCartService,
 		CartScopeResolver:       cartScopeFromRouteSecurity,
+		Checkout:                options.CustomerCheckoutService,
+		CheckoutScopeResolver:   checkoutScopeFromRouteSecurity,
 		Fulfilment:              options.FulfilmentService,
 		FulfilmentScopeResolver: fulfilmentScopeFromRouteSecurity,
 		OrderRead:               options.OrderReadService,
@@ -1471,6 +1479,7 @@ func registerOrderRootRoutes(
 	}{
 		{method: http.MethodGet, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
 		{method: http.MethodPut, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
+		{method: http.MethodGet, path: "/v1/customer/fulfilment-windows", resolver: options.CustomerCheckoutRouteSecurityResolver},
 		{method: http.MethodPost, path: "/v1/customer/orders", resolver: options.OrderAdmissionRouteSecurityResolver},
 		{method: http.MethodGet, path: "/v1/customer/orders", resolver: options.OrderReadRouteSecurityResolver},
 		{method: http.MethodGet, path: "/v1/operator/orders", resolver: options.OrderReadRouteSecurityResolver},
@@ -1491,6 +1500,9 @@ func registerOrderRootRoutes(
 		if runtimeRouteRequiresIdempotency(record) {
 			evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, "orderroot_product_transaction"))
 		}
+		if runtimeRouteRequiresObjectAuthorization(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate))
+		}
 		registerRuntimeRouteControls(controlPlan, record, evidence...)
 		routeOptions := options
 		if route.resolver != nil {
@@ -1510,6 +1522,65 @@ func registerOrderRootRoutes(
 			router.Post(record.Path, registered)
 		default:
 			panic("customer commerce route method unsupported")
+		}
+	}
+}
+
+func registerFulfilmentWindowRoutes(
+	router chi.Router,
+	routeRecords map[string]api.RouteRecord,
+	options Options,
+	limiter *ratelimit.Limiter,
+	controlPlan runtimeRouteControlPlan,
+) {
+	handlers := fulfilmentwindows.NewHTTPHandlers(
+		options.FulfilmentWindowService,
+		fulfilmentWindowRequestFromRouteSecurity,
+		func(w http.ResponseWriter, r *http.Request, code string, _ []fulfilmentwindows.ProblemField, meta map[string]any) {
+			writeProblem(w, r, api.NewProblem(code, requestIDFromResponse(w), nil, meta), nil)
+		},
+	)
+	for _, route := range []struct {
+		method  string
+		path    string
+		handler http.HandlerFunc
+	}{
+		{
+			method: http.MethodGet, path: "/v1/operator/fulfilment-window-templates",
+			handler: handlers.ListOperatorFulfilmentWindowTemplates,
+		},
+		{
+			method: http.MethodPost, path: "/v1/operator/fulfilment-window-templates",
+			handler: handlers.CreateOperatorFulfilmentWindowTemplate,
+		},
+	} {
+		record := routeRecords[routeKey(route.method, route.path)]
+		if strings.TrimSpace(record.Path) == "" {
+			panic("fulfilment window runtime route record missing")
+		}
+		evidence := []runtimeRouteControlEvidence{
+			runtimeControlEvidence(runtimeControlTenant, record.TenantSource),
+			runtimeControlEvidence(runtimeControlRateLimit, record.RateLimitPolicyKey),
+			runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
+		}
+		if runtimeRouteRequiresIdempotency(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlIdempotency, "fulfilment_window_product_transaction"))
+		}
+		if runtimeRouteRequiresObjectAuthorization(record) {
+			evidence = append(evidence, runtimeControlEvidence(runtimeControlObject, record.ObjectPredicate))
+		}
+		registerRuntimeRouteControls(controlPlan, record, evidence...)
+		routeOptions := options
+		routeOptions.RouteSecurityResolver = options.OperatorFulfilmentWindowRouteSecurityResolver
+		secured := withProductTransactionalRouteSecurityControls(record, routeOptions, limiter, func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			route.handler(w, r)
+		})
+		registered := withRouteLifecycle(record, options, secured)
+		if route.method == http.MethodGet {
+			router.Get(record.Path, registered)
+		} else {
+			router.Post(record.Path, registered)
 		}
 	}
 }
@@ -1696,6 +1767,64 @@ func cartScopeFromRouteSecurity(r *http.Request, capability string) (orderroot.C
 	return orderroot.CartAuthorization{
 		TenantID: tenantID, ActorID: actorID, ActorType: actorType,
 		Capability: capability, StoreID: storeID, OutletID: outletID,
+	}, nil
+}
+
+func checkoutScopeFromRouteSecurity(
+	r *http.Request,
+	capability string,
+) (orderroot.CheckoutAuthorization, error) {
+	cartAuthorization, err := cartScopeFromRouteSecurity(r, capability)
+	if err != nil {
+		return orderroot.CheckoutAuthorization{}, err
+	}
+	return orderroot.CheckoutAuthorization{
+		TenantID: cartAuthorization.TenantID, ActorID: cartAuthorization.ActorID,
+		ActorType: cartAuthorization.ActorType, Capability: cartAuthorization.Capability,
+		StoreID: cartAuthorization.StoreID, OutletID: cartAuthorization.OutletID,
+	}, nil
+}
+
+func fulfilmentWindowRequestFromRouteSecurity(
+	r *http.Request,
+	capability string,
+) (fulfilmentwindows.AuthorizedRequest, error) {
+	security, ok := storefrontRouteSecurityContext(r)
+	if !ok {
+		return fulfilmentwindows.AuthorizedRequest{}, errors.New("tenant.required")
+	}
+	storeID, err := catalogReadScopeValue(r, catalog.StoreIDHeader, "store_id")
+	if err != nil {
+		return fulfilmentwindows.AuthorizedRequest{}, err
+	}
+	outletID, err := catalogReadScopeValue(r, catalog.OutletIDHeader, "outlet_id")
+	if err != nil {
+		return fulfilmentwindows.AuthorizedRequest{}, err
+	}
+	tenantID := firstRouteAuditValue(
+		security.TenantInput.AuthenticatedTenantID,
+		security.Actor.TenantID,
+		security.Object.TenantID,
+	)
+	actorID := strings.TrimSpace(security.Actor.ID)
+	actorType := strings.TrimSpace(security.Actor.Type)
+	if tenantID == "" || actorID == "" || actorType == "" ||
+		storeID == "" || outletID == "" || !security.Actor.HasCapability(capability) {
+		return fulfilmentwindows.AuthorizedRequest{}, errors.New("auth.capability_denied")
+	}
+	return fulfilmentwindows.AuthorizedRequest{
+		Scope:     tenantscope.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID},
+		ActorType: actorType, ActorID: actorID,
+		RequestID: strings.TrimSpace(r.Header.Get(api.RequestIDHeader)),
+		TraceID:   strings.TrimSpace(r.Header.Get("X-Correlation-ID")),
+		Capabilities: map[string]bool{
+			capability: true,
+		},
+		Guards: fulfilmentwindows.FulfilmentWindowGuards{
+			DeliveryEnabled:       true,
+			PickupEnabled:         false,
+			OperatorConfigEnabled: true,
+		},
 	}, nil
 }
 

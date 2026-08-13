@@ -41,6 +41,7 @@ import (
 	"github.com/zapna/core/internal/catalogimport"
 	"github.com/zapna/core/internal/commercialconfig"
 	coredb "github.com/zapna/core/internal/db"
+	"github.com/zapna/core/internal/fulfilmentwindows"
 	"github.com/zapna/core/internal/httpserver"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/importparser"
@@ -791,74 +792,78 @@ func productionHTTPOptionsWithRuntime(
 		CompatibilityTelemetry:     config.CompatibilityTelemetry,
 		AdminService:               newProductionAdminService(config),
 		AdminContextResolver:       productionAdminContextResolver(config),
-		SourceTruthGuardrailRouteSecurityResolver:    productionSourceTruthGuardrailRouteSecurityResolver(config),
-		SourceTruthDiagnosticsRouteSecurityResolver:  productionSourceTruthDiagnosticsRouteSecurityResolver(config),
-		SourceTruthGuardrailEventStore:               sourceTruthGuardrailEventStore,
-		SourceTruthFlags:                             sourceTruthFlagsFromConfig(config),
-		CatalogReadDataSource:                        newProductionCatalogReadDataSource(config),
-		CatalogReadRouteSecurityResolver:             productionCatalogReadRouteSecurityResolver(config, sessionService),
-		CatalogPublishDataSource:                     catalogPublishDataSource,
-		CatalogPublishRouteSecurityResolver:          productionCatalogPublishRouteSecurityResolver(config),
-		CatalogPublishApprovalVerifier:               productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
-		CatalogSnapshotDataSource:                    catalogSnapshotDataSource,
-		CatalogSnapshotRouteSecurityResolver:         productionCatalogSnapshotRouteSecurityResolver(config),
-		CatalogVisibilityDataSource:                  catalogVisibilityDataSource,
-		CatalogPrimaryImageDataSource:                catalogPrimaryImageDataSource,
-		CatalogVisibilityRouteSecurityResolver:       productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
-		CatalogGuardSnapshot:                         catalogGuardSnapshotFromConfig(config),
-		OrderAdmissionService:                        newProductionOrderAdmissionService(ownerPool),
-		OrderAdmissionRouteSecurityResolver:          productionCustomerOrderRouteSecurityResolver(sessionService),
-		CustomerCartService:                          newProductionCustomerCartService(ownerPool),
-		CustomerCartRouteSecurityResolver:            productionCustomerCartRouteSecurityResolver(sessionService),
-		FulfilmentService:                            newProductionFulfilmentService(ownerPool),
-		FulfilmentRouteSecurityResolver:              productionFulfilmentRouteSecurityResolver(sessionService),
-		OrderReadService:                             newProductionOrderReadService(ownerPool),
-		OrderReadRouteSecurityResolver:               productionFulfilmentRouteSecurityResolver(sessionService),
-		CustomerAddressService:                       newProductionCustomerAddressService(ownerPool),
-		CustomerAddressRouteSecurityResolver:         productionCustomerAddressRouteSecurityResolver(sessionService),
-		CustomerLocationProvider:                     newProductionGoogleLocationProvider(config),
-		OperatorServiceabilityPolicyService:          newProductionCustomerAddressService(ownerPool),
-		OperatorServiceabilityPolicySecurityResolver: productionOwnerStoreShellRouteSecurityResolver(sessionService),
-		UploadCreator:                                uploadRuntime.creator,
-		UploadFinalizer:                              uploadRuntime.finalizer,
-		UploadAccess:                                 uploadRuntime.access,
-		UploadObservability:                          uploadRuntime.observability,
-		UploadRouteSecurityResolver:                  uploadRuntime.securityResolver,
-		UploadReadiness:                              uploadRuntime.readiness,
-		UploadReadyForParseRouteSecurityResolver:     uploadRuntime.readyForParseSecurityResolver,
-		UploadReadyImageRouteSecurityResolver:        uploadRuntime.readyImageSecurityResolver,
-		UploadVariantOrigin:                          uploadRuntime.variantOrigin,
-		UploadVariantOriginRouteSecurityResolver:     uploadRuntime.variantOriginSecurityResolver,
-		ParseRunRouteSecurityResolver:                productionParseRunRouteSecurityResolver(sessionService),
-		ParseRunSampleRouteSecurityResolver:          productionParseRunSampleRouteSecurityResolver(config),
-		ParseRunHandoffRouteSecurityResolver:         productionParseRunHandoffRouteSecurityResolver(config),
-		MappingHandlers:                              mappingHandlers,
-		MappingRouteSecurityResolver:                 operatorImportRouteResolver,
-		MappingInternalRouteSecurityResolver:         productionOperatorImportMappingInternalRouteSecurityResolver(config),
-		CatalogImportHandlers:                        catalogImportHandlers,
-		CatalogImportRouteSecurityResolver:           operatorImportRouteResolver,
-		CommercialConfigurationHandlers:              commercialConfigurationHandlers,
-		CommercialConfigurationRouteSecurityResolver: operatorImportRouteResolver,
-		PublishedConfirmationHandler:                 publishedConfirmationHandler,
-		PublishedConfirmationRouteSecurityResolver:   operatorImportRouteResolver,
-		OperatorImportRuntimeEnabled:                 config.OperatorImportRuntimeEnabled,
-		OperatorImportRuntimeDependencyError:         operatorDependencyError,
-		ParseRunStarter:                              uploadRuntime.parseRunStarter,
-		ParseRunReader:                               uploadRuntime.parseRunReader,
-		InternalContractBearerTokenSHA256:            config.AdminBearerTokenSHA256,
-		PaginationCursorSecret:                       config.AdminContextHMACSecret,
-		CatalogReadPaginationCursorSecret:            config.CatalogReadCursorSecret,
-		StepUpJWKSProvider:                           config.StepUpJWKSProvider,
-		OwnerSignupService:                           newProductionOwnerSignupService(config, ownerPool),
-		OwnerStoreShellReader:                        owneronboarding.NewPostgresStore(ownerPool),
-		OwnerStoreShellRouteSecurityResolver:         productionOwnerStoreShellRouteSecurityResolver(sessionService),
-		OTPService:                                   otpService,
-		SessionService:                               sessionService,
-		DeviceBindingEnrollmentService:               deviceBindingEnrollmentService,
-		StepUpChallengeService:                       newProductionStepUpChallengeService(config),
-		SupportRecoveryService:                       newProductionSupportRecoveryService(config),
-		IdempotencyStore:                             newProductionIdempotencyStore(config),
-		IdempotencyAuditWriter:                       newProductionAuditWriter(config),
+		SourceTruthGuardrailRouteSecurityResolver:     productionSourceTruthGuardrailRouteSecurityResolver(config),
+		SourceTruthDiagnosticsRouteSecurityResolver:   productionSourceTruthDiagnosticsRouteSecurityResolver(config),
+		SourceTruthGuardrailEventStore:                sourceTruthGuardrailEventStore,
+		SourceTruthFlags:                              sourceTruthFlagsFromConfig(config),
+		CatalogReadDataSource:                         newProductionCatalogReadDataSource(config),
+		CatalogReadRouteSecurityResolver:              productionCatalogReadRouteSecurityResolver(config, sessionService),
+		CatalogPublishDataSource:                      catalogPublishDataSource,
+		CatalogPublishRouteSecurityResolver:           productionCatalogPublishRouteSecurityResolver(config),
+		CatalogPublishApprovalVerifier:                productionCatalogPublishApprovalVerifier(catalogPublishDataSource),
+		CatalogSnapshotDataSource:                     catalogSnapshotDataSource,
+		CatalogSnapshotRouteSecurityResolver:          productionCatalogSnapshotRouteSecurityResolver(config),
+		CatalogVisibilityDataSource:                   catalogVisibilityDataSource,
+		CatalogPrimaryImageDataSource:                 catalogPrimaryImageDataSource,
+		CatalogVisibilityRouteSecurityResolver:        productionCatalogVisibilityRouteSecurityResolver(config, sessionService),
+		CatalogGuardSnapshot:                          catalogGuardSnapshotFromConfig(config),
+		OrderAdmissionService:                         newProductionOrderAdmissionService(ownerPool),
+		OrderAdmissionRouteSecurityResolver:           productionCustomerOrderRouteSecurityResolver(sessionService),
+		CustomerCartService:                           newProductionCustomerCartService(ownerPool),
+		CustomerCartRouteSecurityResolver:             productionCustomerCartRouteSecurityResolver(sessionService),
+		CustomerCheckoutService:                       newProductionCustomerCheckoutService(ownerPool),
+		CustomerCheckoutRouteSecurityResolver:         productionCustomerCheckoutRouteSecurityResolver(sessionService),
+		FulfilmentWindowService:                       newProductionFulfilmentWindowService(ownerPool),
+		OperatorFulfilmentWindowRouteSecurityResolver: operatorImportRouteResolver,
+		FulfilmentService:                             newProductionFulfilmentService(ownerPool),
+		FulfilmentRouteSecurityResolver:               productionFulfilmentRouteSecurityResolver(sessionService),
+		OrderReadService:                              newProductionOrderReadService(ownerPool),
+		OrderReadRouteSecurityResolver:                productionFulfilmentRouteSecurityResolver(sessionService),
+		CustomerAddressService:                        newProductionCustomerAddressService(ownerPool),
+		CustomerAddressRouteSecurityResolver:          productionCustomerAddressRouteSecurityResolver(sessionService),
+		CustomerLocationProvider:                      newProductionGoogleLocationProvider(config),
+		OperatorServiceabilityPolicyService:           newProductionCustomerAddressService(ownerPool),
+		OperatorServiceabilityPolicySecurityResolver:  productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		UploadCreator:                                 uploadRuntime.creator,
+		UploadFinalizer:                               uploadRuntime.finalizer,
+		UploadAccess:                                  uploadRuntime.access,
+		UploadObservability:                           uploadRuntime.observability,
+		UploadRouteSecurityResolver:                   uploadRuntime.securityResolver,
+		UploadReadiness:                               uploadRuntime.readiness,
+		UploadReadyForParseRouteSecurityResolver:      uploadRuntime.readyForParseSecurityResolver,
+		UploadReadyImageRouteSecurityResolver:         uploadRuntime.readyImageSecurityResolver,
+		UploadVariantOrigin:                           uploadRuntime.variantOrigin,
+		UploadVariantOriginRouteSecurityResolver:      uploadRuntime.variantOriginSecurityResolver,
+		ParseRunRouteSecurityResolver:                 productionParseRunRouteSecurityResolver(sessionService),
+		ParseRunSampleRouteSecurityResolver:           productionParseRunSampleRouteSecurityResolver(config),
+		ParseRunHandoffRouteSecurityResolver:          productionParseRunHandoffRouteSecurityResolver(config),
+		MappingHandlers:                               mappingHandlers,
+		MappingRouteSecurityResolver:                  operatorImportRouteResolver,
+		MappingInternalRouteSecurityResolver:          productionOperatorImportMappingInternalRouteSecurityResolver(config),
+		CatalogImportHandlers:                         catalogImportHandlers,
+		CatalogImportRouteSecurityResolver:            operatorImportRouteResolver,
+		CommercialConfigurationHandlers:               commercialConfigurationHandlers,
+		CommercialConfigurationRouteSecurityResolver:  operatorImportRouteResolver,
+		PublishedConfirmationHandler:                  publishedConfirmationHandler,
+		PublishedConfirmationRouteSecurityResolver:    operatorImportRouteResolver,
+		OperatorImportRuntimeEnabled:                  config.OperatorImportRuntimeEnabled,
+		OperatorImportRuntimeDependencyError:          operatorDependencyError,
+		ParseRunStarter:                               uploadRuntime.parseRunStarter,
+		ParseRunReader:                                uploadRuntime.parseRunReader,
+		InternalContractBearerTokenSHA256:             config.AdminBearerTokenSHA256,
+		PaginationCursorSecret:                        config.AdminContextHMACSecret,
+		CatalogReadPaginationCursorSecret:             config.CatalogReadCursorSecret,
+		StepUpJWKSProvider:                            config.StepUpJWKSProvider,
+		OwnerSignupService:                            newProductionOwnerSignupService(config, ownerPool),
+		OwnerStoreShellReader:                         owneronboarding.NewPostgresStore(ownerPool),
+		OwnerStoreShellRouteSecurityResolver:          productionOwnerStoreShellRouteSecurityResolver(sessionService),
+		OTPService:                                    otpService,
+		SessionService:                                sessionService,
+		DeviceBindingEnrollmentService:                deviceBindingEnrollmentService,
+		StepUpChallengeService:                        newProductionStepUpChallengeService(config),
+		SupportRecoveryService:                        newProductionSupportRecoveryService(config),
+		IdempotencyStore:                              newProductionIdempotencyStore(config),
+		IdempotencyAuditWriter:                        newProductionAuditWriter(config),
 	}
 }
 
@@ -892,6 +897,36 @@ func newProductionCustomerCartService(pool *pgxpool.Pool) orderroot.CartAPI {
 
 func productionCustomerCartRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
 	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_cart")
+}
+
+func newProductionCustomerCheckoutService(pool *pgxpool.Pool) orderroot.CheckoutAPI {
+	if pool == nil {
+		return nil
+	}
+	return orderroot.NewCheckoutService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		orderroot.NewPostgresCheckoutRepository(),
+	)
+}
+
+func productionCustomerCheckoutRouteSecurityResolver(sessionService authstepup.SessionAPI) httpserver.RouteSecurityResolver {
+	return productionCustomerCommerceRouteSecurityResolver(sessionService, "customer_checkout")
+}
+
+func newProductionFulfilmentWindowService(pool *pgxpool.Pool) *fulfilmentwindows.Service {
+	if pool == nil {
+		return nil
+	}
+	return fulfilmentwindows.NewService(
+		nil,
+		pool,
+		nil,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		nil,
+	)
 }
 
 func newProductionFulfilmentService(pool *pgxpool.Pool) orderroot.FulfilmentAPI {

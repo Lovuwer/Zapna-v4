@@ -146,6 +146,14 @@ func (handlers HTTPHandlers) CreateOperatorFulfilmentWindowTemplate(
 	if !ok {
 		return
 	}
+	if decoded.Mode == ModeDelivery && !request.Guards.DeliveryEnabled {
+		handlers.problem(w, r, ProblemDisabled, "", "")
+		return
+	}
+	if decoded.Mode == ModePickup && !request.Guards.PickupEnabled {
+		handlers.problem(w, r, ProblemPickupDisabled, "", "")
+		return
+	}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if !handlers.validIdempotencyKey(w, r, key) {
 		return

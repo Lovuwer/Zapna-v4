@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,12 @@ type CartAPI interface {
 
 type CartScopeResolver func(*http.Request, string) (CartAuthorization, error)
 
+type CheckoutAPI interface {
+	ListWindows(context.Context, CheckoutAuthorization, CheckoutWindowsQuery) (CheckoutWindowsResult, error)
+}
+
+type CheckoutScopeResolver func(*http.Request, string) (CheckoutAuthorization, error)
+
 type FulfilmentAPI interface {
 	Apply(context.Context, FulfilmentAuthorization, FulfilmentCommand) (FulfilmentResult, error)
 }
@@ -45,6 +52,8 @@ type HTTPConfig struct {
 	ScopeResolver           AdmissionScopeResolver
 	Cart                    CartAPI
 	CartScopeResolver       CartScopeResolver
+	Checkout                CheckoutAPI
+	CheckoutScopeResolver   CheckoutScopeResolver
 	Fulfilment              FulfilmentAPI
 	FulfilmentScopeResolver FulfilmentScopeResolver
 	OrderRead               OrderReadAPI
@@ -73,6 +82,11 @@ type cartReplaceHTTPRequest struct {
 type cartHTTPEnvelope struct {
 	Data CartSnapshot     `json:"data"`
 	Meta api.ResponseMeta `json:"meta"`
+}
+
+type checkoutWindowsHTTPEnvelope struct {
+	Data CheckoutWindowsResult `json:"data"`
+	Meta api.ResponseMeta      `json:"meta"`
 }
 
 type fulfilmentHTTPRequest struct {
@@ -110,6 +124,10 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if orderID, surface, ok := fulfilmentMutationRoute(r.Method, r.URL.Path); ok {
 		handler.serveFulfilmentMutation(w, r, orderID, surface)
+		return
+	}
+	if r.URL.Path == checkoutWindowsPath && r.Method == http.MethodGet {
+		handler.serveCheckoutWindows(w, r)
 		return
 	}
 	switch {
@@ -172,6 +190,38 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	writeOrderJSON(w, requestID, http.StatusCreated, response)
+}
+
+func (handler *HTTPHandler) serveCheckoutWindows(w http.ResponseWriter, r *http.Request) {
+	if handler.config.Checkout == nil || handler.config.CheckoutScopeResolver == nil {
+		writeOrderProblem(w, r, "system.dependency_unready")
+		return
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	authorization, err := handler.config.CheckoutScopeResolver(r, checkoutPreviewCapability)
+	if err != nil {
+		writeOrderProblem(w, r, "auth.capability_denied")
+		return
+	}
+	authorization.Capability = checkoutPreviewCapability
+	addressVersion, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("address_version")), 10, 64)
+	if err != nil || addressVersion <= 0 {
+		writeOrderProblem(w, r, "request.validation_failed")
+		return
+	}
+	result, err := handler.config.Checkout.ListWindows(r.Context(), authorization, CheckoutWindowsQuery{
+		AddressID:      strings.TrimSpace(r.URL.Query().Get("address_id")),
+		AddressVersion: addressVersion,
+		RequestID:      requestID,
+	})
+	if err != nil {
+		writeOrderProblem(w, r, checkoutProblemCode(err))
+		return
+	}
+	writeOrderJSON(w, requestID, http.StatusOK, checkoutWindowsHTTPEnvelope{
+		Data: result,
+		Meta: orderResponseMeta(requestID, handler.config.Now()),
+	})
 }
 
 func (handler *HTTPHandler) serveOrderList(
@@ -395,6 +445,20 @@ func cartProblemCode(err error) string {
 		return "cart.catalog_changed"
 	case errors.Is(err, ErrCartStockChanged):
 		return "cart.stock_changed"
+	default:
+		return "system.dependency_unready"
+	}
+}
+
+func checkoutProblemCode(err error) string {
+	switch {
+	case errors.Is(err, ErrCheckoutInvalidRequest):
+		return "request.validation_failed"
+	case errors.Is(err, ErrCheckoutUnauthorized):
+		return "auth.capability_denied"
+	case errors.Is(err, ErrCheckoutAddressStale),
+		errors.Is(err, ErrCheckoutUnserviceable):
+		return "order.window_unavailable"
 	default:
 		return "system.dependency_unready"
 	}

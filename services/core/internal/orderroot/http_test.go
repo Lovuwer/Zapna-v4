@@ -204,6 +204,61 @@ func TestCartHTTPReadReturnsTruthfulEmptyStateWithoutInventingCartIdentity(t *te
 	}
 }
 
+func TestCheckoutWindowsHTTPUsesTrustedScopeAndReturnsServerSlotVersions(t *testing.T) {
+	service := &checkoutHTTPStub{result: CheckoutWindowsResult{
+		AddressID:      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion: 3,
+		Windows: []CheckoutWindow{{
+			SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			Version:          2,
+			LocalServiceDate: "2026-08-14",
+			StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+			EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+			CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+		}},
+	}}
+	wantAuthorization := CheckoutAuthorization{
+		TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+		ActorType: "customer", Capability: checkoutPreviewCapability,
+		StoreID:  "66666666-6666-4666-8666-666666666666",
+		OutletID: "77777777-7777-4777-8777-777777777777",
+	}
+	handler := NewHTTPHandler(HTTPConfig{
+		Checkout: service,
+		CheckoutScopeResolver: func(_ *http.Request, capability string) (CheckoutAuthorization, error) {
+			authorization := wantAuthorization
+			authorization.Capability = capability
+			return authorization, nil
+		},
+		Now: func() time.Time {
+			return time.Date(2026, 8, 13, 12, 0, 0, 0, time.UTC)
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/v1/customer/fulfilment-windows?address_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&address_version=3",
+		nil,
+	)
+	request.Header.Set("X-Request-ID", admissionTestRequest)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if service.calls != 1 || service.authorization != wantAuthorization ||
+		service.query.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.query.AddressVersion != 3 ||
+		service.query.RequestID != admissionTestRequest {
+		t.Fatalf("checkout service call = %#v / %#v", service.authorization, service.query)
+	}
+	if !strings.Contains(recorder.Body.String(), `"slot_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"`) ||
+		!strings.Contains(recorder.Body.String(), `"version":2`) {
+		t.Fatalf("checkout windows response = %s", recorder.Body.String())
+	}
+}
+
 func TestFulfilmentHTTPUsesOnePersistedProjectionAndActionSurface(t *testing.T) {
 	mutation := &fulfilmentHTTPStub{result: FulfilmentResult{
 		OrderID: admissionTestOrderID, OrderNumber: "ZP-444444444444",
@@ -302,6 +357,25 @@ type fulfilmentHTTPStub struct {
 	command       FulfilmentCommand
 	result        FulfilmentResult
 	err           error
+}
+
+type checkoutHTTPStub struct {
+	calls         int
+	authorization CheckoutAuthorization
+	query         CheckoutWindowsQuery
+	result        CheckoutWindowsResult
+	err           error
+}
+
+func (stub *checkoutHTTPStub) ListWindows(
+	_ context.Context,
+	authorization CheckoutAuthorization,
+	query CheckoutWindowsQuery,
+) (CheckoutWindowsResult, error) {
+	stub.calls++
+	stub.authorization = authorization
+	stub.query = query
+	return stub.result, stub.err
 }
 
 func (stub *fulfilmentHTTPStub) Apply(

@@ -27,6 +27,7 @@ func BuildAPI(info buildinfo.Info) huma.API {
 	registerV2024CatalogDocumentationRoutes(app)
 	registerV2014ServiceabilityDocumentationRoutes(app)
 	registerV2068OrderDocumentationRoutes(app)
+	registerV2071FulfilmentWindowDocumentationRoutes(app)
 	registerV2029UploadDocumentationRoutes(app)
 	registerV2033ImportParserDocumentationRoutes(app)
 	registerV2050OperatorImportDocumentationRoutes(app)
@@ -311,6 +312,106 @@ type CustomerCartResponse struct {
 type CustomerCartEnvelope struct {
 	Data CustomerCartResponse `json:"data"`
 	Meta ResponseMeta         `json:"meta"`
+}
+
+type CustomerFulfilmentWindowsRequest struct {
+	CatalogScopeHeaders
+	AddressID      string `query:"address_id" required:"true" format:"uuid"`
+	AddressVersion int64  `query:"address_version" required:"true" minimum:"1"`
+}
+
+type customerFulfilmentWindowsInput struct {
+	CatalogScopeHeaders
+	AddressID      string `query:"address_id" required:"true" format:"uuid"`
+	AddressVersion int64  `query:"address_version" required:"true" minimum:"1"`
+}
+
+type CustomerFulfilmentWindowResponse struct {
+	SlotID           string    `json:"slot_id" format:"uuid"`
+	Version          int64     `json:"version" minimum:"1"`
+	LocalServiceDate string    `json:"local_service_date" format:"date"`
+	StartsAt         time.Time `json:"starts_at" format:"date-time"`
+	EndsAt           time.Time `json:"ends_at" format:"date-time"`
+	CutoffAt         time.Time `json:"cutoff_at" format:"date-time"`
+}
+
+type CustomerFulfilmentWindowsResponse struct {
+	AddressID      string                             `json:"address_id" format:"uuid"`
+	AddressVersion int64                              `json:"address_version" minimum:"1"`
+	Windows        []CustomerFulfilmentWindowResponse `json:"windows" nullable:"false"`
+}
+
+type CustomerFulfilmentWindowsEnvelope struct {
+	Data CustomerFulfilmentWindowsResponse `json:"data"`
+	Meta ResponseMeta                      `json:"meta"`
+}
+
+type customerFulfilmentWindowsOutput struct {
+	Body CustomerFulfilmentWindowsEnvelope `nameHint:"CustomerFulfilmentWindowsEnvelope"`
+}
+
+type OperatorFulfilmentWindowTemplateListRequest struct {
+	CatalogScopeHeaders
+	Limit  int    `query:"limit" minimum:"1" maximum:"100"`
+	Cursor string `query:"cursor,omitempty" maxLength:"512"`
+}
+
+type operatorFulfilmentWindowTemplateListInput struct {
+	CatalogScopeHeaders
+	Limit  int    `query:"limit" minimum:"1" maximum:"100"`
+	Cursor string `query:"cursor,omitempty" maxLength:"512"`
+}
+
+type OperatorFulfilmentWindowTemplateCreateRequest struct {
+	Mode                   string  `json:"mode" required:"true" enum:"delivery"`
+	LocalStartMinute       int     `json:"local_start_minute" required:"true" minimum:"0" maximum:"1439"`
+	Capacity               int     `json:"capacity" required:"true" minimum:"1"`
+	PreparationLeadMinutes *int    `json:"preparation_lead_minutes,omitempty" minimum:"0" maximum:"1440"`
+	EffectiveFrom          string  `json:"effective_from" required:"true" format:"date"`
+	EffectiveTo            *string `json:"effective_to,omitempty" format:"date"`
+	State                  string  `json:"state" required:"true" enum:"enabled,disabled"`
+	ExpectedVersion        int64   `json:"expected_version" minimum:"0"`
+}
+
+type operatorFulfilmentWindowTemplateCreateInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128"`
+	Body           OperatorFulfilmentWindowTemplateCreateRequest
+}
+
+type OperatorFulfilmentWindowTemplateResponse struct {
+	TemplateID            string     `json:"template_id" format:"uuid"`
+	Version               int64      `json:"version" minimum:"1"`
+	Mode                  string     `json:"mode" enum:"delivery"`
+	LocalStartMinute      int        `json:"local_start_minute" minimum:"0" maximum:"1439"`
+	DurationMinutes       int        `json:"duration_minutes" minimum:"120" maximum:"120"`
+	Capacity              int        `json:"capacity" minimum:"1"`
+	PreparationLeadMinute int        `json:"preparation_lead_minutes" minimum:"0" maximum:"1440"`
+	EffectiveFrom         time.Time  `json:"effective_from" format:"date-time"`
+	EffectiveTo           *time.Time `json:"effective_to,omitempty" format:"date-time"`
+	State                 string     `json:"state" enum:"enabled,disabled"`
+}
+
+type OperatorFulfilmentWindowTemplatePage struct {
+	Items      []OperatorFulfilmentWindowTemplateResponse `json:"items" nullable:"false"`
+	NextCursor string                                     `json:"next_cursor,omitempty"`
+}
+
+type operatorFulfilmentWindowTemplateListOutput struct {
+	Body OperatorFulfilmentWindowTemplatePage `nameHint:"OperatorFulfilmentWindowTemplatePage"`
+}
+
+type OperatorFulfilmentWindowTemplateEnvelopeData struct {
+	Template OperatorFulfilmentWindowTemplateResponse `json:"template"`
+}
+
+type OperatorFulfilmentWindowTemplateEnvelope struct {
+	Data OperatorFulfilmentWindowTemplateEnvelopeData `json:"data"`
+}
+
+type operatorFulfilmentWindowTemplateCreateOutput struct {
+	Status int                                      `status:"201"`
+	Body   OperatorFulfilmentWindowTemplateEnvelope `nameHint:"OperatorFulfilmentWindowTemplateEnvelope"`
 }
 
 type CustomerAddressConfirmRequest struct {
@@ -3043,6 +3144,74 @@ func sampleOrderListEnvelope() OrderListEnvelope {
 		}},
 		Meta: sampleResponseMeta(),
 	}
+}
+
+func registerV2071FulfilmentWindowDocumentationRoutes(app huma.API) {
+	huma.Register(
+		app,
+		operationWithProblem(
+			customerFulfilmentWindowsRouteRecord(),
+			"listCustomerFulfilmentWindows",
+		),
+		func(context.Context, *customerFulfilmentWindowsInput) (*customerFulfilmentWindowsOutput, error) {
+			return &customerFulfilmentWindowsOutput{Body: CustomerFulfilmentWindowsEnvelope{
+				Data: CustomerFulfilmentWindowsResponse{
+					AddressID:      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					AddressVersion: 1,
+					Windows: []CustomerFulfilmentWindowResponse{{
+						SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+						Version:          1,
+						LocalServiceDate: "2026-08-14",
+						StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+						EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+						CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+					}},
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
+		operationWithProblem(
+			operatorFulfilmentWindowTemplatesReadRouteRecord(),
+			"listOperatorFulfilmentWindowTemplates",
+		),
+		func(context.Context, *operatorFulfilmentWindowTemplateListInput) (*operatorFulfilmentWindowTemplateListOutput, error) {
+			return &operatorFulfilmentWindowTemplateListOutput{
+				Body: OperatorFulfilmentWindowTemplatePage{Items: []OperatorFulfilmentWindowTemplateResponse{}},
+			}, nil
+		},
+	)
+	operation := operationWithProblem(
+		operatorFulfilmentWindowTemplateCreateRouteRecord(),
+		"createOperatorFulfilmentWindowTemplate",
+	)
+	operation.DefaultStatus = http.StatusCreated
+	huma.Register(
+		app,
+		operation,
+		func(context.Context, *operatorFulfilmentWindowTemplateCreateInput) (*operatorFulfilmentWindowTemplateCreateOutput, error) {
+			return &operatorFulfilmentWindowTemplateCreateOutput{
+				Status: http.StatusCreated,
+				Body: OperatorFulfilmentWindowTemplateEnvelope{
+					Data: OperatorFulfilmentWindowTemplateEnvelopeData{
+						Template: OperatorFulfilmentWindowTemplateResponse{
+							TemplateID:            "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+							Version:               1,
+							Mode:                  "delivery",
+							LocalStartMinute:      600,
+							DurationMinutes:       120,
+							Capacity:              10,
+							PreparationLeadMinute: 60,
+							EffectiveFrom:         time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC),
+							State:                 "enabled",
+						},
+					},
+				},
+			}, nil
+		},
+	)
 }
 
 func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {

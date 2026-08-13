@@ -19,6 +19,7 @@ const (
 	checkoutPreviewOperationID      = "previewCustomerCheckout"
 	checkoutPreviewIdempotencyScope = "customer.checkout.preview.v1"
 	checkoutPreviewPath             = "/v1/customer/checkout/preview"
+	checkoutWindowsPath             = "/v1/customer/fulfilment-windows"
 	checkoutQuoteTTL                = 10 * time.Minute
 )
 

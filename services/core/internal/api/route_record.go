@@ -531,6 +531,9 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogListingDetailRouteRecord(),
 		customerCartReadRouteRecord(),
 		customerCartReplaceRouteRecord(),
+		customerFulfilmentWindowsRouteRecord(),
+		operatorFulfilmentWindowTemplatesReadRouteRecord(),
+		operatorFulfilmentWindowTemplateCreateRouteRecord(),
 		customerAddressConfirmRouteRecord(),
 		customerLocationAutocompleteRouteRecord(),
 		customerLocationPlaceDetailsRouteRecord(),
@@ -1274,6 +1277,109 @@ func customerCartRouteExample() map[string]any {
 			"quantity":   2,
 		}},
 	}
+}
+
+func customerFulfilmentWindowsRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/customer/fulfilment-windows",
+		"listCustomerFulfilmentWindows",
+		"customer.checkout.preview",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerFulfilmentWindowsRequest"
+	record.ResponseSchema = "CustomerFulfilmentWindowsEnvelope"
+	record.Example = map[string]any{
+		"address_id":      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		"address_version": 1,
+		"windows": []any{map[string]any{
+			"slot_id":            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			"version":            1,
+			"local_service_date": "2026-08-14",
+		}},
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.fulfilment_windows.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "order.window_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-checkout"
+	record.PackageExportName = "listCustomerFulfilmentWindows"
+	return normalizeRouteRecord(record)
+}
+
+func operatorFulfilmentWindowTemplatesReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/operator/fulfilment-window-templates",
+		"listOperatorFulfilmentWindowTemplates",
+		"fulfilment_windows.operator.read",
+		AuthClassBearer,
+		"operator",
+		false,
+	)
+	record.RequestSchema = "OperatorFulfilmentWindowTemplateListRequest"
+	record.ResponseSchema = "OperatorFulfilmentWindowTemplatePage"
+	record.Example = map[string]any{"templates": []any{}}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "authenticated operator store and outlet scope"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "operator.fulfilment_window_templates.read"
+	record.ErrorCodes = []string{
+		"request.validation_failed", "auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-fulfilment-windows"
+	record.PackageExportName = "listOperatorFulfilmentWindowTemplates"
+	return normalizeRouteRecord(record)
+}
+
+func operatorFulfilmentWindowTemplateCreateRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/operator/fulfilment-window-templates",
+		"createOperatorFulfilmentWindowTemplate",
+		"fulfilment_windows.owner.configure",
+		AuthClassBearer,
+		"operator",
+		false,
+	)
+	record.RequestSchema = "OperatorFulfilmentWindowTemplateCreateRequest"
+	record.ResponseSchema = "OperatorFulfilmentWindowTemplateEnvelope"
+	record.Example = map[string]any{
+		"mode":                     "delivery",
+		"local_start_minute":       600,
+		"capacity":                 10,
+		"preparation_lead_minutes": 60,
+		"effective_from":           "2026-08-14",
+		"state":                    "enabled",
+		"expected_version":         0,
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "authenticated owner store and outlet scope"
+	record.IdempotencyScope = "operator.fulfilment_window_templates.create"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "operator.fulfilment_window_template.created"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "operator-fulfilment-windows"
+	record.PackageExportName = "createOperatorFulfilmentWindowTemplate"
+	return normalizeRouteRecord(record)
 }
 
 func customerAddressConfirmRouteRecord() RouteRecord {
