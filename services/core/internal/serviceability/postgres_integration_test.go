@@ -26,7 +26,22 @@ func (repository *recordingPolicyRepository) ConfigurePolicy(
 	tx db.Tx,
 	command ConfigurePolicyPersistenceCommand,
 ) (PolicySnapshot, error) {
-	result, err := repository.repository.ConfigurePolicy(ctx, tx, command)
+	var result PolicySnapshot
+	err := tx.QueryRow(ctx, `
+		SELECT store_id::text, outlet_id::text, version,
+		       center_latitude_e7, center_longitude_e7,
+		       delivery_radius_meters
+		FROM public.v2_014_configure_outlet_delivery_policy(
+		  $1::uuid, $2::uuid, $3, $4, $5, $6
+		)
+	`, command.Authorization.TenantID, command.Authorization.ActorID,
+		command.Command.ExpectedVersion, command.Command.CenterLatitudeE7,
+		command.Command.CenterLongitudeE7, command.Command.DeliveryRadiusMeters,
+	).Scan(
+		&result.StoreID, &result.OutletID, &result.Version,
+		&result.CenterLatitudeE7, &result.CenterLongitudeE7,
+		&result.DeliveryRadiusMeters,
+	)
 	repository.lastError = err
 	return result, err
 }
