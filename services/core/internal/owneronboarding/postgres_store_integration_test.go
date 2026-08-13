@@ -1498,7 +1498,7 @@ func TestInitialOwnerSignupRearmsExpiredAmbiguousDispatchOnce(t *testing.T) {
 	}
 }
 
-func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
+func TestInitialOwnerSignupReissuesEachDistinctExpiredSentChallenge(t *testing.T) {
 	if os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL") == "" {
 		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
 	}
@@ -1578,6 +1578,10 @@ func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
 	}
 
 	priorProofHash := bytes.Repeat([]byte{0x31}, sha256.Size)
+	earlierProofHash := bytes.Repeat([]byte{0x30}, sha256.Size)
+	earlierIdempotencyHash := bytes.Repeat([]byte{0x40}, sha256.Size)
+	earlierExpiry := expiredCreatedAt.Add(-2 * time.Minute)
+	earlierRecoveredAt := expiredCreatedAt.Add(-time.Minute)
 	err = db.WithPlatformGlobal(ctx, pool, db.PlatformContext{
 		TenantID:  db.PlatformTenantID,
 		Action:    SignupStartAction,
@@ -1598,6 +1602,35 @@ func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
 			"pilot-otp-expired-seed",
 			expiredCreatedAt,
 			expiredAt,
+		)
+		if insertErr != nil {
+			return insertErr
+		}
+		_, insertErr = tx.Exec(ctx, `
+			INSERT INTO public.initial_owner_signup_otp_recovery (
+				recovery_id,
+				signup_attempt_id,
+				prior_idempotency_key_hash,
+				new_idempotency_key_hash,
+				request_id,
+				reason,
+				recovered_at,
+				prior_proof_flow_ref_hash,
+				prior_otp_expires_at
+			) VALUES (
+				$1, $2, $3, $4, $5,
+				'expired_sent_challenge',
+				$6, $7, $8
+			)
+		`,
+			uuid.MustParse("7f1e4b3f-9d16-46d0-b59d-3c17750412fa"),
+			expiredAttempt.ID,
+			earlierIdempotencyHash,
+			initialIdempotencyHash[:],
+			"pilot-otp-earlier-expired-reissue",
+			earlierRecoveredAt,
+			earlierProofHash,
+			earlierExpiry,
 		)
 		return insertErr
 	})
@@ -1674,13 +1707,18 @@ func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
 		)
 		if err := tx.QueryRow(ctx, `
 			SELECT
-				count(*) OVER (),
+				(
+					SELECT count(*)
+					FROM public.initial_owner_signup_otp_recovery AS all_recovery
+					WHERE all_recovery.signup_attempt_id = $1
+				),
 				reason,
 				prior_proof_flow_ref_hash,
 				prior_otp_expires_at
 			FROM public.initial_owner_signup_otp_recovery
 			WHERE signup_attempt_id = $1
-		`, expiredAttempt.ID).Scan(
+			  AND prior_proof_flow_ref_hash = $2
+		`, expiredAttempt.ID, priorProofHash).Scan(
 			&recoveryRows,
 			&reason,
 			&storedPriorProof,
@@ -1688,7 +1726,7 @@ func TestInitialOwnerSignupReissuesOneExpiredSentChallenge(t *testing.T) {
 		); err != nil {
 			return err
 		}
-		if recoveryRows != 1 ||
+		if recoveryRows != 2 ||
 			reason != "expired_sent_challenge" ||
 			!bytes.Equal(storedPriorProof, priorProofHash) ||
 			!storedPriorExpiry.Equal(expiredAt) {

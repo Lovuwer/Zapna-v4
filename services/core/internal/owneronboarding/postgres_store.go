@@ -357,7 +357,7 @@ func (s *PostgresStore) PrepareSignupAttempt(
 						rearmed.prior_proof_flow_ref_hash,
 						rearmed.prior_otp_expires_at
 					FROM rearmed
-					ON CONFLICT (signup_attempt_id, reason) DO NOTHING
+					ON CONFLICT DO NOTHING
 					RETURNING signup_attempt_id
 				)
 				SELECT
