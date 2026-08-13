@@ -1564,6 +1564,76 @@ test("test-up classifies oversized Kratos migration output without retaining raw
   }
 });
 
+test("test-up classifies Core auth-session startup failure without retaining its log", async () => {
+  const synthetic = await import("./upload-rc-synthetic.ts");
+  const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");
+  const seaweedImage = seaweedInspectionFixture(seaweedPatch);
+  const parent = mkdtempSync(join(tmpdir(), "v2-029-core-startup-diagnostic-red-"));
+  const secretsRoot = join(parent, "secrets");
+  const artifactRoot = join(parent, "artifacts");
+  const privateDetail = "+919876543210 otp=123456 private-token-must-not-escape";
+  mkdirSync(artifactRoot, { mode: 0o700 });
+  synthetic.generateSyntheticFixtureRoot(secretsRoot, repoRoot);
+  try {
+    const report = synthetic.executeSyntheticTestUp({
+      composePath: compose,
+      composePaths: [compose, testCompose],
+      secretsRoot,
+      reportFile: join(artifactRoot, "report.json"),
+      repoRoot,
+    }, {
+      run(command) {
+        if (command.phase_id === "synthetic.openbao_initialized") {
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ unseal_keys_b64: ["synthetic-unseal-share"], root_token: "synthetic-root-token" }),
+          };
+        }
+        if (command.phase_id === "synthetic.seaweed_patch_image_verified") {
+          return { exitCode: 0, stdout: `${JSON.stringify(seaweedImage.inspection)}\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_built_binary_verified") {
+          return { exitCode: 0, stdout: `${"d".repeat(64)}  /usr/bin/weed\n` };
+        }
+        if (command.phase_id === "synthetic.seaweed_bootstrap_image_verified") {
+          return { exitCode: 0, stdout: `${seaweedImage.imageID}\n` };
+        }
+        if (command.phase_id === "synthetic.core_started") {
+          return { exitCode: 1, stdout: "", stderr: "container core is unhealthy" };
+        }
+        if (command.phase_id === "synthetic.failure_service_status") {
+          return { exitCode: 0, stdout: JSON.stringify({ State: "restarting", ExitCode: 1 }) };
+        }
+        if (command.phase_id === "synthetic.failure_service_logs") {
+          return {
+            exitCode: 0,
+            stdout: `V2-026 auth session proof verifier unavailable: invalid issuer ${privateDetail}\ncore: V2-026 OTP login session runtime unavailable\n`,
+          };
+        }
+        return { exitCode: 0, stdout: "" };
+      },
+      provisionOpenBao(options) {
+        writeFileSync(options.runtimeTokenPath, "SYNTHETIC_runtime_token_sentinel_value\n", { mode: 0o600 });
+        return {
+          schema_version: "v2-029.operator.v1",
+          command: "provision-openbao",
+          ok: true,
+          failed_phase_ids: [],
+          phases: [{ phase_id: "openbao.runtime_token_written", ok: true, exit_code: 0 }],
+        };
+      },
+    });
+
+    assert.equal(report.ok, false);
+    assert.equal(report.failure_diagnostic?.classification, "service:core:unhealthy");
+    assert.equal(report.failure_diagnostic?.service_log_classification, "core-auth-session-runtime-unavailable");
+    assert.match(report.failure_diagnostic?.service_log_sha256 ?? "", /^[a-f0-9]{64}$/);
+    assert.equal(JSON.stringify(report).includes(privateDetail), false);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 test("test-up classifies the storage bootstrap allowlisted failure code without retaining stderr", async () => {
   const synthetic = await import("./upload-rc-synthetic.ts");
   const seaweedPatch = await import("./upload-rc-seaweed-patch.ts");

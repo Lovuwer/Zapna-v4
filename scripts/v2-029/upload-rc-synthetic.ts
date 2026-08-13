@@ -916,6 +916,15 @@ function parseSyntheticServiceStatus(output: string): Pick<
 function classifySyntheticServiceLog(output: string): string {
   const candidateStage = /cache candidate failed stage=(configuration|bootstrap|create|transfer|finalize|evidence|unknown)(?:\s|$)/i.exec(output)?.[1];
   if (candidateStage !== undefined) return `cache-candidate-${candidateStage.toLowerCase()}`;
+  if (/(?:V2-026 auth session (?:service|database|proof verifier|HTTPS client)|V2-026 OTP login session runtime) unavailable/i.test(output)) {
+    return "core-auth-session-runtime-unavailable";
+  }
+  if (/owner signup database runtime unavailable/i.test(output)) return "core-owner-database-runtime-unavailable";
+  if (/persistent compatibility telemetry (?:database|table|backend).* unavailable/i.test(output)) {
+    return "core-compatibility-telemetry-unavailable";
+  }
+  if (/reconcile route registry|route registry reconciliation/i.test(output)) return "core-route-registry-reconciliation-failed";
+  if (/core: .* unavailable/i.test(output)) return "core-runtime-unavailable";
   if (/permission denied/i.test(output)) return "permission-denied";
   if (/connection refused|could not connect|dial tcp/i.test(output)) return "dependency-connect-failed";
   if (/certificate|tls|x509/i.test(output)) return "tls-failed";
