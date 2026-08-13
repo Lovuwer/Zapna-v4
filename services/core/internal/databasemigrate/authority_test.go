@@ -35,11 +35,12 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 		{ownerBootstrapAuthorityLegacyHead, true},
 		{ownerBootstrapAuthorityCurrentHead, true},
 		{ownerBootstrapAuthorityWidgetLoginHead, true},
+		{ownerBootstrapAuthorityOTPReissueHead, true},
 		{cutoverVersion - 1, false},
 		{cutoverVersion + 1, false},
 		{ownerBootstrapAuthorityMigrationVersion, false},
 		{ownerBootstrapAuthorityCurrentHead + 1, false},
-		{ownerBootstrapAuthorityWidgetLoginHead + 1, false},
+		{ownerBootstrapAuthorityOTPReissueHead + 1, false},
 	} {
 		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
 			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
@@ -75,6 +76,23 @@ func TestOwnerBootstrapAuthorityWidgetLoginHeadIncludesOTPFlowBinding(t *testing
 	}
 }
 
+func TestOwnerBootstrapAuthorityOTPReissueHeadIncludesExpiredReissue(t *testing.T) {
+	const expiredOTPReissueMigration int64 = 202608130031
+	if ownerBootstrapAuthorityOTPReissueHead != expiredOTPReissueMigration {
+		t.Fatalf(
+			"OTP-reissue authority head = %d, want expired OTP reissue migration %d",
+			ownerBootstrapAuthorityOTPReissueHead,
+			expiredOTPReissueMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(expiredOTPReissueMigration) {
+		t.Fatal("expired OTP reissue head is not an accepted authority boundary")
+	}
+	if acceptedOwnerBootstrapOTPReissueRelationSHA256 != acceptedOwnerBootstrapWidgetLoginRelationSHA256 {
+		t.Fatal("expired OTP reissue unexpectedly changes unrelated relation authority")
+	}
+}
+
 func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
 	for _, test := range []struct {
@@ -88,10 +106,12 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedFunctionInventorySHA256, 0, false},
 		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

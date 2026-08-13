@@ -35,6 +35,7 @@ const (
 	acceptedOwnerBootstrapLegacyRelationSHA256      = "a7138230619cb056dcd80c41683c4c64fd29be1da72b57552979b4e9948b37e0"
 	acceptedOwnerBootstrapCurrentRelationSHA256     = "287bd5c15bbdd076ac34faf0f1676593873d44acc72640002f292820a0943108"
 	acceptedOwnerBootstrapWidgetLoginRelationSHA256 = "10d656d05d8e18e504e97d62836c64543a67c6e99ebc393009e8527f131938f5"
+	acceptedOwnerBootstrapOTPReissueRelationSHA256  = acceptedOwnerBootstrapWidgetLoginRelationSHA256
 	expectedStockPolicyExpression                   = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256             = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                   = "catalog_publish_approval_evidence"
@@ -75,6 +76,7 @@ const ownerBootstrapAuthorityMigrationVersion int64 = 202608100013
 const ownerBootstrapAuthorityLegacyHead int64 = 202608030050
 const ownerBootstrapAuthorityCurrentHead int64 = 202608110026
 const ownerBootstrapAuthorityWidgetLoginHead int64 = 202608130030
+const ownerBootstrapAuthorityOTPReissueHead int64 = 202608130031
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
@@ -517,7 +519,8 @@ func authorityCutoverVersionAllowed(version int64) bool {
 	return version == cutoverVersion ||
 		version == ownerBootstrapAuthorityLegacyHead ||
 		version == ownerBootstrapAuthorityCurrentHead ||
-		version == ownerBootstrapAuthorityWidgetLoginHead
+		version == ownerBootstrapAuthorityWidgetLoginHead ||
+		version == ownerBootstrapAuthorityOTPReissueHead
 }
 
 func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
@@ -529,7 +532,7 @@ func validateAuthorityFunctionInventoryPhase(version int64, observed string, pos
 		if postCutoverFunctionCount != 0 {
 			return errors.New("original authority boundary has post-cutover functions")
 		}
-	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead, ownerBootstrapAuthorityWidgetLoginHead:
+	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead, ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead:
 		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
 			return errors.New("owner-bootstrap head lacks exact post-cutover functions")
 		}
@@ -1767,6 +1770,8 @@ func validateOwnerAuthorityForVersion(
 		acceptedDigest = acceptedOwnerBootstrapCurrentRelationSHA256
 	case ownerBootstrapAuthorityWidgetLoginHead:
 		acceptedDigest = acceptedOwnerBootstrapWidgetLoginRelationSHA256
+	case ownerBootstrapAuthorityOTPReissueHead:
+		acceptedDigest = acceptedOwnerBootstrapOTPReissueRelationSHA256
 	default:
 		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
 	}
