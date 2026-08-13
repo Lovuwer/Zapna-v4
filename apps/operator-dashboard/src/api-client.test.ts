@@ -576,4 +576,74 @@ describe("operator generated client boundary", () => {
     expect(await requests[1].clone().json()).not.toHaveProperty("store_id");
     expect(await requests[1].clone().json()).not.toHaveProperty("outlet_id");
   });
+
+  it("lists and creates the one delivery-only fulfilment template with server scope", async () => {
+    const requests: Request[] = [];
+    const template = {
+      template_id: "30000000-0000-4000-8000-000000000001",
+      version: 2,
+      mode: "delivery" as const,
+      local_start_minute: 600,
+      duration_minutes: 120,
+      capacity: 10,
+      preparation_lead_minutes: 60,
+      effective_from: "2026-08-14T00:00:00+05:30",
+      state: "enabled" as const
+    };
+    const client = createOperatorDashboardApiClient({
+      baseUrl: "https://api.example.test",
+      authMode: "cookie",
+      deviceBindingProof: testDeviceBindingProof,
+      fetch: async (request) => {
+        requests.push(request);
+        return request.method === "GET"
+          ? new Response(JSON.stringify({ items: [template] }), {
+              status: 200,
+              headers: { "content-type": "application/json" }
+            })
+          : new Response(JSON.stringify({ data: { template } }), {
+              status: 201,
+              headers: { "content-type": "application/json" }
+            });
+      }
+    });
+
+    const listed = await client.listOperatorFulfilmentWindowTemplates({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      pageSize: 20
+    });
+    const created = await client.createOperatorFulfilmentWindowTemplate({
+      scope: { storeId: "store-1", outletId: "outlet-1" },
+      idempotencyKey: "fulfilment-template-1",
+      body: {
+        mode: "delivery",
+        local_start_minute: 600,
+        capacity: 10,
+        preparation_lead_minutes: 60,
+        effective_from: "2026-08-14",
+        state: "enabled",
+        expected_version: 1
+      }
+    });
+
+    expect(listed).toEqual({ ok: true, data: { items: [template] }, status: 200 });
+    expect(created).toEqual({ ok: true, data: template, status: 201 });
+    expect(requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual([
+      ["GET", "/v1/operator/fulfilment-window-templates"],
+      ["POST", "/v1/operator/fulfilment-window-templates"]
+    ]);
+    expect(new URL(requests[0].url).searchParams.get("limit")).toBe("20");
+    expect(requests[0].headers.get("X-Zapna-Store-ID")).toBe("store-1");
+    expect(requests[0].headers.get("X-Zapna-Outlet-ID")).toBe("outlet-1");
+    expect(requests[1].headers.get("Idempotency-Key")).toBe("fulfilment-template-1");
+    expect(await requests[1].clone().json()).toEqual({
+      mode: "delivery",
+      local_start_minute: 600,
+      capacity: 10,
+      preparation_lead_minutes: 60,
+      effective_from: "2026-08-14",
+      state: "enabled",
+      expected_version: 1
+    });
+  });
 });

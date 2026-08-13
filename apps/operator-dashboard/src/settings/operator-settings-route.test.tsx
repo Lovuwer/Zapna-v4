@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OperatorDashboardApiClient } from "../api-client";
 import type { OperatorSession } from "../auth/operator-session-bootstrap";
 import {
+  expectedFulfilmentTemplateVersion,
   OperatorSettingsView,
   parseCoordinateE7,
   parseRupeesToPaise
@@ -27,6 +28,16 @@ describe("operator settings", () => {
     expect(parseCoordinateE7("9.12345678", -90, 90)).toBeNull();
   });
 
+  it("derives the write version only from the same delivery effective date", () => {
+    const templates = [
+      fulfilmentTemplate({ effective_from: "2026-08-14T00:00:00+05:30", version: 3 }),
+      fulfilmentTemplate({ effective_from: "2026-08-15T00:00:00+05:30", version: 2 })
+    ];
+
+    expect(expectedFulfilmentTemplateVersion(templates, "2026-08-14")).toBe(3);
+    expect(expectedFulfilmentTemplateVersion(templates, "2026-08-16")).toBe(0);
+  });
+
   it("sends server-scoped serviceability input and records only matching scope success", async () => {
     const configureOutletServiceability = vi.fn(async () => ({
       ok: true as const,
@@ -43,6 +54,7 @@ describe("operator settings", () => {
     render(<OperatorSettingsView
       api={{ configureOutletServiceability } as unknown as OperatorDashboardApiClient}
       initialCommercial={{ configured: false, version: 0 }}
+      initialFulfilmentTemplates={[]}
       initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={session(["commercial.configuration.read", "operator.owner"])}
@@ -73,6 +85,7 @@ describe("operator settings", () => {
         delivery_fee_paise: 4_000,
         free_delivery_subtotal_threshold_paise: 100_000
       }}
+      initialFulfilmentTemplates={[]}
       initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={session(["commercial.configuration.read", "commercial.configuration.activate"])}
@@ -137,6 +150,7 @@ describe("operator settings", () => {
         delivery_fee_paise: 4_000,
         free_delivery_subtotal_threshold_paise: 100_000
       }}
+      initialFulfilmentTemplates={[]}
       initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={current}
@@ -177,6 +191,7 @@ describe("operator settings", () => {
     render(<OperatorSettingsView
       api={{ updateOperatorStoreSettings } as unknown as OperatorDashboardApiClient}
       initialCommercial={{ configured: false, version: 0 }}
+      initialFulfilmentTemplates={[]}
       initialStoreSettings={storeSettings()}
       scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
       session={session(["commercial.configuration.read", "operator.owner"])}
@@ -205,6 +220,57 @@ describe("operator settings", () => {
       },
       idempotencyKey: expect.any(String)
     }));
+  });
+
+  it("creates one delivery-only two-hour window from the latest server template version", async () => {
+    const existing = fulfilmentTemplate({
+      template_id: "30000000-0000-4000-8000-000000000001",
+      version: 3
+    });
+    const created = fulfilmentTemplate({
+      template_id: "30000000-0000-4000-8000-000000000002",
+      version: 4,
+      local_start_minute: 720
+    });
+    const createOperatorFulfilmentWindowTemplate = vi.fn(async () => ({
+      ok: true as const,
+      status: 201,
+      data: created
+    }));
+    render(<OperatorSettingsView
+      api={{ createOperatorFulfilmentWindowTemplate } as unknown as OperatorDashboardApiClient}
+      initialCommercial={{ configured: false, version: 0 }}
+      initialFulfilmentTemplates={[existing]}
+      initialStoreSettings={storeSettings()}
+      scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+      session={session([
+        "commercial.configuration.read",
+        "fulfilment_windows.owner.configure"
+      ])}
+      workspace={workspace()}
+    />);
+
+    fireEvent.change(screen.getByLabelText("Window starts"), {
+      target: { value: "12:00" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create delivery window" }));
+
+    expect(await screen.findByText("Delivery window saved at server version 4.")).toBeTruthy();
+    expect(createOperatorFulfilmentWindowTemplate).toHaveBeenCalledWith({
+      scope: { storeId: STORE_ID, outletId: OUTLET_ID },
+      idempotencyKey: expect.any(String),
+      body: {
+        mode: "delivery",
+        local_start_minute: 720,
+        capacity: 10,
+        preparation_lead_minutes: 60,
+        effective_from: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        state: "enabled",
+        expected_version: 3
+      }
+    });
+    expect(screen.getByText(/2-hour delivery/)).toBeTruthy();
+    expect(screen.queryByText(/pickup/i)).toBeNull();
   });
 });
 
@@ -237,6 +303,21 @@ function storeSettings() {
     time_zone: "Asia/Kolkata",
     opens_at_local: "08:00",
     closes_at_local: "22:00"
+  };
+}
+
+function fulfilmentTemplate(overrides: Record<string, unknown> = {}) {
+  return {
+    template_id: "30000000-0000-4000-8000-000000000001",
+    version: 1,
+    mode: "delivery" as const,
+    local_start_minute: 600,
+    duration_minutes: 120,
+    capacity: 10,
+    preparation_lead_minutes: 60,
+    effective_from: "2026-08-14T00:00:00+05:30",
+    state: "enabled" as const,
+    ...overrides
   };
 }
 

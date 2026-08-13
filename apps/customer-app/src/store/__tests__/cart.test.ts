@@ -216,7 +216,10 @@ describe('cart auxiliary intent', () => {
   test('clear resets lines, slot, gstin, and advances generation', () => {
     const slot: DeliverySlot = {
       id: 'slot',
+      version: 1,
       date: '2026-08-04',
+      startsAt: '2026-08-04T12:00:00+05:30',
+      endsAt: '2026-08-04T14:00:00+05:30',
       startHour: 12,
       endHour: 14,
       dayLabel: 'Today',

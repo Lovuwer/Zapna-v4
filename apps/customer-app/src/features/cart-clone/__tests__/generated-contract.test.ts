@@ -340,6 +340,14 @@ describe('generated Cart clone interaction contracts', () => {
     expect(route).toContain(
       '<DeliverySlotSheet ref={deliverySlotSheetRef} />'
     );
+    const sheet = readFileSync(
+      join(import.meta.dir, '../../../components/cart/DeliverySlotSheet.tsx'),
+      'utf8'
+    );
+    expect(sheet).toContain('listCustomerFulfilmentWindows');
+    expect(sheet).toContain('serverAddressId');
+    expect(sheet).toContain('addressVersion');
+    expect(sheet).not.toContain('generateSlots');
   });
 
   test('cart removes the captured status-bar inset', () => {

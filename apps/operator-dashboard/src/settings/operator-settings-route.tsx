@@ -5,6 +5,7 @@ import type { components } from "@zapna/api-client-ts";
 import {
   createOperatorDashboardApiClient,
   type OperatorDashboardApiClient,
+  type OperatorFulfilmentWindowTemplate,
   type OperatorScope
 } from "../api-client";
 import { canUseCapability } from "../auth/operator-access";
@@ -46,6 +47,7 @@ type SettingsState =
   | Readonly<{
       kind: "ready";
       commercial: CommercialConfiguration;
+      fulfilmentTemplates: OperatorFulfilmentWindowTemplate[];
       scope: OperatorScope;
       session: OperatorSession;
       storeSettings: StoreSettings;
@@ -96,7 +98,10 @@ export function OperatorSettingsRoute({
     setBootstrap(null);
     setState({ kind: "loading" });
     void bootstrapOperatorSession(transport.api, transport.proofSource, {
-      requiredCapabilities: ["commercial.configuration.read"],
+      requiredCapabilities: [
+        "commercial.configuration.read",
+        "fulfilment_windows.operator.read"
+      ],
       signal: lifecycle.signal
     }).then(async (result) => {
       if (lifecycle.signal.aborted) return;
@@ -125,10 +130,15 @@ export function OperatorSettingsRoute({
         return;
       }
       const scope = { storeId: workspace.store_id, outletId: workspace.outlet_id };
-      const [storeSettingsResult, commercialResult] = await Promise.all([
+      const [storeSettingsResult, commercialResult, fulfilmentResult] = await Promise.all([
         transport.api.readOperatorStoreSettings({ signal: lifecycle.signal }),
         transport.api.readCurrentCommercialConfiguration({
           scope,
+          signal: lifecycle.signal
+        }),
+        transport.api.listOperatorFulfilmentWindowTemplates({
+          scope,
+          pageSize: 100,
           signal: lifecycle.signal
         })
       ]);
@@ -149,6 +159,14 @@ export function OperatorSettingsRoute({
         });
         return;
       }
+      if (!fulfilmentResult.ok) {
+        setState({
+          kind: "error",
+          message: fulfilmentResult.error.title,
+          retryable: fulfilmentResult.error.retryable
+        });
+        return;
+      }
       if (
         storeSettingsResult.data.store_id !== scope.storeId ||
         storeSettingsResult.data.outlet_id !== scope.outletId
@@ -159,6 +177,7 @@ export function OperatorSettingsRoute({
       setState({
         kind: "ready",
         commercial: commercialResult.data,
+        fulfilmentTemplates: fulfilmentResult.data.items,
         scope,
         session: result.session,
         storeSettings: storeSettingsResult.data,
@@ -210,6 +229,7 @@ export function OperatorSettingsRoute({
   return <OperatorSettingsView
     api={transport.api}
     initialCommercial={state.commercial}
+    initialFulfilmentTemplates={state.fulfilmentTemplates}
     initialStoreSettings={state.storeSettings}
     scope={state.scope}
     session={state.session}
@@ -221,6 +241,7 @@ export function OperatorSettingsRoute({
 export function OperatorSettingsView({
   api,
   initialCommercial,
+  initialFulfilmentTemplates,
   initialStoreSettings,
   scope,
   session,
@@ -229,6 +250,7 @@ export function OperatorSettingsView({
 }: {
   api: OperatorDashboardApiClient;
   initialCommercial: CommercialConfiguration;
+  initialFulfilmentTemplates: OperatorFulfilmentWindowTemplate[];
   initialStoreSettings: StoreSettings;
   scope: OperatorScope;
   session: OperatorSession;
@@ -236,14 +258,62 @@ export function OperatorSettingsView({
   workspace: Workspace;
 }) {
   const [commercial, setCommercial] = useState(initialCommercial);
+  const [fulfilmentTemplates, setFulfilmentTemplates] = useState(initialFulfilmentTemplates);
   const [storeSettings, setStoreSettings] = useState(initialStoreSettings);
   const [serviceabilityVersion, setServiceabilityVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"commercial" | "serviceability" | "store" | null>(null);
+  const [busy, setBusy] = useState<"commercial" | "fulfilment" | "serviceability" | "store" | null>(null);
+  const canConfigureFulfilment = canUseCapability(session.access, "fulfilment_windows.owner.configure");
   const canUpdateStoreSettings = canUseCapability(session.access, "operator.owner");
   const canConfigureServiceability = canUseCapability(session.access, "operator.owner");
   const canActivateCommercial = canUseCapability(session.access, "commercial.configuration.activate");
+
+  async function submitFulfilmentTemplate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canConfigureFulfilment || busy) return;
+    const form = new FormData(event.currentTarget);
+    const localStartMinute = parseLocalMinute(form.get("windowStart"));
+    const capacity = parseInteger(form.get("capacity"), 1, Number.MAX_SAFE_INTEGER);
+    const preparationLeadMinutes = parseInteger(form.get("preparationLead"), 0, 1440);
+    const effectiveFrom = requiredPattern(form.get("effectiveFrom"), /^\d{4}-\d{2}-\d{2}$/);
+    if (
+      localStartMinute === null ||
+      capacity === null ||
+      preparationLeadMinutes === null ||
+      effectiveFrom === null
+    ) {
+      setFailure("Enter a valid start time, capacity, lead time, and effective date.");
+      return;
+    }
+    const expectedVersion = expectedFulfilmentTemplateVersion(
+      fulfilmentTemplates,
+      effectiveFrom
+    );
+    setBusy("fulfilment");
+    setFailure(null);
+    setNotice(null);
+    const result = await api.createOperatorFulfilmentWindowTemplate({
+      scope,
+      idempotencyKey: newIdempotencyKey(),
+      body: {
+        mode: "delivery",
+        local_start_minute: localStartMinute,
+        capacity,
+        preparation_lead_minutes: preparationLeadMinutes,
+        effective_from: effectiveFrom,
+        state: "enabled",
+        expected_version: expectedVersion
+      }
+    });
+    setBusy(null);
+    if (!result.ok) {
+      setFailure(result.error.title);
+      return;
+    }
+    setFulfilmentTemplates((current) => [...current, result.data]);
+    setNotice(`Delivery window saved at server version ${result.data.version}.`);
+  }
 
   async function submitStoreSettings(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -439,6 +509,33 @@ export function OperatorSettingsView({
         </button>
         {!canConfigureServiceability && <p className="error-note">Only the pilot owner can change the outlet radius.</p>}
       </form>
+      <form className="settings-card settings-form" onSubmit={submitFulfilmentTemplate}>
+        <div>
+          <p className="eyebrow">Delivery schedule</p>
+          <h2>Fulfilment windows</h2>
+          <p>Create one 2-hour delivery window. Deferred fulfilment modes and custom durations remain hidden for Phase 1.</p>
+        </div>
+        <label>Window starts<input name="windowStart" type="time" defaultValue="10:00" required /></label>
+        <label>Order capacity<input name="capacity" inputMode="numeric" defaultValue="10" required /></label>
+        <label>Preparation lead (minutes)<input name="preparationLead" inputMode="numeric" defaultValue="60" required /></label>
+        <label>Effective from<input name="effectiveFrom" type="date" defaultValue={nextIndiaDate()} required /></label>
+        <button className="action-button" type="submit" disabled={!canConfigureFulfilment || busy !== null}>
+          {busy === "fulfilment" ? "Creating delivery window…" : "Create delivery window"}
+        </button>
+        {!canConfigureFulfilment && <p className="error-note">Only the pilot owner can configure delivery windows.</p>}
+        {fulfilmentTemplates.length === 0 ? (
+          <p className="settings-version">No server delivery windows configured.</p>
+        ) : (
+          <dl className="evidence-list" aria-label="Configured delivery windows">
+            {fulfilmentTemplates.map((template) => (
+              <div key={`${template.template_id}:${template.version}`}>
+                <dt>{minuteLabel(template.local_start_minute)}–{minuteLabel(template.local_start_minute + 120)}</dt>
+                <dd>ID {template.template_id} · version {template.version} · {template.state}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </form>
       <form className="settings-card settings-form" onSubmit={submitCommercial}>
         <div>
           <p className="eyebrow">Checkout policy</p>
@@ -495,6 +592,42 @@ function parseInteger(input: FormDataEntryValue | null, minimum: number, maximum
   if (typeof input !== "string" || !/^(0|[1-9]\d*)$/.test(input.trim())) return null;
   const value = Number(input);
   return Number.isSafeInteger(value) && value >= minimum && value <= maximum ? value : null;
+}
+
+function parseLocalMinute(input: FormDataEntryValue | null): number | null {
+  const value = requiredPattern(input, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+  if (value === null) return null;
+  const [hour, minute] = value.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+function minuteLabel(value: number): string {
+  const wrapped = value % (24 * 60);
+  return `${String(Math.floor(wrapped / 60)).padStart(2, "0")}:${String(wrapped % 60).padStart(2, "0")}`;
+}
+
+export function expectedFulfilmentTemplateVersion(
+  templates: OperatorFulfilmentWindowTemplate[],
+  effectiveFrom: string
+): number {
+  return templates.reduce(
+    (latest, template) => template.mode === "delivery" &&
+      template.effective_from.slice(0, 10) === effectiveFrom
+      ? Math.max(latest, template.version)
+      : latest,
+    0
+  );
+}
+
+function nextIndiaDate(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date(now.getTime() + 24 * 60 * 60 * 1000));
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
 }
 
 function commercialConfigurationTargetID(scope: OperatorScope): string {

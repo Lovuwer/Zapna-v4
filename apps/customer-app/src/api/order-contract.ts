@@ -78,9 +78,10 @@ function adaptWindow(value: unknown): DeliverySlot {
   const id = requiredString(snapshot.slot_id, 'window slot');
   const startsAt = requiredString(snapshot.starts_at, 'window start');
   const endsAt = requiredString(snapshot.ends_at, 'window end');
+  const version = snapshotInteger(snapshot.version);
   const start = new Date(startsAt);
   const end = new Date(endsAt);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || version < 1) {
     throw new OrderSchemaError('malformed window time');
   }
   const dayLabel = start.toLocaleDateString([], {
@@ -96,7 +97,10 @@ function adaptWindow(value: unknown): DeliverySlot {
   })}`;
   return {
     id,
+    version,
     date: startsAt.slice(0, 10),
+    startsAt,
+    endsAt,
     startHour: start.getHours(),
     endHour: end.getHours(),
     dayLabel,

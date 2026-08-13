@@ -8,14 +8,13 @@ import { tokens } from '../../theme/tokens';
 import { useCart } from '../../store/cart';
 import { hapticSelect } from '../../lib/haptics';
 import {
-  generateSlots,
   groupSlotsByDay,
   type DeliverySlot,
   type SlotGroup,
 } from '../../lib/deliverySlots';
 import type { SheetHandle } from '../../lib/sheet';
-
-const currentGroups = (): SlotGroup[] => groupSlotsByDay(generateSlots(new Date()));
+import { useSelectedAddress } from '../../store/addresses';
+import { listCustomerFulfilmentWindows } from '../../api/fulfilment-windows';
 
 /**
  * Scheduled-delivery window picker (slot-booking model — NOT an express 15-min ETA).
@@ -28,8 +27,10 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
   const insets = useSafeAreaInsets();
   const slot = useCart((s) => s.slot);
   const setSlot = useCart((s) => s.setSlot);
-  // Seed eagerly so the sheet never flashes its empty-state on open; refresh per-open.
-  const [groups, setGroups] = useState<SlotGroup[]>(currentGroups);
+  const selectedAddress = useSelectedAddress();
+  const requestRef = useRef<AbortController | null>(null);
+  const [groups, setGroups] = useState<SlotGroup[]>([]);
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
 
   useImperativeHandle(
     ref,
@@ -41,7 +42,44 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
   );
 
   const onChange = (index: number) => {
-    if (index >= 0) setGroups(currentGroups());
+    if (index < 0) {
+      requestRef.current?.abort();
+      requestRef.current = null;
+      return;
+    }
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
+    if (
+      !selectedAddress?.serverAddressId ||
+      selectedAddress.addressVersion === undefined ||
+      !selectedAddress.storeId ||
+      !selectedAddress.outletId ||
+      selectedAddress.serviceable !== true
+    ) {
+      setGroups([]);
+      setState('ready');
+      return;
+    }
+    setGroups([]);
+    setState('loading');
+    void listCustomerFulfilmentWindows(
+      {
+        addressId: selectedAddress.serverAddressId,
+        addressVersion: selectedAddress.addressVersion,
+        storeId: selectedAddress.storeId,
+        outletId: selectedAddress.outletId,
+      },
+      { signal: request.signal },
+    ).then((windows) => {
+      if (request.signal.aborted) return;
+      setGroups(groupSlotsByDay(windows));
+      setState('ready');
+    }).catch((error) => {
+      if (request.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+      setGroups([]);
+      setState('error');
+    });
   };
 
   const pick = (s: DeliverySlot) => {
@@ -92,7 +130,13 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
           </View>
         ))}
 
-        {groups.length === 0 && (
+        {state === 'loading' && (
+          <Text className="font-fig text-ink2 text-sm">Loading delivery windows…</Text>
+        )}
+        {state === 'error' && (
+          <Text className="font-fig text-ink2 text-sm">Delivery windows could not be loaded. Close and reopen to retry.</Text>
+        )}
+        {state === 'ready' && groups.length === 0 && (
           <Text className="font-fig text-ink2 text-sm">No delivery windows available right now.</Text>
         )}
       </BottomSheetScrollView>

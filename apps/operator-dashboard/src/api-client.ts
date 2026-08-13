@@ -20,6 +20,12 @@ export type OperatorApiResult<T> =
   | Readonly<{ ok: true; data: T; status: number }>
   | Readonly<{ ok: false; error: OperatorApiError; status?: number }>;
 
+export type OperatorFulfilmentWindowTemplate =
+  components["schemas"]["OperatorFulfilmentWindowTemplateResponse"];
+
+export type OperatorFulfilmentWindowTemplateCreateRequest =
+  components["schemas"]["OperatorFulfilmentWindowTemplateCreateRequest"];
+
 export type OperatorDashboardApiClient = Readonly<{
   generated: ZapnaApiClient;
   enrollAuthDeviceBinding(input: { deviceBindingId: string; deviceBindingSecret: string; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["AuthDeviceBindingEnrollmentResponse"]>>;
@@ -27,6 +33,8 @@ export type OperatorDashboardApiClient = Readonly<{
   readOperatorWorkspace(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorWorkspaceResponse"]>>;
   readOperatorStoreSettings(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
   updateOperatorStoreSettings(input: { body: components["schemas"]["OperatorStoreSettingsUpdateRequest"]; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorStoreSettingsResponse"]>>;
+  listOperatorFulfilmentWindowTemplates(input: { scope: OperatorScope; pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<Readonly<{ items: OperatorFulfilmentWindowTemplate[]; next_cursor?: string }>>>;
+  createOperatorFulfilmentWindowTemplate(input: { scope: OperatorScope; body: OperatorFulfilmentWindowTemplateCreateRequest; idempotencyKey: string; signal?: AbortSignal }): Promise<OperatorApiResult<OperatorFulfilmentWindowTemplate>>;
   listOperatorOrders(input: { signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OrderProjectionResponse"][]>>;
   listOperatorCatalog(input: { pageSize: number; cursor?: string; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["OperatorCatalogResponse"]>>;
   createUpload(input: { kind: "stock_sheet" | "fresh_produce_sheet" | "product_image"; filename: string; contentType: string; sizeBytes: number; sha256: string; idempotencyKey: string; scope: OperatorScope; signal?: AbortSignal }): Promise<OperatorApiResult<components["schemas"]["CreateUploadResponse"]>>;
@@ -164,6 +172,35 @@ export function createOperatorDashboardApiClient(options: ClientFactoryOptions |
     body: input.body,
     signal: input.signal
   }));
+  client.listOperatorFulfilmentWindowTemplates = (input) => read(
+    generated.GET("/v1/operator/fulfilment-window-templates", {
+      params: {
+        header: scopeHeaders(input.scope),
+        query: {
+          limit: input.pageSize,
+          ...(input.cursor ? { cursor: input.cursor } : {})
+        }
+      },
+      signal: input.signal
+    })
+  );
+  client.createOperatorFulfilmentWindowTemplate = async (input) => {
+    const result = await read<{ template: OperatorFulfilmentWindowTemplate }>(
+      generated.POST("/v1/operator/fulfilment-window-templates", {
+        params: {
+          header: {
+            ...scopeHeaders(input.scope),
+            ...idempotencyHeaders(input.idempotencyKey)
+          }
+        },
+        body: input.body,
+        signal: input.signal
+      })
+    );
+    return result.ok
+      ? { ok: true, data: result.data.template, status: result.status }
+      : result;
+  };
   client.listOperatorOrders = (input) => read(generated.GET("/v1/operator/orders", {
     signal: input.signal
   }));
