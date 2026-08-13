@@ -1027,12 +1027,14 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.doesNotMatch(openbaoConfig, /disable_mlock|IPC_LOCK|tls_disable\s*=\s*true/i);
   assert.match(transitPolicy, /path "transit\/encrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
   assert.match(transitPolicy, /path "transit\/decrypt\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["update"\]/);
-  assert.doesNotMatch(transitPolicy, /transit\/keys|sys\/policies|auth\/token/i);
+  assert.match(transitPolicy, /path "transit\/keys\/zapna-v2-029-upload"[\s\S]*capabilities\s*=\s*\["read"\]/);
+  assert.doesNotMatch(transitPolicy, /path "transit\/keys\/\*"|sys\/policies|auth\/token/i);
   assert.doesNotMatch(provisionPolicy, /sys\/audit|auth\/token\/create"/);
   for (const path of ["sys/mounts/transit", "transit/keys/zapna-v2-029-upload", "sys/policies/acl/zapna-v2-029-upload-runtime", "auth/token/create/zapna-v2-029-upload-runtime"]) {
     assert.match(provisionPolicy, new RegExp(path.replaceAll("/", "\\/")));
   }
   assert.match(openbaoOperator, /read_operation_id/);
+  assert.match(openbaoOperator, /bao read -format=json transit\/keys\/zapna-v2-029-upload >\/dev\/null/);
   assert.equal((openbaoOperator.match(/-metadata=zapna_operation="\$operation_id"/g) ?? []).length, 2);
   assert.doesNotMatch(openbaoOperator, /zapna_operation=.*\$\{?[A-Z_]+/);
   const openbaoSchema = JSON.parse(seaweedSchemaSource).properties.kms.properties.providers.properties.openbao;
