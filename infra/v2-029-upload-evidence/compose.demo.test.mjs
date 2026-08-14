@@ -13,7 +13,7 @@ test("demo OTP compose override is isolated and file-backed", async () => {
     readFile(demoPath, "utf8"),
   ]);
   const base = YAML.parse(baseSource);
-  const demo = YAML.parse(demoSource);
+  const demo = YAML.parse(demoSource.replaceAll(": !override", ":"));
   const baseEnvironment = base.services.core.environment;
   const demoEnvironment = demo.services.core.environment;
 
@@ -55,6 +55,8 @@ test("demo OTP compose override is isolated and file-backed", async () => {
   assert.ok(demo.services.seaweed.command.includes("-master.volumeSizeLimitMB=128"));
   assert.ok(demo.services.seaweed.command.includes("-volume.max=4"));
   assert.ok(demo.services.seaweed.command.includes("-volume.minFreeSpace=512MiB"));
+  assert.deepEqual(demo.services["variant-cache"].ports, ["14443:8443"]);
+  assert.match(demoSource, /variant-cache:\s+ports: !override\s+- "14443:8443"/);
   const demoAuthConfiguration = JSON.stringify({
     environment: demoEnvironment,
     secrets: demo.secrets,

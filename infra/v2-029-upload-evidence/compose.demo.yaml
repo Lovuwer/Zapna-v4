@@ -41,6 +41,10 @@ services:
       - -s3.concurrentUploadLimitMB=512
       - -s3.idleTimeout=60
 
+  variant-cache:
+    ports: !override
+      - "14443:8443"
+
 secrets:
   auth_otp_demo_code:
     file: ${ZAPNA_PHASE1_DEMO_OTP_CODE_FILE:?absolute demo secret path required}
