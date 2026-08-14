@@ -39,6 +39,7 @@ func TestPhase1StaffProvisioningPersistsExactCapabilitiesAndReplays(t *testing.T
 	if result.ActorID != mutation.ActorID || result.Replayed {
 		t.Fatalf("first result = %#v", result)
 	}
+	assertStaffProvisioningAuditCount(t, ctx, pool, mutation, 1)
 
 	wantCapabilities := []string{
 		"picker.task.claim",
@@ -279,6 +280,44 @@ func assertStaffIdentityCount(
 	}
 	if count != want {
 		t.Fatalf("identity count = %d, want %d", count, want)
+	}
+}
+
+func assertStaffProvisioningAuditCount(
+	t *testing.T,
+	ctx context.Context,
+	pool any,
+	mutation Mutation,
+	want int,
+) {
+	t.Helper()
+	var count int
+	err := db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  mutation.TenantID,
+		RequestID: uuid.NewString(),
+		ActorID:   "service:phase1-staff-integration-read",
+	}, func(ctx context.Context, tx db.Tx) error {
+		return tx.QueryRow(ctx, `
+			SELECT count(*)
+			FROM public.api_audit_log
+			WHERE tenant_id = $1::uuid
+			  AND request_id = $2::uuid
+			  AND action = $3
+			  AND target_type = 'tenant_staff_assignment'
+			  AND target_id = $4
+			  AND decision = 'allow'
+		`,
+			mutation.TenantID,
+			mutation.RequestID,
+			pilotStaffProvisioningAction,
+			mutation.ActorID,
+		).Scan(&count)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != want {
+		t.Fatalf("staff provisioning audit count = %d, want %d", count, want)
 	}
 }
 

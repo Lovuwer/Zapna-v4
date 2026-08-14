@@ -56,28 +56,30 @@ func (s *PostgresStore) Provision(ctx context.Context, mutation Mutation) (Store
 		).Scan(&result.ActorID, &result.Replayed); err != nil {
 			return mapPostgresError(err)
 		}
-		return audit.RequiredWriteTx(ctx, s.AuditWriter, tx, audit.Entry{
-			TenantID:          mutation.TenantID,
-			RequestID:         mutation.RequestID,
-			ActorType:         "service",
-			ActorID:           pilotStaffProvisioningActor,
-			Capability:        pilotStaffProvisioningAction,
-			Action:            pilotStaffProvisioningAction,
-			TargetType:        "tenant_staff_assignment",
-			TargetID:          mutation.ActorID,
-			Decision:          "allow",
-			Reason:            "private_pilot_command",
-			IdempotencyKey:    audit.SafeIdempotencyReference(string(mutation.IdempotencyKeyHash)),
-			RetentionClass:    audit.RetentionClassOperationalAudit,
-			CreatedAt:         s.now(),
-			OperationID:       "provisionPhase1Staff",
-			HighRiskAbortable: true,
-			SafeNew: map[string]any{
-				"role":      mutation.Role,
-				"store_id":  mutation.StoreID,
-				"outlet_id": mutation.OutletID,
-				"replayed":  result.Replayed,
-			},
+		return db.WithTenantScopeTx(ctx, tx, mutation.TenantID, func(ctx context.Context, tx db.Tx) error {
+			return audit.RequiredWriteTx(ctx, s.AuditWriter, tx, audit.Entry{
+				TenantID:          mutation.TenantID,
+				RequestID:         mutation.RequestID,
+				ActorType:         "service",
+				ActorID:           pilotStaffProvisioningActor,
+				Capability:        pilotStaffProvisioningAction,
+				Action:            pilotStaffProvisioningAction,
+				TargetType:        "tenant_staff_assignment",
+				TargetID:          mutation.ActorID,
+				Decision:          "allow",
+				Reason:            "private_pilot_command",
+				IdempotencyKey:    audit.SafeIdempotencyReference(string(mutation.IdempotencyKeyHash)),
+				RetentionClass:    audit.RetentionClassOperationalAudit,
+				CreatedAt:         s.now(),
+				OperationID:       "provisionPhase1Staff",
+				HighRiskAbortable: true,
+				SafeNew: map[string]any{
+					"role":      mutation.Role,
+					"store_id":  mutation.StoreID,
+					"outlet_id": mutation.OutletID,
+					"replayed":  result.Replayed,
+				},
+			})
 		})
 	})
 	if err != nil {
