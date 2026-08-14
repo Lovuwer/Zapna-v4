@@ -7,7 +7,7 @@ import YAML from "yaml";
 const basePath = new URL("./compose.yaml", import.meta.url);
 const demoPath = new URL("./compose.demo.yaml", import.meta.url);
 
-test("demo OTP compose override is isolated and file-backed", async () => {
+test("demo journey compose override is isolated, file-backed, and enables the operator runtime", async () => {
   const [baseSource, demoSource] = await Promise.all([
     readFile(basePath, "utf8"),
     readFile(demoPath, "utf8"),
@@ -22,6 +22,11 @@ test("demo OTP compose override is isolated and file-backed", async () => {
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE, undefined);
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S, undefined);
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE, undefined);
+  assert.equal(baseEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED, undefined);
+  assert.equal(
+    baseEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE,
+    undefined,
+  );
 
   assert.equal(demoEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED, "true");
   assert.equal(
@@ -34,9 +39,21 @@ test("demo OTP compose override is isolated and file-backed", async () => {
   );
   assert.equal(demoEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_CODE, undefined);
   assert.equal(demoEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S, undefined);
+  assert.equal(demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED, "true");
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE,
+    "/run/secrets/operator_import_mapping_cursor_secret",
+  );
+  assert.equal(demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_PROVIDER, "none");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_CREATE_ENABLED, "true");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_VALIDATE_ENABLED, "true");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_APPROVE_ENABLED, "true");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_APPLY_ENABLED, "true");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_EMERGENCY_PAUSE, "false");
   assert.deepEqual(demo.services.core.secrets, [
     "auth_otp_demo_code",
     "auth_otp_demo_phone_e164s",
+    "operator_import_mapping_cursor_secret",
   ]);
   assert.equal(
     demo.secrets.auth_otp_demo_code.file,
@@ -45,6 +62,26 @@ test("demo OTP compose override is isolated and file-backed", async () => {
   assert.equal(
     demo.secrets.auth_otp_demo_phone_e164s.file,
     "${ZAPNA_PHASE1_DEMO_OTP_PHONE_E164S_FILE:?absolute demo secret path required}",
+  );
+  assert.equal(
+    demo.secrets.operator_import_mapping_cursor_secret.file,
+    "${ZAPNA_PHASE1_DEMO_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE:?absolute demo mapping cursor secret path required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_ACTOR_ID,
+    "${ZAPNA_PHASE1_DEMO_MAPPING_INTERNAL_ACTOR_ID:?demo mapping service actor id required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_TENANT_ID,
+    "${ZAPNA_PHASE1_DEMO_TENANT_ID:?demo pilot tenant id required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_STORE_ID,
+    "${ZAPNA_PHASE1_DEMO_STORE_ID:?demo pilot store id required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_OUTLET_ID,
+    "${ZAPNA_PHASE1_DEMO_OUTLET_ID:?demo pilot outlet id required}",
   );
   assert.equal(
     base.secrets.core_google_maps_api_key.file,

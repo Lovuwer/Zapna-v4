@@ -4,9 +4,23 @@ services:
       ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED: "true"
       ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE: /run/secrets/auth_otp_demo_code
       ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE: /run/secrets/auth_otp_demo_phone_e164s
+      ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED: "true"
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE: /run/secrets/operator_import_mapping_cursor_secret
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_PROVIDER: none
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_SERVICE_TOKEN_SHA256: ${ZAPNA_PHASE1_DEMO_MAPPING_INTERNAL_TOKEN_SHA256:?demo mapping service token hash required}
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_ACTOR_ID: ${ZAPNA_PHASE1_DEMO_MAPPING_INTERNAL_ACTOR_ID:?demo mapping service actor id required}
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_TENANT_ID: ${ZAPNA_PHASE1_DEMO_TENANT_ID:?demo pilot tenant id required}
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_STORE_ID: ${ZAPNA_PHASE1_DEMO_STORE_ID:?demo pilot store id required}
+      ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_INTERNAL_OUTLET_ID: ${ZAPNA_PHASE1_DEMO_OUTLET_ID:?demo pilot outlet id required}
+      ZAPNA_CORE_CATALOG_IMPORT_CREATE_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_IMPORT_VALIDATE_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_IMPORT_APPROVE_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_IMPORT_APPLY_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_IMPORT_EMERGENCY_PAUSE: "false"
     secrets:
       - auth_otp_demo_code
       - auth_otp_demo_phone_e164s
+      - operator_import_mapping_cursor_secret
 
   seaweed:
     command:
@@ -52,3 +66,5 @@ secrets:
     file: ${ZAPNA_PHASE1_DEMO_OTP_CODE_FILE:?absolute demo secret path required}
   auth_otp_demo_phone_e164s:
     file: ${ZAPNA_PHASE1_DEMO_OTP_PHONE_E164S_FILE:?absolute demo secret path required}
+  operator_import_mapping_cursor_secret:
+    file: ${ZAPNA_PHASE1_DEMO_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE:?absolute demo mapping cursor secret path required}
