@@ -641,16 +641,35 @@ func TestTokenStoreIntegrationIssuesTokenAuditAndIdempotency(t *testing.T) {
 		ActorID:            actorID,
 		ProofVerifiedAt:    now.Add(2 * time.Second),
 	}
-	if err := store.RecordStepUpTokenIssue(ctx, issue, verifyEvent, StepUpChallengeIdempotencyCompletion{
-		TenantID:  storeTestTenantA,
-		Scope:     DefaultStepUpProofVerifyIdempotencyScope,
-		Key:       "idem-token-store-verify",
-		Status:    http.StatusOK,
-		Body:      []byte(`{"replay_type":"proof_verify_replay.v1","challenge_id":"` + challengeID + `","action_key":"payment_method_remove"}`),
-		RequestID: requestID,
-		ActorID:   actorID,
-	}); err != nil {
+	if err := store.RecordStepUpTokenIssue(ctx, issue, verifyEvent); err != nil {
 		t.Fatalf("RecordStepUpTokenIssue: %v", err)
+	}
+	err = db.WithTenant(ctx, pool, db.TenantContext{
+		TenantID:  storeTestTenantA,
+		RequestID: requestID,
+		ActorID:   "customer:" + actorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		var state string
+		if err := tx.QueryRow(ctx, "SELECT state FROM idempotency_record WHERE tenant_id = $1 AND scope = $2 AND key = $3", storeTestTenantA, DefaultStepUpProofVerifyIdempotencyScope, "idem-token-store-verify").Scan(&state); err != nil {
+			return err
+		}
+		if state != idempotency.StateInProgress {
+			t.Fatalf("verify idempotency state after durable token issue = %s, want in_progress until signing succeeds", state)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("verify in-progress idempotency after durable token issue: %v", err)
+	}
+	if err := idempotencyStore.Complete(
+		ctx,
+		storeTestTenantA,
+		DefaultStepUpProofVerifyIdempotencyScope,
+		"idem-token-store-verify",
+		http.StatusOK,
+		[]byte(`{"replay_type":"proof_verify_replay.v1","signing_confirmed":true,"challenge_id":"`+challengeID+`","action_key":"payment_method_remove"}`),
+	); err != nil {
+		t.Fatalf("complete signed token replay descriptor: %v", err)
 	}
 
 	err = db.WithTenant(ctx, pool, db.TenantContext{
@@ -899,15 +918,7 @@ func TestTokenStoreIntegrationRollsBackTokenIssueWhenAuditFails(t *testing.T) {
 		ProofVerifiedAt:    now.Add(2 * time.Second),
 	}
 	rollbackStore := NewPostgresStepUpChallengeStore(pool, failingAfterSecurityEventWriter{})
-	if err := rollbackStore.RecordStepUpTokenIssue(ctx, issue, verifyEvent, StepUpChallengeIdempotencyCompletion{
-		TenantID:  storeTestTenantA,
-		Scope:     DefaultStepUpProofVerifyIdempotencyScope,
-		Key:       verifyKey,
-		Status:    http.StatusOK,
-		Body:      []byte(`{"replay_type":"proof_verify_replay.v1","challenge_id":"` + challengeID + `"}`),
-		RequestID: requestID,
-		ActorID:   actorID,
-	}); err == nil {
+	if err := rollbackStore.RecordStepUpTokenIssue(ctx, issue, verifyEvent); err == nil {
 		t.Fatalf("expected forced token issue audit failure")
 	}
 

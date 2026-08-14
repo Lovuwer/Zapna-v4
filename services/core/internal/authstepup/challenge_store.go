@@ -176,7 +176,7 @@ func (s *PostgresStepUpChallengeStore) LoadStepUpChallengeForVerify(ctx context.
 	return record, err
 }
 
-func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {
+func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Context, issue StepUpTokenIssueRecord, event audit.SecurityEvent) error {
 	if s == nil || s.DB == nil || s.SecurityEventWriter == nil {
 		return ErrStepUpChallengeStoreUnavailable
 	}
@@ -277,10 +277,10 @@ func (s *PostgresStepUpChallengeStore) RecordStepUpTokenIssue(ctx context.Contex
 			`, issue.JTIHash, issue.ChallengeID, issue.ActionKey, issue.Capability, issue.RegistryVersion, nullableText(issue.SessionID), nullableUUIDAny(issue.DeviceBindingID), nullableUUIDAny(issue.TenantID), issue.TargetHash, issue.ChallengeNonceHash, issue.Status, issue.IssuedAt, issue.ExpiresAt); err != nil {
 				return err
 			}
-			return completeStepUpChallengeIdempotencyTx(ctx, tx, completion)
+			return nil
 		})
 	}
-	return s.withStepUpTokenTenant(ctx, completion.TenantID, completion.RequestID, "auth.step_up.proof_verified", write)
+	return s.withStepUpTokenTenant(ctx, issue.TenantID, issue.RequestID, "auth.step_up.proof_verified", write)
 }
 
 func (s *PostgresStepUpChallengeStore) RecordStepUpProofVerifyDenial(ctx context.Context, tenantID string, challengeID string, event audit.SecurityEvent, completion StepUpChallengeIdempotencyCompletion) error {

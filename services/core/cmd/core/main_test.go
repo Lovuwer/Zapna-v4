@@ -755,7 +755,7 @@ func (s *stepUpRouteStoreStub) LoadStepUpChallengeForVerify(_ context.Context, _
 	return s.record, s.err
 }
 
-func (*stepUpRouteStoreStub) RecordStepUpTokenIssue(context.Context, authstepup.StepUpTokenIssueRecord, audit.SecurityEvent, authstepup.StepUpChallengeIdempotencyCompletion) error {
+func (*stepUpRouteStoreStub) RecordStepUpTokenIssue(context.Context, authstepup.StepUpTokenIssueRecord, audit.SecurityEvent) error {
 	return nil
 }
 
