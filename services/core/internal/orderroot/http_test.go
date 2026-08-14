@@ -259,6 +259,85 @@ func TestCheckoutWindowsHTTPUsesTrustedScopeAndReturnsServerSlotVersions(t *test
 	}
 }
 
+func TestCheckoutPreviewHTTPUsesTrustedScopeAndReturnsServerQuote(t *testing.T) {
+	service := &checkoutHTTPStub{quote: CheckoutQuoteResult{
+		QuoteID:               "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		CartID:                "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+		CartVersion:           4,
+		AddressID:             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion:        3,
+		ServiceabilityVersion: 5,
+		Window: CheckoutWindow{
+			SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			Version:          2,
+			LocalServiceDate: "2026-08-14",
+			StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+			EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+			CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+		},
+		CommercialConfigurationVersion: 6,
+		SubtotalPaise:                  15000,
+		DeliveryFeePaise:               500,
+		TotalPaise:                     15500,
+		PaymentMethod:                  "cod",
+		ExpiresAt:                      time.Date(2026, 8, 14, 3, 20, 0, 0, time.UTC),
+	}}
+	wantAuthorization := CheckoutAuthorization{
+		TenantID: admissionTestTenantID, ActorID: admissionTestActorID,
+		ActorType: "customer", Capability: checkoutPreviewCapability,
+		StoreID:  "66666666-6666-4666-8666-666666666666",
+		OutletID: "77777777-7777-4777-8777-777777777777",
+	}
+	handler := NewHTTPHandler(HTTPConfig{
+		Checkout: service,
+		CheckoutScopeResolver: func(_ *http.Request, capability string) (CheckoutAuthorization, error) {
+			authorization := wantAuthorization
+			authorization.Capability = capability
+			return authorization, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/customer/checkout/preview",
+		strings.NewReader(`{
+			"address_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			"address_version":3,
+			"window_slot_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			"window_slot_version":2,
+			"payment_method":"cod"
+		}`),
+	)
+	request.Header.Set("Idempotency-Key", "customer-checkout-preview-0001")
+	request.Header.Set("X-Request-ID", admissionTestRequest)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if service.previewCalls != 1 ||
+		service.previewAuthorization != wantAuthorization ||
+		service.previewCommand.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.previewCommand.AddressVersion != 3 ||
+		service.previewCommand.WindowSlotID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" ||
+		service.previewCommand.WindowSlotVersion != 2 ||
+		service.previewCommand.PaymentMethod != "cod" ||
+		service.previewCommand.IdempotencyKey != "customer-checkout-preview-0001" ||
+		service.previewCommand.RequestID != admissionTestRequest {
+		t.Fatalf(
+			"checkout preview call = %d %#v %#v",
+			service.previewCalls,
+			service.previewAuthorization,
+			service.previewCommand,
+		)
+	}
+	if !strings.Contains(recorder.Body.String(), `"quote_id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc"`) ||
+		!strings.Contains(recorder.Body.String(), `"total_paise":15500`) {
+		t.Fatalf("checkout preview response = %s", recorder.Body.String())
+	}
+}
+
 func TestFulfilmentHTTPUsesOnePersistedProjectionAndActionSurface(t *testing.T) {
 	mutation := &fulfilmentHTTPStub{result: FulfilmentResult{
 		OrderID: admissionTestOrderID, OrderNumber: "ZP-444444444444",
@@ -360,11 +439,16 @@ type fulfilmentHTTPStub struct {
 }
 
 type checkoutHTTPStub struct {
-	calls         int
-	authorization CheckoutAuthorization
-	query         CheckoutWindowsQuery
-	result        CheckoutWindowsResult
-	err           error
+	calls                int
+	authorization        CheckoutAuthorization
+	query                CheckoutWindowsQuery
+	result               CheckoutWindowsResult
+	err                  error
+	previewCalls         int
+	previewAuthorization CheckoutAuthorization
+	previewCommand       CheckoutPreviewCommand
+	quote                CheckoutQuoteResult
+	previewErr           error
 }
 
 func (stub *checkoutHTTPStub) ListWindows(
@@ -376,6 +460,17 @@ func (stub *checkoutHTTPStub) ListWindows(
 	stub.authorization = authorization
 	stub.query = query
 	return stub.result, stub.err
+}
+
+func (stub *checkoutHTTPStub) Preview(
+	_ context.Context,
+	authorization CheckoutAuthorization,
+	command CheckoutPreviewCommand,
+) (CheckoutQuoteResult, error) {
+	stub.previewCalls++
+	stub.previewAuthorization = authorization
+	stub.previewCommand = command
+	return stub.quote, stub.previewErr
 }
 
 func (stub *fulfilmentHTTPStub) Apply(

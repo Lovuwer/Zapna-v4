@@ -31,6 +31,7 @@ type CartScopeResolver func(*http.Request, string) (CartAuthorization, error)
 
 type CheckoutAPI interface {
 	ListWindows(context.Context, CheckoutAuthorization, CheckoutWindowsQuery) (CheckoutWindowsResult, error)
+	Preview(context.Context, CheckoutAuthorization, CheckoutPreviewCommand) (CheckoutQuoteResult, error)
 }
 
 type CheckoutScopeResolver func(*http.Request, string) (CheckoutAuthorization, error)
@@ -89,6 +90,19 @@ type checkoutWindowsHTTPEnvelope struct {
 	Meta api.ResponseMeta      `json:"meta"`
 }
 
+type checkoutPreviewHTTPRequest struct {
+	AddressID         string `json:"address_id"`
+	AddressVersion    int64  `json:"address_version"`
+	WindowSlotID      string `json:"window_slot_id"`
+	WindowSlotVersion int64  `json:"window_slot_version"`
+	PaymentMethod     string `json:"payment_method"`
+}
+
+type checkoutPreviewHTTPEnvelope struct {
+	Data CheckoutQuoteResult `json:"data"`
+	Meta api.ResponseMeta    `json:"meta"`
+}
+
 type fulfilmentHTTPRequest struct {
 	Action        LifecycleActionKind `json:"action"`
 	OrderLineID   string              `json:"order_line_id,omitempty"`
@@ -128,6 +142,10 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == checkoutWindowsPath && r.Method == http.MethodGet {
 		handler.serveCheckoutWindows(w, r)
+		return
+	}
+	if r.URL.Path == checkoutPreviewPath && r.Method == http.MethodPost {
+		handler.serveCheckoutPreview(w, r)
 		return
 	}
 	switch {
@@ -219,6 +237,56 @@ func (handler *HTTPHandler) serveCheckoutWindows(w http.ResponseWriter, r *http.
 		return
 	}
 	writeOrderJSON(w, requestID, http.StatusOK, checkoutWindowsHTTPEnvelope{
+		Data: result,
+		Meta: orderResponseMeta(requestID, handler.config.Now()),
+	})
+}
+
+func (handler *HTTPHandler) serveCheckoutPreview(w http.ResponseWriter, r *http.Request) {
+	if handler.config.Checkout == nil || handler.config.CheckoutScopeResolver == nil {
+		writeOrderProblem(w, r, "system.dependency_unready")
+		return
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	authorization, err := handler.config.CheckoutScopeResolver(r, checkoutPreviewCapability)
+	if err != nil {
+		writeOrderProblem(w, r, "auth.capability_denied")
+		return
+	}
+	authorization.Capability = checkoutPreviewCapability
+
+	var body checkoutPreviewHTTPRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxOrderRequestBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeOrderProblem(w, r, orderDecodeProblemCode(err))
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeOrderProblem(w, r, "request.invalid_json")
+		return
+	}
+	result, err := handler.config.Checkout.Preview(
+		r.Context(),
+		authorization,
+		CheckoutPreviewCommand{
+			AddressID:         strings.TrimSpace(body.AddressID),
+			AddressVersion:    body.AddressVersion,
+			WindowSlotID:      strings.TrimSpace(body.WindowSlotID),
+			WindowSlotVersion: body.WindowSlotVersion,
+			PaymentMethod:     strings.TrimSpace(body.PaymentMethod),
+			IdempotencyKey:    strings.TrimSpace(r.Header.Get("Idempotency-Key")),
+			RequestID:         requestID,
+		},
+	)
+	if err != nil {
+		writeOrderProblem(w, r, checkoutProblemCode(err))
+		return
+	}
+	if result.Replayed {
+		w.Header().Set("X-Zapna-Idempotency-Replayed", "true")
+	}
+	writeOrderJSON(w, requestID, http.StatusCreated, checkoutPreviewHTTPEnvelope{
 		Data: result,
 		Meta: orderResponseMeta(requestID, handler.config.Now()),
 	})
@@ -456,9 +524,23 @@ func checkoutProblemCode(err error) string {
 		return "request.validation_failed"
 	case errors.Is(err, ErrCheckoutUnauthorized):
 		return "auth.capability_denied"
+	case errors.Is(err, ErrAdmissionKeyReuse):
+		return "idempotency.key_reuse"
+	case errors.Is(err, ErrAdmissionInProgress):
+		return "idempotency.in_progress"
 	case errors.Is(err, ErrCheckoutAddressStale),
-		errors.Is(err, ErrCheckoutUnserviceable):
+		errors.Is(err, ErrCheckoutUnserviceable),
+		errors.Is(err, ErrCheckoutWindowUnavailable):
 		return "order.window_unavailable"
+	case errors.Is(err, ErrCheckoutCartChanged):
+		return "cart.version_conflict"
+	case errors.Is(err, ErrCheckoutCatalogChanged):
+		return "cart.catalog_changed"
+	case errors.Is(err, ErrCheckoutInsufficientStock):
+		return "cart.stock_changed"
+	case errors.Is(err, ErrCheckoutCartEmpty),
+		errors.Is(err, ErrCheckoutMinimumNotMet):
+		return "request.validation_failed"
 	default:
 		return "system.dependency_unready"
 	}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,19 +17,45 @@ import {
   useSelectedAddressDisplay,
 } from '../../store/addresses';
 import { STORE } from '../../api/store';
-import { hapticSelect } from '../../lib/haptics';
+import { hapticSelect, hapticSuccess } from '../../lib/haptics';
 import type { CheckoutPaymentMethod } from '../../api/payment-methods';
+import {
+  checkoutAttemptFingerprint,
+  createCustomerCheckoutAttempt,
+  submitCustomerCODOrder,
+  type CustomerCheckoutAttempt,
+  type CustomerCODCheckoutScope,
+} from '../../api/checkout';
 import { canEnterPayment } from '../../lib/checkoutGate';
 import { cartSnapshotItemCount } from '../../lib/cartSnapshot';
 import { useServiceabilityVerdict } from '../../hooks/useServiceabilityVerdict';
-import { useSession } from '../../store/session';
+import { useOrders } from '../../store/orders';
 import { tokens } from '../../theme/tokens';
 import {
   PaymentBackIcon,
   PaymentRoleIcon,
 } from '../../components/payment/PaymentIcons';
 import { useCartQueryState } from './cartQuery';
-import { useCheckoutPaymentMethods } from './paymentMethodsQuery';
+
+const phase1PaymentMethods: readonly CheckoutPaymentMethod[] = [
+  {
+    id: 'cod',
+    kind: 'cod',
+    displayName: 'Cash on delivery',
+    supportingText: 'Pay when your order arrives',
+    payUsingDisplay: 'Cash on delivery',
+    actionDisplay: 'Place order',
+    enabled: true,
+  },
+];
+
+const phase1PaymentGroups = [
+  {
+    groupId: 'phase1-cod',
+    displayTitle: 'Pay on delivery',
+    methods: phase1PaymentMethods,
+  },
+];
 
 const dashedTop = {
   borderTopWidth: 1,
@@ -96,6 +122,7 @@ function TimelineDot({ tail }: { tail?: boolean }) {
 export function PaymentMethodsRoute() {
   const lines = useCart((s) => s.lines);
   const slot = useCart((s) => s.slot);
+  const clearCart = useCart((s) => s.clear);
   const selectedAddress = useSelectedAddress();
   const coordinates = useMemo(
     () =>
@@ -113,7 +140,6 @@ export function PaymentMethodsRoute() {
   // A bill the server priced without a total cannot be paid: there is no amount to put on the
   // button, and composing one here is exactly what SYS-20 forbids.
   const displayTotal = bill?.displayTotal;
-  const cartId = billState.kind === 'ready' ? billState.cart.cartId : undefined;
   const orderLocation = selectedAddress
     ? { lat: selectedAddress.lat, lng: selectedAddress.lng }
     : undefined;
@@ -126,26 +152,19 @@ export function PaymentMethodsRoute() {
 
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const cacheIdentity = useSession((state) => state.cacheIdentity);
-  const paymentMethods = useCheckoutPaymentMethods(cacheIdentity, cartId);
-  const methods = useMemo(
-    () => paymentMethods.data?.groups.flatMap((group) => group.methods) ?? [],
-    [paymentMethods.data]
+  const methods = phase1PaymentMethods;
+  const [selected, setSelected] = useState<string | null>('cod');
+  const [submissionState, setSubmissionState] = useState<
+    'idle' | 'submitting' | 'failed'
+  >('idle');
+  const attemptRef = useRef<CustomerCheckoutAttempt | undefined>(undefined);
+  const requestControllerRef = useRef<AbortController | undefined>(undefined);
+  useEffect(
+    () => () => {
+      requestControllerRef.current?.abort();
+    },
+    [],
   );
-  const [selected, setSelected] = useState<string | null>(null);
-  useEffect(() => {
-    const serverSelection = paymentMethods.data?.selectedMethodId;
-    setSelected((current) => {
-      if (methods.some((candidate) => candidate.id === current && candidate.enabled)) {
-        return current;
-      }
-      return methods.some(
-        (candidate) => candidate.id === serverSelection && candidate.enabled
-      )
-        ? serverSelection ?? null
-        : null;
-    });
-  }, [methods, paymentMethods.data?.selectedMethodId]);
   const method = methods.find((candidate) => candidate.id === selected);
   const canPayNow = canEnterPayment({
     itemCount,
@@ -191,10 +210,58 @@ export function PaymentMethodsRoute() {
     setSelected(id);
   };
 
-  /*
-   * Method selection is the terminal boundary in this study build. This route has no order
-   * store access, placement callback, generated order id, or cart-clearing side effect.
-   */
+  const submitOrder = async () => {
+    if (submissionState === 'submitting' || method?.kind !== 'cod') return;
+    if (
+      !selectedAddress?.serverAddressId ||
+      !selectedAddress.addressVersion ||
+      !selectedAddress.storeId ||
+      !selectedAddress.outletId ||
+      !slot?.id ||
+      !slot.version
+    ) {
+      setSubmissionState('failed');
+      return;
+    }
+    const scope: CustomerCODCheckoutScope = {
+      addressId: selectedAddress.serverAddressId,
+      addressVersion: selectedAddress.addressVersion,
+      storeId: selectedAddress.storeId,
+      outletId: selectedAddress.outletId,
+      windowSlotId: slot.id,
+      windowSlotVersion: slot.version,
+      paymentMethod: 'cod',
+    };
+    const fingerprint = checkoutAttemptFingerprint(scope);
+    if (attemptRef.current?.fingerprint !== fingerprint) {
+      attemptRef.current = createCustomerCheckoutAttempt(scope);
+    }
+    const attempt = attemptRef.current;
+    const controller = new AbortController();
+    requestControllerRef.current?.abort();
+    requestControllerRef.current = controller;
+    setSubmissionState('submitting');
+    try {
+      const order = await submitCustomerCODOrder(scope, {
+        previewIdempotencyKey: attempt.previewIdempotencyKey,
+        admissionIdempotencyKey: attempt.admissionIdempotencyKey,
+        signal: controller.signal,
+      });
+      attemptRef.current = undefined;
+      clearCart();
+      await useOrders.getState().refresh();
+      hapticSuccess();
+      router.replace(`/order/${order.orderId}?celebrate=1`);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      setSubmissionState('failed');
+    } finally {
+      if (requestControllerRef.current === controller) {
+        requestControllerRef.current = undefined;
+      }
+    }
+  };
+
   const methodRow = (m: CheckoutPaymentMethod) => {
     const available = m.enabled;
     return (
@@ -320,42 +387,10 @@ export function PaymentMethodsRoute() {
       <FlashList
         accessibilityRole="list"
         showsVerticalScrollIndicator={false}
-        data={paymentMethods.data?.groups ?? []}
+        data={phase1PaymentGroups}
         keyExtractor={(group) => group.groupId}
         getItemType={() => 'payment-method-group'}
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 32 }}
-        ListEmptyComponent={
-          paymentMethods.isLoading ? (
-            <View
-              accessibilityLabel="Loading payment methods"
-              className="items-center justify-center"
-              style={{ minHeight: tokens.size.emptyStateIllustration }}
-            >
-              <ActivityIndicator color={tokens.color.accentInk} />
-            </View>
-          ) : paymentMethods.isError ? (
-            <View
-              className="items-center"
-              style={{ paddingVertical: tokens.space.cartSectionGap }}
-            >
-              <Text className="font-fig text-ink2 text-sm">
-                Payment methods could not be loaded.
-              </Text>
-              <Pressable onPress={() => paymentMethods.refetch()} hitSlop={8}>
-                <Text className="font-figBold text-accentInk text-sm mt-3">
-                  Retry
-                </Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Text
-              className="font-fig text-ink2 text-sm"
-              style={{ paddingVertical: tokens.space.cartSectionGap }}
-            >
-              No payment methods are available.
-            </Text>
-          )
-        }
         renderItem={({ item: group }) => (
           <View>
             <SectionTitle>{group.displayTitle}</SectionTitle>
@@ -389,20 +424,34 @@ export function PaymentMethodsRoute() {
               {method.payUsingDisplay}
             </Text>
           </View>
-          <View
-            accessible
-            accessibilityLabel={`${method.payUsingDisplay} selected. Order submission is not available in this study build.`}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              submissionState === 'submitting'
+                ? 'Placing order'
+                : `${method.payUsingDisplay} selected. Place order`
+            }
+            accessibilityState={{ disabled: submissionState === 'submitting' }}
+            disabled={submissionState === 'submitting'}
+            onPress={() => void submitOrder()}
             className="items-end justify-center"
           >
-            {method.actionDisplay !== undefined && (
+            {submissionState === 'submitting' ? (
+              <ActivityIndicator color={tokens.color.accentInk} />
+            ) : method.actionDisplay !== undefined ? (
               <Text className="font-figBold text-accentInk text-sm">
                 {method.actionDisplay}
               </Text>
+            ) : null}
+            {submissionState === 'failed' && (
+              <Text
+                accessibilityLiveRegion="assertive"
+                className="font-fig text-alert text-xs"
+              >
+                Couldn&apos;t place order. Try again.
+              </Text>
             )}
-            <Text className="font-fig text-ink2 text-xs">
-              No order will be submitted
-            </Text>
-          </View>
+          </Pressable>
         </Animated.View>
       )}
     </View>

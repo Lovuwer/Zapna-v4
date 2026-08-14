@@ -31,6 +31,47 @@ func TestOpenAPIOrderAdmissionContractIsGeneratedAndCODOnly(t *testing.T) {
 	}
 }
 
+func TestOpenAPICheckoutPreviewContractIsGeneratedAndServerAuthoritative(t *testing.T) {
+	document, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument: %v", err)
+	}
+	paths := document["paths"].(map[string]any)
+	operation := openAPIOperationByMethod(t, paths, "/v1/customer/checkout/preview", "post")
+	if operation["operationId"] != "previewCustomerCheckout" ||
+		operation["x-zapna-capability"] != "customer.checkout.preview" ||
+		operation["x-zapna-idempotency-scope"] != "customer.checkout.preview.v1" {
+		t.Fatalf("operation metadata = %#v", operation)
+	}
+	for _, header := range []string{"Idempotency-Key", "X-Zapna-Store-ID", "X-Zapna-Outlet-ID"} {
+		if !openAPIOperationHasRequiredHeader(operation, header) {
+			t.Fatalf("checkout preview missing %s: %#v", header, operation["parameters"])
+		}
+	}
+	components := document["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	request := schemas["CustomerCheckoutPreviewRequest"].(map[string]any)
+	required := stringSliceExtension(t, request, "required")
+	for _, field := range []string{
+		"address_id", "address_version", "window_slot_id", "window_slot_version", "payment_method",
+	} {
+		if !containsString(required, field) {
+			t.Fatalf("checkout preview missing required field %s: %#v", field, required)
+		}
+	}
+	response := schemas["CustomerCheckoutPreviewResponse"].(map[string]any)
+	properties := response["properties"].(map[string]any)
+	for _, field := range []string{
+		"quote_id", "cart_id", "cart_version", "address_id", "address_version",
+		"window", "subtotal_paise", "delivery_fee_paise", "total_paise",
+		"payment_method", "expires_at",
+	} {
+		if _, ok := properties[field]; !ok {
+			t.Fatalf("checkout preview response missing %s: %#v", field, properties)
+		}
+	}
+}
+
 func TestOpenAPICustomerCartUsesGeneratedReadAndReplaceOperations(t *testing.T) {
 	document, err := BuildOpenAPIDocument(testBuildInfo())
 	if err != nil {

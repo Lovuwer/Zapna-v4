@@ -177,6 +177,88 @@ func TestServerCustomerFulfilmentWindowsUseConfirmedAddressAndTrustedOutlet(t *t
 	}
 }
 
+func TestServerCustomerCheckoutPreviewUsesConfirmedAddressSlotAndTrustedOutlet(t *testing.T) {
+	service := &serverCheckoutStub{quote: orderroot.CheckoutQuoteResult{
+		QuoteID:               "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+		CartID:                "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+		CartVersion:           4,
+		AddressID:             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		AddressVersion:        3,
+		ServiceabilityVersion: 5,
+		Window: orderroot.CheckoutWindow{
+			SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			Version:          2,
+			LocalServiceDate: "2026-08-14",
+			StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+			EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+			CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+		},
+		CommercialConfigurationVersion: 6,
+		SubtotalPaise:                  15000,
+		DeliveryFeePaise:               500,
+		TotalPaise:                     15500,
+		PaymentMethod:                  "cod",
+		ExpiresAt:                      time.Date(2026, 8, 14, 3, 40, 0, 0, time.UTC),
+	}}
+	handler := NewWithOptions(testBuildInfo(), Options{
+		Environment:             api.EnvironmentProduction,
+		CustomerCheckoutService: service,
+		RouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: "22222222-2222-4222-8222-222222222222", Type: "customer",
+					TenantID:     "11111111-1111-4111-8111-111111111111",
+					Capabilities: []string{record.Capability},
+				},
+				TenantInput: authz.TenantResolutionInput{
+					AuthenticatedTenantID: "11111111-1111-4111-8111-111111111111",
+				},
+				Object: authz.Object{
+					TenantID: "11111111-1111-4111-8111-111111111111",
+					Exists:   true,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/customer/checkout/preview",
+		strings.NewReader(`{
+			"address_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			"address_version":3,
+			"window_slot_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			"window_slot_version":2,
+			"payment_method":"cod"
+		}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Idempotency-Key", "customer-checkout-preview-0001")
+	request.Header.Set("X-Zapna-Store-ID", "66666666-6666-4666-8666-666666666666")
+	request.Header.Set("X-Zapna-Outlet-ID", "77777777-7777-4777-8777-777777777777")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusCreated ||
+		service.previewCalls != 1 ||
+		service.previewAuthorization.StoreID != "66666666-6666-4666-8666-666666666666" ||
+		service.previewAuthorization.OutletID != "77777777-7777-4777-8777-777777777777" ||
+		service.previewAuthorization.Capability != "customer.checkout.preview" ||
+		service.previewCommand.AddressID != "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" ||
+		service.previewCommand.WindowSlotID != "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" ||
+		service.previewCommand.PaymentMethod != "cod" {
+		t.Fatalf(
+			"status/body/calls/auth/command = %d %s %d %#v %#v",
+			recorder.Code,
+			recorder.Body.String(),
+			service.previewCalls,
+			service.previewAuthorization,
+			service.previewCommand,
+		)
+	}
+}
+
 func TestServerCustomerLocationAutocompleteUsesProtectedProviderRoute(t *testing.T) {
 	provider := &serverLocationProviderStub{
 		suggestions: []serviceability.PlaceSuggestion{{
@@ -243,10 +325,14 @@ type serverCartStub struct {
 }
 
 type serverCheckoutStub struct {
-	calls         int
-	authorization orderroot.CheckoutAuthorization
-	query         orderroot.CheckoutWindowsQuery
-	result        orderroot.CheckoutWindowsResult
+	calls                int
+	authorization        orderroot.CheckoutAuthorization
+	query                orderroot.CheckoutWindowsQuery
+	result               orderroot.CheckoutWindowsResult
+	previewCalls         int
+	previewAuthorization orderroot.CheckoutAuthorization
+	previewCommand       orderroot.CheckoutPreviewCommand
+	quote                orderroot.CheckoutQuoteResult
 }
 
 func (stub *serverCheckoutStub) ListWindows(
@@ -258,6 +344,17 @@ func (stub *serverCheckoutStub) ListWindows(
 	stub.authorization = authorization
 	stub.query = query
 	return stub.result, nil
+}
+
+func (stub *serverCheckoutStub) Preview(
+	_ context.Context,
+	authorization orderroot.CheckoutAuthorization,
+	command orderroot.CheckoutPreviewCommand,
+) (orderroot.CheckoutQuoteResult, error) {
+	stub.previewCalls++
+	stub.previewAuthorization = authorization
+	stub.previewCommand = command
+	return stub.quote, nil
 }
 
 type serverLocationProviderStub struct {

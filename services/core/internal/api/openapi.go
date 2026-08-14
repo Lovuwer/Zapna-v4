@@ -259,6 +259,20 @@ type CustomerOrderAdmissionRequest struct {
 	QuoteID string `json:"quote_id" required:"true" format:"uuid" doc:"Server-issued, unexpired COD checkout quote."`
 }
 
+type CustomerCheckoutPreviewRequest struct {
+	AddressID         string `json:"address_id" required:"true" format:"uuid"`
+	AddressVersion    int64  `json:"address_version" required:"true" minimum:"1"`
+	WindowSlotID      string `json:"window_slot_id" required:"true" format:"uuid"`
+	WindowSlotVersion int64  `json:"window_slot_version" required:"true" minimum:"1"`
+	PaymentMethod     string `json:"payment_method" required:"true" pattern:"^cod$" doc:"Phase 1 checkout is cash on delivery only."`
+}
+
+type customerCheckoutPreviewInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Stable key for exact replay of this checkout preview."`
+	Body           CustomerCheckoutPreviewRequest
+}
+
 type CustomerCartReadRequest struct {
 	CatalogScopeHeaders
 }
@@ -344,6 +358,32 @@ type CustomerFulfilmentWindowsResponse struct {
 type CustomerFulfilmentWindowsEnvelope struct {
 	Data CustomerFulfilmentWindowsResponse `json:"data"`
 	Meta ResponseMeta                      `json:"meta"`
+}
+
+type CustomerCheckoutPreviewResponse struct {
+	QuoteID                        string                           `json:"quote_id" format:"uuid"`
+	CartID                         string                           `json:"cart_id" format:"uuid"`
+	CartVersion                    int64                            `json:"cart_version" minimum:"1"`
+	AddressID                      string                           `json:"address_id" format:"uuid"`
+	AddressVersion                 int64                            `json:"address_version" minimum:"1"`
+	ServiceabilityVersion          int64                            `json:"serviceability_version" minimum:"1"`
+	Window                         CustomerFulfilmentWindowResponse `json:"window"`
+	CommercialConfigurationVersion int64                            `json:"commercial_configuration_version" minimum:"1"`
+	SubtotalPaise                  int64                            `json:"subtotal_paise" minimum:"0"`
+	DeliveryFeePaise               int64                            `json:"delivery_fee_paise" minimum:"0"`
+	TotalPaise                     int64                            `json:"total_paise" minimum:"0"`
+	PaymentMethod                  string                           `json:"payment_method" pattern:"^cod$"`
+	ExpiresAt                      time.Time                        `json:"expires_at" format:"date-time"`
+}
+
+type CustomerCheckoutPreviewEnvelope struct {
+	Data CustomerCheckoutPreviewResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type customerCheckoutPreviewOutput struct {
+	Status int                             `status:"201"`
+	Body   CustomerCheckoutPreviewEnvelope `nameHint:"CustomerCheckoutPreviewEnvelope"`
 }
 
 type customerFulfilmentWindowsOutput struct {
@@ -3185,6 +3225,38 @@ func registerV2068OrderDocumentationRoutes(app huma.API) {
 	})
 	huma.Register(app, operationWithProblem(customerCartReplaceRouteRecord(), "replaceCustomerCart"), func(context.Context, *customerCartReplaceInput) (*customerCartOutput, error) {
 		return &customerCartOutput{Body: sampleCustomerCartEnvelope()}, nil
+	})
+	checkoutPreviewOperation := operationWithProblem(customerCheckoutPreviewRouteRecord(), "previewCustomerCheckout")
+	checkoutPreviewOperation.DefaultStatus = http.StatusCreated
+	huma.Register(app, checkoutPreviewOperation, func(context.Context, *customerCheckoutPreviewInput) (*customerCheckoutPreviewOutput, error) {
+		return &customerCheckoutPreviewOutput{
+			Status: http.StatusCreated,
+			Body: CustomerCheckoutPreviewEnvelope{
+				Data: CustomerCheckoutPreviewResponse{
+					QuoteID:               "33333333-3333-4333-8333-333333333333",
+					CartID:                "55555555-5555-4555-8555-555555555555",
+					CartVersion:           4,
+					AddressID:             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+					AddressVersion:        3,
+					ServiceabilityVersion: 5,
+					Window: CustomerFulfilmentWindowResponse{
+						SlotID:           "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+						Version:          2,
+						LocalServiceDate: "2026-08-14",
+						StartsAt:         time.Date(2026, 8, 14, 4, 30, 0, 0, time.UTC),
+						EndsAt:           time.Date(2026, 8, 14, 6, 30, 0, 0, time.UTC),
+						CutoffAt:         time.Date(2026, 8, 14, 3, 30, 0, 0, time.UTC),
+					},
+					CommercialConfigurationVersion: 6,
+					SubtotalPaise:                  15000,
+					DeliveryFeePaise:               500,
+					TotalPaise:                     15500,
+					PaymentMethod:                  "cod",
+					ExpiresAt:                      time.Date(2026, 8, 14, 3, 40, 0, 0, time.UTC),
+				},
+				Meta: sampleResponseMeta(),
+			},
+		}, nil
 	})
 	operation := operationWithProblem(orderAdmissionRouteRecord(), "admitCustomerOrder")
 	operation.DefaultStatus = http.StatusCreated

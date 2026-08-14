@@ -28,3 +28,16 @@ test('donor order screens render and poll server status instead of elapsed time'
   assert.match(account, /useOrders\.getState\(\)\.refresh/);
   assert.doesNotMatch(account, /settleElapsed|nextJourneyEndAt/);
 });
+
+test('customer checkout previews server facts and admits the returned quote', async () => {
+  const [transport, payment] = await Promise.all([
+    read('../api/checkout.ts'),
+    read('../features/cart/PaymentMethodsRoute.tsx'),
+  ]);
+  assert.match(transport, /POST\('\/v1\/customer\/checkout\/preview'/);
+  assert.match(transport, /POST\('\/v1\/customer\/orders'/);
+  assert.match(transport, /quote_id: quote\.quote_id/);
+  assert.match(payment, /submitCustomerCODOrder/);
+  assert.match(payment, /router\.replace\(`\/order\/\$\{order\.orderId\}\?celebrate=1`\)/);
+  assert.doesNotMatch(payment, /study build|No order will be submitted|useCheckoutPaymentMethods/);
+});

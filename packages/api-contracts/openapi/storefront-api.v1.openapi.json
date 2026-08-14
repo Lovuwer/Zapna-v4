@@ -4533,6 +4533,155 @@
         ],
         "type": "object"
       },
+      "CustomerCheckoutPreviewEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CustomerCheckoutPreviewEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CustomerCheckoutPreviewResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "CustomerCheckoutPreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CustomerCheckoutPreviewRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "address_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "address_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "payment_method": {
+            "description": "Phase 1 checkout is cash on delivery only.",
+            "pattern": "^cod$",
+            "type": "string"
+          },
+          "window_slot_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "window_slot_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address_id",
+          "address_version",
+          "window_slot_id",
+          "window_slot_version",
+          "payment_method"
+        ],
+        "type": "object"
+      },
+      "CustomerCheckoutPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "address_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "address_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "cart_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "cart_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "commercial_configuration_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "delivery_fee_paise": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "payment_method": {
+            "pattern": "^cod$",
+            "type": "string"
+          },
+          "quote_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "serviceability_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "subtotal_paise": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_paise": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "window": {
+            "$ref": "#/components/schemas/CustomerFulfilmentWindowResponse"
+          }
+        },
+        "required": [
+          "quote_id",
+          "cart_id",
+          "cart_version",
+          "address_id",
+          "address_version",
+          "serviceability_version",
+          "window",
+          "commercial_configuration_version",
+          "subtotal_paise",
+          "delivery_fee_paise",
+          "total_paise",
+          "payment_method",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "CustomerFulfilmentWindowResponse": {
         "additionalProperties": false,
         "properties": {
@@ -24490,6 +24639,420 @@
         "x-zapna-namespace-path-prefix": "/v1/customer",
         "x-zapna-object-auth": "none",
         "x-zapna-package-export": "replaceCustomerCart",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/customer/checkout/preview": {
+      "post": {
+        "operationId": "previewCustomerCheckout",
+        "parameters": [
+          {
+            "description": "Store scope resolved with the authenticated tenant context.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Store scope resolved with the authenticated tenant context.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Outlet scope resolved with the authenticated tenant context.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Outlet scope resolved with the authenticated tenant context.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stable key for exact replay of this checkout preview.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Stable key for exact replay of this checkout preview.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "address_id": "00000000-0000-4000-8000-000000000000",
+                "address_version": 1,
+                "payment_method": "example",
+                "window_slot_id": "00000000-0000-4000-8000-000000000000",
+                "window_slot_version": 1
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CustomerCheckoutPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "address_id": "00000000-0000-4000-8000-000000000000",
+                    "address_version": 1,
+                    "cart_id": "00000000-0000-4000-8000-000000000000",
+                    "cart_version": 1,
+                    "commercial_configuration_version": 1,
+                    "delivery_fee_paise": 1,
+                    "expires_at": "1970-01-01T00:00:00Z",
+                    "payment_method": "example",
+                    "quote_id": "00000000-0000-4000-8000-000000000000",
+                    "serviceability_version": 1,
+                    "subtotal_paise": 1,
+                    "total_paise": 1,
+                    "window": {
+                      "cutoff_at": "1970-01-01T00:00:00Z",
+                      "ends_at": "1970-01-01T00:00:00Z",
+                      "local_service_date": "1970-01-01",
+                      "slot_id": "00000000-0000-4000-8000-000000000000",
+                      "starts_at": "1970-01-01T00:00:00Z",
+                      "version": 1
+                    }
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerCheckoutPreviewEnvelope"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.body_too_large",
+                  "detail": "The request body exceeds the maximum allowed size.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 413,
+                  "title": "Request body too large",
+                  "type": "https://api.zapna.invalid/problems/request.body_too_large"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.key_missing",
+                  "detail": "An idempotency key is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Idempotency key missing",
+                  "type": "https://api.zapna.invalid/problems/idempotency.key_missing"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "previewCustomerCheckout",
+        "tags": [
+          "customer-checkout"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "customer.checkout.previewed",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "customer",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "customer.checkout.preview"
+        ],
+        "x-zapna-capability": "customer.checkout.preview",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "request.invalid_json",
+          "request.body_too_large",
+          "request.validation_failed",
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "cart.version_conflict",
+          "cart.catalog_changed",
+          "cart.stock_changed",
+          "order.window_unavailable",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "address_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "address_version": 3,
+          "cart_id": "55555555-5555-4555-8555-555555555555",
+          "cart_version": 4,
+          "commercial_configuration_version": 6,
+          "delivery_fee_paise": 500,
+          "expires_at": "2026-08-14T09:10:00Z",
+          "payment_method": "cod",
+          "quote_id": "33333333-3333-4333-8333-333333333333",
+          "serviceability_version": 5,
+          "subtotal_paise": 15000,
+          "total_paise": 15500,
+          "window": {
+            "cutoff_at": "2026-08-14T09:00:00+05:30",
+            "ends_at": "2026-08-14T12:00:00+05:30",
+            "local_service_date": "2026-08-14",
+            "slot_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "starts_at": "2026-08-14T10:00:00+05:30",
+            "version": 2
+          }
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "customer-checkout",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "customer.checkout.preview.v1",
+        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/customer",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "previewCustomerCheckout",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "admin.high_risk.default.v1",
         "x-zapna-replacement-route": "",

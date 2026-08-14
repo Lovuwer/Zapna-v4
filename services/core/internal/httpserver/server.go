@@ -1516,6 +1516,7 @@ func registerOrderRootRoutes(
 		{method: http.MethodGet, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
 		{method: http.MethodPut, path: "/v1/customer/cart", resolver: options.CustomerCartRouteSecurityResolver},
 		{method: http.MethodGet, path: "/v1/customer/fulfilment-windows", resolver: options.CustomerCheckoutRouteSecurityResolver},
+		{method: http.MethodPost, path: "/v1/customer/checkout/preview", resolver: options.CustomerCheckoutRouteSecurityResolver},
 		{method: http.MethodPost, path: "/v1/customer/orders", resolver: options.OrderAdmissionRouteSecurityResolver},
 		{method: http.MethodGet, path: "/v1/customer/orders", resolver: options.OrderReadRouteSecurityResolver},
 		{method: http.MethodGet, path: "/v1/operator/orders", resolver: options.OrderReadRouteSecurityResolver},

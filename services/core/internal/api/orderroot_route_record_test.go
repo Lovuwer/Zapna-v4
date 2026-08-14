@@ -32,6 +32,31 @@ func TestOrderAdmissionRouteRecordIsProtectedAndProductTransactional(t *testing.
 	}
 }
 
+func TestCheckoutPreviewRouteRecordIsProtectedAndProductTransactional(t *testing.T) {
+	records := RuntimeRouteRecords(buildinfo.Info{})
+	var found *RouteRecord
+	for index := range records {
+		if records[index].OperationID == "previewCustomerCheckout" {
+			found = &records[index]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("previewCustomerCheckout route record missing")
+	}
+	if found.Method != http.MethodPost ||
+		found.Path != "/v1/customer/checkout/preview" ||
+		found.Capability != "customer.checkout.preview" ||
+		found.AuthClass != AuthClassBearer ||
+		found.AuthAudience != "customer" ||
+		found.TenantSource != TenantSourceJWTMembership ||
+		found.IdempotencyScope != "customer.checkout.preview.v1" ||
+		found.IdempotencyStrategy != IdempotencyStrategyStoredResponse ||
+		found.AuditEvent != "customer.checkout.previewed" {
+		t.Fatalf("route record = %#v", *found)
+	}
+}
+
 func TestCustomerCartRoutesUseReadAndReplaceSemantics(t *testing.T) {
 	records := RuntimeRouteRecords(buildinfo.Info{})
 	byOperation := map[string]RouteRecord{}

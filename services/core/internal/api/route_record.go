@@ -532,6 +532,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		customerCartReadRouteRecord(),
 		customerCartReplaceRouteRecord(),
 		customerFulfilmentWindowsRouteRecord(),
+		customerCheckoutPreviewRouteRecord(),
 		operatorFulfilmentWindowTemplatesReadRouteRecord(),
 		operatorFulfilmentWindowTemplateCreateRouteRecord(),
 		customerAddressConfirmRouteRecord(),
@@ -1114,6 +1115,60 @@ func orderAdmissionRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "customer-orders"
 	record.PackageExportName = "admitCustomerOrder"
+	return normalizeRouteRecord(record)
+}
+
+func customerCheckoutPreviewRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodPost,
+		"/v1/customer/checkout/preview",
+		"previewCustomerCheckout",
+		"customer.checkout.preview",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.RequestSchema = "CustomerCheckoutPreviewRequest"
+	record.ResponseSchema = "CustomerCheckoutPreviewEnvelope"
+	record.Example = map[string]any{
+		"quote_id":               "33333333-3333-4333-8333-333333333333",
+		"cart_id":                "55555555-5555-4555-8555-555555555555",
+		"cart_version":           4,
+		"address_id":             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		"address_version":        3,
+		"serviceability_version": 5,
+		"window": map[string]any{
+			"slot_id":            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			"version":            2,
+			"local_service_date": "2026-08-14",
+			"starts_at":          "2026-08-14T10:00:00+05:30",
+			"ends_at":            "2026-08-14T12:00:00+05:30",
+			"cutoff_at":          "2026-08-14T09:00:00+05:30",
+		},
+		"commercial_configuration_version": 6,
+		"subtotal_paise":                   15000,
+		"delivery_fee_paise":               500,
+		"total_paise":                      15500,
+		"payment_method":                   "cod",
+		"expires_at":                       "2026-08-14T09:10:00Z",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.IdempotencyScope = "customer.checkout.preview.v1"
+	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
+	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
+	record.AuditEvent = "customer.checkout.previewed"
+	record.ErrorCodes = []string{
+		"idempotency.key_missing", "idempotency.key_invalid", "idempotency.in_progress", "idempotency.key_reuse",
+		"request.invalid_json", "request.body_too_large", "request.validation_failed",
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"cart.version_conflict", "cart.catalog_changed", "cart.stock_changed",
+		"order.window_unavailable", "system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-checkout"
+	record.PackageExportName = "previewCustomerCheckout"
 	return normalizeRouteRecord(record)
 }
 
