@@ -37,7 +37,7 @@ const (
 	acceptedOwnerBootstrapWidgetLoginRelationSHA256      = "10d656d05d8e18e504e97d62836c64543a67c6e99ebc393009e8527f131938f5"
 	acceptedOwnerBootstrapOTPReissueRelationSHA256       = acceptedOwnerBootstrapWidgetLoginRelationSHA256
 	acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256 = acceptedOwnerBootstrapOTPReissueRelationSHA256
-	acceptedPhase1RuntimeGrantsRelationSHA256            = acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256
+	acceptedPhase1RuntimeGrantsRelationSHA256            = "490349cbc7972fb9c3688e4bdab28e5dbfce84b8e702f5d235fecfdf53bc1286"
 	acceptedServiceabilityPolicyRepairRelationSHA256     = acceptedPhase1RuntimeGrantsRelationSHA256
 	expectedStockPolicyExpression                        = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256                  = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
