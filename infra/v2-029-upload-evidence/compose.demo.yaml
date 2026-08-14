@@ -8,6 +8,39 @@ services:
       - auth_otp_demo_code
       - auth_otp_demo_phone_e164s
 
+  seaweed:
+    command:
+      - server
+      - -ip=seaweed
+      - -ip.bind=0.0.0.0
+      - -dir=/data
+      - -master.dir=/data/master
+      - -master.raftBootstrap=true
+      - -master.telemetry=false
+      - -master.volumeSizeLimitMB=128
+      - -volume.max=4
+      - -volume.minFreeSpace=512MiB
+      - -volume.fileSizeLimitMB=256
+      - -volume.concurrentUploadLimitMB=512
+      - -filer=true
+      - -filer.exposeDirectoryData=false
+      - -filer.disableDirListing=true
+      - -filer.concurrentFileUploadLimit=64
+      - -filer.concurrentUploadLimitMB=512
+      - -s3=true
+      - -iam=true
+      - -s3.iam.readOnly=true
+      - -s3.port=8333
+      - -s3.port.https=0
+      - -s3.cert.file=/run/secrets/seaweed_tls_cert
+      - -s3.key.file=/run/secrets/seaweed_tls_key
+      - -s3.cacert.file=/run/secrets/internal_ca_cert
+      - -s3.config=/run/seaweed-config/s3.json
+      - -s3.allowDeleteBucketNotEmpty=false
+      - -s3.concurrentFileUploadLimit=64
+      - -s3.concurrentUploadLimitMB=512
+      - -s3.idleTimeout=60
+
 secrets:
   auth_otp_demo_code:
     file: ${ZAPNA_PHASE1_DEMO_OTP_CODE_FILE:?absolute demo secret path required}

@@ -46,6 +46,22 @@ test("demo OTP compose override is isolated and file-backed", async () => {
     demo.secrets.auth_otp_demo_phone_e164s.file,
     "${ZAPNA_PHASE1_DEMO_OTP_PHONE_E164S_FILE:?absolute demo secret path required}",
   );
-  assert.doesNotMatch(demoSource, /\+91[0-9]{10}/);
-  assert.doesNotMatch(demoSource, /(?:^|[^A-Z0-9_])[0-9]{4,8}(?:$|[^A-Z0-9_])/m);
+  assert.ok(base.services.seaweed.command.includes("-master.volumeSizeLimitMB=1024"));
+  assert.ok(base.services.seaweed.command.includes("-volume.max=32"));
+  assert.equal(
+    base.services.seaweed.command.some((value) => value.startsWith("-volume.minFreeSpace=")),
+    false,
+  );
+  assert.ok(demo.services.seaweed.command.includes("-master.volumeSizeLimitMB=128"));
+  assert.ok(demo.services.seaweed.command.includes("-volume.max=4"));
+  assert.ok(demo.services.seaweed.command.includes("-volume.minFreeSpace=512MiB"));
+  const demoAuthConfiguration = JSON.stringify({
+    environment: demoEnvironment,
+    secrets: demo.secrets,
+  });
+  assert.doesNotMatch(demoAuthConfiguration, /\+91[0-9]{10}/);
+  assert.doesNotMatch(
+    demoAuthConfiguration,
+    /(?:^|[^A-Z0-9_])[0-9]{4,8}(?:$|[^A-Z0-9_])/m,
+  );
 });
