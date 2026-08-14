@@ -84,6 +84,18 @@ test("demo journey compose override is isolated, file-backed, and enables the op
     "${ZAPNA_PHASE1_DEMO_OUTLET_ID:?demo pilot outlet id required}",
   );
   assert.equal(
+    demoEnvironment.ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_TENANT_ID,
+    "${ZAPNA_PHASE1_DEMO_TENANT_ID:?demo pilot tenant id required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_STORE_ID,
+    "${ZAPNA_PHASE1_DEMO_STORE_ID:?demo pilot store id required}",
+  );
+  assert.equal(
+    demoEnvironment.ZAPNA_CORE_UPLOAD_READY_FOR_PARSE_OUTLET_ID,
+    "${ZAPNA_PHASE1_DEMO_OUTLET_ID:?demo pilot outlet id required}",
+  );
+  assert.equal(
     base.secrets.core_google_maps_api_key.file,
     "${ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE:?absolute deployment secret path required}",
   );
