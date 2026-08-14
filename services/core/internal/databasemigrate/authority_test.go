@@ -37,11 +37,15 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 		{ownerBootstrapAuthorityWidgetLoginHead, true},
 		{ownerBootstrapAuthorityOTPReissueHead, true},
 		{ownerBootstrapAuthorityRepeatOTPReissueHead, true},
+		{phase1RuntimeGrantsAuthorityHead, true},
+		{serviceabilityPolicyRepairAuthorityHead, true},
 		{cutoverVersion - 1, false},
 		{cutoverVersion + 1, false},
 		{ownerBootstrapAuthorityMigrationVersion, false},
 		{ownerBootstrapAuthorityCurrentHead + 1, false},
 		{ownerBootstrapAuthorityRepeatOTPReissueHead + 1, false},
+		{phase1RuntimeGrantsAuthorityHead + 1, false},
+		{serviceabilityPolicyRepairAuthorityHead + 1, false},
 	} {
 		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
 			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
@@ -111,6 +115,32 @@ func TestOwnerBootstrapAuthorityRepeatOTPReissueHeadIncludesPerProofRecovery(t *
 	}
 }
 
+func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing.T) {
+	const phase1RuntimeGrantsMigration int64 = 202608130034
+	const serviceabilityPolicyRepairMigration int64 = 202608140035
+	if phase1RuntimeGrantsAuthorityHead != phase1RuntimeGrantsMigration {
+		t.Fatalf(
+			"Phase 1 runtime authority head = %d, want runtime grants migration %d",
+			phase1RuntimeGrantsAuthorityHead,
+			phase1RuntimeGrantsMigration,
+		)
+	}
+	if serviceabilityPolicyRepairAuthorityHead != serviceabilityPolicyRepairMigration {
+		t.Fatalf(
+			"serviceability repair authority head = %d, want repair migration %d",
+			serviceabilityPolicyRepairAuthorityHead,
+			serviceabilityPolicyRepairMigration,
+		)
+	}
+	if !authorityCutoverVersionAllowed(phase1RuntimeGrantsMigration) ||
+		!authorityCutoverVersionAllowed(serviceabilityPolicyRepairMigration) {
+		t.Fatal("serviceability deployment boundaries are not accepted authority heads")
+	}
+	if acceptedServiceabilityPolicyRepairRelationSHA256 != acceptedPhase1RuntimeGrantsRelationSHA256 {
+		t.Fatal("serviceability function repair unexpectedly changes unrelated relation authority")
+	}
+}
+
 func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 	postCutoverCount := len(v2033PostCutoverOwnerFunctionSignatures)
 	for _, test := range []struct {
@@ -126,12 +156,16 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"repeat OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityRepeatOTPReissueHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"Phase 1 runtime grants head", phase1RuntimeGrantsAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"serviceability repair head", serviceabilityPolicyRepairAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at widget-login owner-bootstrap head", ownerBootstrapAuthorityWidgetLoginHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityOTPReissueHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at repeat OTP-reissue owner-bootstrap head", ownerBootstrapAuthorityRepeatOTPReissueHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at Phase 1 runtime grants head", phase1RuntimeGrantsAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at serviceability repair head", serviceabilityPolicyRepairAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
 		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

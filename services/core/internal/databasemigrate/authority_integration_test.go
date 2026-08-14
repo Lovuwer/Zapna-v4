@@ -1478,6 +1478,50 @@ func TestAuthorityCutoverReattestsExactRepeatOTPReissueHead(t *testing.T) {
 	}
 }
 
+func TestAuthorityCutoverReattestsExactPhase1RuntimeGrantsHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		phase1RuntimeGrantsAuthorityHead,
+	); err != nil {
+		t.Fatalf("apply exact Phase 1 runtime grants head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-phase1-runtime-grants-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact Phase 1 runtime grants head: %v", err)
+	}
+}
+
+func TestAuthorityCutoverReattestsExactServiceabilityPolicyRepairHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		serviceabilityPolicyRepairAuthorityHead,
+	); err != nil {
+		t.Fatalf("apply exact serviceability policy repair head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-serviceability-policy-repair-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact serviceability policy repair head: %v", err)
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid

@@ -45,6 +45,35 @@ func TestServiceabilityMigrationKeepsScopeServerDerivedAndPIITenantScoped(t *tes
 	}
 }
 
+func TestServiceabilityPolicyRepairQualifiesActivePolicyPredicates(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations",
+		"202608140035_v2_014_serviceability_policy_qualification.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE OR REPLACE FUNCTION public.v2_014_configure_outlet_delivery_policy",
+		"UPDATE public.outlet_delivery_policy AS existing_policy",
+		"WHERE existing_policy.tenant_id = p_tenant_id",
+		"AND existing_policy.store_id = v_store_id",
+		"AND existing_policy.outlet_id = v_outlet_id",
+		"REVOKE ALL ON FUNCTION public.v2_014_configure_outlet_delivery_policy",
+		"GRANT EXECUTE ON FUNCTION public.v2_014_configure_outlet_delivery_policy",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("serviceability policy repair missing %q", required)
+		}
+	}
+	if strings.Contains(sql, "\n  WHERE tenant_id = p_tenant_id") ||
+		strings.Contains(sql, "\n    AND store_id = v_store_id") ||
+		strings.Contains(sql, "\n    AND outlet_id = v_outlet_id") {
+		t.Fatal("serviceability policy repair retains ambiguous active-policy predicates")
+	}
+}
+
 func TestPhase1StoreSettingsMigrationKeepsOneServerScopedPIIProfile(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join(
 		"..", "..", "migrations",

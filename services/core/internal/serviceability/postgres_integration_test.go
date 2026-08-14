@@ -16,51 +16,6 @@ import (
 	"github.com/zapna/core/internal/testsupport/integrationdb"
 )
 
-type recordingPolicyRepository struct {
-	repository
-	lastError error
-}
-
-func (repository *recordingPolicyRepository) ConfigurePolicy(
-	ctx context.Context,
-	tx db.Tx,
-	command ConfigurePolicyPersistenceCommand,
-) (PolicySnapshot, error) {
-	var result PolicySnapshot
-	err := tx.QueryRow(ctx, `
-		SELECT store_id::text, outlet_id::text, version,
-		       center_latitude_e7, center_longitude_e7,
-		       delivery_radius_meters
-		FROM public.v2_014_configure_outlet_delivery_policy(
-		  $1::uuid, $2::uuid, $3, $4, $5, $6
-		)
-	`, command.Authorization.TenantID, command.Authorization.ActorID,
-		command.Command.ExpectedVersion, command.Command.CenterLatitudeE7,
-		command.Command.CenterLongitudeE7, command.Command.DeliveryRadiusMeters,
-	).Scan(
-		&result.StoreID, &result.OutletID, &result.Version,
-		&result.CenterLatitudeE7, &result.CenterLongitudeE7,
-		&result.DeliveryRadiusMeters,
-	)
-	repository.lastError = err
-	return result, err
-}
-
-type recordingPolicyIdempotencyStore struct {
-	idempotencyStore
-	lastError error
-}
-
-func (store *recordingPolicyIdempotencyStore) BeginTx(
-	ctx context.Context,
-	tx db.Tx,
-	record idempotency.Record,
-) (idempotency.BeginResult, error) {
-	result, err := store.idempotencyStore.BeginTx(ctx, tx, record)
-	store.lastError = err
-	return result, err
-}
-
 const (
 	serviceabilityIntegrationTenant = "61111111-1111-4111-8111-111111111111"
 	serviceabilityIntegrationStore  = "62222222-2222-4222-8222-222222222222"
@@ -86,11 +41,12 @@ func TestPostgresPolicyConfigurationDerivesSoleOutletVersionsAndReplays(t *testi
 	}()
 	seedServiceabilityScope(t, ctx, pool)
 
-	idempotencyStore := &recordingPolicyIdempotencyStore{
-		idempotencyStore: idempotency.NewPostgresStore(pool),
-	}
-	repository := &recordingPolicyRepository{repository: NewPostgresRepository()}
-	service := NewService(pool, idempotencyStore, audit.NewPostgresWriter(pool), repository)
+	service := NewService(
+		pool,
+		idempotency.NewPostgresStore(pool),
+		audit.NewPostgresWriter(pool),
+		NewPostgresRepository(),
+	)
 	authorization := Authorization{
 		TenantID:   serviceabilityIntegrationTenant,
 		ActorID:    serviceabilityIntegrationOwner,
@@ -105,12 +61,7 @@ func TestPostgresPolicyConfigurationDerivesSoleOutletVersionsAndReplays(t *testi
 	}
 	first, err := service.ConfigurePolicy(ctx, authorization, command)
 	if err != nil {
-		t.Fatalf(
-			"configure first policy: %v (idempotency: %v; repository: %v)",
-			err,
-			idempotencyStore.lastError,
-			repository.lastError,
-		)
+		t.Fatalf("configure first policy: %v", err)
 	}
 	if first.Replayed || first.StoreID != serviceabilityIntegrationStore ||
 		first.OutletID != serviceabilityIntegrationOutlet || first.Version != 1 {

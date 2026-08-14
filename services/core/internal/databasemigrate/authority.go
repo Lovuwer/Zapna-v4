@@ -37,6 +37,8 @@ const (
 	acceptedOwnerBootstrapWidgetLoginRelationSHA256      = "10d656d05d8e18e504e97d62836c64543a67c6e99ebc393009e8527f131938f5"
 	acceptedOwnerBootstrapOTPReissueRelationSHA256       = acceptedOwnerBootstrapWidgetLoginRelationSHA256
 	acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256 = acceptedOwnerBootstrapOTPReissueRelationSHA256
+	acceptedPhase1RuntimeGrantsRelationSHA256            = acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256
+	acceptedServiceabilityPolicyRepairRelationSHA256     = acceptedPhase1RuntimeGrantsRelationSHA256
 	expectedStockPolicyExpression                        = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256                  = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                        = "catalog_publish_approval_evidence"
@@ -79,6 +81,8 @@ const ownerBootstrapAuthorityCurrentHead int64 = 202608110026
 const ownerBootstrapAuthorityWidgetLoginHead int64 = 202608130030
 const ownerBootstrapAuthorityOTPReissueHead int64 = 202608130031
 const ownerBootstrapAuthorityRepeatOTPReissueHead int64 = 202608130032
+const phase1RuntimeGrantsAuthorityHead int64 = 202608130034
+const serviceabilityPolicyRepairAuthorityHead int64 = 202608140035
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
@@ -523,7 +527,9 @@ func authorityCutoverVersionAllowed(version int64) bool {
 		version == ownerBootstrapAuthorityCurrentHead ||
 		version == ownerBootstrapAuthorityWidgetLoginHead ||
 		version == ownerBootstrapAuthorityOTPReissueHead ||
-		version == ownerBootstrapAuthorityRepeatOTPReissueHead
+		version == ownerBootstrapAuthorityRepeatOTPReissueHead ||
+		version == phase1RuntimeGrantsAuthorityHead ||
+		version == serviceabilityPolicyRepairAuthorityHead
 }
 
 func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
@@ -535,7 +541,10 @@ func validateAuthorityFunctionInventoryPhase(version int64, observed string, pos
 		if postCutoverFunctionCount != 0 {
 			return errors.New("original authority boundary has post-cutover functions")
 		}
-	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead, ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead, ownerBootstrapAuthorityRepeatOTPReissueHead:
+	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead,
+		ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead,
+		ownerBootstrapAuthorityRepeatOTPReissueHead, phase1RuntimeGrantsAuthorityHead,
+		serviceabilityPolicyRepairAuthorityHead:
 		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
 			return errors.New("owner-bootstrap head lacks exact post-cutover functions")
 		}
@@ -1777,6 +1786,10 @@ func validateOwnerAuthorityForVersion(
 		acceptedDigest = acceptedOwnerBootstrapOTPReissueRelationSHA256
 	case ownerBootstrapAuthorityRepeatOTPReissueHead:
 		acceptedDigest = acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256
+	case phase1RuntimeGrantsAuthorityHead:
+		acceptedDigest = acceptedPhase1RuntimeGrantsRelationSHA256
+	case serviceabilityPolicyRepairAuthorityHead:
+		acceptedDigest = acceptedServiceabilityPolicyRepairRelationSHA256
 	default:
 		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
 	}
