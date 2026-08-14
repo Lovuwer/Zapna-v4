@@ -39,6 +39,7 @@ const (
 	acceptedOwnerBootstrapRepeatOTPReissueRelationSHA256 = acceptedOwnerBootstrapOTPReissueRelationSHA256
 	acceptedPhase1RuntimeGrantsRelationSHA256            = "490349cbc7972fb9c3688e4bdab28e5dbfce84b8e702f5d235fecfdf53bc1286"
 	acceptedServiceabilityPolicyRepairRelationSHA256     = acceptedPhase1RuntimeGrantsRelationSHA256
+	acceptedStoreSettingsConflictRepairRelationSHA256    = acceptedServiceabilityPolicyRepairRelationSHA256
 	expectedStockPolicyExpression                        = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256                  = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                        = "catalog_publish_approval_evidence"
@@ -83,6 +84,7 @@ const ownerBootstrapAuthorityOTPReissueHead int64 = 202608130031
 const ownerBootstrapAuthorityRepeatOTPReissueHead int64 = 202608130032
 const phase1RuntimeGrantsAuthorityHead int64 = 202608130034
 const serviceabilityPolicyRepairAuthorityHead int64 = 202608140035
+const storeSettingsConflictRepairAuthorityHead int64 = 202608140036
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
@@ -529,7 +531,8 @@ func authorityCutoverVersionAllowed(version int64) bool {
 		version == ownerBootstrapAuthorityOTPReissueHead ||
 		version == ownerBootstrapAuthorityRepeatOTPReissueHead ||
 		version == phase1RuntimeGrantsAuthorityHead ||
-		version == serviceabilityPolicyRepairAuthorityHead
+		version == serviceabilityPolicyRepairAuthorityHead ||
+		version == storeSettingsConflictRepairAuthorityHead
 }
 
 func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
@@ -544,7 +547,7 @@ func validateAuthorityFunctionInventoryPhase(version int64, observed string, pos
 	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead,
 		ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead,
 		ownerBootstrapAuthorityRepeatOTPReissueHead, phase1RuntimeGrantsAuthorityHead,
-		serviceabilityPolicyRepairAuthorityHead:
+		serviceabilityPolicyRepairAuthorityHead, storeSettingsConflictRepairAuthorityHead:
 		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
 			return errors.New("owner-bootstrap head lacks exact post-cutover functions")
 		}
@@ -1790,6 +1793,8 @@ func validateOwnerAuthorityForVersion(
 		acceptedDigest = acceptedPhase1RuntimeGrantsRelationSHA256
 	case serviceabilityPolicyRepairAuthorityHead:
 		acceptedDigest = acceptedServiceabilityPolicyRepairRelationSHA256
+	case storeSettingsConflictRepairAuthorityHead:
+		acceptedDigest = acceptedStoreSettingsConflictRepairRelationSHA256
 	default:
 		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
 	}

@@ -112,3 +112,27 @@ func TestPhase1StoreSettingsMigrationKeepsOneServerScopedPIIProfile(t *testing.T
 		}
 	}
 }
+
+func TestPhase1StoreSettingsConflictRepairUsesTheNamedPrimaryKey(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations",
+		"202608140036_v2_013_store_settings_conflict_repair.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE OR REPLACE FUNCTION public.v2_013_upsert_phase1_store_settings",
+		"ON CONFLICT ON CONSTRAINT phase1_store_settings_pkey DO UPDATE",
+		"REVOKE ALL ON FUNCTION public.v2_013_upsert_phase1_store_settings",
+		"GRANT EXECUTE ON FUNCTION public.v2_013_upsert_phase1_store_settings",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("store-settings conflict repair missing %q", required)
+		}
+	}
+	if strings.Contains(sql, "ON CONFLICT (tenant_id, store_id, outlet_id)") {
+		t.Fatal("store-settings conflict repair retains PL/pgSQL output-column ambiguity")
+	}
+}
