@@ -721,7 +721,8 @@ func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.
 	}
 	if service.request.Operation != "getInitialOwnerStoreShell" ||
 		service.request.DeviceBindingProof != "v1:device:secret" ||
-		service.request.RawSessionEvidence != "Bearer current-owner-session" {
+		service.request.RawSessionEvidence != "Bearer current-owner-session" ||
+		service.request.ClientSurface != authstepup.OperatorWebClientSurface {
 		t.Fatalf("route auth request = %#v", service.request)
 	}
 	if security.Actor.ID != actorID ||

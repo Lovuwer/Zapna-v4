@@ -1487,7 +1487,7 @@ func productionOwnerStoreShellRouteSecurityResolver(
 			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
 			RawSessionEvidence: catalogReadSessionEvidence(r),
 			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
-			ClientSurface:      catalogReadClientSurface(r),
+			ClientSurface:      authstepup.OperatorWebClientSurface,
 			Operation:          record.OperationID,
 		})
 		if err != nil {
