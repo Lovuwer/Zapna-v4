@@ -80,7 +80,7 @@ describe('Cart source contract', () => {
     expect(store).not.toContain('serverCart:');
   });
 
-  test('payment handoff selects a method but cannot place or clear an order', () => {
+  test('the routed donor payment surface submits the atomic COD checkout', () => {
     const route = readFileSync(
       join(import.meta.dir, '../../../../app/payment.tsx'),
       'utf8'
@@ -91,20 +91,24 @@ describe('Cart source contract', () => {
     );
     expect(route.trim().split(/\r?\n/)).toHaveLength(1);
     expect(route).toContain('PaymentCloneRoute as default');
-    for (const forbidden of [
+    for (const required of [
+      'submitCustomerCODOrder',
+      'createCustomerCheckoutAttempt',
+      'shouldRotateCustomerCheckoutAttempt',
       'useOrders',
-      '.place(',
-      'canSubmitPayment',
-      'orderPayloadFromSnapshot',
-      'dismissAll',
-      'useCart.getState().clear',
+      'clearCart',
       '/order/',
-      'PAYMENT_METHODS',
-      'defaultPaymentMethodId',
-      'isPayableMethod',
-      'Ionicons',
+      'PAYMENT_COD_SECTION',
+      'data-zapna-cod-submit',
     ]) {
-      expect(payment).not.toContain(forbidden);
+      expect(payment).toContain(required);
+    }
+    for (const deferredOrDisconnected of [
+      'PAYMENT_UPI_SECTION',
+      'pg_upi',
+      'Provider bodies and payment execution are intentionally not wired',
+    ]) {
+      expect(payment).not.toContain(deferredOrDisconnected);
     }
     expect(payment).toContain('<WebView');
     expect(payment).toContain("originWhitelist={['about:blank']}");

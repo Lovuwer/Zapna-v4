@@ -22,6 +22,7 @@ import type { CheckoutPaymentMethod } from '../../api/payment-methods';
 import {
   checkoutAttemptFingerprint,
   createCustomerCheckoutAttempt,
+  shouldRotateCustomerCheckoutAttempt,
   submitCustomerCODOrder,
   type CustomerCheckoutAttempt,
   type CustomerCODCheckoutScope,
@@ -254,6 +255,9 @@ export function PaymentMethodsRoute() {
       router.replace(`/order/${order.orderId}?celebrate=1`);
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') return;
+      if (shouldRotateCustomerCheckoutAttempt(error)) {
+        attemptRef.current = undefined;
+      }
       setSubmissionState('failed');
     } finally {
       if (requestControllerRef.current === controller) {

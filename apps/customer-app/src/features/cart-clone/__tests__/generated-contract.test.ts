@@ -286,8 +286,8 @@ describe('generated Cart clone interaction contracts', () => {
     ]) {
       expect(PAYMENT_CLONE_HTML).toContain(selector);
     }
-    // Inert, like every other method here: the delegate maps a fixed label set to sub-surfaces
-    // and there is no default branch, so a `UPI` row goes nowhere.
+    // Deferred captured providers remain in the immutable donor document but are hidden by the
+    // route. Phase 1 adds exactly one active, local COD row at the stable list anchor.
     expect(PAYMENT_CLONE_HTML).toContain('const destinations = [');
     expect(PAYMENT_CLONE_HTML).not.toContain('UPI. Pay using any UPI app');
     // The splice lives in the route; the anchor lives here. Neither fails loudly without the
@@ -297,11 +297,13 @@ describe('generated Cart clone interaction contracts', () => {
       'utf8'
     );
     expect(route).toContain('.replaceAll(\n          PAYMENT_OPTIONS_ANCHOR,');
-    expect(route).toContain('aria-label="UPI. Pay using any UPI app"');
-    // No credential surface, and no third-party marks: a row, a generic icon and a chevron.
-    const declaration = route.slice(route.indexOf('const PAYMENT_UPI_SECTION ='));
+    expect(route).toContain('aria-label="Cash on delivery. Pay when your order arrives. Place order"');
+    // No credential surface, and no third-party marks: a single COD action and a generic icon.
+    const declaration = route.slice(route.indexOf('const PAYMENT_COD_SECTION ='));
     const markup = declaration.slice(0, declaration.indexOf('\n\n'));
-    expect(markup).toContain('data-testid="pg_upi"');
+    expect(markup).toContain('data-testid="pg_cod"');
+    expect(markup).toContain('data-zapna-cod-submit="true"');
+    expect(markup).toContain("paymentMethod:'cod'");
     expect(markup).not.toMatch(/<input|<form|UPI ID|VPA|PIN|verify/i);
     expect(markup).not.toMatch(
       /PhonePe|Google ?Pay|GPay|Paytm|BHIM|Amazon ?Pay|CRED|\.(?:png|jpe?g|avif|webp)|base64/i

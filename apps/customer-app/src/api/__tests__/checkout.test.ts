@@ -1,9 +1,47 @@
 import { describe, expect, test } from 'bun:test';
 import type { ZapnaApiClient } from '@zapna/api-client-ts';
 
-import { submitCustomerCODOrder } from '../checkout';
+import {
+  CustomerCheckoutError,
+  shouldRotateCustomerCheckoutAttempt,
+  submitCustomerCODOrder,
+} from '../checkout';
 
 describe('customer checkout transport', () => {
+  test('rotates keys only when the server proves that no order was admitted', () => {
+    for (const code of [
+      'checkout.preview_scope_mismatch',
+      'order.quote_stale',
+      'order.insufficient_stock',
+      'order.window_unavailable',
+      'order.cart_changed',
+      'order.catalog_changed',
+      'cart.version_conflict',
+      'cart.catalog_changed',
+      'cart.stock_changed',
+      'request.invalid_json',
+      'request.body_too_large',
+      'request.validation_failed',
+    ]) {
+      expect(
+        shouldRotateCustomerCheckoutAttempt(new CustomerCheckoutError(code))
+      ).toBeTrue();
+    }
+    for (const code of [
+      'checkout.admission_projection_mismatch',
+      'checkout.admission_unavailable',
+      'checkout.preview_unavailable',
+      'idempotency.in_progress',
+      'idempotency.key_reuse',
+      'system.internal',
+    ]) {
+      expect(
+        shouldRotateCustomerCheckoutAttempt(new CustomerCheckoutError(code))
+      ).toBeFalse();
+    }
+    expect(shouldRotateCustomerCheckoutAttempt(new Error('AbortError'))).toBeFalse();
+  });
+
   test('previews from server-bound address and slot facts, then admits only the returned quote', async () => {
     const calls: unknown[] = [];
     const client = {

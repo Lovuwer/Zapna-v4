@@ -41,6 +41,10 @@ export type CartCloneBridgeMessage =
         | 'shop';
     }
   | {
+      type: 'checkout';
+      paymentMethod: 'cod';
+    }
+  | {
       type: 'quantity';
       delta: -1 | 1;
     }
@@ -150,6 +154,13 @@ export function parseCartCloneBridgeMessage(
     value.destination === 'bill-details'
   ) {
     return { type: 'cart-scroll', destination: 'bill-details' };
+  }
+  if (
+    value.type === 'checkout' &&
+    value.paymentMethod === 'cod' &&
+    Object.keys(value).length === 2
+  ) {
+    return { type: 'checkout', paymentMethod: 'cod' };
   }
   if (
     value.type === 'navigate' &&
@@ -1143,6 +1154,7 @@ export function cartCloneHydrateScript(state: CartCloneHydration): string {
 export interface PaymentCloneHydration {
   /** `2 items. Total: ₹182` — already joined; the document never re-derives it. */
   headerSubtitle: string;
+  checkoutState: 'idle' | 'submitting' | 'failed' | 'unavailable';
 }
 
 /**
@@ -1164,6 +1176,29 @@ export function paymentCloneHydrateScript(state: PaymentCloneHydration): string 
     .querySelectorAll('[data-testid="header_subtitle"]')
     .forEach(function (node) {
       node.textContent = s.headerSubtitle;
+    });
+  var disabled = s.checkoutState === 'submitting' || s.checkoutState === 'unavailable';
+  document
+    .querySelectorAll('[data-zapna-cod-submit="true"]')
+    .forEach(function (node) {
+      node.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+      node.setAttribute('aria-busy', s.checkoutState === 'submitting' ? 'true' : 'false');
+      node.style.pointerEvents = disabled ? 'none' : 'auto';
+      node.style.opacity = disabled ? '0.55' : '1';
+    });
+  var status =
+    s.checkoutState === 'submitting'
+      ? 'Placing order…'
+      : s.checkoutState === 'failed'
+        ? 'Couldn\\'t place order. Try again.'
+        : s.checkoutState === 'unavailable'
+          ? 'Checkout is unavailable. Return to cart.'
+          : '';
+  document
+    .querySelectorAll('[data-zapna-checkout-status="true"]')
+    .forEach(function (node) {
+      node.textContent = status;
+      node.hidden = status.length === 0;
     });
 })(${serialized}); true;`;
 }

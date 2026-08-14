@@ -124,6 +124,25 @@ describe('Cart clone WebView boundary', () => {
     ).toEqual({ type: 'ui-state', canHandleBack: true });
     expect(
       parseCartCloneBridgeMessage(
+        JSON.stringify({ type: 'checkout', paymentMethod: 'cod' })
+      )
+    ).toEqual({ type: 'checkout', paymentMethod: 'cod' });
+    expect(
+      parseCartCloneBridgeMessage(
+        JSON.stringify({ type: 'checkout', paymentMethod: 'upi' })
+      )
+    ).toBeUndefined();
+    expect(
+      parseCartCloneBridgeMessage(
+        JSON.stringify({
+          type: 'checkout',
+          paymentMethod: 'cod',
+          quoteId: 'caller-controlled',
+        })
+      )
+    ).toBeUndefined();
+    expect(
+      parseCartCloneBridgeMessage(
         JSON.stringify({ type: 'cart-state', state: 'remote-url' })
       )
     ).toBeUndefined();
@@ -774,6 +793,7 @@ describe('Cart clone WebView boundary', () => {
   test('the payment hydrate writes only the basket summary it was handed', () => {
     const script = paymentCloneHydrateScript({
       headerSubtitle: '2 items. Total: ₹182',
+      checkoutState: 'submitting',
     });
     // The captured amount is replaced; removed address markup is not hydrated.
     expect(script).not.toContain('₹146');
@@ -782,12 +802,16 @@ describe('Cart clone WebView boundary', () => {
     expect(script).not.toContain('deliveryTimeText');
     // It must not drag the cart's hydrate into a document that has no cart.
     expect(script).not.toContain('__ZAPNA_CART_CLONE_HYDRATE__');
+    expect(script).toContain('Placing order');
+    expect(script).toContain('data-zapna-cod-submit');
+    expect(script).toContain("setAttribute('aria-disabled'");
     expect(script).toEndWith('true;');
   });
 
   test('payment summary markup cannot close the injected script', () => {
     const script = paymentCloneHydrateScript({
       headerSubtitle: '</script><script>alert(1)',
+      checkoutState: 'failed',
     });
     expect(script).not.toContain('</script>');
     expect(script).toContain('\\u003c/script');

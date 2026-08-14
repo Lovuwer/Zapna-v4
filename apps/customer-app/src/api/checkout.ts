@@ -38,6 +38,32 @@ export class CustomerCheckoutError extends Error {
   }
 }
 
+const checkoutAttemptRotationCodes = new Set([
+  'checkout.preview_scope_mismatch',
+  'order.quote_stale',
+  'order.insufficient_stock',
+  'order.window_unavailable',
+  'order.cart_changed',
+  'order.catalog_changed',
+  'cart.version_conflict',
+  'cart.catalog_changed',
+  'cart.stock_changed',
+  'request.invalid_json',
+  'request.body_too_large',
+  'request.validation_failed',
+]);
+
+/**
+ * Reuse keys across ambiguous failures so a lost response cannot create a second order.
+ * Rotate only after a domain/validation conflict proves the transaction admitted no order.
+ */
+export function shouldRotateCustomerCheckoutAttempt(error: unknown): boolean {
+  return (
+    error instanceof CustomerCheckoutError &&
+    checkoutAttemptRotationCodes.has(error.code)
+  );
+}
+
 export function checkoutAttemptFingerprint(scope: CustomerCODCheckoutScope): string {
   validateScope(scope);
   return [
