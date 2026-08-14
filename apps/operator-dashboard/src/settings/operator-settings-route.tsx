@@ -306,6 +306,7 @@ export function OperatorSettingsView({
   const canUpdateStoreSettings = canUseCapability(session.access, "operator.owner");
   const canConfigureServiceability = canUseCapability(session.access, "operator.owner");
   const canActivateCommercial = canUseCapability(session.access, "commercial.configuration.activate");
+  const fulfilmentDefaults = phase1FulfilmentWindowDefaults();
 
   async function submitFulfilmentTemplate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -553,10 +554,10 @@ export function OperatorSettingsView({
           <h2>Fulfilment windows</h2>
           <p>Create one 2-hour delivery window. Deferred fulfilment modes and custom durations remain hidden for Phase 1.</p>
         </div>
-        <label>Window starts<input name="windowStart" type="time" defaultValue="10:00" required /></label>
+        <label>Window starts<input name="windowStart" type="time" defaultValue={fulfilmentDefaults.localStartTime} required /></label>
         <label>Order capacity<input name="capacity" inputMode="numeric" defaultValue="10" required /></label>
-        <label>Preparation lead (minutes)<input name="preparationLead" inputMode="numeric" defaultValue="60" required /></label>
-        <label>Effective from<input name="effectiveFrom" type="date" defaultValue={nextIndiaDate()} required /></label>
+        <label>Preparation lead (minutes)<input name="preparationLead" inputMode="numeric" defaultValue={fulfilmentDefaults.preparationLeadMinutes} required /></label>
+        <label>Effective from<input name="effectiveFrom" type="date" defaultValue={fulfilmentDefaults.effectiveFrom} required /></label>
         <button className="action-button" type="submit" disabled={!canConfigureFulfilment || busy !== null}>
           {busy === "fulfilment" ? "Creating delivery window…" : "Create delivery window"}
         </button>
@@ -672,6 +673,33 @@ function nextIndiaDate(now = new Date()): string {
   }).formatToParts(new Date(now.getTime() + 24 * 60 * 60 * 1000));
   const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${value.year}-${value.month}-${value.day}`;
+}
+
+function phase1FulfilmentWindowDefaults(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(now);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const currentMinute = Number(value.hour) * 60 + Number(value.minute);
+  const localStartMinute = Math.ceil((currentMinute + 30) / 5) * 5;
+  if (localStartMinute <= 22 * 60) {
+    return {
+      effectiveFrom: `${value.year}-${value.month}-${value.day}`,
+      localStartTime: minuteLabel(localStartMinute),
+      preparationLeadMinutes: 10
+    };
+  }
+  return {
+    effectiveFrom: nextIndiaDate(now),
+    localStartTime: "10:00",
+    preparationLeadMinutes: 10
+  };
 }
 
 function commercialConfigurationTargetID(scope: OperatorScope): string {

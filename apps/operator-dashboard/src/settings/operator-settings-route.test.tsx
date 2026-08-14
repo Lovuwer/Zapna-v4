@@ -39,6 +39,40 @@ describe("operator settings", () => {
     expect(expectedFulfilmentTemplateVersion(templates, "2026-08-16")).toBe(0);
   });
 
+  it("defaults to a same-day window that is still bookable after picker release", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-14T04:00:00.000Z"));
+    try {
+      render(<OperatorSettingsView
+        api={{} as OperatorDashboardApiClient}
+        initialCommercial={{ configured: false, version: 0 }}
+        initialFulfilmentTemplates={[]}
+        initialStoreSettings={storeSettings()}
+        scope={{ storeId: STORE_ID, outletId: OUTLET_ID }}
+        session={session([
+          "commercial.configuration.read",
+          "fulfilment_windows.owner.configure"
+        ])}
+        workspace={workspace()}
+      />);
+
+      const localStart = (screen.getByLabelText("Window starts") as HTMLInputElement).value;
+      const preparationLead = Number(
+        (screen.getByLabelText("Preparation lead (minutes)") as HTMLInputElement).value
+      );
+      const effectiveFrom = (screen.getByLabelText("Effective from") as HTMLInputElement).value;
+      expect(localStart).toBe("10:00");
+      expect(preparationLead).toBe(10);
+      expect(effectiveFrom).toBe("2026-08-14");
+
+      const startsAt = Date.parse(`${effectiveFrom}T${localStart}:00+05:30`);
+      expect(startsAt - 60 * 60 * 1_000).toBeLessThanOrEqual(Date.now());
+      expect(startsAt - preparationLead * 60 * 1_000).toBeGreaterThan(Date.now());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends server-scoped serviceability input and records only matching scope success", async () => {
     const configureOutletServiceability = vi.fn(async () => ({
       ok: true as const,
@@ -451,7 +485,7 @@ describe("operator settings", () => {
         mode: "delivery",
         local_start_minute: 720,
         capacity: 10,
-        preparation_lead_minutes: 60,
+        preparation_lead_minutes: 10,
         effective_from: "2026-08-14",
         state: "enabled",
         expected_version: 3
