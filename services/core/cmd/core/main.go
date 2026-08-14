@@ -1688,8 +1688,10 @@ func catalogReadSessionEvidence(r *http.Request) string {
 	if value := strings.TrimSpace(r.Header.Get("Authorization")); value != "" {
 		return value
 	}
-	if value := strings.TrimSpace(r.Header.Get("Cookie")); value != "" {
-		return value
+	if cookie, err := r.Cookie("zapna_kratos_session"); err == nil {
+		if value := strings.TrimSpace(cookie.Value); value != "" {
+			return "Bearer " + value
+		}
 	}
 	if value := strings.TrimSpace(r.Header.Get("X-Kratos-Session")); value != "" {
 		return value

@@ -712,7 +712,10 @@ func TestProductionOwnerStoreShellRouteBindsAuthenticatedOwnerTenant(t *testing.
 	}
 	record := routeRecordByOperationForTest(t, "getInitialOwnerStoreShell")
 	request := httptest.NewRequest(http.MethodGet, "/v1/owner/store-shell", nil)
-	request.Header.Set("Authorization", "Bearer current-owner-session")
+	request.AddCookie(&http.Cookie{
+		Name:  "zapna_kratos_session",
+		Value: "current-owner-session",
+	})
 	request.Header.Set("X-Device-Binding-Proof", "v1:device:secret")
 
 	security, err := resolver(request, record)
