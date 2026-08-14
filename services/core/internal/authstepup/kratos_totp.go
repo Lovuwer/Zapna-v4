@@ -139,6 +139,7 @@ func (p KratosTOTPProvider) ElevateToAAL2(ctx context.Context, rawSessionEvidenc
 	}
 	query := parsed.Query()
 	query.Set("aal", "aal2")
+	query.Set("refresh", "true")
 	parsed.RawQuery = query.Encode()
 	body, err := p.requestJSON(ctx, http.MethodGet, parsed.String(), token, nil)
 	if err != nil {

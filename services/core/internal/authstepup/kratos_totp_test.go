@@ -94,7 +94,7 @@ func TestKratosTOTPProviderRunsEnrollmentAndAAL2WithoutExposingSession(t *testin
 			}
 			_, _ = w.Write([]byte(`{"state":"success"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/self-service/login/api":
-			if r.URL.Query().Get("aal") != "aal2" {
+			if r.URL.Query().Get("aal") != "aal2" || r.URL.Query().Get("refresh") != "true" {
 				t.Fatalf("aal query = %q", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(`{"id":"` + loginFlow + `"}`))
