@@ -1,0 +1,15 @@
+services:
+  core:
+    environment:
+      ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED: "true"
+      ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE: /run/secrets/auth_otp_demo_code
+      ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE: /run/secrets/auth_otp_demo_phone_e164s
+    secrets:
+      - auth_otp_demo_code
+      - auth_otp_demo_phone_e164s
+
+secrets:
+  auth_otp_demo_code:
+    file: ${ZAPNA_PHASE1_DEMO_OTP_CODE_FILE:?absolute demo secret path required}
+  auth_otp_demo_phone_e164s:
+    file: ${ZAPNA_PHASE1_DEMO_OTP_PHONE_E164S_FILE:?absolute demo secret path required}

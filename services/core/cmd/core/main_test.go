@@ -2418,6 +2418,66 @@ func TestRuntimeConfigRequiresCompleteOwnerSignupMSG91Authority(t *testing.T) {
 	}
 }
 
+func TestRuntimeConfigAllowsFileBackedDemoOTPOnlyOutsideProduction(t *testing.T) {
+	temporary := t.TempDir()
+	writeSecret := func(name string, value string) string {
+		t.Helper()
+		path := filepath.Join(temporary, name)
+		if err := os.WriteFile(path, []byte(value+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return path
+	}
+	demoCode := "482731"
+	demoPhones := "+919999000001,+919999000002"
+	newDemoEnv := func() testEnv {
+		env := readyProductionEnv()
+		env["ZAPNA_CORE_OWNER_SIGNUP_ENABLED"] = "true"
+		env["ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET"] = strings.Repeat("h", 32)
+		env["ZAPNA_CORE_OWNER_SIGNUP_KRATOS_SCHEMA_ID"] = "zapna-phone"
+		env["ZAPNA_CORE_KRATOS_PUBLIC_URL"] = "https://kratos-public.example.test"
+		env["ZAPNA_CORE_KRATOS_ADMIN_URL"] = "https://kratos-admin.example.test"
+		env["ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN"] = "kratos-admin-test"
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED"] = "true"
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE"] = writeSecret("demo-code", demoCode)
+		env["ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE"] = writeSecret("demo-phones", demoPhones)
+		return env
+	}
+
+	production := newDemoEnv()
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=production", "--listener=public", "--addr=:0"},
+		production.lookup,
+	); err == nil || !strings.Contains(err.Error(), "development-only") {
+		t.Fatalf("production demo OTP error = %v", err)
+	}
+
+	staging := newDemoEnv()
+	config, err := loadRuntimeConfig(
+		[]string{"--environment=staging", "--listener=public", "--addr=:0"},
+		staging.lookup,
+	)
+	if err != nil {
+		t.Fatalf("staging demo OTP config: %v", err)
+	}
+	if !config.AuthOTPDemoEnabled ||
+		config.AuthOTPDemoCode != demoCode ||
+		len(config.AuthOTPDemoPhoneE164s) != 2 ||
+		config.AuthOTPDemoPhoneE164s[0] != "+919999000001" ||
+		config.AuthOTPDemoPhoneE164s[1] != "+919999000002" {
+		t.Fatal("file-backed demo OTP configuration was not loaded")
+	}
+
+	disabled := newDemoEnv()
+	delete(disabled, "ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED")
+	if _, err := loadRuntimeConfig(
+		[]string{"--environment=staging", "--listener=public", "--addr=:0"},
+		disabled.lookup,
+	); err == nil || !strings.Contains(err.Error(), "requires ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED") {
+		t.Fatalf("disabled demo OTP error = %v", err)
+	}
+}
+
 func TestProductionOTPServiceStartsBeforePilotTenantAndCustomerRegistrationFailsClosed(t *testing.T) {
 	service := newProductionOTPService(runtimeConfig{
 		AuthReferenceHMACSecret:     strings.Repeat("h", 32),

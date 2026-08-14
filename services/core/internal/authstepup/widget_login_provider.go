@@ -13,7 +13,7 @@ import (
 )
 
 type MSG91WidgetLoginProvider struct {
-	MSG91            *MSG91OTPClient
+	MSG91            WidgetOTPTransport
 	PhoneHasher      PhoneHasher
 	ReferenceHasher  ReferenceHasher
 	AccountResolver  OTPAccountResolver

@@ -154,6 +154,9 @@ type runtimeConfig struct {
 	StepUpSigningKeyConfigured             bool
 	AuthReferenceHMACSecret                string
 	OwnerSignupEnabled                     bool
+	AuthOTPDemoEnabled                     bool
+	AuthOTPDemoCode                        string
+	AuthOTPDemoPhoneE164s                  []string
 	MSG91OTPBaseURL                        string
 	MSG91OTPAuthKey                        string
 	MSG91OTPWidgetID                       string
@@ -522,6 +525,9 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		StepUpTokenIssuer:                      stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
 		AuthReferenceHMACSecret:                stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
 		OwnerSignupEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "")),
+		AuthOTPDemoEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED", "")),
+		AuthOTPDemoCode:                        stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_CODE", ""), // #nosec G101 -- secret value comes from runtime environment.
+		AuthOTPDemoPhoneE164s:                  setValuesFromCSV(stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S", "")),
 		MSG91OTPBaseURL:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_BASE_URL", ""),
 		MSG91OTPAuthKey:                        stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_AUTH_KEY", ""), // #nosec G101 -- secret value comes from runtime environment.
 		MSG91OTPWidgetID:                       stringFromEnv(lookup, "ZAPNA_CORE_MSG91_OTP_WIDGET_ID", ""),
@@ -1132,11 +1138,7 @@ func newProductionOwnerSignupService(
 	if !config.OwnerSignupEnabled || pool == nil {
 		return nil
 	}
-	provider, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
-		BaseURL:  config.MSG91OTPBaseURL,
-		AuthKey:  config.MSG91OTPAuthKey,
-		WidgetID: config.MSG91OTPWidgetID,
-	})
+	provider, err := newRuntimeOTPTransport(config)
 	if err != nil {
 		log.Printf("V2-013 owner signup OTP provider unavailable")
 		return nil
@@ -1195,11 +1197,7 @@ func newProductionOTPService(
 		strings.TrimSpace(config.AuthReferenceHMACSecret) == "" {
 		return nil
 	}
-	msg91, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
-		BaseURL:  config.MSG91OTPBaseURL,
-		AuthKey:  config.MSG91OTPAuthKey,
-		WidgetID: config.MSG91OTPWidgetID,
-	})
+	otpTransport, err := newRuntimeOTPTransport(config)
 	if err != nil {
 		log.Printf("V2-026 OTP provider unavailable")
 		return nil
@@ -1234,7 +1232,7 @@ func newProductionOTPService(
 	rateStore := authstepup.NewPostgresRateLimitCounterStore(pool)
 	phoneHasher := authstepup.NewPhoneHasher([]byte(config.AuthReferenceHMACSecret))
 	provider := &authstepup.MSG91WidgetLoginProvider{
-		MSG91:            msg91,
+		MSG91:            otpTransport,
 		PhoneHasher:      phoneHasher,
 		ReferenceHasher:  hasher,
 		AccountResolver:  runtimeStore,
@@ -1263,10 +1261,35 @@ func newProductionOTPService(
 		ProofProvider:       provider,
 		DecisionStore:       authstepup.NewPostgresOTPDecisionStore(pool, postgresAudit),
 		SecurityEventWriter: postgresAudit,
-		SMSDispatchGate: authstepup.IndiaSMSDispatchGate{
-			Allowed:  true,
-			WidgetID: strings.TrimSpace(config.MSG91OTPWidgetID),
-		},
+		SMSDispatchGate:     runtimeOTPDispatchGate(config),
+	}
+}
+
+func newRuntimeOTPTransport(config runtimeConfig) (authstepup.WidgetOTPTransport, error) {
+	if config.AuthOTPDemoEnabled {
+		if strings.EqualFold(strings.TrimSpace(config.Environment), "production") {
+			return nil, errors.New("development-only OTP transport is forbidden in production")
+		}
+		return authstepup.NewDemoOTPTransport(authstepup.DemoOTPConfig{
+			Code:          strings.TrimSpace(config.AuthOTPDemoCode),
+			AllowedPhones: config.AuthOTPDemoPhoneE164s,
+		})
+	}
+	return authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
+		BaseURL:  config.MSG91OTPBaseURL,
+		AuthKey:  config.MSG91OTPAuthKey,
+		WidgetID: config.MSG91OTPWidgetID,
+	})
+}
+
+func runtimeOTPDispatchGate(config runtimeConfig) authstepup.IndiaSMSDispatchGate {
+	widgetID := strings.TrimSpace(config.MSG91OTPWidgetID)
+	if config.AuthOTPDemoEnabled {
+		widgetID = "development-fixed-code"
+	}
+	return authstepup.IndiaSMSDispatchGate{
+		Allowed:  true,
+		WidgetID: widgetID,
 	}
 }
 
@@ -4550,6 +4573,9 @@ func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 		if strings.TrimSpace(config.MSG91OTPAuthKey) != "" ||
 			strings.TrimSpace(config.MSG91OTPWidgetID) != "" ||
 			strings.TrimSpace(config.MSG91OTPBaseURL) != "" ||
+			config.AuthOTPDemoEnabled ||
+			strings.TrimSpace(config.AuthOTPDemoCode) != "" ||
+			len(config.AuthOTPDemoPhoneE164s) != 0 ||
 			strings.TrimSpace(config.OwnerSignupKratosSchemaID) != "" {
 			return errors.New("MSG91 owner-signup configuration requires ZAPNA_CORE_OWNER_SIGNUP_ENABLED")
 		}
@@ -4561,11 +4587,14 @@ func validateRuntimeOwnerSignupConfig(config runtimeConfig) error {
 	if _, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret)); err != nil {
 		return errors.New("ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET must contain at least 32 bytes when owner signup is enabled")
 	}
-	if _, err := authstepup.NewMSG91OTPClient(authstepup.MSG91OTPConfig{
-		BaseURL:  config.MSG91OTPBaseURL,
-		AuthKey:  config.MSG91OTPAuthKey,
-		WidgetID: config.MSG91OTPWidgetID,
-	}); err != nil {
+	if !config.AuthOTPDemoEnabled &&
+		(strings.TrimSpace(config.AuthOTPDemoCode) != "" || len(config.AuthOTPDemoPhoneE164s) != 0) {
+		return errors.New("demo OTP configuration requires ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED")
+	}
+	if _, err := newRuntimeOTPTransport(config); err != nil {
+		if config.AuthOTPDemoEnabled {
+			return errors.New("development-only demo OTP configuration is invalid")
+		}
 		return errors.New("MSG91 owner-signup OTP configuration is invalid")
 	}
 	kratosHTTPClient, err := newKratosRuntimeHTTPClient(config)
@@ -4876,6 +4905,8 @@ var runtimeFileSecretKeys = map[string]struct{}{
 	"ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON":              {},
 	"ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET":            {},
 	"ZAPNA_CORE_MSG91_OTP_AUTH_KEY":                    {},
+	"ZAPNA_CORE_AUTH_OTP_DEMO_CODE":                    {},
+	"ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S":             {},
 	"ZAPNA_CORE_KRATOS_ADMIN_BEARER_TOKEN":             {},
 }
 
