@@ -2209,7 +2209,8 @@ func withRouteSecurityControls(record api.RouteRecord, options Options, limiter 
 func withRouteSecurityControlsAfterAuthorization(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {
 	handler := next
 	if runtimeRouteRequiresIdempotency(record) {
-		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh {
+		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh ||
+			stepUpHandlerOwnsDurableIdempotency(record) {
 			handler = requireRouteIdempotencyKey(record, handler)
 		} else {
 			handler = withDurableRouteIdempotency(record, options, handler)
@@ -2231,6 +2232,15 @@ func withRouteSecurityControlsAfterAuthorization(record api.RouteRecord, options
 		}, handler)
 	}
 	return handler
+}
+
+func stepUpHandlerOwnsDurableIdempotency(record api.RouteRecord) bool {
+	switch record.OperationID {
+	case "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
+		return true
+	default:
+		return false
+	}
 }
 
 func withAuthenticatedRouteLifecycleAndSecurity(record api.RouteRecord, options Options, limiter *ratelimit.Limiter, next http.HandlerFunc) http.HandlerFunc {

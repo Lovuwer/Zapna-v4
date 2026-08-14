@@ -802,6 +802,124 @@ func TestStepUpChallengeVerifyRouteMountsRuntimeHandler(t *testing.T) {
 
 }
 
+func TestStepUpChallengeCreateDoesNotPreemptServiceOwnedIdempotency(t *testing.T) {
+	const (
+		tenantID = "11111111-1111-4111-8111-111111111111"
+		actorID  = "22222222-2222-4222-8222-222222222222"
+		key      = "operator-step-up-create-0001"
+	)
+	store := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
+	service := &selfIdempotentStepUpChallengeAPI{store: store}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: service,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability, "commercial.configuration.activate"},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID:   "commercial-configuration-v1:store:outlet",
+					Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges",
+		strings.NewReader(`{"action_key":"commercial_configuration_activate","target_type":"commercial_configuration","target_id":"commercial-configuration-v1:store:outlet","expected_version":0,"device_binding_proof":"v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set(idempotency.Header, key)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", response.Code, response.Body.String())
+	}
+	if service.createCalls != 1 || len(store.began) != 1 {
+		t.Fatalf("service calls/idempotency begins = %d/%d, want 1/1", service.createCalls, len(store.began))
+	}
+	if store.began[0].Scope != authstepup.DefaultStepUpChallengeIdempotencyScope ||
+		store.began[0].Key != key {
+		t.Fatalf("service-owned idempotency record = %#v", store.began[0])
+	}
+}
+
+func TestStepUpChallengeVerifyDoesNotPreemptServiceOwnedIdempotency(t *testing.T) {
+	const (
+		tenantID    = "11111111-1111-4111-8111-111111111111"
+		actorID     = "22222222-2222-4222-8222-222222222222"
+		challengeID = "33333333-3333-4333-8333-333333333333"
+		key         = "operator-step-up-verify-0001"
+	)
+	store := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
+	service := &selfIdempotentStepUpChallengeAPI{store: store}
+	server := NewWithOptions(testBuildInfo(), Options{
+		Environment:            api.EnvironmentProduction,
+		StepUpChallengeService: service,
+		IdempotencyStore:       store,
+		IdempotencyAuditWriter: &audit.MemoryWriter{},
+		StepUpRouteSecurityResolver: func(_ *http.Request, record api.RouteRecord) (RouteSecurityContext, error) {
+			return RouteSecurityContext{
+				Actor: authz.Actor{
+					ID: actorID, Type: "tenant_member", TenantID: tenantID,
+					Capabilities: []string{record.Capability, "commercial.configuration.activate"},
+				},
+				TenantInput: authz.TenantResolutionInput{AuthenticatedTenantID: tenantID, ObjectTenantID: tenantID},
+				Object: authz.Object{
+					ID: challengeID, Type: record.ObjectPredicate, TenantID: tenantID,
+					OwnerActorID: actorID, Exists: true,
+				},
+				AuthContext: authstepup.AuthContext{
+					ActorID: actorID, ActorType: authstepup.ActorTypeTenantMember, TenantID: tenantID,
+					ClientSurface: authstepup.OperatorWebClientSurface,
+				},
+			}, nil
+		},
+	})
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/v1/auth/step-up/challenges/"+challengeID+"/verify",
+		strings.NewReader(`{"proof_method":"totp","proof_evidence_ref":"hmac-sha256:opaque","challenge_nonce":"MDEyMzQ1Njc4OWFiY2RlZg"}`),
+	)
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Header.Set(api.RequestIDHeader, "55555555-5555-4555-8555-555555555555")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Cookie", "zapna_kratos_session=opaque")
+	request.Header.Set("X-Device-Binding-Proof", "v1:33333333-3333-4333-8333-333333333333:abcdefghijklmnopqrstuvwxyzABCDEF")
+	request.Header.Set(idempotency.Header, key)
+	response := httptest.NewRecorder()
+
+	server.ServeHTTP(response, request)
+
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", response.Code, response.Body.String())
+	}
+	if service.verifyCalls != 1 || len(store.began) != 1 {
+		t.Fatalf("service calls/idempotency begins = %d/%d, want 1/1", service.verifyCalls, len(store.began))
+	}
+	if store.began[0].Scope != authstepup.DefaultStepUpProofVerifyIdempotencyScope ||
+		store.began[0].Key != key {
+		t.Fatalf("service-owned idempotency record = %#v", store.began[0])
+	}
+}
+
 func TestSharedStepUpMobileSessionCannotSpoofOperatorWebCompatibility(t *testing.T) {
 	const (
 		tenantID    = "11111111-1111-4111-8111-111111111111"
@@ -4594,6 +4712,81 @@ type fakeStepUpChallengeAPI struct {
 	verifyErr      error
 	createLast     authstepup.StepUpChallengeRequest
 	verifyLast     authstepup.StepUpChallengeVerifyRequest
+}
+
+type selfIdempotentStepUpChallengeAPI struct {
+	store       *capturingIdempotencyStore
+	createCalls int
+	verifyCalls int
+}
+
+func (s *selfIdempotentStepUpChallengeAPI) CreateStepUpChallenge(
+	ctx context.Context,
+	request authstepup.StepUpChallengeRequest,
+) (authstepup.StepUpChallengeResponse, error) {
+	s.createCalls++
+	begin, err := s.store.Begin(ctx, idempotency.Record{
+		TenantID:    "11111111-1111-4111-8111-111111111111",
+		Scope:       authstepup.DefaultStepUpChallengeIdempotencyScope,
+		Key:         request.IdempotencyKey,
+		RequestHash: strings.Repeat("a", 64),
+		ActorType:   "tenant_member",
+		ActorID:     "22222222-2222-4222-8222-222222222222",
+		RequestID:   request.RequestID,
+	})
+	if err != nil {
+		return authstepup.StepUpChallengeResponse{}, err
+	}
+	if begin.Outcome != idempotency.BeginStarted {
+		return authstepup.StepUpChallengeResponse{}, authstepup.StepUpChallengeProblem(
+			"idempotency."+begin.Outcome,
+			0,
+			errors.New(begin.Outcome),
+		)
+	}
+	return authstepup.StepUpChallengeResponse{
+		ChallengeID:          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+		Nonce:                "MDEyMzQ1Njc4OWFiY2RlZg",
+		RequiredProofMethods: []string{"totp"},
+		ExpiresInSeconds:     120,
+	}, nil
+}
+
+func (s *selfIdempotentStepUpChallengeAPI) VerifyStepUpChallenge(
+	ctx context.Context,
+	request authstepup.StepUpChallengeVerifyRequest,
+) (authstepup.StepUpChallengeVerifyResponse, error) {
+	s.verifyCalls++
+	begin, err := s.store.Begin(ctx, idempotency.Record{
+		TenantID:    "11111111-1111-4111-8111-111111111111",
+		Scope:       authstepup.DefaultStepUpProofVerifyIdempotencyScope,
+		Key:         request.IdempotencyKey,
+		RequestHash: strings.Repeat("b", 64),
+		ActorType:   "tenant_member",
+		ActorID:     "22222222-2222-4222-8222-222222222222",
+		RequestID:   request.RequestID,
+	})
+	if err != nil {
+		return authstepup.StepUpChallengeVerifyResponse{}, err
+	}
+	if begin.Outcome != idempotency.BeginStarted {
+		return authstepup.StepUpChallengeVerifyResponse{}, authstepup.StepUpChallengeProblem(
+			"idempotency."+begin.Outcome,
+			0,
+			errors.New(begin.Outcome),
+		)
+	}
+	return authstepup.StepUpChallengeVerifyResponse{
+		StepUpToken:      "compact.step-up.token",
+		ActionKey:        authstepup.StepUpActionCommercialConfigurationActivate,
+		ExpiresInSeconds: 120,
+		TokenClaims: authstepup.StepUpTokenPublicClaims{
+			Audience:   authstepup.StepUpTokenAudience,
+			Capability: "commercial.configuration.activate",
+			TargetHash: "v1:target_hash",
+			NonceHash:  "v1:nonce_hash",
+		},
+	}, nil
 }
 
 type fakeTOTPAPI struct {
