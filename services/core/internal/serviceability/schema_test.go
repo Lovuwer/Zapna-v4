@@ -74,6 +74,30 @@ func TestServiceabilityPolicyRepairQualifiesActivePolicyPredicates(t *testing.T)
 	}
 }
 
+func TestPolicyReadUsesTheSameSetupOrActiveScopeAsConfiguration(t *testing.T) {
+	source, err := os.ReadFile("postgres.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"selected_store.status IN ('setup', 'active')",
+		"selected_outlet.status IN ('setup', 'active')",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("policy read query missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"selected_store.status = 'active'",
+		"selected_outlet.status = 'active'",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("policy read query excludes the configured setup scope with %q", forbidden)
+		}
+	}
+}
+
 func TestPhase1StoreSettingsMigrationKeepsOneServerScopedPIIProfile(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join(
 		"..", "..", "migrations",

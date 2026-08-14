@@ -30,12 +30,12 @@ func (*PostgresRepository) LoadActivePolicy(
 		JOIN public.store AS selected_store
 		  ON selected_store.tenant_id = policy.tenant_id
 		 AND selected_store.store_id = policy.store_id
-		 AND selected_store.status = 'active'
+		 AND selected_store.status IN ('setup', 'active')
 		JOIN public.outlet AS selected_outlet
 		  ON selected_outlet.tenant_id = policy.tenant_id
 		 AND selected_outlet.store_id = policy.store_id
 		 AND selected_outlet.outlet_id = policy.outlet_id
-		 AND selected_outlet.status = 'active'
+		 AND selected_outlet.status IN ('setup', 'active')
 		WHERE policy.tenant_id = $1::uuid
 		  AND policy.state = 'active'
 		ORDER BY policy.store_id, policy.outlet_id

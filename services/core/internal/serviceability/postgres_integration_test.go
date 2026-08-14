@@ -182,13 +182,13 @@ func seedServiceabilityScope(
 	}, func(ctx context.Context, tx db.Tx) error {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO public.store (tenant_id, store_id, name, status)
-			VALUES ($1::uuid, $2::uuid, 'Serviceability Pilot', 'active')
+			VALUES ($1::uuid, $2::uuid, 'Serviceability Pilot', 'setup')
 		`, serviceabilityIntegrationTenant, serviceabilityIntegrationStore); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO public.outlet (tenant_id, store_id, outlet_id, name, status)
-			VALUES ($1::uuid, $2::uuid, $3::uuid, 'Serviceability Outlet', 'active')
+			VALUES ($1::uuid, $2::uuid, $3::uuid, 'Serviceability Outlet', 'setup')
 		`, serviceabilityIntegrationTenant, serviceabilityIntegrationStore, serviceabilityIntegrationOutlet)
 		return err
 	})
