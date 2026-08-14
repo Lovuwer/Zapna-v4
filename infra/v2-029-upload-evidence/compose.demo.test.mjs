@@ -46,6 +46,14 @@ test("demo OTP compose override is isolated and file-backed", async () => {
     demo.secrets.auth_otp_demo_phone_e164s.file,
     "${ZAPNA_PHASE1_DEMO_OTP_PHONE_E164S_FILE:?absolute demo secret path required}",
   );
+  assert.equal(
+    base.secrets.core_google_maps_api_key.file,
+    "${ZAPNA_V2_029_CORE_GOOGLE_MAPS_API_KEY_FILE:?absolute deployment secret path required}",
+  );
+  assert.equal(
+    demo.secrets.core_google_maps_api_key.file,
+    "${ZAPNA_PHASE1_DEMO_GOOGLE_MAPS_API_KEY_FILE:?absolute real Google key path required for demo journey}",
+  );
   assert.ok(base.services.seaweed.command.includes("-master.volumeSizeLimitMB=1024"));
   assert.ok(base.services.seaweed.command.includes("-volume.max=32"));
   assert.equal(
@@ -55,8 +63,8 @@ test("demo OTP compose override is isolated and file-backed", async () => {
   assert.ok(demo.services.seaweed.command.includes("-master.volumeSizeLimitMB=128"));
   assert.ok(demo.services.seaweed.command.includes("-volume.max=4"));
   assert.ok(demo.services.seaweed.command.includes("-volume.minFreeSpace=512MiB"));
-  assert.deepEqual(demo.services["variant-cache"].ports, ["14443:8443"]);
-  assert.match(demoSource, /variant-cache:\s+ports: !override\s+- "14443:8443"/);
+  assert.deepEqual(demo.services["variant-cache"].ports, ["15443:8443"]);
+  assert.match(demoSource, /variant-cache:\s+ports: !override\s+- "15443:8443"/);
   const demoAuthConfiguration = JSON.stringify({
     environment: demoEnvironment,
     secrets: demo.secrets,

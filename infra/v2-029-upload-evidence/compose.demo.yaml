@@ -43,9 +43,11 @@ services:
 
   variant-cache:
     ports: !override
-      - "14443:8443"
+      - "15443:8443"
 
 secrets:
+  core_google_maps_api_key:
+    file: ${ZAPNA_PHASE1_DEMO_GOOGLE_MAPS_API_KEY_FILE:?absolute real Google key path required for demo journey}
   auth_otp_demo_code:
     file: ${ZAPNA_PHASE1_DEMO_OTP_CODE_FILE:?absolute demo secret path required}
   auth_otp_demo_phone_e164s:
