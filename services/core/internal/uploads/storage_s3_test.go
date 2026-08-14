@@ -140,6 +140,74 @@ func TestS3StorageCreatesOpaquePendingReferenceAndPolicyBoundPostTarget(t *testi
 	}
 }
 
+func TestS3StorageRewritesSignedPostToTheConfiguredPublicEdge(t *testing.T) {
+	keyring := mustStorageReferenceKeyring(t,
+		storageReferenceKey{ID: "primary", Material: bytes.Repeat([]byte{0x41}, 32)},
+	)
+	presigner := &recordingPostPresigner{
+		result: &s3.PresignedPostRequest{
+			URL:    "https://storage-ingress:8333/zapna-private-uploads",
+			Values: map[string]string{"policy": "opaque-policy", "x-amz-signature": "opaque-signature"},
+		},
+	}
+	storage, err := newS3Storage(
+		S3StorageConfig{
+			Region:          "ap-south-1",
+			Bucket:          "zapna-private-uploads",
+			KMSKeyID:        "openbao/transit/zapna-uploads",
+			RawPrefix:       "raw",
+			VariantPrefix:   "variants",
+			TransferTTL:     10 * time.Minute,
+			Environment:     "staging",
+			Endpoint:        "https://storage-ingress:8333",
+			AddressingStyle: S3AddressingPath,
+			PublicBaseURL:   "https://images.example.test",
+		},
+		nil,
+		presigner,
+		keyring,
+		bytes.NewReader(bytes.Repeat([]byte{0x52}, 32)),
+		time.Now,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	referenceContext := storageReferenceContext{
+		Scope: Scope{
+			TenantID: "11111111-1111-4111-8111-111111111111",
+			StoreID:  "22222222-2222-4222-8222-222222222222",
+			OutletID: "33333333-3333-4333-8333-333333333333",
+		},
+		UploadID: "44444444-4444-4444-8444-444444444444",
+		Kind:     KindStockSheet,
+		Phase:    storageReferencePending,
+	}
+	sealed, err := storage.CreatePendingReference(context.Background(), referenceContext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := storage.SignTransferTarget(context.Background(), referenceContext, sealed, uploadTransferConstraints{
+		ContentType: MIMETextCSV,
+		SizeBytes:   17,
+		SHA256:      strings.Repeat("ab", 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.URL != "https://images.example.test/zapna-private-uploads" {
+		t.Fatalf("public transfer URL = %q", target.URL)
+	}
+
+	presigner.result.URL = "https://attacker.example/zapna-private-uploads"
+	if _, err := storage.SignTransferTarget(context.Background(), referenceContext, sealed, uploadTransferConstraints{
+		ContentType: MIMETextCSV,
+		SizeBytes:   17,
+		SHA256:      strings.Repeat("ab", 32),
+	}); !errors.Is(err, errS3StorageOperation) {
+		t.Fatalf("mismatched presigner origin error = %v", err)
+	}
+}
+
 func TestS3KMSAuthorityRequiresExactCanonicalConfiguredIdentifier(t *testing.T) {
 	config := S3StorageConfig{
 		KMSKeyID:    "openbao/transit/zapna-uploads",

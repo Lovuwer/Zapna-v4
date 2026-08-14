@@ -747,6 +747,8 @@ services:
     depends_on:
       core:
         condition: service_healthy
+      storage-ingress:
+        condition: service_healthy
     entrypoint: ["/bin/sh", "/opt/zapna/run-cache.sh"]
     environment:
       ZAPNA_CORE_UPLOAD_PUBLIC_BASE_URL: *zapna-upload-public-base-url
@@ -790,6 +792,7 @@ services:
         aliases:
           - images.example.test
       variant-origin:
+      storage-client:
       auth:
     restart: unless-stopped
 

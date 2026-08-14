@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -716,6 +717,10 @@ func (storage *s3Storage) SignTransferTarget(
 	if err != nil || result == nil || result.URL == "" || len(result.Values) == 0 {
 		return signedTransferTarget{}, fmt.Errorf("%w: sign post target", errS3StorageOperation)
 	}
+	transferURL, err := publicS3TransferURL(result.URL, storage.config.Endpoint, storage.config.PublicBaseURL)
+	if err != nil {
+		return signedTransferTarget{}, fmt.Errorf("%w: public post target", errS3StorageOperation)
+	}
 	fields := make(map[string]string, len(result.Values))
 	for key, value := range result.Values {
 		fields[key] = value
@@ -735,8 +740,55 @@ func (storage *s3Storage) SignTransferTarget(
 		fields[key] = value
 	}
 	return signedTransferTarget{
-		URL:       result.URL,
+		URL:       transferURL,
 		Fields:    fields,
 		ExpiresAt: storage.now().UTC().Add(storage.config.TransferTTL),
 	}, nil
+}
+
+func publicS3TransferURL(signedURL, endpoint, publicBaseURL string) (string, error) {
+	if publicBaseURL == "" {
+		return signedURL, nil
+	}
+	signed, err := url.Parse(signedURL)
+	if err != nil {
+		return "", errS3StorageOperation
+	}
+	internal, err := url.Parse(endpoint)
+	if err != nil {
+		return "", errS3StorageOperation
+	}
+	public, err := url.Parse(publicBaseURL)
+	if err != nil {
+		return "", errS3StorageOperation
+	}
+	if signed.Scheme != internal.Scheme ||
+		!strings.EqualFold(signed.Host, internal.Host) ||
+		signed.User != nil ||
+		signed.Fragment != "" ||
+		signed.RawPath != "" ||
+		internal.User != nil ||
+		internal.RawQuery != "" ||
+		internal.Fragment != "" ||
+		internal.RawPath != "" ||
+		public.User != nil ||
+		public.RawQuery != "" ||
+		public.Fragment != "" ||
+		public.RawPath != "" {
+		return "", errS3StorageOperation
+	}
+	internalPath := strings.TrimSuffix(internal.Path, "/")
+	if internalPath != "" && signed.Path != internalPath && !strings.HasPrefix(signed.Path, internalPath+"/") {
+		return "", errS3StorageOperation
+	}
+	relativePath := strings.TrimPrefix(signed.Path, internalPath)
+	if relativePath == "" {
+		relativePath = "/"
+	}
+	if !strings.HasPrefix(relativePath, "/") {
+		return "", errS3StorageOperation
+	}
+	public.Path = strings.TrimSuffix(public.Path, "/") + relativePath
+	public.RawQuery = signed.RawQuery
+	return public.String(), nil
 }
