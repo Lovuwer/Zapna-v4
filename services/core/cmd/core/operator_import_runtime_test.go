@@ -133,6 +133,9 @@ func TestOperatorImportPublicResolverChecksCapabilityBeforeAuthoritativeOutlet(t
 	if reader.calls != 1 || security.Object.StoreID != storeID || security.Object.OutletID != outletID {
 		t.Fatalf("security = %#v, authority calls = %d", security, reader.calls)
 	}
+	if session.request.ClientSurface != authstepup.OperatorWebClientSurface {
+		t.Fatalf("route auth client surface = %q, want %q", session.request.ClientSurface, authstepup.OperatorWebClientSurface)
+	}
 	reader.snapshot = commercialconfig.CurrentSnapshot{}
 	if _, err := resolver(request, record); err == nil || err.Error() != "object.not_found" {
 		t.Fatalf("missing outlet error = %v, want concealed not found", err)
