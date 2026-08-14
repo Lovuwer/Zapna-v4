@@ -123,7 +123,7 @@ services:
       - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
       - ./lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
     healthcheck:
-      test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert wget -q -O - https://kratos:4434/health/ready >/dev/null"]
+      test: ["CMD", "env", "SSL_CERT_FILE=/run/secrets/internal_ca_cert", "wget", "-q", "-O", "/dev/null", "https://kratos:4433/health/ready"]
       interval: 5s
       timeout: 3s
       retries: 40
@@ -345,7 +345,7 @@ services:
       - ./storage-ingress/start-drain-test.sh:/usr/local/bin/start-drain-test.sh:ro
       - ./storage-ingress/stop-drain-test.sh:/usr/local/bin/stop-drain-test.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz"]
+      test: ["CMD", "env", "SSL_CERT_FILE=/run/secrets/internal_ca_cert", "wget", "-q", "--spider", "https://storage-ingress:8333/healthz"]
       interval: 5s
       timeout: 3s
       retries: 30

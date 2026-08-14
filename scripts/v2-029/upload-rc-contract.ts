@@ -65,9 +65,25 @@ export type UploadRCDeploymentSecretName = keyof typeof uploadRCDeploymentSecret
 export const uploadRCS3Endpoint = "https://storage-ingress:8333";
 export const uploadRCCoreSyntheticRuntimeEnvironment = "ZAPNA_CORE_UPLOAD_SYNTHETIC_RUNTIME";
 
+export const uploadRCKratosHealthcheck = [
+  "CMD",
+  "env",
+  "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+  "wget",
+  "-q",
+  "-O",
+  "/dev/null",
+  "https://kratos:4433/health/ready",
+] as const;
+
 export const uploadRCStorageIngressHealthcheck = [
-  "CMD-SHELL",
-  "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz",
+  "CMD",
+  "env",
+  "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+  "wget",
+  "-q",
+  "--spider",
+  "https://storage-ingress:8333/healthz",
 ] as const;
 
 export const uploadRCSeaweedHealthcheck = [

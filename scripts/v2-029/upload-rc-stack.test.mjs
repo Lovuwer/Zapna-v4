@@ -22,7 +22,7 @@ const stripTypesLoader = `
 register(`data:text/javascript,${encodeURIComponent(stripTypesLoader)}`, import.meta.url);
 
 const { verifyComposeModel } = await import("./upload-rc-stack.ts");
-const { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } = await import("./upload-rc-contract.ts");
+const { uploadRCCaddyFailureMarker, uploadRCCoreSyntheticRuntimeEnvironment, uploadRCDeploymentSecretEnvironment, uploadRCImages, uploadRCKratosHealthcheck, uploadRCProductionServices, uploadRCRequiredServices, uploadRCS3Endpoint, uploadRCSeaweedHealthcheck, uploadRCServiceSecretMounts, uploadRCStorageIngressHealthcheck } = await import("./upload-rc-contract.ts");
 const { uploadRCSeaweedPatchedImage } = await import("./upload-rc-seaweed-patch.ts");
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -30,6 +30,7 @@ const cliPath = join(repoRoot, "scripts/v2-029/upload-rc-stack.ts");
 const activeComposePath = join(repoRoot, "infra/v2-029-upload-evidence/compose.yaml");
 const digest = `sha256:${"a".repeat(64)}`;
 const storageIngressHealthcheck = [...uploadRCStorageIngressHealthcheck];
+const kratosHealthcheck = [...uploadRCKratosHealthcheck];
 const seaweedHealthcheck = [...uploadRCSeaweedHealthcheck];
 
 function service(image, networks) {
@@ -64,6 +65,7 @@ function validComposeModel() {
       image: uploadRCImages.kratos,
       entrypoint: ["/bin/sh", "/opt/zapna/run-kratos.sh"],
       command: ["serve"],
+      healthcheck: { test: kratosHealthcheck },
       secrets: ["kratos_database_password", "kratos_cookie_secret", "kratos_cipher_secret", "kratos_tls_cert", "kratos_tls_key", "internal_ca_cert"],
       depends_on: { "kratos-migrate": { condition: "service_completed_successfully" } },
     },
@@ -483,8 +485,23 @@ function failedRuleIDs(model) {
 
 test("deployment secret environment contract stays canonical and shared", () => {
   assert.deepEqual(uploadRCStorageIngressHealthcheck, [
-    "CMD-SHELL",
-    "SSL_CERT_FILE=/run/secrets/internal_ca_cert exec wget -q --spider https://storage-ingress:8333/healthz",
+    "CMD",
+    "env",
+    "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+    "wget",
+    "-q",
+    "--spider",
+    "https://storage-ingress:8333/healthz",
+  ]);
+  assert.deepEqual(uploadRCKratosHealthcheck, [
+    "CMD",
+    "env",
+    "SSL_CERT_FILE=/run/secrets/internal_ca_cert",
+    "wget",
+    "-q",
+    "-O",
+    "/dev/null",
+    "https://kratos:4433/health/ready",
   ]);
   assert.deepEqual(uploadRCDeploymentSecretEnvironment, {
     upload_s3_credentials: "ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE",
@@ -852,6 +869,7 @@ const mutations = [
   ["missing healthcheck", "service.healthcheck_required", (model) => { delete model.services.clamd.healthcheck; }],
   ["disabled healthcheck", "service.healthcheck_required", (model) => { model.services.clamd.healthcheck = { disable: true }; }],
   ["storage ingress healthcheck that bypasses the pinned TLS probe", "storage_ingress.healthcheck_contract", (model) => { model.services["storage-ingress"].healthcheck.test = ["CMD", "wget", "--no-check-certificate", "https://storage-ingress:8333/healthz"]; }],
+  ["Kratos healthcheck that leaks shell child PID accounting", "kratos.healthcheck_contract", (model) => { model.services.kratos.healthcheck.test = ["CMD-SHELL", "SSL_CERT_FILE=/run/secrets/internal_ca_cert wget -q -O - https://kratos:4433/health/ready >/dev/null"]; }],
   ["published core listener", "core.listener_contract", (model) => { model.services.core.ports = ["8443:8443"]; }],
   ["missing private core listener", "core.listener_contract", (model) => { model.services.core.expose = ["8080"]; }],
   ["profile-gated production core", "core.listener_contract", (model) => { model.services.core.profiles = ["verification"]; }],
@@ -1000,6 +1018,7 @@ test("Task 2 source configuration pins TLS-only SeaweedFS, bounded Caddy ingress
   assert.deepEqual(compose.services.openbao.networks, ["kms"]);
   assert.deepEqual(new Set(compose.services["storage-ingress"].secrets), new Set(["storage_ingress_tls_cert", "storage_ingress_tls_key", "internal_ca_cert"]));
   assert.deepEqual(compose.services["storage-ingress"].healthcheck.test, storageIngressHealthcheck);
+  assert.deepEqual(compose.services.kratos.healthcheck.test, kratosHealthcheck);
   for (const name of ["postgres", "openbao", "seaweed", "storage-ingress", "clamd", "core", "variant-cache"]) {
     assert.equal(compose.services[name].restart, "unless-stopped", name);
   }

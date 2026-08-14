@@ -2,6 +2,7 @@ import {
   uploadRCProductionServices,
   uploadRCRequiredServices,
   uploadRCImages,
+  uploadRCKratosHealthcheck,
   uploadRCS3Endpoint,
   uploadRCServiceSecretMounts,
   uploadRCSeaweedHealthcheck,
@@ -119,6 +120,12 @@ const rules: Rule[] = [
     evaluate: ({ services }) => entries(services)
       .filter(([, service]) => !validHealthcheck(service.healthcheck))
       .map(([name]) => name),
+  },
+  {
+    id: "kratos.healthcheck_contract",
+    evaluate: ({ services }) => JSON.stringify(objectAt(services.kratos, "healthcheck")?.test) === JSON.stringify(uploadRCKratosHealthcheck)
+      ? []
+      : ["kratos"],
   },
   {
     id: "storage_ingress.healthcheck_contract",
