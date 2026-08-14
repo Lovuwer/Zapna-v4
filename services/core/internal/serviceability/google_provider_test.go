@@ -124,45 +124,57 @@ func TestGoogleLocationProviderPlaceDetailsReturnsEditableIndianAddress(t *testi
 func TestGoogleLocationProviderReverseGeocodesConfirmedPin(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet ||
-			!strings.HasPrefix(r.URL.Path, "/v4/geocode/location/9.5916,76.5222") {
-			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
-		}
-		if r.URL.Query().Get("languageCode") != "en" || r.URL.Query().Get("regionCode") != "in" {
-			t.Fatalf("unexpected query %s", r.URL.RawQuery)
-		}
-		if got := r.Header.Get("X-Goog-FieldMask"); got != googleReverseGeocodeFieldMask {
-			t.Fatalf("field mask = %q", got)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-		  "results": [{
-		    "placeId": "ChIJpin",
-		    "formattedAddress": "Kanjikuzhy, Kottayam, Kerala 686004, India",
-		    "location": {"latitude": 9.5916, "longitude": 76.5222},
-		    "addressComponents": [
-		      {"longText":"Kanjikuzhy","shortText":"Kanjikuzhy","types":["sublocality_level_1","political"]},
-		      {"longText":"Kottayam","shortText":"Kottayam","types":["locality","political"]},
-		      {"longText":"Kerala","shortText":"KL","types":["administrative_area_level_1","political"]},
-		      {"longText":"India","shortText":"IN","types":["country","political"]},
-		      {"longText":"686004","shortText":"686004","types":["postal_code"]}
-		    ]
-		  }]
-		}`))
-	}))
-	defer server.Close()
+	const place = `{
+	  "placeId": "ChIJpin",
+	  "formattedAddress": "Kanjikuzhy, Kottayam, Kerala 686004, India",
+	  "location": {"latitude": 9.5916, "longitude": 76.5222},
+	  "addressComponents": [
+	    {"longText":"Kanjikuzhy","shortText":"Kanjikuzhy","types":["sublocality_level_1","political"]},
+	    {"longText":"Kottayam","shortText":"Kottayam","types":["locality","political"]},
+	    {"longText":"Kerala","shortText":"KL","types":["administrative_area_level_1","political"]},
+	    {"longText":"India","shortText":"IN","types":["country","political"]},
+	    {"longText":"686004","shortText":"686004","types":["postal_code"]}
+	  ]
+	}`
+	for _, testCase := range []struct {
+		name string
+		body string
+	}{
+		{name: "live v4 array", body: `[` + place + `]`},
+		{name: "legacy results envelope", body: `{"results":[` + place + `]}`},
+	} {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
 
-	provider := googleProviderForTest(t, server)
-	result, err := provider.ReverseGeocode(context.Background(), ReverseGeocodeRequest{
-		LatitudeE7: 95916000, LongitudeE7: 765222000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.ProviderPlaceID != "ChIJpin" || result.AddressLine1 != "Kanjikuzhy" ||
-		result.City != "Kottayam" || result.PostalCode != "686004" {
-		t.Fatalf("unexpected reverse result %#v", result)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet ||
+					!strings.HasPrefix(r.URL.Path, "/v4/geocode/location/9.5916,76.5222") {
+					t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				if r.URL.Query().Get("languageCode") != "en" || r.URL.Query().Get("regionCode") != "in" {
+					t.Fatalf("unexpected query %s", r.URL.RawQuery)
+				}
+				if got := r.Header.Get("X-Goog-FieldMask"); got != googleReverseGeocodeFieldMask {
+					t.Fatalf("field mask = %q", got)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(testCase.body))
+			}))
+			defer server.Close()
+
+			provider := googleProviderForTest(t, server)
+			result, err := provider.ReverseGeocode(context.Background(), ReverseGeocodeRequest{
+				LatitudeE7: 95916000, LongitudeE7: 765222000,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.ProviderPlaceID != "ChIJpin" || result.AddressLine1 != "Kanjikuzhy" ||
+				result.City != "Kottayam" || result.PostalCode != "686004" {
+				t.Fatalf("unexpected reverse result %#v", result)
+			}
+		})
 	}
 }
 

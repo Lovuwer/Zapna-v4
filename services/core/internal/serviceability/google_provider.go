@@ -234,19 +234,17 @@ func (provider *GoogleLocationProvider) ReverseGeocode(
 	query.Set("languageCode", "en")
 	query.Set("regionCode", "in")
 	endpoint.RawQuery = query.Encode()
-	var response struct {
-		Results []googlePlacePayload `json:"results"`
-	}
+	var response googleReverseGeocodePayload
 	if err := provider.executeJSON(
 		ctx, http.MethodGet, endpoint.String(), nil,
 		googleReverseGeocodeFieldMask, &response,
 	); err != nil {
 		return ResolvedPlace{}, err
 	}
-	if len(response.Results) == 0 {
+	if len(response) == 0 {
 		return ResolvedPlace{}, ErrLocationProviderResponse
 	}
-	return resolvedGooglePlace(response.Results[0])
+	return resolvedGooglePlace(response[0])
 }
 
 type googlePlacePayload struct {
@@ -255,6 +253,25 @@ type googlePlacePayload struct {
 	FormattedAddress  string                   `json:"formattedAddress"`
 	Location          *googleLocation          `json:"location"`
 	AddressComponents []googleAddressComponent `json:"addressComponents"`
+}
+
+type googleReverseGeocodePayload []googlePlacePayload
+
+func (response *googleReverseGeocodePayload) UnmarshalJSON(raw []byte) error {
+	var direct []googlePlacePayload
+	if err := json.Unmarshal(raw, &direct); err == nil {
+		*response = direct
+		return nil
+	}
+
+	var envelope struct {
+		Results []googlePlacePayload `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	*response = envelope.Results
+	return nil
 }
 
 type googleLocation struct {
