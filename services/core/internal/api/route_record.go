@@ -1391,7 +1391,7 @@ func operatorFulfilmentWindowTemplatesReadRouteRecord() RouteRecord {
 	record.Example = map[string]any{"templates": []any{}}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
-	record.ObjectPredicate = "authenticated operator store and outlet scope"
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
 	record.RateLimitPolicyKey = "catalog.read.default.v1"
 	record.AuditEvent = "operator.fulfilment_window_templates.read"
 	record.ErrorCodes = []string{
@@ -1426,7 +1426,7 @@ func operatorFulfilmentWindowTemplateCreateRouteRecord() RouteRecord {
 	}
 	record.AuthAdapter = "ZapnaAuthAdapter"
 	record.TenantSource = TenantSourceJWTMembership
-	record.ObjectPredicate = "authenticated owner store and outlet scope"
+	record.ObjectPredicate = PredicateOperatorTenantMembershipRoute
 	record.IdempotencyScope = "operator.fulfilment_window_templates.create"
 	record.IdempotencyStrategy = IdempotencyStrategyStoredResponse
 	record.RateLimitPolicyKey = "admin.high_risk.default.v1"
