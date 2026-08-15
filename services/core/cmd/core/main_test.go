@@ -1637,6 +1637,60 @@ func TestProductionStepUpChallengeGatesFailClosedWithoutAuthoritativeRiskAndProo
 	}
 }
 
+func TestDevelopmentDemoStepUpPhoneRiskSourceAllowsOnlyMissingDemoRisk(t *testing.T) {
+	input := authstepup.StepUpChallengeRiskInput{
+		ActorID:   "11111111-1111-4111-8111-111111111111",
+		ActorType: authstepup.ActorTypeTenantMember,
+		RequestID: "22222222-2222-4222-8222-222222222222",
+	}
+	missing := authstepup.PhoneRisk{
+		PhoneHMAC:     []byte(strings.Repeat("b", 32)),
+		State:         authstepup.PhoneRiskStateProviderUnknown,
+		LastCheckedAt: time.Now().UTC(),
+	}
+	source := developmentDemoStepUpPhoneRiskSource{
+		Base: fakeProductionPhoneRiskSource{risk: missing, found: true},
+	}
+	risk, found, err := source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk missing demo risk: %v", err)
+	}
+	if !found ||
+		risk.State != authstepup.PhoneRiskStateClear ||
+		risk.Source != authstepup.PhoneRiskSourceManual ||
+		len(risk.Reasons) != 1 ||
+		risk.Reasons[0] != "none" {
+		t.Fatalf("demo missing-risk decision = %#v, found=%t", risk, found)
+	}
+
+	authoritativeUnknown := missing
+	authoritativeUnknown.Source = authstepup.PhoneRiskSourceProviderOutage
+	authoritativeUnknown.Reasons = []string{"provider_unknown"}
+	source.Base = fakeProductionPhoneRiskSource{risk: authoritativeUnknown, found: true}
+	risk, found, err = source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk authoritative unknown: %v", err)
+	}
+	if !found ||
+		risk.State != authstepup.PhoneRiskStateProviderUnknown ||
+		risk.Source != authstepup.PhoneRiskSourceProviderOutage {
+		t.Fatalf("authoritative provider risk was weakened: %#v, found=%t", risk, found)
+	}
+
+	locked := missing
+	locked.State = authstepup.PhoneRiskStateBlocklisted
+	locked.Source = authstepup.PhoneRiskSourceManual
+	locked.Reasons = []string{"blocklisted"}
+	source.Base = fakeProductionPhoneRiskSource{risk: locked, found: true}
+	risk, found, err = source.LookupActorPhoneRisk(context.Background(), input)
+	if err != nil {
+		t.Fatalf("LookupActorPhoneRisk locked risk: %v", err)
+	}
+	if !found || risk.State != authstepup.PhoneRiskStateBlocklisted {
+		t.Fatalf("locked phone risk was weakened: %#v, found=%t", risk, found)
+	}
+}
+
 func TestProductionStepUpCapabilitySourceRequiresScopedDatabase(t *testing.T) {
 	var _ authstepup.TargetCapabilitySource = productionStepUpCapabilitySource{}
 	source := productionStepUpCapabilitySource{}

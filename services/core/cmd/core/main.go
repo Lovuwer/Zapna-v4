@@ -2252,6 +2252,10 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 		pool.Close()
 		return nil
 	}
+	var phoneRiskSource productionStepUpPhoneRiskSource = productionStepUpPhoneRiskStore{DB: pool}
+	if config.AuthOTPDemoEnabled {
+		phoneRiskSource = developmentDemoStepUpPhoneRiskSource{Base: phoneRiskSource}
+	}
 	return &authstepup.StepUpChallengeService{
 		AdapterContext: &authstepup.AdapterContextService{
 			Store:               store,
@@ -2271,7 +2275,7 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 			Peppers:  peppers,
 			Now:      func() time.Time { return time.Now().UTC() },
 		}},
-		RiskChecker: productionStepUpChallengeRiskChecker{PhoneRiskSource: productionStepUpPhoneRiskStore{DB: pool}, Readiness: config.Readiness},
+		RiskChecker: productionStepUpChallengeRiskChecker{PhoneRiskSource: phoneRiskSource, Readiness: config.Readiness},
 		ProofGate:   productionStepUpChallengeProofGate{Readiness: config.Readiness},
 		ProofEvidenceVerifier: authstepup.CompositeStepUpProofEvidenceVerifier{Verifiers: []authstepup.StepUpProofEvidenceVerifier{
 			authstepup.OTPVerifiedHandoffProofEvidenceVerifier{
@@ -2486,6 +2490,33 @@ type productionStepUpChallengeRiskChecker struct {
 
 type productionStepUpPhoneRiskSource interface {
 	LookupActorPhoneRisk(context.Context, authstepup.StepUpChallengeRiskInput) (authstepup.PhoneRisk, bool, error)
+}
+
+type developmentDemoStepUpPhoneRiskSource struct {
+	Base productionStepUpPhoneRiskSource
+}
+
+func (s developmentDemoStepUpPhoneRiskSource) LookupActorPhoneRisk(
+	ctx context.Context,
+	input authstepup.StepUpChallengeRiskInput,
+) (authstepup.PhoneRisk, bool, error) {
+	if s.Base == nil {
+		return authstepup.PhoneRisk{}, false, errors.New("demo step-up phone risk source unavailable")
+	}
+	risk, found, err := s.Base.LookupActorPhoneRisk(ctx, input)
+	if err != nil || !found {
+		return risk, found, err
+	}
+	if len(risk.PhoneHMAC) == sha256.Size &&
+		risk.State == authstepup.PhoneRiskStateProviderUnknown &&
+		risk.Source == "" &&
+		len(risk.Reasons) == 0 &&
+		risk.EffectiveUntil.IsZero() {
+		risk.State = authstepup.PhoneRiskStateClear
+		risk.Reasons = []string{"none"}
+		risk.Source = authstepup.PhoneRiskSourceManual
+	}
+	return risk, true, nil
 }
 
 type productionStepUpPhoneRiskStore struct {
