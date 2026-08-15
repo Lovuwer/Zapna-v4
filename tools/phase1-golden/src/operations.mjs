@@ -464,6 +464,20 @@ async function refreshOwnerSession(context, client) {
   assertEqual(refreshed.actor_id, context.run.identifiers.owner_actor_id, "refreshed owner actor");
   assertEqual(refreshed.tenant_id, context.run.identifiers.tenant_id, "refreshed owner tenant");
   context.run.identifiers.owner_device_binding_id = refreshed.device_binding_id;
+  await persistBootstrapSession(context, "owner");
+}
+
+async function persistBootstrapSession(context, actor) {
+  const files = context.config.bootstrap?.session_files?.[actor];
+  if (!files) return;
+  for (const [kind, secretName] of Object.entries({
+    cookie: `${actor}.cookie`,
+    device_proof: `${actor}.device-proof`,
+    bearer: `${actor}.bearer`,
+  })) {
+    if (!files[kind] || !await context.secrets.has(secretName)) continue;
+    await context.secrets.writePath(files[kind], await context.secrets.read(secretName));
+  }
 }
 
 export function recentSessionRefreshRequired(error) {

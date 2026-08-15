@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { AndroidGoldenDriver } from "./android.mjs";
 import { safeProblemMessage } from "./http.mjs";
 import { HumanInputRequired } from "./prompt.mjs";
+import { SecretStore } from "./secret-store.mjs";
 import {
   buildReviewBatch,
   readCatalogPreview,
@@ -419,6 +420,17 @@ test("catalog approval refreshes only for stale recent-session authority", () =>
   ]) {
     assert.equal(recentSessionRefreshRequired({ code }), false, code);
   }
+});
+
+test("private session refresh atomically updates a bootstrap source file", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "zapna-golden-secret-"));
+  const privateRoot = path.join(root, "private");
+  const source = path.join(root, "owner-cookie");
+  const secrets = new SecretStore(privateRoot);
+  await secrets.init();
+  await secrets.writePath(source, "first-session");
+  await secrets.writePath(source, "refreshed-session");
+  assert.equal((await readFile(source, "utf8")).trim(), "refreshed-session");
 });
 
 test("catalog review supplies deterministic operator provenance when the preview omits it", () => {

@@ -32,6 +32,16 @@ export class SecretStore {
     return file;
   }
 
+  async writePath(file, value) {
+    if (!path.isAbsolute(file)) throw new Error("secret output paths must be absolute");
+    const temporary = `${file}.${process.pid}.tmp`;
+    await writeFile(temporary, `${String(value).trim()}\n`, { mode: 0o600 });
+    await privateMode(temporary, 0o600);
+    await rename(temporary, file);
+    await privateMode(file, 0o600);
+    return file;
+  }
+
   async has(name) {
     try {
       await this.read(name);
