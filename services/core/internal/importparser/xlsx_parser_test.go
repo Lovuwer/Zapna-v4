@@ -118,6 +118,81 @@ func TestXLSXExcelizeGeneratedSafeTableUsesStandardRelativeRelationship(t *testi
 	}
 }
 
+func TestXLSXBenignDrawingAndPersonMetadataDoesNotRejectPilotWorkbook(t *testing.T) {
+	fixture := generatedXLSXFixture(t, xlsxFixtureSpec{
+		sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+		extraEntries: map[string]string{
+			"xl/worksheets/_rels/sheet1.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+			"xl/drawings/drawing1.xml":            `<?xml version="1.0" encoding="UTF-8"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>`,
+			"xl/persons/person.xml":               `<?xml version="1.0" encoding="UTF-8"?><personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"/>`,
+		},
+		extraContentTypes: `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/><Override PartName="/xl/persons/person.xml" ContentType="application/vnd.ms-excel.person+xml"/>`,
+		extraWorkbookRels: `<Relationship Id="rIdPerson" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml"/>`,
+	})
+
+	result, consumer, err := parseXLSXFixture(t, fixture, DefaultParserLimits())
+	if err != nil || result.RowCountStaged != 1 || len(consumer.rows) != 1 || !consumer.committed || consumer.aborted {
+		t.Fatalf("benign metadata result=%#v consumer=%#v err=%v", result, consumer, err)
+	}
+}
+
+func TestXLSXBenignMetadataRelationshipsRemainNarrowlyBound(t *testing.T) {
+	drawingEntry := map[string]string{
+		"xl/drawings/drawing1.xml": `<?xml version="1.0" encoding="UTF-8"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>`,
+	}
+	personEntry := map[string]string{
+		"xl/persons/person.xml": `<?xml version="1.0" encoding="UTF-8"?><personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments"/>`,
+	}
+	drawingContentType := `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`
+	personContentType := `<Override PartName="/xl/persons/person.xml" ContentType="application/vnd.ms-excel.person+xml"/>`
+	drawingRelationship := `<Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>`
+	personRelationship := `<Relationship Id="rIdPerson" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="persons/person.xml"/>`
+
+	tests := map[string]xlsxFixtureSpec{
+		"drawing must originate from worksheet": {
+			sheets:            []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries:      drawingEntry,
+			extraContentTypes: drawingContentType,
+			extraWorkbookRels: `<Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="drawings/drawing1.xml"/>`,
+		},
+		"person must originate from workbook": {
+			sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries: map[string]string{
+				"xl/worksheets/_rels/sheet1.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPerson" Type="http://schemas.microsoft.com/office/2017/10/relationships/person" Target="../persons/person.xml"/></Relationships>`,
+				"xl/persons/person.xml":               personEntry["xl/persons/person.xml"],
+			},
+			extraContentTypes: personContentType,
+		},
+		"drawing formula remains unsafe": {
+			sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries: map[string]string{
+				"xl/worksheets/_rels/sheet1.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + drawingRelationship + `</Relationships>`,
+				"xl/drawings/drawing1.xml":            `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><formula>1+1</formula></xdr:wsDr>`,
+			},
+			extraContentTypes: drawingContentType,
+		},
+		"person DDE metadata remains unsafe": {
+			sheets:            []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries:      map[string]string{"xl/persons/person.xml": `<personList><ddeValue>synthetic</ddeValue></personList>`},
+			extraContentTypes: personContentType,
+			extraWorkbookRels: personRelationship,
+		},
+		"drawing content type remains exact": {
+			sheets: []xlsxFixtureSheet{{name: "Stock", rows: [][]string{{"ItemDesc"}, {"Tea"}}}},
+			extraEntries: map[string]string{
+				"xl/worksheets/_rels/sheet1.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + drawingRelationship + `</Relationships>`,
+				"xl/drawings/drawing1.xml":            drawingEntry["xl/drawings/drawing1.xml"],
+			},
+			extraContentTypes: `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`,
+		},
+	}
+	for name, spec := range tests {
+		t.Run(name, func(t *testing.T) {
+			assertPreflightUnsafeXLSX(t, generatedXLSXFixture(t, spec))
+		})
+	}
+}
+
 func TestXLSXXMLLimitAndNestingDepthFailClosed(t *testing.T) {
 	hugeXML := `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>` + strings.Repeat("x", 16*1024*1024+1) + `</t></is></c></row></sheetData></worksheet>`
 	assertUnsafeXLSX(t, generatedXLSXFixture(t, xlsxFixtureSpec{sheets: []xlsxFixtureSheet{{name: "Stock", xml: hugeXML}}}))
