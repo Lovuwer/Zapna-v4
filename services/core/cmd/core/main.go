@@ -1215,6 +1215,10 @@ func newProductionOTPService(
 		log.Printf("V2-026 OTP provider unavailable")
 		return nil
 	}
+	_, demoDailyProfile := otpTransport.(*authstepup.DemoOTPTransport)
+	if demoDailyProfile {
+		log.Printf("V2-026 OTP demo daily rate-limit profile enabled")
+	}
 	hasher, err := authstepup.NewReferenceHasher([]byte(config.AuthReferenceHMACSecret))
 	if err != nil {
 		log.Printf("V2-026 OTP reference authority unavailable")
@@ -1268,7 +1272,7 @@ func newProductionOTPService(
 				PrimaryIsFallback: true,
 				Peppers:           newProductionAuthPepperProvider(config.AuthReferenceHMACSecret),
 			},
-			DemoDailyProfile: config.AuthOTPDemoEnabled,
+			DemoDailyProfile: demoDailyProfile,
 		},
 		RiskStore:           runtimeStore,
 		AccountResolver:     runtimeStore,

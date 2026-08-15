@@ -2669,6 +2669,29 @@ func TestProductionOTPServiceStartsBeforePilotTenantAndCustomerRegistrationFails
 	}
 }
 
+func TestProductionOTPServiceBindsDemoDailyLimitToDemoTransport(t *testing.T) {
+	service := newProductionOTPService(runtimeConfig{
+		Environment:                 "staging",
+		AuthReferenceHMACSecret:     strings.Repeat("h", 32),
+		AuthOTPDemoEnabled:          true,
+		AuthOTPDemoCode:             "123456",
+		AuthOTPDemoPhoneE164s:       []string{"+919999000001"},
+		KratosPublicURL:             "https://kratos.example.test",
+		KratosAdminURL:              "https://kratos-admin.example.test",
+		KratosAdminBearerToken:      "kratos-admin-test",
+		OwnerSignupKratosSchemaID:   "zapna-phone",
+		OwnerSignupKratosPhoneTrait: "phone",
+	}, new(pgxpool.Pool), &authstepup.DeviceBindingEnrollmentService{})
+	otp, ok := service.(*authstepup.OTPService)
+	if !ok {
+		t.Fatalf("service type = %T", service)
+	}
+	rateLimiter, ok := otp.RateLimiter.(authstepup.OTPRateLimitEvaluator)
+	if !ok || !rateLimiter.DemoDailyProfile {
+		t.Fatalf("rate limiter = %#v, want demo daily profile", otp.RateLimiter)
+	}
+}
+
 func TestServeShutsDownWhenContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	server := newHTTPServer("127.0.0.1:0", http.NewServeMux())
