@@ -6,7 +6,12 @@ import { test } from "node:test";
 import { AndroidGoldenDriver } from "./android.mjs";
 import { safeProblemMessage } from "./http.mjs";
 import { HumanInputRequired } from "./prompt.mjs";
-import { buildReviewBatch, readCatalogPreview, subtractFixedQuantity } from "./operations.mjs";
+import {
+  buildReviewBatch,
+  readCatalogPreview,
+  recentSessionRefreshRequired,
+  subtractFixedQuantity,
+} from "./operations.mjs";
 import { assertSafeRecord, safeError } from "./redaction.mjs";
 import { goldenHelp, loadConfig, parseCommonArgs } from "./config.mjs";
 import { disposableResourceNames } from "./local-postgres.mjs";
@@ -396,6 +401,24 @@ test("catalog review treats an omitted duplicate-candidate list as no duplicates
     previewRow("a", 4, "00000000-0000-4000-8000-000000000003", "sha256:3", "3.000"),
   ]);
   assert.equal(sampled.accepted.length, 3);
+});
+
+test("catalog approval refreshes only for stale recent-session authority", () => {
+  for (const code of [
+    "auth.step_up_required",
+    "auth.session_expired",
+    "auth.session_missing",
+    "auth.device_binding_failed",
+  ]) {
+    assert.equal(recentSessionRefreshRequired({ code }), true, code);
+  }
+  for (const code of [
+    "auth.rate_limited",
+    "catalog_import.approval_required",
+    "auth.step_up_target_not_owned",
+  ]) {
+    assert.equal(recentSessionRefreshRequired({ code }), false, code);
+  }
 });
 
 test("catalog review supplies deterministic operator provenance when the preview omits it", () => {

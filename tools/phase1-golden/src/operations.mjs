@@ -380,28 +380,32 @@ async function reviewAndPublish(context, client) {
   context.run.identifiers.identity_binding_set_hash = reviewed.data.identity_binding_set_hash;
   const reviewedPreview = await readCatalogPreview(client, runID, headers, { rows: false });
   assertEqual(reviewedPreview.runVersion, reviewed.data.run_version, "reviewed catalog run version");
-  if (context.config.authority?.operator_step_up_mode === "recent_session") {
-    await context.secrets.write(
-      "owner.device-proof",
-      `v1:${randomUUID()}:${randomBytes(32).toString("base64url")}`,
-    );
-    const ownerPhone = await context.secrets.readPath(
-      required(context.config.secret_files?.owner_phone_e164, "owner phone file"),
-    );
-    const refreshed = await login(context, client, "owner", "operator_web", ownerPhone, false);
-    assertEqual(refreshed.actor_id, context.run.identifiers.owner_actor_id, "refreshed owner actor");
-    assertEqual(refreshed.tenant_id, context.run.identifiers.tenant_id, "refreshed owner tenant");
-    context.run.identifiers.owner_device_binding_id = refreshed.device_binding_id;
+  const approvalBody = {
+    expected_run_version: reviewed.data.run_version,
+    expected_preview_hash: reviewedPreview.previewHash,
+    approval_evidence_ref: `golden-run:${context.run.run_id}`,
+  };
+  let approved;
+  try {
+    approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
+      headers,
+      idempotencyKey: catalogMutationKey(context, runID, "approve"),
+      body: approvalBody,
+    });
+  } catch (error) {
+    if (
+      context.config.authority?.operator_step_up_mode !== "recent_session"
+      || !recentSessionRefreshRequired(error)
+    ) {
+      throw error;
+    }
+    await refreshOwnerSession(context, client);
+    approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
+      headers,
+      idempotencyKey: catalogMutationKey(context, runID, "approve-after-refresh"),
+      body: approvalBody,
+    });
   }
-  const approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
-    headers,
-    idempotencyKey: catalogMutationKey(context, runID, "approve"),
-    body: {
-      expected_run_version: reviewed.data.run_version,
-      expected_preview_hash: reviewedPreview.previewHash,
-      approval_evidence_ref: `golden-run:${context.run.run_id}`,
-    },
-  });
   context.run.identifiers.import_run_version = approved.data.run_version;
   context.run.identifiers.apply_ledger_id = approved.data.apply_ledger_id;
   const approvedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
@@ -439,6 +443,29 @@ async function reviewAndPublish(context, client) {
       confirmation_state: confirmation.data.confirmation_state,
     },
   };
+}
+
+async function refreshOwnerSession(context, client) {
+  await context.secrets.write(
+    "owner.device-proof",
+    `v1:${randomUUID()}:${randomBytes(32).toString("base64url")}`,
+  );
+  const ownerPhone = await context.secrets.readPath(
+    required(context.config.secret_files?.owner_phone_e164, "owner phone file"),
+  );
+  const refreshed = await login(context, client, "owner", "operator_web", ownerPhone, false);
+  assertEqual(refreshed.actor_id, context.run.identifiers.owner_actor_id, "refreshed owner actor");
+  assertEqual(refreshed.tenant_id, context.run.identifiers.tenant_id, "refreshed owner tenant");
+  context.run.identifiers.owner_device_binding_id = refreshed.device_binding_id;
+}
+
+export function recentSessionRefreshRequired(error) {
+  return new Set([
+    "auth.step_up_required",
+    "auth.session_expired",
+    "auth.session_missing",
+    "auth.device_binding_failed",
+  ]).has(error?.code);
 }
 
 async function publishImages(context, clientFor) {
