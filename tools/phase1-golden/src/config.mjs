@@ -49,6 +49,7 @@ export async function loadConfig(configPath, cli) {
   if (target !== "single-vm") throw new Error("golden runner v1 supports only --target single-vm");
   if (!path.isAbsolute(config.private_root ?? "")) throw new Error("config.private_root must be absolute");
   if (!/^https?:\/\//.test(config.api_origin ?? "")) throw new Error("config.api_origin must be an HTTP(S) origin");
+  const tls = validateTunnelTLS(config.tls);
   runtimeIdentity(config.runtime);
   if (
     typeof config.deployment?.expected_repo_digest === "string"
@@ -88,6 +89,7 @@ export async function loadConfig(configPath, cli) {
     device_mode: deviceMode,
     device: cli.device ?? config.device ?? "zapna_pixel",
     authority,
+    tls,
     config_path: configPath,
   };
 }
@@ -143,4 +145,27 @@ function assertNoProductionAndroidSecrets(android) {
       }
     }
   }
+}
+
+function validateTunnelTLS(tls) {
+  if (tls === undefined) return undefined;
+  if (!tls || typeof tls !== "object") throw new Error("config.tls must be an object");
+  if (typeof tls.ca_file !== "string" || !path.isAbsolute(tls.ca_file)) {
+    throw new Error("config.tls.ca_file must be an absolute CA file");
+  }
+  if (typeof tls.server_name !== "string" || !/^[a-z0-9.-]{1,253}$/i.test(tls.server_name)) {
+    throw new Error("config.tls.server_name must be a DNS name");
+  }
+  if (!["127.0.0.1", "::1", "localhost"].includes(tls.connect_host)) {
+    throw new Error("config.tls.connect_host must be loopback");
+  }
+  if (!Number.isInteger(tls.connect_port) || tls.connect_port < 1 || tls.connect_port > 65535) {
+    throw new Error("config.tls.connect_port must be a TCP port");
+  }
+  return {
+    ca_file: tls.ca_file,
+    server_name: tls.server_name,
+    connect_host: tls.connect_host,
+    connect_port: tls.connect_port,
+  };
 }

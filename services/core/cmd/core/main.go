@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/zapna/core/internal/actorref"
@@ -2127,10 +2128,12 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 	mappingResource := mapping.NewMappingProfileTargetSource(
 		mapping.NewPostgresMappingStore(pool, nil),
 	)
+	catalogImportResource := productionCatalogImportResourceTargetSource{DB: pool}
 	resourceTargets, err := newProductionResourceTargetSourceMux(
 		productionTargets,
 		commercialResource,
 		mappingResource,
+		catalogImportResource,
 	)
 	if err != nil {
 		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
@@ -2248,10 +2251,12 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 	mappingResource := mapping.NewMappingProfileTargetSource(
 		mapping.NewPostgresMappingStore(pool, nil),
 	)
+	catalogImportResource := productionCatalogImportResourceTargetSource{DB: pool}
 	resourceTargets, err := newProductionResourceTargetSourceMux(
 		productionTargets,
 		commercialResource,
 		mappingResource,
+		catalogImportResource,
 	)
 	if err != nil {
 		log.Printf("V2-026 protected resource target sources unavailable: %v", err)
@@ -2477,12 +2482,14 @@ func newProductionResourceTargetSourceMux(
 	fallback authstepup.ResourceTargetSource,
 	commercial authstepup.ResourceTargetSource,
 	mappingProfiles authstepup.ResourceTargetSource,
+	catalogImports authstepup.ResourceTargetSource,
 ) (authstepup.ResourceTargetSource, error) {
 	return authstepup.NewResourceTargetSourceMux(
 		fallback,
 		map[string]authstepup.ResourceTargetSource{
 			authstepup.CommercialConfigurationTargetType: commercial,
 			mapping.MappingProfileTargetType:             mappingProfiles,
+			"catalog_import_run":                         catalogImports,
 		},
 	)
 }
@@ -2834,6 +2841,69 @@ type productionStepUpTargetDB interface {
 
 type productionStepUpTargetSource struct {
 	DB productionStepUpTargetDB
+}
+
+type productionCatalogImportResourceTargetSource struct {
+	DB productionStepUpTargetDB
+}
+
+func (s productionCatalogImportResourceTargetSource) LoadStepUpResourceTarget(
+	ctx context.Context,
+	targetType string,
+	targetID string,
+) (authstepup.ResourceTarget, error) {
+	targetType = strings.TrimSpace(targetType)
+	targetID = strings.TrimSpace(targetID)
+	if targetType != "catalog_import_run" {
+		return authstepup.ResourceTarget{}, nil
+	}
+	if s.DB == nil {
+		return authstepup.ResourceTarget{}, errors.New("catalog import target source unavailable")
+	}
+	parsedID, err := uuid.Parse(targetID)
+	if err != nil || parsedID == uuid.Nil || parsedID.String() != targetID {
+		return authstepup.ResourceTarget{}, nil
+	}
+	lookup := authstepup.TargetLookupFromContext(ctx)
+	for _, tenantID := range resourceAuthorityTenantCandidates(lookup) {
+		var storeID, outletID, state string
+		var version int64
+		err := coredb.WithTenant(ctx, s.DB, coredb.TenantContext{
+			TenantID:           tenantID,
+			CandidateTenantIDs: []string{tenantID},
+			RequestID:          firstNonEmpty(lookup.RequestID, "00000000-0000-4000-8000-000000000000"),
+			ActorID:            firstNonEmpty(lookup.ActorID, "service:auth-step-up-target-source"),
+		}, func(ctx context.Context, tx coredb.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT store_id::text, outlet_id::text, state, version
+				FROM catalog_import_run
+				WHERE tenant_id = $1::uuid
+				  AND import_run_id = $2::uuid
+			`, tenantID, targetID).Scan(&storeID, &outletID, &state, &version)
+		})
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return authstepup.ResourceTarget{}, err
+		}
+		if version <= 0 || !api.IsUUID(storeID) || !api.IsUUID(outletID) {
+			return authstepup.ResourceTarget{}, errors.New("catalog import target facts invalid")
+		}
+		authoritativeVersion := uint64(version)
+		softDeleted := state == string(catalogimport.ImportRunCancelled) ||
+			state == string(catalogimport.ImportRunSuperseded)
+		return authstepup.ResourceTarget{
+			TargetType:           targetType,
+			TargetID:             targetID,
+			TenantID:             tenantID,
+			Scope:                tenantscope.Scope{TenantID: tenantID, StoreID: storeID, OutletID: outletID},
+			AuthoritativeVersion: &authoritativeVersion,
+			Exists:               !softDeleted,
+			SoftDeleted:          softDeleted,
+		}, nil
+	}
+	return authstepup.ResourceTarget{TargetType: targetType, TargetID: targetID, Exists: false}, nil
 }
 
 func (s productionStepUpTargetSource) LoadStepUpActorTarget(ctx context.Context, actorID string) (authstepup.ActorTarget, error) {

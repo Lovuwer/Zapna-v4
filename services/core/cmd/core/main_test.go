@@ -430,7 +430,13 @@ func TestProductionResourceTargetMuxRoutesMappingProfiles(t *testing.T) {
 			Exists:     true,
 		},
 	}
-	mux, err := newProductionResourceTargetSourceMux(fallback, commercial, profiles)
+	imports := &recordingMainResourceTargetSource{
+		target: authstepup.ResourceTarget{
+			TargetType: "catalog_import_run",
+			Exists:     true,
+		},
+	}
+	mux, err := newProductionResourceTargetSourceMux(fallback, commercial, profiles, imports)
 	if err != nil {
 		t.Fatalf("new production resource target mux: %v", err)
 	}
@@ -444,11 +450,32 @@ func TestProductionResourceTargetMuxRoutesMappingProfiles(t *testing.T) {
 		t.Fatalf("load mapping profile target: %v", err)
 	}
 	if target.TargetType != mapping.MappingProfileTargetType ||
-		profiles.calls != 1 || commercial.calls != 0 || fallback.calls != 0 {
+		profiles.calls != 1 || imports.calls != 0 || commercial.calls != 0 || fallback.calls != 0 {
 		t.Fatalf(
-			"mapping target=%#v calls profile=%d commercial=%d fallback=%d",
+			"mapping target=%#v calls profile=%d import=%d commercial=%d fallback=%d",
 			target,
 			profiles.calls,
+			imports.calls,
+			commercial.calls,
+			fallback.calls,
+		)
+	}
+
+	target, err = mux.LoadStepUpResourceTarget(
+		context.Background(),
+		"catalog_import_run",
+		"22222222-2222-4222-8222-222222222222",
+	)
+	if err != nil {
+		t.Fatalf("load catalog import target: %v", err)
+	}
+	if target.TargetType != "catalog_import_run" ||
+		imports.calls != 1 || profiles.calls != 1 || commercial.calls != 0 || fallback.calls != 0 {
+		t.Fatalf(
+			"catalog import target=%#v calls profile=%d import=%d commercial=%d fallback=%d",
+			target,
+			profiles.calls,
+			imports.calls,
 			commercial.calls,
 			fallback.calls,
 		)

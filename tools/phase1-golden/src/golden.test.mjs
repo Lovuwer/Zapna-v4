@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { AndroidGoldenDriver } from "./android.mjs";
 import { safeProblemMessage } from "./http.mjs";
 import { HumanInputRequired } from "./prompt.mjs";
-import { buildReviewBatch, subtractFixedQuantity } from "./operations.mjs";
+import { buildReviewBatch, readCatalogPreview, subtractFixedQuantity } from "./operations.mjs";
 import { assertSafeRecord, safeError } from "./redaction.mjs";
 import { goldenHelp, loadConfig, parseCommonArgs } from "./config.mjs";
 import { disposableResourceNames } from "./local-postgres.mjs";
@@ -70,6 +70,22 @@ test("safe state permits opaque OTP references but rejects OTP values", () => {
     code: "phase1.golden.failed",
     message: "The golden stage failed; inspect the private diagnostic.",
   });
+});
+
+test("safe state persists an allowlisted stage failure code without permitting OTP fields", () => {
+  assert.doesNotThrow(() => assertSafeRecord({
+    stages: [{
+      error: {
+        name: "GoldenStageError",
+        code: "request.validation_failed",
+        message: "The golden stage failed; inspect the private diagnostic.",
+      },
+    }],
+  }));
+  assert.throws(
+    () => assertSafeRecord({ stages: [{ error: { otp_code: "not-persistable" } }] }),
+    /not safe persistent state/,
+  );
 });
 
 test("golden problem diagnostics retain only allowlisted field and reason metadata", () => {
@@ -235,6 +251,23 @@ test("demo and production configuration keep OTP authority separate", async () =
   await assert.rejects(loadConfig(production.configPath, {}), /demo OTP configuration is forbidden/);
 });
 
+test("single-VM tunnel TLS requires a CA-bound loopback connector", async () => {
+  const fixture = await fixtureConfig("api-only");
+  fixture.config.tls = {
+    ca_file: path.join(fixture.privateRoot, "internal-ca.pem"),
+    server_name: "images.example.test",
+    connect_host: "127.0.0.1",
+    connect_port: 18443,
+  };
+  await writeFile(fixture.configPath, JSON.stringify(fixture.config), "utf8");
+  const loaded = await loadConfig(fixture.configPath, {});
+  assert.deepEqual(loaded.tls, fixture.config.tls);
+
+  fixture.config.tls.connect_host = "203.0.113.10";
+  await writeFile(fixture.configPath, JSON.stringify(fixture.config), "utf8");
+  await assert.rejects(loadConfig(fixture.configPath, {}), /must be loopback/);
+});
+
 test("disposable Postgres resources are uniquely runner-owned", () => {
   const first = disposableResourceNames("aaaaaaaaaaaa");
   const second = disposableResourceNames("bbbbbbbbbbbb");
@@ -340,6 +373,115 @@ test("catalog sampled and full modes select stable safe rows", () => {
         (kind) => row.identity_selection[kind].disposition === "create_new",
       )),
     true,
+  );
+});
+
+test("catalog review treats an omitted duplicate-candidate list as no duplicates", () => {
+  const row = previewRow(
+    "a",
+    2,
+    "00000000-0000-4000-8000-000000000001",
+    "sha256:1",
+    "1.000",
+  );
+  delete row.duplicate_candidates;
+  const sampled = buildReviewBatch({
+    config: {
+      catalog_mode: "sampled",
+      inputs: { catalog_identity_matches: {} },
+    },
+  }, [
+    row,
+    previewRow("a", 3, "00000000-0000-4000-8000-000000000002", "sha256:2", "2.000"),
+    previewRow("a", 4, "00000000-0000-4000-8000-000000000003", "sha256:3", "3.000"),
+  ]);
+  assert.equal(sampled.accepted.length, 3);
+});
+
+test("catalog review supplies deterministic operator provenance when the preview omits it", () => {
+  const rows = [
+    previewRow("a", 1, "00000000-0000-4000-8000-000000000001", "sha256:1", "1.000"),
+    previewRow("a", 2, "00000000-0000-4000-8000-000000000002", "sha256:2", "2.000"),
+    previewRow("a", 3, "00000000-0000-4000-8000-000000000003", "sha256:3", "3.000"),
+  ];
+  for (const row of rows) delete row.observation;
+  const context = {
+    config: { catalog_mode: "sampled", inputs: {} },
+    run: {
+      run_id: "phase1-golden-demo",
+      started_at: "2026-08-15T10:30:48.555Z",
+      identifiers: { workbook_sha256: `sha256:${"f".repeat(64)}` },
+    },
+  };
+  const first = buildReviewBatch(context, rows);
+  const second = buildReviewBatch(context, rows);
+  assert.deepEqual(second, first);
+  assert.deepEqual(first.accepted[0].observation, {
+    kind: "operator_attested",
+    source_reference: "attestation:phase1-golden",
+    original_value: "2026-08-15T10:30:48.555Z",
+    timezone: "UTC",
+    precision: "instant",
+    evidence_hash: first.accepted[0].observation.evidence_hash,
+  });
+  assert.match(first.accepted[0].observation.evidence_hash, /^sha256:[a-f0-9]{64}$/);
+});
+
+test("catalog review uses one authoritative version and hash across preview pages", async () => {
+  const pages = [
+    {
+      run_version: 7,
+      preview_hash: `sha256:${"a".repeat(64)}`,
+      approved_decision_set_hash: `sha256:${"b".repeat(64)}`,
+      rows: [{ id: "one" }],
+      page: { next_cursor: "next" },
+    },
+    {
+      run_version: 7,
+      preview_hash: `sha256:${"a".repeat(64)}`,
+      approved_decision_set_hash: `sha256:${"b".repeat(64)}`,
+      rows: [{ id: "two" }],
+      page: {},
+    },
+  ];
+  const paths = [];
+  const preview = await readCatalogPreview({
+    async request(_method, pathname) {
+      paths.push(pathname);
+      return { data: pages.shift() };
+    },
+  }, "run-id", {});
+  assert.deepEqual(preview, {
+    rows: [{ id: "one" }, { id: "two" }],
+    runVersion: 7,
+    previewHash: `sha256:${"a".repeat(64)}`,
+    approvedDecisionSetHash: `sha256:${"b".repeat(64)}`,
+  });
+  assert.match(paths[1], /cursor=next/);
+});
+
+test("catalog review rejects preview authority drift during pagination", async () => {
+  const pages = [
+    {
+      run_version: 7,
+      preview_hash: `sha256:${"a".repeat(64)}`,
+      rows: [{ id: "one" }],
+      page: { next_cursor: "next" },
+    },
+    {
+      run_version: 8,
+      preview_hash: `sha256:${"c".repeat(64)}`,
+      rows: [{ id: "two" }],
+      page: {},
+    },
+  ];
+  await assert.rejects(
+    () => readCatalogPreview({
+      async request() {
+        return { data: pages.shift() };
+      },
+    }, "run-id", {}),
+    /authority changed/,
   );
 });
 

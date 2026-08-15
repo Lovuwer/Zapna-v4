@@ -2,6 +2,7 @@ import { appendFile, chmod, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AndroidGoldenDriver } from "./android.mjs";
 import { loadConfig } from "./config.mjs";
+import { createGoldenDispatcher } from "./http.mjs";
 import { createOperations } from "./operations.mjs";
 import { HumanInputRequired } from "./prompt.mjs";
 import { safeError, sanitizeIdentifierRecord } from "./redaction.mjs";
@@ -28,11 +29,13 @@ export async function runGolden(repoRoot, args, dependencies = {}) {
   await secrets.init();
   let run = await resolveRun(config, args);
   assertRuntimeMatch(run, config);
+  const dispatcher = dependencies.dispatcher ?? await createGoldenDispatcher(config.tls);
   const context = {
     repoRoot,
     config,
     run,
     secrets,
+    dispatcher,
     worker: dependencies.worker ?? new RetainedWorker(repoRoot),
     android: dependencies.android ?? new AndroidGoldenDriver({
       device: config.device,

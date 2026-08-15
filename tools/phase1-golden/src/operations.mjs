@@ -13,6 +13,7 @@ export function createOperations(context) {
         origin: context.config.api_origin,
         secretStore: context.secrets,
         actor,
+        dispatcher: context.dispatcher,
       }));
     }
     return clients.get(actor);
@@ -50,7 +51,7 @@ async function candidateRuntime(context) {
     probe = await context.worker.probeRuntime(deployment, context.run.runtime_identity);
   }
   const healthURL = new URL(deployment.health_path ?? "/health", context.config.api_origin);
-  const health = await fetch(healthURL, { redirect: "error" });
+  const health = await fetch(healthURL, { redirect: "error", dispatcher: context.dispatcher });
   if (!health.ok) throw new Error(`Core health returned HTTP ${health.status}`);
   return {
     checks: {
@@ -349,31 +350,60 @@ async function parseAndMap(context, client) {
 async function reviewAndPublish(context, client) {
   const headers = scopeHeaders(context.run);
   const runID = context.run.identifiers.import_run_id;
-  const rows = await allPreviewRows(client, runID, headers);
-  const batch = buildReviewBatch(context, rows);
-  const reviewed = await client.request("POST", `/v1/catalog-import/runs/${runID}/review-batches`, {
-    headers,
-    maxBytes: 8 * 1024 * 1024,
-    body: {
-      expected_run_version: context.run.identifiers.import_run_version,
-      expected_preview_hash: context.run.identifiers.preview_hash,
-      accepted_rows: batch.accepted,
-      reject_unlisted: true,
-    },
-  });
-  const reviewedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
-    headers,
-    idempotent: false,
-  });
-  assertEqual(reviewedRun.data.version, reviewed.data.run_version, "reviewed catalog run version");
+  const preview = await readCatalogPreview(client, runID, headers);
+  context.run.identifiers.import_run_version = preview.runVersion;
+  context.run.identifiers.preview_hash = preview.previewHash;
+  const reviewed = (
+    context.run.identifiers.decision_set_hash
+    && context.run.identifiers.identity_binding_set_hash
+  )
+    ? {
+        data: {
+          run_version: preview.runVersion,
+          decision_set_hash: context.run.identifiers.decision_set_hash,
+          identity_binding_set_hash: context.run.identifiers.identity_binding_set_hash,
+        },
+      }
+    : await client.request("POST", `/v1/catalog-import/runs/${runID}/review-batches`, {
+        headers,
+        maxBytes: 8 * 1024 * 1024,
+        idempotencyKey: catalogMutationKey(context, runID, "review-batch"),
+        body: {
+          expected_run_version: preview.runVersion,
+          expected_preview_hash: preview.previewHash,
+          accepted_rows: buildReviewBatch(context, preview.rows).accepted,
+          reject_unlisted: true,
+        },
+      });
+  context.run.identifiers.import_run_version = reviewed.data.run_version;
+  context.run.identifiers.decision_set_hash = reviewed.data.decision_set_hash;
+  context.run.identifiers.identity_binding_set_hash = reviewed.data.identity_binding_set_hash;
+  const reviewedPreview = await readCatalogPreview(client, runID, headers, { rows: false });
+  assertEqual(reviewedPreview.runVersion, reviewed.data.run_version, "reviewed catalog run version");
+  if (context.config.authority?.operator_step_up_mode === "recent_session") {
+    await context.secrets.write(
+      "owner.device-proof",
+      `v1:${randomUUID()}:${randomBytes(32).toString("base64url")}`,
+    );
+    const ownerPhone = await context.secrets.readPath(
+      required(context.config.secret_files?.owner_phone_e164, "owner phone file"),
+    );
+    const refreshed = await login(context, client, "owner", "operator_web", ownerPhone, false);
+    assertEqual(refreshed.actor_id, context.run.identifiers.owner_actor_id, "refreshed owner actor");
+    assertEqual(refreshed.tenant_id, context.run.identifiers.tenant_id, "refreshed owner tenant");
+    context.run.identifiers.owner_device_binding_id = refreshed.device_binding_id;
+  }
   const approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
     headers,
+    idempotencyKey: catalogMutationKey(context, runID, "approve"),
     body: {
       expected_run_version: reviewed.data.run_version,
-      expected_preview_hash: reviewedRun.data.preview_hash,
+      expected_preview_hash: reviewedPreview.previewHash,
       approval_evidence_ref: `golden-run:${context.run.run_id}`,
     },
   });
+  context.run.identifiers.import_run_version = approved.data.run_version;
+  context.run.identifiers.apply_ledger_id = approved.data.apply_ledger_id;
   const approvedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
     headers,
     idempotent: false,
@@ -386,6 +416,7 @@ async function reviewAndPublish(context, client) {
   assertEqual(applyInput.expected_run_version, approved.data.run_version, "catalog approved version");
   const applied = await client.request("POST", `/v1/catalog-import/runs/${runID}/apply`, {
     headers,
+    idempotencyKey: catalogMutationKey(context, runID, "apply"),
     body: {
       ...applyInput,
     },
@@ -741,7 +772,12 @@ async function transferUpload(context, transfer, bytes, filename) {
   const form = new FormData();
   for (const [name, value] of Object.entries(transfer.fields ?? {})) form.append(name, String(value));
   form.append("file", new Blob([bytes]), filename);
-  const response = await fetch(url, { method: "POST", body: form, redirect: "error" });
+  const response = await fetch(url, {
+    method: "POST",
+    body: form,
+    redirect: "error",
+    dispatcher: context.dispatcher,
+  });
   if (![200, 201, 204].includes(response.status)) throw new Error(`upload transfer failed with HTTP ${response.status}`);
 }
 
@@ -766,21 +802,44 @@ async function uploadProductImage(context, client, headers, imageFile) {
   return created.data.upload_id;
 }
 
-async function allPreviewRows(client, runID, headers) {
+export async function readCatalogPreview(client, runID, headers, options = {}) {
   const rows = [];
   let cursor;
+  let runVersion;
+  let previewHash;
+  let approvedDecisionSetHash;
   do {
-    const query = new URLSearchParams({ limit: "200" });
+    const query = new URLSearchParams({ limit: options.rows === false ? "1" : "200" });
     if (cursor) query.set("cursor", cursor);
     const page = await client.request("GET", `/v1/catalog-import/runs/${runID}/preview?${query}`, {
       headers,
       idempotent: false,
     });
+    if (runVersion === undefined) {
+      runVersion = page.data.run_version;
+      previewHash = page.data.preview_hash;
+      approvedDecisionSetHash = page.data.approved_decision_set_hash;
+    } else if (runVersion !== page.data.run_version || previewHash !== page.data.preview_hash) {
+      throw new Error("catalog preview authority changed during pagination");
+    }
     rows.push(...page.data.rows);
-    cursor = page.data.page?.next_cursor;
+    cursor = options.rows === false ? undefined : page.data.page?.next_cursor;
   } while (cursor);
-  if (rows.length === 0 || rows.length > 10_000) throw new Error("catalog preview row count is outside the batch limit");
-  return rows;
+  if (
+    !Number.isSafeInteger(runVersion)
+    || runVersion <= 0
+    || !/^sha256:[a-f0-9]{64}$/.test(previewHash ?? "")
+  ) {
+    throw new Error("catalog preview omitted its authoritative version or hash");
+  }
+  if (options.rows !== false && (rows.length === 0 || rows.length > 10_000)) {
+    throw new Error("catalog preview row count is outside the batch limit");
+  }
+  return { rows, runVersion, previewHash, approvedDecisionSetHash };
+}
+
+function catalogMutationKey(context, runID, action) {
+  return sha256(`phase1-golden\0${context.run.run_id}\0${runID}\0${action}`);
 }
 
 export function buildReviewBatch(context, rows) {
@@ -794,7 +853,7 @@ export function buildReviewBatch(context, rows) {
   }
   const eligible = rows.filter((row) =>
     row.issues?.length === 0
-    && row.duplicate_candidates?.length === 0
+    && (row.duplicate_candidates?.length ?? 0) === 0
     && /^\d+\.000$/.test(row.candidate?.fields?.stock_quantity ?? "")
     && matches[row.coordinate?.staged_row_id]?.ambiguous !== true
   ).toSorted(comparePreviewRows);
@@ -808,12 +867,37 @@ export function buildReviewBatch(context, rows) {
       staged_row_id: row.coordinate.staged_row_id,
       expected_row_version: row.decision_version,
       approved_candidate: row.candidate,
-      observation: row.observation,
+      observation: row.observation ?? catalogReviewObservation(context, row),
       identity_selection: validateIdentitySelection(
         matches[row.coordinate.staged_row_id] ?? createNewIdentitySelection(row.coordinate.staged_row_id),
         row.coordinate.staged_row_id,
       ),
     })),
+  };
+}
+
+function catalogReviewObservation(context, row) {
+  const observedAt = context.config.inputs?.catalog_observed_at ?? context.run?.started_at;
+  if (
+    typeof observedAt !== "string"
+    || Number.isNaN(Date.parse(observedAt))
+    || new Date(observedAt).getTime() > Date.now()
+  ) {
+    throw new Error("catalog stock acceptance requires a fixed past observation timestamp");
+  }
+  const canonicalObservedAt = new Date(observedAt).toISOString();
+  return {
+    kind: "operator_attested",
+    source_reference: "attestation:phase1-golden",
+    original_value: canonicalObservedAt,
+    timezone: "UTC",
+    precision: "instant",
+    evidence_hash: `sha256:${sha256(JSON.stringify({
+      run_id: context.run.run_id,
+      staged_row_id: row.coordinate.staged_row_id,
+      workbook_sha256: context.run.identifiers.workbook_sha256,
+      observed_at: canonicalObservedAt,
+    }))}`,
   };
 }
 

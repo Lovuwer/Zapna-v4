@@ -22,7 +22,12 @@ export function assertSafeRecord(value, path = "record") {
   }
   if (typeof value === "object") {
     for (const [key, entry] of Object.entries(value)) {
-      if (secretKeyPattern.test(key) && !safeReferenceKeyPattern.test(key)) {
+      const safeFailureCode =
+        path.endsWith(".error")
+        && key === "code"
+        && typeof entry === "string"
+        && /^[a-z0-9_.-]{1,80}$/i.test(entry);
+      if (secretKeyPattern.test(key) && !safeReferenceKeyPattern.test(key) && !safeFailureCode) {
         throw new Error(`${path}.${key} is not safe persistent state`);
       }
       assertSafeRecord(entry, `${path}.${key}`);

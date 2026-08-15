@@ -124,10 +124,13 @@ func validateRunDetailPresence(detail ImportRunDetail) error {
 	approvedRequired := false
 	summaryRequired := false
 	identityRequired := false
+	identityOptional := false
 	switch detail.State {
 	case ImportRunCreated, ImportRunValidating, ImportRunValidationFailed, ImportRunCancelled, ImportRunSuperseded:
-	case ImportRunPreviewReady, ImportRunReviewInProgress:
+	case ImportRunPreviewReady:
 		previewRequired, approvedRequired, summaryRequired = true, true, true
+	case ImportRunReviewInProgress:
+		previewRequired, approvedRequired, summaryRequired, identityOptional = true, true, true, true
 	case ImportRunApprovalRevoked:
 		previewRequired, approvedRequired, summaryRequired = true, true, true
 	case ImportRunApproved, ImportRunApplying, ImportRunApplied, ImportRunApplyFailed, ImportRunRepairRequired:
@@ -135,10 +138,16 @@ func validateRunDetailPresence(detail ImportRunDetail) error {
 	default:
 		return ErrImportRunStateCorrupt
 	}
-	if previewRequired != (detail.PreviewHash != "") || approvedRequired != (detail.ApprovedDecisionSetHash != "") || identityRequired != (detail.IdentityBindingSetHash != "") || summaryRequired != (detail.Summary != nil) {
+	if previewRequired != (detail.PreviewHash != "") ||
+		approvedRequired != (detail.ApprovedDecisionSetHash != "") ||
+		(identityRequired && detail.IdentityBindingSetHash == "") ||
+		(!identityRequired && !identityOptional && detail.IdentityBindingSetHash != "") ||
+		summaryRequired != (detail.Summary != nil) {
 		return ErrImportRunStateCorrupt
 	}
-	if !previewRequired && detail.PreviewHash != "" || !approvedRequired && detail.ApprovedDecisionSetHash != "" || !identityRequired && detail.IdentityBindingSetHash != "" || !summaryRequired && detail.Summary != nil {
+	if !previewRequired && detail.PreviewHash != "" ||
+		!approvedRequired && detail.ApprovedDecisionSetHash != "" ||
+		!summaryRequired && detail.Summary != nil {
 		return ErrImportRunStateCorrupt
 	}
 	return nil

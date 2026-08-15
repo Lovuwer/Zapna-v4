@@ -80,6 +80,23 @@ func TestReadCatalogImportRunDetailPresenceMatrix(t *testing.T) {
 	}
 }
 
+func TestReadCatalogImportRunDetailAllowsFrozenIdentitySetDuringBatchReview(t *testing.T) {
+	row := validReadRunRow(ImportRunReviewInProgress)
+	row.PreviewHash = pgtype.Text{String: validHash(), Valid: true}
+	row.ApprovedDecisionSetHash = pgtype.Text{String: validHash(), Valid: true}
+	row.IdentityBindingSetHash = pgtype.Text{String: validHash(), Valid: true}
+	row.PreviewSummaryJson = []byte(`{"accepted":1,"needs_review":0,"rejected":0,"duplicate_candidates":0,"missing_price":0,"missing_stock":0,"suspicious_unit":0,"price_above_mrp":0,"unsafe_image":0,"inactive_rows":0}`)
+	row.AcceptedRowCount = 1
+
+	result, err := readCatalogImportRunDetail(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IdentityBindingSetHash != validHash() {
+		t.Fatalf("identity binding set hash = %q", result.IdentityBindingSetHash)
+	}
+}
+
 func TestReadCatalogImportRunDetailRejectsCorruptPresence(t *testing.T) {
 	tests := []struct {
 		name   string

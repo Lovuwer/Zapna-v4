@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { Agent, buildConnector } from "undici";
 
 export class GoldenHTTPClient {
-  constructor({ origin, secretStore, actor }) {
+  constructor({ origin, secretStore, actor, dispatcher }) {
     this.origin = new URL(origin);
     this.secretStore = secretStore;
     this.actor = actor;
+    this.dispatcher = dispatcher;
   }
 
   async request(method, pathname, options = {}) {
@@ -34,6 +37,7 @@ export class GoldenHTTPClient {
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       redirect: "error",
       signal: options.signal,
+      dispatcher: this.dispatcher,
     });
     await this.captureSession(response);
     const body = await boundedJSON(response, options.maxBytes ?? 8 * 1024 * 1024);
@@ -72,6 +76,25 @@ export class GoldenHTTPClient {
     const nativeSession = response.headers.get("x-zapna-native-session");
     if (nativeSession) await this.secretStore.write(`${this.actor}.bearer`, nativeSession);
   }
+}
+
+export async function createGoldenDispatcher(tls) {
+  if (!tls) return undefined;
+  const connector = buildConnector({
+    ca: await readFile(tls.ca_file),
+    servername: tls.server_name,
+  });
+  return new Agent({
+    connect(options, callback) {
+      connector({
+        ...options,
+        hostname: tls.connect_host,
+        host: tls.connect_host,
+        port: String(tls.connect_port),
+        servername: tls.server_name,
+      }, callback);
+    },
+  });
 }
 
 async function boundedJSON(response, maxBytes) {
