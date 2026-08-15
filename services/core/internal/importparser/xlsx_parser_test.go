@@ -20,6 +20,7 @@ func TestXLSXCleanAndCommonHeadersStreamSharedRowContract(t *testing.T) {
 	}{
 		{name: "clean", sheet: "Stock", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Tea", "10.50", "2"}}},
 		{name: "common headers", sheet: "Stock List", rows: [][]string{{"ItemDesc", "Rate", "Bal"}, {"Chana Dal", "75.50", "12.250"}}, values: map[CandidateKey]string{CandidateDisplayName: "Chana Dal", CandidateSellingPricePaise: "7550", CandidateStockQuantity: "12.250"}},
+		{name: "erp stock headers", sheet: "Stock List", rows: [][]string{{"Item Name", "Standard Selling Rate", "Opening Stock"}, {"Chana Dal", "75.50", "12.250"}}, values: map[CandidateKey]string{CandidateDisplayName: "Chana Dal", CandidateSellingPricePaise: "7550", CandidateStockQuantity: "12.250"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
