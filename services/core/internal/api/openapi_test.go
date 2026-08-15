@@ -745,6 +745,34 @@ func TestOpenAPIAuthStepUpChallengeAcceptsResourceExpectedVersion(t *testing.T) 
 	}
 }
 
+func TestOpenAPICatalogIdentityCreateNewAcceptsZeroExpectedVersion(t *testing.T) {
+	doc, err := BuildOpenAPIDocument(testBuildInfo())
+	if err != nil {
+		t.Fatalf("BuildOpenAPIDocument returned error: %v", err)
+	}
+	components := doc["components"].(map[string]any)
+	schemas := components["schemas"].(map[string]any)
+	requestSchema := schemas["CatalogIdentityEntityRequest"].(map[string]any)
+	properties := requestSchema["properties"].(map[string]any)
+	expectedVersion, ok := properties["expected_version"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected_version schema = %#v, want required identity version", properties["expected_version"])
+	}
+	if expectedVersion["type"] != "integer" || expectedVersion["minimum"] != float64(0) {
+		t.Fatalf("expected_version schema = %#v, want integer minimum 0 for create_new", expectedVersion)
+	}
+	required := false
+	for _, field := range requestSchema["required"].([]any) {
+		if field == "expected_version" {
+			required = true
+			break
+		}
+	}
+	if !required {
+		t.Fatal("expected_version must remain explicit for both existing and create_new identities")
+	}
+}
+
 func TestOpenAPIAuthSupportRecoveryRiskUnlockRequestIsConstrained(t *testing.T) {
 	doc, err := BuildOpenAPIDocument(testBuildInfo())
 	if err != nil {

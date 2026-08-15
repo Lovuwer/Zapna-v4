@@ -2567,7 +2567,7 @@ type CatalogImportRepairResponse struct {
 type CatalogIdentityEntityRequest struct {
 	Disposition     string `json:"disposition" required:"true" enum:"existing,create_new"`
 	SelectedID      string `json:"selected_id,omitempty" format:"uuid"`
-	ExpectedVersion uint64 `json:"expected_version" required:"true" minimum:"1"`
+	ExpectedVersion uint64 `json:"expected_version" required:"true" minimum:"0"`
 	RenameIntent    string `json:"rename_intent" required:"true" enum:"preserve,rename_to_approved_display,not_applicable"`
 	ApprovedName    string `json:"approved_name,omitempty" maxLength:"180"`
 }

@@ -1494,7 +1494,7 @@
           },
           "expected_version": {
             "format": "int64",
-            "minimum": 1,
+            "minimum": 0,
             "type": "integer"
           },
           "rename_intent": {
@@ -33177,7 +33177,7 @@
         "x-zapna-migration-doc-url": "",
         "x-zapna-mobile-impact-required": false,
         "x-zapna-namespace-path-prefix": "/v1/operator",
-        "x-zapna-object-auth": "authenticated operator store and outlet scope",
+        "x-zapna-object-auth": "operator_tenant_membership",
         "x-zapna-package-export": "listOperatorFulfilmentWindowTemplates",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "catalog.read.default.v1",
@@ -33557,7 +33557,7 @@
         "x-zapna-migration-doc-url": "",
         "x-zapna-mobile-impact-required": false,
         "x-zapna-namespace-path-prefix": "/v1/operator",
-        "x-zapna-object-auth": "authenticated owner store and outlet scope",
+        "x-zapna-object-auth": "operator_tenant_membership",
         "x-zapna-package-export": "createOperatorFulfilmentWindowTemplate",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "admin.high_risk.default.v1",
