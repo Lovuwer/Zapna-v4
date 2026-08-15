@@ -2288,12 +2288,19 @@ func trustedProfilePreviewRow(
 		}
 		normalizedValue, err := normalizeProfileSourceValue(candidateField, value)
 		if err != nil {
+			allowed, allowErr := parserErrorAllowsOmittedMappedValue(row, candidateField, sourceRef)
+			if allowErr != nil {
+				return PreviewRow{}, allowErr
+			}
+			if allowed {
+				continue
+			}
 			return PreviewRow{}, mappingProfileRequiredProblem()
 		}
 		if candidateField == CandidateFieldStockQuantity &&
 			catalogKind == catalog.CatalogKindPackaged &&
 			!strings.HasSuffix(normalizedValue, ".000") {
-			allowed, allowErr := parserErrorAllowsOmittedPackagedStock(row)
+			allowed, allowErr := parserErrorAllowsOmittedMappedValue(row, candidateField, sourceRef)
 			if allowErr != nil {
 				return PreviewRow{}, allowErr
 			}
@@ -2313,10 +2320,33 @@ func trustedProfilePreviewRow(
 	return trustedPreviewRowFromCandidate(ctx, tx, ids, row, candidate)
 }
 
-func parserErrorAllowsOmittedPackagedStock(row db.ListImportStagedRowsSafeRow) (bool, error) {
+func parserErrorAllowsOmittedMappedValue(
+	row db.ListImportStagedRowsSafeRow,
+	field CandidateField,
+	sourceRef string,
+) (bool, error) {
 	if row.RowState != string(importparser.RowStateParserError) {
 		return false, nil
 	}
+	var allowedCodes map[string]struct{}
+	switch field {
+	case CandidateFieldSellingPricePaise, CandidateFieldMRPPaise:
+		allowedCodes = map[string]struct{}{
+			"import_parser." + string(importparser.ErrorReasonInvalidMoney): {},
+		}
+	case CandidateFieldStockQuantity:
+		allowedCodes = map[string]struct{}{
+			"import_parser." + string(importparser.ErrorReasonInvalidQuantity):           {},
+			"import_parser." + string(importparser.ErrorReasonWholePackQuantityRequired): {},
+		}
+	default:
+		return false, nil
+	}
+	columnIndex, err := strconv.ParseUint(strings.TrimPrefix(sourceRef, "column:"), 10, 32)
+	if err != nil || columnIndex == 0 {
+		return false, mappingProfileRequiredProblem()
+	}
+	expectedFieldPath := fmt.Sprintf("raw_values[%d]", columnIndex-1)
 	var parserErrors []importparser.SafeParserError
 	decoder := json.NewDecoder(bytes.NewReader(row.ParserErrorsJson))
 	decoder.DisallowUnknownFields()
@@ -2327,9 +2357,9 @@ func parserErrorAllowsOmittedPackagedStock(row db.ListImportStagedRowsSafeRow) (
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return false, mappingProfileRequiredProblem()
 	}
-	requiredCode := "import_parser." + string(importparser.ErrorReasonWholePackQuantityRequired)
 	for _, parserError := range parserErrors {
-		if parserError.Code == requiredCode {
+		if _, allowed := allowedCodes[parserError.Code]; allowed &&
+			parserError.FieldPath == expectedFieldPath {
 			return true, nil
 		}
 	}

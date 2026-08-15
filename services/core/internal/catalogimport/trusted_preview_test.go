@@ -167,7 +167,7 @@ func TestTrustedProfilePreviewRowKeepsParserErrorHeldWhenPackagedStockIsFraction
 		StagedRowID:      mustPostgresUUID(t, "11111111-1111-4111-8111-111111111111"),
 		SourceSheetName:  "Products",
 		SourceRowNumber:  7,
-		ParserErrorsJson: []byte(`[{"code":"import_parser.whole_pack_quantity_required","field_path":"stock_quantity"}]`),
+		ParserErrorsJson: []byte(`[{"code":"import_parser.whole_pack_quantity_required","field_path":"raw_values[2]"}]`),
 		RowHash:          validHash(),
 		RowState:         "parser_error",
 	}
@@ -213,6 +213,63 @@ func TestTrustedProfilePreviewRowKeepsParserErrorHeldWhenPackagedStockIsFraction
 	baseRow.RowState = "staged"
 	_, err = trustedProfilePreviewRow(context.Background(), nil, postgresScope{}, baseRow, profile, sourceValues)
 	assertProblemCode(t, err, ProblemMappingProfileRequired)
+}
+
+func TestTrustedProfilePreviewRowKeepsParserInvalidMappedNumbersHeld(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		target       mapping.TargetField
+		candidate    CandidateField
+		raw          string
+		parserCode   string
+		parserColumn string
+	}{
+		{
+			name: "invalid money", target: mapping.TargetSellingPricePaise,
+			candidate: CandidateFieldSellingPricePaise, raw: "not-money",
+			parserCode: "import_parser.invalid_money", parserColumn: "raw_values[1]",
+		},
+		{
+			name: "invalid quantity", target: mapping.TargetStockQuantity,
+			candidate: CandidateFieldStockQuantity, raw: "-2.500",
+			parserCode: "import_parser.invalid_quantity", parserColumn: "raw_values[1]",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			row, err := trustedProfilePreviewRow(
+				context.Background(), nil, postgresScope{}, db.ListImportStagedRowsSafeRow{
+					StagedRowID:      mustPostgresUUID(t, "11111111-1111-4111-8111-111111111111"),
+					SourceSheetName:  "Products",
+					SourceRowNumber:  7,
+					ParserErrorsJson: []byte(`[{"code":"` + test.parserCode + `","field_path":"` + test.parserColumn + `"}]`),
+					RowHash:          validHash(),
+					RowState:         "parser_error",
+				},
+				mapping.ActiveProfileCoordinate{
+					ProfileID: "22222222-2222-4222-8222-222222222222", ParseRunID: "33333333-3333-4333-8333-333333333333",
+					ProfileVersion: 1, ImportKind: importparser.ImportKindStockSheet,
+					FieldMap: map[mapping.TargetField]string{
+						mapping.TargetDisplayName: "column:1",
+						test.target:               "column:2",
+					},
+				},
+				map[string]string{"column:1": "Tea", "column:2": test.raw},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if row.Decision != DecisionHold || len(row.Issues) != 1 ||
+				row.Issues[0] != IssueMissingRequiredField {
+				t.Fatalf("parser-invalid row was not held: %#v", row)
+			}
+			if _, exists := row.Candidate.Fields[test.candidate]; exists {
+				t.Fatalf("invalid mapped value leaked into candidate: %#v", row.Candidate.Fields)
+			}
+			if row.Candidate.Fields[CandidateFieldProductName] != "Tea" {
+				t.Fatalf("valid mapped fields were lost: %#v", row.Candidate.Fields)
+			}
+		})
+	}
 }
 
 func TestTrustedProfilePreviewRowFailsClosedForMissingOrNonCanonicalSourceValues(t *testing.T) {
