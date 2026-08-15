@@ -53,6 +53,48 @@ func TestConfirmAddressHTTPUsesAuthenticatedScopeAndReturnsServerScope(t *testin
 	}
 }
 
+func TestReadSelectedAddressHTTPUsesAuthenticatedActorAndReturnsServerReadback(t *testing.T) {
+	service := &confirmHTTPStub{selected: SelectedAddressSnapshot{
+		AddressID: "20000000-0000-4000-8000-000000000001", AddressVersion: 1,
+		Label: "Home", AddressLine1: "12 Market Road", City: "Kottayam",
+		State: "Kerala", PostalCode: "686001",
+		LatitudeE7: 95940000, LongitudeE7: 765238000,
+		DecisionID: "20000000-0000-4000-8000-000000000002", ServiceabilityVersion: 3,
+		StoreID:     "20000000-0000-4000-8000-000000000003",
+		OutletID:    "20000000-0000-4000-8000-000000000004",
+		Serviceable: true, Reason: "within_radius", DistanceMeters: 240,
+	}}
+	handler := NewHTTPHandler(service, func(*http.Request, string) (Authorization, error) {
+		return Authorization{
+			TenantID:  "20000000-0000-4000-8000-000000000005",
+			ActorID:   "20000000-0000-4000-8000-000000000006",
+			ActorType: "customer",
+		}, nil
+	}, nil)
+	request := httptest.NewRequest(http.MethodGet, readSelectedAddressPath, nil)
+	request.Header.Set("X-Request-ID", "20000000-0000-4000-8000-000000000007")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusOK || service.readCalls != 1 {
+		t.Fatalf("status/body/read calls = %d %s %d", recorder.Code, recorder.Body.String(), service.readCalls)
+	}
+	if service.authorization.Capability != confirmAddressCapability ||
+		service.requestID != "20000000-0000-4000-8000-000000000007" {
+		t.Fatalf("service input = %#v %q", service.authorization, service.requestID)
+	}
+	var body struct {
+		Data SelectedAddressSnapshot `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data != service.selected {
+		t.Fatalf("response = %#v", body.Data)
+	}
+}
+
 func TestConfigurePolicyHTTPDerivesScopeAndReturnsServerOutlet(t *testing.T) {
 	service := &policyHTTPStub{result: PolicySnapshot{
 		StoreID:  "20000000-0000-4000-8000-000000000003",
@@ -125,9 +167,23 @@ func TestReadPolicyHTTPDerivesScopeAndReturnsPersistedPolicy(t *testing.T) {
 
 type confirmHTTPStub struct {
 	calls         int
+	readCalls     int
 	authorization Authorization
 	command       ConfirmAddressCommand
+	requestID     string
 	result        AddressDecision
+	selected      SelectedAddressSnapshot
+}
+
+func (stub *confirmHTTPStub) ReadSelectedAddress(
+	_ context.Context,
+	authorization Authorization,
+	requestID string,
+) (SelectedAddressSnapshot, error) {
+	stub.readCalls++
+	stub.authorization = authorization
+	stub.requestID = requestID
+	return stub.selected, nil
 }
 
 func (stub *confirmHTTPStub) ConfirmAddress(

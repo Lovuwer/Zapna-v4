@@ -59,6 +59,14 @@ import (
 
 type envLookup func(string) (string, bool)
 
+const (
+	operatorStepUpModeTOTP          = "totp"
+	operatorStepUpModeRecentSession = "recent_session"
+	catalogApprovalModeTwoPerson    = "two_person"
+	catalogApprovalModeOwner        = "owner"
+	pilotRecentSessionMaxAge        = 15 * time.Minute
+)
+
 type runtimeConfig struct {
 	EmitOpenAPI                            string
 	Addr                                   string
@@ -152,6 +160,8 @@ type runtimeConfig struct {
 	StepUpTokenIssuer                      string
 	StepUpSigningKey                       authstepup.StepUpSigningKey
 	StepUpSigningKeyConfigured             bool
+	OperatorStepUpMode                     string
+	CatalogApprovalMode                    string
 	AuthReferenceHMACSecret                string
 	OwnerSignupEnabled                     bool
 	AuthOTPDemoEnabled                     bool
@@ -523,6 +533,8 @@ func loadRuntimeConfig(args []string, lookup envLookup) (runtimeConfig, error) {
 		CatalogSnapshotOutletID:                strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_CHECKOUT_SNAPSHOT_OUTLET_ID", "")),
 		CompatibilityTelemetryBackend:          strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_COMPATIBILITY_TELEMETRY_BACKEND", "transient"))),
 		StepUpTokenIssuer:                      stringFromEnv(lookup, "ZAPNA_CORE_STEP_UP_TOKEN_ISSUER", ""),
+		OperatorStepUpMode:                     strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_OPERATOR_STEP_UP_MODE", operatorStepUpModeTOTP))),
+		CatalogApprovalMode:                    strings.ToLower(strings.TrimSpace(stringFromEnv(lookup, "ZAPNA_CORE_CATALOG_APPROVAL_MODE", catalogApprovalModeTwoPerson))),
 		AuthReferenceHMACSecret:                stringFromEnv(lookup, "ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET", ""),
 		OwnerSignupEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_OWNER_SIGNUP_ENABLED", "")),
 		AuthOTPDemoEnabled:                     readinessValue(stringFromEnv(lookup, "ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED", "")),
@@ -2145,6 +2157,7 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		Metrics:             productionStepUpTokenConsumeMetrics{},
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
+	protectedRouteGuard.PilotPolicy = productionProtectedRoutePilotPolicy(config)
 	adapterContext := &authstepup.AdapterContextService{
 		Store:               store,
 		IdempotencyStore:    idempotencyStore,
@@ -2179,6 +2192,30 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		TargetLoader:      &targetLoader,
 		Now:               func() time.Time { return time.Now().UTC() },
 	}
+}
+
+func productionProtectedRoutePilotPolicy(config runtimeConfig) *authstepup.ProtectedRoutePilotPolicy {
+	var policy *authstepup.ProtectedRoutePilotPolicy
+	if config.OperatorStepUpMode == operatorStepUpModeRecentSession {
+		policy = &authstepup.ProtectedRoutePilotPolicy{
+			RecentSessionMaxAge: pilotRecentSessionMaxAge,
+			RecentSessionActions: map[string]struct{}{
+				authstepup.StepUpActionCatalogImportApply:              {},
+				authstepup.StepUpActionCatalogImportApprove:            {},
+				authstepup.StepUpActionCommercialConfigurationActivate: {},
+				authstepup.StepUpActionMappingProfileActivate:          {},
+			},
+		}
+	}
+	if config.CatalogApprovalMode == catalogApprovalModeOwner {
+		if policy == nil {
+			policy = &authstepup.ProtectedRoutePilotPolicy{}
+		}
+		policy.OwnerApprovalActions = map[string]struct{}{
+			authstepup.StepUpActionCatalogImportApprove: {},
+		}
+	}
+	return policy
 }
 
 func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUpChallengeAPI {
@@ -4578,6 +4615,16 @@ func validateRuntimeConfig(config runtimeConfig) error {
 	case "", "transient", "persistent_stream":
 	default:
 		return fmt.Errorf("invalid compatibility telemetry backend %q", config.CompatibilityTelemetryBackend)
+	}
+	switch config.OperatorStepUpMode {
+	case "", operatorStepUpModeTOTP, operatorStepUpModeRecentSession:
+	default:
+		return errors.New("ZAPNA_CORE_OPERATOR_STEP_UP_MODE must be totp or recent_session")
+	}
+	switch config.CatalogApprovalMode {
+	case "", catalogApprovalModeTwoPerson, catalogApprovalModeOwner:
+	default:
+		return errors.New("ZAPNA_CORE_CATALOG_APPROVAL_MODE must be two_person or owner")
 	}
 	if (config.Environment == api.EnvironmentStaging || config.Environment == api.EnvironmentProduction) &&
 		!compatibilityTelemetryBackendProductionSafe(config.CompatibilityTelemetryBackend) {

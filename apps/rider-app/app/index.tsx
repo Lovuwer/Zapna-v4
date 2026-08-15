@@ -346,6 +346,7 @@ function SignInScreen(props: Readonly<{
               <Text style={styles.label}>Verification code</Text>
               <TextInput
                 accessibilityLabel="Rider verification code"
+                testID="golden-rider-otp-input"
                 autoComplete="sms-otp"
                 editable={!props.busy}
                 keyboardType="number-pad"
@@ -359,6 +360,7 @@ function SignInScreen(props: Readonly<{
                 disabled={props.busy || props.code.length !== 6}
                 label={props.busy ? "Verifying…" : "Verify and continue"}
                 onPress={props.onVerify}
+                testID="golden-rider-verify"
               />
               <View style={styles.inlineActions}>
                 <TextButton label="Edit number" onPress={props.onBack} />
@@ -372,6 +374,7 @@ function SignInScreen(props: Readonly<{
                 <Text style={styles.countryCode}>+91</Text>
                 <TextInput
                   accessibilityLabel="Rider mobile number"
+                  testID="golden-rider-phone-input"
                   autoComplete="tel"
                   editable={!props.busy}
                   keyboardType="phone-pad"
@@ -388,6 +391,7 @@ function SignInScreen(props: Readonly<{
                 disabled={props.busy || props.phone.length !== 10}
                 label={props.busy ? "Sending…" : "Send verification code"}
                 onPress={props.onRequestCode}
+                testID="golden-rider-send-code"
               />
             </>
           )}
@@ -421,7 +425,7 @@ function TaskScreen(props: Readonly<{
   onSignOut(): void;
 }>) {
   return (
-    <SafeAreaView style={styles.taskPage}>
+    <SafeAreaView style={styles.taskPage} testID="golden-rider-workspace">
       <View style={styles.taskHeader}>
         <View>
           <Text style={styles.taskEyebrow}>RIDER WORKSPACE</Text>
@@ -495,7 +499,7 @@ function DeliveryCard(props: Readonly<{
   const state = props.task.delivery_task_state;
   const address = deliveryAddressLabel(props.task.address_snapshot);
   return (
-    <View style={styles.taskCard}>
+    <View style={styles.taskCard} testID={`golden-rider-task-${props.task.order_id}`}>
       <View style={styles.cardTop}>
         <View>
           <Text style={styles.orderNumber}>{props.task.order_number}</Text>
@@ -526,6 +530,7 @@ function DeliveryCard(props: Readonly<{
             disabled={props.busy}
             label="Claim delivery"
             onPress={() => props.onAction(props.task, "rider_claim")}
+            testID={`golden-rider-claim-${props.task.order_id}`}
           />
         ) : null}
         {state === "claimed" ? (
@@ -533,6 +538,7 @@ function DeliveryCard(props: Readonly<{
             disabled={props.busy}
             label="Picked up from store"
             onPress={() => props.onAction(props.task, "rider_pickup")}
+            testID={`golden-rider-pickup-${props.task.order_id}`}
           />
         ) : null}
         {state === "picked_up" ? (
@@ -540,6 +546,7 @@ function DeliveryCard(props: Readonly<{
             disabled={props.busy}
             label="Start delivery"
             onPress={() => props.onAction(props.task, "out_for_delivery")}
+            testID={`golden-rider-start-${props.task.order_id}`}
           />
         ) : null}
         {state === "out_for_delivery" &&
@@ -548,6 +555,7 @@ function DeliveryCard(props: Readonly<{
             disabled={props.busy}
             label={`Collect COD ₹${(props.task.cod_due_paise / 100).toFixed(2)}`}
             onPress={() => props.onAction(props.task, "cod_collected")}
+            testID={`golden-rider-cod-${props.task.order_id}`}
           />
         ) : null}
         {state === "out_for_delivery" &&
@@ -556,6 +564,7 @@ function DeliveryCard(props: Readonly<{
             disabled={props.busy}
             label="Mark delivered"
             onPress={() => props.onAction(props.task, "delivered")}
+            testID={`golden-rider-delivered-${props.task.order_id}`}
           />
         ) : null}
         {state === "out_for_delivery" ? (
@@ -610,12 +619,14 @@ function PrimaryButton(props: Readonly<{
   disabled?: boolean;
   label: string;
   onPress(): void;
+  testID?: string;
 }>) {
   return (
     <Pressable
       accessibilityRole="button"
       disabled={props.disabled}
       onPress={props.onPress}
+      testID={props.testID}
       style={({ pressed }) => [
         styles.primaryButton,
         pressed && styles.pressed,

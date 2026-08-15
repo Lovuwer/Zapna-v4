@@ -34,6 +34,22 @@ func TestConfirmAddressRejectsClientWithoutExactCapabilityBeforeDatabase(t *test
 	}
 }
 
+func TestReadSelectedAddressRejectsClientWithoutExactCapabilityBeforeDatabase(t *testing.T) {
+	repository := &recordingRepository{}
+	service := NewService(nil, nil, nil, repository)
+	_, err := service.ReadSelectedAddress(context.Background(), Authorization{
+		TenantID:  "10000000-0000-4000-8000-000000000001",
+		ActorID:   "10000000-0000-4000-8000-000000000002",
+		ActorType: "customer", Capability: "catalog.read",
+	}, "10000000-0000-4000-8000-000000000003")
+	if err != ErrUnauthorized {
+		t.Fatalf("ReadSelectedAddress error = %v", err)
+	}
+	if repository.readAddressCalls != 0 {
+		t.Fatalf("repository calls = %d", repository.readAddressCalls)
+	}
+}
+
 func TestConfigurePolicyRejectsNonOwnerBeforeDatabase(t *testing.T) {
 	repository := &recordingRepository{}
 	service := NewService(nil, nil, nil, repository)
@@ -82,8 +98,9 @@ func validCommand() ConfirmAddressCommand {
 }
 
 type recordingRepository struct {
-	loadCalls      int
-	configureCalls int
+	loadCalls        int
+	readAddressCalls int
+	configureCalls   int
 }
 
 func (repository *recordingRepository) LoadActivePolicy(
@@ -93,6 +110,15 @@ func (repository *recordingRepository) LoadActivePolicy(
 ) (Policy, error) {
 	repository.loadCalls++
 	return Policy{}, nil
+}
+
+func (repository *recordingRepository) ReadSelectedAddress(
+	context.Context,
+	db.Tx,
+	Authorization,
+) (SelectedAddressSnapshot, error) {
+	repository.readAddressCalls++
+	return SelectedAddressSnapshot{}, nil
 }
 
 func (*recordingRepository) ConfirmAddress(

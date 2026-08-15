@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/zapna/core/internal/audit"
 )
@@ -105,6 +106,7 @@ type AuthContext struct {
 	SessionID           string             `json:"session_id"`
 	DeviceBindingID     string             `json:"device_binding_id,omitempty"`
 	ClientSurface       string             `json:"-"`
+	AuthenticatedAt     time.Time          `json:"-"`
 	AssuranceLevel      AssuranceLevel     `json:"assurance_level"`
 	ProofMethods        []ProofMethod      `json:"proof_methods,omitempty"`
 	Capabilities        CapabilitySnapshot `json:"capabilities"`

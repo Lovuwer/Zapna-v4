@@ -121,6 +121,74 @@ func TestRuntimeConfigLoadsAllowlistedFileSecrets(t *testing.T) {
 	})
 }
 
+func TestPilotAuthorityModesAreExplicitAndNarrow(t *testing.T) {
+	base := runtimeConfig{
+		Environment:                   api.EnvironmentLocal,
+		Listener:                      api.ListenerPublic,
+		Addr:                          ":8080",
+		PublicAddr:                    ":8080",
+		InternalAddr:                  ":8443",
+		CompatibilityTelemetryBackend: "transient",
+		OperatorStepUpMode:            operatorStepUpModeTOTP,
+		CatalogApprovalMode:           catalogApprovalModeTwoPerson,
+		ReadHeaderTimeout:             time.Second,
+		ReadTimeout:                   time.Second,
+		WriteTimeout:                  time.Second,
+		IdleTimeout:                   time.Second,
+		ShutdownTimeout:               time.Second,
+	}
+	if err := validateRuntimeConfig(base); err != nil {
+		t.Fatalf("strict runtime config: %v", err)
+	}
+	if policy := productionProtectedRoutePilotPolicy(base); policy != nil {
+		t.Fatalf("strict runtime unexpectedly installed pilot policy: %#v", policy)
+	}
+
+	pilot := base
+	pilot.OperatorStepUpMode = operatorStepUpModeRecentSession
+	pilot.CatalogApprovalMode = catalogApprovalModeOwner
+	if err := validateRuntimeConfig(pilot); err != nil {
+		t.Fatalf("pilot runtime config: %v", err)
+	}
+	policy := productionProtectedRoutePilotPolicy(pilot)
+	if policy == nil || policy.RecentSessionMaxAge != pilotRecentSessionMaxAge {
+		t.Fatalf("pilot policy = %#v", policy)
+	}
+	for _, action := range []string{
+		authstepup.StepUpActionCatalogImportApply,
+		authstepup.StepUpActionCatalogImportApprove,
+		authstepup.StepUpActionCommercialConfigurationActivate,
+		authstepup.StepUpActionMappingProfileActivate,
+	} {
+		if _, ok := policy.RecentSessionActions[action]; !ok {
+			t.Fatalf("pilot recent-session action %q missing", action)
+		}
+	}
+	if _, ok := policy.OwnerApprovalActions[authstepup.StepUpActionCatalogImportApprove]; !ok {
+		t.Fatal("owner catalog approval action missing")
+	}
+	if len(policy.OwnerApprovalActions) != 1 {
+		t.Fatalf("owner approval actions = %#v, want only catalog approval", policy.OwnerApprovalActions)
+	}
+
+	for _, invalid := range []runtimeConfig{
+		func() runtimeConfig {
+			value := base
+			value.OperatorStepUpMode = "disabled"
+			return value
+		}(),
+		func() runtimeConfig {
+			value := base
+			value.CatalogApprovalMode = "anyone"
+			return value
+		}(),
+	} {
+		if err := validateRuntimeConfig(invalid); err == nil {
+			t.Fatalf("invalid pilot config accepted: %#v", invalid)
+		}
+	}
+}
+
 func TestKratosRuntimeHTTPClientPinsCAAndRejectsRedirects(t *testing.T) {
 	targetCalls := 0
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

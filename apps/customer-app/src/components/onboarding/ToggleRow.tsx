@@ -17,6 +17,7 @@ interface ToggleRowProps {
   value: boolean;
   onPress: () => void;
   disabled?: boolean;
+  testID?: string;
 }
 
 export interface ToggleRowHandle {
@@ -32,7 +33,7 @@ const step = (to: number) => withTiming(to, { duration: 60, easing: Easing.linea
  * the toggle, and its content is a centred group — not left-aligned.
  */
 export const ToggleRow = forwardRef<ToggleRowHandle, ToggleRowProps>(function ToggleRow(
-  { label, value, onPress, disabled },
+  { label, value, onPress, disabled, testID },
   ref
 ) {
   const shift = useSharedValue(0);
@@ -51,6 +52,7 @@ export const ToggleRow = forwardRef<ToggleRowHandle, ToggleRowProps>(function To
 
   return (
     <AnimatedPressable
+      testID={testID}
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
       disabled={disabled}

@@ -1536,6 +1536,9 @@ func publicSessionContext(authContext AuthContext, expiresAt time.Time) SessionC
 }
 
 func sessionProblemMeta(problem SessionProblemInfo) map[string]any {
+	if problem.Code == "request.validation_failed" {
+		return api.SafeValidationMeta(api.ValidationDiagnostic{})
+	}
 	if problem.RetryAfterSeconds <= 0 {
 		return nil
 	}

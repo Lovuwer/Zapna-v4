@@ -106,6 +106,16 @@ func catalogImportRouteRecords() []RouteRecord {
 	rowActionCoordinate.CatalogGuard = "catalog_import.validate.enabled"
 	rowActionCoordinate.ErrorCodes = append(rowActionCoordinate.ErrorCodes, "catalog_import.feature_disabled")
 	records = append(records, normalizeRouteRecord(rowActionCoordinate))
+	records = append(records, catalogImportRouteRecord(
+		http.MethodPost,
+		"/v1/catalog-import/runs/{import_run_id}/review-batches",
+		"recordCatalogImportReviewBatch",
+		"catalog.import.decision.write",
+		"RecordCatalogImportReviewBatchRequest",
+		"CatalogImportReviewBatchEnvelope",
+		"catalog_import.review_batch_recorded",
+		"catalog_import.review_batch",
+	))
 	records[3].Pagination = &PaginationMetadata{
 		CursorFields: []string{
 			"source_sheet_name",

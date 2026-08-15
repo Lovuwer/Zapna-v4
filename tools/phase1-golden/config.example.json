@@ -1,0 +1,199 @@
+{
+  "mode": "demo",
+  "demo": true,
+  "target": "single-vm",
+  "catalog_mode": "sampled",
+  "device_mode": "android",
+  "device": "zapna_pixel",
+  "private_root": "/srv/zapna/golden-private",
+  "api_origin": "https://<pilot-host>",
+  "allowed_transfer_origins": [
+    "https://<pilot-host>"
+  ],
+  "runtime": {
+    "image_digest": "sha256:<64-lowercase-hex>",
+    "migration_head": "<repository-head-migration.sql>",
+    "configuration_digest": "sha256:<64-lowercase-hex>"
+  },
+  "deployment": {
+    "compose_project": "<retained-compose-project>",
+    "core_container": "<retained-core-container>",
+    "core_image_ref": "<core-image-repository@sha256:digest>",
+    "expected_repo_digest": "<core-image-repository@sha256:digest>",
+    "runtime_identity_file": "/var/tmp/zapna-golden-private/runtime-identity.env",
+    "snapshot_root": "/var/tmp/zapna-snapshots/<runtime-source>",
+    "compose_file": "/var/tmp/zapna-snapshots/<runtime-source>/infra/v2-029-upload-evidence/compose.yaml",
+    "compose_overrides": [
+      "/var/tmp/zapna-snapshots/<runtime-source>/infra/v2-029-upload-evidence/compose.demo.yaml"
+    ],
+    "env_files": [
+      "/var/tmp/zapna-golden-private/demo.env"
+    ],
+    "health_path": "/health",
+    "rebind_core": true,
+    "fresh_isolated": false
+  },
+  "authority": {
+    "operator_step_up_mode": "recent_session",
+    "catalog_approval_mode": "owner"
+  },
+  "secret_files": {
+    "demo_otp_code": "/srv/zapna/golden-private/demo-otp-code",
+    "owner_invite_secret": "/srv/zapna/golden-private/owner-invite-secret",
+    "owner_phone_e164": "/srv/zapna/golden-private/owner-phone-e164",
+    "customer_phone_e164": "/srv/zapna/golden-private/customer-phone-e164",
+    "picker_phone_e164": "/srv/zapna/golden-private/picker-phone-e164",
+    "rider_phone_e164": "/srv/zapna/golden-private/rider-phone-e164",
+    "workbook": "/srv/zapna/golden-private/catalog.xlsx",
+    "catalog_validate_rows": "/srv/zapna/golden-private/catalog-rows.json",
+    "product_image": "/srv/zapna/golden-private/product.png"
+  },
+  "staff": {
+    "remote_picker_input_file": "/var/tmp/zapna-golden-private/picker.json",
+    "remote_rider_input_file": "/var/tmp/zapna-golden-private/rider.json"
+  },
+  "inputs": {
+    "store": {
+      "settings": {
+        "legal_name": "Zapna Pilot Supermarket",
+        "support_phone_e164": "+919999999999",
+        "address_line_1": "Pilot Road",
+        "city": "Kottayam",
+        "state": "Kerala",
+        "postal_code": "686001",
+        "time_zone": "Asia/Kolkata",
+        "opens_at_local": "08:00",
+        "closes_at_local": "22:00"
+      },
+      "serviceability": {
+        "center_latitude_e7": 95940000,
+        "center_longitude_e7": 765238000,
+        "delivery_radius_meters": 5000
+      },
+      "commercial": {
+        "minimum_order_subtotal_paise": 50000,
+        "delivery_fee_paise": 4000,
+        "free_delivery_subtotal_threshold_paise": 100000
+      },
+      "fulfilment_template": {
+        "mode": "delivery",
+        "state": "enabled",
+        "effective_from": "<YYYY-MM-DD>",
+        "local_start_minute": 540,
+        "capacity": 25,
+        "preparation_lead_minutes": 30
+      }
+    },
+    "mapping_mode": "deterministic_only",
+    "create_mapping_profile": true,
+    "stock_mutation_mode": "apply_stock",
+    "publish_listing_count": 3,
+    "product_image_content_type": "image/png",
+    "customer_address": {
+      "label": "Home",
+      "address_line_1": "Pilot Road",
+      "city": "Kottayam",
+      "state": "Kerala",
+      "postal_code": "686001",
+      "latitude_e7": 95940000,
+      "longitude_e7": 765238000
+    },
+    "catalog_identity_matches": {}
+  },
+  "android": {
+    "stages": {
+      "customer-session": {
+        "actor": "customer",
+        "package": "com.zapna.customer",
+        "expected_outcome": "customer session resolved",
+        "steps": [
+          { "action": "press", "selector": "id='login-primary'" },
+          { "action": "fill", "selector": "id='golden-customer-phone-input'", "value": "<10-digit-demo-phone>" },
+          { "action": "press", "selector": "id='golden-customer-send-code'" },
+          { "action": "fill", "selector": "id='golden-customer-otp-input'", "secret_path": "/srv/zapna/golden-private/demo-otp-code" },
+          { "action": "wait", "selector": "id='golden-customer-location-screen'", "timeout_ms": 30000 }
+        ]
+      },
+      "customer-address": {
+        "actor": "customer",
+        "package": "com.zapna.customer",
+        "expected_outcome": "confirmed serviceable address visible",
+        "steps": [
+          { "action": "set_location", "latitude": 9.594, "longitude": 76.5238 },
+          { "action": "grant_permission", "permission": "location" },
+          { "action": "press", "selector": "id='golden-customer-location-permission'" },
+          { "action": "wait", "selector": "id='confirm_and_proceed_button'", "timeout_ms": 30000 },
+          { "action": "press", "selector": "id='confirm_and_proceed_button'" },
+          { "action": "wait", "selector": "id='golden-customer-address-form'", "timeout_ms": 30000 },
+          { "action": "fill", "selector": "id='golden-customer-address-receiver-name'", "value": "Golden Customer" },
+          { "action": "fill", "selector": "id='golden-customer-address-receiver-phone'", "secret_path": "/srv/zapna/golden-private/customer-phone-e164" },
+          { "action": "scroll", "direction": "down", "amount": 0.6 },
+          { "action": "fill", "selector": "id='golden-customer-address-building'", "value": "Pilot Residence" },
+          { "action": "fill", "selector": "id='golden-customer-address-save-as'", "value": "Home" },
+          { "action": "scroll", "direction": "bottom" },
+          { "action": "press", "selector": "id='golden-customer-address-save'" },
+          { "action": "press_if_present", "selector": "label='Not Now'", "timeout_ms": 5000 },
+          { "action": "wait", "selector": "id='home-address-bar'", "timeout_ms": 30000 }
+        ]
+      },
+      "customer-browse-cart": {
+        "actor": "customer",
+        "package": "com.zapna.customer",
+        "expected_outcome": "server cart reaches checkout",
+        "steps": [
+          { "action": "press", "selector": "id='golden-add-product-${primary_listing_id}'" },
+          { "action": "press", "selector": "id='golden-open-cart'" },
+          { "action": "press", "selector": "id='golden-proceed-to-checkout'" },
+          { "action": "wait", "selector": "id='instamart-payment-webview'", "timeout_ms": 30000 }
+        ]
+      },
+      "cod-order-admission": {
+        "actor": "customer",
+        "package": "com.zapna.customer",
+        "expected_outcome": "COD order admitted",
+        "steps": [
+          { "action": "press", "selector": "label='Cash on delivery. Pay when your order arrives. Place order'" },
+          { "action": "wait", "text": "Your order", "timeout_ms": 30000 }
+        ]
+      },
+      "picker-fulfilment": {
+        "actor": "picker",
+        "package": "com.zapna.picker",
+        "expected_outcome": "order packed",
+        "steps": [
+          { "action": "fill", "selector": "id='golden-picker-phone-input'", "value": "<10-digit-demo-picker-phone>" },
+          { "action": "press", "selector": "id='golden-picker-send-code'" },
+          { "action": "fill", "selector": "id='golden-picker-otp-input'", "secret_path": "/srv/zapna/golden-private/demo-otp-code" },
+          { "action": "press", "selector": "id='golden-picker-verify'" },
+          { "action": "press", "selector": "id='golden-picker-claim-${order_id}'" },
+          { "action": "press", "selector": "id='golden-picker-line-picked-${first_order_line_id}'" },
+          { "action": "press", "selector": "id='golden-picker-pack-${order_id}'" }
+        ]
+      },
+      "rider-delivery": {
+        "actor": "rider",
+        "package": "com.zapna.rider",
+        "expected_outcome": "COD collected and order delivered",
+        "steps": [
+          { "action": "fill", "selector": "id='golden-rider-phone-input'", "value": "<10-digit-demo-rider-phone>" },
+          { "action": "press", "selector": "id='golden-rider-send-code'" },
+          { "action": "fill", "selector": "id='golden-rider-otp-input'", "secret_path": "/srv/zapna/golden-private/demo-otp-code" },
+          { "action": "press", "selector": "id='golden-rider-verify'" },
+          { "action": "press", "selector": "id='golden-rider-claim-${order_id}'" },
+          { "action": "press", "selector": "id='golden-rider-pickup-${order_id}'" },
+          { "action": "press", "selector": "id='golden-rider-start-${order_id}'" },
+          { "action": "press", "selector": "id='golden-rider-cod-${order_id}'" },
+          { "action": "press", "selector": "id='golden-rider-delivered-${order_id}'" }
+        ]
+      },
+      "customer-final-status": {
+        "actor": "customer",
+        "package": "com.zapna.customer",
+        "expected_outcome": "customer sees delivered status",
+        "steps": [
+          { "action": "wait", "text": "Delivered", "timeout_ms": 30000 }
+        ]
+      }
+    }
+  }
+}

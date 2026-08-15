@@ -65,6 +65,52 @@ func (*PostgresRepository) LoadActivePolicy(
 	return policy, nil
 }
 
+func (*PostgresRepository) ReadSelectedAddress(
+	ctx context.Context,
+	tx db.Tx,
+	authorization Authorization,
+) (SelectedAddressSnapshot, error) {
+	var result SelectedAddressSnapshot
+	err := tx.QueryRow(ctx, `
+		SELECT address.address_id::text, address.version, address.label,
+		       address.address_line_1, COALESCE(address.address_line_2, ''),
+		       address.city, address.state_name, address.postal_code,
+		       address.latitude_e7, address.longitude_e7,
+		       decision.decision_id::text, decision.serviceability_version,
+		       decision.store_id::text, decision.outlet_id::text,
+		       decision.serviceable, decision.reason, decision.distance_meters
+		FROM public.customer_address AS address
+		JOIN LATERAL (
+		  SELECT candidate.decision_id, candidate.serviceability_version,
+		         candidate.store_id, candidate.outlet_id, candidate.serviceable,
+		         candidate.reason, candidate.distance_meters
+		  FROM public.customer_serviceability_decision AS candidate
+		  WHERE candidate.tenant_id = address.tenant_id
+		    AND candidate.customer_actor_id = address.customer_actor_id
+		    AND candidate.address_id = address.address_id
+		    AND candidate.address_version = address.version
+		  ORDER BY candidate.decided_at DESC, candidate.decision_id DESC
+		  LIMIT 1
+		) AS decision ON TRUE
+		WHERE address.tenant_id = $1::uuid
+		  AND address.customer_actor_id = $2::uuid
+		  AND address.selected
+		  AND address.deleted_at IS NULL
+		LIMIT 1
+	`, authorization.TenantID, authorization.ActorID).Scan(
+		&result.AddressID, &result.AddressVersion, &result.Label,
+		&result.AddressLine1, &result.AddressLine2, &result.City,
+		&result.State, &result.PostalCode, &result.LatitudeE7,
+		&result.LongitudeE7, &result.DecisionID, &result.ServiceabilityVersion,
+		&result.StoreID, &result.OutletID, &result.Serviceable,
+		&result.Reason, &result.DistanceMeters,
+	)
+	if err != nil {
+		return SelectedAddressSnapshot{}, ErrUnavailable
+	}
+	return result, nil
+}
+
 func (*PostgresRepository) ConfirmAddress(
 	ctx context.Context,
 	tx db.Tx,

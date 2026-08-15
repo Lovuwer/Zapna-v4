@@ -270,6 +270,80 @@ func TestProtectedRouteGuardRequiresConsumerAfterRegistryAndTargetChecks(t *test
 	}
 }
 
+func TestProtectedRouteGuardAllowsFreshRecentSessionForExplicitPilotAction(t *testing.T) {
+	harness := newCommercialProtectedRouteGuardHarness(t, 7)
+	harness.request.StepUpToken = ""
+	harness.request.AuthContext.AuthenticatedAt = harness.now.Add(-5 * time.Minute)
+	harness.guard.PilotPolicy = &ProtectedRoutePilotPolicy{
+		RecentSessionMaxAge: 15 * time.Minute,
+		RecentSessionActions: map[string]struct{}{
+			StepUpActionCommercialConfigurationActivate: {},
+		},
+	}
+
+	authorization, decision, err := harness.guard.AuthorizeProtectedResourceRoute(
+		context.Background(),
+		harness.request,
+	)
+	if err != nil || !decision.Allowed {
+		t.Fatalf("recent-session authorization = %#v, err=%v", decision, err)
+	}
+	snapshot, ok := authorization.Snapshot()
+	if !ok || snapshot.ActionKey != StepUpActionCommercialConfigurationActivate ||
+		snapshot.TargetHash != harness.targetHash ||
+		snapshot.ExpectedVersion != 7 {
+		t.Fatalf("sealed authorization = %#v, want authoritative current target", snapshot)
+	}
+	if harness.consumer.calls != 0 {
+		t.Fatalf("token consumer calls = %d, want 0 for recent-session mode", harness.consumer.calls)
+	}
+}
+
+func TestProtectedRouteGuardRecentSessionIsNarrowAndExpires(t *testing.T) {
+	tests := []struct {
+		name            string
+		authenticatedAt time.Time
+		actions         map[string]struct{}
+	}{
+		{
+			name:            "expired",
+			authenticatedAt: tokenTestNow().Add(-16 * time.Minute),
+			actions: map[string]struct{}{
+				StepUpActionCommercialConfigurationActivate: {},
+			},
+		},
+		{
+			name:            "action not allowlisted",
+			authenticatedAt: tokenTestNow().Add(-time.Minute),
+			actions:         map[string]struct{}{StepUpActionCatalogImportApprove: {}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			harness := newCommercialProtectedRouteGuardHarness(t, 7)
+			harness.request.StepUpToken = ""
+			harness.request.AuthContext.AuthenticatedAt = test.authenticatedAt
+			harness.guard.PilotPolicy = &ProtectedRoutePilotPolicy{
+				RecentSessionMaxAge:  15 * time.Minute,
+				RecentSessionActions: test.actions,
+			}
+			_, decision, err := harness.guard.AuthorizeProtectedResourceRoute(
+				context.Background(),
+				harness.request,
+			)
+			if err != nil {
+				t.Fatalf("guard returned error: %v", err)
+			}
+			if decision.Allowed || decision.Code != CodeStepUpRequired {
+				t.Fatalf("decision = %#v, want %s", decision, CodeStepUpRequired)
+			}
+			if harness.consumer.calls != 0 {
+				t.Fatalf("token consumer calls = %d, want 0", harness.consumer.calls)
+			}
+		})
+	}
+}
+
 func TestProtectedRouteGuardRecordsUnregisteredRouteConsumeSuccessInvariant(t *testing.T) {
 	observability.ResetAuthRuntimeTelemetryForTest()
 	now := tokenTestNow()

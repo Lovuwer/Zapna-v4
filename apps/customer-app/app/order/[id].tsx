@@ -269,7 +269,7 @@ export default function OrderTrackingScreen() {
   const deliveredAt = new Date(order.updatedAt);
 
   return (
-    <View className="flex-1 bg-grouped">
+    <View className="flex-1 bg-grouped" testID={`golden-order-status-${order.id}`}>
       {/* Header */}
       <View className="bg-surface" style={{ paddingTop: insets.top + 6 }}>
         <View className="flex-row items-center px-4 pb-3" style={{ gap: 12 }}>

@@ -1,8 +1,13 @@
-# Execution Capsules
+# Legacy Execution Capsules
 
-`repo:context` decides whether a full capsule is required.
-It also decides whether a candidate-bound integration journey is required;
-journeys and capsules are independent controls.
+Execution capsules and journey ledgers are retained for optional manual audits.
+They are not implementation, pull-request, or Phase 1 golden-run prerequisites.
+For normal work, use the owning module's focused tests and `pnpm verify:fast`.
+For the executable Phase 1 proof, use `pnpm phase1:golden`.
+
+When an operator explicitly chooses the legacy audit path, `repo:context` can
+still recommend a capsule and the commands below remain available under their
+`legacy:*` names.
 
 | Task lane | Capsule |
 | --- | --- |
@@ -40,7 +45,7 @@ contract surface, one focused unit gate, and one focused integration gate.
 Use:
 
 ```text
-pnpm repo:verify:changed --base <SHA>
+pnpm legacy:verify:changed --base <SHA>
 ```
 
 Implementation owners run edit and focused capsule checks. Batch checks run
@@ -64,12 +69,12 @@ release evidence.
 For cross-module work, use the journey commands emitted by `repo:context`:
 
 ```text
-pnpm repo:journey:start --definition <definition> --journey <id> \
+pnpm legacy:journey:start --definition <definition> --journey <id> \
   --fixture <safe-ref> --reset-state <state>
-pnpm repo:journey:record --journey <id> <stage-or-rebind-options>
-pnpm repo:journey:status --journey <id>
-pnpm repo:journey:check --journey <id> --claim vertical_slice_green
-pnpm repo:journey:check --journey <id> --claim vertical_slice_green \
+pnpm legacy:journey:record --journey <id> <stage-or-rebind-options>
+pnpm legacy:journey:status --journey <id>
+pnpm legacy:journey:check --journey <id> --claim vertical_slice_green
+pnpm legacy:journey:check --journey <id> --claim vertical_slice_green \
   --write-receipt docs/agent-evidence/integration-journeys/<id>.json
 ```
 
@@ -79,25 +84,25 @@ Record candidate preflight from a sanitized JSON object containing
 `supervisor_health`, and `evidence`:
 
 ```text
-pnpm repo:journey:record --journey <id> --preflight <safe-json>
-pnpm repo:journey:record --journey <id> --stage <stage> --pass \
+pnpm legacy:journey:record --journey <id> --preflight <safe-json>
+pnpm legacy:journey:record --journey <id> --stage <stage> --pass \
   --identifiers <allowlisted-key=value,...> --evidence <safe-ref,...>
-pnpm repo:journey:record --journey <id> --stage <stage> --progress \
+pnpm legacy:journey:record --journey <id> --stage <stage> --progress \
   --evidence <new-safe-ref,...>
-pnpm repo:journey:record --journey <id> --stage <stage> \
+pnpm legacy:journey:record --journey <id> --stage <stage> \
   --check <check> --check-pass --identifiers <allowlisted-key=value,...> \
   --evidence <safe-ref,...> --resume-command <exact-next-command>
-pnpm repo:journey:record --journey <id> --stage <stage> --block \
+pnpm legacy:journey:record --journey <id> --stage <stage> --block \
   --failure-class <class> --expected <safe-text> --observed <safe-text> \
   --owner <module> --repair <bounded-action> --evidence <safe-ref,...> \
   [--state-checkpoint-digest <sha256>]
-pnpm repo:journey:record --journey <id> --rebind-candidate <SHA> \
+pnpm legacy:journey:record --journey <id> --rebind-candidate <SHA> \
   --regression <safe-ref> --checkpoint-evidence <safe-ref>
-pnpm repo:journey:record --journey <id> --continue-verification \
+pnpm legacy:journey:record --journey <id> --continue-verification \
   --state-evidence <safe-ref> --state-checkpoint-digest <sha256> \
   --evidence <safe-ref,...> \
   --resume-command <exact-next-command> [--control-only]
-pnpm repo:journey:record --journey <id> --authority-gap <missing-rule> \
+pnpm legacy:journey:record --journey <id> --authority-gap <missing-rule> \
   --authority-owner <current-owner>
 ```
 

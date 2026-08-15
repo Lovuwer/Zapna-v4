@@ -1559,6 +1559,9 @@ func writeOTPProblem(w http.ResponseWriter, r *http.Request, err any) {
 	default:
 		problem = api.NewProblem("system.internal", requestID, nil, nil)
 	}
+	if problem.Code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	}
 	if retryAfter > 0 {
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfter))
 	}

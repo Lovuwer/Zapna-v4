@@ -39,6 +39,10 @@ test("demo journey compose override is isolated, file-backed, and enables the op
   );
   assert.equal(demoEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_CODE, undefined);
   assert.equal(demoEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S, undefined);
+  assert.equal(baseEnvironment.ZAPNA_CORE_OPERATOR_STEP_UP_MODE, "totp");
+  assert.equal(baseEnvironment.ZAPNA_CORE_CATALOG_APPROVAL_MODE, "two_person");
+  assert.equal(demoEnvironment.ZAPNA_CORE_OPERATOR_STEP_UP_MODE, "recent_session");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_APPROVAL_MODE, "owner");
   assert.equal(demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED, "true");
   assert.equal(
     demoEnvironment.ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE,

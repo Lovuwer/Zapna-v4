@@ -7,6 +7,13 @@ import (
 )
 
 func TestCustomerAddressConfirmationIsGeneratedAndServerScoped(t *testing.T) {
+	readRecord := customerSelectedAddressReadRouteRecord()
+	if readRecord.OperationID != "readSelectedCustomerAddress" ||
+		readRecord.Capability != "customer.address.write" ||
+		readRecord.TenantSource != TenantSourceJWTMembership ||
+		readRecord.IdempotencyScope != "" {
+		t.Fatalf("selected address route record = %#v", readRecord)
+	}
 	record := customerAddressConfirmRouteRecord()
 	if record.OperationID != "confirmCustomerAddress" ||
 		record.Capability != "customer.address.write" ||
@@ -15,6 +22,10 @@ func TestCustomerAddressConfirmationIsGeneratedAndServerScoped(t *testing.T) {
 		t.Fatalf("route record = %#v", record)
 	}
 	document := BuildAPI(buildinfo.Info{Version: "test", Owner: "Backend"}).OpenAPI()
+	readOperation := document.Paths["/v1/customer/addresses/selected"].Get
+	if readOperation == nil || readOperation.OperationID != "readSelectedCustomerAddress" {
+		t.Fatalf("selected address OpenAPI operation = %#v", readOperation)
+	}
 	operation := document.Paths["/v1/customer/addresses/confirm"].Post
 	if operation == nil || operation.OperationID != "confirmCustomerAddress" {
 		t.Fatalf("OpenAPI operation = %#v", operation)

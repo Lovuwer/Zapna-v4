@@ -609,6 +609,7 @@ func (s *AdapterContextService) authContext(request AdapterContextRequest, actor
 		SessionID:           sessionID,
 		DeviceBindingID:     firstNonEmpty(device.DeviceBindingID, request.DeviceBindingID),
 		ClientSurface:       strings.TrimSpace(device.ClientSurface),
+		AuthenticatedAt:     request.Evidence.AuthenticatedAt.UTC(),
 		AssuranceLevel:      request.Evidence.AssuranceLevel,
 		ProofMethods:        append([]ProofMethod(nil), request.Evidence.ActiveMethods...),
 		Capabilities:        capabilities,

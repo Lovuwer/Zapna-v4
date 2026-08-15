@@ -335,8 +335,9 @@ test("root agent instructions stay below the always-loaded budget", async () => 
     true,
     "AGENTS.md must stay within the 800-token approximation",
   );
-  assert.match(instructions, /repo:journey:check/);
-  assert.match(instructions, /first broken edge/i);
+  assert.match(instructions, /phase1:golden/);
+  assert.match(instructions, /optional legacy audit tooling/i);
+  assert.doesNotMatch(instructions, /journey.*prerequisite/i);
   await assert.rejects(
     access(join(repositoryRoot, "docs", "agent-guides", "model-orchestration.md")),
     /ENOENT/,

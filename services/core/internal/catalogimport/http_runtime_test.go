@@ -18,6 +18,7 @@ import (
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authstepup"
 	"github.com/zapna/core/internal/authz"
+	"github.com/zapna/core/internal/catalog"
 	"github.com/zapna/core/internal/idempotency"
 	"github.com/zapna/core/internal/tenantscope"
 )
@@ -207,10 +208,10 @@ func TestCatalogImportHTTPReadRunPublishesServerIssuedActionCoordinates(t *testi
 		Version:     7,
 		ActionCoordinates: &CatalogImportActionCoordinates{
 			Apply: &CatalogImportApplyRequest{
-				ApplyLedgerID:       "77777777-7777-4777-8777-777777777777",
-				ExpectedRunVersion:  7,
+				ApplyLedgerID:        "77777777-7777-4777-8777-777777777777",
+				ExpectedRunVersion:   7,
 				ExpectedApplyVersion: 3,
-				PreviewHash:         "preview-hash",
+				PreviewHash:          "preview-hash",
 			},
 		},
 	}
@@ -260,6 +261,95 @@ func TestCatalogImportHTTPReadRowActionCoordinateUsesScopedDecisionCapability(t 
 	}
 }
 
+func TestCatalogImportHTTPReviewBatchUsesOneScopedMutation(t *testing.T) {
+	const (
+		runID       = "44444444-4444-4444-8444-444444444444"
+		stagedRowID = "88888888-8888-4888-8888-888888888888"
+	)
+	fixture := newCatalogImportHTTPFixture()
+	fixture.request.Actor.Capabilities = []string{string(CapabilityDecisionWrite)}
+	fixture.service.reviewResult = ReviewBatchResult{
+		AcceptedCount: 1, RejectedCount: 2, RunVersion: 4,
+		DecisionSetHash: validHash(), IdentityBindingSetHash: validHash(),
+	}
+	selections := identitySelectionsBody{
+		BindingRowID: stagedRowID,
+		Category: catalogEntityRequestBody{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: "99999999-9999-4999-8999-999999999999",
+			RenameIntent: catalog.CatalogRenamePreserve,
+		},
+		Product: catalogEntityRequestBody{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+			RenameIntent: catalog.CatalogRenamePreserve,
+		},
+		Listing: catalogEntityRequestBody{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			ExpectedVersion: 2, RenameIntent: catalog.CatalogRenameNotApplicable,
+		},
+		Stock: catalogEntityRequestBody{
+			Disposition: catalog.CatalogIdentityExisting, SelectedID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+			ExpectedVersion: 3, RenameIntent: catalog.CatalogRenameNotApplicable,
+		},
+	}
+	body, err := json.Marshal(reviewBatchBody{
+		ExpectedRunVersion: 2, ExpectedPreviewHash: validHash(), RejectUnlisted: true,
+		AcceptedRows: []reviewBatchAcceptedRowBody{{
+			StagedRowID: stagedRowID, ExpectedRowVersion: 1,
+			ApprovedCandidate: NormalizedCandidate{Fields: map[CandidateField]string{
+				CandidateFieldProductName: "Chai",
+			}},
+			IdentitySelection: selections,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/v1/catalog-import/runs/"+runID+"/review-batches", bytes.NewReader(body))
+	request.Header.Set(idempotency.Header, "catalog-review-batch-1")
+	request = withCatalogImportHTTPURLParam(request, "import_run_id", runID)
+	response := httptest.NewRecorder()
+
+	fixture.handlers.ReviewBatch(response, request)
+
+	if response.Code != http.StatusOK || fixture.service.reviewCalls != 1 {
+		t.Fatalf("ReviewBatch() response=%d body=%s calls=%d", response.Code, response.Body.String(), fixture.service.reviewCalls)
+	}
+	if fixture.service.reviewCommand.ImportRunID != runID ||
+		fixture.service.reviewCommand.IdempotencyKey != "catalog-review-batch-1" ||
+		len(fixture.service.reviewCommand.AcceptedRows) != 1 {
+		t.Fatalf("ReviewBatch() command = %#v", fixture.service.reviewCommand)
+	}
+	if !bytes.Contains(response.Body.Bytes(), []byte(`"accepted_count":1`)) ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`"rejected_count":2`)) {
+		t.Fatalf("ReviewBatch() body = %s", response.Body.String())
+	}
+}
+
+func TestCatalogImportHTTPValidationDiagnosticIsAllowlistedAndValueFree(t *testing.T) {
+	response := httptest.NewRecorder()
+	writeCatalogImportError(response, "request-validation-1", invalidDomainValue("accepted_rows", "duplicate_staged_row"))
+	body := response.Body.String()
+	if response.Code != http.StatusBadRequest ||
+		!strings.Contains(body, `"code":"request.validation_failed"`) ||
+		!strings.Contains(body, `"field":"accepted_rows"`) ||
+		!strings.Contains(body, `"reason_code":"duplicate_staged_row"`) {
+		t.Fatalf("safe validation problem = %d %s", response.Code, body)
+	}
+	if strings.Contains(body, "rejected-workbook-value") {
+		t.Fatalf("safe validation problem leaked a rejected value: %s", body)
+	}
+
+	response = httptest.NewRecorder()
+	writeCatalogImportError(response, "request-validation-2", ValidationError{
+		Field: "rejected-workbook-value", ReasonCode: "duplicate_staged_row",
+	})
+	if strings.Contains(response.Body.String(), "rejected-workbook-value") ||
+		strings.Contains(response.Body.String(), `"field"`) ||
+		strings.Contains(response.Body.String(), `"reason_code"`) {
+		t.Fatalf("unknown validation diagnostic leaked into problem: %s", response.Body.String())
+	}
+}
+
 func TestCatalogImportHTTPSealedApplyAndRepairUseStableEnvelopeBytes(t *testing.T) {
 	meta := api.ResponseMeta{RequestID: "catalog-http-envelope-1", ServedAt: "2026-08-03T00:00:00.000Z", APIVersion: "v1", SchemaVersion: "1.0.0"}
 	raw, err := NewSealedApplyResult(http.StatusOK, []byte(`{"import_run_id":"44444444-4444-4444-8444-444444444444","state":"applied"}`))
@@ -285,11 +375,11 @@ func TestCatalogImportHTTPSealedApplyAndRepairUseStableEnvelopeBytes(t *testing.
 func TestCatalogImportHTTPReplayHeadersCoverEveryMutation(t *testing.T) {
 	const (
 		runID       = "44444444-4444-4444-8444-444444444444"
-		parseRunID   = "55555555-5555-4555-8555-555555555555"
-		stagedRowID  = "66666666-6666-4666-8666-666666666666"
-		decisionID   = "77777777-7777-4777-8777-777777777777"
-		applyLedger  = "88888888-8888-4888-8888-888888888888"
-		recoveryID   = "99999999-9999-4999-8999-999999999999"
+		parseRunID  = "55555555-5555-4555-8555-555555555555"
+		stagedRowID = "66666666-6666-4666-8666-666666666666"
+		decisionID  = "77777777-7777-4777-8777-777777777777"
+		applyLedger = "88888888-8888-4888-8888-888888888888"
+		recoveryID  = "99999999-9999-4999-8999-999999999999"
 	)
 	tests := []struct {
 		name       string
@@ -492,8 +582,8 @@ func newCatalogImportHTTPProtectedGuard(
 	privateKey := ed25519.NewKeyFromSeed(privateSeed[:])
 	signer, err := authstepup.NewStepUpTokenSigner(authstepup.StepUpTokenSignerConfig{
 		Issuer: "https://catalog-import-http.test.invalid",
-		Key: authstepup.StepUpSigningKey{KeyID: "catalog-import-http-replay", Algorithm: authstepup.StepUpTokenAlgorithm, Audience: authstepup.StepUpTokenAudience, Use: authstepup.StepUpKeyUseSignature, PrivateKey: privateKey, PublicKey: privateKey.Public().(ed25519.PublicKey), PublishAt: now.Add(-time.Minute)},
-		Now: func() time.Time { return now },
+		Key:    authstepup.StepUpSigningKey{KeyID: "catalog-import-http-replay", Algorithm: authstepup.StepUpTokenAlgorithm, Audience: authstepup.StepUpTokenAudience, Use: authstepup.StepUpKeyUseSignature, PrivateKey: privateKey, PublicKey: privateKey.Public().(ed25519.PublicKey), PublishAt: now.Add(-time.Minute)},
+		Now:    func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -512,7 +602,7 @@ func newCatalogImportHTTPProtectedGuard(
 	}
 	resource := &catalogImportApprovalResourceSource{resource: authstepup.ResourceTarget{
 		TargetType: "catalog_import_run", TargetID: targetID, TenantID: scope.TenantID,
-		Scope: tenantscope.Scope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
+		Scope:                tenantscope.Scope{TenantID: scope.TenantID, StoreID: scope.StoreID, OutletID: scope.OutletID},
 		AuthoritativeVersion: &expected, Exists: true,
 	}}
 	capabilities := &catalogImportApprovalCapabilitySource{snapshot: authstepup.CapabilitySnapshot{
@@ -529,9 +619,9 @@ func newCatalogImportHTTPProtectedGuard(
 }
 
 type catalogImportHTTPFixture struct {
-	handlers *HTTPHandlers
-	request  HTTPRequest
-	service  *catalogImportHTTPServiceStub
+	handlers     *HTTPHandlers
+	request      HTTPRequest
+	service      *catalogImportHTTPServiceStub
 	lastResponse *httptest.ResponseRecorder
 }
 
@@ -572,39 +662,44 @@ func assertCatalogImportHTTPProblem(t *testing.T, response *httptest.ResponseRec
 
 type catalogImportHTTPServiceStub struct {
 	recordingWorkflowStore
-	createCalls   int
-	createKey     string
-	createErr     error
-	createReplay  bool
-	createStored  []byte
-	validateCalls int
-	validateErr   error
-	validateReplay bool
-	validateStored []byte
-	decisionCalls int
-	decisionReplay bool
-	decisionStored []byte
-	identityReplay bool
-	identityStored []byte
-	approveCalls  int
-	approveReplay bool
-	approveStored []byte
-	coordinate    ScopedDecisionCoordinate
-	coordinateErr error
-	rowCoordinate       RowActionCoordinate
-	rowCoordinateErr    error
-	rowCoordinateCalls  int
-	runDetail           ImportRunDetail
-	readRunErr          error
-	readRunCalls        int
-	applyResult   SealedApplyResult
-	applyErr      error
-	applyReplay   bool
-	applyStored   []byte
-	repairResult  SealedApplyResult
-	repairErr     error
-	repairReplay  bool
-	repairStored  []byte
+	createCalls        int
+	createKey          string
+	createErr          error
+	createReplay       bool
+	createStored       []byte
+	validateCalls      int
+	validateErr        error
+	validateReplay     bool
+	validateStored     []byte
+	decisionCalls      int
+	decisionReplay     bool
+	decisionStored     []byte
+	reviewCalls        int
+	reviewCommand      ReviewBatchCommand
+	reviewResult       ReviewBatchResult
+	reviewReplay       bool
+	reviewStored       []byte
+	identityReplay     bool
+	identityStored     []byte
+	approveCalls       int
+	approveReplay      bool
+	approveStored      []byte
+	coordinate         ScopedDecisionCoordinate
+	coordinateErr      error
+	rowCoordinate      RowActionCoordinate
+	rowCoordinateErr   error
+	rowCoordinateCalls int
+	runDetail          ImportRunDetail
+	readRunErr         error
+	readRunCalls       int
+	applyResult        SealedApplyResult
+	applyErr           error
+	applyReplay        bool
+	applyStored        []byte
+	repairResult       SealedApplyResult
+	repairErr          error
+	repairReplay       bool
+	repairStored       []byte
 }
 
 func (service *catalogImportHTTPServiceStub) ReadRun(ctx context.Context, scope Scope, query ReadRunQuery) (ImportRunDetail, error) {
@@ -679,6 +774,18 @@ func (service *catalogImportHTTPServiceStub) Decide(ctx context.Context, _ Scope
 	}
 	stored, err := encodeCatalogImportStoredResponse(ctx, result)
 	service.decisionStored = stored
+	return result, err
+}
+
+func (service *catalogImportHTTPServiceStub) ReviewBatch(ctx context.Context, _ Scope, command ReviewBatchCommand) (ReviewBatchResult, error) {
+	service.reviewCalls++
+	service.reviewCommand = command
+	result := service.reviewResult
+	if service.reviewReplay {
+		return result, service.markTypedReplay(ctx, service.reviewStored)
+	}
+	stored, err := encodeCatalogImportStoredResponse(ctx, result)
+	service.reviewStored = stored
 	return result, err
 }
 

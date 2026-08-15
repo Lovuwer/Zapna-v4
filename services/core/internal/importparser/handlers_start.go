@@ -208,7 +208,12 @@ func writeParseRunStartError(w http.ResponseWriter, requestID string, err error)
 }
 
 func writeParseRunProblem(w http.ResponseWriter, requestID string, code string) {
-	problem := api.NewProblem(code, requestID, nil, nil)
+	var problem api.Problem
+	if code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	} else {
+		problem = api.NewProblem(code, requestID, nil, nil)
+	}
 	w.Header().Set("Content-Type", api.ProblemContentType)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(problem.Status)

@@ -345,6 +345,7 @@ export function CartPillView({
         <AnimatedPressable
           accessibilityRole="button"
           accessibilityLabel={visibleCopy.accessibilityLabel}
+          testID="golden-open-cart"
           // The pill's fill is `primary` — a light colour — so the wash is the on-light one, and
           // bounded, because the parent's `overflow: hidden` is what shapes it to the pill. It is
           // also what stops Android drawing its own square grey focus rect over a rounded pill;

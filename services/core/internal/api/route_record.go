@@ -535,6 +535,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		customerCheckoutPreviewRouteRecord(),
 		operatorFulfilmentWindowTemplatesReadRouteRecord(),
 		operatorFulfilmentWindowTemplateCreateRouteRecord(),
+		customerSelectedAddressReadRouteRecord(),
 		customerAddressConfirmRouteRecord(),
 		customerLocationAutocompleteRouteRecord(),
 		customerLocationPlaceDetailsRouteRecord(),
@@ -595,6 +596,7 @@ func RuntimeRouteRecords(info buildinfo.Info) []RouteRecord {
 		catalogImportRouteRecords()[7],
 		catalogImportRouteRecords()[8],
 		catalogImportRouteRecords()[9],
+		catalogImportRouteRecords()[10],
 		metaRouteRecord(http.MethodGet, "/v1/_meta/version-policy", "getVersionPolicy"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/routes", "listAPIRoutes"),
 		metaRouteRecord(http.MethodGet, "/v1/_meta/api-namespaces", "listAPINamespaces"),
@@ -1440,6 +1442,46 @@ func operatorFulfilmentWindowTemplateCreateRouteRecord() RouteRecord {
 	}
 	record.GeneratedClientTag = "operator-fulfilment-windows"
 	record.PackageExportName = "createOperatorFulfilmentWindowTemplate"
+	return normalizeRouteRecord(record)
+}
+
+func customerSelectedAddressReadRouteRecord() RouteRecord {
+	record := baseRouteRecord(
+		http.MethodGet,
+		"/v1/customer/addresses/selected",
+		"readSelectedCustomerAddress",
+		"customer.address.write",
+		AuthClassBearer,
+		"customer",
+		false,
+	)
+	record.ResponseSchema = "CustomerSelectedAddressEnvelope"
+	record.Example = map[string]any{
+		"address_id":             "20000000-0000-4000-8000-000000000001",
+		"address_version":        1,
+		"label":                  "Home",
+		"city":                   "Kottayam",
+		"state":                  "Kerala",
+		"postal_code":            "686001",
+		"decision_id":            "20000000-0000-4000-8000-000000000002",
+		"serviceability_version": 1,
+		"store_id":               "20000000-0000-4000-8000-000000000003",
+		"outlet_id":              "20000000-0000-4000-8000-000000000004",
+		"serviceable":            true,
+		"reason":                 "within_radius",
+	}
+	record.AuthAdapter = "ZapnaAuthAdapter"
+	record.TenantSource = TenantSourceJWTMembership
+	record.ObjectPredicate = "none"
+	record.RateLimitPolicyKey = "catalog.read.default.v1"
+	record.AuditEvent = "customer.address.selected.read"
+	record.ErrorCodes = []string{
+		"auth.capability_denied", "tenant.required", "tenant.context_ambiguous",
+		"rate.limit_exceeded", "audit.write_unavailable",
+		"system.dependency_unready", "system.internal",
+	}
+	record.GeneratedClientTag = "customer-addresses"
+	record.PackageExportName = "readSelectedCustomerAddress"
 	return normalizeRouteRecord(record)
 }
 

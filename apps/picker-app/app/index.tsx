@@ -333,6 +333,7 @@ function SignInScreen(props: Readonly<{
               <Text style={styles.label}>Verification code</Text>
               <TextInput
                 accessibilityLabel="Picker verification code"
+                testID="golden-picker-otp-input"
                 autoComplete="sms-otp"
                 editable={!props.busy}
                 keyboardType="number-pad"
@@ -346,6 +347,7 @@ function SignInScreen(props: Readonly<{
                 disabled={props.busy || props.code.length !== 6}
                 label={props.busy ? "Verifying…" : "Verify and continue"}
                 onPress={props.onVerify}
+                testID="golden-picker-verify"
               />
               <View style={styles.inlineActions}>
                 <TextButton
@@ -369,6 +371,7 @@ function SignInScreen(props: Readonly<{
                 </View>
                 <TextInput
                   accessibilityLabel="Picker mobile number"
+                  testID="golden-picker-phone-input"
                   autoComplete="tel"
                   editable={!props.busy}
                   keyboardType="phone-pad"
@@ -385,6 +388,7 @@ function SignInScreen(props: Readonly<{
                 disabled={props.busy || props.phone.length !== 10}
                 label={props.busy ? "Sending…" : "Send verification code"}
                 onPress={props.onRequestCode}
+                testID="golden-picker-send-code"
               />
             </>
           )}
@@ -417,7 +421,7 @@ function TaskScreen(props: Readonly<{
   onSignOut(): void;
 }>) {
   return (
-    <SafeAreaView style={styles.taskPage}>
+    <SafeAreaView style={styles.taskPage} testID="golden-picker-workspace">
       <View style={styles.taskHeader}>
         <View>
           <Text style={styles.taskEyebrow}>PICKER WORKSPACE</Text>
@@ -502,7 +506,7 @@ function TaskCard(props: Readonly<{
   );
   const hasPickedLine = props.task.lines.some((line) => line.state === "picked");
   return (
-    <View style={styles.taskCard}>
+    <View style={styles.taskCard} testID={`golden-picker-task-${props.task.order_id}`}>
       <View style={styles.taskCardTop}>
         <View>
           <Text style={styles.orderNumber}>{props.task.order_number}</Text>
@@ -536,6 +540,7 @@ function TaskCard(props: Readonly<{
                   onPress={() =>
                     props.onAction(props.task, "line_picked", line.order_line_id)
                   }
+                  testID={`golden-picker-line-picked-${line.order_line_id}`}
                   tone="positive"
                 />
                 <SmallAction
@@ -564,12 +569,14 @@ function TaskCard(props: Readonly<{
           disabled={props.busy}
           label="Claim this order"
           onPress={() => props.onAction(props.task, "picker_claim")}
+          testID={`golden-picker-claim-${props.task.order_id}`}
         />
       ) : claimed && terminalLines && hasPickedLine ? (
         <PrimaryButton
           disabled={props.busy}
           label="Finish packing"
           onPress={() => props.onAction(props.task, "pack")}
+          testID={`golden-picker-pack-${props.task.order_id}`}
         />
       ) : null}
     </View>
@@ -580,12 +587,14 @@ function PrimaryButton(props: Readonly<{
   disabled: boolean;
   label: string;
   onPress(): void;
+  testID?: string;
 }>) {
   return (
     <Pressable
       accessibilityRole="button"
       disabled={props.disabled}
       onPress={props.onPress}
+      testID={props.testID}
       style={({ pressed }) => [
         styles.primaryButton,
         pressed && !props.disabled ? styles.pressed : null,
@@ -618,6 +627,7 @@ function SmallAction(props: Readonly<{
   disabled: boolean;
   label: string;
   onPress(): void;
+  testID?: string;
   tone: "positive" | "negative";
 }>) {
   return (
@@ -625,6 +635,7 @@ function SmallAction(props: Readonly<{
       accessibilityRole="button"
       disabled={props.disabled}
       onPress={props.onPress}
+      testID={props.testID}
       style={[
         styles.smallAction,
         props.tone === "positive"

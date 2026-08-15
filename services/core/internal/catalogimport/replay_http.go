@@ -21,6 +21,7 @@ const (
 	catalogImportReplayCreate
 	catalogImportReplayValidate
 	catalogImportReplayDecision
+	catalogImportReplayReviewBatch
 	catalogImportReplayIdentityBinding
 	catalogImportReplayApprove
 	catalogImportReplayApply
@@ -80,7 +81,7 @@ func decodeCatalogImportStoredResponse(ctx context.Context, body []byte, target 
 		return decodeCatalogImportJSON(body, target)
 	}
 	var envelope struct {
-		Data json.RawMessage `json:"data"`
+		Data json.RawMessage  `json:"data"`
 		Meta api.ResponseMeta `json:"meta"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -187,7 +188,7 @@ func encodeCatalogImportStoredResponse(ctx context.Context, value any) ([]byte, 
 		return nil, fmt.Errorf("catalog import response data is empty")
 	}
 	body, err := json.Marshal(struct {
-		Data json.RawMessage `json:"data"`
+		Data json.RawMessage  `json:"data"`
 		Meta api.ResponseMeta `json:"meta"`
 	}{Data: data, Meta: state.meta})
 	if err == nil && len(state.storedBody) == 0 {

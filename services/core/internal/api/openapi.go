@@ -491,6 +491,35 @@ type customerAddressConfirmOutput struct {
 	Body CustomerAddressConfirmEnvelope `nameHint:"CustomerAddressConfirmEnvelope"`
 }
 
+type CustomerSelectedAddressResponse struct {
+	AddressID             string `json:"address_id" format:"uuid"`
+	AddressVersion        int64  `json:"address_version" minimum:"1"`
+	Label                 string `json:"label" minLength:"1" maxLength:"40"`
+	AddressLine1          string `json:"address_line_1" minLength:"1" maxLength:"180"`
+	AddressLine2          string `json:"address_line_2,omitempty" maxLength:"180"`
+	City                  string `json:"city" minLength:"1" maxLength:"100"`
+	State                 string `json:"state" minLength:"1" maxLength:"100"`
+	PostalCode            string `json:"postal_code" pattern:"^[0-9]{6}$"`
+	LatitudeE7            int32  `json:"latitude_e7" minimum:"-900000000" maximum:"900000000"`
+	LongitudeE7           int32  `json:"longitude_e7" minimum:"-1800000000" maximum:"1800000000"`
+	DecisionID            string `json:"decision_id" format:"uuid"`
+	ServiceabilityVersion int64  `json:"serviceability_version" minimum:"1"`
+	StoreID               string `json:"store_id" format:"uuid"`
+	OutletID              string `json:"outlet_id" format:"uuid"`
+	Serviceable           bool   `json:"serviceable"`
+	Reason                string `json:"reason" enum:"within_radius,outside_radius"`
+	DistanceMeters        int64  `json:"distance_meters" minimum:"0"`
+}
+
+type CustomerSelectedAddressEnvelope struct {
+	Data CustomerSelectedAddressResponse `json:"data"`
+	Meta ResponseMeta                    `json:"meta"`
+}
+
+type customerSelectedAddressOutput struct {
+	Body CustomerSelectedAddressEnvelope `nameHint:"CustomerSelectedAddressEnvelope"`
+}
+
 type CustomerLocationAutocompleteRequest struct {
 	Query        string `json:"query" required:"true" minLength:"2" maxLength:"120"`
 	SessionToken string `json:"session_token" required:"true" format:"uuid" doc:"Client-generated Google Autocomplete session token reused for the selected Place Details call."`
@@ -2486,6 +2515,29 @@ type RecordCatalogImportDecisionRequest struct {
 	ReopenRevokedApproval bool                              `json:"reopen_revoked_approval,omitempty"`
 }
 
+type CatalogImportReviewBatchAcceptedRowRequest struct {
+	StagedRowID        string                           `json:"staged_row_id" required:"true" format:"uuid"`
+	ExpectedRowVersion uint64                           `json:"expected_row_version" required:"true" minimum:"1"`
+	ApprovedCandidate  CatalogImportNormalizedCandidate `json:"approved_candidate" required:"true"`
+	Observation        *CatalogImportObservationRequest `json:"observation,omitempty"`
+	IdentitySelection  CatalogIdentitySelectionsRequest `json:"identity_selection" required:"true"`
+}
+
+type RecordCatalogImportReviewBatchRequest struct {
+	ExpectedRunVersion  uint64                                       `json:"expected_run_version" required:"true" minimum:"1"`
+	ExpectedPreviewHash string                                       `json:"expected_preview_hash" required:"true" pattern:"^sha256:[0-9a-f]{64}$"`
+	AcceptedRows        []CatalogImportReviewBatchAcceptedRowRequest `json:"accepted_rows" required:"true" nullable:"false" maxItems:"10000"`
+	RejectUnlisted      bool                                         `json:"reject_unlisted" required:"true"`
+}
+
+type CatalogImportReviewBatchResponse struct {
+	AcceptedCount          uint64 `json:"accepted_count"`
+	RejectedCount          uint64 `json:"rejected_count"`
+	RunVersion             uint64 `json:"run_version" minimum:"1"`
+	DecisionSetHash        string `json:"decision_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+	IdentityBindingSetHash string `json:"identity_binding_set_hash" pattern:"^sha256:[0-9a-f]{64}$"`
+}
+
 type CatalogImportDecisionResponse struct {
 	Decision                string `json:"decision" enum:"accept,edit_accept,reject,hold"`
 	RowVersion              uint64 `json:"row_version" minimum:"1"`
@@ -2660,6 +2712,13 @@ type recordCatalogImportDecisionInput struct {
 	Body           RecordCatalogImportDecisionRequest
 }
 
+type recordCatalogImportReviewBatchInput struct {
+	CatalogScopeHeaders
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
+	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
+	Body           RecordCatalogImportReviewBatchRequest
+}
+
 type BindCatalogImportIdentityInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
@@ -2743,6 +2802,11 @@ type CatalogImportDecisionEnvelope struct {
 	Meta ResponseMeta                  `json:"meta"`
 }
 
+type CatalogImportReviewBatchEnvelope struct {
+	Data CatalogImportReviewBatchResponse `json:"data"`
+	Meta ResponseMeta                     `json:"meta"`
+}
+
 type CatalogIdentityBindingEnvelope struct {
 	Data CatalogIdentityBindingResultResponse `json:"data"`
 	Meta ResponseMeta                         `json:"meta"`
@@ -2774,6 +2838,10 @@ type catalogImportPreviewOutput struct {
 
 type catalogImportDecisionOutput struct {
 	Body CatalogImportDecisionEnvelope `nameHint:"CatalogImportDecisionEnvelope"`
+}
+
+type catalogImportReviewBatchOutput struct {
+	Body CatalogImportReviewBatchEnvelope `nameHint:"CatalogImportReviewBatchEnvelope"`
 }
 
 type catalogIdentityBindingOutput struct {
@@ -3512,6 +3580,25 @@ func registerV2014ServiceabilityDocumentationRoutes(app huma.API) {
 	)
 	huma.Register(
 		app,
+		operationWithProblem(customerSelectedAddressReadRouteRecord(), "readSelectedCustomerAddress"),
+		func(context.Context, *struct{}) (*customerSelectedAddressOutput, error) {
+			return &customerSelectedAddressOutput{Body: CustomerSelectedAddressEnvelope{
+				Data: CustomerSelectedAddressResponse{
+					AddressID: "20000000-0000-4000-8000-000000000001", AddressVersion: 1,
+					Label: "Home", AddressLine1: "12 Market Road", City: "Kottayam",
+					State: "Kerala", PostalCode: "686001",
+					LatitudeE7: 95940000, LongitudeE7: 765238000,
+					DecisionID: "20000000-0000-4000-8000-000000000002", ServiceabilityVersion: 1,
+					StoreID:     "20000000-0000-4000-8000-000000000003",
+					OutletID:    "20000000-0000-4000-8000-000000000004",
+					Serviceable: true, Reason: "within_radius", DistanceMeters: 240,
+				},
+				Meta: sampleResponseMeta(),
+			}}, nil
+		},
+	)
+	huma.Register(
+		app,
 		operationWithProblem(customerAddressConfirmRouteRecord(), "confirmCustomerAddress"),
 		func(context.Context, *customerAddressConfirmInput) (*customerAddressConfirmOutput, error) {
 			return &customerAddressConfirmOutput{Body: CustomerAddressConfirmEnvelope{
@@ -4118,6 +4205,7 @@ func registerV2050OperatorImportDocumentationRoutes(app huma.API) {
 	registerOperatorImportDocumentationRoute[applyCatalogImportInput, catalogImportApplyOutput](app, catalogImportRouteRecords()[7], "Apply catalog import run")
 	registerOperatorImportDocumentationRoute[repairCatalogImportInput, catalogImportRepairOutput](app, catalogImportRouteRecords()[8], "Repair catalog import run")
 	registerOperatorImportDocumentationRoute[getCatalogImportRowActionCoordinateInput, catalogImportRowActionCoordinateOutput](app, catalogImportRouteRecords()[9], "Get catalog import row action coordinate")
+	registerOperatorImportDocumentationRoute[recordCatalogImportReviewBatchInput, catalogImportReviewBatchOutput](app, catalogImportRouteRecords()[10], "Record an atomic catalog import review batch")
 
 	registerOperatorImportDocumentationRoute[commercialConfigurationReadInput, commercialConfigurationReadOutput](app, commercialConfigurationReadRouteRecord(), "Get current commercial configuration")
 	registerOperatorImportDocumentationRoute[activateCommercialConfigurationInput, activateCommercialConfigurationOutput](app, commercialConfigurationActivationRouteRecord(), "Activate commercial configuration")

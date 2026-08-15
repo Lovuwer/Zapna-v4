@@ -1,16 +1,20 @@
 # Module Discovery Compatibility Guide
 
-The former multi-step playbook is retired. `repo:context` is the single task
-front door:
+The former multi-step playbook and mandatory `repo:context` front door are
+retired. Start with the product specification and the module that owns the
+requested behavior. Run focused tests while editing and `pnpm verify:fast`
+before handoff.
+
+`repo:context` remains an optional discovery aid for unfamiliar or ambiguous
+ownership:
 
 ```text
 pnpm repo:context --intent "<task>" --mode plan|implement|review \
   [--spec V2-NNN] [--path <likely-path>]
 ```
 
-Agents follow the returned authorities, candidates, `use`/`extend`/`introduce`
-decision, route, skills, checks, capsule requirement, and call envelope. Users
-do not need to name the discovery skill in every prompt.
+Its capsule, journey, and call-envelope recommendations are informational
+unless an operator explicitly requests the legacy audit workflow.
 
 ## Manifest Maintenance
 

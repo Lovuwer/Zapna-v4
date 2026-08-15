@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	confirmAddressCapability = "customer.address.write"
-	confirmAddressScope      = "customer.address.confirm.v1"
-	confirmAddressOperation  = "confirmCustomerAddress"
-	confirmAddressPath       = "/v1/customer/addresses/confirm"
+	confirmAddressCapability     = "customer.address.write"
+	confirmAddressScope          = "customer.address.confirm.v1"
+	confirmAddressOperation      = "confirmCustomerAddress"
+	confirmAddressPath           = "/v1/customer/addresses/confirm"
+	readSelectedAddressOperation = "readSelectedCustomerAddress"
+	readSelectedAddressPath      = "/v1/customer/addresses/selected"
 
 	configurePolicyCapability = "operator.owner"
 	configurePolicyScope      = "operator.serviceability.policy.configure.v1"
@@ -101,6 +103,26 @@ type AddressDecision struct {
 	Replayed              bool   `json:"-"`
 }
 
+type SelectedAddressSnapshot struct {
+	AddressID             string `json:"address_id"`
+	AddressVersion        int64  `json:"address_version"`
+	Label                 string `json:"label"`
+	AddressLine1          string `json:"address_line_1"`
+	AddressLine2          string `json:"address_line_2,omitempty"`
+	City                  string `json:"city"`
+	State                 string `json:"state"`
+	PostalCode            string `json:"postal_code"`
+	LatitudeE7            int32  `json:"latitude_e7"`
+	LongitudeE7           int32  `json:"longitude_e7"`
+	DecisionID            string `json:"decision_id"`
+	ServiceabilityVersion int64  `json:"serviceability_version"`
+	StoreID               string `json:"store_id"`
+	OutletID              string `json:"outlet_id"`
+	Serviceable           bool   `json:"serviceable"`
+	Reason                string `json:"reason"`
+	DistanceMeters        int64  `json:"distance_meters"`
+}
+
 type ConfirmPersistenceCommand struct {
 	Authorization  Authorization
 	Command        ConfirmAddressCommand
@@ -119,6 +141,7 @@ type ConfigurePolicyPersistenceCommand struct {
 
 type repository interface {
 	LoadActivePolicy(context.Context, db.Tx, Authorization) (Policy, error)
+	ReadSelectedAddress(context.Context, db.Tx, Authorization) (SelectedAddressSnapshot, error)
 	ConfirmAddress(context.Context, db.Tx, ConfirmPersistenceCommand) (AddressDecision, error)
 	ConfigurePolicy(context.Context, db.Tx, ConfigurePolicyPersistenceCommand) (PolicySnapshot, error)
 }
@@ -148,6 +171,52 @@ func NewService(
 		database: database, idempotency: idempotencyStore,
 		audit: auditWriter, repository: repository,
 	}
+}
+
+func (service *Service) ReadSelectedAddress(
+	ctx context.Context,
+	authorization Authorization,
+	requestID string,
+) (SelectedAddressSnapshot, error) {
+	requestID = strings.TrimSpace(requestID)
+	if err := validateSelectedAddressRead(authorization, requestID); err != nil {
+		return SelectedAddressSnapshot{}, err
+	}
+	if service == nil || service.database == nil || service.audit == nil || service.repository == nil {
+		return SelectedAddressSnapshot{}, ErrUnavailable
+	}
+	var result SelectedAddressSnapshot
+	err := db.WithTenant(ctx, service.database, db.TenantContext{
+		TenantID: authorization.TenantID, RequestID: requestID, ActorID: authorization.ActorID,
+	}, func(ctx context.Context, tx db.Tx) error {
+		selected, err := service.repository.ReadSelectedAddress(ctx, tx, authorization)
+		if err != nil {
+			return err
+		}
+		if !validSelectedAddress(selected) {
+			return ErrUnavailable
+		}
+		result = selected
+		return audit.RequiredWriteTx(ctx, service.audit, tx, audit.Entry{
+			TenantID: authorization.TenantID, RequestID: requestID,
+			ActorType: authorization.ActorType, ActorID: authorization.ActorID,
+			Capability: authorization.Capability, Action: "customer.address.selected.read",
+			TargetType: "customer_address", TargetID: result.AddressID,
+			Decision: "allow", Reason: "authenticated_actor_read",
+			SafeDiff: map[string]any{
+				"address_version":        result.AddressVersion,
+				"serviceability_version": result.ServiceabilityVersion,
+				"serviceable":            result.Serviceable,
+			},
+			RetentionClass: audit.RetentionClassOperationalAudit,
+			CreatedAt:      time.Now().UTC(), OperationID: readSelectedAddressOperation,
+			HighRiskAbortable: true,
+		})
+	})
+	if err != nil {
+		return SelectedAddressSnapshot{}, ErrUnavailable
+	}
+	return result, nil
 }
 
 func (service *Service) ReadPolicy(
@@ -202,6 +271,19 @@ func (service *Service) ReadPolicy(
 		return PolicySnapshot{}, ErrUnavailable
 	}
 	return result, nil
+}
+
+func validateSelectedAddressRead(authorization Authorization, requestID string) error {
+	for _, value := range []string{authorization.TenantID, authorization.ActorID, requestID} {
+		parsed, err := uuid.Parse(value)
+		if err != nil || parsed == uuid.Nil || parsed.String() != value {
+			return ErrInvalidRequest
+		}
+	}
+	if authorization.ActorType != "customer" || authorization.Capability != confirmAddressCapability {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
 func (service *Service) ConfigurePolicy(
@@ -530,6 +612,25 @@ func validDecision(result AddressDecision) bool {
 		result.DistanceMeters >= 0 &&
 		(result.Reason == "within_radius" || result.Reason == "outside_radius") &&
 		result.Serviceable == (result.Reason == "within_radius")
+}
+
+func validSelectedAddress(result SelectedAddressSnapshot) bool {
+	if !validDecision(AddressDecision{
+		AddressID: result.AddressID, AddressVersion: result.AddressVersion,
+		DecisionID: result.DecisionID, ServiceabilityVersion: result.ServiceabilityVersion,
+		StoreID: result.StoreID, OutletID: result.OutletID,
+		Serviceable: result.Serviceable, Reason: result.Reason,
+		DistanceMeters: result.DistanceMeters,
+	}) {
+		return false
+	}
+	return strings.TrimSpace(result.Label) != "" &&
+		strings.TrimSpace(result.AddressLine1) != "" &&
+		strings.TrimSpace(result.City) != "" &&
+		strings.TrimSpace(result.State) != "" &&
+		len(result.PostalCode) == 6 &&
+		result.LatitudeE7 >= -900000000 && result.LatitudeE7 <= 900000000 &&
+		result.LongitudeE7 >= -1800000000 && result.LongitudeE7 <= 1800000000
 }
 
 func validPolicySnapshot(result PolicySnapshot) bool {

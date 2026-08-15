@@ -314,7 +314,7 @@ export default function LocationScreen() {
   };
 
   return (
-    <View className="flex-1">
+    <View className="flex-1" testID="golden-customer-location-screen">
       <StatusBar style="dark" />
       {/* Fixed behind the scroll content — a scrolling gradient would drift the white
           band off the header and instantly read as wrong. */}
@@ -356,6 +356,7 @@ export default function LocationScreen() {
             <Animated.View style={[collapseBox, collapseStyle]}>
               <ToggleRow
                 ref={toggleRef}
+                testID="golden-customer-location-permission"
                 label="Turn on Location"
                 value={toggleOn}
                 disabled={pending}

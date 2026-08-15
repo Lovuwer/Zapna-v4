@@ -3,15 +3,13 @@
 This compatibility path remains for historical plans. Do not copy the former
 universal prompt.
 
-Start every current task with:
+Use the product-first repository guidance. For Phase 1 execution, run:
 
 ```text
-pnpm repo:context --intent "<task>" --mode plan|implement|review \
-  [--spec V2-NNN] [--path <likely-path>]
+pnpm phase1:golden -- --mode demo --resume --catalog-mode sampled \
+  --device zapna_pixel --config <absolute-private-config>
 ```
 
-The result supplies current authorities, module ownership, task lane, capsule
-requirement, agent route, conditional skills, focused checks, and call limits.
-When it requires a vertical journey, start or resume the emitted journey before
-implementation. Use `execution-capsules.md` only when it requires a full
-capsule.
+Develop with focused module checks and `pnpm verify:fast`. The old
+`repo:context`, capsule, and journey workflow is available only as an optional
+legacy audit path documented in `execution-capsules.md`.

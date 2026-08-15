@@ -1424,6 +1424,7 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/apply"},
 		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/repair"},
 		{method: http.MethodGet, path: "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate"},
+		{method: http.MethodPost, path: "/v1/catalog-import/runs/{import_run_id}/review-batches"},
 	}
 	for _, route := range catalogImportRoutes {
 		record := routeRecords[routeKey(route.method, route.path)]
@@ -1450,6 +1451,8 @@ func registerOperatorImportRoutes(router chi.Router, routeRecords map[string]api
 					return options.CatalogImportHandlers.Repair
 				case "getCatalogImportRowActionCoordinate":
 					return options.CatalogImportHandlers.ReadRowActionCoordinate
+				case "recordCatalogImportReviewBatch":
+					return options.CatalogImportHandlers.ReviewBatch
 				}
 			}
 			return dependencyUnreadyRouteHandler
@@ -1573,7 +1576,14 @@ func registerFulfilmentWindowRoutes(
 	handlers := fulfilmentwindows.NewHTTPHandlers(
 		options.FulfilmentWindowService,
 		fulfilmentWindowRequestFromRouteSecurity,
-		func(w http.ResponseWriter, r *http.Request, code string, _ []fulfilmentwindows.ProblemField, meta map[string]any) {
+		func(w http.ResponseWriter, r *http.Request, code string, fields []fulfilmentwindows.ProblemField, meta map[string]any) {
+			if code == "request.validation_failed" {
+				if len(fields) > 0 {
+					meta = api.SafeLegacyValidationMeta(fields[0].Name, fields[0].Reason)
+				} else {
+					meta = api.SafeValidationMetaFromMap(meta)
+				}
+			}
 			writeProblem(w, r, api.NewProblem(code, requestIDFromResponse(w), nil, meta), nil)
 		},
 	)
@@ -1629,6 +1639,36 @@ func registerCustomerAddressRoutes(
 	limiter *ratelimit.Limiter,
 	controlPlan runtimeRouteControlPlan,
 ) {
+	handler := serviceability.NewHTTPHandler(
+		options.CustomerAddressService,
+		serviceabilityScopeFromRouteSecurity,
+		options.Now,
+	)
+	routeOptions := options
+	if options.CustomerAddressRouteSecurityResolver != nil {
+		routeOptions.RouteSecurityResolver = options.CustomerAddressRouteSecurityResolver
+	}
+	const selectedPath = "/v1/customer/addresses/selected"
+	selectedRecord := routeRecords[routeKey(http.MethodGet, selectedPath)]
+	if strings.TrimSpace(selectedRecord.Path) == "" {
+		panic("selected customer address runtime route record missing")
+	}
+	registerRuntimeRouteControls(controlPlan, selectedRecord,
+		runtimeControlEvidence(runtimeControlTenant, selectedRecord.TenantSource),
+		runtimeControlEvidence(runtimeControlRateLimit, selectedRecord.RateLimitPolicyKey),
+		runtimeControlEvidence(runtimeControlAudit, selectedRecord.AuditEvent),
+	)
+	selectedSecured := withRouteSecurityControls(
+		selectedRecord,
+		routeOptions,
+		limiter,
+		func(w http.ResponseWriter, r *http.Request) {
+			r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
+			handler.ServeHTTP(w, r)
+		},
+	)
+	router.Get(selectedPath, withRouteLifecycle(selectedRecord, options, selectedSecured))
+
 	const path = "/v1/customer/addresses/confirm"
 	record := routeRecords[routeKey(http.MethodPost, path)]
 	if strings.TrimSpace(record.Path) == "" {
@@ -1640,15 +1680,6 @@ func registerCustomerAddressRoutes(
 		runtimeControlEvidence(runtimeControlAudit, record.AuditEvent),
 		runtimeControlEvidence(runtimeControlIdempotency, "serviceability_product_transaction"),
 	)
-	handler := serviceability.NewHTTPHandler(
-		options.CustomerAddressService,
-		serviceabilityScopeFromRouteSecurity,
-		options.Now,
-	)
-	routeOptions := options
-	if options.CustomerAddressRouteSecurityResolver != nil {
-		routeOptions.RouteSecurityResolver = options.CustomerAddressRouteSecurityResolver
-	}
 	secured := withProductTransactionalRouteSecurityControls(record, routeOptions, limiter, func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(api.RequestIDHeader, requestIDFromResponse(w))
 		handler.ServeHTTP(w, r)

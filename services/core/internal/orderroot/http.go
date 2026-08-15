@@ -606,7 +606,12 @@ func fulfilmentProblemCode(err error) string {
 
 func writeOrderProblem(w http.ResponseWriter, r *http.Request, code string) {
 	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
-	problem := api.NewProblem(code, requestID, nil, nil)
+	var problem api.Problem
+	if code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	} else {
+		problem = api.NewProblem(code, requestID, nil, nil)
+	}
 	apiversioning.ApplyProblemHeaders(w.Header(), requestID)
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)

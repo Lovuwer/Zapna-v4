@@ -66,17 +66,17 @@ type catalogImportEnvelope[T any] struct {
 }
 
 type importRunWire struct {
-	ImportRunID             string                 `json:"import_run_id"`
-	ParseRunID              string                 `json:"parse_run_id,omitempty"`
-	ParseRunVersion         uint64                 `json:"parse_run_version,omitempty"`
-	MappingProfile          *MappingProfileBinding `json:"mapping_profile,omitempty"`
-	StockMutationMode       StockMutationMode      `json:"stock_mutation_mode,omitempty"`
-	State                   ImportRunState         `json:"state"`
-	Version                 uint64                 `json:"version"`
-	PreviewHash             string                 `json:"preview_hash,omitempty"`
-	ApprovedDecisionSetHash string                 `json:"approved_decision_set_hash,omitempty"`
-	IdentityBindingSetHash  string                 `json:"identity_binding_set_hash,omitempty"`
-	Summary                 *PreviewSummary        `json:"summary,omitempty"`
+	ImportRunID             string                          `json:"import_run_id"`
+	ParseRunID              string                          `json:"parse_run_id,omitempty"`
+	ParseRunVersion         uint64                          `json:"parse_run_version,omitempty"`
+	MappingProfile          *MappingProfileBinding          `json:"mapping_profile,omitempty"`
+	StockMutationMode       StockMutationMode               `json:"stock_mutation_mode,omitempty"`
+	State                   ImportRunState                  `json:"state"`
+	Version                 uint64                          `json:"version"`
+	PreviewHash             string                          `json:"preview_hash,omitempty"`
+	ApprovedDecisionSetHash string                          `json:"approved_decision_set_hash,omitempty"`
+	IdentityBindingSetHash  string                          `json:"identity_binding_set_hash,omitempty"`
+	Summary                 *PreviewSummary                 `json:"summary,omitempty"`
 	ActionCoordinates       *CatalogImportActionCoordinates `json:"action_coordinates,omitempty"`
 }
 
@@ -154,6 +154,21 @@ type decisionBody struct {
 	ApprovedCandidate     *NormalizedCandidate     `json:"approved_candidate,omitempty"`
 	Observation           *decisionObservationBody `json:"observation,omitempty"`
 	ReopenRevokedApproval bool                     `json:"reopen_revoked_approval,omitempty"`
+}
+
+type reviewBatchAcceptedRowBody struct {
+	StagedRowID        string                   `json:"staged_row_id"`
+	ExpectedRowVersion uint64                   `json:"expected_row_version"`
+	ApprovedCandidate  NormalizedCandidate      `json:"approved_candidate"`
+	Observation        *decisionObservationBody `json:"observation,omitempty"`
+	IdentitySelection  identitySelectionsBody   `json:"identity_selection"`
+}
+
+type reviewBatchBody struct {
+	ExpectedRunVersion  uint64                       `json:"expected_run_version"`
+	ExpectedPreviewHash string                       `json:"expected_preview_hash"`
+	AcceptedRows        []reviewBatchAcceptedRowBody `json:"accepted_rows"`
+	RejectUnlisted      bool                         `json:"reject_unlisted"`
 }
 
 type approvalBody struct {
@@ -471,6 +486,67 @@ func (handlers *HTTPHandlers) Decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[decisionWire]{Data: decisionWire{Decision: result.Decision, RowVersion: result.RowVersion, RunVersion: result.RunVersion, ApprovedDecisionSetHash: result.ApprovedDecisionSetHash}, Meta: handlers.meta(request.RequestID)})
+}
+
+func (handlers *HTTPHandlers) ReviewBatch(w http.ResponseWriter, r *http.Request) {
+	request, ok := handlers.authorized(w, r, string(CapabilityDecisionWrite))
+	if !ok {
+		return
+	}
+	if handlers.config.Service == nil {
+		writeCatalogImportProblem(w, request.RequestID, "system.dependency_unready")
+		return
+	}
+	var body reviewBatchBody
+	if !decodeCatalogImportBody(w, request.RequestID, r, &body) {
+		return
+	}
+	runID := strings.TrimSpace(chi.URLParam(r, "import_run_id"))
+	if !canonicalCatalogUUID(runID) || body.ExpectedRunVersion == 0 || !validSHA256Digest(body.ExpectedPreviewHash) ||
+		!body.RejectUnlisted || len(body.AcceptedRows) > MaxReviewBatchRows {
+		writeCatalogImportProblem(w, request.RequestID, "request.validation_failed")
+		return
+	}
+	key, ok := catalogImportIdempotencyKey(w, request.RequestID, r)
+	if !ok {
+		return
+	}
+	command := ReviewBatchCommand{
+		ImportRunID: runID, ExpectedRunVersion: body.ExpectedRunVersion,
+		ExpectedPreviewHash: body.ExpectedPreviewHash, RejectUnlisted: body.RejectUnlisted,
+		IdempotencyKey: key, AcceptedRows: make([]ReviewBatchAcceptedRow, 0, len(body.AcceptedRows)),
+	}
+	for _, accepted := range body.AcceptedRows {
+		row := ReviewBatchAcceptedRow{
+			StagedRowID: accepted.StagedRowID, ExpectedRowVersion: accepted.ExpectedRowVersion,
+			ApprovedCandidate: accepted.ApprovedCandidate, IdentitySelection: accepted.IdentitySelection.product(),
+		}
+		if accepted.Observation != nil {
+			row.Observation = &DecisionObservation{
+				Kind: accepted.Observation.Kind, SourceReference: accepted.Observation.SourceReference,
+				OriginalValue: accepted.Observation.OriginalValue, Timezone: accepted.Observation.Timezone,
+				Precision: accepted.Observation.Precision, EvidenceHash: accepted.Observation.EvidenceHash,
+			}
+			if row.Observation.Kind == ObservationKindOperatorAttested {
+				row.Observation.AttestedByActorID = request.Actor.ID
+			}
+		}
+		command.AcceptedRows = append(command.AcceptedRows, row)
+	}
+	serviceCtx, replayState := withCatalogImportReplayState(r.Context(), catalogImportReplayReviewBatch, handlers.meta(request.RequestID))
+	result, err := handlers.config.Service.ReviewBatch(serviceCtx, request.scope(), command)
+	if err != nil {
+		writeCatalogImportError(w, request.RequestID, err)
+		return
+	}
+	if replayState.replayed {
+		catalogImportReplayHeaders(w)
+	}
+	if stored := catalogImportReplayBody(serviceCtx); len(stored) != 0 {
+		writeCatalogImportStoredJSON(w, http.StatusOK, stored)
+		return
+	}
+	writeCatalogImportJSON(w, http.StatusOK, catalogImportEnvelope[ReviewBatchResult]{Data: result, Meta: handlers.meta(request.RequestID)})
 }
 
 func (handlers *HTTPHandlers) BindIdentity(w http.ResponseWriter, r *http.Request) {
@@ -803,7 +879,7 @@ func writeSealedCatalogImportResult(w http.ResponseWriter, requestID string, res
 
 func catalogImportEnvelopeBody(body []byte) bool {
 	var envelope struct {
-		Data json.RawMessage `json:"data"`
+		Data json.RawMessage  `json:"data"`
 		Meta api.ResponseMeta `json:"meta"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(body)))
@@ -835,7 +911,11 @@ func writeCatalogImportJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeCatalogImportProblem(w http.ResponseWriter, requestID, code string) {
-	problem := api.NewProblem(code, requestID, nil, nil)
+	writeCatalogImportProblemMeta(w, requestID, code, nil)
+}
+
+func writeCatalogImportProblemMeta(w http.ResponseWriter, requestID, code string, meta map[string]any) {
+	problem := api.NewProblem(code, requestID, nil, meta)
 	apiversioning.ApplyProblemHeaders(w.Header(), requestID)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(problem.Status)
@@ -843,6 +923,12 @@ func writeCatalogImportProblem(w http.ResponseWriter, requestID, code string) {
 }
 
 func writeCatalogImportError(w http.ResponseWriter, requestID string, err error) {
+	if field, reason, ok := safeValidationDiagnostic(err); ok {
+		writeCatalogImportProblemMeta(w, requestID, "request.validation_failed", map[string]any{
+			"field": field, "reason_code": reason,
+		})
+		return
+	}
 	writeCatalogImportProblem(w, requestID, catalogImportProblemCode(err))
 }
 

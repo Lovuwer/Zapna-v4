@@ -16,6 +16,7 @@ import (
 const maxConfirmAddressBodyBytes = 16 << 10
 
 type ConfirmAPI interface {
+	ReadSelectedAddress(context.Context, Authorization, string) (SelectedAddressSnapshot, error)
 	ConfirmAddress(context.Context, Authorization, ConfirmAddressCommand) (AddressDecision, error)
 }
 
@@ -54,6 +55,11 @@ type confirmAddressEnvelope struct {
 	Meta api.ResponseMeta `json:"meta"`
 }
 
+type selectedAddressEnvelope struct {
+	Data SelectedAddressSnapshot `json:"data"`
+	Meta api.ResponseMeta        `json:"meta"`
+}
+
 type configurePolicyRequest struct {
 	ExpectedVersion      int64 `json:"expected_version"`
 	CenterLatitudeE7     int32 `json:"center_latitude_e7"`
@@ -85,6 +91,10 @@ func NewPolicyHTTPHandler(
 }
 
 func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == readSelectedAddressPath {
+		handler.readSelectedAddress(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != confirmAddressPath {
 		writeProblem(w, r, "object.not_found")
 		return
@@ -132,6 +142,38 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(confirmAddressEnvelope{
+		Data: result,
+		Meta: api.ResponseMeta{
+			RequestID: requestID, ServedAt: handler.now().UTC().Format(time.RFC3339Nano),
+			APIVersion:    apiversioning.DefaultAPIVersion,
+			SchemaVersion: apiversioning.DefaultSchemaVersion,
+		},
+	})
+}
+
+func (handler *HTTPHandler) readSelectedAddress(w http.ResponseWriter, r *http.Request) {
+	if handler == nil || handler.service == nil || handler.resolveScope == nil {
+		writeProblem(w, r, "system.dependency_unready")
+		return
+	}
+	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+	authorization, err := handler.resolveScope(r, confirmAddressCapability)
+	if err != nil {
+		writeProblem(w, r, "auth.capability_denied")
+		return
+	}
+	authorization.Capability = confirmAddressCapability
+	result, err := handler.service.ReadSelectedAddress(r.Context(), authorization, requestID)
+	if err != nil {
+		writeProblem(w, r, problemCode(err))
+		return
+	}
+	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
+		RequestID: requestID, APIVersion: apiversioning.DefaultAPIVersion,
+		SchemaVersion: apiversioning.DefaultSchemaVersion,
+	})
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(selectedAddressEnvelope{
 		Data: result,
 		Meta: api.ResponseMeta{
 			RequestID: requestID, ServedAt: handler.now().UTC().Format(time.RFC3339Nano),
@@ -254,7 +296,12 @@ func problemCode(err error) string {
 
 func writeProblem(w http.ResponseWriter, r *http.Request, code string) {
 	requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
-	problem := api.NewProblem(code, requestID, nil, nil)
+	var problem api.Problem
+	if code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	} else {
+		problem = api.NewProblem(code, requestID, nil, nil)
+	}
 	apiversioning.ApplyProblemHeaders(w.Header(), requestID)
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)

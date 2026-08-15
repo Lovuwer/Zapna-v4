@@ -110,6 +110,7 @@ export function AddStepper({ product, variant, size = 'card', onAdd }: AddSteppe
               accessibilityLabel={`Add ${product.name}`}
               hitSlop={CARD_STEPPER_SLOP}
               onPress={handleAdd}
+              testID={`golden-add-product-${product.id}`}
               style={{
                 width: CARD_STEPPER_HEIGHT,
                 height: CARD_STEPPER_HEIGHT,
@@ -150,6 +151,7 @@ export function AddStepper({ product, variant, size = 'card', onAdd }: AddSteppe
               accessibilityLabel="Increase quantity"
               hitSlop={tokens.hitSlop.compactText}
               onPress={handleAdd}
+              testID={`golden-increase-product-${product.id}`}
               style={{ paddingHorizontal: 2 }}
             >
               <Text className="font-figBold text-accentInk text-lg">+</Text>
@@ -238,12 +240,14 @@ function BouncePressable({
   style,
   accessibilityLabel,
   hitSlop,
+  testID,
 }: {
   onPress(): void;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel: string;
   hitSlop?: number;
+  testID?: string;
 }) {
   const scale = useSharedValue(1);
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
@@ -257,6 +261,7 @@ function BouncePressable({
     <AnimatedPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      testID={testID}
       hitSlop={hitSlop}
       android_ripple={RIPPLE}
       onPressIn={() => {

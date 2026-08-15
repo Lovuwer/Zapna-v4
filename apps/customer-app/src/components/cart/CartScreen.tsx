@@ -498,6 +498,7 @@ function CartFooter({
           }
           accessibilityState={{ disabled: !presentation.canCheckout }}
           disabled={!presentation.canCheckout}
+          testID="golden-proceed-to-checkout"
           android_ripple={tokens.ripple.onLight}
           onPress={() => {
             hapticTap();

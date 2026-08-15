@@ -15,10 +15,21 @@ type ProtectedRouteGuard struct {
 	TargetLoader        *TargetLoader
 	PepperProvider      PepperProvider
 	TokenConsumer       StepUpTokenConsumer
+	PilotPolicy         *ProtectedRoutePilotPolicy
 	SecurityEventWriter audit.SecurityEventWriter
 	Metrics             StepUpTokenConsumeMetrics
 	Now                 func() time.Time
 	NewEventID          func() string
+}
+
+// ProtectedRoutePilotPolicy is an explicit, deployment-owned relaxation for
+// the single-operator Phase 1 pilot. It never changes the registry, target,
+// capability, tenant, version, or audit authority of a protected mutation.
+// Production defaults leave this nil and retain strong-proof enforcement.
+type ProtectedRoutePilotPolicy struct {
+	RecentSessionMaxAge  time.Duration
+	RecentSessionActions map[string]struct{}
+	OwnerApprovalActions map[string]struct{}
 }
 
 type StepUpTokenConsumeMetrics interface {
@@ -126,11 +137,10 @@ func (g *ProtectedRouteGuard) executeProtectedRoute(
 	if decision := action.EvaluateProductionMutation(routeKey); !decision.Allowed {
 		return recordDenial(nil, decision)
 	}
-	if decision := EvaluateActionTwoPersonPolicy(action, false, false); !decision.Allowed {
-		return recordDenial(nil, decision)
-	}
-	if token == "" {
-		return recordDenial(nil, stepUpProofDenied(CodeStepUpRequired, "proof_missing"))
+	if !g.ownerApprovalAllowed(action.ActionKey) {
+		if decision := EvaluateActionTwoPersonPolicy(action, false, false); !decision.Allowed {
+			return recordDenial(nil, decision)
+		}
 	}
 	if action.TargetBinding != TargetBindingCase && !request.AuthContext.Capabilities.HasExactCapability(action.Capability) {
 		return recordDenial(nil, denyAuthorization(CodeCapabilityDenied, DenialReasonCapabilityMissing, string(EventAuthStepUpDenied), map[string]any{
@@ -138,6 +148,45 @@ func (g *ProtectedRouteGuard) executeProtectedRoute(
 			"capability":  action.Capability,
 			"route_guard": "current_capability_missing",
 		}))
+	}
+	if token == "" && g.recentSessionAllowed(action.ActionKey, request.AuthContext.AuthenticatedAt) {
+		target, targetDecision, loadErr := g.loadTarget(ctx, request, action)
+		if loadErr != nil {
+			if targetDecision.Code == "" {
+				targetDecision = denyAuthorization(CodeStepUpUnavailable, DenialReasonAdapterUnavailable, string(EventAuthStepUpDenied), map[string]any{
+					"target_source": "unavailable",
+				})
+			}
+			return recordDenial(nil, targetDecision)
+		}
+		if !targetDecision.Allowed {
+			return recordDenial(nil, targetDecision)
+		}
+		targetHash, hashErr := ComputeTargetHash(ctx, g.PepperProvider, target)
+		if hashErr != nil {
+			return recordDenial(nil, TargetHashUnavailableDecision(hashErr))
+		}
+		recentDecision := allowAuthorization(AuditEventProtectedActionAllowed, map[string]any{
+			"action_key":         action.ActionKey,
+			"authorization_mode": "recent_session",
+		})
+		consumeAttempted = true
+		if sealResourceAuthorization {
+			authorization, sealErr := newProtectedResourceRouteAuthorization(
+				action,
+				request,
+				target,
+				targetHash.Value,
+			)
+			if sealErr != nil {
+				return recordDenial(nil, stepUpProofDenied(CodeStepUpUnavailable, "protected_resource_authorization_unavailable"))
+			}
+			return authorization, recentDecision, nil
+		}
+		return ProtectedResourceRouteAuthorization{}, recentDecision, nil
+	}
+	if token == "" {
+		return recordDenial(nil, stepUpProofDenied(CodeStepUpRequired, "proof_missing"))
 	}
 
 	diagnostic, err := DecodeStepUpTokenDiagnostics(token)
@@ -340,6 +389,29 @@ func stepUpProofInvalidAuditReasonCode(diff map[string]any) string {
 
 func (g *ProtectedRouteGuard) available() bool {
 	return g != nil && g.Registry != nil && g.TargetLoader != nil && g.PepperProvider != nil && g.TokenConsumer != nil
+}
+
+func (g *ProtectedRouteGuard) recentSessionAllowed(actionKey string, authenticatedAt time.Time) bool {
+	if g == nil || g.PilotPolicy == nil || g.PilotPolicy.RecentSessionMaxAge <= 0 {
+		return false
+	}
+	if _, allowed := g.PilotPolicy.RecentSessionActions[strings.TrimSpace(actionKey)]; !allowed {
+		return false
+	}
+	now := g.now()
+	authenticatedAt = authenticatedAt.UTC()
+	if authenticatedAt.IsZero() || authenticatedAt.After(now) {
+		return false
+	}
+	return now.Sub(authenticatedAt) <= g.PilotPolicy.RecentSessionMaxAge
+}
+
+func (g *ProtectedRouteGuard) ownerApprovalAllowed(actionKey string) bool {
+	if g == nil || g.PilotPolicy == nil {
+		return false
+	}
+	_, allowed := g.PilotPolicy.OwnerApprovalActions[strings.TrimSpace(actionKey)]
+	return allowed
 }
 
 func (g *ProtectedRouteGuard) now() time.Time {

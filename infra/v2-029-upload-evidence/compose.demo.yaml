@@ -4,6 +4,8 @@ services:
       ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED: "true"
       ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE: /run/secrets/auth_otp_demo_code
       ZAPNA_CORE_AUTH_OTP_DEMO_PHONE_E164S_FILE: /run/secrets/auth_otp_demo_phone_e164s
+      ZAPNA_CORE_OPERATOR_STEP_UP_MODE: recent_session
+      ZAPNA_CORE_CATALOG_APPROVAL_MODE: owner
       ZAPNA_CORE_OPERATOR_IMPORT_RUNTIME_ENABLED: "true"
       ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE: /run/secrets/operator_import_mapping_cursor_secret
       ZAPNA_CORE_OPERATOR_IMPORT_MAPPING_PROVIDER: none

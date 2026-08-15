@@ -114,6 +114,7 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
                     accessibilityState={{ selected }}
                     accessibilityLabel={`Deliver ${s.label}`}
                     onPress={() => pick(s)}
+                    testID={`golden-delivery-window-${s.id}`}
                     className={`flex-row items-center justify-between rounded-card border px-4 ${
                       selected ? 'border-accentInk' : 'border-border'
                     }`}

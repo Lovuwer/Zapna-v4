@@ -184,6 +184,7 @@ export default function PhoneScreen() {
               <TextInput
                 ref={inputRef}
                 accessibilityLabel={FIELD_LABEL}
+                testID="golden-customer-phone-input"
                 accessibilityHint={
                   invalid ? 'Enter a number starting with 6, 7, 8 or 9.' : undefined
                 }
@@ -248,6 +249,7 @@ export default function PhoneScreen() {
           <View style={{ marginTop: 28 }}>
             <PrimaryButton
               label="Continue"
+              testID="golden-customer-send-code"
               disabled={!ready}
               busy={sending}
               disabledBackgroundColor={tokens.color.authDisabled}

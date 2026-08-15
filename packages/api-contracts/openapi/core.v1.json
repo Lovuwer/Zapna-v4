@@ -2505,6 +2505,97 @@
         ],
         "type": "object"
       },
+      "CatalogImportReviewBatchAcceptedRowRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_candidate": {
+            "$ref": "#/components/schemas/CatalogImportNormalizedCandidate"
+          },
+          "expected_row_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "identity_selection": {
+            "$ref": "#/components/schemas/CatalogIdentitySelectionsRequest"
+          },
+          "observation": {
+            "$ref": "#/components/schemas/CatalogImportObservationRequest"
+          },
+          "staged_row_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "staged_row_id",
+          "expected_row_version",
+          "approved_candidate",
+          "identity_selection"
+        ],
+        "type": "object"
+      },
+      "CatalogImportReviewBatchEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CatalogImportReviewBatchEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CatalogImportReviewBatchResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "CatalogImportReviewBatchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "decision_set_hash": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "identity_binding_set_hash": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "rejected_count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "run_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted_count",
+          "rejected_count",
+          "run_version",
+          "decision_set_hash",
+          "identity_binding_set_hash"
+        ],
+        "type": "object"
+      },
       "CatalogImportRowActionCoordinateEnvelope": {
         "additionalProperties": false,
         "properties": {
@@ -5110,6 +5201,136 @@
           "delivery_fee_paise",
           "total_paise",
           "cod_due_paise"
+        ],
+        "type": "object"
+      },
+      "CustomerSelectedAddressEnvelope": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/CustomerSelectedAddressEnvelope.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CustomerSelectedAddressResponse"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "type": "object"
+      },
+      "CustomerSelectedAddressResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "address_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "address_line_1": {
+            "maxLength": 180,
+            "minLength": 1,
+            "type": "string"
+          },
+          "address_line_2": {
+            "maxLength": 180,
+            "type": "string"
+          },
+          "address_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "city": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "decision_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "distance_meters": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "label": {
+            "maxLength": 40,
+            "minLength": 1,
+            "type": "string"
+          },
+          "latitude_e7": {
+            "format": "int32",
+            "maximum": 900000000,
+            "minimum": -900000000,
+            "type": "integer"
+          },
+          "longitude_e7": {
+            "format": "int32",
+            "maximum": 1800000000,
+            "minimum": -1800000000,
+            "type": "integer"
+          },
+          "outlet_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "postal_code": {
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "within_radius",
+              "outside_radius"
+            ],
+            "type": "string"
+          },
+          "serviceability_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "serviceable": {
+            "type": "boolean"
+          },
+          "state": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address_id",
+          "address_version",
+          "label",
+          "address_line_1",
+          "city",
+          "state",
+          "postal_code",
+          "latitude_e7",
+          "longitude_e7",
+          "decision_id",
+          "serviceability_version",
+          "store_id",
+          "outlet_id",
+          "serviceable",
+          "reason",
+          "distance_meters"
         ],
         "type": "object"
       },
@@ -7921,6 +8142,46 @@
           "expected_run_version",
           "expected_row_version",
           "decision"
+        ],
+        "type": "object"
+      },
+      "RecordCatalogImportReviewBatchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "https://api.zapna.invalid/schemas/RecordCatalogImportReviewBatchRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "accepted_rows": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogImportReviewBatchAcceptedRowRequest"
+            },
+            "maxItems": 10000,
+            "type": "array"
+          },
+          "expected_preview_hash": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "expected_run_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reject_unlisted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "expected_run_version",
+          "expected_preview_hash",
+          "accepted_rows",
+          "reject_unlisted"
         ],
         "type": "object"
       },
@@ -21849,6 +22110,380 @@
         "x-zapna-tenant-source": "jwt_membership"
       }
     },
+    "/v1/catalog-import/runs/{import_run_id}/review-batches": {
+      "post": {
+        "operationId": "recordCatalogImportReviewBatch",
+        "parameters": [
+          {
+            "description": "Store scope resolved with the authenticated tenant context.",
+            "in": "header",
+            "name": "X-Zapna-Store-ID",
+            "required": true,
+            "schema": {
+              "description": "Store scope resolved with the authenticated tenant context.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Outlet scope resolved with the authenticated tenant context.",
+            "in": "header",
+            "name": "X-Zapna-Outlet-ID",
+            "required": true,
+            "schema": {
+              "description": "Outlet scope resolved with the authenticated tenant context.",
+              "maxLength": 36,
+              "minLength": 36,
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Unique key for exact replay of this mutation.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "Unique key for exact replay of this mutation.",
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "import_run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "accepted_rows": [],
+                "expected_preview_hash": "example",
+                "expected_run_version": 1,
+                "reject_unlisted": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RecordCatalogImportReviewBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "accepted_count": 1,
+                    "decision_set_hash": "example",
+                    "identity_binding_set_hash": "example",
+                    "rejected_count": 1,
+                    "run_version": 1
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogImportReviewBatchEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "request.validation_failed",
+                  "detail": "The request did not pass validation.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Validation failed",
+                  "type": "https://api.zapna.invalid/problems/request.validation_failed"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "object.not_found",
+                  "detail": "The requested object was not found.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Not found",
+                  "type": "https://api.zapna.invalid/problems/object.not_found"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "idempotency.in_progress",
+                  "detail": "The same request is still in progress.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 409,
+                  "title": "Idempotency in progress",
+                  "type": "https://api.zapna.invalid/problems/idempotency.in_progress"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "catalog_import.mapping_profile_required",
+                  "detail": "A mapping profile is required for this catalog import.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 422,
+                  "title": "Mapping profile required",
+                  "type": "https://api.zapna.invalid/problems/catalog_import.mapping_profile_required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Record an atomic catalog import review batch",
+        "tags": [
+          "catalog-import"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "catalog_import.review_batch_recorded",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "tenant_member",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "catalog.import.decision.write"
+        ],
+        "x-zapna-capability": "catalog.import.decision.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "auth.capability_denied",
+          "object.not_found",
+          "request.validation_failed",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "system.dependency_unready",
+          "idempotency.key_missing",
+          "idempotency.key_invalid",
+          "idempotency.in_progress",
+          "idempotency.key_reuse",
+          "api.expected_version_conflict",
+          "catalog_import.parse_run_not_staged",
+          "catalog_import.mapping_profile_required",
+          "catalog_import.validation_failed",
+          "catalog_import.price_above_mrp",
+          "catalog_import.missing_required_field",
+          "catalog_import.duplicate_identity",
+          "catalog_import.unsafe_image",
+          "catalog_import.preview_stale",
+          "catalog_import.approval_required",
+          "catalog_import.apply_failed",
+          "catalog_import.stock_observation_time_required",
+          "catalog_import.stock_rebase_conflict",
+          "catalog_import.feature_disabled",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "status": "ok"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "catalog-import",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "catalog_import.review_batch",
+        "x-zapna-idempotency-strategy": "stored_response",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/catalog-import",
+        "x-zapna-object-auth": "catalog_import_run_tenant_store_outlet_membership",
+        "x-zapna-package-export": "recordCatalogImportReviewBatch",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
     "/v1/catalog-import/runs/{import_run_id}/rows/{staged_row_id}/action-coordinate": {
       "get": {
         "operationId": "getCatalogImportRowActionCoordinate",
@@ -23951,6 +24586,277 @@
         "x-zapna-package-export": "confirmCustomerAddress",
         "x-zapna-pagination": null,
         "x-zapna-rate-limit": "admin.high_risk.default.v1",
+        "x-zapna-replacement-route": "",
+        "x-zapna-route-lifecycle-status": "active",
+        "x-zapna-schema-version": "1.0.0",
+        "x-zapna-tenant-source": "jwt_membership"
+      }
+    },
+    "/v1/customer/addresses/selected": {
+      "get": {
+        "operationId": "readSelectedCustomerAddress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "data": {
+                    "address_id": "00000000-0000-4000-8000-000000000000",
+                    "address_line_1": "example",
+                    "address_version": 1,
+                    "city": "example",
+                    "decision_id": "00000000-0000-4000-8000-000000000000",
+                    "distance_meters": 1,
+                    "label": "example",
+                    "latitude_e7": 1,
+                    "longitude_e7": 1,
+                    "outlet_id": "00000000-0000-4000-8000-000000000000",
+                    "postal_code": "example",
+                    "reason": "within_radius",
+                    "serviceability_version": 1,
+                    "serviceable": false,
+                    "state": "example",
+                    "store_id": "00000000-0000-4000-8000-000000000000"
+                  },
+                  "meta": {
+                    "api_version": "example",
+                    "request_id": "example",
+                    "served_at": "example"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSelectedAddressEnvelope"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "tenant.required",
+                  "detail": "A tenant context is required.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 400,
+                  "title": "Tenant required",
+                  "type": "https://api.zapna.invalid/problems/tenant.required"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 401,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 403,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "auth.capability_denied",
+                  "detail": "The actor lacks the required capability.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 404,
+                  "title": "Capability denied",
+                  "type": "https://api.zapna.invalid/problems/auth.capability_denied"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "rate.limit_exceeded",
+                  "detail": "The request exceeded its rate limit.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 429,
+                  "title": "Rate limit exceeded",
+                  "type": "https://api.zapna.invalid/problems/rate.limit_exceeded"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "audit.write_unavailable",
+                  "detail": "The immutable audit write could not be persisted.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": true,
+                  "status": 503,
+                  "title": "Audit unavailable",
+                  "type": "https://api.zapna.invalid/problems/audit.write_unavailable"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "example": {
+                  "code": "system.internal",
+                  "detail": "An internal system error occurred.",
+                  "fields": [],
+                  "meta": {},
+                  "request_id": "req_example_0000000000000000",
+                  "retryable": false,
+                  "status": 500,
+                  "title": "Internal error",
+                  "type": "https://api.zapna.invalid/problems/system.internal"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemEnvelope"
+                }
+              }
+            },
+            "description": "Shared problem envelope."
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "readSelectedCustomerAddress",
+        "tags": [
+          "customer-addresses"
+        ],
+        "x-zapna-api-major": 1,
+        "x-zapna-audit-event": "customer.address.selected.read",
+        "x-zapna-auth-adapter": "ZapnaAuthAdapter",
+        "x-zapna-auth-audience": "customer",
+        "x-zapna-auth-class": "bearer",
+        "x-zapna-capabilities": [
+          "customer.address.write"
+        ],
+        "x-zapna-capability": "customer.address.write",
+        "x-zapna-catalog-emergency-guard": "",
+        "x-zapna-catalog-guard": "",
+        "x-zapna-error-codes": [
+          "auth.capability_denied",
+          "tenant.required",
+          "tenant.context_ambiguous",
+          "rate.limit_exceeded",
+          "audit.write_unavailable",
+          "system.dependency_unready",
+          "system.internal"
+        ],
+        "x-zapna-example": {
+          "address_id": "20000000-0000-4000-8000-000000000001",
+          "address_version": 1,
+          "city": "Kottayam",
+          "decision_id": "20000000-0000-4000-8000-000000000002",
+          "label": "Home",
+          "outlet_id": "20000000-0000-4000-8000-000000000004",
+          "postal_code": "686001",
+          "reason": "within_radius",
+          "serviceability_version": 1,
+          "serviceable": true,
+          "state": "Kerala",
+          "store_id": "20000000-0000-4000-8000-000000000003"
+        },
+        "x-zapna-force-upgrade-allowed": false,
+        "x-zapna-generated-client-tag": "customer-addresses",
+        "x-zapna-hidden": false,
+        "x-zapna-idempotency-scope": "",
+        "x-zapna-idempotency-strategy": "",
+        "x-zapna-internal": false,
+        "x-zapna-kill-switch-allowed": false,
+        "x-zapna-migration-doc-url": "",
+        "x-zapna-mobile-impact-required": false,
+        "x-zapna-namespace-path-prefix": "/v1/customer",
+        "x-zapna-object-auth": "none",
+        "x-zapna-package-export": "readSelectedCustomerAddress",
+        "x-zapna-pagination": null,
+        "x-zapna-rate-limit": "catalog.read.default.v1",
         "x-zapna-replacement-route": "",
         "x-zapna-route-lifecycle-status": "active",
         "x-zapna-schema-version": "1.0.0",

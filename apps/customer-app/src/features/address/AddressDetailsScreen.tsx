@@ -140,6 +140,7 @@ function SectionTitle({
 }
 
 interface OutlinedFieldProps {
+  testID?: string;
   label: string;
   value: string;
   onChangeText: (value: string) => void;
@@ -155,6 +156,7 @@ interface OutlinedFieldProps {
 }
 
 function OutlinedField({
+  testID,
   label,
   value,
   onChangeText,
@@ -220,6 +222,7 @@ function OutlinedField({
           }}
         >
           <TextInput
+            testID={testID}
             accessibilityLabel={label}
             value={value}
             onChangeText={onChangeText}
@@ -628,6 +631,7 @@ function ReceiverCard({
           }}
         >
           <OutlinedField
+            testID="golden-customer-address-receiver-name"
             label="Receiver name"
             required
             value={receiverName}
@@ -635,6 +639,7 @@ function ReceiverCard({
             error={errors.receiverName}
           />
           <OutlinedField
+            testID="golden-customer-address-receiver-phone"
             label="Receiver’s number"
             required
             keyboardType="phone-pad"
@@ -932,6 +937,7 @@ export function AddressDetailsScreen({
 
   return (
     <KeyboardAvoidingView
+      testID="golden-customer-address-form"
       // F-030: with `height`, Android's edge-to-edge window is compensated twice — it is
       // already resized for the IME — and the container came back ~73 dp short after the
       // keyboard hid, slicing the save button in half with no scroll extent to reach it.
@@ -1053,6 +1059,7 @@ export function AddressDetailsScreen({
               }}
             >
               <OutlinedField
+                testID="golden-customer-address-building"
                 label="Building / Floor"
                 required
                 value={draft.building}
@@ -1095,6 +1102,7 @@ export function AddressDetailsScreen({
                 />
               </View>
               <OutlinedField
+                testID="golden-customer-address-save-as"
                 label="Save address as"
                 required
                 returnKeyType="done"
@@ -1316,6 +1324,7 @@ export function AddressDetailsScreen({
           </Animated.Text>
         ) : null}
         <Pressable
+          testID="golden-customer-address-save"
           accessibilityRole="button"
           accessibilityLabel={
             mode === 'confirm' ? 'Update address' : 'Save address'

@@ -629,6 +629,8 @@ services:
       ZAPNA_CORE_CATALOG_READ_CURSOR_SECRET_FILE: /run/secrets/core_catalog_read_cursor_secret
       ZAPNA_CORE_AUTH_REFERENCE_HMAC_SECRET_FILE: /run/secrets/core_auth_reference_hmac_secret
       ZAPNA_CORE_STEP_UP_TOKEN_ISSUER: https://images.example.test
+      ZAPNA_CORE_OPERATOR_STEP_UP_MODE: totp
+      ZAPNA_CORE_CATALOG_APPROVAL_MODE: two_person
       ZAPNA_CORE_STEP_UP_JWKS_PUBLIC_KEYS_JSON_FILE: /run/secrets/core_step_up_jwks_public_keys
       ZAPNA_CORE_STEP_UP_SIGNING_KEY_JSON_FILE: /run/secrets/core_step_up_signing_key
       ZAPNA_CORE_OWNER_SIGNUP_ENABLED: "true"

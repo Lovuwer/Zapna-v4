@@ -638,7 +638,12 @@ func writeMappingError(w http.ResponseWriter, requestID string, err error) {
 }
 
 func writeMappingProblem(w http.ResponseWriter, requestID, code string) {
-	problem := api.NewProblem(code, requestID, nil, nil)
+	var problem api.Problem
+	if code == "request.validation_failed" {
+		problem = api.NewValidationProblem(requestID, api.ValidationDiagnostic{})
+	} else {
+		problem = api.NewProblem(code, requestID, nil, nil)
+	}
 	if code == "mapping.provider_disabled" {
 		problem = api.Problem{
 			Type:  "https://api.zapna.invalid/problems/mapping.provider_disabled",

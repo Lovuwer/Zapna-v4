@@ -142,6 +142,7 @@ export const OtpCodeField = forwardRef<TextInput, OtpCodeFieldProps>(function Ot
       <TextInput
         ref={inputRef}
         accessibilityLabel="Six digit verification code"
+        testID="golden-customer-otp-input"
         accessibilityHint={error ? 'Code rejected. Try again.' : undefined}
         accessibilityValue={{
           text: `${value.length} of ${OTP_CODE_LENGTH} digits entered`,

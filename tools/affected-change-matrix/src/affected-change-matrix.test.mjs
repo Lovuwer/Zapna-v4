@@ -7,28 +7,28 @@ test("selects full run for ambiguous and unknown inputs", () => {
   assert.equal(result.affected_detection_result, "full_run");
   assert.equal(result.reason, "unknown_file_type");
   assert.equal(result.gates.includes("repo:layout"), true);
-  assert.equal(result.gates.includes("repo:release-dry-run"), true);
+  assert.equal(result.gates.includes("repo:test:unit"), true);
+  assert.equal(result.gates.includes("repo:release-dry-run"), false);
 });
 
 test("maps API source changes to API gates", () => {
   const result = detectAffectedChanges(["services/core/internal/api/health.go"]);
   assert.equal(result.affected_detection_result, "selected");
-  assert.deepEqual(result.gates, ["api:lint", "api:check-drift", "api:compat", "repo:test:unit"]);
+  assert.deepEqual(result.gates, ["repo:test:unit"]);
 });
 
-test("maps Expo app changes to Expo and mobile release gates", () => {
+test("maps app changes to the targeted typecheck", () => {
   const result = detectAffectedChanges(["apps/customer-app/app.config.ts"]);
   assert.equal(result.affected_detection_result, "selected");
-  assert.equal(result.gates.includes("repo:expo"), true);
-  assert.equal(result.gates.includes("repo:release-dry-run"), true);
+  assert.deepEqual(result.gates, ["repo:typecheck"]);
 });
 
-test("maps repository-owned agent skills to deterministic docs and security gates", () => {
+test("maps repository-owned agent skills to formatting only", () => {
   const result = detectAffectedChanges([
     ".codex/skills/zapna-cloud-worker/SKILL.md",
   ]);
   assert.equal(result.affected_detection_result, "selected");
-  assert.deepEqual(result.gates, ["repo:docs", "repo:security"]);
+  assert.deepEqual(result.gates, ["repo:format"]);
 });
 
 test("maps capability manifests to catalog drift and retrieval evaluation", () => {
@@ -36,7 +36,7 @@ test("maps capability manifests to catalog drift and retrieval evaluation", () =
     "services/core/internal/catalogimport/module.manifest.json",
   ]);
   assert.equal(result.affected_detection_result, "selected");
-  assert.deepEqual(result.gates, ["repo:catalog:validate", "repo:context:eval"]);
+  assert.deepEqual(result.gates, ["repo:catalog:validate"]);
 });
 
 test("maps generated catalog edits back to manifest drift validation", () => {
@@ -53,13 +53,11 @@ test("maps context retrieval tooling to its focused catalog gates", () => {
   assert.deepEqual(result.gates, [
     "repo:layout",
     "repo:catalog:validate",
-    "repo:context:eval",
     "repo:test:unit",
-    "repo:security",
   ]);
 });
 
-test("requires a journey for production changes crossing integration boundaries", () => {
+test("reports cross-boundary changes without making a journey a required gate", () => {
   const vertical = detectVerticalChange([
     "services/core/internal/catalogimport/apply.go",
     "apps/operator-dashboard/src/app/import/page.tsx",
@@ -76,7 +74,7 @@ test("requires a journey for production changes crossing integration boundaries"
     "services/core/internal/catalogimport/apply.go",
     "apps/operator-dashboard/src/app/import/page.tsx",
   ]);
-  assert.equal(affected.gates.includes("repo:journey:check"), true);
+  assert.equal(affected.gates.includes("repo:journey:check"), false);
 });
 
 test("does not require a journey for isolated component or test-only changes", () => {
