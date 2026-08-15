@@ -137,12 +137,12 @@ test("keeps ordinary public traffic non-cacheable and cannot address storage", a
 
 test("allows only the catalog validation route to carry the bounded golden workbook payload", async () => {
   const config = await source("nginx.conf");
-  const start = config.indexOf("location ~ ^/v1/catalog-import/runs/");
+  const start = config.indexOf('location ~ "^/v1/catalog-import/runs/');
   const validation = config.slice(start, config.indexOf("location /", start));
 
   assert.ok(start >= 0, "catalog validation body-size location must exist");
   assert.match(validation, /\[0-9a-f\]\{8\}/);
-  assert.match(validation, /\/validate\$\s*\{/);
+  assert.match(validation, /\/validate\$"\s*\{/);
   assert.match(validation, /limit_except POST \{ deny all; \}/);
   assert.match(validation, /client_max_body_size 8m;/);
   assert.match(validation, /proxy_cache off;/);
