@@ -162,6 +162,59 @@ func TestTrustedProfilePreviewRowDerivesKindSpecificFieldsFromSafeSourceValues(t
 	}
 }
 
+func TestTrustedProfilePreviewRowKeepsParserErrorHeldWhenPackagedStockIsFractional(t *testing.T) {
+	baseRow := db.ListImportStagedRowsSafeRow{
+		StagedRowID:      mustPostgresUUID(t, "11111111-1111-4111-8111-111111111111"),
+		SourceSheetName:  "Products",
+		SourceRowNumber:  7,
+		ParserErrorsJson: []byte(`[{"code":"import_parser.whole_pack_quantity_required","field_path":"stock_quantity"}]`),
+		RowHash:          validHash(),
+		RowState:         "parser_error",
+	}
+	profile := mapping.ActiveProfileCoordinate{
+		ProfileID: "22222222-2222-4222-8222-222222222222", ParseRunID: "33333333-3333-4333-8333-333333333333",
+		ProfileVersion: 1, ImportKind: importparser.ImportKindStockSheet,
+		FieldMap: map[mapping.TargetField]string{
+			mapping.TargetDisplayName:       "column:1",
+			mapping.TargetSellingPricePaise: "column:2",
+			mapping.TargetStockQuantity:     "column:3",
+			mapping.TargetItemCode:          "column:4",
+		},
+	}
+	sourceValues := map[string]string{
+		"column:1": "Tea", "column:2": "10.50", "column:3": "12.500", "column:4": "SKU-7",
+	}
+	row, err := trustedProfilePreviewRow(
+		context.Background(), nil, postgresScope{}, baseRow, profile, sourceValues,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Decision != DecisionHold || row.DecisionVersion != 1 {
+		t.Fatalf("parser-error row was not held at version one: %#v", row)
+	}
+	if len(row.Issues) != 1 || row.Issues[0] != IssueMissingRequiredField {
+		t.Fatalf("parser error was not preserved as a blocking issue: %#v", row.Issues)
+	}
+	if _, exists := row.Candidate.Fields[CandidateFieldStockQuantity]; exists {
+		t.Fatalf("invalid packaged stock leaked into candidate: %#v", row.Candidate.Fields)
+	}
+	for field, want := range map[CandidateField]string{
+		CandidateFieldProductName:       "Tea",
+		CandidateFieldCatalogKind:       "packaged",
+		CandidateFieldSellingPricePaise: "1050",
+		CandidateFieldItemCode:          "SKU-7",
+	} {
+		if row.Candidate.Fields[field] != want {
+			t.Fatalf("candidate[%s] = %q, want %q (%#v)", field, row.Candidate.Fields[field], want, row.Candidate.Fields)
+		}
+	}
+
+	baseRow.RowState = "staged"
+	_, err = trustedProfilePreviewRow(context.Background(), nil, postgresScope{}, baseRow, profile, sourceValues)
+	assertProblemCode(t, err, ProblemMappingProfileRequired)
+}
+
 func TestTrustedProfilePreviewRowFailsClosedForMissingOrNonCanonicalSourceValues(t *testing.T) {
 	profile := mapping.ActiveProfileCoordinate{
 		ProfileID: "22222222-2222-4222-8222-222222222222", ParseRunID: "33333333-3333-4333-8333-333333333333",

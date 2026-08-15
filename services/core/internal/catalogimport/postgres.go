@@ -2272,6 +2272,10 @@ func trustedProfilePreviewRow(
 	profile mapping.ActiveProfileCoordinate,
 	sourceValues map[string]string,
 ) (PreviewRow, error) {
+	catalogKind, ok := catalogKindForImportKind(profile.ImportKind)
+	if !ok {
+		return PreviewRow{}, mappingProfileRequiredProblem()
+	}
 	fields := make(map[CandidateField]string, len(profile.FieldMap))
 	for target, sourceRef := range profile.FieldMap {
 		candidateField, ok := candidateFieldForMappingTarget(target)
@@ -2286,11 +2290,18 @@ func trustedProfilePreviewRow(
 		if err != nil {
 			return PreviewRow{}, mappingProfileRequiredProblem()
 		}
+		if candidateField == CandidateFieldStockQuantity &&
+			catalogKind == catalog.CatalogKindPackaged &&
+			!strings.HasSuffix(normalizedValue, ".000") {
+			allowed, allowErr := parserErrorAllowsOmittedPackagedStock(row)
+			if allowErr != nil {
+				return PreviewRow{}, allowErr
+			}
+			if allowed {
+				continue
+			}
+		}
 		fields[candidateField] = normalizedValue
-	}
-	catalogKind, ok := catalogKindForImportKind(profile.ImportKind)
-	if !ok {
-		return PreviewRow{}, mappingProfileRequiredProblem()
 	}
 	// Catalog kind is derived from the server-stored parse import kind. It is
 	// never read from profile source values or accepted from the caller.
@@ -2300,6 +2311,29 @@ func trustedProfilePreviewRow(
 		return PreviewRow{}, mappingProfileRequiredProblem()
 	}
 	return trustedPreviewRowFromCandidate(ctx, tx, ids, row, candidate)
+}
+
+func parserErrorAllowsOmittedPackagedStock(row db.ListImportStagedRowsSafeRow) (bool, error) {
+	if row.RowState != string(importparser.RowStateParserError) {
+		return false, nil
+	}
+	var parserErrors []importparser.SafeParserError
+	decoder := json.NewDecoder(bytes.NewReader(row.ParserErrorsJson))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&parserErrors); err != nil {
+		return false, mappingProfileRequiredProblem()
+	}
+	var trailing struct{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return false, mappingProfileRequiredProblem()
+	}
+	requiredCode := "import_parser." + string(importparser.ErrorReasonWholePackQuantityRequired)
+	for _, parserError := range parserErrors {
+		if parserError.Code == requiredCode {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func normalizeProfileSourceValue(field CandidateField, value string) (string, error) {
