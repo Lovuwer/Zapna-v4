@@ -127,9 +127,9 @@ func validateRunDetailPresence(detail ImportRunDetail) error {
 	switch detail.State {
 	case ImportRunCreated, ImportRunValidating, ImportRunValidationFailed, ImportRunCancelled, ImportRunSuperseded:
 	case ImportRunPreviewReady, ImportRunReviewInProgress:
-		previewRequired, summaryRequired = true, true
+		previewRequired, approvedRequired, summaryRequired = true, true, true
 	case ImportRunApprovalRevoked:
-		previewRequired, summaryRequired = true, true
+		previewRequired, approvedRequired, summaryRequired = true, true, true
 	case ImportRunApproved, ImportRunApplying, ImportRunApplied, ImportRunApplyFailed, ImportRunRepairRequired:
 		previewRequired, approvedRequired, summaryRequired, identityRequired = true, true, true, true
 	default:
