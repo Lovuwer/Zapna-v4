@@ -151,6 +151,36 @@ func TestTokenVerifierRejectsConsumedStateAndRegistryTTLDrift(t *testing.T) {
 	}
 }
 
+func TestTokenVerifierUsesJWTNumericDatePrecisionForPersistedRemainingTTL(t *testing.T) {
+	issuedAt := tokenTestNow().Add(902 * time.Millisecond)
+	expiresAt := tokenTestNow().Add(108*time.Second + 536*time.Millisecond)
+	input := validTokenIssueInput(issuedAt)
+	input.ExpiresAt = expiresAt
+	issued := mustSignToken(t, issuedAt, input)
+	row := stepUpProofTokenRow{
+		ChallengeID:        input.ChallengeID,
+		ActionKey:          input.ActionKey,
+		Capability:         input.Capability,
+		RegistryVersion:    input.RegistryVersion,
+		SessionID:          input.SessionID,
+		DeviceBindingID:    input.DeviceBindingID,
+		TenantID:           input.TenantID,
+		TargetHash:         input.TargetHash,
+		ChallengeNonceHash: input.NonceHash,
+		Status:             StepUpTokenStatusIssued,
+		IssuedAt:           issuedAt,
+		ExpiresAt:          expiresAt,
+	}
+
+	state := row.tokenState(input.JTI)
+	if state.TTLSeconds != 108 {
+		t.Fatalf("persisted token TTL = %d, want 108 seconds at JWT NumericDate precision", state.TTLSeconds)
+	}
+	if _, err := tokenTestVerifier(issuedAt.Add(100 * time.Millisecond)).Verify(context.Background(), issued.Compact, state); err != nil {
+		t.Fatalf("Verify rejected an immediately consumed persisted token: %v", err)
+	}
+}
+
 func TestTokenVerifierRejectsRetiredKidAfterRetentionWindow(t *testing.T) {
 	now := tokenTestNow()
 	input := validTokenIssueInput(now)
