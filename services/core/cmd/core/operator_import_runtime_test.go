@@ -224,3 +224,18 @@ func TestOperatorImportRuntimeEnableDoesNotEnableCatalogMutationGuards(t *testin
 		}
 	}
 }
+
+func TestOperatorImportCatalogApprovalPolicyIsExplicit(t *testing.T) {
+	strict := operatorImportCatalogApprovalPolicy(runtimeConfig{
+		CatalogApprovalMode: catalogApprovalModeTwoPerson,
+	})
+	if strict.AllowCreatorApproval {
+		t.Fatal("two-person catalog approval allowed the import creator")
+	}
+	owner := operatorImportCatalogApprovalPolicy(runtimeConfig{
+		CatalogApprovalMode: catalogApprovalModeOwner,
+	})
+	if !owner.AllowCreatorApproval {
+		t.Fatal("owner catalog approval did not allow the import creator")
+	}
+}

@@ -1,8 +1,8 @@
 # Zapna Phase 1 Golden Run
 
-Generated: 2026-08-15T10:50:08.631Z
-Run: `phase1-golden-demo-43e6cd53`
-Runtime: `sha256:a84a244c8353fac46d0ae9a55ad93da7d0504b91303cc9a19448e0c23c47908c`
+Generated: 2026-08-15T11:04:47.464Z
+Run: `phase1-golden-demo-dbc1b722`
+Runtime: `sha256:46301ce4e3d10f8740a5cba115bd4876e5425d4f13da0894a9a402e7f9e992aa`
 Mode: `demo` · Catalog: `sampled` · Device: `api-only`
 
 | # | Stage | Status | Attempts |
@@ -13,7 +13,7 @@ Mode: `demo` · Catalog: `sampled` · Device: `api-only`
 | 4 | Picker and rider provisioning | passed | 0 |
 | 5 | Workbook upload and clean scan | passed | 0 |
 | 6 | Catalog parse and mapping | passed | 0 |
-| 7 | Catalog review and publication | failed | 9 |
+| 7 | Catalog review and publication | failed | 1 |
 | 8 | Images and customer visibility | pending | 0 |
 | 9 | Customer session | pending | 0 |
 | 10 | Customer address and serviceability | pending | 0 |

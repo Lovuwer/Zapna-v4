@@ -41,16 +41,30 @@ type workflowIdempotency interface {
 }
 
 type PostgresStore struct {
-	database    any
-	idempotency workflowIdempotency
-	audit       *audit.PostgresWriter
-	now         func() time.Time
+	database       any
+	idempotency    workflowIdempotency
+	audit          *audit.PostgresWriter
+	now            func() time.Time
+	approvalPolicy ApprovalPolicy
+}
+
+type ApprovalPolicy struct {
+	AllowCreatorApproval bool
+}
+
+func (policy ApprovalPolicy) allowsApproval(createdByActorID, approvingActorID string) bool {
+	return policy.AllowCreatorApproval || createdByActorID != approvingActorID
 }
 
 func NewPostgresStore(database any) *PostgresStore {
+	return NewPostgresStoreWithApprovalPolicy(database, ApprovalPolicy{})
+}
+
+func NewPostgresStoreWithApprovalPolicy(database any, approvalPolicy ApprovalPolicy) *PostgresStore {
 	return &PostgresStore{
 		database: database, idempotency: idempotency.NewPostgresStore(database),
 		audit: audit.NewPostgresWriter(database), now: func() time.Time { return time.Now().UTC() },
+		approvalPolicy: approvalPolicy,
 	}
 }
 
@@ -1427,7 +1441,7 @@ func (store *PostgresStore) Approve(
 		if err != nil {
 			return err
 		}
-		if run.CreatedByActorID == scope.ActorID {
+		if !store.approvalPolicy.allowsApproval(run.CreatedByActorID, scope.ActorID) {
 			return approvalProblem()
 		}
 		lockedRows, err := tx.Query(ctx, `

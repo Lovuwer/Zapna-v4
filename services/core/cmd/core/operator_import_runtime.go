@@ -83,7 +83,11 @@ func buildOperatorImportRuntime(
 	}
 
 	capabilitySource := productionStepUpCapabilitySource{DB: pool}
-	importService := catalogimport.NewService(catalogimport.NewPostgresStore(pool), operatorImportCatalogGuards(config), capabilitySource)
+	importStore := catalogimport.NewPostgresStoreWithApprovalPolicy(
+		pool,
+		operatorImportCatalogApprovalPolicy(config),
+	)
+	importService := catalogimport.NewService(importStore, operatorImportCatalogGuards(config), capabilitySource)
 
 	auditWriter := audit.NewPostgresWriter(pool)
 	commercialReader := commercialconfig.NewPostgresReader(pool)
@@ -104,6 +108,12 @@ func buildOperatorImportRuntime(
 		operatorGuard:          guard,
 		mappingProviderRuntime: mappingProviderRuntime,
 	}, nil
+}
+
+func operatorImportCatalogApprovalPolicy(config runtimeConfig) catalogimport.ApprovalPolicy {
+	return catalogimport.ApprovalPolicy{
+		AllowCreatorApproval: config.CatalogApprovalMode == catalogApprovalModeOwner,
+	}
 }
 
 func operatorImportCatalogGuards(config runtimeConfig) catalogimport.StaticGuards {
