@@ -59,6 +59,7 @@ const (
 
 type RateLimitBucket struct {
 	ID                    RateLimitBucketID
+	StorageID             RateLimitBucketID
 	Flow                  string
 	KeyTemplate           string
 	Window                time.Duration
@@ -155,7 +156,7 @@ var rawIPv4Pattern = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}(/\d{1,2})?
 var v2026RateLimitBuckets = []RateLimitBucket{
 	{ID: BucketOTPSendPhonePurpose10m, Flow: "OTP send", KeyTemplate: "phone_hmac:purpose", Window: 10 * time.Minute, Limit: 3, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendPhonePurpose24h, Flow: "OTP send", KeyTemplate: "phone_hmac:purpose", Window: 24 * time.Hour, Limit: 10, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDailyRetryAfterCapSeconds, StagingDrillPerMinute: 500},
-	{ID: BucketOTPSendPhonePurpose24hDemo, Flow: "OTP send demo", KeyTemplate: "phone_hmac:purpose", Window: 24 * time.Hour, Limit: 100, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDailyRetryAfterCapSeconds, StagingDrillPerMinute: 500},
+	{ID: BucketOTPSendPhonePurpose24hDemo, StorageID: BucketOTPSendPhonePurpose24h, Flow: "OTP send demo", KeyTemplate: "phone_hmac:purpose", Window: 24 * time.Hour, Limit: 100, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDailyRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendIPNetworkPurpose10m, Flow: "OTP send", KeyTemplate: "ip_network_hash:purpose", Window: 10 * time.Minute, Limit: 20, CounterSource: "redis", RedisUnavailable: rateLimitRedisFailClosed, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendDevicePurpose10m, Flow: "OTP send", KeyTemplate: "device_binding_or_client_fingerprint:purpose", Window: 10 * time.Minute, Limit: 5, CounterSource: "redis", RedisUnavailable: rateLimitRedisFailClosed, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketProofResendDecision30s, Flow: "Proof resend", KeyTemplate: "proof_send_decision_id", Window: 30 * time.Second, Limit: 1, CounterSource: "redis_send_decision_row", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds},
@@ -343,7 +344,11 @@ func (s *PostgresRateLimitCounterStore) IncrementRateLimit(ctx context.Context, 
 }
 
 func (s *PostgresRateLimitCounterStore) IncrementRateLimitBucket(ctx context.Context, bucket RateLimitBucket, key string, window time.Duration, limit int, now time.Time) (RateLimitCounterResult, error) {
-	return s.increment(ctx, string(bucket.ID), key, window, limit, now)
+	storageID := bucket.ID
+	if bucket.StorageID != "" {
+		storageID = bucket.StorageID
+	}
+	return s.increment(ctx, string(storageID), key, window, limit, now)
 }
 
 func (s *PostgresRateLimitCounterStore) increment(ctx context.Context, bucketID string, key string, window time.Duration, limit int, now time.Time) (RateLimitCounterResult, error) {

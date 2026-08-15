@@ -512,6 +512,31 @@ func TestRateLimitPostgresFallbackStoreUsesAtomicUpsertAndSafeKeyHash(t *testing
 	}
 }
 
+func TestRateLimitPostgresFallbackStoresDemoDailyCounterUnderAllowlistedBucket(t *testing.T) {
+	now := time.Date(2026, 8, 15, 12, 3, 4, 0, time.UTC)
+	resetAt := time.Date(2026, 8, 16, 0, 0, 0, 0, time.UTC)
+	db := &recordingRateLimitSQLStore{count: 1, resetAt: resetAt}
+	store := NewPostgresRateLimitCounterStore(db)
+	demoBucket := mustRateLimitBucket(t, BucketOTPSendPhonePurpose24hDemo)
+	result, err := store.IncrementRateLimitBucket(
+		context.Background(),
+		demoBucket,
+		"v1:rate-limit-test:"+rateLimitTestDigestReference("demo-daily-key"),
+		demoBucket.Window,
+		demoBucket.Limit,
+		now,
+	)
+	if err != nil {
+		t.Fatalf("IncrementRateLimitBucket returned error: %v", err)
+	}
+	if !result.Allowed || result.Remaining != 99 || result.Count != 1 {
+		t.Fatalf("result = %#v, want first of 100 demo attempts allowed", result)
+	}
+	if db.args[0] != string(BucketOTPSendPhonePurpose24h) {
+		t.Fatalf("storage bucket arg = %#v, want schema-allowlisted production daily bucket", db.args[0])
+	}
+}
+
 func rateLimitTestPepperProvider() StaticPepperProvider {
 	return StaticPepperProvider{
 		Purpose: RateLimitKeyPepperPurpose,
