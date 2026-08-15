@@ -38,6 +38,7 @@ type RateLimitBucketID string
 const (
 	BucketOTPSendPhonePurpose10m                      RateLimitBucketID = "auth.otp_send.phone_purpose.10m.v1"
 	BucketOTPSendPhonePurpose24h                      RateLimitBucketID = "auth.otp_send.phone_purpose.24h.v1"
+	BucketOTPSendPhonePurpose24hDemo                  RateLimitBucketID = "auth.otp_send.phone_purpose.24h.demo.v1"
 	BucketOTPSendIPNetworkPurpose10m                  RateLimitBucketID = "auth.otp_send.ip_network_purpose.10m.v1"
 	BucketOTPSendDevicePurpose10m                     RateLimitBucketID = "auth.otp_send.device_purpose.10m.v1"
 	BucketProofResendDecision30s                      RateLimitBucketID = "auth.proof_resend.decision.30s.v1"
@@ -154,6 +155,7 @@ var rawIPv4Pattern = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){3}(/\d{1,2})?
 var v2026RateLimitBuckets = []RateLimitBucket{
 	{ID: BucketOTPSendPhonePurpose10m, Flow: "OTP send", KeyTemplate: "phone_hmac:purpose", Window: 10 * time.Minute, Limit: 3, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendPhonePurpose24h, Flow: "OTP send", KeyTemplate: "phone_hmac:purpose", Window: 24 * time.Hour, Limit: 10, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDailyRetryAfterCapSeconds, StagingDrillPerMinute: 500},
+	{ID: BucketOTPSendPhonePurpose24hDemo, Flow: "OTP send demo", KeyTemplate: "phone_hmac:purpose", Window: 24 * time.Hour, Limit: 100, CounterSource: "redis_postgres_audit_counter", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDailyRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendIPNetworkPurpose10m, Flow: "OTP send", KeyTemplate: "ip_network_hash:purpose", Window: 10 * time.Minute, Limit: 20, CounterSource: "redis", RedisUnavailable: rateLimitRedisFailClosed, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketOTPSendDevicePurpose10m, Flow: "OTP send", KeyTemplate: "device_binding_or_client_fingerprint:purpose", Window: 10 * time.Minute, Limit: 5, CounterSource: "redis", RedisUnavailable: rateLimitRedisFailClosed, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds, StagingDrillPerMinute: 500},
 	{ID: BucketProofResendDecision30s, Flow: "Proof resend", KeyTemplate: "proof_send_decision_id", Window: 30 * time.Second, Limit: 1, CounterSource: "redis_send_decision_row", RedisUnavailable: rateLimitRedisPostgresFallback, ErrorCode: "auth.rate_limited", RetryAfterCapSeconds: rateLimitDefaultRetryAfterCapSeconds},
@@ -522,7 +524,7 @@ func retryAfterSecondsForBucket(bucket RateLimitBucket, now time.Time, resetAt t
 
 func rateLimitKeyMaterials(bucket RateLimitBucket, input RateLimitKeyInput) ([]string, error) {
 	switch bucket.ID {
-	case BucketOTPSendPhonePurpose10m, BucketOTPSendPhonePurpose24h, BucketProofVerifyHandoffPhonePurpose10m:
+	case BucketOTPSendPhonePurpose10m, BucketOTPSendPhonePurpose24h, BucketOTPSendPhonePurpose24hDemo, BucketProofVerifyHandoffPhonePurpose10m:
 		return []string{
 				digestRateLimitMaterial("phone_hmac", input.PhoneHMAC),
 				proofPurposeRateLimitMaterial(input.Purpose),

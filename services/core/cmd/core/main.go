@@ -1268,6 +1268,7 @@ func newProductionOTPService(
 				PrimaryIsFallback: true,
 				Peppers:           newProductionAuthPepperProvider(config.AuthReferenceHMACSecret),
 			},
+			DemoDailyProfile: config.AuthOTPDemoEnabled,
 		},
 		RiskStore:           runtimeStore,
 		AccountResolver:     runtimeStore,

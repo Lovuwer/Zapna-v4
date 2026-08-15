@@ -7,16 +7,21 @@ import (
 // OTPRateLimitEvaluator adapts the shared V2-026 bucket evaluator to the
 // public OTP contract without introducing a second rate-limit policy.
 type OTPRateLimitEvaluator struct {
-	Evaluator RateLimitEvaluator
+	Evaluator        RateLimitEvaluator
+	DemoDailyProfile bool
 }
 
 func (e OTPRateLimitEvaluator) EvaluateOTPSend(
 	ctx context.Context,
 	input OTPRateLimitInput,
 ) (ProofSendGateDecision, error) {
+	dailyBucket := BucketOTPSendPhonePurpose24h
+	if e.DemoDailyProfile {
+		dailyBucket = BucketOTPSendPhonePurpose24hDemo
+	}
 	decision, err := e.Evaluator.Evaluate(ctx, []RateLimitBucketID{
 		BucketOTPSendPhonePurpose10m,
-		BucketOTPSendPhonePurpose24h,
+		dailyBucket,
 		BucketOTPSendIPNetworkPurpose10m,
 		BucketOTPSendDevicePurpose10m,
 	}, RateLimitKeyInput{

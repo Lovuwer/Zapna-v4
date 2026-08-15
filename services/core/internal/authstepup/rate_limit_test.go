@@ -32,6 +32,7 @@ func TestRateLimitBucketsMatchNormativeSpec(t *testing.T) {
 	}{
 		{BucketOTPSendPhonePurpose10m, "phone_hmac:purpose", 10 * time.Minute, "", 3, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 3600, 500},
 		{BucketOTPSendPhonePurpose24h, "phone_hmac:purpose", 24 * time.Hour, "", 10, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 86400, 500},
+		{BucketOTPSendPhonePurpose24hDemo, "phone_hmac:purpose", 24 * time.Hour, "", 100, "redis_postgres_audit_counter", "postgres_fallback", "auth.rate_limited", 86400, 500},
 		{BucketOTPSendIPNetworkPurpose10m, "ip_network_hash:purpose", 10 * time.Minute, "", 20, "redis", "fail_closed", "auth.rate_limited", 3600, 500},
 		{BucketOTPSendDevicePurpose10m, "device_binding_or_client_fingerprint:purpose", 10 * time.Minute, "", 5, "redis", "fail_closed", "auth.rate_limited", 3600, 500},
 		{BucketProofResendDecision30s, "proof_send_decision_id", 30 * time.Second, "", 1, "redis_send_decision_row", "postgres_fallback", "auth.rate_limited", 3600, 0},
