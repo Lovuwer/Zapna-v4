@@ -446,14 +446,21 @@ async function reviewAndPublish(context, client) {
 }
 
 async function refreshOwnerSession(context, client) {
+  const priorProof = await context.secrets.read("owner.device-proof");
   await context.secrets.write(
     "owner.device-proof",
     `v1:${randomUUID()}:${randomBytes(32).toString("base64url")}`,
   );
-  const ownerPhone = await context.secrets.readPath(
-    required(context.config.secret_files?.owner_phone_e164, "owner phone file"),
-  );
-  const refreshed = await login(context, client, "owner", "operator_web", ownerPhone, false);
+  let refreshed;
+  try {
+    const ownerPhone = await context.secrets.readPath(
+      required(context.config.secret_files?.owner_phone_e164, "owner phone file"),
+    );
+    refreshed = await login(context, client, "owner", "operator_web", ownerPhone, false);
+  } catch (error) {
+    await context.secrets.write("owner.device-proof", priorProof);
+    throw error;
+  }
   assertEqual(refreshed.actor_id, context.run.identifiers.owner_actor_id, "refreshed owner actor");
   assertEqual(refreshed.tenant_id, context.run.identifiers.tenant_id, "refreshed owner tenant");
   context.run.identifiers.owner_device_binding_id = refreshed.device_binding_id;
