@@ -20,6 +20,13 @@ serve:
       key:
         path: /run/secrets/kratos_tls_key
 
+session:
+  whoami:
+    # Core validates the returned AAL and requires explicit step-up proof on
+    # high-risk actions. Requiring Kratos's highest available AAL here would
+    # make ordinary AAL1 login sessions unresolvable after TOTP enrollment.
+    required_aal: aal1
+
 selfservice:
   methods:
     password:

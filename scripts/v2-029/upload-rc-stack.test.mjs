@@ -794,6 +794,7 @@ test("production provider configuration is file-backed and same-origin", async (
   }
   assert.match(nginx, /location \^~ \/self-service\//);
   assert.match(nginx, /proxy_pass https:\/\/zapna_kratos_public/);
+  assert.equal(kratos.session.whoami.required_aal, "aal1");
   assert.equal(kratos.selfservice.methods.totp.enabled, true);
   assert.equal(
     identitySchema.properties.traits.properties.phone["ory.sh/kratos"].credentials.totp.account_name,
