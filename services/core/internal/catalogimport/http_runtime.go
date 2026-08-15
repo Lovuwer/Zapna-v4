@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	catalogImportHTTPBodyLimit = int64(1 << 20)
+	catalogImportHTTPBodyLimit = int64(8 << 20)
 	catalogImportDefaultLimit  = uint32(100)
 )
 

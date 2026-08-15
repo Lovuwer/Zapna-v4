@@ -176,6 +176,21 @@ func TestCatalogImportHTTPProtectedRouteDenialPrecedesIdempotency(t *testing.T) 
 	}
 }
 
+func TestCatalogImportHTTPBodyLimitCarriesGoldenWorkbookValidationPayload(t *testing.T) {
+	body := `{"blob":"` + strings.Repeat("a", 4<<20) + `"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/catalog-import/runs/run/validate", strings.NewReader(body))
+	response := httptest.NewRecorder()
+	var decoded struct {
+		Blob string `json:"blob"`
+	}
+	if !decodeCatalogImportBody(response, "catalog-import-large-validation", request, &decoded) {
+		t.Fatalf("golden workbook validation body rejected: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if len(decoded.Blob) != 4<<20 {
+		t.Fatalf("decoded validation bytes = %d, want %d", len(decoded.Blob), 4<<20)
+	}
+}
+
 func TestCatalogImportHTTPMalformedSealedResultFailsClosed(t *testing.T) {
 	response := httptest.NewRecorder()
 	writeSealedCatalogImportResult(response, "catalog-http-sealed-1", SealedApplyResult{}, catalogImportReplayApply, api.ResponseMeta{APIVersion: "v1", SchemaVersion: "1.0.0"})
