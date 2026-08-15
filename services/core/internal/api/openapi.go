@@ -2757,7 +2757,7 @@ type getCatalogImportRowActionCoordinateInput struct {
 type approveCatalogImportInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
-	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" doc:"Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session."`
 	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
 	Body           CatalogImportApprovalRequest
 }
@@ -2765,7 +2765,7 @@ type approveCatalogImportInput struct {
 type applyCatalogImportInput struct {
 	CatalogScopeHeaders
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" minLength:"8" maxLength:"128" doc:"Unique key for exact replay of this mutation."`
-	StepUpToken    string `header:"X-Step-Up-Token" required:"true" doc:"Fresh V2-026 step-up proof for this protected mutation."`
+	StepUpToken    string `header:"X-Step-Up-Token" doc:"Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session."`
 	ImportRunID    string `path:"import_run_id" required:"true" format:"uuid"`
 	Body           CatalogImportApplyRequest
 }

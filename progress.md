@@ -1,8 +1,8 @@
 # Zapna Phase 1 Golden Run
 
-Generated: 2026-08-15T11:40:02.138Z
-Run: `phase1-golden-demo-4690cd84`
-Runtime: `sha256:5a5d9bd6269f9d6954eb28d67cce8bd6c5dfe3823a1c8e325af6b45c5b7ba09e`
+Generated: 2026-08-15T11:44:01.215Z
+Run: `phase1-golden-demo-6ffc8219`
+Runtime: `sha256:1a54f9501f8e89022abc1753f374ba6a6b63c75df132b248024c9a1e15ccb7f1`
 Mode: `demo` · Catalog: `sampled` · Device: `api-only`
 
 | # | Stage | Status | Attempts |
