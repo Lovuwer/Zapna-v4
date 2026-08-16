@@ -1942,11 +1942,13 @@ test("Android demo reuses Metro cache while starting the current worktree", () =
 test("Android demo keeps the Windows pnpm wrapper alive as the owned process root", () => {
   const launch = expoDevServerProcess(["--filter", "@zapna/customer-app"], {
     platform: "win32",
-    pathEnvironment: process.env.PATH,
+    pnpmHome: "C:\\pnpm",
+    pathEnvironment: "",
+    exists: (candidate) => candidate === "C:\\pnpm\\pnpm.ps1",
   });
   assert.equal(launch.command, "pwsh.exe");
-  assert.equal(path.basename(launch.args[4]), "pnpm.ps1");
-  assert.equal(path.isAbsolute(launch.args[4]), true);
+  assert.equal(path.win32.basename(launch.args[4]), "pnpm.ps1");
+  assert.equal(path.win32.isAbsolute(launch.args[4]), true);
   assert.deepEqual(launch.args.slice(-2), ["--filter", "@zapna/customer-app"]);
 });
 

@@ -401,22 +401,24 @@ export function expoDevServerProcess(
     platform = process.platform,
     pnpmHome = process.env.PNPM_HOME,
     pathEnvironment = process.env.PATH,
+    exists = existsSync,
   } = {},
 ) {
   if (platform !== "win32") {
     return { command: "pnpm", args: pnpmArgs };
   }
+  const platformPath = path.win32;
   const searchDirectories = [
     pnpmHome,
-    ...String(pathEnvironment ?? "").split(path.delimiter),
+    ...String(pathEnvironment ?? "").split(platformPath.delimiter),
   ].filter((entry, index, entries) =>
     typeof entry === "string"
-    && path.isAbsolute(entry)
+    && platformPath.isAbsolute(entry)
     && entries.indexOf(entry) === index
   );
   const pnpmScript = searchDirectories
-    .map((directory) => path.join(directory, "pnpm.ps1"))
-    .find((candidate) => existsSync(candidate));
+    .map((directory) => platformPath.join(directory, "pnpm.ps1"))
+    .find((candidate) => exists(candidate));
   if (!pnpmScript) {
     throw new Error("Android demo pnpm launcher is unavailable");
   }
@@ -578,13 +580,20 @@ export function androidAgentDeviceTarget(app) {
 export function agentDeviceInvocation(args, options = {}) {
   const platform = options.platform ?? process.platform;
   if (platform !== "win32") return { command: "agent-device", args };
+  const platformPath = path.win32;
   const pathValue = options.pathValue ?? process.env.PATH ?? "";
   const exists = options.exists ?? existsSync;
   const nodeExecutable = options.nodeExecutable ?? process.execPath;
-  for (const rawDirectory of pathValue.split(path.delimiter)) {
+  for (const rawDirectory of pathValue.split(platformPath.delimiter)) {
     const directory = rawDirectory.trim().replace(/^"(.*)"$/, "$1");
     if (!directory) continue;
-    const entrypoint = path.join(directory, "node_modules", "agent-device", "bin", "agent-device.mjs");
+    const entrypoint = platformPath.join(
+      directory,
+      "node_modules",
+      "agent-device",
+      "bin",
+      "agent-device.mjs",
+    );
     if (exists(entrypoint)) {
       return { command: nodeExecutable, args: [entrypoint, ...args] };
     }
