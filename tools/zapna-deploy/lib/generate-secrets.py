@@ -20,6 +20,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 from cryptography.x509.oid import NameOID
 
+from storage_credentials import ensure_storage_credentials
+
 
 SAFE_ALPHABET = string.ascii_letters + string.digits + "._-"
 
@@ -212,13 +214,7 @@ def ensure_inventory(root: Path, candidate_sha: str) -> None:
     }.items():
         atomic_write(root / name, f"{random_text(length)}\n".encode(), 0o400)
 
-    access_key = "ZPNA" + secrets.token_hex(8).upper()
-    credentials = (
-        "[default]\n"
-        f"aws_access_key_id={access_key}\n"
-        f"aws_secret_access_key={random_text(64)}\n"
-    )
-    atomic_write(root / "upload_s3_credentials", credentials.encode(), 0o400)
+    ensure_storage_credentials(root / "upload_s3_credentials")
     atomic_write(
         root / "upload_provider_environment",
         b"ZAPNA_TEST_S3_BUCKET=zapna-private-uploads\n"
