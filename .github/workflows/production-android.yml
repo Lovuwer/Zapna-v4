@@ -173,14 +173,23 @@ jobs:
               "apps/$app/android/app/build/outputs/apk/release/app-release.apk" \
               "artifacts/production-apk/$output.apk"
             local apksigner
-            apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
-            test -x "$apksigner"
+            apksigner=$(command -v apksigner || true)
+            if [[ -z "$apksigner" ]]; then
+              apksigner=$(find -L "$ANDROID_HOME/build-tools" -type f -name apksigner -perm -u+x | sort -V | tail -n 1)
+            fi
+            if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
+              echo "::error::Android apksigner executable was not found"
+              return 1
+            fi
             "$apksigner" verify \
               --verbose \
               --print-certs \
               --min-sdk-version 24 \
               "artifacts/production-apk/$output.apk" \
               > "artifacts/production-apk/$output.signature.txt"
+            grep -E \
+              '^(Verified using v[1234] scheme|Signer #1 certificate (DN|SHA-256 digest):)' \
+              "artifacts/production-apk/$output.signature.txt"
             grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" \
               "artifacts/production-apk/$output.signature.txt"
             local certificate_line
