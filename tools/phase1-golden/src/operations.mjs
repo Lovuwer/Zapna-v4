@@ -29,10 +29,17 @@ export function createOperations(context) {
     "image-catalog-visibility": () => publishImages(context, client),
     "customer-session": () => customerSession(context, client),
     "customer-address": () => customerAddress(context, client("customer")),
-    "customer-browse-cart": () => customerBrowseCart(context, client("customer")),
+    "customer-browse-cart": () =>
+      customerBrowseCart(context, client("customer"), client("owner")),
     "cod-order-admission": () => admitCODOrder(context, client("customer")),
     "operator-order-observation": () => observeOrder(context, client("owner")),
-    "picker-fulfilment": () => pickerFulfilment(context, client("picker")),
+    "picker-fulfilment": () =>
+      pickerFulfilment(
+        context,
+        client("picker"),
+        client("customer"),
+        client("owner"),
+      ),
     "rider-delivery": () => riderDelivery(context, client("rider")),
     "customer-final-status": () => customerFinalStatus(context, client("customer")),
   };
@@ -42,6 +49,7 @@ export function createOperations(context) {
 async function candidateRuntime(context) {
   const lifecycle = await context.worker.ensureRunning();
   const deployment = context.config.deployment;
+  const openbao = await context.worker.ensureOpenBaoUnsealed(deployment);
   let probe;
   try {
     probe = await context.worker.probeRuntime(deployment, context.run.runtime_identity);
@@ -57,6 +65,8 @@ async function candidateRuntime(context) {
     checks: {
       worker: lifecycle.status,
       worker_started_by_runner: lifecycle.started,
+      openbao_unsealed: openbao.unsealed,
+      openbao_restored_by_runner: openbao.was_sealed,
       core_health: probe.health,
       runtime_identity: context.run.runtime_identity.digest,
     },
@@ -293,13 +303,13 @@ async function parseAndMap(context, client) {
     (data) => terminalSuccess(data.state),
     { headers, timeoutMs: context.config.timeouts?.mapping_ms ?? 600_000 },
   );
-  let profile;
-  if (context.config.inputs?.create_mapping_profile !== false) {
-    profile = (await client.request("POST", `/v1/mapping/runs/${mapping.data.mapping_run_id}/profiles`, {
-      headers,
-      body: { mapping_run_id: mapping.data.mapping_run_id },
-    })).data.profile;
-  }
+  const profile = await reviewAndActivateMappingProfile(
+    context,
+    client,
+    mapping.data.mapping_run_id,
+    mapped.data.import_kind,
+    headers,
+  );
   const importRunID = randomUUID();
   const catalog = await client.request("POST", "/v1/catalog-import/runs", {
     headers,
@@ -308,14 +318,21 @@ async function parseAndMap(context, client) {
       parse_run_id: created.data.parse_run_id,
       parse_run_version: parsed.data.version,
       stock_mutation_mode: context.config.inputs?.stock_mutation_mode ?? "apply_stock",
-      ...(profile ? { mapping_profile: { profile_id: profile.profile_id, version: profile.version } } : {}),
+      mapping_profile: {
+        profile_id: profile.mapping_profile_id,
+        version: profile.profile_version,
+      },
     },
   });
-  const rowsFile = required(context.config.secret_files?.catalog_validate_rows, "catalog validation rows file");
-  const rows = JSON.parse(await readFile(rowsFile, "utf8"));
-  if (!Array.isArray(rows) || rows.length === 0 || rows.length > 10_000) {
-    throw new Error("catalog validation rows must contain between 1 and 10,000 rows");
-  }
+  const rows = await readTrustedCatalogValidationRows(
+    client,
+    created.data.parse_run_id,
+    headers,
+    {
+      importKind: profile.import_kind,
+      fieldMap: profile.field_map,
+    },
+  );
   const validated = await client.request("POST", `/v1/catalog-import/runs/${importRunID}/validate`, {
     headers,
     maxBytes: 8 * 1024 * 1024,
@@ -325,7 +342,10 @@ async function parseAndMap(context, client) {
       parse_run_version: parsed.data.version,
       stock_mutation_mode: context.config.inputs?.stock_mutation_mode ?? "apply_stock",
       rows,
-      ...(profile ? { mapping_profile: { profile_id: profile.profile_id, version: profile.version } } : {}),
+      mapping_profile: {
+        profile_id: profile.mapping_profile_id,
+        version: profile.profile_version,
+      },
     },
   });
   return {
@@ -336,7 +356,8 @@ async function parseAndMap(context, client) {
       import_run_id: importRunID,
       import_run_version: validated.data.version,
       preview_hash: validated.data.preview_hash,
-      ...(profile ? { mapping_profile_id: profile.profile_id, mapping_profile_version: profile.version } : {}),
+      mapping_profile_id: profile.mapping_profile_id,
+      mapping_profile_version: profile.profile_version,
     },
     checks: {
       parse_state: parsed.data.state,
@@ -349,8 +370,20 @@ async function parseAndMap(context, client) {
 
 async function reviewAndPublish(context, client) {
   const headers = scopeHeaders(context.run);
-  const runID = context.run.identifiers.import_run_id;
-  const preview = await readCatalogPreview(client, runID, headers);
+  let runID = context.run.identifiers.import_run_id;
+  let preview = await readCatalogPreview(client, runID, headers);
+  let resolved = await readCatalogIdentityMatches(context, client, preview.rows);
+  let desiredBatch = buildReviewBatch(context, preview.rows, resolved);
+  const replacingReviewedBatch = (
+    context.run.identifiers.decision_set_hash
+    && context.run.identifiers.identity_binding_set_hash
+    && reviewBatchNeedsReplacement(preview.rows, desiredBatch.accepted)
+  );
+  if (replacingReviewedBatch) {
+    delete context.run.identifiers.decision_set_hash;
+    delete context.run.identifiers.identity_binding_set_hash;
+    delete context.run.identifiers.apply_ledger_id;
+  }
   context.run.identifiers.import_run_version = preview.runVersion;
   context.run.identifiers.preview_hash = preview.previewHash;
   const reviewed = (
@@ -362,6 +395,8 @@ async function reviewAndPublish(context, client) {
           run_version: preview.runVersion,
           decision_set_hash: context.run.identifiers.decision_set_hash,
           identity_binding_set_hash: context.run.identifiers.identity_binding_set_hash,
+          accepted_count: desiredBatch.accepted.length,
+          rejected_count: preview.rows.length - desiredBatch.accepted.length,
         },
       }
     : await client.request("POST", `/v1/catalog-import/runs/${runID}/review-batches`, {
@@ -371,7 +406,7 @@ async function reviewAndPublish(context, client) {
         body: {
           expected_run_version: preview.runVersion,
           expected_preview_hash: preview.previewHash,
-          accepted_rows: buildReviewBatch(context, preview.rows).accepted,
+          accepted_rows: desiredBatch.accepted,
           reject_unlisted: true,
         },
       });
@@ -383,48 +418,55 @@ async function reviewAndPublish(context, client) {
   const approvalBody = {
     expected_run_version: reviewed.data.run_version,
     expected_preview_hash: reviewedPreview.previewHash,
-    approval_evidence_ref: `golden-run:${context.run.run_id}`,
+    approval_evidence_ref: catalogApprovalEvidenceRef(context.run.run_id),
   };
-  let approved;
-  try {
-    approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
-      headers,
-      idempotencyKey: catalogMutationKey(context, runID, "approve"),
-      body: approvalBody,
-    });
-  } catch (error) {
-    if (
-      context.config.authority?.operator_step_up_mode !== "recent_session"
-      || !recentSessionRefreshRequired(error)
-    ) {
-      throw error;
-    }
-    await refreshOwnerSession(context, client);
-    approved = await client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
-      headers,
-      idempotencyKey: catalogMutationKey(context, runID, "approve-after-refresh"),
-      body: approvalBody,
-    });
-  }
-  context.run.identifiers.import_run_version = approved.data.run_version;
-  context.run.identifiers.apply_ledger_id = approved.data.apply_ledger_id;
-  const approvedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
+  let approvedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
     headers,
     idempotent: false,
   });
-  const applyInput = requiredObject(
-    approvedRun.data.action_coordinates?.apply,
-    "server catalog apply coordinates",
-  );
-  assertEqual(applyInput.apply_ledger_id, approved.data.apply_ledger_id, "catalog apply ledger");
-  assertEqual(applyInput.expected_run_version, approved.data.run_version, "catalog approved version");
-  const applied = await client.request("POST", `/v1/catalog-import/runs/${runID}/apply`, {
-    headers,
-    idempotencyKey: catalogMutationKey(context, runID, "apply"),
-    body: {
-      ...applyInput,
-    },
-  });
+  let applied;
+  let applyLedgerID = context.run.identifiers.apply_ledger_id;
+  const resumeAction = catalogPublicationResumeAction(approvedRun.data.state);
+  if (resumeAction === "approve") {
+    const approved = await withRecentOwnerSessionRetry(
+      context.config.authority?.operator_step_up_mode,
+      (afterRefresh) => client.request("POST", `/v1/catalog-import/runs/${runID}/approve`, {
+        headers,
+        idempotencyKey: catalogMutationKey(
+          context,
+          runID,
+          afterRefresh ? "approve-after-refresh" : "approve",
+        ),
+        body: approvalBody,
+      }),
+      () => refreshOwnerSession(context, client),
+    );
+    context.run.identifiers.import_run_version = approved.data.run_version;
+    applyLedgerID = approved.data.apply_ledger_id;
+    context.run.identifiers.apply_ledger_id = applyLedgerID;
+    approvedRun = await client.request("GET", `/v1/catalog-import/runs/${runID}`, {
+      headers,
+      idempotent: false,
+    });
+  }
+  if (resumeAction === "complete") {
+    applied = { data: { run_version: approvedRun.data.version } };
+  } else {
+    const applyInput = requiredObject(
+      approvedRun.data.action_coordinates?.apply,
+      "server catalog apply coordinates",
+    );
+    applyLedgerID = applyInput.apply_ledger_id;
+    context.run.identifiers.apply_ledger_id = applyLedgerID;
+    assertEqual(applyInput.expected_run_version, approvedRun.data.version, "catalog approved version");
+    applied = await client.request("POST", `/v1/catalog-import/runs/${runID}/apply`, {
+      headers,
+      idempotencyKey: catalogMutationKey(context, runID, "apply"),
+      body: {
+        ...applyInput,
+      },
+    });
+  }
   const confirmation = await client.poll(
     `/v1/operator/imports/${runID}/published-confirmation`,
     (data) => data.confirmation_state === "confirmed",
@@ -433,7 +475,7 @@ async function reviewAndPublish(context, client) {
   return {
     identifiers: {
       import_run_version: applied.data.run_version,
-      apply_ledger_id: approved.data.apply_ledger_id,
+      apply_ledger_id: applyLedgerID,
       decision_set_hash: reviewed.data.decision_set_hash,
       identity_binding_set_hash: reviewed.data.identity_binding_set_hash,
     },
@@ -443,6 +485,399 @@ async function reviewAndPublish(context, client) {
       confirmation_state: confirmation.data.confirmation_state,
     },
   };
+}
+
+async function reviewAndActivateMappingProfile(context, client, mappingRunID, importKind, headers) {
+  const suggestions = [];
+  let cursor;
+  let runVersion;
+  do {
+    const query = new URLSearchParams({ limit: "100" });
+    if (cursor) query.set("cursor", cursor);
+    const page = await client.request(
+      "GET",
+      `/v1/mapping/runs/${mappingRunID}/suggestions?${query}`,
+      { headers, idempotent: false },
+    );
+    if (runVersion === undefined) {
+      runVersion = page.data?.run_version;
+    } else if (runVersion !== page.data?.run_version) {
+      throw new Error("mapping suggestion authority changed during pagination");
+    }
+    suggestions.push(...(Array.isArray(page.data?.suggestions) ? page.data.suggestions : []));
+    cursor = page.data?.page?.next_cursor;
+    if (page.data?.page?.has_more && !cursor) {
+      throw new Error("mapping suggestion pagination omitted its next cursor");
+    }
+    if (suggestions.length > 10_000) {
+      throw new Error("mapping suggestions exceed the golden review limit");
+    }
+  } while (cursor);
+  if (suggestions.length === 0) throw new Error("mapping run did not publish reviewable suggestions");
+
+  const acceptedTargets = new Set();
+  const decisions = suggestions.map((suggestion) => {
+    const decision = mappingSuggestionDecision(suggestion);
+    if (decision === "accept") {
+      if (acceptedTargets.has(suggestion.target_field)) {
+        throw new Error("mapping run published duplicate exact target suggestions");
+      }
+      acceptedTargets.add(suggestion.target_field);
+    }
+    return { suggestion, decision };
+  });
+  const requiredTargets = importKind === "fresh_produce_sheet"
+    ? ["display_name", "pack_size", "unit", "selling_price_paise", "stock_quantity"]
+    : ["display_name", "selling_price_paise", "stock_quantity"];
+  for (const target of requiredTargets) {
+    if (!acceptedTargets.has(target)) {
+      throw new Error(`mapping run omitted required exact target ${target}`);
+    }
+  }
+  for (const { suggestion, decision } of decisions) {
+    if (suggestion.review_state !== "suggested") {
+      if (
+        suggestion.review_state !== "accepted"
+        && suggestion.review_state !== "edited"
+        && suggestion.review_state !== "rejected"
+      ) {
+        throw new Error("mapping suggestion is not reviewable");
+      }
+      continue;
+    }
+    await client.request(
+      "POST",
+      `/v1/mapping/suggestions/${suggestion.suggestion_id}/decision`,
+      {
+        headers,
+        idempotencyKey: goldenMutationKey(
+          context,
+          suggestion.suggestion_id,
+          `mapping-${decision}`,
+        ),
+        body: {
+          decision,
+          expected_version: suggestion.version,
+        },
+      },
+    );
+  }
+  const created = await client.request(
+    "POST",
+    `/v1/mapping/runs/${mappingRunID}/profiles`,
+    {
+      headers,
+      idempotencyKey: goldenMutationKey(context, mappingRunID, "mapping-profile-create"),
+      body: { mapping_run_id: mappingRunID },
+    },
+  );
+  const candidate = requiredObject(created.data?.profile, "mapping profile candidate");
+  const activated = await withRecentOwnerSessionRetry(
+    context.config.authority?.operator_step_up_mode,
+    async (afterRefresh) => client.request(
+      "POST",
+      `/v1/mapping/profiles/${candidate.mapping_profile_id}/activate`,
+      {
+        headers: await optionalStepUpHeader(context, headers),
+        idempotencyKey: goldenMutationKey(
+          context,
+          candidate.mapping_profile_id,
+          afterRefresh
+            ? "mapping-profile-activate-after-refresh"
+            : "mapping-profile-activate",
+        ),
+        body: { expected_version: candidate.state_version },
+      },
+    ),
+    () => refreshOwnerSession(context, client),
+  );
+  const profile = requiredObject(activated.data?.profile, "active mapping profile");
+  if (
+    profile.state !== "active"
+    || profile.created_from_run_id !== mappingRunID
+    || profile.import_kind !== importKind
+    || !Number.isSafeInteger(profile.profile_version)
+    || profile.profile_version < 1
+  ) {
+    throw new Error("mapping profile activation did not preserve its server authority");
+  }
+  return profile;
+}
+
+export function mappingSuggestionDecision(suggestion) {
+  return (
+    suggestion?.suggestion_type === "column_mapping"
+    && suggestion?.reason_code === "header_dictionary_exact_v1"
+    && suggestion?.provider_key === "none"
+    && suggestion?.confidence === 100
+    && /^column:[1-9]\d*$/.test(suggestion?.source_ref ?? "")
+    && typeof suggestion?.target_field === "string"
+    && suggestion.target_field.length > 0
+  )
+    ? "accept"
+    : "reject";
+}
+
+export async function readTrustedCatalogValidationRows(client, parseRunID, headers, mappingProfile) {
+  const rows = [];
+  let cursor;
+  let importKind;
+  do {
+    const query = new URLSearchParams({ limit: "99" });
+    if (cursor) query.set("cursor", cursor);
+    const page = await client.request(
+      "GET",
+      `/v1/imports/parse-runs/${parseRunID}/rows?${query}`,
+      { headers, idempotent: false },
+    );
+    if (importKind === undefined) {
+      importKind = page.data?.import_kind;
+    } else if (importKind !== page.data?.import_kind) {
+      throw new Error("parse-row authority changed during pagination");
+    }
+    const pageRows = Array.isArray(page.data?.rows) ? page.data.rows : [];
+    for (const row of pageRows) {
+      if (row?.row_state !== "staged" && row?.row_state !== "parser_error") continue;
+      rows.push(trustedCatalogValidationRow(row, mappingProfile));
+      if (rows.length > 10_000) {
+        throw new Error("catalog validation rows exceed the 10,000-row batch limit");
+      }
+    }
+    cursor = page.data?.page?.next_cursor;
+    if (page.data?.page?.has_more && !cursor) {
+      throw new Error("parse-row pagination omitted its next cursor");
+    }
+  } while (cursor);
+  if (importKind !== "stock_sheet" && importKind !== "fresh_produce_sheet") {
+    throw new Error("parse rows omitted a supported import kind");
+  }
+  if (mappingProfile?.importKind !== importKind) {
+    throw new Error("mapping profile import kind does not match the parse rows");
+  }
+  if (rows.length === 0) {
+    throw new Error("parse rows did not contain catalog validation input");
+  }
+  return rows;
+}
+
+function trustedCatalogValidationRow(row, mappingProfile) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      row?.staged_row_id ?? "",
+    )
+    || !Number.isSafeInteger(row?.source_row_number)
+    || row.source_row_number < 1
+    || typeof row?.source_sheet_name !== "string"
+    || row.source_sheet_name.length === 0
+    || !/^sha256:[a-f0-9]{64}$/.test(row?.row_hash ?? "")
+    || row?.normalized_values === null
+    || typeof row?.normalized_values !== "object"
+    || Array.isArray(row.normalized_values)
+    || !Array.isArray(row?.parser_errors)
+  ) {
+    throw new Error("parse row omitted its safe catalog authority");
+  }
+  const fieldMap = requiredObject(mappingProfile?.fieldMap, "mapping profile field map");
+  const fields = {};
+  for (const [target, sourceReference] of Object.entries(fieldMap)) {
+    if (!/^column:[1-9]\d*$/.test(sourceReference)) {
+      throw new Error("mapping profile contains a non-canonical source reference");
+    }
+    const field = catalogCandidateField(target);
+    const value = row.normalized_values[target];
+    if (value !== undefined && value !== null && typeof value !== "string") {
+      throw new Error("parse row contains a non-string normalized catalog field");
+    }
+    if (
+      field === "stock_quantity"
+      && mappingProfile.importKind === "stock_sheet"
+      && typeof value === "string"
+      && !value.endsWith(".000")
+      && parserErrorAllowsOmittedMappedValue(row, field, sourceReference)
+    ) {
+      continue;
+    }
+    if (typeof value === "string") fields[field] = value;
+  }
+  fields.catalog_kind = mappingProfile.importKind === "fresh_produce_sheet"
+    ? "fresh_produce"
+    : "packaged";
+  if (fields.image_upload_id) {
+    throw new Error("parse row image readiness must be resolved by the catalog service");
+  }
+  return {
+    coordinate: {
+      staged_row_id: row.staged_row_id,
+      source_sheet_name: row.source_sheet_name,
+      source_row_number: row.source_row_number,
+      row_sha256: row.row_hash,
+    },
+    candidate: { fields },
+    issues: row.parser_errors.length === 0
+      ? []
+      : ["catalog_import.missing_required_field"],
+    duplicate_candidates: [],
+    decision: "hold",
+    decision_version: 1,
+  };
+}
+
+function parserErrorAllowsOmittedMappedValue(row, field, sourceReference) {
+  if (row?.row_state !== "parser_error") return false;
+  const column = Number.parseInt(String(sourceReference).slice("column:".length), 10);
+  if (!Number.isSafeInteger(column) || column < 1) return false;
+  const expectedFieldPath = `raw_values[${column - 1}]`;
+  const allowedCodes = field === "stock_quantity"
+    ? new Set([
+        "import_parser.invalid_quantity",
+        "import_parser.whole_pack_quantity_required",
+      ])
+    : new Set();
+  return row.parser_errors.some(
+    (error) => allowedCodes.has(error?.code) && error?.field_path === expectedFieldPath,
+  );
+}
+
+function catalogCandidateField(target) {
+  const fields = {
+    item_code: "item_code",
+    barcode: "barcode",
+    display_name: "product_name",
+    brand: "brand",
+    category: "category_hint",
+    pack_size: "pack_size",
+    unit: "unit_of_measure",
+    mrp_paise: "mrp_paise",
+    selling_price_paise: "selling_price_paise",
+    stock_quantity: "stock_quantity",
+    tax_hints: "tax_hint",
+    active_marker: "active",
+    image_reference: "image_upload_id",
+  };
+  const field = fields[target];
+  if (!field) throw new Error("mapping profile contains an unsupported target field");
+  return field;
+}
+
+export function catalogPublicationResumeAction(state) {
+  switch (String(state ?? "").trim()) {
+    case "approved":
+    case "applying":
+      return "apply";
+    case "applied":
+      return "complete";
+    default:
+      return "approve";
+  }
+}
+
+async function readCatalogIdentityMatches(context, client, rows) {
+  const listings = [];
+  let after = "";
+  do {
+    const query = new URLSearchParams({ limit: "200" });
+    if (after) query.set("after_listing_id", after);
+    const page = await client.request("GET", `/v1/operator/catalog/listings?${query}`, {
+      idempotent: false,
+    });
+    const pageListings = Array.isArray(page.data?.listings) ? page.data.listings : [];
+    listings.push(...pageListings);
+    after = page.data?.has_more ? String(page.data?.next_cursor ?? "") : "";
+    if (page.data?.has_more && !after) {
+      throw new Error("operator catalog pagination omitted its next cursor");
+    }
+    if (listings.length > 10_000) throw new Error("operator catalog exceeds the golden identity limit");
+  } while (after);
+  const bySKU = new Map();
+  for (const listing of listings) {
+    const sku = canonicalItemCode(listing.local_sku);
+    if (!sku) continue;
+    const existing = bySKU.get(sku) ?? [];
+    existing.push(listing);
+    bySKU.set(sku, existing);
+  }
+  const matches = {};
+  const facts = {};
+  for (const row of rows) {
+    const stagedRowID = row.coordinate?.staged_row_id;
+    const sku = canonicalItemCode(row.candidate?.fields?.item_code);
+    if (!stagedRowID || !sku) continue;
+    const exact = bySKU.get(sku) ?? [];
+    if (exact.length > 1) {
+      matches[stagedRowID] = { ambiguous: true };
+      continue;
+    }
+    if (exact.length !== 1) continue;
+    const listing = exact[0];
+    matches[stagedRowID] = existingIdentitySelection(stagedRowID, listing);
+    facts[stagedRowID] = {
+      product_name: listing.display_name,
+      category_hint: listing.category_name,
+      pack_size: listing.pack_size,
+      unit_of_measure: listing.unit_of_measure,
+    };
+  }
+  return { matches, facts };
+}
+
+function existingIdentitySelection(stagedRowID, listing) {
+  const requiredUUID = (value, field) => {
+    const normalized = String(value ?? "").trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(normalized)) {
+      throw new Error(`operator catalog ${field} is not a canonical identity`);
+    }
+    return normalized;
+  };
+  const requiredVersion = (value, field) => {
+    const normalized = Number(value);
+    if (!Number.isSafeInteger(normalized) || normalized < 1) {
+      throw new Error(`operator catalog ${field} is not a positive version`);
+    }
+    return normalized;
+  };
+  return {
+    binding_row_id: stagedRowID,
+    category: {
+      disposition: "existing",
+      selected_id: requiredUUID(listing.category_id, "category_id"),
+      expected_version: 0,
+      rename_intent: "preserve",
+      approved_name: "",
+    },
+    product: {
+      disposition: "existing",
+      selected_id: requiredUUID(listing.product_id, "product_id"),
+      expected_version: 0,
+      rename_intent: "preserve",
+      approved_name: "",
+    },
+    listing: {
+      disposition: "existing",
+      selected_id: requiredUUID(listing.listing_id, "listing_id"),
+      expected_version: requiredVersion(listing.version, "listing version"),
+      rename_intent: "not_applicable",
+      approved_name: "",
+    },
+    stock: {
+      disposition: "existing",
+      selected_id: requiredUUID(listing.stock_snapshot_id, "stock_snapshot_id"),
+      expected_version: requiredVersion(listing.stock_version, "stock version"),
+      rename_intent: "not_applicable",
+      approved_name: "",
+    },
+  };
+}
+
+function reviewBatchNeedsReplacement(previewRows, acceptedRows) {
+  const previewByID = new Map(previewRows.map((row) => [row.coordinate?.staged_row_id, row]));
+  return acceptedRows.some((accepted) => {
+    const row = previewByID.get(accepted.staged_row_id);
+    if (!row) return true;
+    const currentFields = row.candidate?.fields ?? {};
+    const desiredFields = accepted.approved_candidate?.fields ?? {};
+    return Object.entries(desiredFields).some(([field, value]) =>
+      String(currentFields[field] ?? "") !== String(value ?? ""));
+  });
 }
 
 async function refreshOwnerSession(context, client) {
@@ -489,19 +924,60 @@ export function recentSessionRefreshRequired(error) {
   ]).has(error?.code);
 }
 
+export async function withRecentOwnerSessionRetry(
+  authorityMode,
+  execute,
+  refresh,
+) {
+  try {
+    return await execute(false);
+  } catch (error) {
+    if (
+      authorityMode !== "recent_session"
+      || !recentSessionRefreshRequired(error)
+    ) {
+      throw error;
+    }
+    await refresh();
+    return execute(true);
+  }
+}
+
+export function catalogApprovalEvidenceRef(runID) {
+  const value = `approval:golden-${String(runID).trim()}`;
+  if (!/^approval:[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(value)) {
+    throw new Error("golden run ID cannot form a catalog approval evidence reference");
+  }
+  return value;
+}
+
 async function publishImages(context, clientFor) {
   const owner = clientFor("owner");
-  const customer = clientFor("customer");
   const headers = scopeHeaders(context.run);
   const page = await owner.request("GET", "/v1/operator/catalog/listings?limit=200", { headers, idempotent: false });
   const listings = page.data.listings ?? [];
   const selected = listings.slice(0, context.config.inputs?.publish_listing_count ?? 3);
   if (selected.length === 0) throw new Error("no operator catalog listings were published");
   const imageFile = context.config.secret_files?.product_image;
-  for (const listing of selected) {
+  const imageUploadIDs = Array.isArray(context.run.identifiers.product_image_upload_ids)
+    ? [...context.run.identifiers.product_image_upload_ids]
+    : [];
+  const completed = [];
+  for (const [index, listing] of selected.entries()) {
     let current = listing;
-    if (imageFile && !listing.primary_image_ref) {
-      const upload = await uploadProductImage(context, owner, headers, imageFile);
+    if (imageFile && listing.primary_image_state !== "ready") {
+      const upload = await uploadProductImage(
+        context,
+        owner,
+        headers,
+        imageFile,
+        imageUploadIDs[index],
+        async (uploadID) => {
+          imageUploadIDs[index] = uploadID;
+          context.run.identifiers.product_image_upload_ids = imageUploadIDs;
+          await context.checkpoint?.();
+        },
+      );
       current = (await owner.request("POST", `/v1/operator/catalog/listings/${listing.listing_id}/primary-image`, {
         headers,
         body: {
@@ -513,33 +989,68 @@ async function publishImages(context, clientFor) {
         },
       })).data.listing;
     }
-    if (current.visibility_state !== "visible") {
+    if (listingNeedsUnhide(current)) {
       current = (await owner.request("POST", `/v1/operator/catalog/listings/${listing.listing_id}/visibility`, {
         headers,
         body: {
           store_id: context.run.identifiers.store_id,
           outlet_id: context.run.identifiers.outlet_id,
           listing_id: listing.listing_id,
-          action: "publish",
-          reason_code: "golden_runner",
+          action: "unhide",
+          reason_code: "operator_review",
           expected_listing_version: current.version,
         },
       })).data.listing;
     }
+    completed.push(current);
   }
-  const customerPage = await customer.request("GET", "/v1/catalog/listings?limit=200", { headers, idempotent: false });
-  const visible = customerPage.data.listings ?? [];
-  if (visible.length < selected.length) throw new Error("customer catalog did not expose the published sample");
+  const readbackPage = await owner.request("GET", "/v1/operator/catalog/listings?limit=200", {
+    headers,
+    idempotent: false,
+  });
+  const selectedIDs = new Set(selected.map((item) => item.listing_id));
+  const visible = (readbackPage.data.listings ?? []).filter(
+    (item) => selectedIDs.has(item.listing_id)
+      && item.status === "published"
+      && item.is_orderable === true
+      && (!imageFile || item.primary_image_state === "ready"),
+  );
+  if (visible.length !== selected.length) {
+    throw new Error("operator catalog readback did not expose the published image sample");
+  }
   return {
     identifiers: { primary_listing_id: selected[0].listing_id, published_listing_count: selected.length },
-    checks: { customer_visible_count: visible.length, images_ready: selected.every((item) => Boolean(item.primary_image_ref) || !imageFile) },
+    checks: {
+      published_visible_count: visible.length,
+      customer_readback_deferred: true,
+      images_ready: completed.every(
+        (item) => !imageFile || (item.primary_image_state === "ready" && item.is_orderable === true),
+      ),
+    },
   };
 }
 
+export function listingNeedsUnhide(listing) {
+  return listing?.status !== "published" || listing?.is_orderable !== true;
+}
+
 async function customerSession(context, clientFor) {
-  const phone = await context.secrets.readPath(required(context.config.secret_files?.customer_phone_e164, "customer phone file"));
-  const session = await login(context, clientFor("customer"), "customer", "customer_app", phone, true);
-  const android = await androidFor(context, "customer-session");
+  const customer = clientFor("customer");
+  let android;
+  let session;
+  if (context.config.device_mode === "android") {
+    android = await androidFor(context, "customer-session");
+    const proof = await context.secrets.read("customer.device-proof");
+    session = (await customer.request("POST", "/v1/auth/session/context", {
+      body: { client_surface: "customer_app", device_binding_proof: proof },
+    })).data;
+  } else {
+    const phone = await context.secrets.readPath(required(
+      context.config.secret_files?.customer_phone_e164,
+      "customer phone file",
+    ));
+    session = await login(context, customer, "customer", "customer_app", phone, true);
+  }
   return {
     identifiers: { customer_actor_id: session.actor_id, customer_device_binding_id: session.device_binding_id },
     checks: {
@@ -555,7 +1066,9 @@ async function customerAddress(context, client) {
   const address = requiredObject(context.config.inputs?.customer_address, "config.inputs.customer_address");
   let android;
   if (context.config.device_mode === "android") {
-    android = await androidFor(context, "customer-address");
+    android = await androidFor(context, "customer-address", {
+      address_route: customerAddressFormRoute(address),
+    });
   } else {
     await client.request("POST", "/v1/customer/addresses/confirm", { headers, body: address });
   }
@@ -580,26 +1093,285 @@ async function customerAddress(context, client) {
   };
 }
 
-async function customerBrowseCart(context, client) {
+async function customerBrowseCart(context, client, ownerClient) {
   const headers = scopeHeaders(context.run);
   const catalog = await client.request("GET", "/v1/catalog/listings?limit=50", { headers, idempotent: false });
-  const listing = (catalog.data.listings ?? []).find((entry) => entry.listing_id === context.run.identifiers.primary_listing_id)
-    ?? catalog.data.listings?.[0];
+  const commercial = await ownerClient.request(
+    "GET",
+    "/v1/operator/commercial-configuration",
+    { headers, idempotent: false },
+  );
+  const cartPlan = minimumWholePackCartPlan({
+    listings: catalog.data.listings ?? [],
+    preferredListingID: context.run.identifiers.primary_listing_id,
+    minimumOrderSubtotalPaise: commercial.data.minimum_order_subtotal_paise,
+  });
+  const primaryLine = cartPlan[0];
+  const listing = (catalog.data.listings ?? []).find(
+    (entry) => entry.listing_id === primaryLine.listing_id,
+  );
   if (!listing) throw new Error("customer catalog is empty");
+  context.run.identifiers.primary_listing_id = primaryLine.listing_id;
+  if (context.config.device_mode === "android" && context.config.mode === "demo") {
+    await ensureDemoImmediateWindow(context, ownerClient, headers);
+  }
   const android = context.config.device_mode === "android"
-    ? await androidFor(context, "customer-browse-cart")
+    ? await androidFor(context, "customer-browse-cart", {
+      steps: customerCartAndroidSteps(cartPlan),
+    })
     : undefined;
   const current = await client.request("GET", "/v1/customer/cart", { headers, idempotent: false });
   const cart = context.config.device_mode === "android"
     ? current
     : await client.request("PUT", "/v1/customer/cart", {
       headers,
-      body: { expected_version: current.data.version, lines: [{ listing_id: listing.listing_id, quantity: "1.000" }] },
+      body: customerCartReplacePlanBody(current.data.version, cartPlan),
     });
   const lines = cart.data.lines ?? [];
-  if (!lines.some((line) => line.listing_id === listing.listing_id)) {
-    throw new Error("customer cart readback did not contain the Android-selected listing");
+  if (
+    cartPlan.some((planned) => !lines.some(
+      (line) => line.listing_id === planned.listing_id && line.quantity === planned.quantity,
+    ))
+  ) {
+    throw new Error("customer cart readback did not contain the Android-selected quantities");
   }
+  const { quote, window } = await createCheckoutQuote(context, client, headers);
+  return {
+    identifiers: {
+      cart_id: cart.data.cart_id,
+      cart_version: cart.data.version,
+      quote_id: quote.data.quote_id,
+      window_slot_id: window.slot_id,
+      window_slot_version: window.version,
+      stock_quantity_before_order: listing.stock?.quantity_available,
+      stock_decrement_quantity: `${primaryLine.quantity}.000`,
+    },
+    checks: {
+      cart_state: cart.data.state,
+      subtotal_paise: cart.data.subtotal_paise,
+      cart_quantity: cartPlan.reduce((total, line) => total + line.quantity, 0),
+      cart_listing_count: cartPlan.length,
+      minimum_order_subtotal_paise:
+        commercial.data.minimum_order_subtotal_paise,
+      payment_method: "cod",
+      ...androidChecks(android),
+    },
+  };
+}
+
+export function customerCartReplaceBody(expectedVersion, listingID, quantity = 1) {
+  return {
+    expected_version: expectedVersion,
+    lines: [{ listing_id: listingID, quantity }],
+  };
+}
+
+export function customerCartReplacePlanBody(expectedVersion, plan) {
+  return {
+    expected_version: expectedVersion,
+    lines: plan.map(({ listing_id, quantity }) => ({ listing_id, quantity })),
+  };
+}
+
+export function minimumWholePackCartPlan({
+  listings,
+  preferredListingID,
+  minimumOrderSubtotalPaise,
+}) {
+  if (
+    !Array.isArray(listings)
+    || !Number.isSafeInteger(minimumOrderSubtotalPaise)
+    || minimumOrderSubtotalPaise <= 0
+  ) {
+    throw new Error("catalog pricing cannot form a whole-pack pilot cart");
+  }
+  const ordered = [
+    ...listings.filter((listing) => listing?.listing_id === preferredListingID),
+    ...listings.filter((listing) => listing?.listing_id !== preferredListingID),
+  ];
+  const plan = [];
+  let subtotal = 0;
+  for (const listing of ordered) {
+    const listingID = listing?.listing_id;
+    const sellingPricePaise = listing?.price?.selling_price_paise;
+    const quantityAvailable = listing?.stock?.quantity_available;
+    if (
+      typeof listingID !== "string"
+      || listingID.length === 0
+      || !Number.isSafeInteger(sellingPricePaise)
+      || sellingPricePaise <= 0
+      || typeof quantityAvailable !== "string"
+      || !/^(?:0|[1-9]\d*)\.000$/.test(quantityAvailable)
+      || listing?.is_orderable !== true
+    ) {
+      continue;
+    }
+    const available = Math.min(Number(quantityAvailable.slice(0, -4)), 99);
+    if (!Number.isSafeInteger(available) || available <= 0) continue;
+    const needed = Math.ceil((minimumOrderSubtotalPaise - subtotal) / sellingPricePaise);
+    const quantity = Math.min(available, Math.max(1, needed));
+    plan.push({
+      listing_id: listingID,
+      quantity,
+      selling_price_paise: sellingPricePaise,
+      quantity_available: quantityAvailable,
+    });
+    subtotal += quantity * sellingPricePaise;
+    if (subtotal >= minimumOrderSubtotalPaise) return plan;
+  }
+  throw new Error("published pilot stock cannot satisfy the minimum order");
+}
+
+export function customerCartAndroidSteps(plan) {
+  const steps = [];
+  for (const line of plan) {
+    steps.push({
+      action: "wait",
+      selector: `id='golden-add-product-${line.listing_id}'`,
+      timeout_ms: 60_000,
+    });
+    steps.push({
+      action: "press",
+      selector: `id='golden-add-product-${line.listing_id}'`,
+    });
+    for (let quantity = 1; quantity < line.quantity; quantity += 1) {
+      steps.push({
+        action: "press",
+        selector: `id='golden-increase-product-${line.listing_id}'`,
+      });
+    }
+  }
+  return [
+    ...steps,
+    {
+      action: "wait",
+      selector: "id='golden-open-cart'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "id='golden-open-cart'" },
+    {
+      action: "wait",
+      selector: "id='instamart-cart-webview'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "label='Proceed to pay'" },
+    {
+      action: "wait",
+      selector: "id='golden-delivery-window-first'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "id='golden-delivery-window-first'" },
+    { action: "press", selector: "label='Proceed to pay'" },
+    {
+      action: "wait",
+      selector: "id='instamart-payment-webview'",
+      timeout_ms: 60_000,
+    },
+  ];
+}
+
+export function customerCODAndroidSteps() {
+  return [
+    {
+      action: "wait",
+      selector: "id='golden-open-cart'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "id='golden-open-cart'" },
+    {
+      action: "wait",
+      selector: "id='instamart-cart-webview'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "label='Proceed to pay'" },
+    {
+      action: "wait",
+      selector: "id='golden-delivery-window-first'",
+      timeout_ms: 60_000,
+    },
+    { action: "press", selector: "id='golden-delivery-window-first'" },
+    { action: "press", selector: "label='Proceed to pay'" },
+    {
+      action: "wait",
+      selector: "id='instamart-payment-webview'",
+      timeout_ms: 60_000,
+    },
+    {
+      action: "press",
+      selector: "label='Cash on delivery. Pay when your order arrives. Place order'",
+    },
+    {
+      action: "wait",
+      text: "Your order",
+      timeout_ms: 60_000,
+    },
+  ];
+}
+
+export function minimumWholePackCartQuantity({
+  sellingPricePaise,
+  minimumOrderSubtotalPaise,
+  quantityAvailable,
+}) {
+  if (
+    !Number.isSafeInteger(sellingPricePaise)
+    || sellingPricePaise <= 0
+    || !Number.isSafeInteger(minimumOrderSubtotalPaise)
+    || minimumOrderSubtotalPaise <= 0
+    || typeof quantityAvailable !== "string"
+    || !/^(?:0|[1-9]\d*)\.000$/.test(quantityAvailable)
+  ) {
+    throw new Error("catalog pricing cannot form a whole-pack pilot cart");
+  }
+  const available = Number(quantityAvailable.slice(0, -4));
+  const required = Math.max(
+    1,
+    Math.ceil(minimumOrderSubtotalPaise / sellingPricePaise),
+  );
+  if (!Number.isSafeInteger(available) || required > available || required > 99) {
+    throw new Error("published pilot stock cannot satisfy the minimum order");
+  }
+  return required;
+}
+
+async function admitCODOrder(context, client) {
+  let order;
+  let android;
+  let quoteID = context.run.identifiers.quote_id;
+  if (context.config.device_mode === "android") {
+    android = await androidFor(context, "cod-order-admission", {
+      steps: customerCODAndroidSteps(),
+    });
+    const readback = await client.request("GET", "/v1/customer/orders", {
+      headers: scopeHeaders(context.run),
+      idempotent: false,
+    });
+    order = (readback.data.orders ?? readback.data ?? [])[0];
+    if (!order?.order_id) throw new Error("COD Android flow did not create an order");
+  } else {
+    const headers = scopeHeaders(context.run);
+    try {
+      order = (await client.request("POST", "/v1/customer/orders", {
+        headers,
+        body: { quote_id: quoteID },
+      })).data;
+    } catch (error) {
+      if (!checkoutQuoteRefreshRequired(error)) throw error;
+      const refreshed = await createCheckoutQuote(context, client, headers);
+      quoteID = refreshed.quote.data.quote_id;
+      order = (await client.request("POST", "/v1/customer/orders", {
+        headers,
+        body: { quote_id: quoteID },
+      })).data;
+    }
+  }
+  return {
+    identifiers: { order_id: order.order_id, quote_id: quoteID },
+    checks: { status: order.status, cod_due_paise: order.cod_due_paise, ...androidChecks(android) },
+  };
+}
+
+async function createCheckoutQuote(context, client, headers) {
   const windows = await client.request(
     "GET",
     `/v1/customer/fulfilment-windows?address_id=${encodeURIComponent(context.run.identifiers.address_id)}&address_version=${context.run.identifiers.address_version}`,
@@ -617,45 +1389,12 @@ async function customerBrowseCart(context, client) {
       payment_method: "cod",
     },
   });
-  return {
-    identifiers: {
-      cart_id: cart.data.cart_id,
-      cart_version: cart.data.version,
-      quote_id: quote.data.quote_id,
-      window_slot_id: window.slot_id,
-      window_slot_version: window.version,
-      stock_quantity_before_order: listing.stock?.quantity_available,
-    },
-    checks: {
-      cart_state: cart.data.state,
-      subtotal_paise: cart.data.subtotal_paise,
-      payment_method: "cod",
-      ...androidChecks(android),
-    },
-  };
+  return { quote, window };
 }
 
-async function admitCODOrder(context, client) {
-  let order;
-  let android;
-  if (context.config.device_mode === "android") {
-    android = await androidFor(context, "cod-order-admission");
-    const readback = await client.request("GET", "/v1/customer/orders", {
-      headers: scopeHeaders(context.run),
-      idempotent: false,
-    });
-    order = (readback.data.orders ?? readback.data ?? [])[0];
-    if (!order?.order_id) throw new Error("COD Android flow did not create an order");
-  } else {
-    order = (await client.request("POST", "/v1/customer/orders", {
-      headers: scopeHeaders(context.run),
-      body: { quote_id: context.run.identifiers.quote_id },
-    })).data;
-  }
-  return {
-    identifiers: { order_id: order.order_id },
-    checks: { status: order.status, cod_due_paise: order.cod_due_paise, ...androidChecks(android) },
-  };
+export function checkoutQuoteRefreshRequired(error) {
+  return error?.code === "order.quote_stale"
+    || error?.code === "order.window_unavailable";
 }
 
 async function observeOrder(context, client) {
@@ -672,11 +1411,24 @@ async function observeOrder(context, client) {
   };
 }
 
-async function pickerFulfilment(context, client) {
+async function pickerFulfilment(context, client, customerClient, ownerClient) {
   const headers = scopeHeaders(context.run);
   if (context.config.device_mode === "android") {
-    const android = await androidFor(context, "picker-fulfilment");
-    const readback = await client.request("GET", "/v1/picker/tasks", { headers, idempotent: false });
+    const before = await client.request("GET", "/v1/picker/tasks", {
+      headers,
+      idempotent: false,
+    });
+    const task = findOrder(before.data, context.run.identifiers.order_id);
+    const android = await androidFor(context, "picker-fulfilment", {
+      steps: pickerFulfilmentAndroidSteps(
+        context.config.android.stages["picker-fulfilment"].steps,
+        task,
+      ),
+    });
+    const readback = await client.request("GET", "/v1/picker/tasks", {
+      headers,
+      idempotent: false,
+    });
     const completed = findOrder(readback.data, context.run.identifiers.order_id);
     if (!["packed", "complete", "completed"].includes(completed.picker_task_state)) {
       throw new Error("picker Android flow did not reach packed");
@@ -689,21 +1441,456 @@ async function pickerFulfilment(context, client) {
       },
     };
   }
-  const tasks = await client.request("GET", "/v1/picker/tasks", { headers, idempotent: false });
-  const task = findOrder(tasks.data, context.run.identifiers.order_id);
-  let result = await orderAction(client, "picker", task.order_id, "picker_claim", headers);
+  const taskRead = await readStaffTasksWithSession(
+    context,
+    client,
+    "picker",
+    "picker_app",
+    "picker_phone_e164",
+    "/v1/picker/tasks",
+    headers,
+  );
+  const tasks = taskRead.response;
+  let task = findOrder(tasks.data, context.run.identifiers.order_id);
+  let result;
+  try {
+    result = await orderAction(client, "picker", task.order_id, "picker_claim", headers);
+  } catch (error) {
+    if (!pickerDeferredWindowRecoveryRequired(context, task, error)) throw error;
+    task = await replaceDeferredDemoOrder(
+      context,
+      customerClient,
+      ownerClient,
+      headers,
+      task,
+    );
+    result = await orderAction(client, "picker", task.order_id, "picker_claim", headers);
+  }
   for (const line of task.lines ?? []) {
     result = await orderAction(client, "picker", task.order_id, "line_picked", headers, { order_line_id: line.order_line_id });
   }
   result = await orderAction(client, "picker", task.order_id, "pack", headers);
-  return { checks: { status: result.status, task_state: result.task_state } };
+  return {
+    identifiers: { picker_actor_id: taskRead.actorID },
+    checks: { status: result.status, task_state: result.task_state },
+  };
+}
+
+export function pickerFulfilmentAndroidSteps(configuredSteps, task) {
+  const orderID = required(task?.order_id, "picker task order");
+  const steps = [
+    ...resumableStaffLoginSteps(configuredSteps, "picker"),
+    {
+      action: "wait",
+      selector: `id='golden-picker-task-${orderID}'`,
+      timeout_ms: 60_000,
+    },
+  ];
+  if (task.picker_task_state === "available") {
+    steps.push(
+      {
+        action: "wait",
+        selector: `id='golden-picker-claim-${orderID}'`,
+        timeout_ms: 60_000,
+      },
+      {
+        action: "press",
+        selector: `id='golden-picker-claim-${orderID}'`,
+      },
+    );
+  }
+  for (const line of task.lines ?? []) {
+    if (line.state !== "reserved") continue;
+    steps.push(
+      {
+        action: "wait",
+        selector: `id='golden-picker-line-picked-${line.order_line_id}'`,
+        timeout_ms: 60_000,
+      },
+      {
+        action: "press",
+        selector: `id='golden-picker-line-picked-${line.order_line_id}'`,
+      },
+    );
+  }
+  if (!["packed", "complete", "completed"].includes(task.picker_task_state)) {
+    steps.push(
+      {
+        action: "wait",
+        selector: `id='golden-picker-pack-${orderID}'`,
+        timeout_ms: 60_000,
+      },
+      {
+        action: "press",
+        selector: `id='golden-picker-pack-${orderID}'`,
+      },
+    );
+  }
+  return steps;
+}
+
+export function riderDeliveryAndroidSteps(configuredSteps, task) {
+  const orderID = required(task?.order_id, "rider task order");
+  const steps = [
+    ...resumableStaffLoginSteps(configuredSteps, "rider"),
+    {
+      action: "wait",
+      selector: `id='golden-rider-task-${orderID}'`,
+      timeout_ms: 60_000,
+    },
+  ];
+  const state = task.delivery_task_state;
+  const actions = [];
+  if (state === "available") {
+    actions.push("claim", "pickup", "start", "cod", "delivered");
+  } else if (state === "claimed") {
+    actions.push("pickup", "start", "cod", "delivered");
+  } else if (state === "picked_up") {
+    actions.push("start", "cod", "delivered");
+  } else if (state === "out_for_delivery") {
+    if (task.cod_collected_paise !== task.cod_due_paise) actions.push("cod");
+    actions.push("delivered");
+  }
+  for (const action of actions) {
+    const selector = `id='golden-rider-${action}-${orderID}'`;
+    steps.push(
+      { action: "wait", selector, timeout_ms: 60_000 },
+      { action: "press", selector },
+    );
+  }
+  return steps;
+}
+
+function resumableStaffLoginSteps(configuredSteps, actor) {
+  if (!Array.isArray(configuredSteps)) {
+    throw new Error(`${actor} Android steps are missing`);
+  }
+  const phoneSelector = `id='golden-${actor}-phone-input'`;
+  const sendSelector = `id='golden-${actor}-send-code'`;
+  const otpSelector = `id='golden-${actor}-otp-input'`;
+  const verifySelector = `id='golden-${actor}-verify'`;
+  const workspaceSelector = `id='golden-${actor}-workspace'`;
+  const find = (action, selector) => {
+    const step = configuredSteps.find(
+      (candidate) =>
+        candidate?.action === action && candidate?.selector === selector,
+    );
+    if (!step) throw new Error(`${actor} Android ${action} step is missing`);
+    return step;
+  };
+  return [
+    {
+      action: "wait_any",
+      selectors: [phoneSelector, workspaceSelector],
+      timeout_ms: 60_000,
+    },
+    {
+      ...find("fill", phoneSelector),
+      action: "fill_if_present",
+      timeout_ms: 1_000,
+    },
+    {
+      ...find("press", sendSelector),
+      action: "press_if_present",
+      timeout_ms: 1_000,
+    },
+    {
+      ...find("fill", otpSelector),
+      action: "fill_if_present",
+      timeout_ms: 30_000,
+    },
+    {
+      ...find("press", verifySelector),
+      action: "press_if_present",
+      timeout_ms: 1_000,
+    },
+    {
+      action: "wait",
+      selector: workspaceSelector,
+      timeout_ms: 60_000,
+    },
+  ];
+}
+
+export function pickerDeferredWindowRecoveryRequired(context, task, error, now = new Date()) {
+  if (
+    context?.config?.mode !== "demo"
+    || error?.code !== "order.lifecycle_invalid_transition"
+    || !["confirmed", "scheduled"].includes(task?.status)
+    || task?.picker_task_state !== "available"
+  ) {
+    return false;
+  }
+  const startsAt = Date.parse(task?.window_snapshot?.starts_at ?? "");
+  return Number.isFinite(startsAt) && startsAt - 60 * 60_000 > now.getTime();
+}
+
+async function replaceDeferredDemoOrder(
+  context,
+  customerClient,
+  ownerClient,
+  headers,
+  deferredTask,
+) {
+  const sourceOrderID = required(deferredTask.order_id, "deferred picker order");
+  const priorRecovery = context.run.identifiers.deferred_picker_recovery_source_order_id;
+  if (priorRecovery && priorRecovery !== sourceOrderID) {
+    throw new Error("demo picker recovery is limited to one deferred order");
+  }
+  context.run.identifiers.deferred_picker_recovery_source_order_id = sourceOrderID;
+  const windowPlan = await ensureDemoImmediateWindow(context, ownerClient, headers);
+  const catalog = await customerClient.request(
+    "GET",
+    `/v1/catalog/listings/${context.run.identifiers.primary_listing_id}`,
+    { headers, idempotent: false },
+  );
+  const listing = requiredObject(catalog.data.listing, "golden catalog listing");
+  const commercial = await ownerClient.request(
+    "GET",
+    "/v1/operator/commercial-configuration",
+    { headers, idempotent: false },
+  );
+  const cartQuantity = minimumWholePackCartQuantity({
+    sellingPricePaise: listing.price?.selling_price_paise,
+    minimumOrderSubtotalPaise: commercial.data.minimum_order_subtotal_paise,
+    quantityAvailable: listing.stock?.quantity_available,
+  });
+  const currentCart = await customerClient.request(
+    "GET",
+    "/v1/customer/cart",
+    { headers, idempotent: false },
+  );
+  const currentLines = currentCart.data.lines ?? [];
+  const desiredCart = (
+    currentCart.data.state === "active"
+    && currentLines.length === 1
+    && currentLines[0].listing_id === listing.listing_id
+    && currentLines[0].quantity === cartQuantity
+  )
+    ? currentCart
+    : await customerClient.request("PUT", "/v1/customer/cart", {
+      headers,
+      idempotencyKey: goldenMutationKey(context, sourceOrderID, "deferred-cart"),
+      body: customerCartReplaceBody(
+        currentCart.data.version ?? 0,
+        listing.listing_id,
+        cartQuantity,
+      ),
+    });
+  const windows = await customerClient.request(
+    "GET",
+    `/v1/customer/fulfilment-windows?address_id=${encodeURIComponent(context.run.identifiers.address_id)}&address_version=${context.run.identifiers.address_version}`,
+    { headers, idempotent: false },
+  );
+  const window = selectImmediatePickingWindow(
+    windows.data.windows ?? [],
+    new Date(),
+    windowPlan,
+  );
+  if (!window) throw new Error("demo fulfilment window was not immediately pickable");
+  const quote = await customerClient.request("POST", "/v1/customer/checkout/preview", {
+    headers,
+    idempotencyKey: goldenMutationKey(context, sourceOrderID, "deferred-quote"),
+    body: {
+      address_id: context.run.identifiers.address_id,
+      address_version: context.run.identifiers.address_version,
+      window_slot_id: window.slot_id,
+      window_slot_version: window.version,
+      payment_method: "cod",
+    },
+  });
+  const order = await customerClient.request("POST", "/v1/customer/orders", {
+    headers,
+    idempotencyKey: goldenMutationKey(context, sourceOrderID, "deferred-order"),
+    body: { quote_id: quote.data.quote_id },
+  });
+  const observed = await ownerClient.request("GET", "/v1/operator/orders", {
+    headers,
+    idempotent: false,
+  });
+  const operatorOrder = findOrder(observed.data, order.data.order_id);
+  const firstOrderLineID = operatorOrder.lines?.[0]?.order_line_id;
+  if (!firstOrderLineID) throw new Error("replacement order omitted its first line");
+  Object.assign(context.run.identifiers, {
+    cart_id: desiredCart.data.cart_id,
+    cart_version: desiredCart.data.version,
+    quote_id: quote.data.quote_id,
+    window_slot_id: window.slot_id,
+    window_slot_version: window.version,
+    stock_quantity_before_order: listing.stock?.quantity_available,
+    stock_decrement_quantity: `${cartQuantity}.000`,
+    order_id: order.data.order_id,
+    first_order_line_id: firstOrderLineID,
+  });
+  await context.checkpoint();
+  const replacementTasks = await customerBoundStaffTasks(
+    context,
+    "picker",
+    customerClient,
+    headers,
+  );
+  return findOrder(replacementTasks.data, order.data.order_id);
+}
+
+async function customerBoundStaffTasks(context, actor, _customerClient, headers) {
+  const secrets = context.secrets;
+  const client = new GoldenHTTPClient({
+    origin: context.config.api_origin,
+    secretStore: secrets,
+    actor,
+    dispatcher: context.dispatcher,
+  });
+  const pathname = actor === "picker"
+    ? "/v1/picker/tasks"
+    : "/v1/rider/delivery-tasks";
+  return await client.request("GET", pathname, { headers, idempotent: false });
+}
+
+async function ensureDemoImmediateWindow(context, ownerClient, headers) {
+  let serviceDate = context.run.identifiers.demo_picker_service_date;
+  let startMinute = Number(context.run.identifiers.demo_picker_start_minute);
+  const now = new Date();
+  if (!demoImmediateWindowPlanUsable({
+    serviceDate,
+    localStartMinute: startMinute,
+  }, now)) {
+    const plan = demoImmediateWindowPlan(now);
+    if (!plan) throw new Error("no immediately pickable demo window can be scheduled at this local time");
+    serviceDate = plan.serviceDate;
+    startMinute = plan.localStartMinute;
+    context.run.identifiers.demo_picker_service_date = serviceDate;
+    context.run.identifiers.demo_picker_start_minute = startMinute;
+    await context.checkpoint();
+  }
+  const listed = await ownerClient.request(
+    "GET",
+    "/v1/operator/fulfilment-window-templates",
+    { headers, idempotent: false },
+  );
+  const templates = operatorFulfilmentTemplateItems(listed.data);
+  const exact = templates.find((template) =>
+    template.mode === "delivery"
+    && fulfilmentTemplateServiceDate(template.effective_from) === serviceDate
+    && template.local_start_minute === startMinute
+    && template.preparation_lead_minutes === 0
+    && template.state === "enabled"
+  );
+  if (!exact) {
+    const expectedVersion = templates
+      .filter((template) =>
+        template.mode === "delivery"
+        && fulfilmentTemplateServiceDate(template.effective_from) === serviceDate)
+      .reduce((maximum, template) => Math.max(maximum, Number(template.version) || 0), 0);
+    await ownerClient.request(
+      "POST",
+      "/v1/operator/fulfilment-window-templates",
+      {
+        headers,
+        idempotencyKey: goldenMutationKey(
+          context,
+          serviceDate,
+          `demo-window-${startMinute}`,
+        ),
+        body: {
+          mode: "delivery",
+          state: "enabled",
+          effective_from: serviceDate,
+          local_start_minute: startMinute,
+          capacity: 25,
+          preparation_lead_minutes: 0,
+          expected_version: expectedVersion,
+        },
+      },
+    );
+  }
+  return { serviceDate, localStartMinute: startMinute };
+}
+
+export function demoImmediateWindowPlan(now) {
+  const instant = now instanceof Date ? now : new Date(now);
+  if (!Number.isFinite(instant.getTime())) throw new Error("demo window clock is invalid");
+  for (let offsetMinutes = 55; offsetMinutes >= 5; offsetMinutes -= 1) {
+    const candidate = new Date(instant.getTime() + offsetMinutes * 60_000);
+    const parts = indiaDateTimeParts(candidate);
+    const localStartMinute = parts.hour * 60 + parts.minute;
+    if (localStartMinute <= 22 * 60) {
+      return {
+        serviceDate: `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`,
+        localStartMinute,
+      };
+    }
+  }
+  return null;
+}
+
+export function operatorFulfilmentTemplateItems(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  if (Array.isArray(payload.items)) return payload.items;
+  if (Array.isArray(payload.templates)) return payload.templates;
+  return [];
+}
+
+export function fulfilmentTemplateServiceDate(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/.exec(String(value ?? ""));
+  return match?.[1] ?? "";
+}
+
+export function demoImmediateWindowPlanUsable(plan, now) {
+  const instant = now instanceof Date ? now : new Date(now);
+  const serviceDate = String(plan?.serviceDate ?? "");
+  const localStartMinute = Number(plan?.localStartMinute);
+  if (
+    !Number.isFinite(instant.getTime())
+    || !/^\d{4}-\d{2}-\d{2}$/.test(serviceDate)
+    || !Number.isSafeInteger(localStartMinute)
+    || localStartMinute < 0
+    || localStartMinute > 22 * 60
+  ) {
+    return false;
+  }
+  const hour = Math.floor(localStartMinute / 60);
+  const minute = localStartMinute % 60;
+  const startsAt = Date.parse(
+    `${serviceDate}T${pad2(hour)}:${pad2(minute)}:00+05:30`,
+  );
+  return (
+    Number.isFinite(startsAt)
+    && startsAt > instant.getTime()
+    && startsAt - 60 * 60_000 <= instant.getTime()
+  );
+}
+
+export function selectImmediatePickingWindow(windows, now, expectedPlan) {
+  const instant = now instanceof Date ? now : new Date(now);
+  return [...windows]
+    .filter((window) =>
+      window.local_service_date === expectedPlan.serviceDate
+      && Number.isSafeInteger(window.version)
+      && Date.parse(window.starts_at) > instant.getTime()
+      && Date.parse(window.starts_at) - 60 * 60_000 <= instant.getTime()
+      && Date.parse(window.cutoff_at) > instant.getTime())
+    .sort((left, right) => Date.parse(left.starts_at) - Date.parse(right.starts_at))[0];
 }
 
 async function riderDelivery(context, client) {
   const headers = scopeHeaders(context.run);
   if (context.config.device_mode === "android") {
-    const android = await androidFor(context, "rider-delivery");
-    const readback = await client.request("GET", "/v1/rider/delivery-tasks", { headers, idempotent: false });
+    const before = await client.request("GET", "/v1/rider/delivery-tasks", {
+      headers,
+      idempotent: false,
+    });
+    const task = findOrder(before.data, context.run.identifiers.order_id);
+    const android = await androidFor(context, "rider-delivery", {
+      steps: riderDeliveryAndroidSteps(
+        context.config.android.stages["rider-delivery"].steps,
+        task,
+      ),
+    });
+    const readback = await client.request("GET", "/v1/rider/delivery-tasks", {
+      headers,
+      idempotent: false,
+    });
     const completed = findOrder(readback.data, context.run.identifiers.order_id);
     if (completed.delivery_task_state !== "delivered" && completed.status !== "delivered") {
       throw new Error("rider Android flow did not reach delivered");
@@ -716,14 +1903,26 @@ async function riderDelivery(context, client) {
       },
     };
   }
-  const tasks = await client.request("GET", "/v1/rider/delivery-tasks", { headers, idempotent: false });
+  const taskRead = await readStaffTasksWithSession(
+    context,
+    client,
+    "rider",
+    "rider_app",
+    "rider_phone_e164",
+    "/v1/rider/delivery-tasks",
+    headers,
+  );
+  const tasks = taskRead.response;
   const task = findOrder(tasks.data, context.run.identifiers.order_id);
   let result = await orderAction(client, "rider", task.order_id, "rider_claim", headers);
   result = await orderAction(client, "rider", task.order_id, "rider_pickup", headers);
   result = await orderAction(client, "rider", task.order_id, "out_for_delivery", headers);
   result = await orderAction(client, "rider", task.order_id, "cod_collected", headers, { cod_paise: task.cod_due_paise });
   result = await orderAction(client, "rider", task.order_id, "delivered", headers);
-  return { checks: { status: result.status, cod_collected_paise: result.cod_collected_paise } };
+  return {
+    identifiers: { rider_actor_id: taskRead.actorID },
+    checks: { status: result.status, cod_collected_paise: result.cod_collected_paise },
+  };
 }
 
 async function customerFinalStatus(context, client) {
@@ -741,7 +1940,7 @@ async function customerFinalStatus(context, client) {
   const finalStock = listing.data.listing?.stock?.quantity_available;
   const expectedStock = subtractFixedQuantity(
     context.run.identifiers.stock_quantity_before_order,
-    "1.000",
+    context.run.identifiers.stock_decrement_quantity,
   );
   if (finalStock !== expectedStock) {
     throw new Error("final catalog stock did not reflect the admitted order quantity");
@@ -752,7 +1951,8 @@ async function customerFinalStatus(context, client) {
       status: order.status,
       final_stock_readback: "confirmed",
       final_stock_quantity: finalStock,
-      stock_decrement_quantity: "1.000",
+      stock_decrement_quantity:
+        context.run.identifiers.stock_decrement_quantity,
       ...androidChecks(android),
     },
   };
@@ -794,6 +1994,63 @@ async function login(context, client, actor, surface, phone, registerIfMissing) 
   return session.data;
 }
 
+async function readStaffTasksWithSession(
+  context,
+  client,
+  actor,
+  surface,
+  phoneFileKey,
+  pathname,
+  headers,
+) {
+  let actorID = context.run.identifiers[`${actor}_actor_id`];
+  try {
+    return {
+      response: await client.request("GET", pathname, { headers, idempotent: false }),
+      actorID,
+    };
+  } catch (error) {
+    if (!staffSessionRefreshRequired(error)) throw error;
+  }
+  const phone = await context.secrets.readPath(required(
+    context.config.secret_files?.[phoneFileKey],
+    `${actor} phone file`,
+  ));
+  if (context.config.mode === "demo") {
+    const staff = requiredObject(context.config.staff, "config.staff");
+    const provisioned = await context.worker.provisionStaffFresh(
+      context.config.deployment,
+      required(staff[`remote_${actor}_input_file`], `${actor} input`),
+    );
+    assertEqual(provisioned.tenant_id, context.run.identifiers.tenant_id, `${actor} tenant`);
+    assertEqual(provisioned.store_id, context.run.identifiers.store_id, `${actor} store`);
+    assertEqual(provisioned.outlet_id, context.run.identifiers.outlet_id, `${actor} outlet`);
+    assertEqual(provisioned.role, actor, `${actor} role`);
+    actorID = provisioned.actor_id;
+    context.run.identifiers[`${actor}_actor_id`] = actorID;
+  }
+  const session = await login(context, client, actor, surface, phone, false);
+  assertEqual(
+    session.actor_id,
+    actorID,
+    `${actor} actor`,
+  );
+  assertEqual(session.tenant_id, context.run.identifiers.tenant_id, `${actor} tenant`);
+  return {
+    response: await client.request("GET", pathname, { headers, idempotent: false }),
+    actorID,
+  };
+}
+
+export function staffSessionRefreshRequired(error) {
+  return new Set([
+    "auth.identity_session_invalid",
+    "auth.session_expired",
+    "auth.session_invalid",
+    "auth.session_missing",
+  ]).has(error?.code);
+}
+
 async function otp(context) {
   if (context.config.mode === "demo") {
     return await context.secrets.readPath(required(context.config.secret_files?.demo_otp_code, "demo OTP code file"));
@@ -826,28 +2083,127 @@ async function transferUpload(context, transfer, bytes, filename) {
     redirect: "error",
     dispatcher: context.dispatcher,
   });
-  if (![200, 201, 204].includes(response.status)) throw new Error(`upload transfer failed with HTTP ${response.status}`);
+  if (![200, 201, 204].includes(response.status)) {
+    const body = Buffer.from(await response.arrayBuffer());
+    await context.secrets.write("diagnostic.upload-transfer-response", body.toString("utf8"));
+    throw new Error(safeUploadTransferDiagnostic({
+      status: response.status,
+      server: response.headers.get("server"),
+      pathname: url.pathname,
+      body,
+    }));
+  }
 }
 
-async function uploadProductImage(context, client, headers, imageFile) {
+export function safeUploadTransferDiagnostic({ status, server, pathname, body }) {
+  const boundedBody = Buffer.from(body ?? []).subarray(0, 65_537);
+  const bodyText = boundedBody.toString("utf8");
+  const providerCode = /<Code>([A-Za-z0-9_.-]{1,64})<\/Code>/.exec(bodyText)?.[1];
+  const allowedCodes = new Set([
+    "AccessDenied",
+    "EntityTooLarge",
+    "InternalError",
+    "InvalidArgument",
+    "InvalidPolicyDocument",
+    "MalformedPOSTRequest",
+    "RequestTimeTooSkewed",
+    "SignatureDoesNotMatch",
+  ]);
+  const serverClass = /nginx/i.test(server ?? "")
+    ? "nginx"
+    : /caddy/i.test(server ?? "")
+      ? "caddy"
+      : /seaweed/i.test(server ?? "")
+        ? "seaweed"
+        : "unknown";
+  const pathClass = /\/zapna-private-uploads\/?$/.test(pathname ?? "")
+    ? "upload_bucket"
+    : "unexpected";
+  const normalizedBody = bodyText.toLowerCase();
+  const reasonClass = /(no such bucket|bucket (does not exist|not found)|cannot find bucket)/.test(normalizedBody)
+    ? "bucket_missing"
+    : /(bucket.{0,40}(mismatch|invalid)|invalid.{0,40}bucket)/.test(normalizedBody)
+      ? "bucket_mismatch"
+      : normalizedBody.includes("signature")
+    ? "signature"
+    : normalizedBody.includes("policy")
+      ? "policy"
+      : /(kms|openbao|transit|encrypt)/.test(normalizedBody)
+        ? "encryption"
+        : /(connect|timeout|no such host|network)/.test(normalizedBody)
+          ? "upstream_transport"
+          : /multipart|form field/.test(normalizedBody)
+            ? "multipart"
+            : normalizedBody.includes("bucket")
+              ? "bucket"
+              : "unknown";
+  return [
+    "upload transfer failed",
+    `status=${Number(status) || 0}`,
+    `server=${serverClass}`,
+    `path=${pathClass}`,
+    `provider_code=${allowedCodes.has(providerCode) ? providerCode : "unknown"}`,
+    `reason=${reasonClass}`,
+    `body_sha256=sha256:${sha256(Buffer.from(body ?? []))}`,
+  ].join(" ");
+}
+
+export async function uploadProductImage(
+  context,
+  client,
+  headers,
+  imageFile,
+  existingUploadID,
+  onCreated = async () => {},
+) {
   const bytes = await readFile(imageFile);
-  const created = await client.request("POST", "/v1/uploads/product-images", {
-    headers,
-    body: {
-      original_filename: path.basename(imageFile),
-      content_type: context.config.inputs?.product_image_content_type ?? "image/png",
-      size_bytes: bytes.length,
-      sha256: sha256(bytes),
-    },
-  });
-  await transferUpload(context, created.data.transfer, bytes, path.basename(imageFile));
-  await client.request("POST", `/v1/uploads/${created.data.upload_id}/finalize`, { headers, body: {} });
-  await client.poll(
-    `/v1/uploads/${created.data.upload_id}`,
-    (data) => data.state === "ready" && data.scan_state === "clean",
-    { headers, timeoutMs: context.config.timeouts?.upload_ms ?? 600_000 },
-  );
-  return created.data.upload_id;
+  let uploadID = existingUploadID;
+  let state;
+  if (uploadID) {
+    state = (await client.request("GET", `/v1/uploads/${uploadID}`, {
+      headers,
+      idempotent: false,
+    })).data;
+  } else {
+    const created = await client.request("POST", "/v1/uploads/product-images", {
+      headers,
+      body: {
+        original_filename: path.basename(imageFile),
+        content_type: context.config.inputs?.product_image_content_type ?? "image/png",
+        size_bytes: bytes.length,
+        sha256: sha256(bytes),
+      },
+    });
+    uploadID = created.data.upload_id;
+    await context.secrets.write(productImageTransferSecret(uploadID), JSON.stringify(created.data.transfer));
+    await onCreated(uploadID);
+    state = { state: "requested" };
+  }
+  if (state.state === "requested") {
+    const transfer = JSON.parse(await context.secrets.read(productImageTransferSecret(uploadID)));
+    await transferUpload(context, transfer, bytes, path.basename(imageFile));
+    await client.request("POST", `/v1/uploads/${uploadID}/finalize`, { headers, body: {} });
+  } else if (new Set(["uploaded", "finalize_pending"]).has(state.state)) {
+    await client.request("POST", `/v1/uploads/${uploadID}/finalize`, { headers, body: {} });
+  } else if (new Set(["cancelled", "failed_validation", "failed_processing", "quarantined", "deleted"]).has(state.state)) {
+    throw new Error("resumable product-image upload reached a terminal failure state");
+  }
+  if (state.state !== "ready" || state.scan_state !== "clean") {
+    await client.poll(
+      `/v1/uploads/${uploadID}`,
+      (data) => data.state === "ready" && data.scan_state === "clean",
+      { headers, timeoutMs: context.config.timeouts?.upload_ms ?? 600_000 },
+    );
+  }
+  await context.secrets.remove(productImageTransferSecret(uploadID));
+  return uploadID;
+}
+
+function productImageTransferSecret(uploadID) {
+  if (!/^[0-9a-f-]{36}$/.test(uploadID ?? "")) {
+    throw new Error("product-image upload omitted its server-issued identifier");
+  }
+  return `product-image-transfer.${uploadID}`;
 }
 
 export async function readCatalogPreview(client, runID, headers, options = {}) {
@@ -890,10 +2246,60 @@ function catalogMutationKey(context, runID, action) {
   return sha256(`phase1-golden\0${context.run.run_id}\0${runID}\0${action}`);
 }
 
-export function buildReviewBatch(context, rows) {
-  const matches = context.config.inputs?.catalog_identity_matches ?? {};
+function goldenMutationKey(context, resourceID, action) {
+  return sha256(
+    `phase1-golden\0${context.run.run_id}\0${resourceID}\0${action}`,
+  );
+}
+
+function indiaDateTimeParts(value) {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = Object.fromEntries(
+    formatter.formatToParts(value)
+      .filter((part) => part.type !== "literal")
+      .map((part) => [part.type, Number(part.value)]),
+  );
+  if (
+    !Number.isSafeInteger(parts.year)
+    || !Number.isSafeInteger(parts.month)
+    || !Number.isSafeInteger(parts.day)
+    || !Number.isSafeInteger(parts.hour)
+    || !Number.isSafeInteger(parts.minute)
+  ) {
+    throw new Error("India fulfilment-window clock could not be resolved");
+  }
+  return parts;
+}
+
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+export function buildReviewBatch(context, rows, resolved = {}) {
+  const configuredMatches = context.config.inputs?.catalog_identity_matches ?? {};
+  const matches = { ...configuredMatches, ...(resolved.matches ?? {}) };
   if (!matches || typeof matches !== "object" || Array.isArray(matches)) {
     throw new Error("catalog_identity_matches must be an object keyed by staged row id");
+  }
+  const creationFacts = context.config.inputs?.catalog_creation_facts ?? {};
+  if (!creationFacts || typeof creationFacts !== "object" || Array.isArray(creationFacts)) {
+    throw new Error("catalog_creation_facts must be an object keyed by item code");
+  }
+  const canonicalCreationFacts = {};
+  for (const [itemCode, facts] of Object.entries(creationFacts)) {
+    const canonical = canonicalItemCode(itemCode);
+    if (!canonical || canonicalCreationFacts[canonical]) {
+      throw new Error("catalog_creation_facts contains an empty or duplicate item code");
+    }
+    canonicalCreationFacts[canonical] = facts;
   }
   const rowIDs = new Set(rows.map((row) => row.coordinate?.staged_row_id));
   for (const rowID of Object.keys(matches)) {
@@ -911,17 +2317,52 @@ export function buildReviewBatch(context, rows) {
   }
   const selected = context.config.catalog_mode === "sampled" ? eligible.slice(0, 3) : eligible;
   return {
-    accepted: selected.map((row) => ({
-      staged_row_id: row.coordinate.staged_row_id,
-      expected_row_version: row.decision_version,
-      approved_candidate: row.candidate,
-      observation: row.observation ?? catalogReviewObservation(context, row),
-      identity_selection: validateIdentitySelection(
-        matches[row.coordinate.staged_row_id] ?? createNewIdentitySelection(row.coordinate.staged_row_id),
-        row.coordinate.staged_row_id,
-      ),
-    })),
+    accepted: selected.map((row) => {
+      const stagedRowID = row.coordinate.staged_row_id;
+      const identitySelection = validateIdentitySelection(
+        matches[stagedRowID] ?? createNewIdentitySelection(stagedRowID),
+        stagedRowID,
+      );
+      const configuredFacts = canonicalCreationFacts[canonicalItemCode(row.candidate?.fields?.item_code)] ?? {};
+      const approvedCandidate = catalogApprovedCandidate(
+        row.candidate,
+        { ...configuredFacts, ...(resolved.facts?.[stagedRowID] ?? {}) },
+      );
+      return {
+        staged_row_id: stagedRowID,
+        expected_row_version: row.decision_version,
+        approved_candidate: approvedCandidate,
+        observation: catalogRequestObservation(context, row),
+        identity_selection: identitySelection,
+      };
+    }),
   };
+}
+
+function catalogApprovedCandidate(candidate, facts) {
+  const fields = { ...(candidate?.fields ?? {}) };
+  for (const field of ["product_name", "category_hint", "pack_size", "unit_of_measure"]) {
+    const value = String(facts?.[field] ?? "").trim();
+    if (!String(fields[field] ?? "").trim() && value) fields[field] = value;
+  }
+  for (const field of [
+    "product_name",
+    "category_hint",
+    "catalog_kind",
+    "pack_size",
+    "unit_of_measure",
+    "selling_price_paise",
+    "stock_quantity",
+  ]) {
+    if (!String(fields[field] ?? "").trim()) {
+      throw new Error(`catalog candidate requires ${field} for publication`);
+    }
+  }
+  return { ...(candidate ?? {}), fields };
+}
+
+function canonicalItemCode(value) {
+  return String(value ?? "").trim().toLowerCase();
 }
 
 function catalogReviewObservation(context, row) {
@@ -946,6 +2387,19 @@ function catalogReviewObservation(context, row) {
       workbook_sha256: context.run.identifiers.workbook_sha256,
       observed_at: canonicalObservedAt,
     }))}`,
+  };
+}
+
+function catalogRequestObservation(context, row) {
+  const existing = row.observation;
+  if (!existing) return catalogReviewObservation(context, row);
+  return {
+    kind: existing.kind,
+    source_reference: existing.source_reference,
+    original_value: existing.original_value,
+    timezone: existing.timezone,
+    precision: existing.precision,
+    evidence_hash: existing.evidence_hash,
   };
 }
 
@@ -1030,11 +2484,14 @@ async function orderAction(client, actor, orderID, action, headers, extra = {}) 
   })).data;
 }
 
-async function androidFor(context, stageId) {
+async function androidFor(context, stageId, overrides = {}) {
   if (context.config.device_mode !== "android") return undefined;
   const app = context.config.android?.stages?.[stageId];
   if (!app) throw new Error(`Android golden steps are missing for ${stageId}`);
-  return await context.android.execute(materializeAndroidStep(app, context.run.identifiers));
+  return await context.android.execute({
+    ...materializeAndroidStep(app, context.run.identifiers),
+    ...overrides,
+  });
 }
 
 function androidChecks(result) {
@@ -1044,6 +2501,39 @@ function androidChecks(result) {
     android_package: result.package,
     android_outcome: result.outcome,
   };
+}
+
+export function customerAddressFormRoute(address) {
+  const input = requiredObject(address, "customer address");
+  const latitudeE7 = input.latitude_e7;
+  const longitudeE7 = input.longitude_e7;
+  if (
+    !Number.isInteger(latitudeE7)
+    || latitudeE7 < -900_000_000
+    || latitudeE7 > 900_000_000
+    || !Number.isInteger(longitudeE7)
+    || longitudeE7 < -1_800_000_000
+    || longitudeE7 > 1_800_000_000
+  ) {
+    throw new Error("customer address coordinates are invalid");
+  }
+  const addressLine1 = required(input.address_line_1, "customer address line");
+  const city = required(input.city, "customer address city");
+  const state = required(input.state, "customer address state");
+  const postalCode = required(input.postal_code, "customer address postal code");
+  const params = new URLSearchParams({
+    placeName: addressLine1,
+    area: `${city}, ${state}`,
+    fullAddress: `${addressLine1}, ${city}, ${state} ${postalCode}`,
+    addressLine1,
+    city,
+    state,
+    postalCode,
+    lat: String(latitudeE7 / 10_000_000),
+    lng: String(longitudeE7 / 10_000_000),
+    mode: "new",
+  });
+  return `/--/onboarding/address-details?${params}`;
 }
 
 function materializeAndroidStep(value, identifiers) {
@@ -1077,8 +2567,8 @@ function scopeHeaders(run) {
   };
 }
 
-function terminalSuccess(state) {
-  return ["complete", "completed", "ready", "succeeded"].includes(state);
+export function terminalSuccess(state) {
+  return ["complete", "completed", "ready", "review_ready", "staged", "succeeded"].includes(state);
 }
 
 export function subtractFixedQuantity(value, decrement) {

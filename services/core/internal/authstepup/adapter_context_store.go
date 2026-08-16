@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -276,8 +277,16 @@ type adapterContextReplayEnvelope struct {
 
 func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, request AdapterContextRequest) (result AdapterContextResult, err error) {
 	started := time.Now()
+	failureStage := "dependencies"
 	defer func() {
 		result.Latency = time.Since(started)
+		if err != nil {
+			log.Printf(
+				"adapter context failed stage=%s class=%s",
+				failureStage,
+				customerDeviceBindingFailureClass(err),
+			)
+		}
 		if s != nil && s.Metrics != nil {
 			s.Metrics.ObserveAdapterContextValidation(result.Latency)
 		}
@@ -349,30 +358,36 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 	}
 	evidenceDecision := ValidateKratosEvidence(request.Evidence, policy)
 	if !evidenceDecision.Allowed {
+		failureStage = "denied_evidence_audit"
 		result, err = s.handleDeniedEvidence(ctx, request, evidenceDecision)
 		return result, err
 	}
 
+	failureStage = "actor_lookup"
 	actor, actorDecision, err := s.lookupActor(ctx, request.Evidence.KratosIdentityID)
 	if err != nil {
 		return AdapterContextResult{}, err
 	}
 	if !actorDecision.Allowed {
 		decision := adapterDecisionFromAuthorization(actorDecision)
+		failureStage = "actor_denial_audit"
 		if emitErr := s.emitIdentityAdapterEvent(ctx, EventAuthIdentityAdapterDenied, request, AuthContext{}, decision); emitErr != nil {
 			return AdapterContextResult{}, emitErr
 		}
 		return AdapterContextResult{Decision: decision}, nil
 	}
 
+	failureStage = "request_hash"
 	hash, err := s.requestHash(request, actor)
 	if err != nil {
 		return AdapterContextResult{}, err
 	}
+	failureStage = "idempotency_begin"
 	begin, err := s.beginIdempotency(ctx, request, actor, hash)
 	if err != nil {
 		return AdapterContextResult{}, err
 	}
+	failureStage = "replay_decode"
 	if replay, ok, err := adapterContextReplay(begin); ok || err != nil {
 		if err != nil {
 			return AdapterContextResult{}, err
@@ -382,9 +397,11 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 		return replay, nil
 	}
 	if begin.Outcome == idempotency.BeginKeyReuse {
+		failureStage = "idempotency_denial"
 		return s.idempotencyDenial(ctx, request, actor, begin.Outcome)
 	}
 	if begin.Outcome == idempotency.BeginInProgress {
+		failureStage = "idempotency_denial"
 		return s.idempotencyDenial(ctx, request, actor, begin.Outcome)
 	}
 
@@ -392,6 +409,7 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 	if proof.DeviceBindingID == "" {
 		proof.DeviceBindingID = request.DeviceBindingID
 	}
+	failureStage = "device_lookup"
 	device, deviceDecision, err := s.Store.LookupActiveDevice(ctx, actor, request.TenantID, proof)
 	if err != nil {
 		return AdapterContextResult{}, err
@@ -399,13 +417,16 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 	if !deviceDecision.Allowed {
 		decision := adapterDecisionFromAuthorization(deviceDecision)
 		authContext := s.authContext(request, actor, CapabilitySnapshot{}, DevicePosture{}, decision.DenialReason)
+		failureStage = "device_denial_audit"
 		if emitErr := s.emitIdentityAdapterEvent(ctx, EventAuthIdentityAdapterDenied, request, authContext, decision); emitErr != nil {
 			return AdapterContextResult{}, emitErr
 		}
 		result = AdapterContextResult{Context: authContext, Decision: decision}
+		failureStage = "device_denial_complete"
 		return result, s.completeIdempotency(ctx, request, result)
 	}
 
+	failureStage = "capability_snapshot"
 	capabilities, err := s.Store.CurrentCapabilitySnapshot(ctx, actor, request.TenantID)
 	if err != nil {
 		return AdapterContextResult{}, err
@@ -416,10 +437,12 @@ func (s *AdapterContextService) ValidateAdapterContext(ctx context.Context, requ
 		AuditEvent:      AuditEventIdentityAdapterAccepted,
 		SafeAuditFields: authContext.SafeAuditFields(),
 	}
+	failureStage = "accepted_audit"
 	if emitErr := s.emitAcceptedAndReconciled(ctx, request, authContext, decision); emitErr != nil {
 		return AdapterContextResult{}, emitErr
 	}
 	result = AdapterContextResult{Context: authContext, Decision: decision}
+	failureStage = "complete"
 	return result, s.completeIdempotency(ctx, request, result)
 }
 

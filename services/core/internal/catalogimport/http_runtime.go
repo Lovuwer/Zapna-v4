@@ -11,12 +11,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/api"
 	"github.com/zapna/core/internal/apiversioning"
 	"github.com/zapna/core/internal/authstepup"
@@ -929,7 +931,53 @@ func writeCatalogImportError(w http.ResponseWriter, requestID string, err error)
 		})
 		return
 	}
-	writeCatalogImportProblem(w, requestID, catalogImportProblemCode(err))
+	code := catalogImportProblemCode(err)
+	if code == "system.dependency_unready" {
+		sqlState := ""
+		reason := ""
+		var stateError interface{ SQLState() string }
+		if errors.As(err, &stateError) {
+			sqlState = stateError.SQLState()
+		}
+		var postgresError *pgconn.PgError
+		if errors.As(err, &postgresError) {
+			reason = safeCatalogPostgresReason(postgresError)
+		}
+		log.Printf(
+			"catalog import dependency failure request_id=%s error_type=%T sqlstate=%s reason=%s",
+			requestID,
+			err,
+			sqlState,
+			reason,
+		)
+	}
+	writeCatalogImportProblem(w, requestID, code)
+}
+
+func safeCatalogPostgresReason(err *pgconn.PgError) string {
+	if err == nil {
+		return ""
+	}
+	switch err.Message {
+	case "catalog identity canonical shape mismatch":
+		return "identity_canonical_shape"
+	case "catalog identity disposition shape mismatch":
+		return "identity_disposition_shape"
+	case "catalog identity binding hash mismatch":
+		return "identity_binding_hash"
+	case "catalog import identity hash forbidden for state":
+		return "identity_hash_state"
+	case "catalog import identity hash immutable after apply":
+		return "identity_hash_immutable"
+	case "catalog import identity binding set incomplete":
+		return "identity_binding_set_incomplete"
+	case "catalog import identity approval tuple mismatch":
+		return "identity_approval_tuple"
+	}
+	if err.ConstraintName != "" {
+		return "constraint:" + err.ConstraintName
+	}
+	return ""
 }
 
 func catalogImportProblemCode(err error) string {

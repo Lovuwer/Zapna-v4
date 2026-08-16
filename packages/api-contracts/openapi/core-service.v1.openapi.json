@@ -7953,6 +7953,17 @@
             "maxLength": 160,
             "type": "string"
           },
+          "category_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "type": "string"
+          },
+          "category_name": {
+            "maxLength": 240,
+            "minLength": 1,
+            "type": "string"
+          },
           "display_name": {
             "maxLength": 240,
             "minLength": 1,
@@ -8020,6 +8031,12 @@
             "type": "string",
             "x-zapna-enum-mode": "closed"
           },
+          "stock_snapshot_id": {
+            "format": "uuid",
+            "maxLength": 36,
+            "minLength": 36,
+            "type": "string"
+          },
           "stock_state": {
             "enum": [
               "unknown",
@@ -8030,6 +8047,11 @@
             ],
             "type": "string",
             "x-zapna-enum-mode": "closed"
+          },
+          "stock_version": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
           },
           "unit_of_measure": {
             "maxLength": 32,
@@ -8045,6 +8067,8 @@
         "required": [
           "listing_id",
           "product_id",
+          "category_id",
+          "category_name",
           "display_name",
           "pack_size",
           "unit_of_measure",
@@ -22523,12 +22547,11 @@
             }
           },
           {
-            "description": "Fresh V2-026 step-up proof for this protected mutation.",
+            "description": "Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session.",
             "in": "header",
             "name": "X-Step-Up-Token",
-            "required": true,
             "schema": {
-              "description": "Fresh V2-026 step-up proof for this protected mutation.",
+              "description": "Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session.",
               "type": "string"
             }
           },
@@ -22961,12 +22984,11 @@
             }
           },
           {
-            "description": "Fresh V2-026 step-up proof for this protected mutation.",
+            "description": "Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session.",
             "in": "header",
             "name": "X-Step-Up-Token",
-            "required": true,
             "schema": {
-              "description": "Fresh V2-026 step-up proof for this protected mutation.",
+              "description": "Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session.",
               "type": "string"
             }
           },

@@ -1,4 +1,5 @@
 import type { ZapnaApiClient } from '@zapna/api-client-ts';
+import * as ExpoCrypto from 'expo-crypto';
 
 export interface CustomerLocationSuggestion {
   placeId: string;
@@ -48,27 +49,53 @@ export class CustomerLocationApiError extends Error {
   }
 }
 
+export type CustomerLocationSafeFailureCode =
+  | 'customer_location_client_unavailable'
+  | 'customer_location_random_unavailable'
+  | 'customer_location_transport_failed'
+  | 'customer_location_api_rejected'
+  | 'customer_location_unknown';
+
 type ErrorEnvelope = {
   code?: unknown;
   retryable?: unknown;
 };
 
 function secureRandomUUID(): string {
-  if (!globalThis.crypto?.randomUUID) {
+  let bytes: Uint8Array;
+  try {
+    bytes = ExpoCrypto.getRandomValues(new Uint8Array(16));
+  } catch {
     throw new CustomerLocationApiError(
-      'customer_location_secure_random_unavailable',
+      'customer_location_random_unavailable',
       false,
     );
   }
-  return globalThis.crypto.randomUUID();
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0'));
+  return [
+    hex.slice(0, 4).join(''),
+    hex.slice(4, 6).join(''),
+    hex.slice(6, 8).join(''),
+    hex.slice(8, 10).join(''),
+    hex.slice(10, 16).join(''),
+  ].join('-');
 }
 
 async function resolveClient(
   supplied?: ZapnaApiClient,
 ): Promise<ZapnaApiClient> {
   if (supplied) return supplied;
-  const { getCustomerAppApiClient } = await import('../api-client');
-  return getCustomerAppApiClient();
+  try {
+    const { getCustomerAppApiClient } = await import('../api-client');
+    return getCustomerAppApiClient();
+  } catch {
+    throw new CustomerLocationApiError(
+      'customer_location_client_unavailable',
+      true,
+    );
+  }
 }
 
 function locationError(error: unknown): CustomerLocationApiError {
@@ -81,6 +108,36 @@ function locationError(error: unknown): CustomerLocationApiError {
   );
 }
 
+export function customerLocationSafeFailureCode(
+  error: unknown,
+): CustomerLocationSafeFailureCode {
+  if (!(error instanceof CustomerLocationApiError)) {
+    return 'customer_location_unknown';
+  }
+  switch (error.code) {
+    case 'customer_location_client_unavailable':
+    case 'customer_location_random_unavailable':
+    case 'customer_location_transport_failed':
+      return error.code;
+    default:
+      return 'customer_location_api_rejected';
+  }
+}
+
+async function locationPost<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof CustomerLocationApiError) throw error;
+    throw new CustomerLocationApiError(
+      'customer_location_transport_failed',
+      true,
+    );
+  }
+}
+
 export function createLocationSearchSession(): string {
   return secureRandomUUID();
 }
@@ -91,20 +148,22 @@ export async function autocompleteCustomerLocations(
   options: CustomerLocationRequestOptions = {},
 ): Promise<CustomerLocationSuggestion[]> {
   const client = await resolveClient(options.client);
-  const { data, error } = await client.POST(
-    '/v1/customer/locations/autocomplete',
-    {
-      params: {
-        header: {
-          'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+  const { data, error } = await locationPost(() =>
+    client.POST(
+      '/v1/customer/locations/autocomplete',
+      {
+        params: {
+          header: {
+            'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+          },
         },
+        body: {
+          query: query.trim(),
+          session_token: sessionToken,
+        },
+        signal: options.signal,
       },
-      body: {
-        query: query.trim(),
-        session_token: sessionToken,
-      },
-      signal: options.signal,
-    },
+    ),
   );
   if (error || !data) throw locationError(error);
   return data.data.suggestions.map((suggestion) => ({
@@ -122,20 +181,22 @@ export async function getCustomerLocationPlaceDetails(
   options: CustomerLocationRequestOptions = {},
 ): Promise<CustomerResolvedLocation> {
   const client = await resolveClient(options.client);
-  const { data, error } = await client.POST(
-    '/v1/customer/locations/place-details',
-    {
-      params: {
-        header: {
-          'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+  const { data, error } = await locationPost(() =>
+    client.POST(
+      '/v1/customer/locations/place-details',
+      {
+        params: {
+          header: {
+            'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+          },
         },
+        body: {
+          place_id: placeId,
+          session_token: sessionToken,
+        },
+        signal: options.signal,
       },
-      body: {
-        place_id: placeId,
-        session_token: sessionToken,
-      },
-      signal: options.signal,
-    },
+    ),
   );
   if (error || !data) throw locationError(error);
   return resolvedLocation(data.data);
@@ -147,20 +208,22 @@ export async function reverseGeocodeCustomerLocation(
   options: CustomerLocationRequestOptions = {},
 ): Promise<CustomerResolvedLocation> {
   const client = await resolveClient(options.client);
-  const { data, error } = await client.POST(
-    '/v1/customer/locations/reverse-geocode',
-    {
-      params: {
-        header: {
-          'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+  const { data, error } = await locationPost(() =>
+    client.POST(
+      '/v1/customer/locations/reverse-geocode',
+      {
+        params: {
+          header: {
+            'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+          },
         },
+        body: {
+          latitude_e7: Math.round(latitude * 10_000_000),
+          longitude_e7: Math.round(longitude * 10_000_000),
+        },
+        signal: options.signal,
       },
-      body: {
-        latitude_e7: Math.round(latitude * 10_000_000),
-        longitude_e7: Math.round(longitude * 10_000_000),
-      },
-      signal: options.signal,
-    },
+    ),
   );
   if (error || !data) throw locationError(error);
   return resolvedLocation(data.data);
@@ -180,24 +243,26 @@ export async function confirmCustomerAddress(
   options: CustomerLocationRequestOptions = {},
 ): Promise<ConfirmedCustomerAddress> {
   const client = await resolveClient(options.client);
-  const { data, error } = await client.POST('/v1/customer/addresses/confirm', {
-    params: {
-      header: {
-        'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+  const { data, error } = await locationPost(() =>
+    client.POST('/v1/customer/addresses/confirm', {
+      params: {
+        header: {
+          'Idempotency-Key': options.idempotencyKey ?? secureRandomUUID(),
+        },
       },
-    },
-    body: {
-      label: input.label,
-      address_line_1: input.addressLine1,
-      ...(input.addressLine2 ? { address_line_2: input.addressLine2 } : {}),
-      city: input.city,
-      state: input.state,
-      postal_code: input.postalCode,
-      latitude_e7: Math.round(input.latitude * 10_000_000),
-      longitude_e7: Math.round(input.longitude * 10_000_000),
-    },
-    signal: options.signal,
-  });
+      body: {
+        label: input.label,
+        address_line_1: input.addressLine1,
+        ...(input.addressLine2 ? { address_line_2: input.addressLine2 } : {}),
+        city: input.city,
+        state: input.state,
+        postal_code: input.postalCode,
+        latitude_e7: Math.round(input.latitude * 10_000_000),
+        longitude_e7: Math.round(input.longitude * 10_000_000),
+      },
+      signal: options.signal,
+    }),
+  );
   if (error || !data) throw locationError(error);
   return {
     addressId: data.data.address_id,

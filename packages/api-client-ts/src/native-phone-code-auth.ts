@@ -32,15 +32,27 @@ export type ZapnaNativePhoneCodeErrorCode =
   | "expired"
   | "provider_unavailable";
 
+export type ZapnaNativePhoneCodeFailureStage =
+  | "runtime_platform"
+  | "secure_random_uuid"
+  | "secure_random_bytes"
+  | "send_response";
+
 export class ZapnaNativePhoneCodeError extends Error {
   readonly code: ZapnaNativePhoneCodeErrorCode;
   readonly retryable: boolean;
+  readonly failureStage?: ZapnaNativePhoneCodeFailureStage;
 
-  constructor(code: ZapnaNativePhoneCodeErrorCode, retryable: boolean) {
+  constructor(
+    code: ZapnaNativePhoneCodeErrorCode,
+    retryable: boolean,
+    failureStage?: ZapnaNativePhoneCodeFailureStage,
+  ) {
     super(code);
     this.name = "ZapnaNativePhoneCodeError";
     this.code = code;
     this.retryable = retryable;
+    this.failureStage = failureStage;
   }
 }
 
@@ -97,13 +109,11 @@ export async function startZapnaNativePhoneCode(input: {
   const sendIdempotencyKey = randomUUID();
   const verificationIdempotencyKey = randomUUID();
   const proofSecret = (input.randomBytes ?? secureRandomBytes)(32);
-  if (
-    !safeUUID(sendIdempotencyKey) ||
-    !safeUUID(verificationIdempotencyKey) ||
-    !(proofSecret instanceof Uint8Array) ||
-    proofSecret.length !== 32
-  ) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+  if (!safeUUID(sendIdempotencyKey) || !safeUUID(verificationIdempotencyKey)) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true, "secure_random_uuid");
+  }
+  if (!(proofSecret instanceof Uint8Array) || proofSecret.length !== 32) {
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true, "secure_random_bytes");
   }
   const deviceBindingProof =
     `v1:${verificationIdempotencyKey}:${base64Url(proofSecret)}`;
@@ -123,7 +133,7 @@ export async function startZapnaNativePhoneCode(input: {
     !safeFlowRef(data.proof_flow_ref) ||
     !validExpiresInSeconds(data.expires_in_seconds)
   ) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", true);
+    throw new ZapnaNativePhoneCodeError("provider_unavailable", true, "send_response");
   }
   return {
     flowId: data.proof_flow_ref,
@@ -349,12 +359,20 @@ function secureRandomBytes(size: number): Uint8Array {
 }
 
 function base64Url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return globalThis.btoa(binary)
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let encoded = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index];
+    const second = bytes[index + 1] ?? 0;
+    const third = bytes[index + 2] ?? 0;
+    encoded += alphabet[first >> 2];
+    encoded += alphabet[((first & 0x03) << 4) | (second >> 4)];
+    if (index + 1 < bytes.length) {
+      encoded += alphabet[((second & 0x0f) << 2) | (third >> 6)];
+    }
+    if (index + 2 < bytes.length) encoded += alphabet[third & 0x3f];
+  }
+  return encoded;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

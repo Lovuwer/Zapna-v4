@@ -2,7 +2,6 @@ package orderroot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -348,15 +347,23 @@ func (repository *PostgresCheckoutRepository) PreviewStarted(
 	if err != nil {
 		return CheckoutQuoteResult{}, classifyCheckoutPostgresError(err)
 	}
-	windowSnapshot, err := json.Marshal(map[string]any{
-		"slot_id":   window.SlotID,
-		"starts_at": window.StartsAt,
-		"ends_at":   window.EndsAt,
-		"mode":      "delivery",
-		"version":   window.Version,
-	})
+	var windowSnapshot []byte
+	err = tx.QueryRow(ctx, `
+		SELECT pg_catalog.jsonb_build_object(
+		  'slot_id', $1::uuid,
+		  'starts_at', $2::timestamptz,
+		  'ends_at', $3::timestamptz,
+		  'mode', 'delivery',
+		  'version', $4::bigint
+		)
+	`,
+		window.SlotID,
+		window.StartsAt,
+		window.EndsAt,
+		window.Version,
+	).Scan(&windowSnapshot)
 	if err != nil {
-		return CheckoutQuoteResult{}, ErrCheckoutUnavailable
+		return CheckoutQuoteResult{}, classifyCheckoutPostgresError(err)
 	}
 
 	result := CheckoutQuoteResult{

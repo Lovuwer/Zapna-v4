@@ -110,6 +110,9 @@ type OperatorCatalogResponse struct {
 type OperatorCatalogListing struct {
 	ListingID         string `json:"listing_id"`
 	ProductID         string `json:"product_id"`
+	CategoryID        string `json:"category_id"`
+	CategoryName      string `json:"category_name"`
+	StockSnapshotID   string `json:"stock_snapshot_id,omitempty"`
 	DisplayName       string `json:"display_name"`
 	Brand             string `json:"brand,omitempty"`
 	PackSize          string `json:"pack_size"`
@@ -124,6 +127,7 @@ type OperatorCatalogListing struct {
 	Status            string `json:"status"`
 	IsOrderable       bool   `json:"is_orderable"`
 	Version           int64  `json:"version"`
+	StockVersion      int64  `json:"stock_version,omitempty"`
 	SourceImportRunID string `json:"source_import_run_id"`
 }
 
@@ -467,9 +471,15 @@ type operatorCatalogProductState struct {
 	ImageUploadID *string `json:"image_upload_id"`
 }
 
+type operatorCatalogCategoryState struct {
+	CategoryID  string `json:"category_id"`
+	DisplayName string `json:"display_name"`
+}
+
 type operatorCatalogListingState struct {
 	ListingID         string `json:"listing_id"`
 	ProductID         string `json:"product_id"`
+	CategoryID        string `json:"category_id"`
 	MRPPaise          *int32 `json:"mrp_paise"`
 	SellingPricePaise *int32 `json:"selling_price_paise"`
 	IsOrderable       bool   `json:"is_orderable"`
@@ -480,12 +490,15 @@ type operatorCatalogListingState struct {
 }
 
 type operatorCatalogStockState struct {
+	StockSnapshotID   string      `json:"stock_snapshot_id"`
 	ListingID         string      `json:"listing_id"`
 	QuantityAvailable json.Number `json:"quantity_available"`
 	StockState        string      `json:"stock_state"`
+	Version           int64       `json:"version"`
 }
 
 func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorCatalogListing, error) {
+	categories := make(map[string]operatorCatalogCategoryState)
 	products := make(map[string]operatorCatalogProductState)
 	listings := make([]operatorCatalogListingState, 0)
 	stocks := make(map[string]operatorCatalogStockState)
@@ -493,6 +506,13 @@ func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorC
 		decoder := json.NewDecoder(strings.NewReader(row.Payload))
 		decoder.UseNumber()
 		switch row.Kind {
+		case "category":
+			var value operatorCatalogCategoryState
+			if err := decoder.Decode(&value); err != nil || value.CategoryID != row.ID ||
+				!api.IsUUID(value.CategoryID) || strings.TrimSpace(value.DisplayName) == "" {
+				return nil, errors.New("operator catalog category state invalid")
+			}
+			categories[value.CategoryID] = value
 		case "product":
 			var value operatorCatalogProductState
 			if err := decoder.Decode(&value); err != nil || value.ProductID != row.ID || !api.IsUUID(value.ProductID) {
@@ -502,7 +522,8 @@ func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorC
 		case "listing":
 			var value operatorCatalogListingState
 			if err := decoder.Decode(&value); err != nil || value.ListingID != row.ID ||
-				!api.IsUUID(value.ListingID) || !api.IsUUID(value.ProductID) || value.Version < 1 ||
+				!api.IsUUID(value.ListingID) || !api.IsUUID(value.ProductID) || !api.IsUUID(value.CategoryID) ||
+				value.Version < 1 ||
 				!knownListingStatus(ListingStatus(value.Status)) ||
 				!PrimaryImageState(value.PrimaryImageState).Valid() {
 				return nil, errors.New("operator catalog listing state invalid")
@@ -510,7 +531,8 @@ func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorC
 			listings = append(listings, value)
 		case "stock":
 			var value operatorCatalogStockState
-			if err := decoder.Decode(&value); err != nil || value.ListingID != row.ID || !api.IsUUID(value.ListingID) {
+			if err := decoder.Decode(&value); err != nil || value.ListingID != row.ID ||
+				!api.IsUUID(value.ListingID) || !api.IsUUID(value.StockSnapshotID) || value.Version < 1 {
 				return nil, errors.New("operator catalog stock state invalid")
 			}
 			stocks[value.ListingID] = value
@@ -523,8 +545,13 @@ func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorC
 		if !ok || strings.TrimSpace(product.DisplayName) == "" {
 			return nil, errors.New("operator catalog product state missing")
 		}
+		category, ok := categories[listing.CategoryID]
+		if !ok || strings.TrimSpace(category.DisplayName) == "" {
+			return nil, errors.New("operator catalog category state missing")
+		}
 		row := OperatorCatalogListing{
-			ListingID: listing.ListingID, ProductID: listing.ProductID,
+			ListingID: listing.ListingID, ProductID: listing.ProductID, CategoryID: listing.CategoryID,
+			CategoryName: category.DisplayName,
 			DisplayName: product.DisplayName, PackSize: product.PackSize,
 			UnitOfMeasure: product.UnitOfMeasure, MRPPaise: listing.MRPPaise,
 			SellingPricePaise: listing.SellingPricePaise,
@@ -548,6 +575,8 @@ func operatorCatalogListings(rows []coredb.CatalogPublishStateItem) ([]OperatorC
 			}
 			row.AvailableStock = strconv.FormatFloat(quantity, 'f', 3, 64)
 			row.StockState = stock.StockState
+			row.StockSnapshotID = stock.StockSnapshotID
+			row.StockVersion = stock.Version
 		}
 		result = append(result, row)
 	}

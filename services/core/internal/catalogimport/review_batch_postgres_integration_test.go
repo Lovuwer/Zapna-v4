@@ -37,6 +37,29 @@ func TestReviewBatchIntegrationIsAtomicReplayableAndRollsBackOnAuditFailure(t *t
 	if !reflect.DeepEqual(replayed, result) {
 		t.Fatalf("review batch replay = %#v, want %#v", replayed, result)
 	}
+	refreshed, err := service.Preview(ctx, scope, PreviewQuery{ImportRunID: command.ImportRunID, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refreshed.Rows) != 1 {
+		t.Fatalf("review batch refreshed rows = %d, want one", len(refreshed.Rows))
+	}
+	reviewedAgain := command
+	reviewedAgain.ExpectedRunVersion = refreshed.RunVersion
+	reviewedAgain.ExpectedPreviewHash = refreshed.PreviewHash
+	reviewedAgain.AcceptedRows[0].ExpectedRowVersion = refreshed.Rows[0].DecisionVersion
+	reviewedAgain.AcceptedRows[0].ApprovedCandidate = refreshed.Rows[0].Candidate
+	reviewedAgain.IdempotencyKey = "review-batch-replace-" + command.ImportRunID
+	replaced, err := service.ReviewBatch(ctx, scope, reviewedAgain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced.AcceptedCount != 1 || replaced.RejectedCount != 0 ||
+		replaced.RunVersion != reviewedAgain.ExpectedRunVersion+2 ||
+		!validSHA256Digest(replaced.DecisionSetHash) ||
+		!validSHA256Digest(replaced.IdentityBindingSetHash) {
+		t.Fatalf("replacement review batch result = %#v", replaced)
+	}
 	changed := command
 	changed.AcceptedRows = nil
 	_, err = service.ReviewBatch(ctx, scope, changed)

@@ -55,7 +55,6 @@ test("preserves deferred route sources outside the Expo route tree", () => {
     deferred.map((route) => route.donor_path).sort(),
     [
       "app/(tabs)/reorder.tsx",
-      "app/onboarding/notifications.tsx",
       "app/wishlist.tsx",
     ],
   );

@@ -133,7 +133,10 @@ export function createNativeSecureAuthStorage(adapter: NativeSecureAuthStorageAd
     },
     getZapnaDeviceBindingProof: () => adapter.getItemAsync(deviceBindingProofKey),
     async storeZapnaDeviceBindingProof(proof: string) {
-      await adapter.setItemAsync(deviceBindingProofKey, proof, deviceSecretSecureOptions);
+      // This proof is read for every authenticated API call. Keep it encrypted
+      // and device-only, but do not require an interactive biometric ceremony
+      // to establish or resume an ordinary app session.
+      await adapter.setItemAsync(deviceBindingProofKey, proof, sessionSecureOptions);
     },
     async clearAuthSession() {
       await Promise.all([

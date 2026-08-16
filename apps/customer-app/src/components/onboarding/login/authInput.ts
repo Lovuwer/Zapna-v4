@@ -15,6 +15,19 @@ export function normaliseOtpDigits(value: string): string {
   return value.replace(DIGITS_ONLY, '').slice(0, 6);
 }
 
+export function otpSubmissionDecision(
+  submittedCode: string | null,
+  nextCode: string
+): { submittedCode: string | null; shouldVerify: boolean } {
+  if (nextCode.length < 6) {
+    return { submittedCode: null, shouldVerify: false };
+  }
+  if (nextCode === submittedCode) {
+    return { submittedCode, shouldVerify: false };
+  }
+  return { submittedCode: nextCode, shouldVerify: true };
+}
+
 /** Formats the resend clock without letting the value spill into a non-zero-padded state. */
 export function formatOtpCountdown(totalSeconds: number): string {
   const remaining = Math.max(0, Math.floor(totalSeconds));

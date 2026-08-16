@@ -228,6 +228,7 @@ export function HomeHeader({
         </Pressable>
 
         <Pressable
+          testID="golden-customer-open-account"
           onPress={() => {
             hapticTap();
             router.push('/account' as Href);

@@ -14,7 +14,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OtpCodeField, OTP_CODE_LENGTH } from './OtpCodeField';
 import { PrimaryButton } from './PrimaryButton';
 import { EditSquare } from './icons';
-import { formatOtpCountdown, normaliseOtpDigits } from './login/authInput';
+import {
+  formatOtpCountdown,
+  normaliseOtpDigits,
+  otpSubmissionDecision,
+} from './login/authInput';
 import { hapticSuccess, hapticTick } from '../../lib/haptics';
 import { tokens } from '../../theme/tokens';
 
@@ -30,7 +34,7 @@ interface OtpVerificationProps {
   onEditNumber: () => void;
   verifyCode: (code: string) => Promise<
     | { status: 'success' }
-    | { status: 'error'; message: string }
+    | { status: 'error'; message: string; failureStage?: string }
   >;
   resendCode: () => Promise<void>;
   onVerified: () => void;
@@ -57,9 +61,11 @@ export function OtpVerification({
   const inputRef = useRef<TextInput>(null);
   const mounted = useRef(true);
   const verifying = useRef(false);
+  const submittedCode = useRef<string | null>(null);
   const [code, setCode] = useState('');
   const [remaining, setRemaining] = useState(RESEND_SECONDS);
   const [error, setError] = useState<string | null>(null);
+  const [errorStage, setErrorStage] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const reduceMotion = useReducedMotion();
   const shake = useSharedValue(0);
@@ -78,8 +84,9 @@ export function OtpVerification({
   /** A rejected code empties the slots once the shake lands, so the caret is back at
    *  slot 1 and the next keystroke re-enters instead of fighting `maxLength`. */
   const reject = useCallback(
-    (message: string) => {
+    (message: string, failureStage?: string) => {
       setError(message);
+      setErrorStage(failureStage ?? null);
       hapticTick();
       if (reduceMotion) {
         setCode('');
@@ -116,7 +123,7 @@ export function OtpVerification({
         return;
       }
 
-      reject(result.message);
+      reject(result.message, result.failureStage);
     },
     [reject, verifyCode]
   );
@@ -143,14 +150,18 @@ export function OtpVerification({
       for (let index = code.length; index < next.length; index += 1) hapticTick();
     }
     setError(null);
+    setErrorStage(null);
     setCode(next);
-    if (next.length === OTP_CODE_LENGTH) void verify(next);
+    const submission = otpSubmissionDecision(submittedCode.current, next);
+    submittedCode.current = submission.submittedCode;
+    if (submission.shouldVerify) void verify(next);
   };
 
   const resend = async () => {
     if (remaining !== 0) return;
     setCode('');
     setError(null);
+    setErrorStage(null);
     inputRef.current?.focus();
     try {
       await resendCode();
@@ -236,6 +247,7 @@ export function OtpVerification({
 
           {error ? (
             <Text
+              testID={errorStage ? `golden-customer-verify-error-${errorStage}` : undefined}
               className="font-fig"
               accessibilityLiveRegion="polite"
               style={{

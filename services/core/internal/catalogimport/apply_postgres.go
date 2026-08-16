@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -169,7 +170,8 @@ func (transaction *postgresApplyTransaction) LockApprovedInput(ctx context.Conte
 		return err
 	}
 	transaction.locked = locked
-	if !validApplyLock(transaction.command, locked, transaction.scope.ActorID) {
+	if !validApplyLock(transaction.command, locked, transaction.scope.ActorID, transaction.store.approvalPolicy) {
+		log.Printf("catalog_import_apply rejected phase=approved_lock")
 		return stalePreviewProblem()
 	}
 	transaction.run, err = transaction.queries.GetCatalogImportRun(ctx, transaction.tx, db.GetCatalogImportRunParams{
@@ -192,17 +194,21 @@ func (transaction *postgresApplyTransaction) LockApprovedInput(ctx context.Conte
 	}
 	transaction.approvedRows, transaction.bindings = rows, bindings
 	if int32(len(rows)) != locked.EvidenceApprovedRowCount {
+		log.Printf("catalog_import_apply rejected phase=approved_row_count")
 		return stalePreviewProblem()
 	}
 	bindingSetRunVersion, err := applyBindingSetRunVersion(locked.EvidenceImportRunVersion)
 	if err != nil {
+		log.Printf("catalog_import_apply rejected phase=binding_set_version")
 		return err
 	}
 	if err := validateApplyIdentityRows(transaction.scope, transaction.command, bindingSetRunVersion, rows, bindings); err != nil {
+		log.Printf("catalog_import_apply rejected phase=identity_rows")
 		return err
 	}
 	if transaction.run.State == string(ImportRunApplying) {
 		if transaction.command.ExpectedAttemptFenceDigest == "" || transaction.command.ExpectedAttemptFenceDigest != locked.AttemptFenceDigest {
+			log.Printf("catalog_import_apply rejected phase=recovery_fence")
 			return stalePreviewProblem()
 		}
 		transaction.applyingVersion = transaction.run.Version
@@ -210,6 +216,7 @@ func (transaction *postgresApplyTransaction) LockApprovedInput(ctx context.Conte
 	}
 	applying, err := transaction.transitionRun(ctx, ImportRunApplying, transaction.run.Version)
 	if err != nil {
+		log.Printf("catalog_import_apply rejected phase=transition_applying")
 		return err
 	}
 	transaction.applyingVersion = applying.Version
@@ -486,7 +493,7 @@ func (transaction *postgresApplyTransaction) SealResponse(ctx context.Context) (
 	return sealed, nil
 }
 
-func validApplyLock(command ApprovedImportCommand, locked db.LockCatalogImportApprovalAndPendingApplyRow, actorID string) bool {
+func validApplyLock(command ApprovedImportCommand, locked db.LockCatalogImportApprovalAndPendingApplyRow, actorID string, approvalPolicy ApprovalPolicy) bool {
 	validRunState := locked.State == string(ImportRunApproved) || locked.State == string(ImportRunApplying)
 	if locked.State == string(ImportRunApplying) && (command.ExpectedAttemptFenceDigest == "" || command.ExpectedAttemptFenceDigest != locked.AttemptFenceDigest) {
 		return false
@@ -501,6 +508,8 @@ func validApplyLock(command ApprovedImportCommand, locked db.LockCatalogImportAp
 			locked.EvidenceImportRunVersion == locked.ApplyImportRunVersion &&
 			locked.ApplyImportRunVersion < int64(command.ExpectedRunVersion)
 	}
+	validOperatorSeparation := approvalPolicy.AllowCreatorApproval ||
+		(locked.ApprovedByActorID.String != actorID && locked.EvidenceApprovedByActorID != actorID)
 	return validRunState && locked.ApplyState == "pending" &&
 		locked.ImportRunVersion == int64(command.ExpectedRunVersion) && locked.ApplyVersion == int64(command.ExpectedApplyVersion) &&
 		locked.PreviewHash.Valid && locked.PreviewHash.String == command.PreviewHash &&
@@ -521,7 +530,7 @@ func validApplyLock(command ApprovedImportCommand, locked db.LockCatalogImportAp
 		locked.ApprovedByActorID.Valid && locked.ApprovedByActorID.String == locked.EvidenceApprovedByActorID &&
 		locked.ApplyAppliedByActorID == catalogApplyServiceActorID &&
 		locked.ApplyAppliedByActorID != locked.ApprovedByActorID.String &&
-		locked.ApprovedByActorID.String != actorID && locked.EvidenceApprovedByActorID != actorID &&
+		validOperatorSeparation &&
 		locked.ApprovedAt.Valid && locked.EvidenceApprovedAt.Valid && locked.ApprovedAt.Time.Equal(locked.EvidenceApprovedAt.Time)
 }
 

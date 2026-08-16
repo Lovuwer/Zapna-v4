@@ -95,7 +95,12 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 	replayEvent := verifyEvent
 	replayEvent.EventID = integrationUUID(runID, 160)
 	replayEvent.RequestID = integrationUUID(runID, 161)
-	if err := store.RecordOTPVerifiedHandoff(ctx, handoff, replayEvent); err != nil {
+	refreshedSessionID := "zs_55555555-66666666-77777777-88888888"
+	refreshedHandoff := handoff
+	refreshedHandoff.SessionID = refreshedSessionID
+	refreshedHandoff.VerifiedAt = now.Add(2 * time.Minute)
+	refreshedHandoff.ExpiresAt = now.Add(7 * time.Minute)
+	if err := store.RecordOTPVerifiedHandoff(ctx, refreshedHandoff, replayEvent); err != nil {
 		t.Fatalf("RecordOTPVerifiedHandoff exact replay: %v", err)
 	}
 	mismatchedHandoff := handoff
@@ -128,7 +133,7 @@ func TestDecisionStoreIntegrationRecordsVerifiedHandoff(t *testing.T) {
 		`, proofFlowRefHash).Scan(&actorType, &sessionRef, &handoffTenantID, &verifyIdempotencyKeyHash); err != nil {
 			return err
 		}
-		if actorType != string(ActorTypeCustomer) || sessionRef != sessionID {
+		if actorType != string(ActorTypeCustomer) || sessionRef != refreshedSessionID {
 			return fmt.Errorf("verified handoff row actor_type=%q session=%q", actorType, sessionRef)
 		}
 		if handoffTenantID != storeTestTenantA {

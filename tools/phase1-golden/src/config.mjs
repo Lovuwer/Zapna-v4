@@ -50,6 +50,7 @@ export async function loadConfig(configPath, cli) {
   if (!path.isAbsolute(config.private_root ?? "")) throw new Error("config.private_root must be absolute");
   if (!/^https?:\/\//.test(config.api_origin ?? "")) throw new Error("config.api_origin must be an HTTP(S) origin");
   const tls = validateTunnelTLS(config.tls);
+  const android = validateAndroid(config.android, deviceMode);
   runtimeIdentity(config.runtime);
   if (
     typeof config.deployment?.expected_repo_digest === "string"
@@ -89,8 +90,28 @@ export async function loadConfig(configPath, cli) {
     device_mode: deviceMode,
     device: cli.device ?? config.device ?? "zapna_pixel",
     authority,
+    android,
     tls,
     config_path: configPath,
+  };
+}
+
+function validateAndroid(android, deviceMode) {
+  if (deviceMode !== "android") return android;
+  if (!android || typeof android !== "object") throw new Error("config.android is required in Android mode");
+  const bridge = android.bridge;
+  if (!bridge || typeof bridge !== "object") throw new Error("config.android.bridge is required in Android mode");
+  if (bridge.host !== "127.0.0.1") throw new Error("config.android.bridge.host must be loopback");
+  if (!Number.isInteger(bridge.port) || bridge.port < 1024 || bridge.port > 65535) {
+    throw new Error("config.android.bridge.port must be an unprivileged TCP port");
+  }
+  if (android.app_api_origin !== `http://10.0.2.2:${bridge.port}`) {
+    throw new Error("config.android.app_api_origin must target the loopback Android bridge");
+  }
+  return {
+    ...android,
+    bridge: { host: bridge.host, port: bridge.port },
+    app_api_origin: android.app_api_origin,
   };
 }
 

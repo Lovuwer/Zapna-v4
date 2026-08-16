@@ -2990,7 +2990,7 @@ func TestAuthRateLimitFailsClosedWhenRequiredAuditUnavailable(t *testing.T) {
 	assertProblem(t, limited, http.StatusInternalServerError, "system.internal")
 }
 
-func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T) {
+func TestSessionContextRouteDelegatesDurableIdempotencyToService(t *testing.T) {
 	now := fixedHTTPTestNow()
 	tenantID := "22222222-2222-4222-8222-222222222222"
 	service := &fakeHTTPSessionService{
@@ -3004,10 +3004,11 @@ func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T
 			ExpiresAt:       now.Add(30 * time.Minute),
 		},
 	}
+	outerStore := &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()}
 	server := NewWithOptions(testBuildInfo(), Options{
 		Now:                    func() time.Time { return now },
 		SessionService:         service,
-		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyStore:       outerStore,
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
 	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
@@ -3019,29 +3020,14 @@ func TestSessionContextRouteUsesDurableIdempotencyReplayAndConflict(t *testing.T
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("first session context status = %d, want 200: %s", firstResponse.Code, firstResponse.Body.String())
 	}
-
-	replay := httptest.NewRequest(http.MethodPost, "/v1/auth/session/context", strings.NewReader(body))
-	replay.Header.Set(idempotency.Header, "session-context-route-replay")
-	replay.Header.Set("Authorization", "Bearer current-session-proof")
-	replayResponse := httptest.NewRecorder()
-	server.ServeHTTP(replayResponse, replay)
-	if replayResponse.Code != http.StatusOK ||
-		replayResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "true" ||
-		replayResponse.Header().Get("Idempotency-Replayed") != "true" {
-		t.Fatalf("session context replay response = %d headers=%q/%q body=%s", replayResponse.Code, replayResponse.Header().Get("X-Zapna-Idempotency-Replayed"), replayResponse.Header().Get("Idempotency-Replayed"), replayResponse.Body.String())
-	}
 	if service.contextCalls != 1 {
-		t.Fatalf("session context service calls = %d, want exactly one side effect", service.contextCalls)
+		t.Fatalf("session context service calls = %d, want 1", service.contextCalls)
 	}
-
-	conflict := httptest.NewRequest(http.MethodPost, "/v1/auth/session/context", strings.NewReader(`{"client_surface":"customer_app","device_binding_proof":"different-proof"}`))
-	conflict.Header.Set(idempotency.Header, "session-context-route-replay")
-	conflict.Header.Set("Authorization", "Bearer current-session-proof")
-	conflictResponse := httptest.NewRecorder()
-	server.ServeHTTP(conflictResponse, conflict)
-	assertProblem(t, conflictResponse, http.StatusConflict, "idempotency.key_reuse")
-	if service.contextCalls != 1 {
-		t.Fatalf("session context conflict service calls = %d, want still one", service.contextCalls)
+	if service.lastContext.IdempotencyKey != "session-context-route-replay" {
+		t.Fatalf("session context idempotency key = %q, want delegated key", service.lastContext.IdempotencyKey)
+	}
+	if len(outerStore.began) != 0 {
+		t.Fatalf("outer route idempotency began %#v, want handler-owned storage only", outerStore.began)
 	}
 }
 
@@ -3128,7 +3114,7 @@ func TestRouteIdempotencyUsesResolvedSecurityTenantAndActor(t *testing.T) {
 	}
 }
 
-func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T) {
+func TestSessionContextRouteDelegatesBearerEvidenceToService(t *testing.T) {
 	now := fixedHTTPTestNow()
 	tenantID := "22222222-2222-4222-8222-222222222222"
 	service := &fakeHTTPSessionService{
@@ -3145,7 +3131,7 @@ func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T
 	server := NewWithOptions(testBuildInfo(), Options{
 		Now:                    func() time.Time { return now },
 		SessionService:         service,
-		IdempotencyStore:       idempotency.NewMemoryStore(),
+		IdempotencyStore:       &capturingIdempotencyStore{MemoryStore: idempotency.NewMemoryStore()},
 		IdempotencyAuditWriter: &audit.MemoryWriter{},
 	})
 	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
@@ -3164,13 +3150,14 @@ func TestSessionContextIdempotencyDoesNotReplayAcrossBearerEvidence(t *testing.T
 	crossBearerResponse := httptest.NewRecorder()
 	server.ServeHTTP(crossBearerResponse, crossBearer)
 
-	assertProblem(t, crossBearerResponse, http.StatusConflict, "idempotency.key_reuse")
-	if crossBearerResponse.Header().Get("X-Zapna-Idempotency-Replayed") != "" ||
-		crossBearerResponse.Header().Get("Idempotency-Replayed") != "" {
-		t.Fatalf("cross-bearer request must not receive replay headers: %#v", crossBearerResponse.Header())
+	if crossBearerResponse.Code != http.StatusOK {
+		t.Fatalf("second delegated session context status = %d, want 200: %s", crossBearerResponse.Code, crossBearerResponse.Body.String())
 	}
-	if service.contextCalls != 1 {
-		t.Fatalf("session context service calls = %d, want still one", service.contextCalls)
+	if service.contextCalls != 2 {
+		t.Fatalf("session context service calls = %d, want both attempts delegated", service.contextCalls)
+	}
+	if service.lastContext.RawSessionEvidence != "Bearer current-session-proof-b" {
+		t.Fatalf("session context bearer evidence was not delegated to the service")
 	}
 }
 
@@ -4313,36 +4300,10 @@ func TestServerAuthSessionRoutesFailClosedWithoutConfiguredService(t *testing.T)
 	assertProblem(t, response, http.StatusServiceUnavailable, "auth.identity_adapter_unavailable")
 }
 
-func TestServerAuthSessionContextRequiresDurableIdempotencyStoreBeforeService(t *testing.T) {
-	service := &fakeHTTPSessionService{}
-	server := NewWithOptions(testBuildInfo(), Options{
-		Now:                    fixedHTTPTestNow,
-		Environment:            api.EnvironmentProduction,
-		SessionService:         service,
-		IdempotencyAuditWriter: &audit.MemoryWriter{},
-		CompatibilityStateResolver: compatibilityStateResolverFunc(func(context.Context, apiversioning.MobileHeaders, apiversioning.RouteContext, string) (apiversioning.CompatibilityState, error) {
-			return apiversioning.CompatibilityState{
-				Policy:     testHTTPCompatibilityPolicy(t, fixedHTTPTestNow()),
-				Registered: true,
-			}, nil
-		}),
-		MobileSurfaceRegistered: func(apiversioning.MobileHeaders, string) bool {
-			return true
-		},
-	})
-	body := `{"client_surface":"customer_app","device_binding_proof":"opaque-client-proof"}`
-	request := mobileHTTPRequest(http.MethodPost, "/v1/auth/session/context")
-	request.Body = io.NopCloser(strings.NewReader(body))
-	request.ContentLength = int64(len(body))
-	request.Header.Set(idempotency.Header, "session-context-no-durable-store")
-	request.Header.Set("Authorization", "Bearer current-session-proof")
-	response := httptest.NewRecorder()
-
-	server.ServeHTTP(response, request)
-
-	assertProblem(t, response, http.StatusInternalServerError, "system.internal")
-	if service.contextCalls != 0 {
-		t.Fatalf("session context service calls = %d, want 0 without durable idempotency store", service.contextCalls)
+func TestSessionContextHandlerOwnsDurableIdempotency(t *testing.T) {
+	record := routeRecordsByKey(api.RuntimeRouteRecords(testBuildInfo()))[routeKey(http.MethodPost, "/v1/auth/session/context")]
+	if !routeHandlerOwnsDurableIdempotency(record) {
+		t.Fatal("session context must own its durable idempotency transaction")
 	}
 }
 

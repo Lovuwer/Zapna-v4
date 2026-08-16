@@ -106,8 +106,28 @@ func TestRunCLIFailsClosedWithoutLeakingPrivateInputOrProviderDetail(t *testing.
 	}
 	if strings.Contains(stderr.String(), phone) ||
 		strings.Contains(stderr.String(), "private-token-value") ||
-		!strings.Contains(stderr.String(), "staff provisioning failed correlation_id=") {
+		!strings.Contains(stderr.String(), "staff provisioning failed reason=operation_unavailable correlation_id=") {
 		t.Fatalf("unsafe stderr = %q", stderr.String())
+	}
+}
+
+func TestProvisionFailureReasonIsAllowlisted(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{staffprovisioning.ErrInvalidRequest, "request_invalid"},
+		{staffprovisioning.ErrIdentityUnavailable, "identity_unavailable"},
+		{staffprovisioning.ErrConflict, "conflict"},
+		{staffprovisioning.ErrStoreUnavailable, "store_unavailable"},
+		{errors.New("private provider detail"), "operation_unavailable"},
+	}
+	for _, test := range tests {
+		if got := provisionFailureReason(test.err); got != test.want {
+			t.Fatalf("provisionFailureReason(%v) = %q, want %q", test.err, got, test.want)
+		}
 	}
 }
 

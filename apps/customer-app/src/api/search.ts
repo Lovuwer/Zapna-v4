@@ -77,7 +77,10 @@ export interface SearchResultsRequest extends SearchRequestOptions {
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw signal.reason ?? new DOMException('Request aborted', 'AbortError');
+    if (signal.reason !== undefined) throw signal.reason;
+    const error = new Error('Request aborted');
+    error.name = 'AbortError';
+    throw error;
   }
 }
 

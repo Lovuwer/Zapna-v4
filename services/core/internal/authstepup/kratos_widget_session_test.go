@@ -101,6 +101,14 @@ func TestKratosWidgetSessionIssuerCreatesOnlyAuthorizedCustomerIdentity(t *testi
 			_, _ = w.Write([]byte(`[]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/admin/identities":
 			created++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			metadata := body["metadata_public"].(map[string]any)
+			if metadata["zapna_actor_type"] != "customer" {
+				t.Fatalf("customer metadata = %#v", metadata)
+			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"` + identityID + `","schema_id":"zapna","state":"active","traits":{"phone":"+919876543210"},"metadata_public":{"zapna_actor_type":"customer"}}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/admin/identities/"+identityID:

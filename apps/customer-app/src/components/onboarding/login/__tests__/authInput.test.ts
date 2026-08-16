@@ -4,6 +4,7 @@ import {
   isValidIndianMobileNumber,
   normaliseOtpDigits,
   normalisePhoneDigits,
+  otpSubmissionDecision,
 } from '../authInput';
 
 describe('authentication input helpers', () => {
@@ -26,6 +27,23 @@ describe('authentication input helpers', () => {
 
   test('OTP input keeps at most six digits', () => {
     expect(normaliseOtpDigits('24 68-10123')).toBe('246810');
+  });
+
+  test('OTP input submits each completed code once until the field changes', () => {
+    const first = otpSubmissionDecision(null, '246810');
+    expect(first).toEqual({ submittedCode: '246810', shouldVerify: true });
+    expect(otpSubmissionDecision(first.submittedCode, '246810')).toEqual({
+      submittedCode: '246810',
+      shouldVerify: false,
+    });
+    expect(otpSubmissionDecision(first.submittedCode, '')).toEqual({
+      submittedCode: null,
+      shouldVerify: false,
+    });
+    expect(otpSubmissionDecision(null, '246810')).toEqual({
+      submittedCode: '246810',
+      shouldVerify: true,
+    });
   });
 
   test('resend countdown stays zero-padded in minutes and seconds', () => {

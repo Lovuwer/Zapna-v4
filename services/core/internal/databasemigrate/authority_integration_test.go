@@ -1325,7 +1325,9 @@ func TestAuthorityCutoverRejectsOwnerBootstrapDependencyACLDriftWithoutMutation(
 		statement string
 	}{
 		{"identity_missing_insert", `REVOKE INSERT ON TABLE public.auth_actor_identity FROM zapna_core_owner`},
-		{"identity_excess_select", `GRANT SELECT ON TABLE public.auth_actor_identity TO zapna_core_owner`},
+		{"identity_missing_select", `REVOKE SELECT ON TABLE public.auth_actor_identity FROM zapna_core_owner`},
+		{"device_binding_missing_insert", `REVOKE INSERT ON TABLE public.auth_device_binding FROM zapna_core_owner`},
+		{"device_binding_missing_select", `REVOKE SELECT ON TABLE public.auth_device_binding FROM zapna_core_owner`},
 		{"store_missing_insert", `REVOKE INSERT ON TABLE public.store FROM zapna_core_owner`},
 		{"store_excess_update", `GRANT UPDATE ON TABLE public.store TO zapna_core_owner`},
 	} {
@@ -1346,9 +1348,8 @@ func TestAuthorityCutoverUpgradesExactLegacyOwnerBootstrapDependencyACL(t *testi
 		t.Fatalf("establish cut-over fixture: %v", err)
 	}
 	execAuthorityAdmin(t, harness, `
-		REVOKE INSERT ON TABLE public.auth_actor_identity FROM zapna_core_owner;
-		REVOKE INSERT ON TABLE public.auth_actor_capability FROM zapna_core_owner;
-		REVOKE INSERT ON TABLE public.store FROM zapna_core_owner;
+		REVOKE SELECT ON TABLE public.auth_actor_identity FROM zapna_core_owner;
+		REVOKE SELECT, INSERT ON TABLE public.auth_device_binding FROM zapna_core_owner;
 	`)
 	if err := Cutover(context.Background(), harness.authorityConfig()); err != nil {
 		t.Fatalf("upgrade exact legacy owner-bootstrap dependency ACL: %v", err)
@@ -1541,6 +1542,50 @@ func TestAuthorityCutoverReattestsExactStoreSettingsConflictRepairHead(t *testin
 	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
 	if err := Cutover(ctx, config); err != nil {
 		t.Fatalf("reattest exact store-settings conflict repair head: %v", err)
+	}
+}
+
+func TestAuthorityCutoverReattestsExactCustomerAddressSetupPolicyHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		customerAddressSetupPolicyAuthorityHead,
+	); err != nil {
+		t.Fatalf("apply exact customer-address setup-policy head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-customer-address-setup-policy-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact customer-address setup-policy head: %v", err)
+	}
+}
+
+func TestAuthorityCutoverReattestsExactCustomerCartSetupPolicyHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		customerCartSetupPolicyAuthorityHead,
+	); err != nil {
+		t.Fatalf("apply exact customer-cart setup-policy head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-customer-cart-setup-policy-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact customer-cart setup-policy head: %v", err)
 	}
 }
 

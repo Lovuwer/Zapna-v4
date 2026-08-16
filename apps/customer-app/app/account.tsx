@@ -58,6 +58,7 @@ function OrderCard({ order, onReorder }: { order: Order; onReorder: (o: Order) =
 
   return (
     <Pressable
+      testID={`golden-customer-order-${order.id}`}
       onPress={() => {
         hapticTap();
         router.push(`/order/${order.id}`);

@@ -113,6 +113,13 @@ func (i *KratosWidgetSessionIssuer) IssueWidgetIdentitySession(
 			return WidgetIdentitySession{}, err
 		}
 	}
+	if request.Account.ActorType != ActorTypeCustomer {
+		var bound bool
+		identity, bound = bindWidgetIdentityAccountMetadata(identity, request.Account)
+		if !bound {
+			return WidgetIdentitySession{}, ErrKratosWidgetSessionUnavailable
+		}
+	}
 	if !widgetIdentityMatchesAccount(identity, request.Account) {
 		return WidgetIdentitySession{}, ErrKratosWidgetSessionUnavailable
 	}
@@ -326,12 +333,57 @@ func widgetIdentityMatchesAccount(identity kratosWidgetIdentity, account OTPAcco
 		return false
 	}
 	if account.ActorType == ActorTypeCustomer {
-		return true
+		actorType, _ := identity.MetadataPublic["zapna_actor_type"].(string)
+		return actorType == string(ActorTypeCustomer)
 	}
 	actor, _ := identity.MetadataPublic["zapna_actor_id"].(string)
 	tenant, _ := identity.MetadataPublic["zapna_tenant_id"].(string)
-	return actor == strings.TrimSpace(account.ActorID) &&
+	actorType, _ := identity.MetadataPublic["zapna_actor_type"].(string)
+	return actorType == string(account.ActorType) &&
+		actor == strings.TrimSpace(account.ActorID) &&
 		tenant == strings.TrimSpace(account.TenantID)
+}
+
+func bindWidgetIdentityAccountMetadata(
+	identity kratosWidgetIdentity,
+	account OTPAccountLookupResult,
+) (kratosWidgetIdentity, bool) {
+	expected := widgetAccountMetadata(account)
+	if expected == nil || identity.MetadataPublic == nil {
+		return kratosWidgetIdentity{}, false
+	}
+	for key, expectedValue := range expected {
+		if existing, ok := identity.MetadataPublic[key]; ok &&
+			strings.TrimSpace(fmt.Sprint(existing)) != "" &&
+			strings.TrimSpace(fmt.Sprint(existing)) != expectedValue {
+			return kratosWidgetIdentity{}, false
+		}
+	}
+	metadata := make(map[string]any, len(identity.MetadataPublic)+len(expected))
+	for key, value := range identity.MetadataPublic {
+		metadata[key] = value
+	}
+	for key, value := range expected {
+		metadata[key] = value
+	}
+	identity.MetadataPublic = metadata
+	return identity, true
+}
+
+func widgetAccountMetadata(account OTPAccountLookupResult) map[string]string {
+	actorID := strings.TrimSpace(account.ActorID)
+	tenantID := strings.TrimSpace(account.TenantID)
+	if account.ActorType == "" ||
+		account.ActorType == ActorTypeCustomer ||
+		uuidInvalidOrPlatform(actorID) ||
+		uuidInvalidOrPlatform(tenantID) {
+		return nil
+	}
+	return map[string]string{
+		"zapna_actor_type": string(account.ActorType),
+		"zapna_actor_id":   actorID,
+		"zapna_tenant_id":  tenantID,
+	}
 }
 
 func validKratosWidgetIdentity(identity kratosWidgetIdentity) bool {

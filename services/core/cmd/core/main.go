@@ -1256,8 +1256,9 @@ func newProductionOTPService(
 		SessionIssuer:    sessionIssuer,
 		DeviceEnrollment: deviceEnrollment,
 		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
-			PublicURL: config.KratosPublicURL,
-			Client:    kratosHTTPClient,
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
 		},
 		CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
 	}
@@ -1344,7 +1345,7 @@ func newProductionCatalogReadDataSource(config runtimeConfig) catalog.PublishedR
 		log.Printf("V2-024 catalog read data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewPublishedReadPostgresDataSource(pool)
+	return catalog.NewPublishedReadPostgresDataSource(pool, productionCatalogPublishedReadRuntime())
 }
 
 func newProductionCatalogPublishDataSource(config runtimeConfig) catalog.PublishApplyDataSource {
@@ -1368,7 +1369,7 @@ func newProductionCatalogSnapshotDataSource(config runtimeConfig) catalog.Snapsh
 		log.Printf("V2-024 catalog snapshot data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewSnapshotPostgresDataSource(pool)
+	return catalog.NewSnapshotPostgresDataSource(pool, productionCatalogSnapshotRuntime())
 }
 
 func newProductionCatalogVisibilityDataSource(config runtimeConfig) catalog.VisibilityDataSource {
@@ -1380,7 +1381,7 @@ func newProductionCatalogVisibilityDataSource(config runtimeConfig) catalog.Visi
 		log.Printf("V2-024 catalog visibility data source unavailable: %v", err)
 		return nil
 	}
-	return catalog.NewVisibilityPostgresDataSource(pool)
+	return catalog.NewVisibilityPostgresDataSource(pool, productionCatalogVisibilityRuntime())
 }
 
 func newProductionCatalogPrimaryImageDataSource(config runtimeConfig) catalog.PrimaryImageDataSource {
@@ -1393,8 +1394,30 @@ func newProductionCatalogPrimaryImageDataSource(config runtimeConfig) catalog.Pr
 		return nil
 	}
 	return catalog.NewPrimaryImagePostgresDataSource(pool, catalog.PrimaryImagePostgresRuntime{
-		ImageReadinessResolver: catalog.V2029TransactionalImageReadinessResolver{},
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
 	})
+}
+
+func productionCatalogImageReadinessResolver() catalog.TransactionalImageReadinessResolver {
+	return catalog.V2029TransactionalImageReadinessResolver{}
+}
+
+func productionCatalogPublishedReadRuntime() catalog.PublishedReadPostgresRuntime {
+	return catalog.PublishedReadPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
+}
+
+func productionCatalogSnapshotRuntime() catalog.SnapshotPostgresRuntime {
+	return catalog.SnapshotPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
+}
+
+func productionCatalogVisibilityRuntime() catalog.VisibilityPostgresRuntime {
+	return catalog.VisibilityPostgresRuntime{
+		ImageReadinessResolver: productionCatalogImageReadinessResolver(),
+	}
 }
 
 func productionCatalogPublishApprovalVerifier(store catalog.PublishApplyDataSource) catalog.PublishApprovalVerifier {
@@ -1771,8 +1794,8 @@ func productionCatalogVisibilityRouteSecurityResolver(config runtimeConfig, sess
 			ClientOperationID:  r.Header.Get("X-Client-Operation-ID"),
 			RawSessionEvidence: catalogReadSessionEvidence(r),
 			DeviceBindingProof: strings.TrimSpace(r.Header.Get("X-Device-Binding-Proof")),
-			ClientSurface:      catalogReadClientSurface(r),
-			Operation:          "catalog_operator_visibility",
+			ClientSurface:      authstepup.OperatorWebClientSurface,
+			Operation:          record.OperationID,
 		})
 		if err != nil {
 			return httpserver.RouteSecurityContext{}, errors.New(authstepup.SessionProblemFromError(err).Code)
@@ -2069,7 +2092,11 @@ func newProductionSupportRecoveryService(config runtimeConfig) authstepup.Suppor
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore: idempotencyStore,
 		Authorizer:       productionStepUpCapabilitySource{DB: pool},
 		RateLimiter: authstepup.RateLimitSupportRecoveryEvaluator{Evaluator: authstepup.RateLimitEvaluator{
@@ -2174,7 +2201,11 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
 	deviceEnrollment := &authstepup.DeviceBindingEnrollmentService{
-		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		Store:               store,
 		ReferenceHasher:     hasher,
 		SecurityEventWriter: postgresAudit,
@@ -2183,9 +2214,13 @@ func newProductionSessionService(config runtimeConfig) authstepup.SessionAPI {
 		Now:                 func() time.Time { return time.Now().UTC() },
 	}
 	return &authstepup.SessionService{
-		AdapterContext:      adapterContext,
-		DeviceEnrollment:    deviceEnrollment,
-		EvidenceResolver:    authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		AdapterContext:   adapterContext,
+		DeviceEnrollment: deviceEnrollment,
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore:    idempotencyStore,
 		AuditWriter:         postgresAudit,
 		ProtectedRouteGuard: protectedRouteGuard,
@@ -2311,7 +2346,11 @@ func newProductionStepUpChallengeService(config runtimeConfig) authstepup.StepUp
 			ReferenceHasher:     hasher,
 			Now:                 func() time.Time { return time.Now().UTC() },
 		},
-		EvidenceResolver: authstepup.KratosHTTPSessionResolver{PublicURL: config.KratosPublicURL, Client: kratosHTTPClient},
+		EvidenceResolver: authstepup.KratosHTTPSessionResolver{
+			PublicURL:        config.KratosPublicURL,
+			Client:           kratosHTTPClient,
+			CustomerTenantID: strings.TrimSpace(config.CatalogReadTenantID),
+		},
 		IdempotencyStore: idempotencyStore,
 		Registry:         store.Store,
 		TargetLoader:     &targetLoader,

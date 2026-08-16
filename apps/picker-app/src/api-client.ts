@@ -20,7 +20,7 @@ export interface PickerAppRuntime {
 
 type PickerLifecycleGlobal = {
   __ZAPNA_MOBILE_RUNTIME__?: Record<string, Partial<ZapnaMobileRuntimeConfig>>;
-  __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
+  __ZAPNA_MOBILE_POLICY__?: Record<string, PickerAppRuntime>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
   __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
@@ -187,6 +187,14 @@ export function disposePickerAppLifecycleHandlers(): void {
   if (target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__) {
     target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__.picker = [];
   }
+}
+
+export function getPickerAppApiClient(): ZapnaApiClient {
+  const runtime = (globalThis as PickerLifecycleGlobal).__ZAPNA_MOBILE_POLICY__?.picker;
+  if (!runtime) {
+    throw new Error("picker_api_runtime_unavailable");
+  }
+  return runtime.client;
 }
 
 function publishPickerRuntimeConfig(runtime: ZapnaMobileRuntimeConfig): void {

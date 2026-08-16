@@ -26,18 +26,44 @@ export type EstablishCustomerSessionOptions = Readonly<{
 export async function establishCustomerSession(
   options: EstablishCustomerSessionOptions
 ): Promise<CustomerSession> {
+  const randomUUID = options.randomUUID ?? secureRandomUUID;
+  const nowMs = options.nowMs ?? Date.now();
+  const preEnrolledProof = options.preEnrolledDeviceBindingProof;
   const preEnrolledDeviceBindingID = preEnrolledBindingID(options);
   if (preEnrolledDeviceBindingID !== null) {
-    if (!validCustomerContext(
+    if (typeof preEnrolledProof !== "string") throw unavailable("customer_session_context_contract");
+    const verifiedActorID = verifiedIdentityActorID(
       options.identityContext,
-      preEnrolledDeviceBindingID,
-      options.nowMs ?? Date.now()
-    )) {
-      throw unavailable();
+      "customer",
+      nowMs
+    );
+    if (verifiedActorID === null) {
+      throw unavailable("customer_session_context_contract");
     }
-    return customerSessionFromContext(options.identityContext);
+    let contextResult;
+    try {
+      contextResult = await options.client.POST("/v1/auth/session/context", {
+        params: { header: { "Idempotency-Key": randomUUID() } },
+        body: {
+          client_surface: "customer_app",
+          device_binding_proof: preEnrolledProof
+        }
+      });
+    } catch {
+      throw unavailable("customer_session_context_transport");
+    }
+    const context = contextResult.data?.data;
+    if (contextResult.error !== undefined) {
+      throw unavailable("customer_session_context_response");
+    }
+    if (
+      !validCustomerContext(context, preEnrolledDeviceBindingID, nowMs) ||
+      context.actor_id !== verifiedActorID
+    ) {
+      throw unavailable("customer_session_context_contract");
+    }
+    return customerSessionFromContext(context);
   }
-  const randomUUID = options.randomUUID ?? secureRandomUUID;
   const randomBytes = options.randomBytes ?? secureRandomBytes;
   const deviceBindingId = randomUUID();
   const deviceBindingSecret = base64Url(randomBytes(32));
@@ -78,6 +104,25 @@ export async function establishCustomerSession(
 
   await options.storage.storeZapnaDeviceBindingProof(proof);
   return customerSessionFromContext(context);
+}
+
+function verifiedIdentityActorID(
+  context: unknown,
+  actorType: "customer",
+  nowMs: number
+): string | null {
+  if (typeof context !== "object" || context === null || Array.isArray(context)) return null;
+  const candidate = context as Record<string, unknown>;
+  const expiresAt = typeof candidate.expires_at === "string"
+    ? Date.parse(candidate.expires_at)
+    : Number.NaN;
+  return candidate.actor_type === actorType &&
+    typeof candidate.actor_id === "string" &&
+    candidate.actor_id.trim() !== "" &&
+    Number.isFinite(expiresAt) &&
+    expiresAt > nowMs
+    ? candidate.actor_id
+    : null;
 }
 
 function preEnrolledBindingID(options: EstablishCustomerSessionOptions): string | null {
@@ -156,6 +201,6 @@ function base64Url(bytes: Uint8Array): string {
     .replaceAll("=", "");
 }
 
-function unavailable(): Error {
-  return new Error("customer_session_unavailable");
+function unavailable(code = "customer_session_unavailable"): Error {
+  return new Error(code);
 }

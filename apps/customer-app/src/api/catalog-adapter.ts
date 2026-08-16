@@ -49,20 +49,24 @@ export function adaptCatalogCategories(rows: readonly CatalogCategoryWire[]): Ca
 
 export function adaptCatalogListing(row: CatalogListingWire | CatalogListingDetailWire): Product {
   const { product, category, price, stock } = row;
+  const sellingPricePaise = price.selling_price_paise;
+  const mrpPaise = price.mrp_paise;
   if (
     !row.listing_id.trim() ||
     !product.display_name.trim() ||
     !category.category_id.trim() ||
     !product.primary_image_ref.trim() ||
-    price.selling_price_paise === null ||
-    price.mrp_paise === null ||
-    !Number.isSafeInteger(price.selling_price_paise) ||
-    !Number.isSafeInteger(price.mrp_paise) ||
+    sellingPricePaise === null ||
+    !Number.isSafeInteger(sellingPricePaise) ||
+    (mrpPaise !== null && !Number.isSafeInteger(mrpPaise)) ||
     !price.display_selling_price.trim() ||
-    !price.display_mrp.trim()
+    (mrpPaise !== null &&
+      mrpPaise > sellingPricePaise &&
+      !price.display_mrp.trim())
   ) {
     throw new CatalogSchemaError('malformed catalog listing');
   }
+  const effectiveMRPPaise = mrpPaise ?? sellingPricePaise;
 
   return {
     id: row.listing_id,
@@ -77,10 +81,11 @@ export function adaptCatalogListing(row: CatalogListingWire | CatalogListingDeta
       {
         id: row.listing_id,
         label: product.pack_size,
-        price: price.selling_price_paise,
-        mrp: price.mrp_paise,
+        price: sellingPricePaise,
+        mrp: effectiveMRPPaise,
         displayPrice: price.display_selling_price,
-        ...(price.mrp_paise > price.selling_price_paise
+        ...(mrpPaise !== null &&
+        mrpPaise > sellingPricePaise
           ? { displayOriginalPrice: price.display_mrp }
           : {}),
         unitLabel: product.pack_size,

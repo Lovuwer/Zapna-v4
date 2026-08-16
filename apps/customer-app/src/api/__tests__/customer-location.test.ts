@@ -4,6 +4,7 @@ import type { ZapnaApiClient } from '@zapna/api-client-ts';
 import {
   autocompleteCustomerLocations,
   confirmCustomerAddress,
+  customerLocationSafeFailureCode,
   getCustomerLocationPlaceDetails,
   reverseGeocodeCustomerLocation,
 } from '../customer-location';
@@ -152,5 +153,37 @@ describe('customer Google location transport', () => {
         },
       },
     });
+  });
+
+  test('collapses transport exceptions to a fixed non-PII diagnostic', async () => {
+    const client = {
+      POST: async () => {
+        throw new Error('private transport detail');
+      },
+    } as unknown as ZapnaApiClient;
+
+    try {
+      await confirmCustomerAddress(
+        {
+          label: 'Home',
+          addressLine1: '12 Market Road',
+          city: 'Kottayam',
+          state: 'Kerala',
+          postalCode: '686001',
+          latitude: 9.5916,
+          longitude: 76.5222,
+        },
+        {
+          client,
+          idempotencyKey: '00000000-0000-4000-8000-000000000014',
+        },
+      );
+      throw new Error('expected request to fail');
+    } catch (error) {
+      expect(customerLocationSafeFailureCode(error)).toBe(
+        'customer_location_transport_failed',
+      );
+      expect(String(error)).not.toContain('private transport detail');
+    }
   });
 });

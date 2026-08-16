@@ -4,11 +4,10 @@ import {
   startZapnaNativePhoneCode,
   type ZapnaNativePhoneCodeFlow,
 } from "@zapna/api-client-ts/native-phone-code-auth";
-import { Platform } from "react-native";
+import * as ExpoCrypto from "expo-crypto";
 
-import appConfig from "../../app.config";
 import { appMetadata } from "../app-metadata";
-import { createRiderAppApiClient } from "../api-client";
+import { getRiderAppApiClient } from "../api-client";
 import { createExpoSecureAuthStorage } from "../security/secure-auth-storage";
 import {
   establishRiderSession,
@@ -32,6 +31,8 @@ export async function startRiderPhoneCode(phone: string): Promise<void> {
     client,
     clientSurface: 'rider_app',
     phoneE164: phone,
+    randomUUID: secureRandomUUID,
+    randomBytes: secureRandomBytes,
   });
 }
 
@@ -69,6 +70,7 @@ export async function verifyRiderPhoneCode(
         runtimeVersion: appMetadata.runtimeVersion,
         preEnrolledDeviceBindingProof: verified.deviceBindingProof,
         identityContext: verified.identityContext,
+        randomUUID: secureRandomUUID,
       });
       activeFlow = null;
       return { status: "success", session };
@@ -103,16 +105,23 @@ export function clearRiderPhoneCodeFlow(): void {
 }
 
 function createRiderPhoneCodeClient() {
-  const platform = nativePlatform();
-  if (platform === null) {
-    throw new ZapnaNativePhoneCodeError("provider_unavailable", false);
-  }
-  return createRiderAppApiClient({
-    baseUrl: appConfig.expo.extra.zapna.apiBaseUrl,
-    platform,
-  });
+  return getRiderAppApiClient();
 }
 
-function nativePlatform(): "android" | "ios" | null {
-  return Platform.OS === "android" || Platform.OS === "ios" ? Platform.OS : null;
+function secureRandomBytes(size: number): Uint8Array {
+  return ExpoCrypto.getRandomValues(new Uint8Array(size));
+}
+
+function secureRandomUUID(): string {
+  const bytes = secureRandomBytes(16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, "0"));
+  return [
+    hex.slice(0, 4).join(""),
+    hex.slice(4, 6).join(""),
+    hex.slice(6, 8).join(""),
+    hex.slice(8, 10).join(""),
+    hex.slice(10).join(""),
+  ].join("-");
 }

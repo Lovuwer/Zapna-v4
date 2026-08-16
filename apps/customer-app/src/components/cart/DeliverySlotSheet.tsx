@@ -99,13 +99,13 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
         <Text className="font-figBold text-ink text-lg mb-1">Schedule delivery</Text>
         <Text className="font-fig text-ink2 text-sm mb-4">Pick a 2-hour window that works for you.</Text>
 
-        {groups.map((group) => (
+        {groups.map((group, groupIndex) => (
           <View key={group.date} className="mb-4">
             <Text className="font-figSemi text-ink2 text-xs mb-2" style={{ letterSpacing: 1 }}>
               {group.dayLabel.toUpperCase()}
             </Text>
             <View style={{ gap: 8 }}>
-              {group.slots.map((s) => {
+              {group.slots.map((s, slotIndex) => {
                 const selected = slot?.id === s.id;
                 return (
                   <Pressable
@@ -114,7 +114,11 @@ export const DeliverySlotSheet = forwardRef<SheetHandle, unknown>((_props, ref) 
                     accessibilityState={{ selected }}
                     accessibilityLabel={`Deliver ${s.label}`}
                     onPress={() => pick(s)}
-                    testID={`golden-delivery-window-${s.id}`}
+                    testID={
+                      groupIndex === 0 && slotIndex === 0
+                        ? 'golden-delivery-window-first'
+                        : `golden-delivery-window-${s.id}`
+                    }
                     className={`flex-row items-center justify-between rounded-card border px-4 ${
                       selected ? 'border-accentInk' : 'border-border'
                     }`}

@@ -17,10 +17,7 @@ export const donorRouteManifest = [
   active("app/onboarding/location.tsx"),
   active("app/onboarding/login.tsx"),
   active("app/onboarding/map.tsx"),
-  deferred(
-    "app/onboarding/notifications.tsx",
-    "src/deferred-routes/onboarding-notifications.tsx",
-  ),
+  active("app/onboarding/notifications.tsx"),
   active("app/onboarding/otp.tsx"),
   active("app/onboarding/phone.tsx"),
   active("app/onboarding/place-search.tsx"),

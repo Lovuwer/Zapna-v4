@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/db"
 )
 
@@ -15,6 +16,19 @@ func TestDistanceMetersIncludesConfiguredBoundary(t *testing.T) {
 	near, err := distanceMeters(95940000, 765238000, 95950000, 765238000)
 	if err != nil || near < 100 || near > 120 {
 		t.Fatalf("near distance = %d, %v", near, err)
+	}
+}
+
+func TestSelectedAddressAuditDiffContainsNoAddressPIIKey(t *testing.T) {
+	entry := audit.Entry{
+		SafeDiff: selectedAddressAuditDiff(SelectedAddressSnapshot{
+			AddressVersion:        2,
+			ServiceabilityVersion: 3,
+			Serviceable:           true,
+		}),
+	}
+	if err := audit.ValidateEntry(entry); err != nil {
+		t.Fatalf("selected address audit diff = %v", err)
 	}
 }
 

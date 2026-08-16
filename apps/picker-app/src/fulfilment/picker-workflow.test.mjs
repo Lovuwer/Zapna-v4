@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -89,4 +90,14 @@ test("does not manufacture a task when the server read fails", async () => {
     },
   };
   await assert.rejects(listPickerTasks(client), /picker_tasks_unavailable/);
+});
+
+test("picker mutations use Expo secure randomness on React Native", async () => {
+  const source = await readFile(
+    new URL("../../app/index.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /import \* as ExpoCrypto from "expo-crypto"/);
+  assert.match(source, /ExpoCrypto\.getRandomValues\(new Uint8Array\(16\)\)/);
+  assert.doesNotMatch(source, /globalThis\.crypto\?\.randomUUID/);
 });

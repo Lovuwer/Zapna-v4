@@ -112,6 +112,37 @@ test("native phone code uses the Core OTP contract and returns the exact device 
   assert.equal(verified.identityContext.device_binding_id, deviceBindingID);
 });
 
+test("native phone code encodes device proof without a browser btoa global", async () => {
+  const originalBtoa = globalThis.btoa;
+  globalThis.btoa = undefined;
+  try {
+    const flow = await startZapnaNativePhoneCode({
+      client: {
+        async POST() {
+          return {
+            data: {
+              data: {
+                expires_in_seconds: 300,
+                proof_flow_ref: "core-proof-flow-no-btoa",
+              },
+            },
+          };
+        },
+      },
+      clientSurface: "customer_app",
+      phoneE164: phone,
+      randomUUID: () => deviceBindingID,
+      randomBytes: (size) => new Uint8Array(size).fill(42),
+    });
+    assert.equal(
+      flow.deviceBindingProof,
+      `v1:${deviceBindingID}:KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio`,
+    );
+  } finally {
+    globalThis.btoa = originalBtoa;
+  }
+});
+
 test("native staff OTPs never ask Core to register an account and preserve invalid-code failures", async () => {
   const calls = [];
   const client = {

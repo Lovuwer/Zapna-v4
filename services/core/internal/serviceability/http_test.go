@@ -53,6 +53,47 @@ func TestConfirmAddressHTTPUsesAuthenticatedScopeAndReturnsServerScope(t *testin
 	}
 }
 
+func TestConfirmAddressHTTPReturnsOnlyAllowlistedDependencyStage(t *testing.T) {
+	service := &confirmHTTPStub{err: dependencyUnavailable("audit_write_unavailable")}
+	handler := NewHTTPHandler(service, func(*http.Request, string) (Authorization, error) {
+		return Authorization{
+			TenantID:  "20000000-0000-4000-8000-000000000005",
+			ActorID:   "20000000-0000-4000-8000-000000000006",
+			ActorType: "customer",
+		}, nil
+	}, nil)
+	request := httptest.NewRequest(http.MethodPost, confirmAddressPath, strings.NewReader(
+		`{"label":"Home","address_line_1":"12 Market Road","city":"Kottayam","state":"Kerala","postal_code":"686001","latitude_e7":95940000,"longitude_e7":765238000}`,
+	))
+	request.Header.Set("Idempotency-Key", "customer-address-confirm-0001")
+	request.Header.Set("X-Request-ID", "20000000-0000-4000-8000-000000000007")
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status/body = %d %s", recorder.Code, recorder.Body.String())
+	}
+	var problem struct {
+		Code string `json:"code"`
+		Meta struct {
+			Field      string `json:"field"`
+			ReasonCode string `json:"reason_code"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Code != "system.dependency_unready" ||
+		problem.Meta.Field != "serviceability" ||
+		problem.Meta.ReasonCode != "audit_write_unavailable" {
+		t.Fatalf("problem = %#v", problem)
+	}
+	if strings.Contains(recorder.Body.String(), "12 Market Road") {
+		t.Fatal("dependency diagnostic exposed request content")
+	}
+}
+
 func TestReadSelectedAddressHTTPUsesAuthenticatedActorAndReturnsServerReadback(t *testing.T) {
 	service := &confirmHTTPStub{selected: SelectedAddressSnapshot{
 		AddressID: "20000000-0000-4000-8000-000000000001", AddressVersion: 1,
@@ -173,6 +214,7 @@ type confirmHTTPStub struct {
 	requestID     string
 	result        AddressDecision
 	selected      SelectedAddressSnapshot
+	err           error
 }
 
 func (stub *confirmHTTPStub) ReadSelectedAddress(
@@ -194,7 +236,7 @@ func (stub *confirmHTTPStub) ConfirmAddress(
 	stub.calls++
 	stub.authorization = authorization
 	stub.command = command
-	return stub.result, nil
+	return stub.result, stub.err
 }
 
 type policyHTTPStub struct {

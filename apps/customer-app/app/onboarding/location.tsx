@@ -388,6 +388,7 @@ export default function LocationScreen() {
             <OutlinedChip
               icon={<PlusSquare size={20} />}
               label="Add New Address"
+              testID="golden-customer-add-new-address"
               onPress={() => router.push(mapHref('new'))}
               style={{ marginTop: 12 }}
             />

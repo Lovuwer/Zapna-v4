@@ -611,6 +611,11 @@ test("OpenBao runs as the pinned image user with writable image-owned persistent
   assert.ok(openbao.volumes.includes("openbao-audit:/openbao/logs"));
   assert.deepEqual(openbao.cap_drop, ["ALL"]);
   assert.deepEqual(openbao.tmpfs, ["/tmp:size=16m,mode=1770,uid=100,gid=1000"]);
+  const openbaoHealth = openbao.healthcheck.test.join(" ");
+  assert.match(openbaoHealth, /"initialized"\[\[:space:\]\]\*:\[\[:space:\]\]\*false/);
+  assert.match(openbaoHealth, /"initialized"\[\[:space:\]\]\*:\[\[:space:\]\]\*true/);
+  assert.match(openbaoHealth, /"sealed"\[\[:space:\]\]\*:\[\[:space:\]\]\*false/);
+  assert.doesNotMatch(openbaoHealth, /\[ \$\$code -eq 2 \]\s*$/);
   assert.match(config, /file_path\s*=\s*"\/openbao\/logs\/audit\.log"/);
   assert.match(config, /path\s*=\s*"\/openbao\/file"/);
   assert.doesNotMatch(config, /\/openbao\/(?:data|audit)/);
@@ -799,6 +804,14 @@ test("production provider configuration is file-backed and same-origin", async (
   assert.equal(
     identitySchema.properties.traits.properties.phone["ory.sh/kratos"].credentials.totp.account_name,
     true,
+  );
+});
+
+test("clamd refreshes malware signatures throughout the retained stack lifetime", async () => {
+  const compose = await readFile(activeComposePath, "utf8");
+  assert.match(
+    compose,
+    /freshclam --stdout; freshclam --daemon --foreground --stdout & exec clamd --foreground/,
   );
 });
 

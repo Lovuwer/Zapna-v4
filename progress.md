@@ -1,9 +1,9 @@
 # Zapna Phase 1 Golden Run
 
-Generated: 2026-08-15T11:48:40.543Z
-Run: `phase1-golden-demo-6385beed`
-Runtime: `sha256:cd2bbdca02906c1b19f11264fa260c40ea733f160a3d53372cfd1628dc9e62a1`
-Mode: `demo` · Catalog: `sampled` · Device: `api-only`
+Generated: 2026-08-16T06:30:23.146Z
+Run: `phase1-golden-demo-android-r7`
+Runtime: `sha256:e57a250faa5ba2f5971efe422b71c95890ec518d6850e163f284fe7fe1b521d7`
+Mode: `demo` · Catalog: `sampled` · Device: `android`
 
 | # | Stage | Status | Attempts |
 |---:|---|---|---:|
@@ -13,17 +13,17 @@ Mode: `demo` · Catalog: `sampled` · Device: `api-only`
 | 4 | Picker and rider provisioning | passed | 0 |
 | 5 | Workbook upload and clean scan | passed | 0 |
 | 6 | Catalog parse and mapping | passed | 0 |
-| 7 | Catalog review and publication | failed | 1 |
-| 8 | Images and customer visibility | pending | 0 |
-| 9 | Customer session | pending | 0 |
-| 10 | Customer address and serviceability | pending | 0 |
-| 11 | Customer browse and cart | pending | 0 |
-| 12 | COD order admission | pending | 0 |
-| 13 | Operator order observation | pending | 0 |
-| 14 | Picker fulfilment | pending | 0 |
-| 15 | Rider delivery | pending | 0 |
-| 16 | Customer delivered status and stock readback | pending | 0 |
+| 7 | Catalog review and publication | passed | 0 |
+| 8 | Images and customer visibility | passed | 0 |
+| 9 | Customer session | passed | 9 |
+| 10 | Customer address and serviceability | passed | 31 |
+| 11 | Customer browse and cart | passed | 13 |
+| 12 | COD order admission | passed | 2 |
+| 13 | Operator order observation | passed | 1 |
+| 14 | Picker fulfilment | passed | 2 |
+| 15 | Rider delivery | passed | 1 |
+| 16 | Customer delivered status and stock readback | passed | 1 |
 
-Overall: **failed**
+Overall: **passed**
 
 This file contains no cookies, OTPs, phone numbers, device proofs, provider credentials, or raw uploads.

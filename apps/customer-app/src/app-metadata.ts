@@ -5,6 +5,7 @@ import { mobileNativeRuntimeMetadataFromExpoModules, resolveMobileAppMetadata, t
 import appConfig from "../app.config";
 
 const release = appConfig.expo.extra.zapna.mobileRelease;
+const runningInExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
 const resolvedMetadata = resolveMobileAppMetadata({
   app: "customer",
   fallback: {
@@ -14,10 +15,12 @@ const resolvedMetadata = resolveMobileAppMetadata({
     updateChannel: mobileUpdateChannel(release.updateChannel),
     apiClientVersion: "1.0.0"
   },
-  runtime: mobileNativeRuntimeMetadataFromExpoModules(ExpoApplication, ExpoUpdates, {
-    app: "customer",
-    requireComplete: Constants.executionEnvironment !== ExecutionEnvironment.StoreClient
-  })
+  runtime: runningInExpoGo
+    ? null
+    : mobileNativeRuntimeMetadataFromExpoModules(ExpoApplication, ExpoUpdates, {
+        app: "customer",
+        requireComplete: true
+      })
 });
 
 export const appMetadata = {

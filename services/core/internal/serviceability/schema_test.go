@@ -98,6 +98,36 @@ func TestPolicyReadUsesTheSameSetupOrActiveScopeAsConfiguration(t *testing.T) {
 	}
 }
 
+func TestCustomerAddressConfirmationUsesConfiguredSetupOrActivePolicy(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join(
+		"..", "..", "migrations",
+		"202608150037_v2_014_customer_address_setup_policy.sql",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := string(source)
+	for _, required := range []string{
+		"CREATE OR REPLACE FUNCTION public.v2_014_confirm_customer_address",
+		"selected_store.status IN ('setup', 'active')",
+		"selected_outlet.status IN ('setup', 'active')",
+		"REVOKE ALL ON FUNCTION public.v2_014_confirm_customer_address",
+		"GRANT EXECUTE ON FUNCTION public.v2_014_confirm_customer_address",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("customer address policy repair missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"selected_store.status = 'active'",
+		"selected_outlet.status = 'active'",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("customer address policy repair excludes setup scope with %q", forbidden)
+		}
+	}
+}
+
 func TestPhase1StoreSettingsMigrationKeepsOneServerScopedPIIProfile(t *testing.T) {
 	source, err := os.ReadFile(filepath.Join(
 		"..", "..", "migrations",

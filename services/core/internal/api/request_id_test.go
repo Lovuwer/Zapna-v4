@@ -8,6 +8,9 @@ func TestResolveRequestIDAcceptsOnlyUUIDs(t *testing.T) {
 	if !accepted || resolved != valid {
 		t.Fatalf("valid request id resolved = %q accepted = %t", resolved, accepted)
 	}
+	if generated := "01a005b4-4c2d-7f2f-8fbc-9810a89be008"; !IsUUID(generated) {
+		t.Fatalf("server-issued UUIDv7 %q must be accepted", generated)
+	}
 
 	for _, supplied := range []string{"", "not-a-uuid", "+919876543210", "11111111-1111-1111-1111-111111111111"} {
 		resolved, accepted = ResolveRequestID(supplied)

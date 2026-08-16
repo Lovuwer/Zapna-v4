@@ -98,9 +98,50 @@
       "latitude_e7": 95940000,
       "longitude_e7": 765238000
     },
-    "catalog_identity_matches": {}
+    "catalog_identity_matches": {},
+    "catalog_creation_facts": {
+      "<exact-item-code>": {
+        "category_hint": "<operator-approved-category>",
+        "pack_size": "1",
+        "unit_of_measure": "pack"
+      }
+    }
   },
   "android": {
+    "bridge": {
+      "host": "127.0.0.1",
+      "port": 18080
+    },
+    "app_api_origin": "http://10.0.2.2:18080",
+    "apps": {
+      "customer": {
+        "host_app": "Expo Go",
+        "url": "exp://10.0.2.2:18081",
+        "dev_server": {
+          "filter": "@zapna/customer-app",
+          "project_dir": "apps/customer-app",
+          "port": 18081
+        }
+      },
+      "picker": {
+        "host_app": "Expo Go",
+        "url": "exp://10.0.2.2:18082",
+        "dev_server": {
+          "filter": "@zapna/picker-app",
+          "project_dir": "apps/picker-app",
+          "port": 18082
+        }
+      },
+      "rider": {
+        "host_app": "Expo Go",
+        "url": "exp://10.0.2.2:18083",
+        "dev_server": {
+          "filter": "@zapna/rider-app",
+          "project_dir": "apps/rider-app",
+          "port": 18083
+        }
+      }
+    },
     "stages": {
       "customer-session": {
         "actor": "customer",
@@ -119,17 +160,18 @@
         "package": "com.zapna.customer",
         "expected_outcome": "confirmed serviceable address visible",
         "steps": [
-          { "action": "set_location", "latitude": 9.594, "longitude": 76.5238 },
-          { "action": "grant_permission", "permission": "location" },
-          { "action": "press", "selector": "id='golden-customer-location-permission'" },
-          { "action": "wait", "selector": "id='confirm_and_proceed_button'", "timeout_ms": 30000 },
-          { "action": "press", "selector": "id='confirm_and_proceed_button'" },
+          { "action": "press_if_present", "selector": "label='OK'", "timeout_ms": 3000 },
+          { "action": "wait_any", "selectors": ["id='golden-customer-location-screen'", "id='golden-customer-map-screen'", "id='golden-customer-address-form'"], "timeout_ms": 60000 },
+          { "action": "open_customer_address_form" },
           { "action": "wait", "selector": "id='golden-customer-address-form'", "timeout_ms": 30000 },
           { "action": "fill", "selector": "id='golden-customer-address-receiver-name'", "value": "Golden Customer" },
           { "action": "fill", "selector": "id='golden-customer-address-receiver-phone'", "secret_path": "/srv/zapna/golden-private/customer-phone-e164" },
           { "action": "scroll", "direction": "down", "amount": 0.6 },
           { "action": "fill", "selector": "id='golden-customer-address-building'", "value": "Pilot Residence" },
+          { "action": "dismiss_keyboard" },
+          { "action": "scroll", "direction": "down", "amount": 0.7 },
           { "action": "fill", "selector": "id='golden-customer-address-save-as'", "value": "Home" },
+          { "action": "dismiss_keyboard" },
           { "action": "scroll", "direction": "bottom" },
           { "action": "press", "selector": "id='golden-customer-address-save'" },
           { "action": "press_if_present", "selector": "label='Not Now'", "timeout_ms": 5000 },
@@ -152,8 +194,16 @@
         "package": "com.zapna.customer",
         "expected_outcome": "COD order admitted",
         "steps": [
+          { "action": "wait", "selector": "id='golden-open-cart'", "timeout_ms": 60000 },
+          { "action": "press", "selector": "id='golden-open-cart'" },
+          { "action": "wait", "selector": "id='instamart-cart-webview'", "timeout_ms": 60000 },
+          { "action": "press", "selector": "label='Proceed to pay'" },
+          { "action": "wait", "selector": "id='golden-delivery-window-first'", "timeout_ms": 60000 },
+          { "action": "press", "selector": "id='golden-delivery-window-first'" },
+          { "action": "press", "selector": "label='Proceed to pay'" },
+          { "action": "wait", "selector": "id='instamart-payment-webview'", "timeout_ms": 60000 },
           { "action": "press", "selector": "label='Cash on delivery. Pay when your order arrives. Place order'" },
-          { "action": "wait", "text": "Your order", "timeout_ms": 30000 }
+          { "action": "wait", "text": "Your order", "timeout_ms": 60000 }
         ]
       },
       "picker-fulfilment": {

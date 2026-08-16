@@ -20,7 +20,7 @@ export interface RiderAppRuntime {
 
 type RiderLifecycleGlobal = {
   __ZAPNA_MOBILE_RUNTIME__?: Record<string, Partial<ZapnaMobileRuntimeConfig>>;
-  __ZAPNA_MOBILE_POLICY__?: Record<string, unknown>;
+  __ZAPNA_MOBILE_POLICY__?: Record<string, RiderAppRuntime>;
   __ZAPNA_MOBILE_LIFECYCLE__?: Record<string, unknown>;
   __ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__?: Record<string, Array<{ remove(): void }>>;
   __ZAPNA_AUTH_LIFECYCLE__?: Record<string, {
@@ -187,6 +187,14 @@ export function disposeRiderAppLifecycleHandlers(): void {
   if (target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__) {
     target.__ZAPNA_MOBILE_LIFECYCLE_SUBSCRIPTIONS__.rider = [];
   }
+}
+
+export function getRiderAppApiClient(): ZapnaApiClient {
+  const runtime = (globalThis as RiderLifecycleGlobal).__ZAPNA_MOBILE_POLICY__?.rider;
+  if (!runtime) {
+    throw new Error("rider_api_runtime_unavailable");
+  }
+  return runtime.client;
 }
 
 function publishRiderRuntimeConfig(runtime: ZapnaMobileRuntimeConfig): void {

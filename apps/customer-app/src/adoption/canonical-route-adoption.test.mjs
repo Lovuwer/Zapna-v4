@@ -15,21 +15,19 @@ test("adopts every donor route source at its declared canonical location", async
   );
 });
 
-test("keeps deferred screens unreachable through Expo Router", async () => {
+test("keeps only deferred screens unreachable through Expo Router", async () => {
   const rootLayout = await readFile(join(appRoot, "app", "_layout.tsx"), "utf8");
   const tabLayout = await readFile(
     join(appRoot, "app", "(tabs)", "_layout.tsx"),
     "utf8",
   );
 
-  await assert.rejects(access(join(appRoot, "app", "index.tsx")));
+  await access(join(appRoot, "app", "index.tsx"));
   await assert.rejects(access(join(appRoot, "app", "wishlist.tsx")));
   await assert.rejects(
     access(join(appRoot, "app", "(tabs)", "reorder.tsx")),
   );
-  await assert.rejects(
-    access(join(appRoot, "app", "onboarding", "notifications.tsx")),
-  );
+  await access(join(appRoot, "app", "onboarding", "notifications.tsx"));
   assert.doesNotMatch(rootLayout, /name=["']wishlist["']/);
   assert.doesNotMatch(tabLayout, /name=["']reorder["']/);
 });

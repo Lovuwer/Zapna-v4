@@ -15,6 +15,7 @@ import {
 } from '../../src/components/onboarding/login/authInput';
 import {
   clearCustomerPhoneCodeFlow,
+  customerPhoneCodeStartErrorCode,
   startCustomerPhoneCode,
 } from '../../src/auth/customer-phone-code';
 import { hapticTick } from '../../src/lib/haptics';
@@ -44,6 +45,7 @@ export default function PhoneScreen() {
   const [focused, setFocused] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [sendErrorCode, setSendErrorCode] = useState<string | null>(null);
 
   const ready = isValidIndianMobileNumber(phone);
   const invalid = phone.length === PHONE_DIGITS && !ready;
@@ -63,11 +65,13 @@ export default function PhoneScreen() {
     if (!ready || sending) return;
     setSending(true);
     setSendError(null);
+    setSendErrorCode(null);
     setPhone(phone);
     try {
       await startCustomerPhoneCode(phone);
       router.push('/onboarding/otp');
-    } catch {
+    } catch (error) {
+      setSendErrorCode(customerPhoneCodeStartErrorCode(error));
       setSendError('Unable to send a verification code. Try again.');
     } finally {
       // The push does not unmount this screen — it stays in the stack, and OTP's "Edit
@@ -105,7 +109,15 @@ export default function PhoneScreen() {
             paddingBottom: 16 + insets.bottom,
           }}
         >
-          <View>
+          <View
+            testID={
+              sending
+                ? 'golden-customer-send-pending'
+                : ready
+                  ? 'golden-customer-phone-ready'
+                  : 'golden-customer-phone-not-ready'
+            }
+          >
             <Text
               className="font-figBold"
               style={{
@@ -232,6 +244,7 @@ export default function PhoneScreen() {
               <Text
                 accessibilityLiveRegion="polite"
                 className="font-fig"
+                testID={sendErrorCode ? `golden-customer-send-error-${sendErrorCode}` : undefined}
                 style={{
                   marginTop: tokens.space.stateGap,
                   color: tokens.color.alert,

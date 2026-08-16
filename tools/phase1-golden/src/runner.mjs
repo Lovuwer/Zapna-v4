@@ -1,5 +1,6 @@
 import { appendFile, chmod, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { AndroidHTTPBridge } from "./android-bridge.mjs";
 import { AndroidGoldenDriver } from "./android.mjs";
 import { loadConfig } from "./config.mjs";
 import { createGoldenDispatcher } from "./http.mjs";
@@ -30,6 +31,16 @@ export async function runGolden(repoRoot, args, dependencies = {}) {
   let run = await resolveRun(config, args);
   assertRuntimeMatch(run, config);
   const dispatcher = dependencies.dispatcher ?? await createGoldenDispatcher(config.tls);
+  const androidBridge = dependencies.androidBridge ?? (
+    config.device_mode === "android" && config.android?.bridge
+      ? new AndroidHTTPBridge({
+          origin: config.api_origin,
+          dispatcher,
+          secretStore: secrets,
+          ...config.android.bridge,
+        })
+      : undefined
+  );
   const context = {
     repoRoot,
     config,
@@ -41,32 +52,46 @@ export async function runGolden(repoRoot, args, dependencies = {}) {
       device: config.device,
       mode: config.mode,
       secretStore: secrets,
+      repoRoot,
+      apps: config.android?.apps,
+      appApiOrigin: config.android?.app_api_origin,
+      diagnostics: androidBridge,
     }),
+    androidBridge,
+    checkpoint: async () => checkpoint(repoRoot, config.private_root, run),
   };
   const operations = dependencies.operations?.(context) ?? createOperations(context);
   const untilIndex = args.until ? stageIndex(args.until) : GOLDEN_STAGES.length - 1;
-  for (const [index, stage] of GOLDEN_STAGES.entries()) {
-    if (index > untilIndex) break;
-    if (run.stages[index].status === "passed") continue;
-    markStageRunning(run, stage.id);
-    await checkpoint(repoRoot, config.private_root, run);
-    try {
-      const result = await operations[stage.id]();
-      markStagePassed(run, stage.id, result);
+  await androidBridge?.start();
+  try {
+    for (const [index, stage] of GOLDEN_STAGES.entries()) {
+      if (index > untilIndex) break;
+      if (run.stages[index].status === "passed") continue;
+      markStageRunning(run, stage.id);
       await checkpoint(repoRoot, config.private_root, run);
-    } catch (error) {
-      if (error instanceof HumanInputRequired) {
-        markHumanInputRequired(run, stage.id);
+      try {
+        const result = await operations[stage.id]();
+        markStagePassed(run, stage.id, result);
         await checkpoint(repoRoot, config.private_root, run);
-        return { exitCode: 2, run, report: reportFor(run) };
+      } catch (error) {
+        if (error instanceof HumanInputRequired) {
+          markHumanInputRequired(run, stage.id);
+          await checkpoint(repoRoot, config.private_root, run);
+          return { exitCode: 2, run, report: reportFor(run) };
+        }
+        await writePrivateDiagnostic(config.private_root, run.run_id, stage.id, error);
+        markStageFailed(run, stage.id, safeError(error));
+        await checkpoint(repoRoot, config.private_root, run);
+        return { exitCode: 1, run, report: reportFor(run) };
       }
-      await writePrivateDiagnostic(config.private_root, run.run_id, stage.id, error);
-      markStageFailed(run, stage.id, safeError(error));
-      await checkpoint(repoRoot, config.private_root, run);
-      return { exitCode: 1, run, report: reportFor(run) };
     }
+    const requestedStagesPassed = run.stages
+      .slice(0, untilIndex + 1)
+      .every((stage) => stage.status === "passed");
+    return { exitCode: requestedStagesPassed ? 0 : 1, run, report: reportFor(run) };
+  } finally {
+    await androidBridge?.close();
   }
-  return { exitCode: run.status === "passed" ? 0 : 1, run, report: reportFor(run) };
 }
 
 export async function statusGolden(repoRoot, args) {

@@ -41,6 +41,25 @@ var (
 	ErrRequestInProgress = errors.New("serviceability.idempotency_in_progress")
 )
 
+type dependencyStageError struct {
+	reason string
+}
+
+func (err dependencyStageError) Error() string { return ErrUnavailable.Error() }
+func (err dependencyStageError) Unwrap() error { return ErrUnavailable }
+
+func dependencyUnavailable(reason string) error {
+	return dependencyStageError{reason: reason}
+}
+
+func dependencyReason(err error) string {
+	var staged dependencyStageError
+	if errors.As(err, &staged) {
+		return staged.reason
+	}
+	return ""
+}
+
 type Authorization struct {
 	TenantID   string
 	ActorID    string
@@ -191,32 +210,42 @@ func (service *Service) ReadSelectedAddress(
 	}, func(ctx context.Context, tx db.Tx) error {
 		selected, err := service.repository.ReadSelectedAddress(ctx, tx, authorization)
 		if err != nil {
-			return err
+			return dependencyUnavailable("selected_address_read_unavailable")
 		}
 		if !validSelectedAddress(selected) {
-			return ErrUnavailable
+			return dependencyUnavailable("selected_address_read_unavailable")
 		}
 		result = selected
-		return audit.RequiredWriteTx(ctx, service.audit, tx, audit.Entry{
+		if err := audit.RequiredWriteTx(ctx, service.audit, tx, audit.Entry{
 			TenantID: authorization.TenantID, RequestID: requestID,
 			ActorType: authorization.ActorType, ActorID: authorization.ActorID,
 			Capability: authorization.Capability, Action: "customer.address.selected.read",
 			TargetType: "customer_address", TargetID: result.AddressID,
 			Decision: "allow", Reason: "authenticated_actor_read",
-			SafeDiff: map[string]any{
-				"address_version":        result.AddressVersion,
-				"serviceability_version": result.ServiceabilityVersion,
-				"serviceable":            result.Serviceable,
-			},
+			SafeDiff:       selectedAddressAuditDiff(result),
 			RetentionClass: audit.RetentionClassOperationalAudit,
 			CreatedAt:      time.Now().UTC(), OperationID: readSelectedAddressOperation,
 			HighRiskAbortable: true,
-		})
+		}); err != nil {
+			return dependencyUnavailable("audit_write_unavailable")
+		}
+		return nil
 	})
 	if err != nil {
-		return SelectedAddressSnapshot{}, ErrUnavailable
+		if dependencyReason(err) != "" {
+			return SelectedAddressSnapshot{}, err
+		}
+		return SelectedAddressSnapshot{}, dependencyUnavailable("tenant_transaction_unavailable")
 	}
 	return result, nil
+}
+
+func selectedAddressAuditDiff(result SelectedAddressSnapshot) map[string]any {
+	return map[string]any{
+		"resource_version":       result.AddressVersion,
+		"serviceability_version": result.ServiceabilityVersion,
+		"serviceable":            result.Serviceable,
+	}
 }
 
 func (service *Service) ReadPolicy(
@@ -325,7 +354,7 @@ func (service *Service) ConfigurePolicy(
 			RequestID: command.RequestID,
 		})
 		if err != nil {
-			return ErrUnavailable
+			return dependencyUnavailable("idempotency_begin_unavailable")
 		}
 		switch begin.Outcome {
 		case idempotency.BeginKeyReuse:
@@ -454,7 +483,7 @@ func (service *Service) ConfirmAddress(
 			if err != nil || stored.ResponseStatus != http.StatusOK ||
 				json.Unmarshal(stored.ResponseBody, &result) != nil ||
 				!validDecision(result) {
-				return ErrUnavailable
+				return dependencyUnavailable("idempotency_replay_unavailable")
 			}
 			result.Replayed = true
 			return service.writeAudit(ctx, tx, authorization, command, result.AddressID, "replay", "replay")
@@ -477,34 +506,43 @@ func (service *Service) ConfirmAddress(
 				ConfirmedAt: now,
 			})
 			if err != nil {
-				return err
+				if errors.Is(err, ErrPolicyUnready) {
+					return err
+				}
+				return dependencyUnavailable("address_persistence_unavailable")
 			}
 			if !validDecision(result) {
 				return ErrUnavailable
 			}
 			if err := service.writeAudit(ctx, tx, authorization, command, result.AddressID, "allow", result.Reason); err != nil {
-				return err
+				return dependencyUnavailable("audit_write_unavailable")
 			}
 			response, err := json.Marshal(result)
 			if err != nil {
 				return ErrUnavailable
 			}
-			return service.idempotency.CompleteStoredResponseTx(ctx, tx, idempotency.StoredResponseCompletion{
+			if err := service.idempotency.CompleteStoredResponseTx(ctx, tx, idempotency.StoredResponseCompletion{
 				TenantID: authorization.TenantID, Scope: confirmAddressScope,
 				Key: command.IdempotencyKey, RequestHash: requestHash,
 				AttemptID: begin.Record.RequestID, ResponseStatus: http.StatusOK,
 				ResponseBody: response,
-			})
+			}); err != nil {
+				return dependencyUnavailable("idempotency_complete_unavailable")
+			}
+			return nil
 		default:
 			return ErrUnavailable
 		}
 	})
 	if err != nil {
+		if dependencyReason(err) != "" {
+			return AddressDecision{}, err
+		}
 		switch {
 		case errors.Is(err, ErrPolicyUnready), errors.Is(err, ErrInvalidRequest):
 			return AddressDecision{}, err
 		default:
-			return AddressDecision{}, ErrUnavailable
+			return AddressDecision{}, dependencyUnavailable("tenant_transaction_unavailable")
 		}
 	}
 	return result, committedOutcome

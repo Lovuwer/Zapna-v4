@@ -53,6 +53,7 @@ export const ToggleRow = forwardRef<ToggleRowHandle, ToggleRowProps>(function To
   return (
     <AnimatedPressable
       testID={testID}
+      accessibilityLabel={label}
       accessibilityRole="switch"
       accessibilityState={{ checked: value, disabled: Boolean(disabled) }}
       disabled={disabled}

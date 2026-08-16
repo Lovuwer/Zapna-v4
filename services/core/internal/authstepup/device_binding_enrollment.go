@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/zapna/core/internal/audit"
 	"github.com/zapna/core/internal/authz"
 	"github.com/zapna/core/internal/db"
@@ -105,7 +107,7 @@ type DeviceBindingEnrollmentService struct {
 
 func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, request DeviceBindingEnrollmentRequest) (DeviceBindingEnrollmentResponse, error) {
 	if s == nil || s.EvidenceResolver == nil || s.Store == nil || !s.ReferenceHasher.Available() {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment unavailable"))
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("service_unavailable", errors.New("device enrollment unavailable"))
 	}
 	if err := idempotency.ValidateKey(request.IdempotencyKey); err != nil {
 		return DeviceBindingEnrollmentResponse{}, SessionProblem(err.Error(), err)
@@ -127,6 +129,9 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 		Operation:          "device_binding_enroll",
 	})
 	if err != nil {
+		if SessionProblemFromError(err).Code == CodeIdentityAdapterUnavailable {
+			return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("session_resolver", err)
+		}
 		return DeviceBindingEnrollmentResponse{}, err
 	}
 	decision := ValidateKratosEvidence(resolved.Evidence, EvidencePolicy{
@@ -139,7 +144,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	}
 	identityDigest, err := s.ReferenceHasher.KratosIdentityDigest(resolved.Evidence.KratosIdentityID)
 	if err != nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("identity_digest", err)
 	}
 	tenantID := strings.TrimSpace(resolved.TenantID)
 	var actor ActorBinding
@@ -166,7 +171,7 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 	case CustomerAppClientSurface:
 		tenantID = strings.TrimSpace(s.CustomerTenantID)
 		if _, tenantErr := uuid.Parse(tenantID); tenantErr != nil {
-			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("customer pilot tenant unavailable"))
+			return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("customer_tenant", errors.New("customer pilot tenant unavailable"))
 		}
 		if resolvedTenantID := strings.TrimSpace(resolved.TenantID); resolvedTenantID != "" && resolvedTenantID != tenantID {
 			return DeviceBindingEnrollmentResponse{}, SessionProblem(CodePermissionDenied, errors.New("customer tenant context mismatch"))
@@ -177,17 +182,17 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 		}
 	}
 	if s.IdempotencyStore == nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, errors.New("device enrollment idempotency unavailable"))
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("idempotency_store", errors.New("device enrollment idempotency unavailable"))
 	}
 
 	secretDigest, err := s.ReferenceHasher.DeviceBindingSecretDigest(deviceBindingID, secret)
 	if err != nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("secret_digest", err)
 	}
 	createdAt := s.now()
 	sessionID, err := DeriveZapnaSessionID(s.ReferenceHasher, resolved.Evidence.RawKratosSessionID)
 	if err != nil {
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("session_id", err)
 	}
 	requestHash, err := idempotency.CanonicalRequestHash(idempotency.HashInput{
 		Method:             firstNonEmpty(request.Method, http.MethodPost),
@@ -312,9 +317,69 @@ func (s *DeviceBindingEnrollmentService) EnrollDevice(ctx context.Context, reque
 		if errors.Is(err, audit.ErrAuditWriteFailed) {
 			return DeviceBindingEnrollmentResponse{}, SessionProblem("auth.audit_unavailable", err)
 		}
-		return DeviceBindingEnrollmentResponse{}, SessionProblem(CodeIdentityAdapterUnavailable, err)
+		return DeviceBindingEnrollmentResponse{}, deviceEnrollmentAdapterFailure("store_mutation", err)
 	}
 	return response, nil
+}
+
+func deviceEnrollmentAdapterFailure(stage string, err error) error {
+	log.Printf("device binding enrollment adapter failed stage=%s", stage)
+	return SessionProblem(CodeIdentityAdapterUnavailable, err)
+}
+
+func customerDeviceBindingFailureClass(err error) string {
+	switch {
+	case errors.Is(err, idempotency.ErrKeyMissing):
+		return "idempotency_key_missing"
+	case errors.Is(err, idempotency.ErrKeyInvalid):
+		return "idempotency_key_invalid"
+	case errors.Is(err, idempotency.ErrTenantIdentityInvalid):
+		return "idempotency_identity_invalid"
+	case errors.Is(err, idempotency.ErrWrongRequestHash):
+		return "idempotency_request_hash_invalid"
+	case errors.Is(err, idempotency.ErrStaleAttempt):
+		return "idempotency_attempt_invalid"
+	case errors.Is(err, idempotency.ErrRecordNotFound):
+		return "idempotency_record_missing"
+	case errors.Is(err, idempotency.ErrStoreUnavailable):
+		return "idempotency_store_unavailable"
+	}
+	switch db.ErrorCode(err) {
+	case "tenant.required":
+		return "tenant_context_missing"
+	case "tenant.invalid":
+		return "tenant_context_invalid"
+	case "tenant.context_ambiguous":
+		return "tenant_context_ambiguous"
+	case "platform.action_required":
+		return "platform_action_missing"
+	}
+	var postgresError *pgconn.PgError
+	if !errors.As(err, &postgresError) {
+		return "unknown"
+	}
+	switch postgresError.Message {
+	case "customer device binding context denied":
+		return "context_denied"
+	case "customer pilot tenant unavailable":
+		return "pilot_unavailable"
+	case "customer identity binding conflict":
+		return "identity_conflict"
+	case "customer device binding conflict":
+		return "device_conflict"
+	}
+	switch postgresError.Code {
+	case "42501":
+		return "permission_denied"
+	case "23503":
+		return "reference_missing"
+	case "23505":
+		return "conflict"
+	case "23514":
+		return "constraint"
+	default:
+		return "unknown"
+	}
 }
 
 func validDeviceBindingClientSurface(surface string) bool {
@@ -420,17 +485,24 @@ func (s *PostgresAdapterContextStore) CreateCustomerDeviceBinding(ctx context.Co
 				mutation.RuntimeVersion,
 			).Scan(&enrolledActorID, &enrolledDeviceID)
 			if err != nil {
+				log.Printf("customer device binding mutation failed stage=bind class=%s", customerDeviceBindingFailureClass(err))
 				return err
 			}
 			if enrolledActorID != mutation.Actor.ActorID || enrolledDeviceID != mutation.DeviceBindingID {
+				log.Printf("customer device binding mutation failed stage=bind_mismatch")
 				return fmt.Errorf("customer device binding enrollment mismatch")
 			}
 			if _, err := tx.Exec(ctx, `
 				SELECT public.v2_014_grant_customer_phase1_capabilities($1::uuid, $2::uuid)
 			`, mutation.Actor.ActorID, mutation.TenantID); err != nil {
+				log.Printf("customer device binding mutation failed stage=capability_grant")
 				return err
 			}
-			return completeAdapterContextIdempotencyTx(ctx, tx, mutation.Completion)
+			if err := completeAdapterContextIdempotencyTx(ctx, tx, mutation.Completion); err != nil {
+				log.Printf("customer device binding mutation failed stage=idempotency_completion")
+				return err
+			}
+			return nil
 		})
 	})
 }

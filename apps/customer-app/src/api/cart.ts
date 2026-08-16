@@ -86,7 +86,7 @@ function isShipment(value: unknown): value is CartShipment {
 export function parseCartSnapshot(value: unknown): CartSnapshot {
   if (
     !isRecord(value) ||
-    typeof value.cartId !== 'string' ||
+    (value.cartId !== undefined && typeof value.cartId !== 'string') ||
     typeof value.revision !== 'string' ||
     !isRecord(value.fulfillment) ||
     typeof value.fulfillment.mode !== 'string' ||
@@ -136,7 +136,7 @@ function cartScopeHeaders(partition: CartSnapshotPartition): {
   };
 }
 
-function adaptCustomerCart(
+export function adaptCustomerCart(
   value: unknown,
   partition: CartSnapshotPartition
 ): CartSnapshot {

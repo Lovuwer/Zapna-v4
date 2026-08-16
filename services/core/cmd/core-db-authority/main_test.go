@@ -69,6 +69,27 @@ func TestRunCLIFailsClosedWithoutPrintingSecrets(t *testing.T) {
 	}
 }
 
+func TestRunCLIReportsOnlyAllowlistedAuthorityFailureClass(t *testing.T) {
+	values := validAuthorityEnvironment()
+	var stdout, stderr strings.Builder
+	code := runCLI(
+		context.Background(),
+		[]string{"cutover"},
+		func(name string) string { return values[name] },
+		&stdout,
+		&stderr,
+		func(context.Context, databasemigrate.AuthorityConfig) error {
+			return errors.New("owner-bootstrap dependency ACL contract failed: secret detail")
+		},
+	)
+	if code != 1 || stdout.Len() != 0 || stderr.String() != "database authority failed class=owner_bootstrap_acl\n" {
+		t.Fatalf("bounded output code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stderr.String(), "secret detail") {
+		t.Fatal("authority diagnostic exposed raw failure detail")
+	}
+}
+
 func validAuthorityEnvironment() map[string]string {
 	return map[string]string{
 		"ZAPNA_DATABASE_ADMIN_URL":     "postgres://admin:opaque@postgres:5432/zapna?sslmode=disable",

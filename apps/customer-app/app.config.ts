@@ -4,12 +4,16 @@ declare const process: {
     EXPO_PUBLIC_KRATOS_URL?: string;
     EXPO_PUBLIC_ZAPNA_API_URL?: string;
     GOOGLE_MAPS_ANDROID_API_KEY?: string;
+    ZAPNA_PHASE1_GOLDEN_ANDROID_HTTP?: string;
+    ZAPNA_PHASE1_GOLDEN_DEV_SESSION?: string;
   };
 };
 
 const updateChannel = mobileUpdateChannelForProfile(process.env?.EAS_BUILD_PROFILE ?? "development");
 const easBuild = Boolean(process.env?.EAS_BUILD_PROFILE);
 const googleMapsAndroidAPIKey = process.env?.GOOGLE_MAPS_ANDROID_API_KEY?.trim() ?? "";
+const goldenAndroidHTTP = process.env?.ZAPNA_PHASE1_GOLDEN_ANDROID_HTTP === "1";
+const goldenDevSession = process.env?.ZAPNA_PHASE1_GOLDEN_DEV_SESSION?.trim();
 
 export default {
   expo: {
@@ -58,6 +62,9 @@ export default {
           locationAlwaysAndWhenInUsePermission: "Zapna uses your location to show addresses near you and place the delivery pin."
         }
       ],
+      ...(goldenAndroidHTTP
+        ? ["../../tools/phase1-golden/expo-golden-android-http.cjs"]
+        : []),
     ],
     ...(easBuild
       ? {
@@ -72,7 +79,8 @@ export default {
         kratosPublicOrigin: process.env?.EXPO_PUBLIC_KRATOS_URL ?? "https://identity.zapna.in",
         mobileRelease: { buildNumber: "100", updateChannel },
         environmentChannels: { development: "development", preview: "preview", staging: "staging", production: "production" },
-        bd001StoreSubmission: "blocked"
+        bd001StoreSubmission: "blocked",
+        ...(goldenDevSession ? { goldenDevSession } : {})
       }
     }
   }

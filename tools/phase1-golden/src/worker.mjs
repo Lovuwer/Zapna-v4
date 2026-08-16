@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { runProcess } from "./process.mjs";
 
@@ -5,7 +6,7 @@ export class RetainedWorker {
   constructor(repoRoot) {
     this.repoRoot = repoRoot;
     this.wrapper = path.join(repoRoot, ".codex", "skills", "zapna-cloud-worker", "scripts", "worker.ps1");
-    this.shell = process.platform === "win32" ? "powershell.exe" : "pwsh";
+    this.shell = process.platform === "win32" ? "pwsh.exe" : "pwsh";
   }
 
   async status() {
@@ -34,6 +35,36 @@ export class RetainedWorker {
     return await this.invoke(["run", "-RemoteCommand", remoteCommand]);
   }
 
+  async ensureOpenBaoUnsealed(deployment) {
+    if (!deployment.openbao_container || !deployment.openbao_unseal_file) {
+      return { configured: false, was_sealed: false, unsealed: false };
+    }
+    const container = safeShellAtom(deployment.openbao_container, "openbao_container");
+    const unsealFile = safeAbsoluteRemotePath(deployment.openbao_unseal_file);
+    const command = [
+      "set -eu",
+      `test -f ${shellQuote(unsealFile)}`,
+      `test "$(stat -c '%a' ${shellQuote(unsealFile)})" = 400`,
+      `status="$(docker exec ${shellQuote(container)} bao status -format=json 2>/dev/null || true)"`,
+      'if printf \'%s\' "$status" | grep -Eq \'"initialized"[[:space:]]*:[[:space:]]*true\''
+        + ' && printf \'%s\' "$status" | grep -Eq \'"sealed"[[:space:]]*:[[:space:]]*true\'; then was_sealed=true;'
+        + ` docker exec -i ${shellQuote(container)} bao operator unseal -format=json < ${shellQuote(unsealFile)}`
+        + ' | grep -Eq \'"sealed"[[:space:]]*:[[:space:]]*false\';'
+        + ' else was_sealed=false; fi',
+      `status="$(docker exec ${shellQuote(container)} bao status -format=json 2>/dev/null)"`,
+      'printf \'%s\' "$status" | grep -Eq \'"initialized"[[:space:]]*:[[:space:]]*true\'',
+      'printf \'%s\' "$status" | grep -Eq \'"sealed"[[:space:]]*:[[:space:]]*false\'',
+      'printf \'openbao_was_sealed=%s\\nopenbao_unsealed=yes\\n\' "$was_sealed"',
+    ].join("; ");
+    const result = await this.run(command);
+    const output = result.stdout.trim().split(/\r?\n/);
+    const wasSealed = output.includes("openbao_was_sealed=true");
+    if (!output.includes("openbao_unsealed=yes")) {
+      throw new Error("OpenBao did not reach the unsealed state");
+    }
+    return { configured: true, was_sealed: wasSealed, unsealed: true };
+  }
+
   async probeRuntime(deployment, runtimeIdentity) {
     const project = safeShellAtom(deployment.compose_project, "compose_project");
     const image = safeShellAtom(deployment.core_image_ref, "core_image_ref");
@@ -51,7 +82,8 @@ export class RetainedWorker {
       `grep -Fqx -- ${shellQuote(`migration_head=${migrationHead}`)} ${shellQuote(runtimeFile)}`,
       `grep -Fqx -- ${shellQuote(`configuration_digest=${configurationDigest}`)} ${shellQuote(runtimeFile)}`,
       `test "$(docker inspect --format '{{index .Config.Labels \"com.docker.compose.project\"}}' ${shellQuote(deployment.core_container)})" = ${shellQuote(project)}`,
-      `test "$(docker image inspect --format '{{index .RepoDigests 0}}' ${shellQuote(image)})" = ${shellQuote(deployment.expected_repo_digest)}`,
+      `test "$(docker image inspect --format '{{.Id}}' ${shellQuote(image)})" = ${shellQuote(imageDigest)}`,
+      `test "$(docker inspect --format '{{.Image}}' ${shellQuote(deployment.core_container)})" = ${shellQuote(imageDigest)}`,
       `docker inspect --format '{{.State.Health.Status}}' ${shellQuote(deployment.core_container)}`,
     ].join("; ");
     const result = await this.run(command);
@@ -94,6 +126,41 @@ export class RetainedWorker {
       "set -eu",
       `test -f ${shellQuote(input)}`,
       `docker compose --project-name ${shellQuote(project)} ${envArgs} ${composeArgs} exec -T core /usr/local/bin/run-staff-provision.sh < ${shellQuote(input)}`,
+    ].join("; ");
+    const result = await this.run(command);
+    return parseSafeStaffResult(result.stdout);
+  }
+
+  async provisionStaffFresh(deployment, remoteInputFile) {
+    const project = safeShellAtom(deployment.compose_project, "compose_project");
+    const compose = safeAbsoluteRemotePath(deployment.compose_file);
+    const input = safeAbsoluteRemotePath(remoteInputFile);
+    const operationID = randomUUID();
+    const temporary = safeAbsoluteRemotePath(`${input}.golden-${operationID}.json`);
+    const files = [compose, ...(deployment.compose_overrides ?? []).map(safeAbsoluteRemotePath)];
+    const composeArgs = files.map((file) => `-f ${shellQuote(file)}`).join(" ");
+    const envArgs = (deployment.env_files ?? [])
+      .map(safeAbsoluteRemotePath)
+      .map((file) => `--env-file ${shellQuote(file)}`)
+      .join(" ");
+    const rewrite = Buffer.from([
+      "import json, os, sys",
+      "source, destination, operation_id = sys.argv[1:]",
+      "with open(source, encoding='utf-8') as handle:",
+      "    value = json.load(handle)",
+      "value['operation_id'] = operation_id",
+      "payload = (json.dumps(value, separators=(',', ':')) + '\\n').encode()",
+      "descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)",
+      "with os.fdopen(descriptor, 'wb') as handle:",
+      "    handle.write(payload)",
+    ].join("\n")).toString("base64");
+    const command = [
+      "set -eu",
+      `test -f ${shellQuote(input)}`,
+      `temporary=${shellQuote(temporary)}`,
+      'trap \'rm -f "$temporary"\' EXIT',
+      `python3 -c "import base64;exec(base64.b64decode('${rewrite}'))" ${shellQuote(input)} "$temporary" ${shellQuote(operationID)}`,
+      `docker compose --project-name ${shellQuote(project)} ${envArgs} ${composeArgs} exec -T core /usr/local/bin/run-staff-provision.sh < "$temporary"`,
     ].join("; ");
     const result = await this.run(command);
     return parseSafeStaffResult(result.stdout);

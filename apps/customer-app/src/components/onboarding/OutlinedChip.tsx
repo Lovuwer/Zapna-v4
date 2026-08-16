@@ -23,6 +23,7 @@ interface OutlinedChipProps {
   /** Icon → label gap. 6 dp on the location chips, 8 dp on the map pill. */
   gap?: number;
   busy?: boolean;
+  testID?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -40,6 +41,7 @@ export function OutlinedChip({
   minWidth,
   gap = 6,
   busy,
+  testID,
   style,
 }: OutlinedChipProps) {
   const press = useSharedValue(0);
@@ -58,8 +60,10 @@ export function OutlinedChip({
   return (
     <AnimatedPressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: Boolean(busy) }}
       disabled={busy}
+      testID={testID}
       onPressIn={() => {
         press.value = withTiming(1, { duration: 90 });
       }}

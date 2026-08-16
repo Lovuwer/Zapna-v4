@@ -3511,6 +3511,9 @@ export interface components {
         OperatorCatalogListing: {
             available_stock?: string;
             brand?: string;
+            /** Format: uuid */
+            category_id: string;
+            category_name: string;
             display_name: string;
             /** Format: uuid */
             image_upload_id?: string;
@@ -3531,8 +3534,12 @@ export interface components {
             source_import_run_id: string;
             /** @enum {string} */
             status: "draft" | "published" | "hidden" | "out_of_stock" | "archived";
+            /** Format: uuid */
+            stock_snapshot_id?: string;
             /** @enum {string} */
             stock_state?: "unknown" | "in_stock" | "low_stock" | "out_of_stock" | "paused";
+            /** Format: int64 */
+            stock_version?: number;
             unit_of_measure: string;
             /** Format: int64 */
             version: number;
@@ -12345,8 +12352,8 @@ export interface operations {
             header: {
                 /** @description Unique key for exact replay of this mutation. */
                 "Idempotency-Key": string;
-                /** @description Fresh V2-026 step-up proof for this protected mutation. */
-                "X-Step-Up-Token": string;
+                /** @description Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session. */
+                "X-Step-Up-Token"?: string;
                 /** @description Outlet scope resolved with the authenticated tenant context. */
                 "X-Zapna-Outlet-ID": string;
                 /** @description Store scope resolved with the authenticated tenant context. */
@@ -12639,8 +12646,8 @@ export interface operations {
             header: {
                 /** @description Unique key for exact replay of this mutation. */
                 "Idempotency-Key": string;
-                /** @description Fresh V2-026 step-up proof for this protected mutation. */
-                "X-Step-Up-Token": string;
+                /** @description Fresh V2-026 step-up proof, unless deployment policy explicitly permits a recent authenticated owner session. */
+                "X-Step-Up-Token"?: string;
                 /** @description Outlet scope resolved with the authenticated tenant context. */
                 "X-Zapna-Outlet-ID": string;
                 /** @description Store scope resolved with the authenticated tenant context. */

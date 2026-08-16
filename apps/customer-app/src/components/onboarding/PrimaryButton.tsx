@@ -64,7 +64,9 @@ export function PrimaryButton({
 
   return (
     <AnimatedPressable
+      accessible
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: blocked }}
       testID={testID}
       disabled={blocked}

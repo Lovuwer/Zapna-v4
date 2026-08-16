@@ -769,8 +769,11 @@ func TestProductionCatalogVisibilityRouteBindsSessionToConfiguredOutletScope(t *
 	if err != nil {
 		t.Fatalf("resolve visibility route security: %v", err)
 	}
-	if service.request.Operation != "catalog_operator_visibility" {
-		t.Fatalf("session operation = %q", service.request.Operation)
+	if service.request.Operation != record.OperationID {
+		t.Fatalf("session operation = %q, want %q", service.request.Operation, record.OperationID)
+	}
+	if service.request.ClientSurface != authstepup.OperatorWebClientSurface {
+		t.Fatalf("session client surface = %q, want %q", service.request.ClientSurface, authstepup.OperatorWebClientSurface)
 	}
 	if security.Object.Type != "catalog_visibility_scope" || security.Object.TenantID != tenantID || security.Object.ProviderAccountRef != storeID || security.Object.ID != outletID {
 		t.Fatalf("visibility object scope = %#v", security.Object)
@@ -1361,6 +1364,18 @@ func TestProductionCatalogPublishedReadGuardCanBeEnabledFromConfig(t *testing.T)
 	}
 	if options.CatalogReadPaginationCursorSecret == "" {
 		t.Fatal("production catalog read cursor secret is empty when published reads are enabled")
+	}
+}
+
+func TestProductionCatalogCustomerReadRuntimesBindImageReadiness(t *testing.T) {
+	if productionCatalogPublishedReadRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production published-read image readiness resolver is nil")
+	}
+	if productionCatalogSnapshotRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production checkout-snapshot image readiness resolver is nil")
+	}
+	if productionCatalogVisibilityRuntime().ImageReadinessResolver == nil {
+		t.Fatal("production visibility image readiness resolver is nil")
 	}
 }
 

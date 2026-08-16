@@ -2241,7 +2241,7 @@ func withRouteSecurityControlsAfterAuthorization(record api.RouteRecord, options
 	handler := next
 	if runtimeRouteRequiresIdempotency(record) {
 		if record.IdempotencyStrategy == api.IdempotencyStrategyResourceRefresh ||
-			stepUpHandlerOwnsDurableIdempotency(record) {
+			routeHandlerOwnsDurableIdempotency(record) {
 			handler = requireRouteIdempotencyKey(record, handler)
 		} else {
 			handler = withDurableRouteIdempotency(record, options, handler)
@@ -2265,9 +2265,9 @@ func withRouteSecurityControlsAfterAuthorization(record api.RouteRecord, options
 	return handler
 }
 
-func stepUpHandlerOwnsDurableIdempotency(record api.RouteRecord) bool {
+func routeHandlerOwnsDurableIdempotency(record api.RouteRecord) bool {
 	switch record.OperationID {
-	case "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
+	case "getAuthSessionContext", "createAuthStepUpChallenge", "verifyAuthStepUpChallenge":
 		return true
 	default:
 		return false

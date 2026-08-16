@@ -77,6 +77,78 @@ func TestKratosHTTPResolverUsesTrustedMetadataWhenProofIsAbsent(t *testing.T) {
 	}
 }
 
+func TestKratosHTTPResolverUsesConfiguredPilotTenantForCustomerIdentity(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id": "kratos-session-026",
+			"active": true,
+			"expires_at": "2026-06-30T12:30:00Z",
+			"authenticated_at": "2026-06-30T12:00:00Z",
+			"authenticator_assurance_level": "aal1",
+			"authentication_methods": [{"method": "password", "completed_at": "2026-06-30T12:00:00Z"}],
+			"identity": {
+				"id": "kratos-identity-026",
+				"state": "active",
+				"metadata_public": {"zapna_actor_type": "customer"}
+			}
+		}`))
+	}))
+	defer server.Close()
+
+	resolver := KratosHTTPSessionResolver{
+		PublicURL:        server.URL,
+		Client:           server.Client(),
+		CustomerTenantID: "22222222-2222-4222-8222-222222222222",
+	}
+	resolved, err := resolver.ResolveSessionEvidence(context.Background(), SessionEvidenceRequest{
+		RawSessionEvidence: "Bearer kratos-session-proof",
+		DeviceBindingProof: "v1:33333333-3333-4333-8333-333333333333:test-device-secret-026",
+	})
+	if err != nil {
+		t.Fatalf("ResolveSessionEvidence: %v", err)
+	}
+	if resolved.TenantID != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("resolved tenant = %q", resolved.TenantID)
+	}
+}
+
+func TestKratosHTTPResolverDoesNotApplyCustomerTenantToAnotherActorType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id": "kratos-session-026",
+			"active": true,
+			"expires_at": "2026-06-30T12:30:00Z",
+			"authenticated_at": "2026-06-30T12:00:00Z",
+			"authenticator_assurance_level": "aal1",
+			"authentication_methods": [{"method": "password", "completed_at": "2026-06-30T12:00:00Z"}],
+			"identity": {
+				"id": "kratos-identity-026",
+				"state": "active",
+				"metadata_public": {"zapna_actor_type": "tenant_member"}
+			}
+		}`))
+	}))
+	defer server.Close()
+
+	resolver := KratosHTTPSessionResolver{
+		PublicURL:        server.URL,
+		Client:           server.Client(),
+		CustomerTenantID: "22222222-2222-4222-8222-222222222222",
+	}
+	resolved, err := resolver.ResolveSessionEvidence(context.Background(), SessionEvidenceRequest{
+		RawSessionEvidence: "Bearer kratos-session-proof",
+		DeviceBindingProof: "v1:33333333-3333-4333-8333-333333333333:test-device-secret-026",
+	})
+	if err != nil {
+		t.Fatalf("ResolveSessionEvidence: %v", err)
+	}
+	if resolved.TenantID != "" {
+		t.Fatalf("resolved tenant = %q, want empty", resolved.TenantID)
+	}
+}
+
 func TestKratosHTTPResolverRejectsProofMetadataMismatch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

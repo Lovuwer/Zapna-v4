@@ -17,6 +17,12 @@ test("demo journey compose override is isolated, file-backed, and enables the op
   const baseEnvironment = base.services.core.environment;
   const demoEnvironment = demo.services.core.environment;
 
+  assert.deepEqual(demo.services.core.tmpfs, [
+    "/tmp:size=16m,mode=1777",
+    "/run/variant-origin-spool:size=128m,mode=1777",
+  ]);
+  assert.match(demoSource, /core:\s+(?:#[^\n]*\s+)*tmpfs: !override/);
+
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED, undefined);
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_CODE, undefined);
   assert.equal(baseEnvironment.ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE, undefined);
@@ -54,6 +60,19 @@ test("demo journey compose override is isolated, file-backed, and enables the op
   assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_APPROVE_ENABLED, "true");
   assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_APPLY_ENABLED, "true");
   assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_IMPORT_EMERGENCY_PAUSE, "false");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED, "true");
+  assert.equal(demoEnvironment.ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED, "true");
+  for (const [key, suffix] of [
+    ["ZAPNA_CORE_CATALOG_READ_TENANT_ID", "TENANT_ID"],
+    ["ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID", "TENANT_ID"],
+    ["ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID", "STORE_ID"],
+    ["ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID", "OUTLET_ID"],
+  ]) {
+    assert.equal(
+      demoEnvironment[key],
+      `\${ZAPNA_PHASE1_DEMO_${suffix}:?demo pilot ${suffix.toLowerCase().replaceAll("_", " ")} required}`,
+    );
+  }
   assert.deepEqual(demo.services.core.secrets, [
     "auth_otp_demo_code",
     "auth_otp_demo_phone_e164s",

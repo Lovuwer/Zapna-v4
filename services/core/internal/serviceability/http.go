@@ -130,7 +130,7 @@ func (handler *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RequestID:      requestID,
 	})
 	if err != nil {
-		writeProblem(w, r, problemCode(err))
+		writeServiceProblem(w, r, err)
 		return
 	}
 	if result.Replayed {
@@ -165,7 +165,7 @@ func (handler *HTTPHandler) readSelectedAddress(w http.ResponseWriter, r *http.R
 	authorization.Capability = confirmAddressCapability
 	result, err := handler.service.ReadSelectedAddress(r.Context(), authorization, requestID)
 	if err != nil {
-		writeProblem(w, r, problemCode(err))
+		writeServiceProblem(w, r, err)
 		return
 	}
 	apiversioning.ApplyJSONHeaders(w.Header(), apiversioning.VersionHeaderContext{
@@ -292,6 +292,22 @@ func problemCode(err error) string {
 	default:
 		return "system.dependency_unready"
 	}
+}
+
+func writeServiceProblem(w http.ResponseWriter, r *http.Request, err error) {
+	code := problemCode(err)
+	if reason := dependencyReason(err); reason != "" {
+		requestID, _ := api.ResolveRequestID(r.Header.Get(api.RequestIDHeader))
+		problem := api.NewProblem(code, requestID, nil, map[string]any{
+			"field":       "serviceability",
+			"reason_code": reason,
+		})
+		apiversioning.ApplyProblemHeaders(w.Header(), requestID)
+		w.WriteHeader(problem.Status)
+		_ = json.NewEncoder(w).Encode(problem)
+		return
+	}
+	writeProblem(w, r, code)
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, code string) {

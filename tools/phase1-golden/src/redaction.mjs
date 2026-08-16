@@ -27,7 +27,16 @@ export function assertSafeRecord(value, path = "record") {
         && key === "code"
         && typeof entry === "string"
         && /^[a-z0-9_.-]{1,80}$/i.test(entry);
-      if (secretKeyPattern.test(key) && !safeReferenceKeyPattern.test(key) && !safeFailureCode) {
+      const safeValidationReason =
+        path.endsWith(".error.meta")
+        && key === "reason_code"
+        && safeMetaAtom(entry);
+      if (
+        secretKeyPattern.test(key)
+        && !safeReferenceKeyPattern.test(key)
+        && !safeFailureCode
+        && !safeValidationReason
+      ) {
         throw new Error(`${path}.${key} is not safe persistent state`);
       }
       assertSafeRecord(entry, `${path}.${key}`);
@@ -41,13 +50,23 @@ export function assertSafeRecord(value, path = "record") {
 }
 
 export function safeError(error) {
-  return {
+  const result = {
     name: "GoldenStageError",
     code: safeCode(error?.code),
     message: typeof error?.safeMessage === "string"
       ? safeMessage(error.safeMessage)
       : "The golden stage failed; inspect the private diagnostic.",
   };
+  if (
+    safeMetaAtom(error?.safeMeta?.field)
+    && safeMetaAtom(error?.safeMeta?.reason_code)
+  ) {
+    result.meta = {
+      field: error.safeMeta.field,
+      reason_code: error.safeMeta.reason_code,
+    };
+  }
+  return result;
 }
 
 export function sanitizeIdentifierRecord(record) {
@@ -68,4 +87,8 @@ function safeMessage(value) {
     if (pattern.test(normalized)) return "The golden stage failed; inspect the private diagnostic.";
   }
   return normalized;
+}
+
+function safeMetaAtom(value) {
+  return typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value);
 }

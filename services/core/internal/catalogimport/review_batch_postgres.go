@@ -14,6 +14,11 @@ import (
 
 const reviewBatchIdempotencyScope = "catalog_import.review_batch"
 
+type reviewBatchPriorIdentity struct {
+	binding     db.LockCatalogIdentityBindingForDecisionRow
+	allocations []db.LockCatalogIdentityAllocationsForBindingRow
+}
+
 func (store *PostgresStore) ReviewBatch(
 	ctx context.Context,
 	scope Scope,
@@ -69,15 +74,6 @@ func (store *PostgresStore) ReviewBatch(
 		if locked.Version != int64(command.ExpectedRunVersion) ||
 			locked.PreviewHash.String != command.ExpectedPreviewHash ||
 			(locked.State != string(ImportRunPreviewReady) && locked.State != string(ImportRunReviewInProgress)) {
-			return stalePreviewProblem()
-		}
-		existingBindings, err := queries.ListCatalogIdentityBindingsForRun(ctx, tx, db.ListCatalogIdentityBindingsForRunParams{
-			TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID, ImportRunID: importRunID,
-		})
-		if err != nil {
-			return err
-		}
-		if len(existingBindings) != 0 {
 			return stalePreviewProblem()
 		}
 		preview, err := loadFullPreview(ctx, tx, queries, ids, importRunID, locked)
@@ -147,6 +143,7 @@ func (store *PostgresStore) ReviewBatch(
 			return err
 		}
 		decisionIDs := make(map[string]string, len(recomputed.Rows))
+		priorIdentities := make(map[string]reviewBatchPriorIdentity, len(command.AcceptedRows))
 		for _, row := range recomputed.Rows {
 			updated, updateErr := upsertPreviewDecision(
 				ctx, tx, queries, ids, scope, importRunID, parseRunID, row,
@@ -156,6 +153,27 @@ func (store *PostgresStore) ReviewBatch(
 				return updateErr
 			}
 			decisionIDs[row.Coordinate.StagedRowID] = postgresUUIDString(updated.DecisionID)
+			if row.Decision == DecisionEditAccept {
+				currentBinding, bindingErr := queries.LockCatalogIdentityBindingForDecision(ctx, tx, db.LockCatalogIdentityBindingForDecisionParams{
+					TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					ImportRunID: importRunID, DecisionID: updated.DecisionID,
+				})
+				if bindingErr == nil {
+					allocationRows, allocationErr := queries.LockCatalogIdentityAllocationsForBinding(ctx, tx, db.LockCatalogIdentityAllocationsForBindingParams{
+						TenantID: ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+						BindingID: currentBinding.BindingID,
+					})
+					if allocationErr != nil {
+						return allocationErr
+					}
+					priorIdentities[row.Coordinate.StagedRowID] = reviewBatchPriorIdentity{
+						binding: currentBinding, allocations: allocationRows,
+					}
+				} else if !errors.Is(bindingErr, pgx.ErrNoRows) {
+					return bindingErr
+				}
+				continue
+			}
 			if deactivateErr := deactivateCatalogIdentityBindingForDecision(
 				ctx, tx, queries, ids, importRunID, updated.DecisionID, attemptUUID,
 			); deactivateErr != nil {
@@ -203,7 +221,26 @@ func (store *PostgresStore) ReviewBatch(
 			if bindErr != nil {
 				return bindErr
 			}
-			resolutions, bindErr = identityTx.Resolve(ctx, identityRequests, catalog.LockedAllocationProof{})
+			priorFacts := make([]catalog.LockedAllocationFact, 0, len(identityRequests)*4)
+			for _, selected := range orderedAccepted {
+				prior, exists := priorIdentities[selected.StagedRowID]
+				if !exists {
+					continue
+				}
+				priorFacts = append(priorFacts, reviewBatchPriorAllocationFacts(
+					selected.IdentitySelection,
+					prior.binding,
+					prior.allocations,
+				)...)
+			}
+			priorProof := catalog.LockedAllocationProof{}
+			if len(priorFacts) != 0 {
+				priorProof, bindErr = identityTx.SealLockedAllocations(priorFacts)
+				if bindErr != nil {
+					return bindErr
+				}
+			}
+			resolutions, bindErr = identityTx.Resolve(ctx, identityRequests, priorProof)
 			if bindErr != nil {
 				return bindErr
 			}
@@ -229,9 +266,16 @@ func (store *PostgresStore) ReviewBatch(
 			if parseErr != nil {
 				return parseErr
 			}
-			bindingID, randomErr := uuid.NewRandom()
-			if randomErr != nil {
-				return randomErr
+			prior, hasPrior := priorIdentities[selected.StagedRowID]
+			bindingID := ""
+			if hasPrior {
+				bindingID = postgresUUIDString(prior.binding.BindingID)
+			} else {
+				newBindingID, randomErr := uuid.NewRandom()
+				if randomErr != nil {
+					return randomErr
+				}
+				bindingID = newBindingID.String()
 			}
 			binding := catalogIdentityBindingFromResolution(scope, db.LockCatalogIdentityBindingContextRow{
 				ImportRunID: importRunID, ParseRunID: parseRunID, RunVersion: run.Version,
@@ -239,7 +283,10 @@ func (store *PostgresStore) ReviewBatch(
 				DecisionVersion: int64(row.DecisionVersion),
 				ApprovedRowHash: pgtype.Text{String: row.ApprovedRowHash, Valid: true},
 				Decision:        string(row.Decision),
-			}, resolutions[index], bindingID.String())
+			}, resolutions[index], bindingID)
+			if hasPrior {
+				binding.BindingVersion = uint64(prior.binding.BindingVersion)
+			}
 			binding, parseErr = NormalizeCatalogIdentityBinding(scope, binding)
 			if parseErr != nil {
 				return parseErr
@@ -252,7 +299,61 @@ func (store *PostgresStore) ReviewBatch(
 				return insertErr
 			}
 			binding = catalogIdentityBindingFromInsert(inserted)
+			desiredAllocations := make(map[string]struct{}, 4)
 			for _, allocation := range identityBindingAllocations(binding) {
+				desiredAllocations[string(allocation.kind)+":"+allocation.id] = struct{}{}
+			}
+			retainedAllocations := make(map[string]struct{}, len(prior.allocations))
+			dormantAllocations := make(map[string]db.LockCatalogIdentityAllocationsForBindingRow, len(prior.allocations))
+			for _, allocation := range prior.allocations {
+				key := allocation.EntityKind + ":" + postgresUUIDString(allocation.AllocationID)
+				if allocation.Lifecycle == "dormant" {
+					dormantAllocations[key] = allocation
+					continue
+				}
+				if allocation.Lifecycle != "reserved" {
+					continue
+				}
+				if _, retained := desiredAllocations[key]; retained {
+					retainedAllocations[key] = struct{}{}
+					continue
+				}
+				dormant, dormantErr := queries.DormantCatalogIdentityAllocation(ctx, tx, db.DormantCatalogIdentityAllocationParams{
+					AttemptID: attemptUUID,
+					TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+					AllocationID: allocation.AllocationID, EntityKind: allocation.EntityKind,
+					ImportRunID: importRunID, DecisionID: decisionID, BindingID: allocation.BindingID,
+					BindingHash: allocation.BindingHash, BindingVersion: allocation.BindingVersion,
+				})
+				if dormantErr != nil {
+					return dormantErr
+				}
+				if dormant != 1 {
+					return catalog.ErrCatalogIdentityAllocationInvalid
+				}
+			}
+			for _, allocation := range identityBindingAllocations(binding) {
+				key := string(allocation.kind) + ":" + allocation.id
+				if _, retained := retainedAllocations[key]; retained {
+					continue
+				}
+				if dormant, reusable := dormantAllocations[key]; reusable {
+					reactivated, reactivateErr := queries.ReactivateCatalogIdentityAllocation(ctx, tx, db.ReactivateCatalogIdentityAllocationParams{
+						AttemptID: attemptUUID,
+						TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+						AllocationID: dormant.AllocationID, EntityKind: dormant.EntityKind,
+						ImportRunID: importRunID, DecisionID: decisionID, BindingID: inserted.BindingID,
+						BindingHash: binding.BindingHash, BindingVersion: int64(binding.BindingVersion),
+						PreviousBindingVersion: dormant.BindingVersion,
+					})
+					if reactivateErr != nil {
+						return reactivateErr
+					}
+					if reactivated != 1 {
+						return catalog.ErrCatalogIdentityAllocationInvalid
+					}
+					continue
+				}
 				allocationID, allocationErr := postgresUUID(allocation.id)
 				if allocationErr != nil {
 					return allocationErr
@@ -268,6 +369,18 @@ func (store *PostgresStore) ReviewBatch(
 					}
 					return allocationErr
 				}
+			}
+			refreshed, refreshErr := queries.RefreshCatalogIdentityAllocationFactsForBinding(ctx, tx, db.RefreshCatalogIdentityAllocationFactsForBindingParams{
+				AttemptID: attemptUUID,
+				TenantID:  ids.tenantID, StoreID: ids.storeID, OutletID: ids.outletID,
+				BindingID: inserted.BindingID, BindingHash: binding.BindingHash,
+				BindingVersion: int64(binding.BindingVersion),
+			})
+			if refreshErr != nil {
+				return refreshErr
+			}
+			if refreshed != int64(len(retainedAllocations)) {
+				return catalog.ErrCatalogIdentityAllocationInvalid
 			}
 			bindings = append(bindings, binding)
 		}
@@ -316,3 +429,51 @@ func (store *PostgresStore) ReviewBatch(
 }
 
 var _ reviewBatchStore = (*PostgresStore)(nil)
+
+func reviewBatchPriorAllocationFacts(
+	request catalog.CatalogRowIdentityRequest,
+	binding db.LockCatalogIdentityBindingForDecisionRow,
+	allocations []db.LockCatalogIdentityAllocationsForBindingRow,
+) []catalog.LockedAllocationFact {
+	requestByKind := map[catalog.CatalogEntityKind]catalog.CatalogEntityIdentityRequest{
+		catalog.CatalogEntityCategory: request.Category,
+		catalog.CatalogEntityProduct:  request.Product,
+		catalog.CatalogEntityListing:  request.Listing,
+		catalog.CatalogEntityStock:    request.Stock,
+	}
+	referenced := map[catalog.CatalogEntityKind]struct {
+		disposition string
+		id          pgtype.UUID
+	}{
+		catalog.CatalogEntityCategory: {disposition: binding.CategoryDisposition, id: binding.CategoryID},
+		catalog.CatalogEntityProduct:  {disposition: binding.ProductDisposition, id: binding.ProductID},
+		catalog.CatalogEntityListing:  {disposition: binding.ListingDisposition, id: binding.ListingID},
+		catalog.CatalogEntityStock:    {disposition: binding.StockDisposition, id: binding.StockID},
+	}
+	allocationByKey := make(map[string]db.LockCatalogIdentityAllocationsForBindingRow, len(allocations))
+	for _, allocation := range allocations {
+		if allocation.Lifecycle != "reserved" &&
+			allocation.Lifecycle != "frozen" &&
+			allocation.Lifecycle != "dormant" {
+			continue
+		}
+		allocationByKey[allocation.EntityKind+":"+postgresUUIDString(allocation.AllocationID)] = allocation
+	}
+	facts := make([]catalog.LockedAllocationFact, 0, 4)
+	for kind, current := range referenced {
+		if requestByKind[kind].Disposition != catalog.CatalogIdentityCreateNew ||
+			current.disposition != string(catalog.CatalogIdentityCreateNew) {
+			continue
+		}
+		allocation, exists := allocationByKey[string(kind)+":"+postgresUUIDString(current.id)]
+		if !exists {
+			continue
+		}
+		facts = append(facts, catalog.LockedAllocationFact{
+			BindingID: request.BindingRowID, BindingHash: allocation.BindingHash,
+			BindingVersion: uint64(allocation.BindingVersion),
+			EntityKind:     kind, EntityID: postgresUUIDString(allocation.AllocationID),
+		})
+	}
+	return facts
+}

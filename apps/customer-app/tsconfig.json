@@ -3,11 +3,19 @@
   "compilerOptions": {
     "strict": true,
     "baseUrl": ".",
-    "customConditions": ["react-native"],
+    "customConditions": [
+      "react-native"
+    ],
     "paths": {
-      "@/*": ["./*"],
-      "@zapna/api-client-ts": ["../../packages/api-client-ts/src/index.ts"],
-      "@zapna/api-client-ts/*": ["../../packages/api-client-ts/src/*"]
+      "@/*": [
+        "./*"
+      ],
+      "@zapna/api-client-ts": [
+        "../../packages/api-client-ts/src/index.ts"
+      ],
+      "@zapna/api-client-ts/*": [
+        "../../packages/api-client-ts/src/*"
+      ]
     }
   },
   "include": [
@@ -16,7 +24,6 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "app.config.ts",
-    "expo-env.d.ts",
     "nativewind-env.d.ts"
   ],
   "exclude": [

@@ -165,7 +165,16 @@ services:
       - openbao-data:/openbao/file
       - openbao-audit:/openbao/logs
     healthcheck:
-      test: ["CMD-SHELL", "bao status >/dev/null 2>&1; code=$$?; [ $$code -eq 0 ] || [ $$code -eq 2 ]"]
+      test:
+        - CMD-SHELL
+        - >-
+          status=$$(bao status -format=json 2>/dev/null); code=$$?;
+          [ $$code -eq 0 ] || [ $$code -eq 2 ];
+          if printf '%s' "$$status" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*false';
+          then exit 0;
+          fi;
+          printf '%s' "$$status" | grep -Eq '"initialized"[[:space:]]*:[[:space:]]*true' &&
+          printf '%s' "$$status" | grep -Eq '"sealed"[[:space:]]*:[[:space:]]*false'
       interval: 5s
       timeout: 3s
       retries: 30
@@ -376,7 +385,10 @@ services:
     platform: linux/amd64
     user: "100:101"
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["freshclam --stdout; exec clamd --foreground --config-file=/etc/clamav/clamd.conf"]
+    command:
+      [
+        "freshclam --stdout; freshclam --daemon --foreground --stdout & exec clamd --foreground --config-file=/etc/clamav/clamd.conf",
+      ]
     volumes:
       - ./clamd/clamd.conf:/etc/clamav/clamd.conf:ro
       - clamd-signatures:/var/lib/clamav

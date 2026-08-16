@@ -1,5 +1,11 @@
 services:
   core:
+    # Golden development rebinds may run the immutable Core image with the
+    # worker's non-1000 UID so bind-mounted candidate artifacts stay readable.
+    # Keep both private scratch areas writable by that isolated container user.
+    tmpfs: !override
+      - /tmp:size=16m,mode=1777
+      - /run/variant-origin-spool:size=128m,mode=1777
     environment:
       ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED: "true"
       ZAPNA_CORE_AUTH_OTP_DEMO_CODE_FILE: /run/secrets/auth_otp_demo_code
@@ -22,6 +28,12 @@ services:
       ZAPNA_CORE_CATALOG_IMPORT_APPROVE_ENABLED: "true"
       ZAPNA_CORE_CATALOG_IMPORT_APPLY_ENABLED: "true"
       ZAPNA_CORE_CATALOG_IMPORT_EMERGENCY_PAUSE: "false"
+      ZAPNA_CORE_CATALOG_PUBLISHED_READS_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_READ_TENANT_ID: ${ZAPNA_PHASE1_DEMO_TENANT_ID:?demo pilot tenant id required}
+      ZAPNA_CORE_CATALOG_OPERATOR_VISIBILITY_ENABLED: "true"
+      ZAPNA_CORE_CATALOG_PUBLISH_TENANT_ID: ${ZAPNA_PHASE1_DEMO_TENANT_ID:?demo pilot tenant id required}
+      ZAPNA_CORE_CATALOG_PUBLISH_STORE_ID: ${ZAPNA_PHASE1_DEMO_STORE_ID:?demo pilot store id required}
+      ZAPNA_CORE_CATALOG_PUBLISH_OUTLET_ID: ${ZAPNA_PHASE1_DEMO_OUTLET_ID:?demo pilot outlet id required}
     secrets:
       - auth_otp_demo_code
       - auth_otp_demo_phone_e164s

@@ -119,7 +119,11 @@ func TestPrimaryImageCatalogListsImagePendingImports(t *testing.T) {
 	got := envelope.Data.Listings[0]
 	if got.ListingID != store.listing.ListingID || got.DisplayName != store.product.DisplayName ||
 		got.PrimaryImageState != string(PrimaryImageStatePending) || got.IsOrderable ||
-		got.Version != store.listing.Version || got.AvailableStock != "4.000" {
+		got.Version != store.listing.Version || got.AvailableStock != "4.000" ||
+		got.CategoryID != store.listing.CategoryID ||
+		got.CategoryName != "Staples" ||
+		got.StockSnapshotID != store.stock.StockSnapshotID ||
+		got.StockVersion != store.stock.Version {
 		t.Fatalf("operator catalog listing = %#v", got)
 	}
 }
@@ -129,6 +133,7 @@ const primaryImageUploadID = "88888888-8888-4888-8888-888888888888"
 type primaryImageMemoryStore struct {
 	product        coredb.CatalogProduct
 	listing        coredb.CatalogListing
+	stock          coredb.StockSnapshot
 	readiness      ImageReadiness
 	productUpdates int
 	listingUpdates int
@@ -138,7 +143,7 @@ func primaryImageStoreFixture() *primaryImageMemoryStore {
 	state := visibilityStateFixture()
 	state.Listing.PrimaryImageState = string(PrimaryImageStatePending)
 	state.Listing.IsOrderable = false
-	return &primaryImageMemoryStore{
+	store := &primaryImageMemoryStore{
 		product: coredb.CatalogProduct{
 			TenantID: state.Listing.TenantID, StoreID: state.Listing.StoreID, OutletID: state.Listing.OutletID,
 			ProductID: state.Listing.ProductID, DisplayName: "Pilot rice", Brand: sql.NullString{String: "Zapna Pilot", Valid: true},
@@ -150,6 +155,12 @@ func primaryImageStoreFixture() *primaryImageMemoryStore {
 			Ready: true, Reason: ImageReadinessReady, PrimaryImageRef: "images/products/safe.webp",
 		},
 	}
+	store.stock = coredb.StockSnapshot{
+		TenantID: store.listing.TenantID, StoreID: store.listing.StoreID, OutletID: store.listing.OutletID,
+		StockSnapshotID: "99999999-9999-4999-8999-999999999999",
+		ListingID:       store.listing.ListingID, Version: 7,
+	}
+	return store
 }
 
 func (s *primaryImageMemoryStore) WithTenant(ctx context.Context, _ coredb.TenantContext, fn func(context.Context, PrimaryImageQueries) error) error {
@@ -188,6 +199,9 @@ func (s *primaryImageMemoryStore) ResolveProductImageReadiness(context.Context, 
 }
 
 func (s *primaryImageMemoryStore) ReadCatalogPublishStateItems(context.Context, coredb.LockCatalogPublishScopeParams) ([]coredb.CatalogPublishStateItem, error) {
+	category, _ := json.Marshal(map[string]any{
+		"category_id": s.listing.CategoryID, "display_name": "Staples",
+	})
 	product, _ := json.Marshal(map[string]any{
 		"product_id": s.product.ProductID, "display_name": s.product.DisplayName,
 		"brand": s.product.Brand.String, "pack_size": s.product.PackSize,
@@ -202,11 +216,13 @@ func (s *primaryImageMemoryStore) ReadCatalogPublishStateItems(context.Context, 
 		"source_import_run_id": s.listing.SourceImportRunID, "version": s.listing.Version,
 	})
 	stock, _ := json.Marshal(map[string]any{
-		"listing_id": s.listing.ListingID, "quantity_available": 4.000,
+		"stock_snapshot_id": s.stock.StockSnapshotID,
+		"listing_id":        s.listing.ListingID, "quantity_available": 4.000,
 		"stock_state": "in_stock", "source_import_run_id": s.listing.SourceImportRunID,
-		"version": 1,
+		"version": s.stock.Version,
 	})
 	return []coredb.CatalogPublishStateItem{
+		{Kind: "category", ID: s.listing.CategoryID, Payload: string(category)},
 		{Kind: "product", ID: s.product.ProductID, Payload: string(product)},
 		{Kind: "listing", ID: s.listing.ListingID, Payload: string(listing)},
 		{Kind: "stock", ID: s.listing.ListingID, Payload: string(stock)},

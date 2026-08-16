@@ -230,6 +230,7 @@ func TestPostgresAdmissionRepositoryUsesOneAtomicFunctionAndServerIssuedIDs(t *t
 	for _, fragment := range []string{
 		"FROM public.v2_068_admit_cod_order(",
 		"$1::uuid",
+		"$3::uuid",
 		"$8::timestamptz",
 	} {
 		if !strings.Contains(tx.sql, fragment) {

@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
@@ -98,6 +99,10 @@ function OnboardingGate() {
 }
 
 export default function RootLayout() {
+  const [runtimeAttempt, setRuntimeAttempt] = useState(0);
+  const [runtimeState, setRuntimeState] = useState<
+    'loading' | 'ready' | 'error'
+  >('loading');
   const [fontsLoaded, fontError] = useFonts({
     Figtree_400Regular,
     Figtree_500Medium,
@@ -111,21 +116,96 @@ export default function RootLayout() {
   const hydrated = useOnboarding((s) => s._hydrated);
 
   useEffect(() => {
-    void bootstrapCustomerAppRuntime();
-    return disposeCustomerAppLifecycleHandlers;
-  }, []);
+    let active = true;
+    setRuntimeState('loading');
+    void bootstrapCustomerAppRuntime()
+      .then((runtime) => {
+        if (active) setRuntimeState(runtime ? 'ready' : 'error');
+      })
+      .catch(() => {
+        if (active) setRuntimeState('error');
+      });
+    return () => {
+      active = false;
+      disposeCustomerAppLifecycleHandlers();
+    };
+  }, [runtimeAttempt]);
 
   // On success OR font-load error, hide the splash and proceed (system-font fallback
-  // on error) — never hang the splash waiting on `loaded` alone. The onboarding flag
-  // must be rehydrated too, or the gate would redirect after the first paint.
-  const ready = (fontsLoaded || fontError) && hydrated;
+  // on error) — never hang the splash waiting on `loaded` alone. The onboarding flag and
+  // mobile API runtime must both be ready before a route may issue its first request. Previously
+  // Home could render while the cold-start version-policy request was still in flight, fail before
+  // `/v1/catalog/listings` was emitted, and remain on its retry card after bootstrap completed.
+  const resourcesReady = (fontsLoaded || fontError) && hydrated;
+  const ready = resourcesReady && runtimeState !== 'loading';
   useEffect(() => {
     if (ready) {
       SplashScreen.hideAsync();
     }
   }, [ready]);
 
-  if (!ready) return null;
+  if (!resourcesReady || runtimeState === 'loading') return null;
+
+  if (runtimeState === 'error') {
+    return (
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+        <View
+          testID="golden-customer-runtime-unavailable"
+          style={{
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: tokens.space.gridColumnGap,
+            paddingHorizontal: tokens.space.feedEdge,
+            backgroundColor: tokens.color.surface,
+          }}
+        >
+          <Text
+            style={{
+              color: tokens.color.ink,
+              fontFamily: 'Figtree_600SemiBold',
+              fontSize: tokens.type.subheading.size,
+              textAlign: 'center',
+            }}
+          >
+            We couldn’t start Zapna
+          </Text>
+          <Text
+            style={{
+              color: tokens.color.ink2,
+              fontFamily: 'Figtree_400Regular',
+              fontSize: tokens.type.body3.size,
+              textAlign: 'center',
+            }}
+          >
+            Check your connection and try again.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry starting Zapna"
+            testID="golden-customer-runtime-retry"
+            onPress={() => setRuntimeAttempt((attempt) => attempt + 1)}
+            style={{
+              borderRadius: tokens.radius.btn,
+              backgroundColor: tokens.color.primary,
+              paddingHorizontal: tokens.space.feedEdge,
+              paddingVertical: tokens.space.gridColumnGap,
+            }}
+          >
+            <Text
+              style={{
+                color: tokens.color.onPrimary,
+                fontFamily: 'Figtree_700Bold',
+                fontSize: tokens.type.cta.size,
+              }}
+            >
+              Retry
+            </Text>
+          </Pressable>
+        </View>
+      </SafeAreaProvider>
+    );
+  }
 
   return (
     <QueryClientProvider client={appQueryClient}>

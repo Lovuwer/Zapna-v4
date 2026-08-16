@@ -1,5 +1,9 @@
 # Phase 1 golden runner
 
+For a start-to-finish operator walkthrough, including GitHub-built Android
+APKs, see
+[`docs/runbooks/phase1-demo.md`](../../docs/runbooks/phase1-demo.md).
+
 The golden runner owns one resumable, product-facing proof of the complete
 16-stage Phase 1 flow. Its runtime identity is only:
 

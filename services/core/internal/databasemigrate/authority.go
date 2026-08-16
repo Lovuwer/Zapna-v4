@@ -40,6 +40,8 @@ const (
 	acceptedPhase1RuntimeGrantsRelationSHA256            = "490349cbc7972fb9c3688e4bdab28e5dbfce84b8e702f5d235fecfdf53bc1286"
 	acceptedServiceabilityPolicyRepairRelationSHA256     = acceptedPhase1RuntimeGrantsRelationSHA256
 	acceptedStoreSettingsConflictRepairRelationSHA256    = acceptedServiceabilityPolicyRepairRelationSHA256
+	acceptedCustomerAddressSetupPolicyRelationSHA256     = acceptedStoreSettingsConflictRepairRelationSHA256
+	acceptedCustomerCartSetupPolicyRelationSHA256        = acceptedCustomerAddressSetupPolicyRelationSHA256
 	expectedStockPolicyExpression                        = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256                  = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                        = "catalog_publish_approval_evidence"
@@ -85,6 +87,8 @@ const ownerBootstrapAuthorityRepeatOTPReissueHead int64 = 202608130032
 const phase1RuntimeGrantsAuthorityHead int64 = 202608130034
 const serviceabilityPolicyRepairAuthorityHead int64 = 202608140035
 const storeSettingsConflictRepairAuthorityHead int64 = 202608140036
+const customerAddressSetupPolicyAuthorityHead int64 = 202608150037
+const customerCartSetupPolicyAuthorityHead int64 = 202608150038
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
@@ -335,7 +339,7 @@ func cutover(ctx context.Context, config AuthorityConfig) (prior *int64, final *
 		return prior, nil, false, err
 	}
 	if ownershipPhase == cutoverOwnershipComplete {
-		validateDependencyACL := validateOwnerBootstrapDependencyACL
+		validateDependencyACL := validateOwnerBootstrapDependencyACLForReconciliation
 		if prior != nil && *prior < ownerBootstrapAuthorityMigrationVersion {
 			validateDependencyACL = validateLegacyOwnerBootstrapDependencyACL
 		}
@@ -532,7 +536,9 @@ func authorityCutoverVersionAllowed(version int64) bool {
 		version == ownerBootstrapAuthorityRepeatOTPReissueHead ||
 		version == phase1RuntimeGrantsAuthorityHead ||
 		version == serviceabilityPolicyRepairAuthorityHead ||
-		version == storeSettingsConflictRepairAuthorityHead
+		version == storeSettingsConflictRepairAuthorityHead ||
+		version == customerAddressSetupPolicyAuthorityHead ||
+		version == customerCartSetupPolicyAuthorityHead
 }
 
 func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
@@ -547,7 +553,8 @@ func validateAuthorityFunctionInventoryPhase(version int64, observed string, pos
 	case ownerBootstrapAuthorityLegacyHead, ownerBootstrapAuthorityCurrentHead,
 		ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead,
 		ownerBootstrapAuthorityRepeatOTPReissueHead, phase1RuntimeGrantsAuthorityHead,
-		serviceabilityPolicyRepairAuthorityHead, storeSettingsConflictRepairAuthorityHead:
+		serviceabilityPolicyRepairAuthorityHead, storeSettingsConflictRepairAuthorityHead,
+		customerAddressSetupPolicyAuthorityHead, customerCartSetupPolicyAuthorityHead:
 		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
 			return errors.New("owner-bootstrap head lacks exact post-cutover functions")
 		}
@@ -1795,6 +1802,10 @@ func validateOwnerAuthorityForVersion(
 		acceptedDigest = acceptedServiceabilityPolicyRepairRelationSHA256
 	case storeSettingsConflictRepairAuthorityHead:
 		acceptedDigest = acceptedStoreSettingsConflictRepairRelationSHA256
+	case customerAddressSetupPolicyAuthorityHead:
+		acceptedDigest = acceptedCustomerAddressSetupPolicyRelationSHA256
+	case customerCartSetupPolicyAuthorityHead:
+		acceptedDigest = acceptedCustomerCartSetupPolicyRelationSHA256
 	default:
 		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
 	}
@@ -1861,8 +1872,9 @@ func validateOwnerHasNoUnmanagedAuthority(
 							))
 							OR (namespace.nspname = 'public' AND class.relname IN ('store', 'outlet', 'listing') AND acl.privilege_type = 'REFERENCES' AND NOT acl.is_grantable)
 							OR (namespace.nspname = 'public' AND class.relname = 'store' AND acl.privilege_type = 'INSERT' AND NOT acl.is_grantable)
-							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_identity' AND acl.privilege_type = 'INSERT' AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_identity' AND acl.privilege_type IN ('INSERT', 'SELECT') AND NOT acl.is_grantable)
 							OR (namespace.nspname = 'public' AND class.relname = 'auth_actor_capability' AND acl.privilege_type IN ('INSERT', 'SELECT') AND NOT acl.is_grantable)
+							OR (namespace.nspname = 'public' AND class.relname = 'auth_device_binding' AND acl.privilege_type IN ('INSERT', 'SELECT') AND NOT acl.is_grantable)
 						)
 				)
 			)
@@ -2147,6 +2159,11 @@ func loadUnrelatedRelationInventory(ctx context.Context, database catalogQuerier
 					CASE WHEN class.relkind = 'S' THEN 's'::"char" ELSE 'r'::"char" END, class.relowner
 				))) AS acl
 				WHERE acl.grantee <> class.relowner
+					AND NOT (
+						namespace.nspname = 'public'
+						AND class.relname = 'auth_device_binding'
+						AND acl.grantee = pg_catalog.to_regrole('zapna_core_owner')
+					)
 			), '')
 		FROM pg_catalog.pg_class AS class
 		JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = class.relnamespace
@@ -2299,7 +2316,7 @@ func applyFocusedOwnershipAndACL(ctx context.Context, transaction *sql.Tx, confi
 			"ALTER TABLE public.auth_otp_verified_handoff OWNER TO " + ownerRole,
 			"GRANT INSERT, REFERENCES ON public.store TO " + ownerRole,
 			"GRANT REFERENCES ON public.listing TO " + ownerRole,
-			"GRANT INSERT ON public.auth_actor_identity, public.auth_actor_capability TO " + ownerRole,
+			"GRANT SELECT, INSERT ON public.auth_actor_identity, public.auth_actor_capability, public.auth_device_binding TO " + ownerRole,
 		}},
 		{"database_acl", []string{
 			"REVOKE CONNECT, TEMPORARY ON DATABASE " + quoteIdentifier(databaseName) + " FROM PUBLIC",
@@ -2435,11 +2452,39 @@ func validateOwnerBootstrapDependencyACL(
 	return validateOwnerBootstrapDependencyACLState(ctx, database, map[string][]aclState{
 		"auth_actor_identity": {
 			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
 		},
 		"auth_actor_capability": {
 			{Grantee: ownerRole, Privilege: "INSERT"},
 			{Grantee: ownerRole, Privilege: "SELECT"},
 		},
+		"auth_device_binding": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
+		"store": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "REFERENCES"},
+		},
+	})
+}
+
+func validateOwnerBootstrapDependencyACLForReconciliation(
+	ctx context.Context,
+	database catalogQuerier,
+) error {
+	if err := validateOwnerBootstrapDependencyACL(ctx, database); err == nil {
+		return nil
+	}
+	return validateOwnerBootstrapDependencyACLState(ctx, database, map[string][]aclState{
+		"auth_actor_identity": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+		},
+		"auth_actor_capability": {
+			{Grantee: ownerRole, Privilege: "INSERT"},
+			{Grantee: ownerRole, Privilege: "SELECT"},
+		},
+		"auth_device_binding": nil,
 		"store": {
 			{Grantee: ownerRole, Privilege: "INSERT"},
 			{Grantee: ownerRole, Privilege: "REFERENCES"},
@@ -2456,6 +2501,7 @@ func validateLegacyOwnerBootstrapDependencyACL(
 		"auth_actor_capability": {
 			{Grantee: ownerRole, Privilege: "SELECT"},
 		},
+		"auth_device_binding": nil,
 		"store": {
 			{Grantee: ownerRole, Privilege: "REFERENCES"},
 		},

@@ -893,6 +893,9 @@ type CatalogPrimaryImageEnvelope struct {
 type OperatorCatalogListing struct {
 	ListingID         string `json:"listing_id" minLength:"36" maxLength:"36" format:"uuid"`
 	ProductID         string `json:"product_id" minLength:"36" maxLength:"36" format:"uuid"`
+	CategoryID        string `json:"category_id" minLength:"36" maxLength:"36" format:"uuid"`
+	CategoryName      string `json:"category_name" minLength:"1" maxLength:"240"`
+	StockSnapshotID   string `json:"stock_snapshot_id,omitempty" minLength:"36" maxLength:"36" format:"uuid"`
 	DisplayName       string `json:"display_name" minLength:"1" maxLength:"240"`
 	Brand             string `json:"brand,omitempty" maxLength:"160"`
 	PackSize          string `json:"pack_size" minLength:"1" maxLength:"80"`
@@ -907,6 +910,7 @@ type OperatorCatalogListing struct {
 	Status            string `json:"status" enum:"draft,published,hidden,out_of_stock,archived"`
 	IsOrderable       bool   `json:"is_orderable"`
 	Version           int64  `json:"version" minimum:"1"`
+	StockVersion      int64  `json:"stock_version,omitempty" minimum:"1"`
 	SourceImportRunID string `json:"source_import_run_id" format:"uuid"`
 }
 

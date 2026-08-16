@@ -37,18 +37,28 @@ export type EstablishPickerSessionOptions = Readonly<{
 export async function establishPickerSession(
   options: EstablishPickerSessionOptions,
 ): Promise<PickerSession> {
+  const randomUUID = options.randomUUID ?? secureRandomUUID;
+  const nowMs = options.nowMs ?? Date.now();
+  const preEnrolledProof = options.preEnrolledDeviceBindingProof;
   const preEnrolledDeviceBindingID = preEnrolledBindingID(options);
   if (preEnrolledDeviceBindingID !== null) {
-    if (!validPickerContext(
+    if (typeof preEnrolledProof !== "string") throw unavailable();
+    const verifiedActorID = verifiedIdentityActorID(
       options.identityContext,
+      "tenant_member",
+      nowMs,
+    );
+    if (verifiedActorID === null) throw unavailable();
+    const session = await requestPickerContext(
+      options.client,
+      preEnrolledProof,
+      randomUUID,
+      nowMs,
       preEnrolledDeviceBindingID,
-      options.nowMs ?? Date.now(),
-    )) {
-      throw unavailable();
-    }
-    return pickerSessionFromContext(options.identityContext);
+    );
+    if (session.actorId !== verifiedActorID) throw unavailable();
+    return session;
   }
-  const randomUUID = options.randomUUID ?? secureRandomUUID;
   const deviceBindingId = randomUUID();
   const deviceBindingSecret = base64Url(
     (options.randomBytes ?? secureRandomBytes)(32),
@@ -84,6 +94,27 @@ export async function establishPickerSession(
   );
   await options.storage.storeZapnaDeviceBindingProof(proof);
   return session;
+}
+
+function verifiedIdentityActorID(
+  context: unknown,
+  actorType: "tenant_member",
+  nowMs: number,
+): string | null {
+  if (typeof context !== "object" || context === null || Array.isArray(context)) {
+    return null;
+  }
+  const candidate = context as Record<string, unknown>;
+  const expiresAt =
+    typeof candidate.expires_at === "string"
+      ? Date.parse(candidate.expires_at)
+      : Number.NaN;
+  return candidate.actor_type === actorType &&
+    safeIdentifier(candidate.actor_id) &&
+    Number.isFinite(expiresAt) &&
+    expiresAt > nowMs
+    ? candidate.actor_id
+    : null;
 }
 
 function preEnrolledBindingID(options: EstablishPickerSessionOptions): string | null {

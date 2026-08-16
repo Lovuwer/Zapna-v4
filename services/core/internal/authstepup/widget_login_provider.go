@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -136,6 +137,7 @@ func (p *MSG91WidgetLoginProvider) VerifyOTPFlow(
 		IdempotencyKey:      widgetEnrollmentIdempotencyKey(request),
 	})
 	if err != nil {
+		log.Printf("widget OTP device enrollment failed class=%s", widgetEnrollmentFailureClass(err))
 		return OTPProviderVerifyResult{Status: OTPVerifyStatusDeviceBindingFailed, Purpose: ProofPurposeLogin}, nil
 	}
 	return p.verifiedSessionResult(
@@ -147,6 +149,25 @@ func (p *MSG91WidgetLoginProvider) VerifyOTPFlow(
 		account,
 		request.SendDecision,
 	)
+}
+
+func widgetEnrollmentFailureClass(err error) string {
+	switch SessionProblemFromError(err).Code {
+	case "request.validation_failed":
+		return "request_invalid"
+	case CodeIdentitySessionInvalid:
+		return "session_invalid"
+	case CodeIdentityAdapterUnavailable:
+		return "adapter_unavailable"
+	case CodePermissionDenied:
+		return "permission_denied"
+	case "auth.audit_unavailable":
+		return "audit_unavailable"
+	case "idempotency.in_progress", "idempotency.key_reuse", "idempotency.key_invalid":
+		return "idempotency"
+	default:
+		return "unknown"
+	}
 }
 
 func (p *MSG91WidgetLoginProvider) RefreshVerifiedOTPFlow(

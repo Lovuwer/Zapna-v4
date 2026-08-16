@@ -75,6 +75,28 @@ describe('catalog generated-client adapter', () => {
     ).toThrow(CatalogSchemaError);
   });
 
+  test('renders a non-discounted server price when MRP is absent', () => {
+    const withoutMRP = listing({
+      price: {
+        mrp_paise: null,
+        selling_price_paise: 9900,
+        display_mrp: '',
+        display_selling_price: '₹99.00',
+      },
+    });
+
+    expect(adaptCatalogListing(withoutMRP).variants[0]).toEqual(
+      expect.objectContaining({
+        price: 9900,
+        mrp: 9900,
+        displayPrice: '₹99.00',
+      }),
+    );
+    expect(adaptCatalogListing(withoutMRP).variants[0]).not.toHaveProperty(
+      'displayOriginalPrice',
+    );
+  });
+
   test('builds the donor category hierarchy from current server IDs', () => {
     const categories = adaptCatalogCategories([
       {

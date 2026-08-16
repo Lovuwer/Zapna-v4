@@ -35,7 +35,10 @@ import Animated, {
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
 import { SEED_ADDRESSES } from '../../api/fixtures/onboarding';
-import { confirmCustomerAddress } from '../../api/customer-location';
+import {
+  confirmCustomerAddress,
+  customerLocationSafeFailureCode,
+} from '../../api/customer-location';
 import type { AddressType } from '../../lib/addressBook';
 import { hapticConfirm, hapticSelect, hapticTap } from '../../lib/haptics';
 import { useAddresses } from '../../store/addresses';
@@ -426,6 +429,8 @@ function MapThumbnail({
       }}
     >
       <View
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
         pointerEvents="none"
         style={{
           position: 'absolute',
@@ -875,11 +880,15 @@ export function AddressDetailsScreen({
         latitude: draft.lat,
         longitude: draft.lng,
       });
-    } catch {
+    } catch (error) {
       setSaving(false);
+      const safeFailureCode = customerLocationSafeFailureCode(error);
+      console.warn(
+        `[zapna-safe] customer-address-save ${safeFailureCode}`,
+      );
       Alert.alert(
         'Couldn’t save this address',
-        'Check your connection and try again.',
+        `Check your connection and try again. Reference: ${safeFailureCode}.`,
       );
       return;
     }

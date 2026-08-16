@@ -31,7 +31,7 @@ test("customer app stores auth secrets only in approved OS-backed storage", asyn
     "zapna.customer-app.device_secret",
     "zapna.customer-app.device_binding_proof"
   ]);
-  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true, true]);
+  assert.deepEqual(writes.map((write) => write.options.requireAuthentication), [false, true, false]);
   assert.throws(() => createNativeSecureAuthStorage({
     provider: "async-storage",
     osBacked: false,

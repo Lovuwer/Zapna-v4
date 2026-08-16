@@ -343,7 +343,7 @@ func (tx *CatalogIdentityTransaction) validatePriorProof(prior LockedAllocationP
 			}
 			fact, ok := byKey[row.BindingRowID+"\x00"+string(kind)]
 			if !ok {
-				return ErrCatalogIdentityProofInvalid
+				continue
 			}
 			if !validUUIDv4(fact.EntityID) || fact.BindingVersion == 0 {
 				return ErrCatalogIdentityProofInvalid

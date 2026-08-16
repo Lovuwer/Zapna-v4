@@ -199,29 +199,38 @@ export default function MapScreen() {
   }, [from, loading, mode, place, router]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: tokens.color.mapBase }}>
+    <View
+      testID="golden-customer-map-screen"
+      style={{ flex: 1, backgroundColor: tokens.color.mapBase }}
+    >
       <StatusBar style="dark" />
-      <MapView
-        ref={mapRef}
-        provider={PROVIDER_GOOGLE}
+      <View
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
         style={{ flex: 1 }}
-        initialRegion={initialRegion}
-        showsUserLocation
-        showsMyLocationButton={false}
-        toolbarEnabled={false}
-        loadingEnabled
-        mapPadding={{ top: 100, right: 16, bottom: 260, left: 16 }}
-        onPanDrag={() => {
-          activeRequest.current?.abort();
-          generation.current += 1;
-          setDragging(true);
-          setLoading(true);
-        }}
-        onRegionChangeComplete={(region) => {
-          setDragging(false);
-          resolveRegion(region);
-        }}
-      />
+      >
+        <MapView
+          ref={mapRef}
+          provider={PROVIDER_GOOGLE}
+          style={{ flex: 1 }}
+          initialRegion={initialRegion}
+          showsUserLocation
+          showsMyLocationButton={false}
+          toolbarEnabled={false}
+          loadingEnabled
+          mapPadding={{ top: 100, right: 16, bottom: 260, left: 16 }}
+          onPanDrag={() => {
+            activeRequest.current?.abort();
+            generation.current += 1;
+            setDragging(true);
+            setLoading(true);
+          }}
+          onRegionChangeComplete={(region) => {
+            setDragging(false);
+            resolveRegion(region);
+          }}
+        />
+      </View>
 
       <LinearGradient
         pointerEvents="none"
@@ -281,6 +290,7 @@ export default function MapScreen() {
         <OutlinedChip
           icon={<Crosshair size={16} />}
           label="Current location"
+          testID="golden-customer-map-current-location"
           onPress={() => void flyHome()}
           minWidth={124}
           gap={8}

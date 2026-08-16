@@ -55,7 +55,7 @@ func (repository *PostgresAdmissionRepository) AdmitStarted(
 		FROM public.v2_068_admit_cod_order(
 		  $1::uuid,
 		  $2::text,
-		  gen_random_uuid(),
+		  $3::uuid,
 		  $4::uuid,
 		  $5::uuid,
 		  $6::uuid,

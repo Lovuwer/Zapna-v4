@@ -14,8 +14,9 @@ import (
 )
 
 type KratosHTTPSessionResolver struct {
-	PublicURL string
-	Client    *http.Client
+	PublicURL        string
+	Client           *http.Client
+	CustomerTenantID string
 }
 
 type KratosHTTPSessionRevoker struct {
@@ -74,9 +75,15 @@ func (r KratosHTTPSessionResolver) ResolveSessionEvidence(ctx context.Context, r
 	if proofDeviceBindingID != "" && metadataDeviceBindingID != "" && proofDeviceBindingID != metadataDeviceBindingID {
 		return ResolvedSessionEvidence{}, SessionProblem("auth.device_binding_failed", errors.New("device binding proof mismatch"))
 	}
+	tenantID := strings.TrimSpace(session.TenantID)
+	if tenantID == "" &&
+		session.ActorType == string(ActorTypeCustomer) &&
+		!uuidInvalidOrPlatform(strings.TrimSpace(r.CustomerTenantID)) {
+		tenantID = strings.TrimSpace(r.CustomerTenantID)
+	}
 	return ResolvedSessionEvidence{
 		Evidence:        evidence,
-		TenantID:        session.TenantID,
+		TenantID:        tenantID,
 		DeviceBindingID: firstNonEmpty(metadataDeviceBindingID, proofDeviceBindingID),
 	}, nil
 }
@@ -175,6 +182,7 @@ type kratosWhoamiAuthMethod struct {
 type parsedKratosWhoami struct {
 	Evidence        KratosSessionEvidence
 	ActorID         string
+	ActorType       string
 	TenantID        string
 	DeviceBindingID string
 }
@@ -229,6 +237,7 @@ func parseKratosSessionPayload(payload kratosWhoamiSession) (parsedKratosWhoami,
 			SessionState:       string(state),
 		},
 		ActorID:         firstNonEmpty(kratosMetadataString(payload.MetadataPublic, "actor_id", "zapna_actor_id"), kratosMetadataString(payload.Identity.MetadataPublic, "actor_id", "zapna_actor_id")),
+		ActorType:       firstNonEmpty(kratosMetadataString(payload.MetadataPublic, "actor_type", "zapna_actor_type"), kratosMetadataString(payload.Identity.MetadataPublic, "actor_type", "zapna_actor_type")),
 		TenantID:        firstNonEmpty(kratosMetadataString(payload.MetadataPublic, "tenant_id", "zapna_tenant_id"), kratosMetadataString(payload.Identity.MetadataPublic, "tenant_id", "zapna_tenant_id")),
 		DeviceBindingID: firstNonEmpty(kratosMetadataString(payload.MetadataPublic, "device_binding_id", "zapna_device_binding_id"), kratosMetadataString(payload.Identity.MetadataPublic, "device_binding_id", "zapna_device_binding_id")),
 	}, nil

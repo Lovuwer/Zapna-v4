@@ -133,15 +133,28 @@ test("customer session bootstrap never stores a proof when context validation fa
   assert.equal(stored, false);
 });
 
-test("customer session bootstrap accepts the verified Core context without another device-bind call", async () => {
-  let calls = 0;
+test("customer session bootstrap resolves the full context without another device-bind call", async () => {
+  const calls = [];
   let stored = 0;
   const deviceBindingID = "10000000-0000-4000-8000-000000000021";
+  const actorID = "10000000-0000-4000-8000-000000000022";
+  const proof = `v1:${deviceBindingID}:abcdefghijklmnop`;
   const session = await establishCustomerSession({
     client: {
-      async POST() {
-        calls += 1;
-        throw new Error("duplicate_device_bind");
+      async POST(path, request) {
+        calls.push({ path, request });
+        return {
+          data: {
+            data: {
+              actor_id: actorID,
+              actor_type: "customer",
+              tenant_id: "10000000-0000-4000-8000-000000000023",
+              device_binding_id: deviceBindingID,
+              expires_at: "2027-08-11T15:00:00Z",
+              capabilities: ["auth.session.context"],
+            },
+          },
+        };
       },
     },
     storage: {
@@ -151,18 +164,18 @@ test("customer session bootstrap accepts the verified Core context without anoth
     },
     appVersion: "0.0.0",
     runtimeVersion: "expo-android",
-    preEnrolledDeviceBindingProof: `v1:${deviceBindingID}:abcdefghijklmnop`,
+    preEnrolledDeviceBindingProof: proof,
     identityContext: {
-      actor_id: "10000000-0000-4000-8000-000000000022",
+      actor_id: actorID,
       actor_type: "customer",
-      tenant_id: "10000000-0000-4000-8000-000000000023",
-      device_binding_id: deviceBindingID,
       expires_at: "2027-08-11T15:00:00Z",
-      capabilities: ["auth.session.context"],
     },
+    randomUUID: () => "10000000-0000-4000-8000-000000000024",
     nowMs: Date.parse("2027-08-11T14:00:00Z"),
   });
   assert.equal(session.deviceBindingId, deviceBindingID);
-  assert.equal(calls, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/v1/auth/session/context");
+  assert.equal(calls[0].request.body.device_binding_proof, proof);
   assert.equal(stored, 0);
 });

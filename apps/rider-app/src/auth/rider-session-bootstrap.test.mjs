@@ -134,14 +134,15 @@ test("rejects a context missing one rider leaf", async () => {
   );
 });
 
-test("uses the verified rider context without enrolling a second device", async () => {
-  let calls = 0;
+test("resolves the verified rider session without enrolling a second device", async () => {
+  const calls = [];
   let stored = 0;
+  const proof = `v1:${UUIDS[0]}:abcdefghijklmnop`;
   const session = await establishRiderSession({
     client: {
-      async POST() {
-        calls += 1;
-        throw new Error("duplicate_device_bind");
+      async POST(path, request) {
+        calls.push({ path, request });
+        return { data: { data: CONTEXT } };
       },
     },
     storage: {
@@ -151,11 +152,18 @@ test("uses the verified rider context without enrolling a second device", async 
     },
     appVersion: "1.0.0",
     runtimeVersion: "1.0.0",
-    preEnrolledDeviceBindingProof: `v1:${UUIDS[0]}:abcdefghijklmnop`,
-    identityContext: CONTEXT,
+    preEnrolledDeviceBindingProof: proof,
+    identityContext: {
+      actor_id: CONTEXT.actor_id,
+      actor_type: CONTEXT.actor_type,
+      expires_at: CONTEXT.expires_at,
+    },
+    randomUUID: () => UUIDS[1],
     nowMs: Date.parse("2026-08-12T00:00:00.000Z"),
   });
   assert.equal(session.deviceBindingId, UUIDS[0]);
-  assert.equal(calls, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/v1/auth/session/context");
+  assert.equal(calls[0].request.body.device_binding_proof, proof);
   assert.equal(stored, 0);
 });

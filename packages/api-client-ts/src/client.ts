@@ -182,11 +182,11 @@ export function createZapnaApiClient(baseUrlOrOptions: string | ZapnaApiClientOp
 
 function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+    return Promise.reject(requestAbortError(signal.reason));
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () =>
-      reject(signal.reason ?? new DOMException("Request aborted", "AbortError"));
+      reject(requestAbortError(signal.reason));
     signal.addEventListener("abort", onAbort, { once: true });
     pending.then(
       (value) => {
@@ -199,6 +199,13 @@ function settleWithAbort<T>(pending: Promise<T>, signal: AbortSignal): Promise<T
       }
     );
   });
+}
+
+export function requestAbortError(reason?: unknown): unknown {
+  if (reason !== undefined) return reason;
+  const error = new Error("Request aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export async function logoutZapnaSession(

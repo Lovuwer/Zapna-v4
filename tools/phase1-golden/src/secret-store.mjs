@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile, chmod } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile, chmod } from "node:fs/promises";
 import path from "node:path";
 
 export class SecretStore {
@@ -50,6 +50,11 @@ export class SecretStore {
       if (error?.code === "ENOENT") return false;
       throw error;
     }
+  }
+
+  async remove(name) {
+    assertName(name);
+    await rm(path.join(this.root, name), { force: true });
   }
 }
 

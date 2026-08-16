@@ -79,36 +79,41 @@ func runCLI(
 	readFile fileReader,
 ) int {
 	correlationID := uuid.NewString()
-	fail := func() int {
-		_, _ = fmt.Fprintf(stderr, "staff provisioning failed correlation_id=%s\n", correlationID)
+	fail := func(reason string) int {
+		_, _ = fmt.Fprintf(
+			stderr,
+			"staff provisioning failed reason=%s correlation_id=%s\n",
+			safeProvisionFailureReason(reason),
+			correlationID,
+		)
 		return 1
 	}
 	if stdin == nil || stdout == nil || stderr == nil || factory == nil {
-		return fail()
+		return fail("configuration_unavailable")
 	}
 
 	inputBytes, err := io.ReadAll(io.LimitReader(stdin, maximumStaffProvisionInputBytes+1))
 	if err != nil || len(inputBytes) > maximumStaffProvisionInputBytes {
-		return fail()
+		return fail("request_invalid")
 	}
 	var input provisionInput
 	decoder := json.NewDecoder(bytes.NewReader(inputBytes))
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(&input); err != nil {
-		return fail()
+		return fail("request_invalid")
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return fail()
+		return fail("request_invalid")
 	}
 	input.OperationID = strings.TrimSpace(input.OperationID)
 	if uuid.Validate(input.OperationID) != nil {
-		return fail()
+		return fail("request_invalid")
 	}
 
 	service, closeService, err := factory(ctx, lookup, readFile)
 	if err != nil || service == nil || closeService == nil {
-		return fail()
+		return fail("configuration_unavailable")
 	}
 	defer closeService()
 
@@ -123,7 +128,7 @@ func runCLI(
 		RequestID:      input.OperationID,
 	})
 	if err != nil {
-		return fail()
+		return fail(provisionFailureReason(err))
 	}
 	if err := json.NewEncoder(stdout).Encode(safeProvisionOutput{
 		ActorID:  result.ActorID,
@@ -134,9 +139,39 @@ func runCLI(
 		State:    result.State,
 		Replayed: result.Replayed,
 	}); err != nil {
-		return fail()
+		return fail("response_unavailable")
 	}
 	return 0
+}
+
+func provisionFailureReason(err error) string {
+	switch {
+	case errors.Is(err, staffprovisioning.ErrInvalidRequest):
+		return "request_invalid"
+	case errors.Is(err, staffprovisioning.ErrIdentityUnavailable):
+		return "identity_unavailable"
+	case errors.Is(err, staffprovisioning.ErrConflict):
+		return "conflict"
+	case errors.Is(err, staffprovisioning.ErrStoreUnavailable):
+		return "store_unavailable"
+	default:
+		return "operation_unavailable"
+	}
+}
+
+func safeProvisionFailureReason(reason string) string {
+	switch reason {
+	case "configuration_unavailable",
+		"conflict",
+		"identity_unavailable",
+		"operation_unavailable",
+		"request_invalid",
+		"response_unavailable",
+		"store_unavailable":
+		return reason
+	default:
+		return "operation_unavailable"
+	}
 }
 
 func newProductionService(
