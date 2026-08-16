@@ -211,6 +211,8 @@ def ensure_inventory(root: Path, candidate_sha: str) -> None:
         "core_kratos_admin_bearer_token": 48,
         "operator_import_mapping_cursor_secret": 48,
         "operator_import_mapping_token": 48,
+        "import_parser_mapping_sample_token": 48,
+        "import_parser_publish_handoff_token": 48,
     }.items():
         atomic_write(root / name, f"{random_text(length)}\n".encode(), 0o400)
 

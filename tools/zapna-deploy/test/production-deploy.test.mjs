@@ -222,6 +222,28 @@ test("storage credentials satisfy the Seaweed contract and replace invalid legac
   }
 });
 
+test("parser downstream service tokens are generated privately and only hashes reach Core", () => {
+  for (const name of [
+    "import_parser_mapping_sample_token",
+    "import_parser_publish_handoff_token",
+  ]) {
+    assert.match(secretGenerator, new RegExp(`"${name}": 48`));
+    assert.match(zapna, new RegExp(`ZAPNA_SECRET_ROOT/${name}`));
+  }
+  assert.match(
+    zapna,
+    /ZAPNA_IMPORT_PARSER_MAPPING_SAMPLE_TOKEN_SHA256=%s/
+  );
+  assert.match(
+    zapna,
+    /ZAPNA_IMPORT_PARSER_PUBLISH_HANDOFF_TOKEN_SHA256=%s/
+  );
+  assert.doesNotMatch(
+    zapna,
+    /printf 'ZAPNA_IMPORT_PARSER_(?:MAPPING_SAMPLE|PUBLISH_HANDOFF)_TOKEN=%s/
+  );
+});
+
 test("backup is encrypted before upload and restore is isolated", () => {
   assert.match(backup, /openssl enc -aes-256-cbc -pbkdf2/);
   assert.match(backup, /gcloud storage cp\s+\\?\s*"\$encrypted"/);
