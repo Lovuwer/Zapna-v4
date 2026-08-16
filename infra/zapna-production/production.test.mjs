@@ -23,6 +23,27 @@ test("production images are supplied by immutable digest variables", () => {
   assert.deepEqual(compose.services["variant-cache"].ports, []);
 });
 
+test("production-local bind mounts resolve from the base Compose directory", () => {
+  assert.deepEqual(compose.services.openbao.volumes, [
+    "../v2-029-upload-evidence/openbao:/openbao/config:ro",
+    "../zapna-production/openbao.production.hcl:/openbao/config/openbao.hcl:ro",
+    "openbao-data:/openbao/file",
+    "openbao-audit:/openbao/logs"
+  ]);
+  assert.equal(
+    compose.services["kratos-migrate"].volumes[0],
+    "../zapna-production/kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro"
+  );
+  assert.equal(
+    compose.services.kratos.volumes[0],
+    "../zapna-production/kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro"
+  );
+  assert.equal(
+    compose.services["public-edge"].volumes[0],
+    "../zapna-production/Caddyfile:/etc/caddy/Caddyfile:ro"
+  );
+});
+
 test("only Caddy publishes host ports and it fronts exact production names", () => {
   assert.deepEqual(compose.services["public-edge"].ports, ["80:80", "443:443"]);
   for (const host of [

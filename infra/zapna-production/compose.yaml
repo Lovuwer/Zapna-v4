@@ -93,7 +93,7 @@ services:
   openbao:
     volumes: !override
       - ../v2-029-upload-evidence/openbao:/openbao/config:ro
-      - ./openbao.production.hcl:/openbao/config/openbao.hcl:ro
+      - ../zapna-production/openbao.production.hcl:/openbao/config/openbao.hcl:ro
       - openbao-data:/openbao/file
       - openbao-audit:/openbao/logs
     networks: !override
@@ -102,14 +102,14 @@ services:
 
   kratos-migrate:
     volumes: !override
-      - ./kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro
+      - ../zapna-production/kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro
       - ../v2-029-upload-evidence/kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
       - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
       - ../v2-029-upload-evidence/lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
 
   kratos:
     volumes: !override
-      - ./kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro
+      - ../zapna-production/kratos.production.template.yaml:/etc/kratos/kratos.template.yaml:ro
       - ../v2-029-upload-evidence/kratos/run-kratos.sh:/opt/zapna/run-kratos.sh:ro
       - ../v2-026-docker-evidence/kratos/identity.schema.json:/etc/kratos/identity.schema.json:ro
       - ../v2-029-upload-evidence/lib/file-secret.lib:/opt/zapna/file-secret.lib:ro
@@ -163,7 +163,7 @@ services:
     secrets:
       - internal_ca_cert
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../zapna-production/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     ports:
