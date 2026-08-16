@@ -35,16 +35,19 @@ jobs:
             prefix: CUSTOMER
             output: zapna-customer
             certificate_cn: Zapna Customer Release
+            certificate_sha256: F9:71:29:34:EB:89:3B:EA:81:7C:F8:7C:C4:A3:F5:1B:4C:68:07:1A:43:EC:D8:88:01:C1:BA:4B:FA:A3:57:26
           - app: picker-app
             package: "@zapna/picker-app"
             prefix: PICKER
             output: zapna-picker
             certificate_cn: Zapna Picker Release
+            certificate_sha256: F4:65:86:1C:0F:0A:B4:B5:94:28:4D:02:72:C4:0C:CB:85:6B:8E:45:7D:BE:CC:14:0F:33:6A:42:F9:0D:9B:A1
           - app: rider-app
             package: "@zapna/rider-app"
             prefix: RIDER
             output: zapna-rider
             certificate_cn: Zapna Rider Release
+            certificate_sha256: 7A:BC:B1:67:D1:90:5D:E1:5F:B4:AA:C9:15:D5:C3:0A:CE:5F:9C:C1:D7:41:7B:3A:D1:8D:FD:62:AB:EE:38:E8
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -105,6 +108,7 @@ jobs:
           ZAPNA_BUILD_PREFIX: ${{ matrix.prefix }}
           ZAPNA_BUILD_OUTPUT: ${{ matrix.output }}
           ZAPNA_BUILD_CERTIFICATE_CN: ${{ matrix.certificate_cn }}
+          ZAPNA_BUILD_CERTIFICATE_SHA256: ${{ matrix.certificate_sha256 }}
         run: |
           set -euo pipefail
           build_app() {
@@ -121,6 +125,16 @@ jobs:
             corepack pnpm --filter "$package" exec expo prebuild --platform android --clean --no-install
             printf '%s' "${!keystore_var}" | base64 --decode > "apps/$app/android/app/zapna-production.jks"
             chmod 0600 "apps/$app/android/app/zapna-production.jks"
+            local certificate_details
+            certificate_details=$(keytool \
+              -list \
+              -v \
+              -keystore "apps/$app/android/app/zapna-production.jks" \
+              -storepass:env "$store_password_var" \
+              -alias "${!alias_var}")
+            grep -Fq "Owner: CN=$ZAPNA_BUILD_CERTIFICATE_CN," <<< "$certificate_details"
+            grep -Fq "SHA256: $ZAPNA_BUILD_CERTIFICATE_SHA256" <<< "$certificate_details"
+            ! grep -Fq "CN=Android Debug" <<< "$certificate_details"
             {
               printf 'ZAPNA_UPLOAD_STORE_FILE=zapna-production.jks\n'
               printf 'ZAPNA_UPLOAD_STORE_PASSWORD=%s\n' "${!store_password_var}"
@@ -128,6 +142,25 @@ jobs:
               printf 'ZAPNA_UPLOAD_KEY_PASSWORD=%s\n' "${!key_password_var}"
             } >> "apps/$app/android/gradle.properties"
             python3 tools/zapna-deploy/lib/configure-android-signing.py "apps/$app/android/app/build.gradle"
+            local signing_report
+            signing_report="apps/$app/android/zapna-signing-report.txt"
+            (
+              cd "apps/$app/android"
+              chmod +x ./gradlew
+              ./gradlew \
+                --no-daemon \
+                --no-parallel \
+                --max-workers=2 \
+                :app:signingReport \
+                > "zapna-signing-report.txt"
+            )
+            local release_signing
+            release_signing=$(awk \
+              '$0 == "Variant: release" { capture=1 } capture { print } capture && $0 == "----------" { exit }' \
+              "$signing_report")
+            grep -Fq "Config: release" <<< "$release_signing"
+            grep -Fq "Alias: ${!alias_var}" <<< "$release_signing"
+            grep -Fq "SHA-256: $ZAPNA_BUILD_CERTIFICATE_SHA256" <<< "$release_signing"
             sed -i \
               's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8/' \
               "apps/$app/android/gradle.properties"
