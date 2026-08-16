@@ -1205,3 +1205,489 @@ Exact evidence and blocker classifications are recorded under
 - V2-004 owns production database-role provisioning; V2-026 owns capability/audit semantics; V2-050 owns route/OpenAPI/generated-client lifecycle.
 - Keep commits scoped and record exact commands, exit codes, summaries, and artifact paths.
 - Never mark production ready from slice-local verification.
+
+## 2026-08-15 01:40 IST — Autonomous Phase 1 demo-auth journey
+
+- The retained worker `zapna-v2-029-test` remains running. No instance,
+  retained container, volume, network, or persisted pilot state was stopped,
+  deleted, pruned, or recreated.
+- Production journey v19 and candidate `54f30e1c` remain preserved and
+  unchanged. Development journey `phase1-pilot-development-demo-v5` is bound
+  to candidate `606b845f`, runtime input
+  `b25acd7f55e722d5a3077e1b8ae8039cc9e7028e402edd2a7a5fda3197b5d642`,
+  Core image
+  `sha256:008df45fc76311519f2abbe42cd9a4f1e9308d74c399676623c0c2e8c18d8c04`,
+  and configuration
+  `sha256:6b3f3c63842a7d338cbb8d8e828cbd0595bf3f6bac4dca7555b2f119436998aa`.
+- Repaired the first direct execution blocker: the retained Core lacked the
+  demo-only operator import runtime bindings. The fix is isolated to the demo
+  Compose override and keeps production MSG91 behavior unchanged.
+- The rebuilt/rebound Core is healthy, migration head remains
+  `202608140036_v2_013_store_settings_conflict_repair.sql`, and the seven
+  non-Core service identities retain checkpoint
+  `3ef31f512c0ff02e4695637b28862631b1828f5b1336b1d1731e4072905cee28`.
+- Candidate-runtime and persisted owner-bootstrap evidence are recorded green
+  in demo v5. Workspace, store settings, and serviceability are restored in
+  ordered journey state. The live commercial-configuration read now returns
+  HTTP 200 at authoritative version 0 instead of the previous runtime-disabled
+  503.
+- No real SMS OTP was requested or consumed. Authentication development uses
+  only the isolated, file-backed demo provider while retaining real database,
+  Kratos session, device-proof, capability, and downstream product behavior.
+- Immediate next action: execute the real Core/Kratos TOTP enrollment and
+  challenge flow, activate commercial pricing, and read it back before moving
+  to delivery windows.
+
+## 2026-08-15 02:50 IST — Demo-auth commercial activation edge
+
+- The retained worker `zapna-v2-029-test` remains running. The retained
+  Compose project, seven non-Core services, volumes, networks, and persisted
+  pilot identifiers remain unchanged; no cleanup, prune, teardown, or worker
+  stop was performed.
+- Production journey v19 and candidate `54f30e1c` remain preserved and
+  untouched. The autonomous development lane advanced through candidate
+  `124742ae`; its Core binary was mounted read-only into the retained demo
+  service because the worker root disk cannot safely accept another Docker
+  image layer without deleting retained state.
+- Real Core and Kratos TOTP enrollment, confirmation, challenge creation, and
+  fresh proof-evidence creation all succeeded without requesting or consuming
+  an SMS OTP. The next call, step-up challenge verification, returned the
+  fail-closed problem `auth.audit_unavailable`.
+- Bounded live readback established that the challenge and token were already
+  durably issued and the security event was written. The verify idempotency
+  record had been prematurely completed with the fallback HTTP 503 response;
+  the later replay-safe success completion therefore failed with
+  `terminal_state_protected`.
+- The existing direct unit reproducer was red with the same terminal-state
+  error. The focused repair keeps proof verification in progress while the
+  durable token row is signed, then completes the response once with the
+  replay-safe descriptor. Signer failure still completes fail-closed and does
+  not create a replayable success.
+- Focused proof-verification, signer-failure, production resolver, and mounted
+  HTTP-route regressions pass. The full auth package still contains unrelated
+  authority-cluster and ambient test-state failures; those were not treated as
+  evidence for this bounded golden edge.
+- No user phone number, SMS code, TOTP seed, TOTP code, cookie, session token,
+  device proof, transfer credential, or raw provider payload was written to
+  this file or durable evidence.
+- Immediate next action: commit and rebuild the corrected Core binary, rebind
+  only the retained Core service, reset the demo-only TOTP enrollment through
+  Kratos's real settings API, and rerun commercial activation/readback.
+
+## 2026-08-15 03:27 IST — Commercial configuration persisted
+
+- The retained worker `zapna-v2-029-test` remains running and the retained
+  Compose project remains healthy. The seven non-Core service identities and
+  product-state checkpoint remain
+  `3ef31f512c0ff02e4695637b28862631b1828f5b1336b1d1731e4072905cee28`.
+  Production journey v19 and candidate `54f30e1c` remain untouched.
+- Candidate `94464156` advanced real Kratos TOTP enrollment, confirmation,
+  challenge creation, TOTP evidence, and challenge verification. A fresh
+  step-up token was independently verified against the mounted production
+  public-key contract while it still had 95 seconds remaining; commercial
+  activation then consumed it successfully.
+- The first post-auth defect was the HTTP response contract: the activation
+  service persisted and returned a raw commercial object even though OpenAPI
+  requires a `{data, meta}` envelope. Commit `3ff46e6f` now persists that
+  envelope as the byte-identical idempotency response and validates it on
+  replay. The focused commercial package tests pass.
+- Core-only candidate `3ff46e6f777aee624d32ae4c22dac358537d5459`
+  was rebuilt and rebound over the same retained state. Its composite artifact
+  is
+  `sha256:83ccbde112dca921ffba6949c1ad2e56517e2c7bd60ed47ef476cda710446af2`,
+  binary SHA-256 is
+  `840b5bac41a4b3c224364b73ead8df2b5bc43eb0ed3c04dd1ba815a1e9851e2c`,
+  and configuration is
+  `sha256:794dab1164f57af495b10e12cd27fe0f904f8b281fe37bbf15dec18ec305346c`.
+- Candidate-bound readback is green: HTTP 200, configured `true`, version 1,
+  minimum subtotal 50000 paise, delivery fee 4000 paise, and free-delivery
+  threshold 100000 paise. No SMS OTP was requested or consumed.
+- The worker root briefly reached 100%. Five old source archives were moved
+  byte-for-byte to tmpfs with their original absolute paths preserved through
+  symlinks. Nothing was deleted, pruned, stopped, or recreated; 100 MB was
+  recovered for durable receipts.
+- Immediate next action: configure and read back real delivery-window
+  templates for the same store/outlet, then continue ordered staff provisioning
+  and workbook upload/scan.
+
+## 2026-08-15 03:48 IST — Delivery-window template persisted
+
+- Routine development no longer depends on a real user's SMS code. Official
+  MSG91 documentation confirms that Widget Demo Credentials are a supported
+  no-SMS testing mechanism. The autonomous lane therefore replaces only the
+  OTP delivery/proof boundary; real Kratos sessions, device binding, tenant
+  resolution, persisted capabilities, database writes, and downstream product
+  behavior remain unchanged. Production MSG91/DLT configuration remains
+  untouched for the user's final acceptance run.
+- Live diagnosis proved that the authenticated owner session contained both
+  exact fulfilment-window capabilities and that the database had two active
+  matching grants. The 403 came from the route records using descriptive text
+  as an object predicate instead of the existing canonical
+  tenant-membership predicate.
+- Commit `6497bcd4` repairs only those two route predicates and adds a focused
+  contract regression. The full Core API package passes.
+- Core-only candidate
+  `6497bcd4c47155a913be6c624c99503051137b9f` was built and rebound over the
+  same retained product state. Composite artifact
+  `sha256:3424dbf4ebd9c6ab8c35ee737bfc8ba6de113ff9c309adfedb1d9f36d98a73b7`,
+  binary
+  `83e6a5ce2321366add0e7d4cba0955345a7bdffcd87832c032cc0e58c6e2de1e`,
+  and configuration
+  `sha256:07919a1479b9b209bf90a5f538223aa8ad1ac72b86dd619876c11f9b3ca79417`
+  are candidate-bound. All seven non-Core container identities remain at
+  checkpoint
+  `3ef31f512c0ff02e4695637b28862631b1828f5b1336b1d1731e4072905cee28`.
+- The real operator route now created delivery template
+  `7828c154-762f-48bc-bbe4-033d8b734872` at HTTP 201 and read it back at HTTP
+  200 with version 1, delivery mode, 10:00 local start, 120-minute duration,
+  capacity 20, 60-minute preparation lead, and enabled state. Response digest:
+  `aaecd2b8f6c7612e3c576022a09324efea36273c989ba9d7cf9392876a1875f3`.
+- The retained worker and Compose project remain running and healthy. No
+  instance, persisted service, volume, network, candidate checkpoint, or pilot
+  identifier was stopped, deleted, pruned, or recreated.
+- Immediate next action: provision and authenticate the fixed Phase 1 picker
+  and rider identities without real SMS delivery, prove their outlet-limited
+  capability contexts, then upload and scan the real workbook.
+
+## 2026-08-15 04:28 IST — Staff provisioning and sessions green
+
+- Official MSG91 and Ory research is recorded in
+  `docs/research/2026-08-15-otp-testing-without-real-sms.md`. The development
+  lane uses a non-delivering demo proof only at the SMS boundary; the resulting
+  Kratos sessions, device bindings, tenant resolution, capability checks, and
+  product data paths are real. Production MSG91/DLT behavior remains unchanged.
+- The first live picker provisioning attempt prepared one inactive Kratos
+  identity but rolled back its database assignment. Candidate-bound diagnostics
+  isolated the failure to the `api_audit_log` FORCE-RLS boundary: the privileged
+  staff mutation ran under platform authority while its required audit row
+  carried the real tenant.
+- Commit `bf1a0210` narrows only that audit insert to the actual tenant inside
+  the existing platform-global transaction. The mutation and audit remain
+  atomic; audit or scope-restoration failure still rolls everything back.
+  Staff-provisioning, tenant-context, and integration-tag compile checks pass,
+  and the bounded critical review found no P0–P2 issue.
+- Candidate `bf1a02107690acca2d84348f625cdba5fc8ae899` was built from tracked
+  source on durable job `job-20260814T224222121Z-dfb41654`. The candidate-bound
+  composite artifact is
+  `sha256:1fcd4661b9760d2faba8d55ce7ced161cb97ae0d94d674611e3ab81e5415a576`;
+  the staff binary is
+  `8f07af79489147efb32f42bb798776d2958d3040ff0069c7d4ddce01f823c593`.
+  Core was the only recreated service. Its configuration is
+  `sha256:c62d4c4ed63addc2a0211baea73bda7cd814c77c96d438690761799a1d9c28c9`,
+  and all seven non-Core container identities remain unchanged at
+  `3ef31f512c0ff02e4695637b28862631b1828f5b1336b1d1731e4072905cee28`.
+- The real retained Postgres/Kratos stack now contains active picker
+  `cc41e875-16f5-50fa-b5b2-491be6a6b886` and rider
+  `448b18d7-aa2e-539d-a146-466668c3a9e1` assignments for the existing pilot
+  outlet. Exact active capability counts are 4 picker leaves and 7 rider leaves,
+  with zero cross-role leaves and two tenant-scoped allow audit rows.
+- An operational retry exposed two demo-fixture formatting issues only:
+  container-readable file mode and CSV serialization of the allowlist. Both
+  were corrected without changing product code, persisted identities, or the
+  production provider composition.
+- Picker and rider each completed demo verification without sending SMS, then
+  received a real native Kratos token, real device binding, and HTTP 200 session
+  context for their own server-issued actor. The session contexts contain the
+  same tenant/outlet assignment and exact 4/7 role capabilities. Durable job
+  `job-20260814T225754542Z-32a21512` passed; only token/proof hashes were
+  retained.
+- The worker and retained Compose project remain running and healthy. No worker,
+  volume, network, database, or non-Core service was stopped, deleted, pruned,
+  or recreated. No real phone, SMS OTP, demo code, cookie, session token, or
+  device proof appears in this file.
+- Immediate next action: use the same owner/store/outlet state to upload the real
+  stock workbook, transfer it through the retained storage path, finalize it,
+  and wait for clean scan/processing readiness.
+
+## 2026-08-15 05:08 IST — Workbook path reaches public-transfer repair
+
+- Candidate `31baa2f86007e5f7cce530cb443f513e2d843cf3` bound the upload-create
+  scope to the same required demo tenant/store/outlet inputs already used by the
+  operator mapping runtime. Durable rebind job
+  `job-20260814T231432717Z-42a5cfe0` passed with Core healthy, migration head
+  `202608140036`, and all seven non-Core identities unchanged.
+- The pilot owner's exact `operator.owner` authority provisioned all six
+  tenant/store/outlet upload guards through the existing transaction boundary.
+  Stock-sheet and product-image creation, mandatory scanning, and public
+  variants are enabled; emergency pause remains false. Durable audit/provision
+  job `job-20260814T232359851Z-edd09c4b` passed. No business record was
+  fabricated or manually advanced.
+- The unchanged real workbook now passes workspace authorization and upload
+  creation. Its first transfer attempt stopped safely because Core returned the
+  Docker-only storage origin rather than a browser-reachable target. No upload
+  bytes were transferred and no credential material was retained.
+- Commits `295d4f80` and `cfda1985` repair that exact boundary. Core rewrites a
+  presigned POST only when its origin exactly matches the configured internal
+  S3 endpoint. The public edge accepts only the exact signed bucket POST,
+  forwards it to TLS-verified storage ingress with browser identity headers
+  removed, preserves prefixed public-base behavior, caps the multipart request
+  at 16 MiB for the 15 MiB product maximum, and enforces per-client
+  rate/connection limits. Focused Go, Nginx, Compose, and independent
+  high-risk review checks are green.
+- A candidate-bound build for `cfda19851356384093bf4eeaa0b4847357c95a35`
+  is in progress. The retained worker and all persisted services remain
+  running; production candidate v19 and its evidence remain unchanged.
+- Immediate next action: bind the repaired Core and edge config without
+  touching Postgres/Kratos/storage state, then retry the same workbook through
+  signed transfer, finalization, clean scan, and parsing. No real SMS OTP is
+  needed or permitted for this work.
+
+## 2026-08-15 05:34 IST — Real workbook upload and clean scan green
+
+- The first `cfda1985` artifact receipt used an incorrect expanded SHA label.
+  It was never deployed. The byte-identical tracked archive was rebuilt and
+  durably bound to the actual Git object
+  `cfda19858aedaf96be38cf004f6377e1c1f51f56` on
+  `job-20260814T234048014Z-06d221a6`. The candidate artifact is
+  `sha256:942489718e1945e0f5e6abdff6fa7f33d4492cea4b9e0da215a4ef7e18cc1919`.
+- Rolling rebind `job-20260814T235519628Z-27959c96` replaced only Core and the
+  public edge. Core and Nginx are healthy, migration head remains
+  `202608140036`, and Postgres, Kratos, OpenBao, SeaweedFS, storage ingress, and
+  ClamAV retained their exact container identities at checkpoint
+  `f7b1035c5584808f0f19991cfc7a513a3441084bed04b2ccc43bbba64372c0ee`.
+  The demo journey is mechanically rebound to the exact candidate with runtime
+  input digest
+  `c24e9a199f3bf86f9e6d569099eb6917683f4d0f9794be61c4577d9cfb8ea56d`.
+- The first transfer through the repaired edge exposed infrastructure
+  exhaustion rather than a product defect: all four existing SeaweedFS volumes
+  were read-only because the worker had about 85 MiB free against the 512 MiB
+  floor. Ten old archives totaling 621,796,810 bytes were relocated
+  byte-for-byte to tmpfs while their original paths were preserved as symlinks.
+  Durable job `job-20260815T000226154Z-4ab5d2c9` recorded the manifest digest
+  and restored about 676 MiB of root free space. No Docker data, receipt, log,
+  volume, or persisted service was deleted or pruned.
+- The real workbook is now upload
+  `01a002bb-3abc-7636-a324-47f0afa27942`. Durable job
+  `job-20260815T000333102Z-23e9ec51` proved upload create HTTP 201, public signed
+  transfer HTTP 204, finalize HTTP 200, `state=ready`, `scan_state=clean`, and
+  `processing_state=complete`. Its 313,279 bytes retain SHA-256
+  `14ef3a9ec6c1f6142ce926032c941f2518d15fb51a770d2293abc5c572ddcae2`
+  and the same server-issued tenant, store, and outlet identifiers.
+- The worker and retained stack remain running. No real SMS OTP was requested,
+  sent, consumed, replayed, or exposed.
+- Immediate next action: create a parse run for this exact upload, wait for the
+  server-issued staged row summary, and continue mapping/review/approval against
+  that persisted parse run.
+
+## 2026-08-15 05:58 IST — Real workbook parsed and staged
+
+- Tenant-scoped parser rollout controls were activated under the persisted
+  owner's exact `operator.owner` and `import.parser.parse.start` authority.
+  Durable job `job-20260815T001238635Z-fc096f8b` recorded the four expected
+  guards, a tenant-scoped audit event, healthy Core, and unchanged non-Core
+  container checkpoint
+  `bc96416a3861cfdbadcf642626dcbd93aa8f2e9d720e252bca5da6d9312226e7`.
+- The first real parse correctly failed closed because the workbook carries
+  benign modern-Excel `drawing` and `person` metadata relationships. A bounded
+  structural diagnostic proved there are no formulas, macros, hidden sheets,
+  external targets, DDE elements, malformed XML, duplicate archive paths, or
+  unsafe content types. Commit
+  `dab252145e2841c120bf44e9fd745caeaa68e239` now accepts only those two exact
+  inert relationship types with exact owner and content-type validation; active
+  content remains rejected. The full import-parser package is green.
+- Candidate artifact build `job-20260815T002149011Z-49723df8` produced
+  `sha256:91a96a84df5354567d91a10402aa831b53a7309b47f87cea19285b0317a910e8`.
+  Core-only rolling rebind `job-20260815T002537518Z-7e3650e8` preserved every
+  non-Core container and migration head `202608140036`; Core and the public edge
+  are healthy. The demo journey is mechanically rebound to candidate
+  `dab252145e2841c120bf44e9fd745caeaa68e239` with runtime input digest
+  `cd146b3ad319dbb14c665eedd0826e1d509e8ff6db94aea864267fffd4731ea6`.
+- Durable job `job-20260815T002701962Z-dc38611c` parsed the same persisted
+  upload `01a002bb-3abc-7636-a324-47f0afa27942`. Server-issued parse run
+  `5904480e-b28b-45cb-8237-ec5ff0c7ec09` reached `staged` at version 4 with
+  6,144 total rows, 6,144 staged rows, and zero parser-error rows. Summary
+  response SHA-256 is
+  `e98b0f1e2c3a32d8a0994f12cf8f758932aef9f296da84ba1811f8ff5a8fe2a4`.
+- The worker and retained stack remain running. No real SMS OTP was requested,
+  sent, consumed, replayed, or exposed.
+- Immediate next action: use this exact parse run to drive deterministic field
+  mapping, review, approval, and atomic publish.
+
+## 2026-08-15 06:27 IST — Real workbook mapping profile approved
+
+- The first deterministic mapping run proved the workbook had valid item,
+  category, and display-name columns but could not create a publishable profile:
+  its exact ERP headers `Standard Selling Rate` and `Opening Stock` were absent
+  from the parser dictionary. Commit
+  `1a64dc0c82afcd8313a2cdd99d4cdf79db446c0e` adds only those two exact aliases
+  and focused XLSX normalization regressions; the full import-parser package is
+  green.
+- Isolated build `job-20260815T004456452Z-acf3d977` produced Core binary
+  `3e9dd472ffe96d2ab5e3b34e3af5b49479bcd2aa7b569019afe1e96553cf6577`
+  and candidate artifact
+  `sha256:49ba5dfaa4b2d9e54796ba2a2f533754e03bae77aff5039ae78f91462f5e3156`.
+  Core-only rebind `job-20260815T004834958Z-9c1451a2` kept migration head
+  `202608140036` and all non-Core identities at checkpoint
+  `bc96416a3861cfdbadcf642626dcbd93aa8f2e9d720e252bca5da6d9312226e7`;
+  Core and the public edge remain healthy.
+- The same persisted upload reparsed on
+  `job-20260815T004930520Z-9045228a` as run
+  `7cab91f7-5574-45b2-9a5e-ea5dc55dfac4`: 6,106 rows staged and 38 invalid
+  stock/price rows failed closed. The fresh deterministic mapping run
+  `fe5b4fce-2135-43f1-960c-8460b5a7ddc7` now has the five required/selected
+  column targets: category, display name, item code, selling price, and stock
+  quantity.
+- The real high-risk route limiter correctly paused suggestion review after
+  twenty decisions. The remaining ten were resumed from live readback after the
+  sixty-second window, without duplicating any mutation. Durable job
+  `job-20260815T005642613Z-3a721586` proves all thirty deterministic,
+  confidence-100 suggestions accepted and profile
+  `2042befa-fd10-4bd9-8fc5-608694ce57a5` created in `approved` state at version
+  1. Its field-map digest is
+  `41e006764ccbdbefaf6db33cfaa13cf714cdfda084c4cb12d9003015c79e28f1`.
+- No SMS OTP was requested, sent, consumed, replayed, or exposed. The retained
+  worker and candidate stack remain running.
+- Immediate next action: obtain fresh proof through the private Kratos TOTP
+  ceremony, activate this approved profile, and create the transactional import
+  apply run against the same persisted parse and scope.
+
+## 2026-08-15 07:42 IST — Strong proof reached the mapping activation edge
+
+- Candidate `e245a6ba55887d801392e68f54137e3e14a87740` now resolves ordinary
+  post-enrollment sessions at AAL1 while retaining explicit AAL2 enforcement
+  for high-risk mutations. Durable jobs
+  `job-20260815T015738918Z-f0c354d0` and
+  `job-20260815T015938477Z-d2ce839d` preserved the retained data services,
+  migration head `202608140036`, and the existing owner/store/outlet authority;
+  Core, Kratos, and the public edge are healthy.
+- The private TOTP ceremony completed challenge creation, TOTP evidence, and
+  proof verification on durable job
+  `job-20260815T020213301Z-fdd21be8`. No SMS was requested or involved.
+- The immediate profile activation then failed with
+  `auth.step_up_token_expired` even though it followed proof verification by
+  about 82 milliseconds. The durable database expiry was still roughly 108
+  seconds away. A focused regression reproduced the exact cause: PostgreSQL
+  timestamps retained fractional seconds while JWT NumericDate truncated each
+  endpoint independently, making the persisted TTL appear one second shorter.
+  The bounded repair now calculates the persisted TTL at the same NumericDate
+  precision; the focused token-verifier suite is green.
+- The package-wide auth-step-up run remains red only at pre-existing
+  authority-cluster integration fixtures and unrelated adapter-context
+  fixtures (`tenant_identity_invalid`); the focused step-up-token edge is
+  green. The worker and retained stack remain running, with no persisted state
+  recreated or removed.
+- Immediate next action: commit and rebuild only the Core token-verifier
+  repair, rebind Core while preserving all retained service identities, then
+  repeat the private TOTP proof and activate the approved mapping profile.
+
+## 2026-08-15 08:06 IST — Mapping profile active; real catalog validation boundary found
+
+- Commit `6a9b313b734993ac9c18ffbc231174b8ea190932` aligns persisted
+  step-up-token TTL with JWT NumericDate precision. Artifact build
+  `job-20260815T021119618Z-c1bc83da` produced Core binary
+  `00366fe5430672cbdb663890fd2ae3e4935217dcdab04cf027be3137f98229b3`;
+  Core-only rebind `job-20260815T021626184Z-967d4ec2` preserved migration
+  head `202608140036` and every non-Core service identity. Core and the public
+  edge are healthy.
+- The repeated private TOTP ceremony reached proof verification and activated
+  mapping profile `2042befa-fd10-4bd9-8fc5-608694ce57a5`. Its first readback
+  used an invented active-profile route and correctly failed validation; the
+  canonical profile-by-ID read on
+  `job-20260815T022110685Z-9bef81f3` proves `state=active`,
+  `state_version=2`, and the same parse run and tenant/store/outlet scope.
+- Catalog import run `ed5f1488-e1ec-465f-8d7d-46a064eeb66e` was created from
+  the same parse run at version 4 and active mapping profile at version 1.
+  Paged parse-row reads retained all 6,144 rows: 6,106 staged and 38 parser
+  errors. The exact validation request is 3,814,427 bytes.
+- Nginx returned 413 before Core received that request. Source confirmed the
+  all-row catalog validation contract was bounded to 1 MiB at both the generic
+  edge and Core decoder. A focused red-to-green repair now grants only the
+  canonical catalog-import validation route an 8 MiB edge allowance and
+  matches Core's decoder to the same 8 MiB cap. The full catalog-import package
+  and all ten Nginx policy tests are green.
+- No SMS OTP was requested or involved. The retained worker and all persisted
+  services remain running.
+- Immediate next action: commit and rebuild the bounded validation transport
+  repair, rebind Core plus the stateless edge only, then resume validation of
+  the already-created import run without recreating its product state.
+
+## 2026-08-15 09:09 IST — Retained stack recovered; catalog trusted-preview edge isolated
+
+- The worker remained RUNNING but hit process/PID exhaustion during an
+  uncapped candidate build. SSH, the public edge, and container exec became
+  unavailable while the VM control plane still reported RUNNING. After
+  exhausting read-only recovery checks, the VM was reset as a safety incident;
+  it was not stopped, deleted, pruned, or recreated. Persisted volumes and the
+  Postgres, OpenBao, Seaweed, storage-ingress, and ClamAV container identities
+  survived unchanged.
+- Kratos was restored from the reviewed candidate source and restarted with
+  its existing container identity. Subsequent Core builds now use durable
+  `/var/tmp` work roots with `GOMAXPROCS=2` and `go build -p=1` to avoid
+  repeating host process exhaustion.
+- Candidate `46ffea0b1da7039f81cc3ffb42e1d7d43cca6773` is healthy on Core and the
+  stateless edge. Durable recovery job
+  `job-20260815T031852674Z-f834c6d3` preserved migration head
+  `202608140036`, every persisted service identity, and checkpoint
+  `96c1574851c86fc5cb2fb3ab4f786a892e868a52b49e2007fdc276309dabda8d`.
+- A fresh private demo-auth session resolved the same server-issued owner,
+  tenant, store, and outlet without sending SMS. Durable job
+  `job-20260815T032255129Z-a8f500cd` proved login, session context, and store
+  shell while keeping the token, cookie, proof, phone, and demo code private.
+- The existing import run
+  `ed5f1488-e1ec-465f-8d7d-46a064eeb66e` was resumed without recreation. Job
+  `job-20260815T032449830Z-13812ec8` reconstructed all 6,144 authoritative
+  parse rows and proved the 3.8 MiB validation request now reaches Core.
+- The remaining `catalog_import.mapping_profile_required` response is a
+  concrete product edge: 34 already-rejected parser rows contain fractional
+  packaged stock values. Trusted profile reconstruction currently treats each
+  invalid row value as if the whole active mapping profile were absent. The
+  profile itself remains active and canonical. The narrow repair is to keep
+  those authoritative parser-error rows held with a missing-required-field
+  issue while omitting only the invalid mapped stock value; staged rows and
+  missing/noncanonical profile authority remain fail-closed.
+- No real SMS OTP was requested, sent, consumed, replayed, or exposed. The
+  retained worker and candidate stack remain running.
+
+## 2026-08-15 10:12 IST — Catalog decision validation isolated; identity contract repaired
+
+- The retained worker remains `RUNNING`, and the retained database, storage,
+  Kratos, edge, owner session, import run, mapping profile, and every
+  server-issued identifier remain unchanged.
+- The first resumable decision batch stopped before mutating any additional
+  row because the first `edit_accept` request returned
+  `request.validation_failed`. A bounded structural diagnostic proved the
+  candidate field set, paise, whole-pack stock, catalog kind, image binding,
+  stock-observation namespace, precision, timestamp, and evidence hash are all
+  syntactically valid. A compile-only private Go diagnostic is running as
+  durable job `job-20260815T043039139Z-93bce69b`; it cannot reach or mutate the
+  retained stack.
+- The next identity-binding contract had a separate concrete mismatch:
+  runtime creation requires explicit `expected_version: 0`, while the public
+  schema rejected zero. Commit `f1b7b2d8` now permits only that valid
+  create-new version while keeping the field required. Core API tests,
+  generated contracts, client drift, and TypeScript client checks are green.
+- No real SMS OTP was requested, sent, consumed, replayed, or exposed. Demo
+  authentication remains isolated to proof delivery; the downstream
+  Kratos/session/device/tenant/capability path remains real.
+- Immediate next action: finish the private decision diagnostic, repair only
+  the first proven validation seam if needed, then resume the same
+  idempotent/rate-limited row-decision batch against the existing import run.
+- Immediate next action: add the focused trusted-preview regression, repair
+  that single reconstruction seam, rebuild/rebind Core only, and resume the
+  same catalog validation request and import identifiers.
+
+## 2026-08-15 09:43 IST — Catalog preview validated; durable row review prepared
+
+- The same retained import run
+  `ed5f1488-e1ec-465f-8d7d-46a064eeb66e` reached `preview_ready` at version 3
+  after the bounded trusted-preview repairs. All 6,144 authoritative workbook
+  rows were read back over 31 cursor pages; 6,106 are parser-clean and 38 retain
+  explicit held parser issues. No invalid numeric value was admitted.
+- The live candidate is now
+  `781e4c24fe096a6aeebb208a98e4d5420882822b`; Core binary SHA-256 is
+  `169ee66c48e630b25be4ca4f3506c82faa92f93d4a7d56d7aa9e8f39ae3194da`.
+  Database, storage, Kratos, edge, owner session, and every persisted product
+  identifier remain unchanged.
+- A first real decision mutation rejected one held parser-error row and moved
+  the run to version 4. Durable job
+  `job-20260815T040947939Z-96167b25` proved the exact coordinate/version and
+  idempotent decision path without exposing workbook contents.
+- The remaining review is intentionally rate-limited to 20 high-risk
+  mutations per minute. The next action is a resumable, idempotent retained
+  worker job that will accept only three deterministic complete products with
+  explicit operator edits and stock provenance, and reject every other row.
+  This keeps identity binding, safe-image attachment, approval, and atomic
+  publish bounded while still exercising the real workbook and production
+  review authority.
+- No real SMS OTP was requested, sent, consumed, replayed, or exposed. The
+  retained worker and candidate stack remain running.

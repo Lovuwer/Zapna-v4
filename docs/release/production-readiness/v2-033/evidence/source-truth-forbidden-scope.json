@@ -3,16 +3,16 @@
   "gate": "source-truth:forbidden-scope",
   "gate_id": "source-truth-forbidden-scope",
   "status_check_name": "source-truth-forbidden-scope",
-  "command": "/usr/local/bin/node /home/jtkongogle25_gmail_com/v2-033-plan32-final-629d136/scripts/repo/source-truth-forbidden-scope-gate.ts -- --spec V2-033 --report json",
+  "command": "C:\\Users\\Joel\\.local\\bin\\node.exe C:\\Users\\Joel\\AppData\\Local\\Temp\\zapna-healthcheck-pid-exhaustion\\scripts\\repo\\source-truth-forbidden-scope-gate.ts --spec V2-033 --report json",
   "exit_code": 0,
   "result": "passed",
   "mode": "blocking",
   "status": "pass",
-  "generated_at": "2026-07-29T14:44:49.632Z",
-  "started_at": "2026-07-29T14:44:49.632Z",
-  "ended_at": "2026-07-29T14:44:49.632Z",
+  "generated_at": "2026-08-14T13:21:16.726Z",
+  "started_at": "2026-08-14T13:21:16.726Z",
+  "ended_at": "2026-08-14T13:21:16.726Z",
   "duration_ms": 0,
-  "commit_sha": "629d1366a2e48278cfa510a13bb5881e49c08d3a",
+  "commit_sha": "59bb0a9562c70b4d3586d637afa5bcd4b76d5a74",
   "branch": "local",
   "ci_run_id": "local",
   "correlation_id": "local-source-truth:forbidden-scope",
@@ -31,7 +31,7 @@
   "privacy_classification": "internal_operational",
   "owner_resolution_pending": false,
   "summary": {
-    "passed": 87,
+    "passed": 88,
     "failed": 0,
     "warnings": 0
   },
@@ -39,7 +39,7 @@
     {
       "code": "SOURCE-TRUTH-V2-033-SCAN-SURFACE",
       "status": "pass",
-      "message": "V2-033 forbidden-scope scanned 85 exact active files across 10 groups.",
+      "message": "V2-033 forbidden-scope scanned 86 exact active files across 10 groups.",
       "owner": "Platform/SRE",
       "action": "No action required.",
       "paths": [
@@ -114,6 +114,7 @@
         "services/core/internal/importparser/normalize.go",
         "services/core/internal/importparser/observability.go",
         "services/core/internal/importparser/problems.go",
+        "services/core/internal/importparser/profile_source_values.go",
         "services/core/internal/importparser/read_store.go",
         "services/core/internal/importparser/scrub.go",
         "services/core/internal/importparser/seekable_spool.go",
@@ -1960,6 +1961,32 @@
       "action": "No action required.",
       "paths": [
         "services/core/internal/importparser/problems.go"
+      ],
+      "metadata": {
+        "embedded_gate": "source-truth:forbidden-scope",
+        "forbidden_phrase_classes": [
+          "adapter_registry_or_certification",
+          "legacy_erp_import_contract",
+          "v2_048_dependency",
+          "live_erp_pos_tally",
+          "odbc",
+          "local_agent",
+          "writeback",
+          "frappe_family",
+          "forbidden_parser_format",
+          "ai_direct_publish",
+          "canonical_catalog_or_stock_write"
+        ]
+      }
+    },
+    {
+      "code": "SOURCE-TRUTH-V2-033-FORBIDDEN-SCOPE",
+      "status": "pass",
+      "message": "services/core/internal/importparser/profile_source_values.go contains no active forbidden V2-033 parser scope.",
+      "owner": "Platform/SRE",
+      "action": "No action required.",
+      "paths": [
+        "services/core/internal/importparser/profile_source_values.go"
       ],
       "metadata": {
         "embedded_gate": "source-truth:forbidden-scope",
