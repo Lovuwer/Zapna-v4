@@ -11,6 +11,8 @@ import {
 const listing: components["schemas"]["OperatorCatalogListing"] = {
   listing_id: "44444444-4444-4444-8444-444444444444",
   product_id: "55555555-5555-4555-8555-555555555555",
+  category_id: "66666666-6666-4666-8666-666666666666",
+  category_name: "Staples",
   display_name: "Pilot rice",
   pack_size: "1",
   unit_of_measure: "kg",
