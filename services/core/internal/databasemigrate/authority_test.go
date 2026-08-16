@@ -44,13 +44,14 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 		{customerCartSetupPolicyAuthorityHead, true},
 		{orderWindowBookingRuntimeGrantAuthorityHead, true},
 		{otpVerifiedHandoffRefreshGrantAuthorityHead, true},
+		{phase1RouteRegistryAuthorityHead, true},
 		{cutoverVersion - 1, false},
 		{cutoverVersion + 1, false},
 		{ownerBootstrapAuthorityMigrationVersion, false},
 		{ownerBootstrapAuthorityCurrentHead + 1, false},
 		{ownerBootstrapAuthorityRepeatOTPReissueHead + 1, false},
 		{phase1RuntimeGrantsAuthorityHead + 1, false},
-		{otpVerifiedHandoffRefreshGrantAuthorityHead + 1, false},
+		{phase1RouteRegistryAuthorityHead + 1, false},
 	} {
 		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
 			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
@@ -128,6 +129,7 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 	const customerCartSetupPolicyMigration int64 = 202608150038
 	const orderWindowBookingRuntimeGrantMigration int64 = 202608150039
 	const otpVerifiedHandoffRefreshGrantMigration int64 = 202608150040
+	const phase1RouteRegistryMigration int64 = 202608150041
 	if phase1RuntimeGrantsAuthorityHead != phase1RuntimeGrantsMigration {
 		t.Fatalf(
 			"Phase 1 runtime authority head = %d, want runtime grants migration %d",
@@ -177,13 +179,21 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 			otpVerifiedHandoffRefreshGrantMigration,
 		)
 	}
+	if phase1RouteRegistryAuthorityHead != phase1RouteRegistryMigration {
+		t.Fatalf(
+			"Phase 1 route-registry authority head = %d, want migration %d",
+			phase1RouteRegistryAuthorityHead,
+			phase1RouteRegistryMigration,
+		)
+	}
 	if !authorityCutoverVersionAllowed(phase1RuntimeGrantsMigration) ||
 		!authorityCutoverVersionAllowed(serviceabilityPolicyRepairMigration) ||
 		!authorityCutoverVersionAllowed(storeSettingsConflictRepairMigration) ||
 		!authorityCutoverVersionAllowed(customerAddressSetupPolicyMigration) ||
 		!authorityCutoverVersionAllowed(customerCartSetupPolicyMigration) ||
 		!authorityCutoverVersionAllowed(orderWindowBookingRuntimeGrantMigration) ||
-		!authorityCutoverVersionAllowed(otpVerifiedHandoffRefreshGrantMigration) {
+		!authorityCutoverVersionAllowed(otpVerifiedHandoffRefreshGrantMigration) ||
+		!authorityCutoverVersionAllowed(phase1RouteRegistryMigration) {
 		t.Fatal("serviceability deployment boundaries are not accepted authority heads")
 	}
 	if acceptedServiceabilityPolicyRepairRelationSHA256 != acceptedPhase1RuntimeGrantsRelationSHA256 {
@@ -203,6 +213,9 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 	}
 	if acceptedOTPVerifiedHandoffRefreshGrantRelationSHA256 != acceptedOrderWindowBookingRuntimeGrantRelationSHA256 {
 		t.Fatal("OTP verified-handoff refresh grant unexpectedly changes unrelated relation authority")
+	}
+	if acceptedPhase1RouteRegistryRelationSHA256 != acceptedOTPVerifiedHandoffRefreshGrantRelationSHA256 {
+		t.Fatal("Phase 1 route registry unexpectedly changes unrelated relation authority")
 	}
 }
 
@@ -228,6 +241,7 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"customer-cart setup-policy repair head", customerCartSetupPolicyAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"order-window booking runtime-grant head", orderWindowBookingRuntimeGrantAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"OTP verified-handoff refresh-grant head", otpVerifiedHandoffRefreshGrantAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"Phase 1 route-registry head", phase1RouteRegistryAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},

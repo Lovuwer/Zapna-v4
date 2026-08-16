@@ -427,6 +427,10 @@ run_database_migrations() {
 
 start_application_stack() {
   compose up -d --wait --no-build --no-deps postgres clamd operator-dashboard
+  # Authority re-attestation requires a quiescent application connection
+  # boundary. Stop only Core; databases, storage, Kratos, OpenBao, volumes,
+  # and the public edge remain intact throughout the migration window.
+  compose stop core
   run_database_migrations
   compose run --rm --no-deps kratos-migrate
   compose up -d --wait --no-build --no-deps kratos

@@ -103,6 +103,7 @@ test("deploy preserves the stack and exposes no teardown or prune command", () =
   assert.match(zapna, /compose run --rm --no-deps database-authority/);
   assert.match(zapna, /compose run --rm --no-deps database-migrate/);
   assert.match(zapna, /compose run --rm --no-deps kratos-migrate/);
+  assert.match(zapna, /compose stop core/);
   assert.match(
     zapna,
     /compose up -d --wait --no-build --no-deps core/

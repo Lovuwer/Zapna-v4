@@ -1633,6 +1633,28 @@ func TestAuthorityCutoverReattestsExactOTPVerifiedHandoffRefreshGrantHead(t *tes
 	}
 }
 
+func TestAuthorityCutoverReattestsExactPhase1RouteRegistryHead(t *testing.T) {
+	harness := newAuthorityIntegrationHarness(t, false)
+	ctx := context.Background()
+	if err := Cutover(ctx, harness.authorityConfig()); err != nil {
+		t.Fatalf("establish original authority boundary: %v", err)
+	}
+	if err := UpToForStagedFixture(
+		ctx,
+		harness.migratorURL(),
+		harness.migrationDirectory,
+		phase1RouteRegistryAuthorityHead,
+	); err != nil {
+		t.Fatalf("apply exact Phase 1 route-registry head: %v", err)
+	}
+	config := harness.authorityConfig()
+	config.ReleaseID = "integration-authority-phase1-route-registry-head"
+	config.EvidenceOut = harness.evidencePath(config.ReleaseID, "authority.json")
+	if err := Cutover(ctx, config); err != nil {
+		t.Fatalf("reattest exact Phase 1 route-registry head: %v", err)
+	}
+}
+
 func TestAuthorityCutoverRejectsV2033DependencySecurityDriftAndRetries(t *testing.T) {
 	const tenantPolicyPredicate = `
 		tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
