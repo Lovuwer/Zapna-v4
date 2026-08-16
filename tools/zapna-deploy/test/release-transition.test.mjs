@@ -122,3 +122,64 @@ test(
     }
   }
 );
+
+test(
+  "migration orchestration imports a proven legacy baseline and preserves fresh bootstrap",
+  { skip: process.platform === "win32" ? "Bash behavior is exercised by Linux CI" : false },
+  () => {
+    const root = mkdtempSync(path.join(tmpdir(), "zapna-migration-resume-"));
+    try {
+      const calls = path.join(root, "compose-calls");
+      const command = `
+        set -eu
+        export ZAPNA_LIBRARY_ONLY=1
+        export ZAPNA_ROOT='${bashPath(root)}'
+        . '${bashPath(script)}'
+        mkdir -p '${bashPath(path.join(root, "runtime"))}'
+
+        compose() {
+          printf '%s\\n' "$*" >> '${bashPath(calls)}'
+          if [ "$*" = "run --rm --no-deps database-authority" ]; then
+            authority_calls=$(grep -Fc 'run --rm --no-deps database-authority' '${bashPath(
+              calls
+            )}')
+            if [ "\${DATABASE_STATE:-legacy}" = legacy ] || [ "$authority_calls" -gt 1 ]; then
+              return 0
+            fi
+            return 1
+          fi
+        }
+
+        DATABASE_STATE=legacy
+        run_database_migrations
+        test "$(cat "$ZAPNA_DATABASE_BASELINE_MARKER")" = "schema_version=zapna.database-baseline.v1
+version=202607190050"
+        test "$(cat '${bashPath(calls)}')" = "run --rm --no-deps database-authority
+run --rm --no-deps database-migrate"
+
+        rm -f "$ZAPNA_DATABASE_BASELINE_MARKER"
+        : > '${bashPath(calls)}'
+        DATABASE_STATE=fresh
+        run_database_migrations
+        test "$(cat "$ZAPNA_DATABASE_BASELINE_MARKER")" = "schema_version=zapna.database-baseline.v1
+version=202607190050"
+        test "$(cat '${bashPath(calls)}')" = "run --rm --no-deps database-authority
+run --rm --no-deps database-baseline
+run --rm --no-deps database-authority
+run --rm --no-deps database-migrate"
+
+        : > '${bashPath(calls)}'
+        DATABASE_STATE=fresh
+        run_database_migrations
+        test "$(cat '${bashPath(calls)}')" = "run --rm --no-deps database-authority
+run --rm --no-deps database-migrate"
+      `;
+      const result = spawnSync("bash", ["-c", command], {
+        encoding: "utf8"
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
