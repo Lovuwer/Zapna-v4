@@ -1894,7 +1894,7 @@ test("Android driver launches the installed Windows package without a shell shim
     platform: "win32",
     pathValue: "C:\\tools;C:\\agent-device",
     nodeExecutable: "C:\\node\\node.exe",
-    exists: (candidate) => candidate === path.join(
+    exists: (candidate) => candidate === path.win32.join(
       "C:\\agent-device",
       "node_modules",
       "agent-device",
@@ -1905,7 +1905,13 @@ test("Android driver launches the installed Windows package without a shell shim
   assert.deepEqual(invocation, {
     command: "C:\\node\\node.exe",
     args: [
-      path.join("C:\\agent-device", "node_modules", "agent-device", "bin", "agent-device.mjs"),
+      path.win32.join(
+        "C:\\agent-device",
+        "node_modules",
+        "agent-device",
+        "bin",
+        "agent-device.mjs",
+      ),
       "--version",
     ],
   });
