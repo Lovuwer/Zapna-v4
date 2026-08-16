@@ -116,6 +116,16 @@ test("production APKs build independently with bounded Gradle memory", () => {
   assert.match(productionAndroid, /fail-fast: false/);
   assert.match(productionAndroid, /MaxMetaspaceSize=1536m/);
   assert.match(productionAndroid, /--max-workers=2/);
+  assert.match(productionAndroid, /certificate_cn: Zapna Customer Release/);
+  assert.match(productionAndroid, /certificate_cn: Zapna Picker Release/);
+  assert.match(productionAndroid, /certificate_cn: Zapna Rider Release/);
+  assert.match(productionAndroid, /apksigner.*verify/s);
+  assert.match(productionAndroid, /APK Signature Scheme v2\): true/);
+  assert.match(
+    productionAndroid,
+    /Signer #1 certificate DN: CN=\$ZAPNA_BUILD_CERTIFICATE_CN,/
+  );
+  assert.match(productionAndroid, /! grep -Fq "CN=Android Debug"/);
   assert.match(productionAndroid, /zapna-production-\$\{\{ matrix\.output \}\}-\$\{\{ github\.sha \}\}/);
   assert.doesNotMatch(
     productionAndroid,
