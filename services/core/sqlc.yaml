@@ -7,6 +7,7 @@ sql:
       - internal/db/queries/v2_050_api_versioning.sql
       - internal/db/queries/v2_032_source_truth_guardrails.sql
       - internal/db/queries/v2_033_import_parser.sql
+      - internal/db/queries/v2_068_stock_account.sql
     schema: migrations
     gen:
       go:
