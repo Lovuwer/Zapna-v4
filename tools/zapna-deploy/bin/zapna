@@ -12,6 +12,7 @@ ZAPNA_RELEASES_ROOT=${ZAPNA_RELEASES_ROOT:-/opt/zapna/releases}
 ZAPNA_RELEASE_STATE_ROOT=$ZAPNA_ROOT/releases
 ZAPNA_BASE_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/v2-029-upload-evidence/compose.yaml
 ZAPNA_PRODUCTION_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/zapna-production/compose.yaml
+ZAPNA_REGISTRY_DOCKER_CONFIG=
 
 fail() {
   printf '%s\n' "zapna: $1" >&2
@@ -208,6 +209,29 @@ materialize_provider_secret() {
   }
   mv -n -- "$temporary" "$target" || rm -f -- "$temporary"
   chmod 0400 "$target"
+}
+
+prepare_registry_auth() {
+  [ -d "$ZAPNA_PRIVATE_ROOT" ] && [ ! -L "$ZAPNA_PRIVATE_ROOT" ] \
+    || fail "private runtime directory is unavailable"
+  ZAPNA_REGISTRY_DOCKER_CONFIG=$(mktemp -d "$ZAPNA_PRIVATE_ROOT/.registry-auth.XXXXXX")
+  chmod 0700 "$ZAPNA_REGISTRY_DOCKER_CONFIG"
+  export DOCKER_CONFIG=$ZAPNA_REGISTRY_DOCKER_CONFIG
+}
+
+cleanup_registry_auth() {
+  local target=${ZAPNA_REGISTRY_DOCKER_CONFIG:-}
+  [ -n "$target" ] || return 0
+  case "$target" in
+    "$ZAPNA_PRIVATE_ROOT"/.registry-auth.*) ;;
+    *) return 1 ;;
+  esac
+  if [ -d "$target" ] && [ ! -L "$target" ]; then
+    find "$target" -mindepth 1 -maxdepth 1 -type f -delete
+    rmdir "$target"
+  fi
+  unset DOCKER_CONFIG
+  ZAPNA_REGISTRY_DOCKER_CONFIG=
 }
 
 authenticate_registry() {
@@ -423,11 +447,15 @@ deploy() {
   verify_provider_configuration
   render_runtime_environment
   compose config --quiet
+  prepare_registry_auth
+  trap cleanup_registry_auth EXIT
   authenticate_registry
   docker pull "$ZAPNA_CORE_IMAGE" >/dev/null
   docker pull "$ZAPNA_OPERATOR_IMAGE" >/dev/null
   docker pull "$ZAPNA_SEAWEED_IMAGE" >/dev/null
   compose pull --ignore-buildable --policy always
+  cleanup_registry_auth
+  trap - EXIT
   ensure_openbao_runtime
   ensure_storage
   compose up -d --wait --no-build
