@@ -82,3 +82,25 @@ test("production auth defaults stay pilot-safe and demo OTP is absent", () => {
   );
   assert.equal(environment.ZAPNA_CORE_AUTH_OTP_DEMO_ENABLED, undefined);
 });
+
+test("parser sample and publish handoff use distinct scoped service identities", () => {
+  const environment = compose.services.core.environment;
+  assert.equal(
+    environment.ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_SERVICE_TOKEN_SHA256,
+    "${ZAPNA_IMPORT_PARSER_MAPPING_SAMPLE_TOKEN_SHA256:?mapping sample token hash required}"
+  );
+  assert.equal(
+    environment.ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_SERVICE_TOKEN_SHA256,
+    "${ZAPNA_IMPORT_PARSER_PUBLISH_HANDOFF_TOKEN_SHA256:?publish handoff token hash required}"
+  );
+  assert.notEqual(
+    environment.ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_ACTOR_ID,
+    environment.ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_ACTOR_ID
+  );
+  for (const suffix of ["TENANT_ID", "STORE_ID", "OUTLET_ID"]) {
+    assert.equal(
+      environment[`ZAPNA_CORE_IMPORT_PARSER_MAPPING_SAMPLE_${suffix}`],
+      environment[`ZAPNA_CORE_IMPORT_PARSER_PUBLISH_HANDOFF_${suffix}`]
+    );
+  }
+});

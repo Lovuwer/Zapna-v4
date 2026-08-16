@@ -266,9 +266,13 @@ verify_provider_configuration() {
 }
 
 render_runtime_environment() {
-  local mapping_hash
+  local mapping_hash sample_hash handoff_hash
   mapping_hash=$(tr -d '\r\n' < "$ZAPNA_SECRET_ROOT/operator_import_mapping_token" | sha256sum)
   mapping_hash=${mapping_hash%% *}
+  sample_hash=$(tr -d '\r\n' < "$ZAPNA_SECRET_ROOT/import_parser_mapping_sample_token" | sha256sum)
+  sample_hash=${sample_hash%% *}
+  handoff_hash=$(tr -d '\r\n' < "$ZAPNA_SECRET_ROOT/import_parser_publish_handoff_token" | sha256sum)
+  handoff_hash=${handoff_hash%% *}
   local temporary
   temporary=$(mktemp "$ZAPNA_ROOT/config/.runtime.XXXXXX")
   chmod 0600 "$temporary"
@@ -284,6 +288,8 @@ render_runtime_environment() {
     printf 'ZAPNA_STORE_ID=%s\n' "${ZAPNA_STORE_ID:-}"
     printf 'ZAPNA_OUTLET_ID=%s\n' "${ZAPNA_OUTLET_ID:-}"
     printf 'ZAPNA_MAPPING_INTERNAL_TOKEN_SHA256=%s\n' "$mapping_hash"
+    printf 'ZAPNA_IMPORT_PARSER_MAPPING_SAMPLE_TOKEN_SHA256=%s\n' "$sample_hash"
+    printf 'ZAPNA_IMPORT_PARSER_PUBLISH_HANDOFF_TOKEN_SHA256=%s\n' "$handoff_hash"
     printf 'ZAPNA_OPERATOR_IMPORT_MAPPING_CURSOR_SECRET_FILE=%s\n' "$ZAPNA_SECRET_ROOT/operator_import_mapping_cursor_secret"
     printf 'ZAPNA_V2_029_UPLOAD_S3_CREDENTIALS_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_s3_credentials"
     printf 'ZAPNA_V2_029_UPLOAD_PROVIDER_ENVIRONMENT_FILE=%s\n' "$ZAPNA_SECRET_ROOT/upload_provider_environment"
