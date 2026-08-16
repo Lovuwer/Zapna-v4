@@ -662,6 +662,16 @@ const v2033ImportParserQueryPath =
   "services/core/internal/db/queries/v2_033_import_parser.sql";
 const v2033ImportParserContractPath =
   "scripts/repo/contracts/v2-033-db-contract.v2.json";
+const v2035MappingMigrationPath =
+  `${migrationDir}/202607310035_v2_035_mapping_suggestions.sql`;
+const v2035MappingQueryPath =
+  "services/core/internal/db/queries/v2_035_mapping.sql";
+const v2035MappingTables = [
+  "mapping_run",
+  "mapping_suggestion",
+  "mapping_profile",
+  "mapping_guard_policy",
+];
 const v2029UploadMigrationPath = `${migrationDir}/202607100029_v2_029_uploads.sql`;
 const v2029UploadMaintenanceMigrationPath = `${migrationDir}/202607180030_v2_029_upload_maintenance.sql`;
 const v2029VariantStorageMigrationPath = `${migrationDir}/202607130001_v2_029_variant_storage_reference.sql`;
@@ -906,6 +916,18 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
   const v2033ImportParserContract = await readTextIfExists(
     root,
     v2033ImportParserContractPath,
+  );
+  const v2035MappingMigrationSQL = await readTextIfExists(
+    root,
+    v2035MappingMigrationPath,
+  );
+  const v2035MappingQuerySQL = await readTextIfExists(
+    root,
+    v2035MappingQueryPath,
+  );
+  const v2035MigrationNames = await readMigrationNamesMatching(
+    root,
+    (entry) => /_v2_035_/i.test(entry),
   );
   const v2004AuditRepairSQL = await readTextIfExists(
     root,
@@ -2612,6 +2634,11 @@ export async function collectDatabaseMigrationChecks(root = process.cwd()) {
     v2033ImportParserMigrations,
     v2033ImportParserQueries,
     v2033ImportParserContract,
+  ));
+  checks.push(...v2035MappingDatabaseChecks(
+    v2035MappingMigrationSQL,
+    v2035MappingQuerySQL,
+    v2035MigrationNames,
   ));
   checks.push(...sourceTruthGuardrailEventChecks(sql));
 
@@ -6756,6 +6783,158 @@ function v2033SqlContractChecks(migrationSources, querySource, manifestSource) {
       ],
     );
   });
+}
+
+export function v2035MappingDatabaseChecks(
+  migrationSQL,
+  querySQL,
+  migrationNames = ["202607310035_v2_035_mapping_suggestions.sql"],
+) {
+  const activeSQL = stripSQLComments(stripGooseDownSections(migrationSQL));
+  const statements = topLevelSQLStatements(activeSQL);
+  const parsed = statements.length > 0
+    && statements.every((statement) => !statement.startsWith("__unparsed_sql__"));
+  const createdTables = statements
+    .map((statement) =>
+      oneLine(statement).match(/^CREATE\s+TABLE\s+public\.([a-z0-9_]+)\b/i)?.[1]
+    )
+    .filter(Boolean);
+  const tableInventoryIsExact =
+    createdTables.length === v2035MappingTables.length
+    && createdTables.every((name, index) => name === v2035MappingTables[index]);
+  const tenantIsolationIsExact = v2035MappingTables.every((table) => {
+    const qualified = `public\\.${table}`;
+    const policy = policyDefinition(
+      activeSQL,
+      `${table}_tenant_isolation`,
+      `public.${table}`,
+    );
+    return (
+      new RegExp(
+        `ALTER\\s+TABLE\\s+${qualified}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(activeSQL)
+      && new RegExp(
+        `ALTER\\s+TABLE\\s+${qualified}\\s+FORCE\\s+ROW\\s+LEVEL\\s+SECURITY`,
+        "i",
+      ).test(activeSQL)
+      && tenantPolicyEnforcesCurrentTenant(policy)
+    );
+  });
+  const resolverStatements = statements.filter((statement) =>
+    /^CREATE\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\b/i.test(
+      oneLine(statement),
+    )
+  );
+  const resolverStatement = resolverStatements[0] ?? "";
+  const resolverHeader = oneLine(stripSQLStringLiterals(resolverStatement));
+  const resolverBodies = sqlDollarQuotedBodies(resolverStatement);
+  const resolverBody = resolverBodies.length === 1
+    ? oneLine(stripSQLComments(resolverBodies[0] ?? ""))
+    : "";
+  const resolverIsStrict =
+    resolverStatements.length === 1
+    && /^CREATE\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\s*\(\s*p_mapping_run_id\s+uuid\s*\)\s+RETURNS\s+TABLE\s*\([\s\S]*\)\s+LANGUAGE\s+plpgsql\s+STABLE\s+SECURITY\s+DEFINER\s+SET\s+search_path\s*=\s*pg_catalog\s*,\s*pg_temp\s+AS$/i
+      .test(resolverHeader)
+    && /\bpg_has_role\s*\(\s*session_user\s*,\s*'zapna_core_runtime'\s*,\s*'MEMBER'\s*\)/i
+      .test(resolverBody)
+    && /\bconfigured_tenant_id\s+IS\s+DISTINCT\s+FROM\s+'00000000-0000-0000-0000-000000000000'::uuid\b/i
+      .test(resolverBody)
+    && /\bcurrent_setting\s*\(\s*'app\.actor_id'\s*,\s*true\s*\)\s+IS\s+DISTINCT\s+FROM\s+'service:v2-035-mapping-worker'\b/i
+      .test(resolverBody)
+    && /\bcurrent_setting\s*\(\s*'app\.platform_action'\s*,\s*true\s*\)\s+IS\s+DISTINCT\s+FROM\s+'v2_035_mapping_run_resolve'\b/i
+      .test(resolverBody)
+    && /\bFROM\s+public\.mapping_run\s+AS\s+run\s+WHERE\s+run\.mapping_run_id\s*=\s*p_mapping_run_id\b/i
+      .test(resolverBody)
+    && statements.some((statement) =>
+      /^REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\s*\(\s*uuid\s*\)\s+FROM\s+PUBLIC\s*,\s*zapna_core_runtime$/i
+        .test(oneLine(statement))
+    )
+    && statements.some((statement) =>
+      /^GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\.resolve_mapping_run_worker_scope_v1\s*\(\s*uuid\s*\)\s+TO\s+zapna_core_runtime$/i
+        .test(oneLine(statement))
+    );
+  const expectedQueries = [
+    "GetV2035MappingGuardSnapshot:many",
+    "CreateV2035MappingRun:one",
+    "GetV2035MappingRun:one",
+    "GetV2035MappingRunForUpdate:one",
+    "TransitionV2035MappingRun:one",
+    "ClaimV2035MappingProviderLease:one",
+    "InsertV2035MappingSuggestion:exec",
+    "CountV2035MappingSuggestionsByProvider:one",
+    "SetV2035MappingWorkerContext:exec",
+    "ResolveV2035MappingWorkerScope:one",
+  ];
+  const actualQueries = Array.from(
+    querySQL.matchAll(/--\s+name:\s*([A-Za-z0-9_]+)\s+:(one|many|exec|execrows)\b/g),
+    (match) => `${match[1]}:${match[2]}`,
+  );
+  const querySurfaceIsExact =
+    actualQueries.length === expectedQueries.length
+    && actualQueries.every((name, index) => name === expectedQueries[index])
+    && /\bFOR\s+UPDATE\s+SKIP\s+LOCKED\b/i.test(querySQL)
+    && /\bpublic\.resolve_mapping_run_worker_scope_v1\s*\(/i.test(querySQL);
+  const downStatements = topLevelSQLStatements(
+    stripSQLComments(gooseDownSection(migrationSQL)),
+  );
+  const downBodies = downStatements.length === 1
+    ? sqlDollarQuotedBodies(downStatements[0] ?? "")
+    : [];
+  const downIsExpandOnly =
+    downStatements.length === 1
+    && /^DO$/i.test(oneLine(stripSQLStringLiterals(downStatements[0] ?? "")))
+    && downBodies.length === 1
+    && /^BEGIN\s+RAISE\s+EXCEPTION\s+'v2_035_mapping_suggestions_expand_only'\s*;\s*END\s*;$/i
+      .test(oneLine(stripSQLComments(downBodies[0] ?? "")));
+
+  return [
+    check(
+      migrationNames.length === 1
+        && migrationNames[0] ===
+          "202607310035_v2_035_mapping_suggestions.sql"
+        && migrationSQL.trim() !== "",
+      "DRIFT-DB-V2-035-MIGRATION-INVENTORY",
+      "V2-035 uses exactly its reserved additive mapping migration.",
+      `Keep exactly the reserved V2-035 migration at ${v2035MappingMigrationPath}.`,
+      [v2035MappingMigrationPath],
+    ),
+    check(
+      parsed && tableInventoryIsExact,
+      "DRIFT-DB-V2-035-MAPPING-SCHEMA",
+      "V2-035 declares exactly the run, suggestion, profile, and guard tables.",
+      "Restore the parsed four-table V2-035 mapping persistence inventory.",
+      [v2035MappingMigrationPath],
+    ),
+    check(
+      parsed && tenantIsolationIsExact,
+      "DRIFT-DB-V2-035-MAPPING-RLS",
+      "Every V2-035 mapping table enables and forces exact tenant RLS.",
+      "Restore forced RLS and strict app.tenant_id policies on every V2-035 mapping table.",
+      [v2035MappingMigrationPath],
+    ),
+    check(
+      parsed && resolverIsStrict,
+      "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      "The V2-035 worker resolver has exact platform authority, trusted lookup, and ACLs.",
+      "Restore the exact pg_temp-pinned V2-035 resolver, platform context checks, qualified lookup, revoke, and runtime grant.",
+      [v2035MappingMigrationPath],
+    ),
+    check(
+      querySurfaceIsExact,
+      "DRIFT-DB-V2-035-QUERY-SURFACE",
+      "V2-035 SQLC exposes only the reviewed persistence and recovery query inventory.",
+      "Restore the exact ordered V2-035 SQLC query inventory, skip-locked claim, and resolver call.",
+      [v2035MappingQueryPath],
+    ),
+    check(
+      downIsExpandOnly,
+      "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+      "V2-035 mapping persistence has an executable fail-closed expand-only Down section.",
+      "Restore the single executable V2-035 expand-only rollback exception.",
+      [v2035MappingMigrationPath],
+    ),
+  ];
 }
 
 

@@ -829,6 +829,17 @@ const v2029QueryFacadeSource = await readFile(
   new URL("../../services/core/internal/db/queries_v2_029.go", import.meta.url),
   "utf8",
 );
+const v2035MappingMigrationSource = await readFile(
+  new URL(
+    "../../services/core/migrations/202607310035_v2_035_mapping_suggestions.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
+const v2035MappingQuerySource = await readFile(
+  new URL("../../services/core/internal/db/queries/v2_035_mapping.sql", import.meta.url),
+  "utf8",
+);
 const v2025CatalogImportMigrationSource = await readFile(
   new URL(
     "../../services/core/migrations/202607300025_v2_025_catalog_import_publish.sql",
@@ -1436,6 +1447,75 @@ test("V2-033 database gate accepts the parser staging boundary", async () => {
 
   assert.ok(v2033Checks.length >= 9, "expected the complete V2-033 check surface");
   assert.deepEqual(failedCodes(v2033Checks), []);
+});
+
+test("V2-035 database gate accepts only the reviewed mapping persistence surface", () => {
+  const checks = dbGate.v2035MappingDatabaseChecks(
+    v2035MappingMigrationSource,
+    v2035MappingQuerySource,
+  );
+
+  assert.deepEqual(
+    checks.map((check) => check.code),
+    [
+      "DRIFT-DB-V2-035-MIGRATION-INVENTORY",
+      "DRIFT-DB-V2-035-MAPPING-SCHEMA",
+      "DRIFT-DB-V2-035-MAPPING-RLS",
+      "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      "DRIFT-DB-V2-035-QUERY-SURFACE",
+      "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+    ],
+  );
+  assert.deepEqual(failedCodes(checks), []);
+});
+
+test("V2-035 database gate rejects resolver, RLS, recovery-query, and Down drift", () => {
+  const mutations = [
+    {
+      expectedCode: "DRIFT-DB-V2-035-WORKER-RESOLVER",
+      migration: v2035MappingMigrationSource.replace(
+        "SECURITY DEFINER\nSET search_path = pg_catalog, pg_temp",
+        "SECURITY DEFINER",
+      ),
+      query: v2035MappingQuerySource,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-MAPPING-RLS",
+      migration: v2035MappingMigrationSource.replace(
+        "ALTER TABLE public.mapping_profile FORCE ROW LEVEL SECURITY;",
+        "",
+      ),
+      query: v2035MappingQuerySource,
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-QUERY-SURFACE",
+      migration: v2035MappingMigrationSource,
+      query: v2035MappingQuerySource.replace(
+        "-- name: ClaimV2035MappingProviderLease :one",
+        "-- name: ClaimV2035MappingProviderLeaseRemoved :one",
+      ),
+    },
+    {
+      expectedCode: "DRIFT-DB-V2-035-ADDITIVE-ONLY",
+      migration: v2035MappingMigrationSource.replace(
+        "RAISE EXCEPTION 'v2_035_mapping_suggestions_expand_only';",
+        "PERFORM 1;",
+      ),
+      query: v2035MappingQuerySource,
+    },
+  ];
+
+  for (const mutation of mutations) {
+    const checks = dbGate.v2035MappingDatabaseChecks(
+      mutation.migration,
+      mutation.query,
+    );
+    assert.equal(
+      checks.find((check) => check.code === mutation.expectedCode)?.status,
+      "fail",
+      mutation.expectedCode,
+    );
+  }
 });
 
 test("V2-025 database gate accepts Plan02 plus the additive workflow repair", async () => {
