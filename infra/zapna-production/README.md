@@ -9,6 +9,13 @@ container and binds ports 80/443. Core, the operator dashboard, and the patched
 SeaweedFS runtime are supplied as immutable registry digests and the host
 deploys with `--no-build`.
 
+Registry authentication is selected in `production.env`. Use
+`ZAPNA_REGISTRY_AUTH_MODE=ghcr` with a Secret Manager-backed read token for
+private GHCR packages. On GCP, `ZAPNA_REGISTRY_AUTH_MODE=gcp` uses the VM
+service account to obtain a short-lived Artifact Registry access token; the
+provisioner grants that account read-only registry authority. All three image
+references must use the selected `ZAPNA_REGISTRY_HOST` and remain digest-pinned.
+
 Use the root-owned operator command:
 
 ```bash

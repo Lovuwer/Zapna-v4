@@ -14,6 +14,47 @@ function bashPath(value) {
 }
 
 test(
+  "GCP registry authentication streams a short-lived service-account token",
+  {
+    skip:
+      process.platform === "win32"
+        ? "Bash path behavior is exercised by Linux CI"
+        : false
+  },
+  () => {
+    const root = mkdtempSync(path.join(tmpdir(), "zapna-registry-auth-"));
+    try {
+      const calls = path.join(root, "docker-calls");
+      const command = `
+        set -eu
+        export ZAPNA_LIBRARY_ONLY=1
+        . '${bashPath(script)}'
+        ZAPNA_REGISTRY_AUTH_MODE=gcp
+        ZAPNA_REGISTRY_HOST=asia-south1-docker.pkg.dev
+        gcloud() {
+          test "$1 $2" = "auth print-access-token"
+          printf 'ephemeral-access-token'
+        }
+        docker() {
+          printf '%s\\n' "$*" >> '${bashPath(calls)}'
+          test "$(cat)" = "ephemeral-access-token"
+        }
+        authenticate_registry
+        grep -Fx 'login asia-south1-docker.pkg.dev --username oauth2accesstoken --password-stdin' '${bashPath(
+          calls
+        )}'
+      `;
+      const result = spawnSync("bash", ["-c", command], {
+        encoding: "utf8"
+      });
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test(
   "fresh deploy selects the staged immutable release and rollback selects its predecessor",
   { skip: process.platform === "win32" ? "symlink behavior is exercised by Linux CI" : false },
   () => {

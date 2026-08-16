@@ -38,10 +38,12 @@ load_config() {
   # shellcheck disable=SC1090
   . "$ZAPNA_CONFIG"
   set +a
+  ZAPNA_REGISTRY_AUTH_MODE=${ZAPNA_REGISTRY_AUTH_MODE:-ghcr}
+  ZAPNA_REGISTRY_HOST=${ZAPNA_REGISTRY_HOST:-ghcr.io}
   for name in \
     ZAPNA_PROJECT_ID ZAPNA_ZONE ZAPNA_DOMAIN ZAPNA_ACME_EMAIL \
     ZAPNA_RELEASE_SHA ZAPNA_CORE_IMAGE ZAPNA_OPERATOR_IMAGE ZAPNA_SEAWEED_IMAGE \
-    ZAPNA_GHCR_USERNAME ZAPNA_GHCR_SECRET_NAME \
+    ZAPNA_REGISTRY_AUTH_MODE ZAPNA_REGISTRY_HOST \
     ZAPNA_MSG91_SECRET_NAME ZAPNA_GOOGLE_SECRET_NAME ZAPNA_BACKUP_BUCKET \
     ZAPNA_BACKUP_KMS_LOCATION ZAPNA_BACKUP_KMS_KEYRING ZAPNA_BACKUP_KMS_KEY
   do
@@ -52,6 +54,23 @@ load_config() {
   [[ "$ZAPNA_CORE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "Core image must be digest-pinned"
   [[ "$ZAPNA_OPERATOR_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "operator image must be digest-pinned"
   [[ "$ZAPNA_SEAWEED_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || fail "Seaweed image must be digest-pinned"
+  local image
+  for image in "$ZAPNA_CORE_IMAGE" "$ZAPNA_OPERATOR_IMAGE" "$ZAPNA_SEAWEED_IMAGE"; do
+    [[ "$image" = "$ZAPNA_REGISTRY_HOST/"* ]] || fail "image registry does not match ZAPNA_REGISTRY_HOST"
+  done
+  case "$ZAPNA_REGISTRY_AUTH_MODE" in
+    ghcr)
+      [ "$ZAPNA_REGISTRY_HOST" = ghcr.io ] || fail "GHCR authentication requires ghcr.io"
+      for name in ZAPNA_GHCR_USERNAME ZAPNA_GHCR_SECRET_NAME; do
+        [ -n "${!name:-}" ] || fail "missing required GHCR configuration: $name"
+      done
+      ;;
+    gcp)
+      [[ "$ZAPNA_REGISTRY_HOST" =~ ^[a-z0-9-]+-docker\.pkg\.dev$ ]] \
+        || fail "GCP registry host is invalid"
+      ;;
+    *) fail "invalid registry authentication mode" ;;
+  esac
   case "${ZAPNA_OPERATOR_STEP_UP_MODE:-recent_session}" in recent_session|totp) ;; *) fail "invalid step-up mode" ;; esac
   case "${ZAPNA_CATALOG_APPROVAL_MODE:-owner}" in owner|two_person) ;; *) fail "invalid catalog approval mode" ;; esac
   case "${ZAPNA_SCOPE_ENABLED:-false}" in true|false) ;; *) fail "invalid scope flag" ;; esac
@@ -192,9 +211,19 @@ materialize_provider_secret() {
 }
 
 authenticate_registry() {
-  docker login ghcr.io \
-    --username "$ZAPNA_GHCR_USERNAME" \
-    --password-stdin < "$ZAPNA_SECRET_ROOT/ghcr_read_token" >/dev/null
+  case "$ZAPNA_REGISTRY_AUTH_MODE" in
+    ghcr)
+      docker login ghcr.io \
+        --username "$ZAPNA_GHCR_USERNAME" \
+        --password-stdin < "$ZAPNA_SECRET_ROOT/ghcr_read_token" >/dev/null
+      ;;
+    gcp)
+      gcloud auth print-access-token \
+        | docker login "$ZAPNA_REGISTRY_HOST" \
+            --username oauth2accesstoken \
+            --password-stdin >/dev/null
+      ;;
+  esac
 }
 
 verify_provider_configuration() {
@@ -385,7 +414,9 @@ deploy() {
   install_dependencies
   prepare_directories
   generate_secrets
-  materialize_provider_secret "$ZAPNA_GHCR_SECRET_NAME" "${ZAPNA_GHCR_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/ghcr_read_token"
+  if [ "$ZAPNA_REGISTRY_AUTH_MODE" = ghcr ]; then
+    materialize_provider_secret "$ZAPNA_GHCR_SECRET_NAME" "${ZAPNA_GHCR_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/ghcr_read_token"
+  fi
   materialize_provider_secret "$ZAPNA_MSG91_SECRET_NAME" "${ZAPNA_MSG91_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/msg91_auth_key"
   materialize_provider_secret "$ZAPNA_GOOGLE_SECRET_NAME" "${ZAPNA_GOOGLE_SECRET_VERSION:-latest}" "$ZAPNA_SECRET_ROOT/core_google_maps_api_key"
   prepare_container_secret_permissions
