@@ -32,6 +32,8 @@ const canonicalTestRuntimeLogin = "zapna_test_runtime"
 var identifierPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 var ErrFixtureRollbackBoundary = errors.New("integrationdb: fixture is not at the exact rollback boundary")
+var ErrStagedMigrationAlreadyApplied = errors.New("integrationdb: staged migration head apply was already invoked")
+var ErrStagedMigrationFixtureClosed = errors.New("integrationdb: staged migration fixture is closed")
 
 func acquireAuthorityFixtureLease(ctx context.Context, clusterConfig *pgx.ConnConfig) (func(context.Context) error, error) {
 	lease, err := pgx.ConnectConfig(ctx, clusterConfig)
@@ -278,35 +280,104 @@ type V2033PrivilegeFixture struct {
 	Maintenance *pgxpool.Pool
 }
 
+// StagedMigrationFixture exposes only the NOBYPASS runtime pool and an opaque,
+// single-use operation that advances the private owner-switching migration
+// connection from the accepted baseline to the repository head.
+type StagedMigrationFixture struct {
+	Runtime             *pgxpool.Pool
+	ApplyRepositoryHead func(context.Context) error
+}
+
 // OpenMigrated creates one cryptographically unique database, applies the
 // accepted baseline as the legacy application owner, cuts over authority, and
 // returns only the NOBYPASS application/runtime pool.
 func OpenMigrated(ctx context.Context, _ string, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
-	return openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+	return
 }
 
 // OpenMigratedHead allocates the same isolated authority fixture as
 // OpenMigrated, then applies every migration through the repository head.
 func OpenMigratedHead(ctx context.Context, migrationDir string, schemaPrefix string) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
-	return openMigrated(ctx, migrationDir, schemaPrefix, applyRepositoryHead)
+	resultPool, _, cleanupFn, resultErr = openMigrated(ctx, migrationDir, schemaPrefix, applyRepositoryHead)
+	return
 }
 
-func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string, applyMode migrationApplyMode) (resultPool *pgxpool.Pool, cleanupFn func(context.Context) error, resultErr error) {
+// OpenMigratedStaged allocates the same isolated authority fixture as
+// OpenMigrated, leaves it at the accepted baseline for runtime-only fixture
+// seeding, and returns a single-use operation that applies the repository head.
+// Privileged connection material remains captured inside the operation.
+func OpenMigratedStaged(ctx context.Context, migrationDir string, schemaPrefix string) (result StagedMigrationFixture, cleanupFn func(context.Context) error, resultErr error) {
+	runtimePool, applyRepositoryHead, cleanup, err := openMigrated(ctx, migrationDir, schemaPrefix, applyAcceptedBaseline)
+	if err != nil {
+		return result, nil, err
+	}
+	return newStagedMigrationFixture(runtimePool, applyRepositoryHead, cleanup)
+}
+
+func newStagedMigrationFixture(
+	runtimePool *pgxpool.Pool,
+	applyRepositoryHead func(context.Context) error,
+	cleanup func(context.Context) error,
+) (StagedMigrationFixture, func(context.Context) error, error) {
+	if runtimePool == nil || applyRepositoryHead == nil || cleanup == nil {
+		return StagedMigrationFixture{}, nil, errors.New("integrationdb: staged migration fixture dependencies are required")
+	}
+	var (
+		lifecycleMu   sync.Mutex
+		applyInvoked  bool
+		cleanupOnce   sync.Once
+		cleanupResult error
+		closed        bool
+	)
+	apply := func(ctx context.Context) error {
+		lifecycleMu.Lock()
+		defer lifecycleMu.Unlock()
+		if closed {
+			return ErrStagedMigrationFixtureClosed
+		}
+		if applyInvoked {
+			return ErrStagedMigrationAlreadyApplied
+		}
+		applyInvoked = true
+		return applyRepositoryHead(ctx)
+	}
+	cleanupFixture := func(ctx context.Context) error {
+		cleanupOnce.Do(func() {
+			lifecycleMu.Lock()
+			defer lifecycleMu.Unlock()
+			closed = true
+			cleanupResult = cleanup(ctx)
+		})
+		return cleanupResult
+	}
+	return StagedMigrationFixture{
+		Runtime:             runtimePool,
+		ApplyRepositoryHead: apply,
+	}, cleanupFixture, nil
+}
+
+func openMigrated(
+	ctx context.Context,
+	migrationDir string,
+	schemaPrefix string,
+	applyMode migrationApplyMode,
+) (resultPool *pgxpool.Pool, applyHeadFn func(context.Context) error, cleanupFn func(context.Context) error, resultErr error) {
 	clusterURL := strings.TrimSpace(os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL"))
 	if clusterURL == "" || strings.TrimSpace(migrationDir) == "" {
-		return nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory are required")
+		return nil, nil, nil, errors.New("integrationdb: ZAPNA_AUTHORITY_TEST_CLUSTER_URL and migration directory are required")
 	}
 	migrationDir, err := filepath.Abs(migrationDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: migration directory: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: migration directory: %w", err)
 	}
 	clusterConfig, err := pgx.ParseConfig(clusterURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: parse authority cluster: %w", err)
 	}
 	releaseLease, err := acquireAuthorityFixtureLease(ctx, clusterConfig)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	leaseReturned := false
 	defer func() {
@@ -316,23 +387,23 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	}()
 	admin, err := pgx.ConnectConfig(ctx, clusterConfig)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: connect authority cluster: %w", err)
 	}
 	defer admin.Close(ctx) //nolint:errcheck -- setup error is authoritative
 	suffix, err := randomHex(16)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	prefix := sanitizePrefix(schemaPrefix)
 	databaseName := "zapna_it_" + suffix
 	applicationRole := "zapna_it_app_" + suffix[:24]
 	applicationPassword, err := randomHex(24)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	migratorPassword, err := randomHex(24)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	created := false
 	cleanupDatabase := func(cleanupContext context.Context) error {
@@ -375,35 +446,35 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		}
 	}()
 	if err := provisionBaselineRoles(ctx, admin, applicationRole, applicationPassword); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoteIdentifier(databaseName)+" OWNER "+quoteIdentifier(applicationRole)); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: create database: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: create database: %w", err)
 	}
 	created = true
 	applicationURL := connectionString(clusterConfig, databaseName, applicationRole, applicationPassword)
 	legacyConnection, err := pgx.Connect(ctx, applicationURL)
 	if err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: connect legacy baseline: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: connect legacy baseline: %w", err)
 	}
 	if _, err := legacyConnection.Exec(ctx, "ALTER SCHEMA public OWNER TO "+quoteIdentifier(applicationRole)); err != nil {
 		_ = legacyConnection.Close(ctx)
-		return nil, nil, fmt.Errorf("integrationdb: establish accepted legacy schema owner: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: establish accepted legacy schema owner: %w", err)
 	}
 	if err := legacyConnection.Close(ctx); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := databasemigrate.PrepareLegacyBaselineForFixture(ctx, applicationURL, migrationDir); err != nil {
-		return nil, nil, fmt.Errorf("integrationdb: prepare legacy baseline: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: prepare legacy baseline: %w", err)
 	}
 	evidenceDir, err := os.MkdirTemp("", prefix+"-authority-")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	implementationDir := filepath.Join(evidenceDir, "implementation")
 	if err := os.Mkdir(implementationDir, 0o700); err != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	releaseID := "integration-" + prefix
 	attemptDir := filepath.Join(implementationDir, releaseID)
@@ -411,7 +482,7 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	restoreCanonicalRuntime, err := suspendCanonicalTestRuntimeMembership(ctx, admin)
 	if err != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	canonicalRuntimeSuspended := true
 	defer func() {
@@ -425,13 +496,16 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		EvidenceHashSalt: strings.Repeat("i", 32), EvidenceOut: filepath.Join(attemptDir, "authority.json"),
 	}); err != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, fmt.Errorf("integrationdb: cut over authority: %w", err)
+		return nil, nil, nil, fmt.Errorf("integrationdb: cut over authority: %w", err)
 	}
 	migratorURL := connectionString(clusterConfig, databaseName, "zapna_core_migrator", migratorPassword)
 	var migrateErr error
 	switch applyMode {
 	case applyAcceptedBaseline:
 		migrateErr = databasemigrate.UpToForFixture(ctx, migratorURL, migrationDir, baselineVersion)
+		applyHeadFn = func(applyContext context.Context) error {
+			return databasemigrate.Up(applyContext, migratorURL, migrationDir)
+		}
 	case applyRepositoryHead:
 		migrateErr = databasemigrate.Up(ctx, migratorURL, migrationDir)
 	default:
@@ -439,18 +513,18 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 	}
 	if migrateErr != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, fmt.Errorf("integrationdb: validate owner-switching migration: %w", migrateErr)
+		return nil, nil, nil, fmt.Errorf("integrationdb: validate owner-switching migration: %w", migrateErr)
 	}
 	poolConfig, err := pgxpool.ParseConfig(applicationURL)
 	if err != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	poolConfig.MaxConns = 16
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		_ = os.RemoveAll(evidenceDir)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	setupFailed = false
 	leaseReturned = true
@@ -467,7 +541,7 @@ func openMigrated(ctx context.Context, migrationDir string, schemaPrefix string,
 		releaseErr := releaseLease(boundedContext)
 		return errors.Join(restoreErr, cleanupErr, releaseErr)
 	}
-	return pool, cleanup, nil
+	return pool, applyHeadFn, cleanup, nil
 }
 
 // OpenV2033PrivilegeFixture builds the exact V2-033 login surface on one

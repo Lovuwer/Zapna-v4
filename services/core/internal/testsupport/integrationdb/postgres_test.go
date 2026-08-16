@@ -4,6 +4,7 @@ package integrationdb
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -139,6 +140,180 @@ func TestOpenMigratedHeadAppliesRepositoryHeadAndCleansUniqueFixture(t *testing.
 			postgresDatabaseExists,
 			runtimeRoleExists,
 		)
+	}
+}
+
+func TestOpenMigratedStagedSeedsAtBaselineAppliesHeadOnceAndCleans(t *testing.T) {
+	clusterURL := os.Getenv("ZAPNA_AUTHORITY_TEST_CLUSTER_URL")
+	if clusterURL == "" {
+		t.Fatal("ZAPNA_AUTHORITY_TEST_CLUSTER_URL is required")
+	}
+	migrationDirectory, err := filepath.Abs(filepath.Join("..", "..", "..", "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	fixture, cleanup, err := OpenMigratedStaged(ctx, migrationDirectory, "staged-head")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleaned := false
+	t.Cleanup(func() {
+		if !cleaned {
+			_ = cleanup(context.Background())
+		}
+	})
+
+	const tenantID = "10000000-0000-4000-8000-000000000004"
+	const storeID = "20000000-0000-4000-8000-000000000004"
+	var databaseName, applicationRole string
+	var migrationHead int64
+	var superuser, bypassRLS bool
+	if err := fixture.Runtime.QueryRow(ctx, `
+		SELECT pg_catalog.current_database(), current_user, role.rolsuper, role.rolbypassrls,
+			(SELECT max(version_id) FROM goose_db_version WHERE is_applied)
+		FROM pg_catalog.pg_roles AS role
+		WHERE role.rolname = current_user
+	`).Scan(&databaseName, &applicationRole, &superuser, &bypassRLS, &migrationHead); err != nil {
+		t.Fatal(err)
+	}
+	if superuser || bypassRLS || migrationHead != baselineVersion {
+		t.Fatalf(
+			"staged runtime superuser=%t bypass_rls=%t head=%d",
+			superuser,
+			bypassRLS,
+			migrationHead,
+		)
+	}
+	tx, err := fixture.Runtime.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO store (tenant_id, store_id, name, status)
+		VALUES ($1::uuid, $2::uuid, 'staged migration fixture', 'active')
+	`, tenantID, storeID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			results <- fixture.ApplyRepositoryHead(ctx)
+		}()
+	}
+	var applied, rejected int
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			applied++
+		case errors.Is(err, ErrStagedMigrationAlreadyApplied):
+			rejected++
+		default:
+			t.Fatalf("apply staged repository head: %v", err)
+		}
+	}
+	if applied != 1 || rejected != 1 {
+		t.Fatalf("staged apply results applied=%d rejected=%d", applied, rejected)
+	}
+	expectedHead := repositoryMigrationHead(t, migrationDirectory)
+	if err := fixture.Runtime.QueryRow(ctx, `
+		SELECT max(version_id)
+		FROM goose_db_version
+		WHERE is_applied
+	`).Scan(&migrationHead); err != nil {
+		t.Fatal(err)
+	}
+	if migrationHead != expectedHead {
+		t.Fatalf("staged migration head = %d, want %d", migrationHead, expectedHead)
+	}
+	tx, err = fixture.Runtime.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenantID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	var storeCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM store
+		WHERE tenant_id = $1::uuid AND store_id = $2::uuid
+	`, tenantID, storeID).Scan(&storeCount); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if storeCount != 1 {
+		t.Fatalf("staged seed count after head apply = %d, want 1", storeCount)
+	}
+
+	if err := cleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(ctx); err != nil {
+		t.Fatalf("idempotent staged cleanup: %v", err)
+	}
+	cleaned = true
+	if err := fixture.ApplyRepositoryHead(ctx); !errors.Is(err, ErrStagedMigrationFixtureClosed) {
+		t.Fatalf("staged apply after cleanup = %v", err)
+	}
+
+	admin, err := pgx.Connect(ctx, clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx) //nolint:errcheck -- assertion failures remain authoritative
+	var databaseExists, applicationRoleExists, ownerGrantedToMigrator bool
+	if err := admin.QueryRow(ctx, `
+		SELECT
+			EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = $1),
+			EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $2),
+			EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_auth_members AS membership
+				JOIN pg_catalog.pg_roles AS granted ON granted.oid = membership.roleid
+				JOIN pg_catalog.pg_roles AS member ON member.oid = membership.member
+				WHERE granted.rolname = 'zapna_core_owner'
+				  AND member.rolname = 'zapna_core_migrator'
+			)
+	`, databaseName, applicationRole).Scan(
+		&databaseExists,
+		&applicationRoleExists,
+		&ownerGrantedToMigrator,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if databaseExists || applicationRoleExists || ownerGrantedToMigrator {
+		t.Fatalf(
+			"staged cleanup database=%t application_role=%t owner_grant=%t",
+			databaseExists,
+			applicationRoleExists,
+			ownerGrantedToMigrator,
+		)
+	}
+	assertCanonicalTestRuntimeMembership(t, ctx, admin)
+	clusterConfig, err := pgx.ParseConfig(clusterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseLease, err := acquireAuthorityFixtureLease(ctx, clusterConfig)
+	if err != nil {
+		t.Fatalf("acquire released staged fixture lease: %v", err)
+	}
+	if err := releaseLease(ctx); err != nil {
+		t.Fatalf("release staged fixture lease probe: %v", err)
 	}
 }
 
@@ -659,6 +834,13 @@ func TestOpenMigratedRequiresDedicatedAuthorityCluster(t *testing.T) {
 			name: "repository_head",
 			open: func() (*pgxpool.Pool, func(context.Context) error, error) {
 				return OpenMigratedHead(context.Background(), "../../migrations", "missing")
+			},
+		},
+		{
+			name: "staged_repository_head",
+			open: func() (*pgxpool.Pool, func(context.Context) error, error) {
+				fixture, cleanup, err := OpenMigratedStaged(context.Background(), "../../migrations", "missing")
+				return fixture.Runtime, cleanup, err
 			},
 		},
 	}
