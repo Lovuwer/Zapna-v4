@@ -77,6 +77,11 @@ for key in "$KMS_KEY" "$BACKUP_KMS_KEY"; do
     --location "$REGION" \
     --member "serviceAccount:$SERVICE_ACCOUNT" \
     --role roles/cloudkms.cryptoKeyEncrypterDecrypter >/dev/null
+  gcloud kms keys add-iam-policy-binding "$key" \
+    --keyring "$KMS_RING" \
+    --location "$REGION" \
+    --member "serviceAccount:$SERVICE_ACCOUNT" \
+    --role roles/cloudkms.viewer >/dev/null
 done
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member "serviceAccount:$SERVICE_ACCOUNT" \

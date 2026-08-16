@@ -60,6 +60,7 @@ foreach ($Key in @($KmsKey, $BackupKmsKey)) {
     Invoke-Gcloud kms keys create $Key --project $ProjectId --keyring $KmsRing --location $Region --purpose encryption --rotation-period 90d --next-rotation-time $NextRotation --quiet | Out-Null
   }
   Invoke-Gcloud kms keys add-iam-policy-binding $Key --project $ProjectId --keyring $KmsRing --location $Region --member "serviceAccount:$ServiceAccount" --role roles/cloudkms.cryptoKeyEncrypterDecrypter --quiet | Out-Null
+  Invoke-Gcloud kms keys add-iam-policy-binding $Key --project $ProjectId --keyring $KmsRing --location $Region --member "serviceAccount:$ServiceAccount" --role roles/cloudkms.viewer --quiet | Out-Null
 }
 Invoke-Gcloud projects add-iam-policy-binding $ProjectId --member "serviceAccount:$ServiceAccount" --role roles/secretmanager.secretAccessor --condition None --quiet | Out-Null
 
