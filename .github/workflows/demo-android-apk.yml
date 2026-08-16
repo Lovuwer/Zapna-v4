@@ -110,7 +110,9 @@ jobs:
         working-directory: apps/${{ matrix.directory }}/android
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease
+          ./gradlew --no-daemon --stacktrace \
+            "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8" \
+            assembleRelease
 
       - name: Stage APK and checksum
         shell: bash
