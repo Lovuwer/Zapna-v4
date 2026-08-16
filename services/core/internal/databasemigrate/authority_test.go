@@ -42,13 +42,15 @@ func TestAuthorityCutoverVersionAllowsOnlyAcceptedBoundaries(t *testing.T) {
 		{storeSettingsConflictRepairAuthorityHead, true},
 		{customerAddressSetupPolicyAuthorityHead, true},
 		{customerCartSetupPolicyAuthorityHead, true},
+		{orderWindowBookingRuntimeGrantAuthorityHead, true},
+		{otpVerifiedHandoffRefreshGrantAuthorityHead, true},
 		{cutoverVersion - 1, false},
 		{cutoverVersion + 1, false},
 		{ownerBootstrapAuthorityMigrationVersion, false},
 		{ownerBootstrapAuthorityCurrentHead + 1, false},
 		{ownerBootstrapAuthorityRepeatOTPReissueHead + 1, false},
 		{phase1RuntimeGrantsAuthorityHead + 1, false},
-		{customerCartSetupPolicyAuthorityHead + 1, false},
+		{otpVerifiedHandoffRefreshGrantAuthorityHead + 1, false},
 	} {
 		if got := authorityCutoverVersionAllowed(test.version); got != test.want {
 			t.Fatalf("authorityCutoverVersionAllowed(%d) = %t, want %t", test.version, got, test.want)
@@ -124,6 +126,8 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 	const storeSettingsConflictRepairMigration int64 = 202608140036
 	const customerAddressSetupPolicyMigration int64 = 202608150037
 	const customerCartSetupPolicyMigration int64 = 202608150038
+	const orderWindowBookingRuntimeGrantMigration int64 = 202608150039
+	const otpVerifiedHandoffRefreshGrantMigration int64 = 202608150040
 	if phase1RuntimeGrantsAuthorityHead != phase1RuntimeGrantsMigration {
 		t.Fatalf(
 			"Phase 1 runtime authority head = %d, want runtime grants migration %d",
@@ -159,11 +163,27 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 			customerCartSetupPolicyMigration,
 		)
 	}
+	if orderWindowBookingRuntimeGrantAuthorityHead != orderWindowBookingRuntimeGrantMigration {
+		t.Fatalf(
+			"order-window booking runtime-grant authority head = %d, want migration %d",
+			orderWindowBookingRuntimeGrantAuthorityHead,
+			orderWindowBookingRuntimeGrantMigration,
+		)
+	}
+	if otpVerifiedHandoffRefreshGrantAuthorityHead != otpVerifiedHandoffRefreshGrantMigration {
+		t.Fatalf(
+			"OTP verified-handoff refresh-grant authority head = %d, want migration %d",
+			otpVerifiedHandoffRefreshGrantAuthorityHead,
+			otpVerifiedHandoffRefreshGrantMigration,
+		)
+	}
 	if !authorityCutoverVersionAllowed(phase1RuntimeGrantsMigration) ||
 		!authorityCutoverVersionAllowed(serviceabilityPolicyRepairMigration) ||
 		!authorityCutoverVersionAllowed(storeSettingsConflictRepairMigration) ||
 		!authorityCutoverVersionAllowed(customerAddressSetupPolicyMigration) ||
-		!authorityCutoverVersionAllowed(customerCartSetupPolicyMigration) {
+		!authorityCutoverVersionAllowed(customerCartSetupPolicyMigration) ||
+		!authorityCutoverVersionAllowed(orderWindowBookingRuntimeGrantMigration) ||
+		!authorityCutoverVersionAllowed(otpVerifiedHandoffRefreshGrantMigration) {
 		t.Fatal("serviceability deployment boundaries are not accepted authority heads")
 	}
 	if acceptedServiceabilityPolicyRepairRelationSHA256 != acceptedPhase1RuntimeGrantsRelationSHA256 {
@@ -177,6 +197,12 @@ func TestPhase1RuntimeAuthorityIncludesServiceabilityRepairBoundaries(t *testing
 	}
 	if acceptedCustomerCartSetupPolicyRelationSHA256 != acceptedCustomerAddressSetupPolicyRelationSHA256 {
 		t.Fatal("customer-cart function repair unexpectedly changes unrelated relation authority")
+	}
+	if acceptedOrderWindowBookingRuntimeGrantRelationSHA256 == acceptedCustomerCartSetupPolicyRelationSHA256 {
+		t.Fatal("order-window booking runtime grant did not attest its relation ACL change")
+	}
+	if acceptedOTPVerifiedHandoffRefreshGrantRelationSHA256 != acceptedOrderWindowBookingRuntimeGrantRelationSHA256 {
+		t.Fatal("OTP verified-handoff refresh grant unexpectedly changes unrelated relation authority")
 	}
 }
 
@@ -200,6 +226,8 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"store-settings conflict repair head", storeSettingsConflictRepairAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"customer-address setup-policy repair head", customerAddressSetupPolicyAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"customer-cart setup-policy repair head", customerCartSetupPolicyAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"order-window booking runtime-grant head", orderWindowBookingRuntimeGrantAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
+		{"OTP verified-handoff refresh-grant head", otpVerifiedHandoffRefreshGrantAuthorityHead, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, true},
 		{"post-cutover inventory at original boundary", cutoverVersion, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 		{"original inventory at legacy owner-bootstrap head", ownerBootstrapAuthorityLegacyHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at current owner-bootstrap head", ownerBootstrapAuthorityCurrentHead, acceptedFunctionInventorySHA256, 0, false},
@@ -211,6 +239,8 @@ func TestAuthorityFunctionInventoryMatchesItsAcceptedBoundary(t *testing.T) {
 		{"original inventory at store-settings conflict repair head", storeSettingsConflictRepairAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at customer-address setup-policy repair head", customerAddressSetupPolicyAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
 		{"original inventory at customer-cart setup-policy repair head", customerCartSetupPolicyAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at order-window booking runtime-grant head", orderWindowBookingRuntimeGrantAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
+		{"original inventory at OTP verified-handoff refresh-grant head", otpVerifiedHandoffRefreshGrantAuthorityHead, acceptedFunctionInventorySHA256, 0, false},
 		{"unknown boundary", ownerBootstrapAuthorityLegacyHead + 1, acceptedV2033PostCutoverFunctionInventorySHA256, postCutoverCount, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

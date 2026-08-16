@@ -42,6 +42,8 @@ const (
 	acceptedStoreSettingsConflictRepairRelationSHA256    = acceptedServiceabilityPolicyRepairRelationSHA256
 	acceptedCustomerAddressSetupPolicyRelationSHA256     = acceptedStoreSettingsConflictRepairRelationSHA256
 	acceptedCustomerCartSetupPolicyRelationSHA256        = acceptedCustomerAddressSetupPolicyRelationSHA256
+	acceptedOrderWindowBookingRuntimeGrantRelationSHA256 = "6f1f1d5dbf53b6d58967267769776abd8f1be68370cc6f963468340351104e95"
+	acceptedOTPVerifiedHandoffRefreshGrantRelationSHA256 = acceptedOrderWindowBookingRuntimeGrantRelationSHA256
 	expectedStockPolicyExpression                        = `(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)`
 	acceptedV2033DependencyPolicySHA256                  = "3536aa72a18ea6aef8108525809d372b7fa8e19f56bc23d1c2cb587da4b1017d"
 	v2025ApprovalEvidenceRelation                        = "catalog_publish_approval_evidence"
@@ -89,6 +91,8 @@ const serviceabilityPolicyRepairAuthorityHead int64 = 202608140035
 const storeSettingsConflictRepairAuthorityHead int64 = 202608140036
 const customerAddressSetupPolicyAuthorityHead int64 = 202608150037
 const customerCartSetupPolicyAuthorityHead int64 = 202608150038
+const orderWindowBookingRuntimeGrantAuthorityHead int64 = 202608150039
+const otpVerifiedHandoffRefreshGrantAuthorityHead int64 = 202608150040
 
 var v2026RegistryActionKeys = []string{
 	"catalog_import_apply",
@@ -538,7 +542,9 @@ func authorityCutoverVersionAllowed(version int64) bool {
 		version == serviceabilityPolicyRepairAuthorityHead ||
 		version == storeSettingsConflictRepairAuthorityHead ||
 		version == customerAddressSetupPolicyAuthorityHead ||
-		version == customerCartSetupPolicyAuthorityHead
+		version == customerCartSetupPolicyAuthorityHead ||
+		version == orderWindowBookingRuntimeGrantAuthorityHead ||
+		version == otpVerifiedHandoffRefreshGrantAuthorityHead
 }
 
 func validateAuthorityFunctionInventoryPhase(version int64, observed string, postCutoverFunctionCount int) error {
@@ -554,7 +560,8 @@ func validateAuthorityFunctionInventoryPhase(version int64, observed string, pos
 		ownerBootstrapAuthorityWidgetLoginHead, ownerBootstrapAuthorityOTPReissueHead,
 		ownerBootstrapAuthorityRepeatOTPReissueHead, phase1RuntimeGrantsAuthorityHead,
 		serviceabilityPolicyRepairAuthorityHead, storeSettingsConflictRepairAuthorityHead,
-		customerAddressSetupPolicyAuthorityHead, customerCartSetupPolicyAuthorityHead:
+		customerAddressSetupPolicyAuthorityHead, customerCartSetupPolicyAuthorityHead,
+		orderWindowBookingRuntimeGrantAuthorityHead, otpVerifiedHandoffRefreshGrantAuthorityHead:
 		if postCutoverFunctionCount != len(v2033PostCutoverOwnerFunctionSignatures) {
 			return errors.New("owner-bootstrap head lacks exact post-cutover functions")
 		}
@@ -1806,6 +1813,10 @@ func validateOwnerAuthorityForVersion(
 		acceptedDigest = acceptedCustomerAddressSetupPolicyRelationSHA256
 	case customerCartSetupPolicyAuthorityHead:
 		acceptedDigest = acceptedCustomerCartSetupPolicyRelationSHA256
+	case orderWindowBookingRuntimeGrantAuthorityHead:
+		acceptedDigest = acceptedOrderWindowBookingRuntimeGrantRelationSHA256
+	case otpVerifiedHandoffRefreshGrantAuthorityHead:
+		acceptedDigest = acceptedOTPVerifiedHandoffRefreshGrantRelationSHA256
 	default:
 		return validateOwnerHasNoUnmanagedAuthority(ctx, database, registryPhase)
 	}
