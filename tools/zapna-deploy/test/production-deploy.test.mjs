@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
 const zapna = readFileSync(new URL("../bin/zapna", import.meta.url), "utf8");
@@ -11,6 +21,15 @@ const provisionWindows = readFileSync(
 const backup = readFileSync(new URL("../lib/backup.sh", import.meta.url), "utf8");
 const providerSmoke = readFileSync(
   new URL("../lib/provider-smoke.py", import.meta.url),
+  "utf8"
+);
+const secretGenerator = readFileSync(
+  new URL("../lib/generate-secrets.py", import.meta.url),
+  "utf8"
+);
+const secretLibraryDirectory = new URL("../lib/", import.meta.url);
+const seaweedConfigRenderer = readFileSync(
+  new URL("../../../infra/v2-029-upload-evidence/seaweed/render-seaweed-config.sh", import.meta.url),
   "utf8"
 );
 const productionAndroid = readFileSync(
@@ -114,6 +133,93 @@ test("KMS metadata and container secret permissions are narrowly provisioned", (
     zapna,
     /compose exec -T openbao \/openbao\/config\/operator-command\.sh/
   );
+});
+
+test("storage credentials satisfy the Seaweed contract and replace invalid legacy files", () => {
+  assert.match(secretGenerator, /ensure_storage_credentials/);
+  assert.match(
+    seaweedConfigRenderer,
+    /\*\[!A-Za-z0-9_-\]\*\) exit 78/
+  );
+  const root = mkdtempSync(join(tmpdir(), "zapna-storage-credentials-"));
+  const credentials = join(root, "upload_s3_credentials");
+  writeFileSync(
+    credentials,
+    `[default]\naws_access_key_id=${"A".repeat(20)}\naws_secret_access_key=${"a".repeat(63)}.\n`
+  );
+  try {
+    const python = process.platform === "win32" ? "python" : "python3";
+    const result = spawnSync(
+      python,
+      [
+        "-c",
+        "from pathlib import Path; import sys; from storage_credentials import ensure_storage_credentials; ensure_storage_credentials(Path(sys.argv[1]))",
+        credentials,
+      ],
+      {
+        cwd: secretLibraryDirectory,
+        encoding: "utf8",
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const repaired = readFileSync(credentials, "utf8");
+    assert.match(
+      repaired,
+      /^\[default\]\naws_access_key_id=[A-Z0-9]{20,64}\naws_secret_access_key=[A-Za-z0-9_-]{32,128}\n$/
+    );
+    const repeated = spawnSync(
+      python,
+      [
+        "-c",
+        "from pathlib import Path; import sys; from storage_credentials import ensure_storage_credentials; ensure_storage_credentials(Path(sys.argv[1]))",
+        credentials,
+      ],
+      {
+        cwd: secretLibraryDirectory,
+        encoding: "utf8",
+      }
+    );
+    assert.equal(repeated.status, 0, repeated.stderr);
+    assert.equal(readFileSync(credentials, "utf8"), repaired);
+    chmodSync(credentials, 0o600);
+    const rendererValid =
+      `aws_secret_access_key=${"s".repeat(32)}\n\n` +
+      `[default]\naws_access_key_id=${"B".repeat(20)}`;
+    writeFileSync(credentials, rendererValid);
+    const preserved = spawnSync(
+      python,
+      [
+        "-c",
+        "from pathlib import Path; import sys; from storage_credentials import ensure_storage_credentials; ensure_storage_credentials(Path(sys.argv[1]))",
+        credentials,
+      ],
+      {
+        cwd: secretLibraryDirectory,
+        encoding: "utf8",
+      }
+    );
+    assert.equal(preserved.status, 0, preserved.stderr);
+    assert.equal(readFileSync(credentials, "utf8"), rendererValid);
+    if (process.platform !== "win32") {
+      rmSync(credentials);
+      symlinkSync(join(root, "missing-credential"), credentials);
+      const rejected = spawnSync(
+        python,
+        [
+          "-c",
+          "from pathlib import Path; import sys; from storage_credentials import ensure_storage_credentials; ensure_storage_credentials(Path(sys.argv[1]))",
+          credentials,
+        ],
+        {
+          cwd: secretLibraryDirectory,
+          encoding: "utf8",
+        }
+      );
+      assert.notEqual(rejected.status, 0);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("backup is encrypted before upload and restore is isolated", () => {
