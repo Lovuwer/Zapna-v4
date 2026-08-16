@@ -10,6 +10,7 @@ ZAPNA_PRIVATE_ROOT=$ZAPNA_ROOT/private
 ZAPNA_RUNTIME_ENV=$ZAPNA_ROOT/config/runtime.env
 ZAPNA_RELEASES_ROOT=${ZAPNA_RELEASES_ROOT:-/opt/zapna/releases}
 ZAPNA_RELEASE_STATE_ROOT=$ZAPNA_ROOT/releases
+ZAPNA_DATABASE_BASELINE_MARKER=$ZAPNA_ROOT/runtime/database-baseline.v1
 ZAPNA_BASE_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/v2-029-upload-evidence/compose.yaml
 ZAPNA_PRODUCTION_COMPOSE=$ZAPNA_RELEASE_ROOT/infra/zapna-production/compose.yaml
 ZAPNA_REGISTRY_DOCKER_CONFIG=
@@ -367,7 +368,10 @@ ensure_openbao_runtime() {
 }
 
 ensure_storage() {
-  if compose ps --status running --services | grep -Fx seaweed >/dev/null; then
+  local running
+  running=$(compose ps --status running --services)
+  if printf '%s\n' "$running" | grep -Fx seaweed >/dev/null; then
+    compose up -d --wait --no-build --no-deps storage-ingress
     return
   fi
   compose --profile operator-bootstrap up -d --wait seaweed-bootstrap
@@ -375,6 +379,60 @@ ensure_storage() {
   compose --profile operator-bootstrap stop seaweed-bootstrap
   compose --profile operator-bootstrap rm -f seaweed-bootstrap
   compose up -d --wait seaweed storage-ingress
+}
+
+database_baseline_established() {
+  [ -f "$ZAPNA_DATABASE_BASELINE_MARKER" ] &&
+    [ ! -L "$ZAPNA_DATABASE_BASELINE_MARKER" ] &&
+    [ "$(cat "$ZAPNA_DATABASE_BASELINE_MARKER")" = "schema_version=zapna.database-baseline.v1
+version=202607190050" ]
+}
+
+record_database_baseline() {
+  local temporary
+  temporary=$(mktemp "$ZAPNA_ROOT/runtime/.database-baseline.XXXXXX")
+  printf '%s\n' \
+    'schema_version=zapna.database-baseline.v1' \
+    'version=202607190050' > "$temporary"
+  chmod 0400 "$temporary"
+  mv -f -- "$temporary" "$ZAPNA_DATABASE_BASELINE_MARKER"
+  chmod 0400 "$ZAPNA_DATABASE_BASELINE_MARKER"
+}
+
+run_database_migrations() {
+  local authority_established=false
+  if ! database_baseline_established; then
+    [ ! -e "$ZAPNA_DATABASE_BASELINE_MARKER" ] ||
+      fail "database baseline marker is invalid"
+    if compose run --rm --no-deps database-authority; then
+      # Deployments created before the local marker can already be at an
+      # accepted, fully attested migration head. Import that proven state
+      # without replaying the deliberately one-shot baseline.
+      record_database_baseline
+      authority_established=true
+    else
+      # A genuinely empty database cannot pass authority attestation. The
+      # baseline command is itself fail-closed for every non-empty or
+      # ambiguous state, so an unrelated authority failure cannot cause a
+      # destructive reset or partial re-baseline.
+      compose run --rm --no-deps database-baseline
+      record_database_baseline
+    fi
+  fi
+  if [ "$authority_established" != true ]; then
+    compose run --rm --no-deps database-authority
+  fi
+  compose run --rm --no-deps database-migrate
+}
+
+start_application_stack() {
+  compose up -d --wait --no-build --no-deps postgres clamd operator-dashboard
+  run_database_migrations
+  compose run --rm --no-deps kratos-migrate
+  compose up -d --wait --no-build --no-deps kratos
+  compose up -d --wait --no-build --no-deps core
+  compose up -d --wait --no-build --no-deps variant-cache
+  compose up -d --wait --no-build --no-deps public-edge
 }
 
 write_runtime_identity() {
@@ -464,7 +522,7 @@ deploy() {
   trap - EXIT
   ensure_openbao_runtime
   ensure_storage
-  compose up -d --wait --no-build
+  start_application_stack
   write_runtime_identity
   record_release
   install_backup_timer

@@ -98,7 +98,24 @@ test("production images publish to GHCR and Artifact Registry through GitHub OID
 
 test("deploy preserves the stack and exposes no teardown or prune command", () => {
   assert.doesNotMatch(zapna, /\b(?:down|prune|system prune|volume rm)\b/);
-  assert.match(zapna, /compose up -d --wait/);
+  assert.match(zapna, /start_application_stack/);
+  assert.match(zapna, /compose run --rm --no-deps database-baseline/);
+  assert.match(zapna, /compose run --rm --no-deps database-authority/);
+  assert.match(zapna, /compose run --rm --no-deps database-migrate/);
+  assert.match(zapna, /compose run --rm --no-deps kratos-migrate/);
+  assert.match(
+    zapna,
+    /compose up -d --wait --no-build --no-deps core/
+  );
+  assert.match(
+    zapna,
+    /compose up -d --wait --no-build --no-deps variant-cache/
+  );
+  assert.match(
+    zapna,
+    /compose up -d --wait --no-build --no-deps public-edge/
+  );
+  assert.match(zapna, /zapna\.database-baseline\.v1/);
   assert.match(zapna, /write_runtime_identity/);
 });
 
