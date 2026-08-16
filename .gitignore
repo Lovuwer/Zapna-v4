@@ -1,4 +1,9 @@
 node_modules/
+.next/
+__pycache__/
+.zapna-production/
+production.env
+*.jks
 .tmp-tests/
 .codex-local/
 .codebase-memory/repo-context-symbols.json

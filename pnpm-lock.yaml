@@ -514,6 +514,8 @@ importers:
 
   tools/storefront-api-usage: {}
 
+  tools/zapna-deploy: {}
+
 packages:
 
   '@0no-co/graphql.web@1.3.3':

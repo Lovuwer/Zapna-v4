@@ -1,0 +1,131 @@
+name: production-android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/production-android.yml"
+      - "apps/customer-app/**"
+      - "apps/picker-app/**"
+      - "apps/rider-app/**"
+      - "packages/api-client-ts/**"
+      - "packages/ui-rn/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: production
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+      EXPO_PUBLIC_ZAPNA_API_URL: https://api.zapna.shop
+      EXPO_PUBLIC_KRATOS_URL: https://identity.zapna.shop
+      GOOGLE_MAPS_ANDROID_API_KEY: ${{ secrets.GOOGLE_MAPS_ANDROID_API_KEY }}
+      ZAPNA_CUSTOMER_KEYSTORE_BASE64: ${{ secrets.ZAPNA_CUSTOMER_KEYSTORE_BASE64 }}
+      ZAPNA_CUSTOMER_STORE_PASSWORD: ${{ secrets.ZAPNA_CUSTOMER_STORE_PASSWORD }}
+      ZAPNA_CUSTOMER_KEY_ALIAS: ${{ secrets.ZAPNA_CUSTOMER_KEY_ALIAS }}
+      ZAPNA_CUSTOMER_KEY_PASSWORD: ${{ secrets.ZAPNA_CUSTOMER_KEY_PASSWORD }}
+      ZAPNA_PICKER_KEYSTORE_BASE64: ${{ secrets.ZAPNA_PICKER_KEYSTORE_BASE64 }}
+      ZAPNA_PICKER_STORE_PASSWORD: ${{ secrets.ZAPNA_PICKER_STORE_PASSWORD }}
+      ZAPNA_PICKER_KEY_ALIAS: ${{ secrets.ZAPNA_PICKER_KEY_ALIAS }}
+      ZAPNA_PICKER_KEY_PASSWORD: ${{ secrets.ZAPNA_PICKER_KEY_PASSWORD }}
+      ZAPNA_RIDER_KEYSTORE_BASE64: ${{ secrets.ZAPNA_RIDER_KEYSTORE_BASE64 }}
+      ZAPNA_RIDER_STORE_PASSWORD: ${{ secrets.ZAPNA_RIDER_STORE_PASSWORD }}
+      ZAPNA_RIDER_KEY_ALIAS: ${{ secrets.ZAPNA_RIDER_KEY_ALIAS }}
+      ZAPNA_RIDER_KEY_PASSWORD: ${{ secrets.ZAPNA_RIDER_KEY_PASSWORD }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install exact dependencies
+        run: |
+          corepack enable
+          corepack pnpm install --frozen-lockfile
+
+      - name: Validate required signing authority
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in \
+            ZAPNA_CUSTOMER_KEYSTORE_BASE64 ZAPNA_CUSTOMER_STORE_PASSWORD ZAPNA_CUSTOMER_KEY_ALIAS ZAPNA_CUSTOMER_KEY_PASSWORD \
+            ZAPNA_PICKER_KEYSTORE_BASE64 ZAPNA_PICKER_STORE_PASSWORD ZAPNA_PICKER_KEY_ALIAS ZAPNA_PICKER_KEY_PASSWORD \
+            ZAPNA_RIDER_KEYSTORE_BASE64 ZAPNA_RIDER_STORE_PASSWORD ZAPNA_RIDER_KEY_ALIAS ZAPNA_RIDER_KEY_PASSWORD
+          do
+            test -n "${!name}"
+          done
+
+      - name: Build stable signed APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_app() {
+            local app=$1
+            local package=$2
+            local prefix=$3
+            local output=$4
+            local keystore_var="ZAPNA_${prefix}_KEYSTORE_BASE64"
+            local store_password_var="ZAPNA_${prefix}_STORE_PASSWORD"
+            local alias_var="ZAPNA_${prefix}_KEY_ALIAS"
+            local key_password_var="ZAPNA_${prefix}_KEY_PASSWORD"
+
+            corepack pnpm --filter "$package" typecheck
+            corepack pnpm --filter "$package" exec expo prebuild --platform android --clean --no-install
+            printf '%s' "${!keystore_var}" | base64 --decode > "apps/$app/android/app/zapna-production.jks"
+            chmod 0600 "apps/$app/android/app/zapna-production.jks"
+            {
+              printf 'ZAPNA_UPLOAD_STORE_FILE=zapna-production.jks\n'
+              printf 'ZAPNA_UPLOAD_STORE_PASSWORD=%s\n' "${!store_password_var}"
+              printf 'ZAPNA_UPLOAD_KEY_ALIAS=%s\n' "${!alias_var}"
+              printf 'ZAPNA_UPLOAD_KEY_PASSWORD=%s\n' "${!key_password_var}"
+            } >> "apps/$app/android/gradle.properties"
+            python3 tools/zapna-deploy/lib/configure-android-signing.py "apps/$app/android/app/build.gradle"
+            (
+              cd "apps/$app/android"
+              chmod +x ./gradlew
+              ./gradlew --no-daemon --stacktrace assembleRelease
+            )
+            install -D -m 0644 \
+              "apps/$app/android/app/build/outputs/apk/release/app-release.apk" \
+              "artifacts/production-apk/$output.apk"
+          }
+
+          build_app customer-app @zapna/customer-app CUSTOMER zapna-customer
+          build_app picker-app @zapna/picker-app PICKER zapna-picker
+          build_app rider-app @zapna/rider-app RIDER zapna-rider
+          (
+            cd artifacts/production-apk
+            sha256sum *.apk > SHA256SUMS
+          )
+
+      - name: Upload production APKs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: zapna-production-apks-${{ github.sha }}
+          path: artifacts/production-apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
