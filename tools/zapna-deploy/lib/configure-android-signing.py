@@ -7,6 +7,25 @@ import sys
 from pathlib import Path
 
 
+def block_bounds(source: str, marker: str, start: int = 0) -> tuple[int, int]:
+    marker_index = source.find(marker, start)
+    if marker_index < 0:
+        raise SystemExit(f"generated Gradle {marker.strip()} block is missing")
+    opening = source.find("{", marker_index + len(marker))
+    if opening < 0:
+        raise SystemExit(f"generated Gradle {marker.strip()} block is malformed")
+    depth = 0
+    for index in range(opening, len(source)):
+        character = source[index]
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return opening, index
+    raise SystemExit(f"generated Gradle {marker.strip()} block is unterminated")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("usage: configure-android-signing.py <app/build.gradle>")
@@ -24,10 +43,20 @@ def main() -> None:
         }
 """
     source = source.replace(marker, marker + release_config, 1)
+    build_types_start, build_types_end = block_bounds(source, "buildTypes")
+    release_open, release_end = block_bounds(
+        source, "release", build_types_start + 1
+    )
+    if release_end > build_types_end:
+        raise SystemExit("generated release build type is missing")
     expected = "signingConfig signingConfigs.debug"
-    if expected not in source:
+    release_block = source[release_open : release_end + 1]
+    if expected not in release_block:
         raise SystemExit("generated release signing assignment is missing")
-    source = source.replace(expected, "signingConfig signingConfigs.release", 1)
+    release_block = release_block.replace(
+        expected, "signingConfig signingConfigs.release", 1
+    )
+    source = source[:release_open] + release_block + source[release_end + 1 :]
     path.write_text(source, encoding="utf-8")
 
 

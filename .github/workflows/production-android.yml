@@ -34,14 +34,17 @@ jobs:
             package: "@zapna/customer-app"
             prefix: CUSTOMER
             output: zapna-customer
+            certificate_cn: Zapna Customer Release
           - app: picker-app
             package: "@zapna/picker-app"
             prefix: PICKER
             output: zapna-picker
+            certificate_cn: Zapna Picker Release
           - app: rider-app
             package: "@zapna/rider-app"
             prefix: RIDER
             output: zapna-rider
+            certificate_cn: Zapna Rider Release
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -101,6 +104,7 @@ jobs:
           ZAPNA_BUILD_PACKAGE: ${{ matrix.package }}
           ZAPNA_BUILD_PREFIX: ${{ matrix.prefix }}
           ZAPNA_BUILD_OUTPUT: ${{ matrix.output }}
+          ZAPNA_BUILD_CERTIFICATE_CN: ${{ matrix.certificate_cn }}
         run: |
           set -euo pipefail
           build_app() {
@@ -135,6 +139,21 @@ jobs:
             install -D -m 0644 \
               "apps/$app/android/app/build/outputs/apk/release/app-release.apk" \
               "artifacts/production-apk/$output.apk"
+            local apksigner
+            apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+            test -x "$apksigner"
+            "$apksigner" verify \
+              --verbose \
+              --print-certs \
+              --min-sdk-version 24 \
+              "artifacts/production-apk/$output.apk" \
+              > "artifacts/production-apk/$output.signature.txt"
+            grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" \
+              "artifacts/production-apk/$output.signature.txt"
+            grep -Fq "Signer #1 certificate DN: CN=$ZAPNA_BUILD_CERTIFICATE_CN," \
+              "artifacts/production-apk/$output.signature.txt"
+            ! grep -Fq "CN=Android Debug" \
+              "artifacts/production-apk/$output.signature.txt"
           }
 
           build_app \
