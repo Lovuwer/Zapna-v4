@@ -26,6 +26,22 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: production
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: customer-app
+            package: "@zapna/customer-app"
+            prefix: CUSTOMER
+            output: zapna-customer
+          - app: picker-app
+            package: "@zapna/picker-app"
+            prefix: PICKER
+            output: zapna-picker
+          - app: rider-app
+            package: "@zapna/rider-app"
+            prefix: RIDER
+            output: zapna-rider
     env:
       CI: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -80,6 +96,11 @@ jobs:
 
       - name: Build stable signed APKs
         shell: bash
+        env:
+          ZAPNA_BUILD_APP: ${{ matrix.app }}
+          ZAPNA_BUILD_PACKAGE: ${{ matrix.package }}
+          ZAPNA_BUILD_PREFIX: ${{ matrix.prefix }}
+          ZAPNA_BUILD_OUTPUT: ${{ matrix.output }}
         run: |
           set -euo pipefail
           build_app() {
@@ -103,28 +124,33 @@ jobs:
               printf 'ZAPNA_UPLOAD_KEY_PASSWORD=%s\n' "${!key_password_var}"
             } >> "apps/$app/android/gradle.properties"
             python3 tools/zapna-deploy/lib/configure-android-signing.py "apps/$app/android/app/build.gradle"
+            sed -i \
+              's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8/' \
+              "apps/$app/android/gradle.properties"
             (
               cd "apps/$app/android"
               chmod +x ./gradlew
-              ./gradlew --no-daemon --stacktrace assembleRelease
+              ./gradlew --no-daemon --no-parallel --max-workers=2 --stacktrace assembleRelease
             )
             install -D -m 0644 \
               "apps/$app/android/app/build/outputs/apk/release/app-release.apk" \
               "artifacts/production-apk/$output.apk"
           }
 
-          build_app customer-app @zapna/customer-app CUSTOMER zapna-customer
-          build_app picker-app @zapna/picker-app PICKER zapna-picker
-          build_app rider-app @zapna/rider-app RIDER zapna-rider
+          build_app \
+            "$ZAPNA_BUILD_APP" \
+            "$ZAPNA_BUILD_PACKAGE" \
+            "$ZAPNA_BUILD_PREFIX" \
+            "$ZAPNA_BUILD_OUTPUT"
           (
             cd artifacts/production-apk
-            sha256sum *.apk > SHA256SUMS
+            sha256sum "$ZAPNA_BUILD_OUTPUT.apk" > "$ZAPNA_BUILD_OUTPUT.apk.sha256"
           )
 
       - name: Upload production APKs
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: zapna-production-apks-${{ github.sha }}
+          name: zapna-production-${{ matrix.output }}-${{ github.sha }}
           path: artifacts/production-apk
           if-no-files-found: error
           compression-level: 0

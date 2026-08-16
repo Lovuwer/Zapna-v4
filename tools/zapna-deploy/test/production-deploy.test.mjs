@@ -13,6 +13,10 @@ const providerSmoke = readFileSync(
   new URL("../lib/provider-smoke.py", import.meta.url),
   "utf8"
 );
+const productionAndroid = readFileSync(
+  new URL("../../../.github/workflows/production-android.yml", import.meta.url),
+  "utf8"
+);
 
 test("deploy requires digest-pinned production images and never builds on the VM", () => {
   assert.match(zapna, /ZAPNA_CORE_IMAGE.*@sha256/);
@@ -103,4 +107,18 @@ test("owner invitation is interactive and secrets stay outside arguments", () =>
   assert.match(zapna, /\[ -t 0 \]/);
   assert.match(zapna, /\/run\/zapna-owner-phone/);
   assert.doesNotMatch(zapna, /--owner-phone/);
+});
+
+test("production APKs build independently with bounded Gradle memory", () => {
+  for (const app of ["customer-app", "picker-app", "rider-app"]) {
+    assert.match(productionAndroid, new RegExp(`app: ${app}`));
+  }
+  assert.match(productionAndroid, /fail-fast: false/);
+  assert.match(productionAndroid, /MaxMetaspaceSize=1536m/);
+  assert.match(productionAndroid, /--max-workers=2/);
+  assert.match(productionAndroid, /zapna-production-\$\{\{ matrix\.output \}\}-\$\{\{ github\.sha \}\}/);
+  assert.doesNotMatch(
+    productionAndroid,
+    /build_app customer-app[\s\S]*build_app picker-app[\s\S]*build_app rider-app/
+  );
 });
