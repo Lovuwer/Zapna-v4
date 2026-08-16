@@ -49,6 +49,14 @@ test("GCP Artifact Registry pulls use the VM service account without a stored re
   assert.match(zapna, /--username oauth2accesstoken/);
   assert.match(zapna, /docker login "\$ZAPNA_REGISTRY_HOST"/);
   assert.match(zapna, /case "\$ZAPNA_REGISTRY_AUTH_MODE" in/);
+  assert.match(
+    zapna,
+    /mktemp -d "\$ZAPNA_PRIVATE_ROOT\/\.registry-auth\.XXXXXX"/
+  );
+  assert.match(zapna, /export DOCKER_CONFIG=\$ZAPNA_REGISTRY_DOCKER_CONFIG/);
+  assert.match(zapna, /trap cleanup_registry_auth EXIT/);
+  assert.match(zapna, /find "\$target".*-type f -delete/);
+  assert.match(zapna, /trap - EXIT/);
   assert.match(provision, /artifactregistry\.googleapis\.com/);
   assert.match(provision, /roles\/artifactregistry\.reader/);
   assert.match(provisionWindows, /artifactregistry\.googleapis\.com/);

@@ -31,6 +31,7 @@ test(
         . '${bashPath(script)}'
         ZAPNA_REGISTRY_AUTH_MODE=gcp
         ZAPNA_REGISTRY_HOST=asia-south1-docker.pkg.dev
+        ZAPNA_PRIVATE_ROOT='${bashPath(root)}'
         gcloud() {
           test "$1 $2" = "auth print-access-token"
           printf 'ephemeral-access-token'
@@ -38,11 +39,18 @@ test(
         docker() {
           printf '%s\\n' "$*" >> '${bashPath(calls)}'
           test "$(cat)" = "ephemeral-access-token"
+          printf '{"auths":{}}\\n' > "$DOCKER_CONFIG/config.json"
         }
+        prepare_registry_auth
+        registry_auth_dir=$DOCKER_CONFIG
         authenticate_registry
         grep -Fx 'login asia-south1-docker.pkg.dev --username oauth2accesstoken --password-stdin' '${bashPath(
           calls
         )}'
+        test -f "$registry_auth_dir/config.json"
+        cleanup_registry_auth
+        test ! -e "$registry_auth_dir"
+        test -z "\${DOCKER_CONFIG+x}"
       `;
       const result = spawnSync("bash", ["-c", command], {
         encoding: "utf8"
